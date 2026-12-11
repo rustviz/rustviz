@@ -664,6 +664,9 @@ fn qualify_and_record_boundary_dot<'a>(
             } else { LineMeta::default() };
             slot_store.push((title, meta));
         }
+        let reference_store = body.writes.iter().any(|(w, _)|
+            Some(w.site.at) == b.at && w.column == *rap.name() && place.locals.contains(&w.local));
+        if !reference_store {
         if let Some(cell) = ctx.cell_after_at(&b.leg, b.row).and_then(|c| c.cell.ok()) {
             let mut ids: BTreeSet<_> = cell.holds.iter().copied().collect();
             // (Alternatives that each store the reference on this row,
@@ -687,6 +690,7 @@ fn qualify_and_record_boundary_dot<'a>(
                 slot_store.push((format!("The borrow checker keeps {} borrowed while {} is in use",
                     and_list(&names.into_iter().collect::<Vec<_>>()), styled_name_html(rap.name())), LineMeta::default()));
             }
+        }
         }
     }
     if !rap.is_ref() && events.contains(&"acquire") {
@@ -1182,13 +1186,33 @@ fn attach_column_returns_and_release_notes(
         let reserving_call = reserved.then(|| vd.state_table.loan(body.function, *loan).and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()))
             .or_else(|| loan_call(body, *loan)).filter(|c| !c.starts_with("closure "))
             .map(|call| protocol_construct(body, *loan).map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c)))).flatten();
-        let main_kind = if reserved { StmtKind::Plain } else { main_kind };
-        let main_clauses = match reserved {
-            true => crate::svg_generator::hover_messages::reservation_ends(&target, reserving_call.as_deref(), &kind).into_iter().map(Clause::new).collect(),
-            false => vec![
+        let scope_reborrow_kill = !reserved
+            && matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Deref(_)), .. })
+            && !note.ends.is_empty()
+            && note.ends.iter().all(|&i| place.locals.iter().any(|local|
+                body.scope_end_sites.get(local).is_some_and(|sites| sites.contains(&body.model.ends[i].occurrence.at))));
+        let main_kind = if reserved || scope_reborrow_kill { StmtKind::Plain } else { main_kind };
+        let main_clauses = if reserved {
+            crate::svg_generator::hover_messages::reservation_ends(&target, reserving_call.as_deref(), &kind).into_iter().map(Clause::new).collect()
+        } else if scope_reborrow_kill {
+            let r_html = styled_name_html(body.model.endpoint_wording(lender));
+            let mut clauses = vec![Clause::new(format!("{whose}{kind} reborrow through {r_html} ends as {r_html} goes out of scope."))];
+            let end_ats: BTreeSet<_> = note.ends.iter().map(|&i| body.model.ends[i].occurrence.at).collect();
+            let continuing: BTreeSet<String> = info.into_iter().flat_map(|i| &i.made_through).copied()
+                .filter(|&p| !body.model.ends.iter().any(|o| o.loan == p && end_ats.contains(&o.occurrence.at)))
+                .filter_map(|p| vd.state_table.loan(body.function, p))
+                .filter(|i| !i.lender.starts_with('*') && i.lender != body.model.endpoint_wording(lender))
+                .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
+                .collect();
+            if !continuing.is_empty() {
+                clauses.push(Clause::new(format!("The underlying borrow of {} continues.", and_list(&continuing.into_iter().collect::<Vec<_>>()))));
+            }
+            clauses
+        } else {
+            vec![
                 Clause::new(format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")),
                 Clause::new("Ending the borrow does not move the borrowed data."),
-            ],
+            ]
         };
         // R1 (lfD): an end another mark of this place states, by its
         // effect (the same MIR edge, so the same path; a `for` loop's
@@ -2203,6 +2227,7 @@ fn emit_lane_span_segments(
             // the span's cell, `slant_permission`, both are drawn and titled
             // in it.)
             let mut entry_state: Option<Permission> = None;
+            let arm_first_row = arm.and_then(|(a, b)| b.arms.iter().find(|pa| pa.index == a.index)?.rows).map(|(lo, _)| lo);
             if from_fork {
                 // (S2: inside a staged `let` initializer the binding
                 // doesn't exist yet: the slant states the arm's value
@@ -2231,6 +2256,18 @@ fn emit_lane_span_segments(
                 });
                 top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
                 parts.push((parent_x, y1, x, top, title, slant_state));
+            } else if arm_first_row.is_some_and(|lo| p < lo && q <= lo) {
+                // (A later arm's entry stretch below an inactive gray section,
+                // e.g. arm `1` at L8-9 when `match` forked at L7: still strictly
+                // before the arm's own first mark, so use `arm_stroke_permission`
+                // just as a `from_fork` entry stretch does.)
+                let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= p && p < sb.row));
+                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
+                if plain && label.is_some() {
+                    if let Some(down) = arm_stroke_permission(body, &vd.state_table, place, lane, p..q, state) {
+                        if down != *state { entry_state = Some(down); }
+                    }
+                }
             }
             let bottom_y = if to_join { anchors.bottom.get(lane).copied().unwrap_or(y2 - SLANT).clamp(top, y2) } else { y2 };
             // (G3: an arm's stroke beside a sibling arm's code, the

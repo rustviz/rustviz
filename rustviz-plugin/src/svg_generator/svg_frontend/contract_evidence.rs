@@ -100,7 +100,7 @@ pub(super) fn stroke(state: &ContractState, ctx: &Ctx<'_>, mark: &mut Mark, cell
         if let Some(c) = ctx.place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
             .and_then(|o| o.cell.ok()) {
-            hs.extend(state.holders(ctx, c, r).into_iter().filter(|name| state.with_index(ctx.body.function.body,
+            hs.extend(state.holders(ctx, c, r, leg).into_iter().filter(|name| state.with_index(ctx.body.function.body,
                 |ix| ix.evidence.holder_in_scope(name, r)).unwrap_or(false)));
             held.extend(c.holds.iter().copied());
         }

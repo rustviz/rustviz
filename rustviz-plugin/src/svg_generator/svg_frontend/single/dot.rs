@@ -3606,9 +3606,16 @@ impl<'a> Ctx<'a> {
                         _ => None,
                     });
                     if let Some((at, _)) = call_of(end.loan) {
-                        tied_alternatives = self.body.model.ends.iter().filter(|e| e.row == end.row && e.reason == EndReason::LoanEnds
+                        let same_call: Vec<(usize, String)> = self.body.model.ends.iter().filter(|e| e.row == end.row && e.reason == EndReason::LoanEnds
                                 && e.holders.iter().any(|h| self.owns(&h.place)))
-                            .filter_map(|e| call_of(e.loan).filter(|(a, _)| *a == at).map(|(_, l)| styled_name_html(&l))).collect();
+                            .filter_map(|e| call_of(e.loan).filter(|(a, _)| *a == at).map(|(_, l)| (e.loan, l))).collect();
+                        let same_call_loans: BTreeSet<usize> = same_call.iter().map(|&(l, _)| l).collect();
+                        let mut seen_lenders: BTreeSet<(Option<rustc_middle::mir::Local>, String)> = BTreeSet::new();
+                        tied_alternatives = same_call.into_iter()
+                            .filter(|&(loan, _)| self.table.loan(self.body.function, loan)
+                                .is_none_or(|i| !i.made_through.iter().any(|m| *m != loan && same_call_loans.contains(m))
+                                    && seen_lenders.insert((i.lender_local, i.lender.clone()))))
+                            .map(|(_, l)| styled_name_html(&l)).collect();
                     }
                 }
                 let (possible, earlier) = if possible.is_empty() && tied_alternatives.len() > 1 {
@@ -4120,7 +4127,7 @@ impl<'a> Ctx<'a> {
                         let p = part.as_ref().expect("checked");
                         push_end_kind(&mut end_lines,
                             format!("{} is no longer {} borrowed", styled_name_html(p), if mutable { "mutably" } else { "immutably" }),
-                            StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(p), mutable });
+                            StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(p), mutable, call: end.call_return.clone() });
                     }
                     (BorrowTarget::Referent, Some(deep), Some(borrower)) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_deep(&deep, borrower, value)),
                     // (lfM, Book c10_01/c4_07/c4_09: a reborrow through n
@@ -4143,8 +4150,8 @@ impl<'a> Ctx<'a> {
                         format!("The {} {} points to is no longer borrowed through {n}", if value { "value" } else { "resource" }, styled_name_html(&deep))),
                     (BorrowTarget::Referent, ..) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_through_ref(name, borrower.as_ref().map(hm::Borrower::Phrase), mutable, self.rap.is_mutref(),
                         value)),
-                    (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true }),
-                    (BorrowTarget::BindingSlot, ..) => push_end_kind(&mut end_lines, hm::event_dot_static_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: false }),
+                    (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true, call: end.call_return.clone() }),
+                    (BorrowTarget::BindingSlot, ..) => push_end_kind(&mut end_lines, hm::event_dot_static_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: false, call: end.call_return.clone() }),
                     // (#2026: a loan of a part of the data this
                     // reference pointed to, `next` = `&(*cur as
                     // Cons).1` taken on some pass and kept through
@@ -4171,12 +4178,12 @@ impl<'a> Ctx<'a> {
                 // borrowed by println! (part of b's value)".)
                 push_end_kind(&mut end_lines,
                     format!("{} is no longer {} borrowed", styled_name_html(&part), if mutable { "mutably" } else { "immutably" }),
-                    StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(&part), mutable });
+                    StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(&part), mutable, call: end.call_return.clone() });
             } else {
                 push_end_kind(&mut end_lines,
                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                     else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) },
-                    StmtKind::NoLongerBorrowed { place: name.clone(), mutable });
+                    StmtKind::NoLongerBorrowed { place: name.clone(), mutable, call: end.call_return.clone() });
                 // (txfix6 item 4: on the path that leaves a loop the
                 // end is drawn where that path arrives, a row where
                 // no code of the loop acts on the lender. As the

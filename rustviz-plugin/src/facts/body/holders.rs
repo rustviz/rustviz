@@ -725,6 +725,19 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                             if let Some(k) = carried(&how, p) {
                                 set(&mut how, lhs.local, k, t.mid_index(loc));
                                 if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
+                            } else if p.projection.first() == Some(&ProjectionElem::Deref)
+                                && !cx.names.locals.contains_key(&p.local)
+                                && gets
+                                && held_by(p.local, t.start_index(loc)).contains(&l.loan)
+                            {
+                                // A reference copied out of a dereferenced call-result
+                                // temporary (`let r = refs[0];`, where `Index::index`
+                                // returns `&&T` into a temporary and `r = *_tmp` copies
+                                // the `&T` out).
+                                if let Some(k) = how.get(&p.local).copied().filter(|&k| k < 2) {
+                                    set(&mut how, lhs.local, k, t.mid_index(loc));
+                                    if deref_carried.contains(&p.local) { deref_carried.insert(lhs.local); }
+                                }
                             }
                         }
                         Rvalue::Aggregate(_, ops) if !through_ref(lhs) => {

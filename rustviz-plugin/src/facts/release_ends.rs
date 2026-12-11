@@ -817,10 +817,12 @@ pub(crate) fn end_before_exit<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, exits:
 }
 
 /// Reverse CFG search, stopping at the first actual use or value definition
-/// on each path. Report a line only if all paths agree on the same MIR read.
-/// A sibling arm cannot supply a read merely because it shares a source row.
-fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> Option<Location> {
-    struct Read<'a, 'tcx> { tcx: TyCtxt<'tcx>, slot: &'a EndPlace, read: bool, defined: bool }
+/// on each path, and never walking past `stop` (the loan's issue location: a
+/// read before a loan was issued cannot be a use of that loan). Report a line
+/// only if all paths agree on the same MIR read. A sibling arm cannot supply a
+/// read merely because it shares a source row.
+fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>, stop: Option<Location>, skip_non_lifetime_subfields: bool) -> Option<Location> {
+    struct Read<'a, 'tcx> { tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, slot: &'a EndPlace, skip_non_lifetime_subfields: bool, read: bool, defined: bool }
     impl<'tcx> Visitor<'tcx> for Read<'_, 'tcx> {
         fn visit_place(&mut self, p: &Place<'tcx>, context: PlaceContext, _: Location) {
             if p.local.index() != self.slot.local { return; }
@@ -837,6 +839,20 @@ fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Lo
             } else if matches!(context, PlaceContext::MutatingUse(MutatingUseContext::Store | MutatingUseContext::Call))
                 && !p.projection.contains(&ProjectionElem::Deref) { self.defined |= defines_slot; }
             else if context.is_use() && !matches!(context, PlaceContext::MutatingUse(MutatingUseContext::Drop)) {
+                // When checking whether a derived container supersedes an
+                // earlier holder (`mark_superseded_holders`), reading an
+                // unrelated non-lifetime field (e.g. `h.n: i32`) does not
+                // supersede the reference field's earlier holder. For direct
+                // end-holder evaluation (`evaluate_end_holder`), reading `x.n`
+                // still keeps `x: E<'a>` live under NLL.
+                if self.skip_non_lifetime_subfields
+                    && path.projection.len() > self.slot.projection.len()
+                    && !p.projection.contains(&ProjectionElem::Deref)
+                    && !p.ty(&self.body.local_decls, self.tcx).ty.walk()
+                        .any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)))
+                {
+                    return;
+                }
                 self.read = true;
             }
         }
@@ -845,9 +861,10 @@ fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Lo
     let mut seen = BTreeSet::new();
     let mut reads = BTreeSet::new();
     while let Some(at) = work.pop() {
+        if Some(at) == stop { return None; }
         if !seen.insert(at) { continue; }
         let data = &body[at.block];
-        let mut visit = Read { tcx, slot, read: false, defined: false };
+        let mut visit = Read { tcx, body, slot, skip_non_lifetime_subfields, read: false, defined: false };
         if let Some(statement) = data.statements.get(at.statement_index) {
             if !matches!(&statement.kind, StatementKind::FakeRead(_) | StatementKind::PlaceMention(_)) {
                 visit.visit_statement(statement, at);
@@ -1007,7 +1024,7 @@ fn collect_end_candidates<'tcx>(
             // value cannot justify a new fallback naming its old constant.
             // Use the last read: the region can end after StorageDead.
             let clobbered_constant = ctx.info.is_constant() && {
-                let read = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs).unwrap_or(ctx.at);
+                let read = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs, None, false).unwrap_or(ctx.at);
                 ctx.flow.flow.value(Place::from(local), read, crate::facts::flow::Stop::Contents).unknown.iter()
                     .any(|why| matches!(why, crate::facts::flow::Unknown::Clobbered(_)))
             };
@@ -1031,7 +1048,7 @@ fn collect_end_candidates<'tcx>(
             let carried = ctx.info.issue.is_some_and(|issue| ctx.flow.flow.carries(Place::from(local), ctx.at, issue, crate::facts::flow::Stop::Contents)
                 || ctx.flow.flow.always_carries(Place::from(local), ctx.at, issue, crate::facts::flow::Stop::Contents));
             let place = EndPlace { local: local.index(), projection: Vec::new(), name: name.clone(), phrase: None };
-            let unread = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs).is_none()
+            let unread = last_read(ctx.tcx, ctx.body, &place, ctx.at, ctx.runs, ctx.info.issue, false).is_none()
                 && !ctx.ev.occurrence.successor.is_some_and(|to| live.read_later(local, &[], true, Some(to)) || live.lent_under(local, &[], true, Some(to)));
             (stored && carried && unread).then_some(place)
         }).collect()
@@ -1074,7 +1091,7 @@ fn evaluate_end_holder<'tcx>(
     let before = if installed { SegmentPoint::After(at) } else { ctx.before };
     let input = table.row_plan_cell(ctx.function, col, before);
     let has_value = input.is_some_and(|o| matches!(Drawn::of(o.cell).init, "own" | "partly"));
-    let last = last_read(tcx, body, &place, at, ctx.runs);
+    let last = last_read(tcx, body, &place, at, ctx.runs, info.issue, false);
     // At a fork, before-location liveness includes sibling successors.
     // Only a read in this instruction or liveness on this selected edge
     // can authorize a holder endpoint.
@@ -1314,10 +1331,27 @@ fn mark_superseded_holders<'tcx>(
     let mut flowed_reads: Vec<(PlaceId, Location, BTreeSet<usize>)> = holders.iter()
         .filter(|g| !g.rewritten && (g.live || g.proven))
         .filter_map(|g| g.last_at.map(|read| (g.place.id(), read, derived_from(&g.place.id(), read)))).collect();
-    for p in family_places {
-        if flowed_reads.iter().any(|(q, ..)| q == p) { continue; }
+    for p in &family_places {
+        if flowed_reads.iter().any(|(q, ..)| q == *p) { continue; }
         let slot = EndPlace { local: p.local.index(), projection: p.projection.clone(), name: String::new(), phrase: None };
-        if let Some(read) = last_read(ctx.tcx, ctx.body, &slot, ctx.at, ctx.runs) { flowed_reads.push((p.clone(), read, derived_from(p, read))); }
+        if let Some(read) = last_read(ctx.tcx, ctx.body, &slot, ctx.at, ctx.runs, ctx.info.issue, true) { flowed_reads.push(((*p).clone(), read, derived_from(p, read))); }
+    }
+    // (A holder or derived place dropped at `ctx.at` — e.g. a boxed closure
+    // `Box<dyn Fn>` whose drop ends the borrow — is used by its destructor at
+    // `ctx.at`, superseding earlier reads of the place it captured.)
+    if ctx.at == ctx.body.terminator_loc(ctx.at.block) {
+        if let TerminatorKind::Drop { place: dropped, .. } = &ctx.body[ctx.at.block].terminator().kind {
+            let dropped_id = PlaceId::new(ctx.tcx, *dropped);
+            let drop_places: Vec<PlaceId> = holders.iter().map(|h| h.place.id())
+                .chain(family_places.iter().map(|p| (*p).clone()))
+                .filter(|p| p.local == dropped_id.local && p.projection.starts_with(&dropped_id.projection))
+                .collect();
+            for p in drop_places {
+                if !flowed_reads.iter().any(|(q, loc, _)| *q == p && *loc == ctx.at) {
+                    flowed_reads.push((p.clone(), ctx.at, derived_from(&p, ctx.at)));
+                }
+            }
+        }
     }
     // (Only a place whose value there comes from h's, directly or through
     // another such place: `best = &list[0]` read in `*other > *best`
@@ -1543,6 +1577,28 @@ fn origin_locals<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, stops: &BTreeSet<Local>, orig
                 for v in &ctx.flow.flow.value(arg, *call, crate::facts::flow::Stop::At(stops)).alternatives {
                     origin_locals(ctx, stops, &v.origin, out, seen);
                 }
+            }
+        }
+        crate::facts::flow::Origin::New { at, .. } => {
+            if !seen.insert(*at) { return; }
+            let Some(StatementKind::Assign(a)) = ctx.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return };
+            match &a.1 {
+                Rvalue::Aggregate(_, ops) => {
+                    for op in ops {
+                        let Some(p) = op.place() else { continue };
+                        for v in &ctx.flow.flow.value(p, *at, crate::facts::flow::Stop::At(stops)).alternatives {
+                            origin_locals(ctx, stops, &v.origin, out, seen);
+                        }
+                    }
+                }
+                Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => {
+                    if let Some(p) = op.place() {
+                        for v in &ctx.flow.flow.value(p, *at, crate::facts::flow::Stop::At(stops)).alternatives {
+                            origin_locals(ctx, stops, &v.origin, out, seen);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         _ => {}

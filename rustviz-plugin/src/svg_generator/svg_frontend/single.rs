@@ -6806,11 +6806,41 @@ enum Keeper {
     Construct(&'static str),
 }
 
+/// Whether the named column holding an iterator loan (e.g. `it` in
+/// `for x in it`) has already been moved into the `for` loop's iterator on
+/// `row` along `lane` (`Init::Moved`). Shared by `loan_keeper` and the
+/// contract checker (`OWN.C1`) so both name the iterator instead of the
+/// moved-from variable.
+pub(super) fn iterator_holder_moved(
+    body: &SingleBody,
+    table: &StateTable,
+    lent: &crate::facts::schema::Lent,
+    row: usize,
+    lane: &Leg,
+) -> bool {
+    lent.holder_place.as_ref().and_then(|p| body.model.place_at(p)).is_some_and(|pm| {
+        let mut lanes = vec![Leg::default()];
+        for i in 1..lane.len() { lanes.push(Leg(lane.0[..i].to_vec())); }
+        if !lane.is_empty() { lanes.push(lane.to_owned()); }
+        let column = RowPlanColumn {
+            places: &body.model.sites.places[pm.place_ix.0 as usize].typed, synthetic: None,
+        };
+        lanes.iter().rev()
+            .find_map(|l| pm.cell_after.range((l.clone(), 0)..=(l.clone(), row)).next_back())
+            .and_then(|(_, cref)| resolve_cell(table, body.function, column, *cref))
+            .and_then(|o| o.cell.ok())
+            .is_some_and(|c| c.init == crate::facts::table::Init::Moved)
+    })
+}
+
 fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, lent: &crate::facts::schema::Lent, row: usize,
     lane: &Leg, until: usize) -> Option<Keeper> {
     let info = table.loan(body.function, lent.loan);
     let holder = lent.holder.strip_prefix("closure ").unwrap_or(&lent.holder);
-    if lent.iterator.is_some() && lent.holder_place.as_ref().and_then(|p| columns.column_for_place(body.function.body, p)).is_none() {
+    if lent.iterator.is_some()
+        && (lent.holder_place.as_ref().and_then(|p| columns.column_for_place(body.function.body, p)).is_none()
+            || iterator_holder_moved(body, table, lent, row, lane))
+    {
         return Some(Keeper::Iterator);
     }
     let region_phrase = info.and_then(|i| i.region_holder.as_ref().and_then(|p| i.place_phrase(p)).cloned());
@@ -6959,12 +6989,16 @@ pub(super) fn stroke_cells<'t>(
     slant: bool,
 ) -> StrokeCells<'t> {
     let column = place_column(body, place);
-    let fork = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref()).and_then(|a| place.plan.branches.get(&a.branch)).and_then(|b| b.fork);
+    let arm = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref());
+    let branch = arm.and_then(|a| place.plan.branches.get(&a.branch));
+    let fork = branch.and_then(|b| b.fork);
+    let arm_first = arm.zip(branch).and_then(|(a, b)| b.arms.iter().find(|pa| pa.index == a.index)?.rows).map(|(lo, _)| lo);
+    let at_entry = fork == Some(rows.start) || arm_first.is_some_and(|lo| rows.start < lo && rows.end <= lo);
     // (A slant stands for the way into the arm only: the arm's own loans
     // are issued after it, by the arm's first mark.)
     let own = if slant {
         arm_entry_cell(body, table, place, lane).map(|c| c.lent.iter().map(|l| l.loan).collect::<BTreeSet<_>>())
-    } else { arm_live_loans(body, table, place, lane) }.filter(|_| fork == Some(rows.start));
+    } else { arm_live_loans(body, table, place, lane) }.filter(|_| at_entry);
     let cell_at = |r: usize| {
         let cref = place.cell_after.get(&(lane.to_owned(), r))?;
         Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))

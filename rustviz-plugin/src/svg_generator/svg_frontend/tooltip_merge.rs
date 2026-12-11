@@ -206,7 +206,7 @@ fn subsume(notes: &mut Vec<Statement>) {
     for i in 0..notes.len() {
         if gone[i] { continue; }
         let (place, mutable) = match &notes[i].kind {
-            StmtKind::NoLongerBorrowed { place, mutable } => (place.clone(), *mutable),
+            StmtKind::NoLongerBorrowed { place, mutable, .. } => (place.clone(), *mutable),
             StmtKind::AnotherLoanStillLive { place } => (place.clone(), false),
             _ => continue,
         };
@@ -366,7 +366,7 @@ fn collapse_roles(notes: &mut Vec<Statement>) {
             StmtKind::CallerBorrowLastUse { .. } => of(Role::Hold, "caller_last", "", None),
             StmtKind::GoesOutOfScope { holder } => of(Role::Hold, "scope", holder, None),
             StmtKind::HolderBorrowEnds { holder } => of(Role::Hold, "ends", holder, None),
-            StmtKind::NoLongerBorrowed { place, .. } => of(Role::LendEnd, "free", place, None),
+            StmtKind::NoLongerBorrowed { place, call, .. } => of(Role::LendEnd, "free", place, call.as_deref()),
             StmtKind::BorrowEndsWhenCallReturns { place, call } => of(Role::LendEnd, "when", place.as_deref().unwrap_or(""), Some(call)),
             StmtKind::RefBorrows { holder, .. } => of(Role::State, "borrows", holder, None),
             StmtKind::BoundCopyable { holder } => of(Role::State, "copyable", holder, None),
@@ -388,7 +388,11 @@ fn collapse_roles(notes: &mut Vec<Statement>) {
     for (i, o) in roles.iter().enumerate() {
         let Some(o) = o else { continue };
         if !o.place.is_empty() && o.place != place { continue; }
-        if o.role == Role::LendEnd && (call.is_none() || o.call.is_some_and(|c| Some(c) != call.as_deref())) { continue; }
+        // Only join a `NoLongerBorrowed` with `BorrowEndsWhenCallReturns` when
+        // both belong to the same call returning (`o.call == call.as_deref()`):
+        // an unrelated outer borrow ending at `println!` must not be joined with
+        // an inner borrow ending when `len` returns (txfix10a).
+        if o.role == Role::LendEnd && (call.is_none() || o.call != call.as_deref()) { continue; }
         if o.kind == "ends" || (!crowded && o.role != Role::LendEnd) { continue; }
         let members = groups.entry((o.role, notes[i].qualifier_key())).or_default();
         if !members.iter().any(|&m| roles[m].as_ref().is_some_and(|x| x.kind == o.kind)) { members.push(i); }
@@ -457,7 +461,7 @@ mod tests {
         let stmts = vec![
             Statement::with_kind(format!("{r} is immutably borrowed by {p}; {r} is read-only while the borrow is live."), StmtKind::LendTo { place: "r".into(), call: Some("println!".into()), through: false }).with_bullet(true),
             Statement::with_kind(format!("{p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved."), StmtKind::FormattingBorrow { call: "println!".into(), place: "r".into() }).with_bullet(true),
-            Statement::with_kind(format!("{r} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "r".into(), mutable: false }).with_bullet(true),
+            Statement::with_kind(format!("{r} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "r".into(), mutable: false, call: Some("println!".into()) }).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {p} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "println!".into() }).with_bullet(true),
             Statement::from_clauses(vec![Clause::new(format!("A shared reference to {r} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "r".into(), call: "println!".into() }).with_bullet(true),
         ];
@@ -471,7 +475,7 @@ mod tests {
     fn small_marks_join_only_a_known_lend_end() {
         let (r, p) = (c("r"), c("println!"));
         let stmts = vec![
-            Statement::with_kind(format!("{r} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "r".into(), mutable: false }).with_bullet(true),
+            Statement::with_kind(format!("{r} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "r".into(), mutable: false, call: Some("println!".into()) }).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {p} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "println!".into() }).with_bullet(true),
         ];
         assert_eq!(consolidate(stmts), vec![format!("• {r} is no longer immutably borrowed."), format!("• This borrow ends when {p} returns.")]);
@@ -502,7 +506,7 @@ mod tests {
             Statement::with_kind(format!("{t} is immutably borrowed by {p}; {t} is read-only while the borrow is live."), StmtKind::LendTo { place: "third₂".into(), call: Some("println!".into()), through: false }).with_bullet(true),
             Statement::with_kind(format!("{t}'s immutable borrow ends; this is the borrow of {v}."), StmtKind::HolderBorrowEnds { holder: "third₂".into() }).with_bullet(true),
             Statement::with_kind(format!("This is the last use of this reference in {t} on this path."), StmtKind::LastUseIn { holder: "third₂".into(), is_ref: true }).with_bullet(true),
-            Statement::with_kind(format!("{t} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "third₂".into(), mutable: false }).with_bullet(true),
+            Statement::with_kind(format!("{t} is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "third₂".into(), mutable: false, call: Some("println!".into()) }).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {p} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "println!".into() }).with_bullet(true),
             Statement::with_kind(format!("{t} goes out of scope."), StmtKind::GoesOutOfScope { holder: "third₂".into() }).with_bullet(true),
             Statement::with_kind(format!("{t} is a shared reference to an element of {v}."), StmtKind::RefState { holder: "third₂".into(), mutable: false, target_plain: "an element of v".into(), target_html: format!("an element of {v}"), initially_plain: None, is_caller: false }).with_bullet(true),
@@ -526,7 +530,7 @@ mod tests {
             Statement::with_kind(format!("This borrow ends, but another loan of {v} is still live."), StmtKind::AnotherLoanStillLive { place: "v".into() }).with_bullet(true),
             Statement::plain(format!("{v} stays borrowed by the indexing.")).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {index} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "index".into() }).with_bullet(true),
-            Statement::with_kind(format!("{v}'s resource is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "v".into(), mutable: false }).with_bullet(true),
+            Statement::with_kind(format!("{v}'s resource is no longer immutably borrowed."), StmtKind::NoLongerBorrowed { place: "v".into(), mutable: false, call: Some("len".into()) }).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {len} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "len".into() }).with_bullet(true),
         ];
         assert_eq!(consolidate(stmts), vec![
@@ -547,7 +551,7 @@ mod tests {
             Statement::with_kind(format!("{q}'s resource is mutably borrowed by {put}; {q} can't be used while the borrow is live."), StmtKind::LendTo { place: "q".into(), call: Some("put".into()), through: false }).with_bullet(true),
             Statement::with_kind(format!("{q} is reserved for a mutable borrow by the call to {put}: until that call starts, {q} can still be read, but not changed or moved."), StmtKind::LendTo { place: "q".into(), call: Some("put".into()), through: false }).with_bullet(true),
             Statement::plain(format!("The mutable borrow of {q} ends.")).with_bullet(true),
-            Statement::with_kind(format!("{q}'s resource is no longer mutably borrowed."), StmtKind::NoLongerBorrowed { place: "q".into(), mutable: true }).with_bullet(true),
+            Statement::with_kind(format!("{q}'s resource is no longer mutably borrowed."), StmtKind::NoLongerBorrowed { place: "q".into(), mutable: true, call: Some("put".into()) }).with_bullet(true),
             Statement::with_kind(format!("This borrow ends when {put} returns."), StmtKind::BorrowEndsWhenCallReturns { place: None, call: "put".into() }).with_bullet(true),
         ];
         assert!(consolidate(stmts).contains(&format!("• {q}'s resource is no longer mutably borrowed. This borrow ends when {put} returns.")));

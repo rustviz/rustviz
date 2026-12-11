@@ -83,6 +83,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
         let mut holders = BTreeSet::new();
         let mut at_points = BTreeSet::new();
         let mut reissued = false;
+        let mut reaches_exit_free = false;
         while let Some(at) = pending.pop() {
             if Some(at) == info.issue { reissued = true; continue; }
             if !seen.insert(at) || body[at.block].is_cleanup { continue; }
@@ -110,12 +111,20 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
                 pending.push(at.successor_within_block());
             } else {
                 match data.terminator().kind {
+                    TerminatorKind::Return => reaches_exit_free = true,
                     TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => pending.push(real_target.start_location()),
                     _ => pending.extend(data.terminator().successors().map(|b| b.start_location())),
                 }
             }
         }
-        if !holders.is_empty() && !reissued {
+        // Only record a rejoin when every normal path hits a returning
+        // restriction or when an actual written-branch join re-restricts the
+        // loan: a let-chain / match-guard repoint whose `If` / guarded arm
+        // reaches `Return` with the loan dead must not claim "only until the
+        // paths join" on the `If` path merely because a failed test enters
+        // `else` (which has its own branch-entry join dot).
+        if !holders.is_empty() && !reissued
+            && (!reaches_exit_free || at_points.iter().any(|p| joins_at.contains_key(p))) {
             out.insert((loan, ev.occurrence), Continuation { holders: holders.into_iter().collect(), at: at_points.into_iter().collect() });
         }
     }

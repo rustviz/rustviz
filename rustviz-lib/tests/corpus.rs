@@ -7293,8 +7293,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1): "r is a reference copied out of refs. It holds a shared reference. The borrow checker keeps s borrowed while r is in use."
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // Q7 (P2-1b, ends from the facts): refs is last used where r copies its element; r gives s back.
-            // D39/D57: migrated (template insert); was "refs's immutable borrow ends"
-            "refs's immutable borrow ends; this is the borrow of s",
+            // txfix10a: `r` (copied from `refs[0]` via `Index::index`) is the live holder at L5, not `refs`.
+            "r's immutable borrow ends; this is the borrow of s",
         ],
         must_not_contain: &[
             "refs's shared borrow of s ends",
@@ -37069,6 +37069,7 @@ fn is_end_qualifier(line: &str) -> bool {
         || line.ends_with(" isn't used while it holds this borrow, so the borrow ends right away.")
         || line.starts_with("This borrow was last used at L")
         || line.contains(" doesn't use this borrow again on this path")
+        || line.ends_with(" held this borrow.")
 }
 
 /// Like `dots_with_tooltip`, for a dot that may share its event with
@@ -48350,19 +48351,26 @@ fn chain_reference_borrows_end_on_each_path() {
     // L11 and its loan of t at L14. The other lender stays a hedge: the
     // borrow checker's imaginary edge past the guard still counts it
     // (moving t in the second arm is E0505).)
-    for (snippet, write, body, joined) in [
-        ("edition2024/chain_assigns_ref_603", 6, Some(7), &[(9, None)][..]),
-        ("edition2024/chain_assigns_ref_after_603", 6, None, &[(11, None)][..]),
-        ("match_guard_assigns_ref_603", 7, Some(8), &[(11, Some("s")), (14, Some("t"))][..]),
+    for (snippet, write, body, joined, rejoins_after_if) in [
+        ("edition2024/chain_assigns_ref_603", 6, Some(7), &[(9, None)][..], false),
+        ("edition2024/chain_assigns_ref_after_603", 6, None, &[(11, None)][..], true),
+        ("match_guard_assigns_ref_603", 7, Some(8), &[(11, Some("s")), (14, Some("t"))][..], false),
     ] {
         let svg = run_with_local_backend(snippet).timeline_panel_string();
-        // Mutation just after the repoint compiles, but mutation on
-        // the joined continuation before reading r is E0502: the end
-        // is this path's, and free only until the paths join (mf5).
-        check_review_tip(&svg, &format!("t@L{write}:dot:"), &["t's resource is no longer immutably borrowed",
-            "r's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
-        for (id, tip, ..) in rv_elements_by_id(&svg, &format!("r>t@L{write}:arrow:static_die")) {
-            assert!(tip.contains("only until the paths join"), "{id}: {tip}");
+        // When `r` is used after the branch joins (`chain_assigns_ref_after_603`),
+        // `t` is free on the If path only until the paths join (mf5). When `r` is
+        // not used after the join (`chain_assigns_ref_603`, `match_guard_assigns_ref_603`),
+        // mutating `t` in the If/guarded arm AND after the join compiles under NLL,
+        // so the If-path mark must not claim "only until the paths join" (txfix10a).
+        if rejoins_after_if {
+            check_review_tip(&svg, &format!("t@L{write}:dot:"), &["t's resource is no longer immutably borrowed",
+                "r's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
+            for (id, tip, ..) in rv_elements_by_id(&svg, &format!("r>t@L{write}:arrow:static_die")) {
+                assert!(tip.contains("only until the paths join"), "{id}: {tip}");
+            }
+        } else {
+            check_review_tip(&svg, &format!("t@L{write}:dot:"), &["t's resource is no longer immutably borrowed"],
+                &["only until the paths join", "lifetime carried by", "does not establish"]);
         }
         if let Some(body) = body {
             assert_eq!(rv_elements(&svg, &format!("s@L{body}:dot:static_reacquire")).len(), 1);
@@ -48607,12 +48615,12 @@ fn chain_writes_are_drawn_on_each_column_x_may_point_into() {
 #[test]
 fn chain_call_reference_borrows_end_on_each_path() {
     let svg = run_with_local_backend("edition2024/chain_assigns_call_ref_1068").timeline_panel_string();
-    // (mf5: the end is this path's, free only until the paths join.)
-    check_review_tip(&svg, "t@L10:dot:", &["t's resource is no longer immutably borrowed",
-        "r's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
-    for (id, tip, ..) in rv_elements_by_id(&svg, "r>t@L10:arrow:static_die") {
-        assert!(tip.contains("only until the paths join"), "{id}: {tip}");
-    }
+    // txfix10a: `r` is not used after the if/else join in `main`, so mutating `t`
+    // in the If arm and after the join compiles under NLL; the If-path mark must
+    // not say "only until the paths join" (the `else` entry dot still states the
+    // multi-path restriction entering `else`).
+    check_review_tip(&svg, "t@L10:dot:", &["t's resource is no longer immutably borrowed"],
+        &["only until the paths join", "lifetime carried by", "does not establish"]);
     assert_eq!(rv_elements(&svg, "v@L11:dot:static_reacquire").len(), 1);
     assert!(rv_elements(&svg, "t@L11:dot:static_reacquire").is_empty());
     for lender in ["t", "v"] {
@@ -76537,5 +76545,143 @@ fn trim1_drops_redundant_for_the_borrow_prefixes() {
     cn2_pin("known_bugs/1604_field_two_lender_repoint", "h@L80:dot",
         &["For the shared borrow of s made at L78: h.r is given another reference here",
           "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow"],
+        &[]);
+}
+
+// ─── txfix10a regression pins (one per fixed holistic-review flag) ───────
+
+#[test]
+fn txfix10a_1_lifetime_inside_arg_does_not_merge_distinct_loan_ends() {
+    // cols@L46 has loan 13 (`cols.len()`, ends when `len` returns while loan 11
+    // from `outer(&cols)` is still live in `o`) and loan 11 (ends after `println!`).
+    // `collapse_roles` must not merge `NoLongerBorrowed` (loan 11) with
+    // `BorrowEndsWhenCallReturns("len")` (loan 13).
+    let svg = run_with_local_backend("lifetime_inside_arg_1084").timeline_panel_string();
+    check_review_tip(&svg, "cols@L46:dot:",
+        &["This borrow ends, but another loan of cols is still live.",
+          "The borrow checker keeps cols borrowed while o is in use.",
+          "For the shared borrow of cols made at L45: this borrow ends when println! returns."],
+        &["cols's resource is no longer immutably borrowed. This borrow ends when len returns."]);
+}
+
+#[test]
+fn txfix10a_2_refs_vec_literal_names_copied_ref_r_not_refs() {
+    // Under NLL, `refs` stops holding `bw0` (&s) at L4 (`let r = refs[0]`) and
+    // `r` keeps `bw0` live through `println!("{r}")` at L5.
+    let svg = run_with_local_backend("refs_vec_literal").timeline_panel_string();
+    check_review_tip(&svg, "s@L5:dot:",
+        &["s's resource is no longer immutably borrowed.",
+          "r uses this borrow for the last time here."],
+        &["its holder refs doesn't use it again"]);
+    check_review_tip(&svg, "r@L5:dot:",
+        &["r's immutable borrow ends; this is the borrow of s."],
+        &[]);
+    assert!(rv_elements(&svg, "refs@L5:dot:").is_empty(), "refs already ended at L4");
+    assert!(rv_elements(&svg, "refs>s@L5:arrow:").is_empty(), "r releases s at L5, not refs");
+}
+
+#[test]
+fn txfix10a_3_boxed_closure_borrow_drop_supersedes_earlier_self_read() {
+    // In `Bag::kept`, `g` (`Box<dyn Fn(&i32) -> i32 + '_>`) captures `&self.n`
+    // and is called at L22 and dropped at L23; L21 (`self.other.push(0)`) is not
+    // the last use of the borrow `g` keeps.
+    let svg = run_with_local_backend("boxed_closure_borrow_1104").timeline_panel_string();
+    check_review_tip(&svg, "g@L23:dot:",
+        &["g's immutable borrow ends; this is the borrow of self.n.",
+          "g stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns."],
+        &["last used at L21 by self"]);
+}
+
+#[test]
+fn txfix10a_4_excerpt_region_struct_aggregate_supersedes_first_sentence_last_use() {
+    // `first_sentence` flows through `Excerpt { part: first_sentence }` (L17)
+    // and `excerpt.announce_and_return()` into `extracted` (used at L22);
+    // the borrow of `novel` does not end after `first_sentence`'s L17 use.
+    let svg = run_with_local_backend("nfix1_neon_p23_excerpt_region").timeline_panel_string();
+    check_review_tip(&svg, "novel@L22:dot:",
+        &["novel's resource is no longer immutably borrowed.",
+          "This borrow ends when len returns."],
+        &["after first_sentence's last use at L17"]);
+}
+
+#[test]
+fn txfix10a_5_assign_branch_reborrow_scope_end_and_issue_stop() {
+    // In `ctor` / `tuple` / `field`, `StorageDead(r)` kills only the reborrow
+    // through `r` while the underlying borrow of `a`/`b` continues in `y`/`t.0`/`w.o`,
+    // and `last_read` must not walk back past the loan's issue to `y`'s earlier L73 read.
+    let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    for id in ["r@L79:dot:", "r@L99:dot:", "r@L124:dot:"] {
+        check_review_tip(&svg, id,
+            &["On the If path, the mutable reborrow through r ends as r goes out of scope. The underlying borrow of a continues."],
+            &["borrow of the data behind r ends, so that loan no longer restricts access",
+              "last use at L73"]);
+    }
+    check_review_tip(&svg, "r@L82:dot:", &["r goes out of scope."], &["last use at L73"]);
+    check_review_tip(&svg, "y@L82:dot:", &["y is assigned a new value."], &["last used at L73 by y"]);
+}
+
+#[test]
+fn txfix10a_6_reborrow_explicit_deref_into_call_some_and_field_arg() {
+    // `in_some`: `let o = Some(first_shared(&*r))` actually holds the returned
+    // reference to `*r` (not a `tied_only` argument).
+    // `field_arg`: `let w = first_shared(&*r.name)` borrows only `r.name`
+    // (one lender, not `r or r.name`).
+    let svg = run_with_local_backend("reborrow_explicit_deref_into_call_1332").timeline_panel_string();
+    check_review_tip(&svg, "o@L40:dot:",
+        &["o's immutable borrow ends; this is the borrow of the data behind r."],
+        &["o holds no reference to the data behind r"]);
+    check_review_tip(&svg, "w@L65:dot:",
+        &["w's immutable borrow ends; this is the borrow of r.name."],
+        &["w can refer to r or r.name"]);
+}
+
+#[test]
+fn txfix10a_7_write_through_mut_ref_does_not_tie_loan_to_s_use() {
+    // In `loaded_after_call::{closure#0}`, `*s = replacement` writes through `s: &mut &'a String`;
+    // `replacement` stays borrowed for `'a` (outliving `s`), not "while s is in use".
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    check_review_tip(&svg, "s@L50:dot:",
+        &["*s is assigned a new value through s in the caller's value."],
+        &["keeps replacement borrowed while s is in use"]);
+}
+
+#[test]
+fn txfix10a_8_match_second_arm_entry_stroke_uses_arm_live_loans() {
+    // In `borrow_made_in_arm_match`, `c = &z` in arm `1` kills `&x` before entering
+    // arm `1` (rustc allows mutating `x` in arm `1`), so the L8-9 arm-entry stroke
+    // on arm `1` must not claim `x` is shared by `c`.
+    let svg = run_with_local_backend("borrow_made_in_arm_match").timeline_panel_string();
+    let arm1 = rv_elements(&svg, "x@L8-9:branch_line:");
+    assert!(arm1.iter().any(|(_, t, ..)| t.contains("On the 1 path: x holds a copyable value")), "{arm1:?}");
+    assert!(!arm1.iter().any(|(_, t, ..)| t.contains("On the 1 path:") && t.contains("c holds a shared borrow")), "{arm1:?}");
+}
+
+#[test]
+fn txfix10a_9_for_over_moved_iterator_var_does_not_claim_var_in_use() {
+    // `it` (L4) and `it2` (L10) are moved into the `for` loop's iterator; during
+    // the loop body only the `for` loop's iterator keeps `v` and `w` borrowed.
+    let svg = run_with_local_backend("for_over_iterator_var").timeline_panel_string();
+    check_review_tip(&svg, "v@L4-6:line:",
+        &["v's resource is mutably borrowed by the `for` loop's iterator."],
+        &["v stays borrowed while it is in use"]);
+    check_review_tip(&svg, "w@L10-12:line:",
+        &["The `for` loop's iterator holds a shared borrow"],
+        &["w stays borrowed while it2 is in use"]);
+}
+
+#[test]
+fn txfix10a_10_let_chain_repoint_without_post_join_use_not_only_until_join() {
+    // In `main`, `r` is not used after the if/else joins at L15; on the If path
+    // `a` and `b` stay free past L15 (rustc accepts mutating `a` in If and after L15).
+    // Contrast `tied` (`t@L24`), where `q` IS used at L29 after the join.
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_lenders_1068").timeline_panel_string();
+    check_review_tip(&svg, "a@L11:dot:",
+        &["a's resource is no longer immutably borrowed."],
+        &["only until the paths join"]);
+    check_review_tip(&svg, "b@L11:dot:",
+        &["b's resource is no longer immutably borrowed."],
+        &["only until the paths join"]);
+    check_review_tip(&svg, "t@L24:dot:",
+        &["q's borrow stops restricting t only until the paths join."],
         &[]);
 }

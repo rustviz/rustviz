@@ -205,7 +205,7 @@ pub(crate) enum StmtKind {
     BoundCopyable { holder: String },
     GoesOutOfScope { holder: String },
     HolderBorrowEnds { holder: String },
-    NoLongerBorrowed { place: String, mutable: bool },
+    NoLongerBorrowed { place: String, mutable: bool, call: Option<String> },
     AnotherLoanStillLive { place: String },
     LoanNoLongerRestricts { place: String, mutable: bool },
     BorrowEndsWhenCallReturns { place: Option<String>, call: String },
@@ -226,7 +226,8 @@ impl StmtKind {
             StmtKind::LendTo { place, call, .. } => { clean(place); if let Some(c) = call { clean(c); } }
             StmtKind::RefState { holder, target_plain, initially_plain, .. } => { clean(holder); clean(target_plain); if let Some(i) = initially_plain { clean(i); } }
             StmtKind::RefBorrows { holder, target_plain, .. } => { clean(holder); clean(target_plain); }
-            StmtKind::NoLongerBorrowed { place, .. } | StmtKind::AnotherLoanStillLive { place } | StmtKind::LoanNoLongerRestricts { place, .. } => clean(place),
+            StmtKind::NoLongerBorrowed { place, call, .. } => { clean(place); if let Some(c) = call { clean(c); } }
+            StmtKind::AnotherLoanStillLive { place } | StmtKind::LoanNoLongerRestricts { place, .. } => clean(place),
             StmtKind::BorrowEndsWhenCallReturns { place, call } => { if let Some(p) = place { clean(p); } clean(call); }
             StmtKind::ElementCopy { to_plain, .. } => clean(to_plain),
         }

@@ -890,7 +890,7 @@ fn construct_words(body: &SingleBody, loan: usize) -> Option<String> {
 }
 
 impl ContractState {
-fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
+fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize, leg: &Leg) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
         // (rgap2: on a one-row conditional's join row, the holder the loan
@@ -902,9 +902,10 @@ fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
             .filter(|_| ix.evidence.in_iterator_rows(lent.loan, row))).flatten();
         if let Some(names) = iterator {
             let holder = crate::expr_visitor_utils::display_text(&lent.holder);
-            let written = self.with_index(ctx.body.function.body, |ix| ix.vars.iter().any(|v| v.name == lent.holder)
+            let moved = super::iterator_holder_moved(ctx.body, ctx.table, lent, row, leg);
+            let written = !moved && self.with_index(ctx.body.function.body, |ix| ix.vars.iter().any(|v| v.name == lent.holder)
                 && !ix.evidence.iterator_items.contains(&lent.holder)).unwrap_or(false);
-            out.insert(if names.contains(&holder) || written { holder } else { "<iterator>".to_owned() });
+            out.insert(if !moved && (names.contains(&holder) || written) { holder } else { "<iterator>".to_owned() });
         } else if let Some(region) = info.and_then(|i| i.region_holder.as_ref().and_then(|p| i.place_wording(p))) {
             out.insert(crate::expr_visitor_utils::display_text(region));
         } else if let Some(h) = endpoint(&lent.holder) {
@@ -1093,7 +1094,7 @@ fn stroke(
         if u != "full" { m.required.push(req("OWN.R2", kind, "usable", &[u])); }
         if let Some(cell) = cell {
             if state.shared || state.mutable {
-                let hs = self.holders(ctx, cell, row);
+                let hs = self.holders(ctx, cell, row, leg);
                 if hs.len() == 1 {
                     let h = hs.iter().next().cloned().unwrap_or_default();
                     m.required.push(holder_req(ctx, Some(cell), kind, &h));

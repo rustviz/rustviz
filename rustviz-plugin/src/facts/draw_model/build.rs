@@ -2886,6 +2886,16 @@ fn collect_orphan_loan_transfers<'a, 'tcx>(
             // loan to it, but it receives no reference. Its stroke
             // says it stays borrowed while the holder is in use; no
             // arrow says the holder got the loan.)
+            let is_call_arg = |call_loc: Location| {
+                let TerminatorKind::Call { args, .. } = &body[call_loc.block].terminator().kind else { return false };
+                args.iter().filter_map(|a| a.node.place()).any(|p| p.local == holder_column.local
+                    || flow.flow.value(p, call_loc, crate::facts::flow::Stop::Contents).alternatives.iter().any(|v| match &v.origin {
+                        crate::facts::flow::Origin::Place(q) => q.local == holder_column.local,
+                        crate::facts::flow::Origin::Borrow { referent, .. } => matches!(&**referent,
+                            crate::facts::flow::Origin::Place(q) if q.local == holder_column.local),
+                        _ => false,
+                    }))
+            };
             if via_call.is_some_and(|(call, _, _)| call.holders.as_ref().is_some_and(|h|
                 !h.stores.iter().any(|st| holder_place == &st.holder_place || holder_place == &st.destination.id())
                 && h.result.as_ref().is_none_or(|r| holder_place != &r.destination.id())
@@ -2893,8 +2903,10 @@ fn collect_orphan_loan_transfers<'a, 'tcx>(
                     Some(recv) => recv.unchanged,
                     // (Another argument of a function whose body the
                     // facts summarize, `return_sources`: its stores
-                    // are known, and none is into the holder.)
-                    None => call.return_sources.is_some(),
+                    // are known, and none is into the holder. Only for
+                    // an actual argument of the call, never a binding
+                    // wrapping the call's return value like `Some(f(&*r))`.)
+                    None => call.return_sources.is_some() && is_call_arg(call.location),
                 })) {
                 tied_only.insert((info.loan, holder_column.place.clone()));
                 continue;
