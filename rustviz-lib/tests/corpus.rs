@@ -13652,9 +13652,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // its path, as the sibling pins below were migrated (D57); was "x isn't returned on this path. The signature ties this input …".
             "On the Else path: x isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the Else path: x isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            // (txp2: the tied inputs by name, `pick<'a>(c: bool, x: &'a String, y: &'a String)`; was "ties two input references".)
+            "On the Else path: x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D57 (agg1): migrated; the fact is stated in current words; was "y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the If path: y isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            "On the If path: y isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's x; pick's says the same with "(on the If path)")
             "a reference from x is returned to the caller; the data it points to is not copied; the borrow continues in the returned value",
             // intR5 D39: migrated; lfE (intR4) joins the return's two notes into one sentence, both clauses true (which's y)
@@ -13871,12 +13872,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a mutable reference to self.s, reborrowed through self, is returned to the caller; the data it points to is not copied",
             // agg4 (TIED-UNRETURNED): `both`'s If arm returns `&self.s` as `&str` through `Deref::deref`, `_0 = &(*_5)`: that store now
             // has its return path. Worded with its path, as the sibling pins were migrated (D57); was "other isn't returned on this path. …".
-            "On the If path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            // (txp2: by name, `both<'a>(&'a self, c: bool, other: &'a str)`; was "ties two input references".)
+            "On the If path: other isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
             // agg4: the same for `by_match`'s `0 =>` arm and `pick`'s Else arm (`&mut self.s` / `other`).
-            "On the 0 path: other isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
+            "On the 0 path: other isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result.",
             "On the Else path: self isn't returned on this path. The signature ties this input to the result lifetime 'a, so the caller keeps it borrowed while it uses the result.",
             // D57 (agg1): migrated; the fact is stated in current words; was "self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result."
-            "On the Else path: self isn't returned on this path. The signature ties two input references to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
+            "On the Else path: self isn't returned on this path. The signature ties self and other to the result lifetime 'a, so the caller keeps both borrowed while it uses the result",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,H1): "other's immutable borrow ends"
         ],
         must_not_contain: &[
@@ -32961,6 +32963,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "basic_alias",
         must_contain: &["The value **c points to is no longer borrowed through c"],
         must_not_contain: &["The shared borrow of the data behind c that println! took"],
+    },
+    // txp2 class S: a parameter a tail `if` doesn't return names the other
+    // inputs the signature ties to the result: `choose<'a>(x: &'a mut
+    // String, y: &'a String, f: bool) -> &'a String` ties x and y (not f).
+    TooltipExpect {
+        name: "known_bugs/1732_stored_loan_kinds",
+        must_contain: &["x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result"],
+        must_not_contain: &["The signature ties two input references to the result lifetime"],
     },
     // txp2 class C1: a copy through a reference says where it goes: `let _
     // = (*first, *second);` builds a tuple from `copy (*first)` (MIR's

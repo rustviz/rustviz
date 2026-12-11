@@ -3515,11 +3515,16 @@ pub fn event_dot_tied_param_note(my_name: &String, lifetime: &str, inputs: TiedI
     if inputs.nested {
         return format!("{input} isn't returned on this path. The signature ties references carried by the inputs to the result lifetime {lifetime}, so the caller keeps their referents borrowed while it uses the result.");
     }
-    let (which, kept) = match (inputs.count, inputs.total) {
-        (1, _) => ("this input", "it"),
-        (2, 2) => ("both inputs", "both"),
-        (2, _) => ("two input references", "both"),
-        _ => ("these inputs", "them"),
+    // (txp2: some of several inputs, by name where the signature binds
+    // each: "ties x and y", not only "two input references".)
+    let named = (inputs.names.len() == inputs.count).then(|| join_names(&inputs.names.iter().map(|n| styled_name_html(n)).collect::<Vec<_>>()));
+    let (which, kept) = match (inputs.count, inputs.total, named) {
+        (1, ..) => ("this input".to_owned(), "it"),
+        (2, 2, _) => ("both inputs".to_owned(), "both"),
+        (2, _, Some(names)) => (names, "both"),
+        (2, _, None) => ("two input references".to_owned(), "both"),
+        (_, _, Some(names)) if inputs.count < inputs.total => (names, "them"),
+        _ => ("these inputs".to_owned(), "them"),
     };
     format!(
         "{input} isn't returned on this path. The signature ties {which} to the result lifetime {lifetime}, so the caller keeps {kept} borrowed while it uses the result."

@@ -1032,12 +1032,15 @@ pub struct BorrowVia {
 }
 
 /// Direct reference parameters tied to this result lifetime.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TiedInputs {
     pub reassigned: bool,
     pub count: usize,
     pub total: usize,
     pub nested: bool,
+    /// txp2: the tied parameters' names, in the signature's order, where
+    /// each is a plain binding (`x`, `y` of `choose(x, y, f)`).
+    pub names: Vec<String>,
 }
 
 /// Which arguments of a call a returned reference's lifetime is tied

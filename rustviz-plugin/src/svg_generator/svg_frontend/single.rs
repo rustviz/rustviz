@@ -5058,11 +5058,16 @@ fn mir_tied_ref_params<'tcx>(
     }
     let tied_input = |t: ty::Ty<'tcx>| t.walk().any(|g| g.as_region().is_some_and(|r| regions.contains(&r)));
     let outer_tied = |t: ty::Ty<'tcx>| matches!(t.kind(), ty::Ref(r, ..) if regions.contains(r));
+    // (txp2: the tied parameters by name, where each is a plain binding.)
+    let names: Vec<String> = tcx.hir_body_owned_by(def_id).params.iter().zip(sig.inputs()).filter(|(_, t)| tied_input(**t))
+        .map(|(p, _)| match p.pat.kind { PatKind::Binding(_, _, ident, None) => Some(ident.to_string()), _ => None })
+        .collect::<Option<Vec<_>>>().unwrap_or_default();
     let base_inputs = crate::svg_generator::data::TiedInputs {
         count: sig.inputs().iter().filter(|t| tied_input(**t)).count(),
         total: sig.inputs().len(),
         reassigned: false,
         nested: sig.inputs().iter().any(|t| tied_input(*t) && !outer_tied(*t)),
+        names,
     };
     let mut out = BTreeMap::new();
     for (param, ty) in tcx.hir_body_owned_by(def_id).params.iter().zip(sig.inputs()) {
@@ -5072,7 +5077,7 @@ fn mir_tied_ref_params<'tcx>(
         let reassigned = body.basic_blocks.iter().flat_map(|b| &b.statements).any(|s| {
             matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(local))
         });
-        out.insert(local, (name.clone(), crate::svg_generator::data::TiedInputs { reassigned, ..base_inputs }));
+        out.insert(local, (name.clone(), crate::svg_generator::data::TiedInputs { reassigned, ..base_inputs.clone() }));
     }
     out
 }
