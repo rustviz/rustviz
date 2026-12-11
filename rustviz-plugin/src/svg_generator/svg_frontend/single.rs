@@ -6719,11 +6719,24 @@ fn stroke_loan_lines(
     // pattern doesn't match, must not take the other path's holders.)
     let in_state = |(_, c): &(usize, &crate::facts::table::Cell)| permission_of(Ok(*c)) == *state;
     let end = rows.end;
+    let start = rows.start;
     let mut cells: Vec<(usize, &crate::facts::table::Cell)> = rows.filter_map(cell_at).filter(in_state).collect();
     // (A stroke whose rows have no cell on its lane, an arm's rows drawn on
     // the trunk, stands for the next cell in its state: its end row's.)
     if cells.is_empty() {
         cells.extend(cell_at(end).filter(in_state));
+    }
+    // (txp1 class 3, OWN.C4: an arm's entry slant, whose lane's cells are
+    // already the arm's (`if let Some(q) = y` moved y's payload), stands for
+    // the state it leaves the fork in: the latest cell in its state on the
+    // lane it forks from, at or above its first row.)
+    let mut parent = lane.clone();
+    while cells.is_empty() && !parent.is_empty() {
+        parent = parent.parent();
+        cells.extend((0..=start).rev().find_map(|r| {
+            let cref = place.cell_after.get(&(parent.clone(), r))?;
+            Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
+        }).filter(in_state));
     }
     let me = rap.name();
     let mut lines = Vec::new();

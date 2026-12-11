@@ -32766,6 +32766,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["This segment leads into the if branch. s may have been moved out, so it can't be used here"],
         must_not_contain: &["This segment leads into the if branch. The borrow checker can't prove that s holds a value here"],
     },
+    // txp1 class 3 (OWN.C4): the slant into the `if let` arm states the
+    // loan y's value carries there (`y = { let r3 = &mut c; Some(r3) }` at
+    // L44: c), and the partly moved stroke names the moved payload's
+    // referent at that row only, never the earlier value's `w`.
+    TooltipExpect {
+        name: "assign_block_reborrow_1486",
+        must_contain: &[
+            "This segment leads into the if let branch. y holds a value. The borrow checker keeps c borrowed while y is in use",
+            "y is partially moved: at L45, the Some payload of y (a reference to c (reborrowed through *r3)) was moved to q, so y can't be used as a whole",
+        ],
+        must_not_contain: &["=This segment leads into the if let branch. y holds a value", "or w)"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
