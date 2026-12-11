@@ -119,11 +119,22 @@ struct LendByOut<'a> {
     stored_through: Option<String>,
 }
 
+/// One reason logged for a loan ending on this dot (`dot_borrow_end_reconcile_reasons`).
+struct ReasonEntry {
+    loan: usize,
+    index: usize,
+    text: String,
+    kind: StmtKind,
+    lu_holder: Option<String>,
+    /// Holder (or region owner) named by the underlying `EndWhy`, if any.
+    why_holder: Option<String>,
+}
+
 /// Shared per-`Fx::BorrowEnd | Fx::HoldEnd` context across all `b.ends` entries.
 struct BorrowEndCtx {
     holder_kinds: BTreeSet<LoanKind>,
     stated: usize,
-    reason_log: Vec<(usize, usize, String, StmtKind, Option<String>)>,
+    reason_log: Vec<ReasonEntry>,
     placed_reasons: Vec<(usize, usize, usize, String, StmtKind, Option<String>)>,
     line_arrives: bool,
 }
@@ -3316,7 +3327,7 @@ impl<'a> Ctx<'a> {
         // (intO §5.2: each end's reasons, by loan, as stated and as
         // left out where another loan's reason said the same; and
         // the lines that state them. Named per loan below.)
-        let mut reason_log: Vec<(usize, usize, String, StmtKind, Option<String>)> = Vec::new();
+        let mut reason_log: Vec<ReasonEntry> = Vec::new();
         let mut placed_reasons: Vec<(usize, usize, usize, String, StmtKind, Option<String>)> = Vec::new();
         // (Whether the place's line is at the mark: a stroke of
         // the mark's lane covers its row, or the place gets its
@@ -4193,7 +4204,9 @@ impl<'a> Ctx<'a> {
                     EndWhy::LastUse(h, line) | EndWhy::Named(h, line) if *line == b.row && matches!(why, EndWhy::LastUse(..)) => Some(h.name.clone()),
                     _ => None,
                 };
-                if !matches!(why, EndWhy::Region(_)) { reason_log.push((end.loan, index, text.clone(), wk.clone(), lu_holder)); }
+                if !matches!(why, EndWhy::Region(_)) {
+                    reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
+                }
                 match why {
                     EndWhy::Region(_) => match end_lines.last_mut() {
                         Some((line, lmeta)) => {
@@ -4476,13 +4489,27 @@ impl<'a> Ctx<'a> {
                         continue;
                     }
                 }
+                // (trim1: when this column is the holder and this end's own
+                // lines already name it as holder or user of this borrow,
+                // "h held this borrow." restates the same fact.)
+                if let EndWhy::Held(h) = why {
+                    if self.owns(h) && end_lines.iter().any(|(l, _)| {
+                        (l.starts_with(&format!("{n}'s ")) && l.contains("borrow"))
+                            || l.contains(&format!("{n} was last used at L"))
+                            || l.contains(&format!(" in {n} on this path"))
+                            || l.contains(&format!("after {n}'s last use"))
+                    }) {
+                        told = true;
+                        continue;
+                    }
+                }
                 let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                 let lu_holder = match why {
                     EndWhy::LastUse(h, line) if *line == b.row => Some(h.name.clone()),
                     _ => None,
                 };
                 told = true;
-                reason_log.push((end.loan, index, text.clone(), wk.clone(), lu_holder));
+                reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
                 if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
             }
             // (txp2: nor where the end's one sentence already says when,
@@ -4490,7 +4517,7 @@ impl<'a> Ctx<'a> {
             if !told && !(b.lender_ends.contains(&index) && end_lines.iter().any(|(l, _)| l.contains(" took ends "))) {
                 for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
                     let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
-                    reason_log.push((end.loan, index, text.clone(), wk.clone(), None));
+                    reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder: None, why_holder: None });
                     if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
                 }
             }
@@ -4573,8 +4600,8 @@ impl<'a> Ctx<'a> {
             let (placed, pmeta, is_panic) = on_end_path_meta(self.body, self.table, end, b.row, text, emeta);
             if !pmeta.qualifiers.is_empty() && end_path_qualifier(self.body, end, b.row).is_some() { path_placed.insert(lines.len()); }
             if is_panic { panic_placed.insert(lines.len()); }
-            if let Some((_, _, _, wk, lu_h)) = reason_log.iter().find(|(loan, i, t, _, _)| *loan == end.loan && *i == index && *t == raw_text) {
-                placed_reasons.push((lines.len(), end.loan, index, raw_text, wk.clone(), lu_h.clone()));
+            if let Some(entry) = reason_log.iter().find(|r| r.loan == end.loan && r.index == index && r.text == raw_text) {
+                placed_reasons.push((lines.len(), end.loan, index, raw_text, entry.kind.clone(), entry.lu_holder.clone()));
             }
             push_meta(lines, metas, placed, pmeta);
         }
@@ -4606,23 +4633,77 @@ impl<'a> Ctx<'a> {
         // reason which borrow it is about: one sentence per loan,
         // the loan named by its lender and the line it was made
         // on (and column, where one line makes two of one place).
+        // (Only a reason that doesn't name its borrow itself, "this
+        // borrow": "The old h.0's shared borrow of b ends …" does.)
+        let vague = |text: &str| { let t = text.to_lowercase(); t.contains("this borrow") || t.contains("the borrow") || t.contains("so it ends") };
+        // (The lender as the end's other clauses name it: the
+        // projected place, the column, the data behind a
+        // reference, the caller's value; never a MIR name, G1.)
+        let lender_of = |loan: usize, index: usize| -> Option<(String, usize, usize)> {
+            let info = self.table.loan(self.body.function, loan)?;
+            let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &self.body.model.ends[index].lender {
+                Some(Lender::Column(name @ Endpoint::Place(_))) => Some(styled_name_html(self.body.model.endpoint_wording(name))),
+                Some(Lender::Deref(name @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(self.body.model.endpoint_wording(name)))),
+                Some(lender) if lender.is_caller() => Some("the caller's value".to_owned()),
+                _ => None,
+            })?;
+            Some((lender, info.line, info.col))
+        };
+        // (trim1: count only loans that still carry an unexplained/vague
+        // reason nameable by `lender_of`; a mark with at most one such loan
+        // needs no "For the … borrow of … made at Ln:" prefix.)
         let mut by_loan: BTreeMap<usize, BTreeSet<&String>> = BTreeMap::new();
-        for (loan, _, text, _, _) in &reason_log { by_loan.entry(*loan).or_default().insert(text); }
-        if by_loan.len() > 1 && by_loan.values().collect::<BTreeSet<_>>().len() > 1 {
-            // (The lender as the end's other clauses name it: the
-            // projected place, the column, the data behind a
-            // reference, the caller's value; never a MIR name, G1.)
-            let lender_of = |loan: usize, index: usize| -> Option<(String, usize, usize)> {
-                let info = self.table.loan(self.body.function, loan)?;
-                let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &self.body.model.ends[index].lender {
-                    Some(Lender::Column(name @ Endpoint::Place(_))) => Some(styled_name_html(self.body.model.endpoint_wording(name))),
-                    Some(Lender::Deref(name @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(self.body.model.endpoint_wording(name)))),
-                    Some(lender) if lender.is_caller() => Some("the caller's value".to_owned()),
-                    _ => None,
-                })?;
-                Some((lender, info.line, info.col))
+        let mut loan_index: BTreeMap<usize, usize> = BTreeMap::new();
+        for r in &reason_log {
+            if vague(&r.text) && lender_of(r.loan, r.index).is_some() {
+                by_loan.entry(r.loan).or_default().insert(&r.text);
+                loan_index.entry(r.loan).or_insert(r.index);
+            }
+        }
+        // (trim1: also skip the prefix when every loan's vague reasons name a
+        // distinct holder, any holderless reason is shared across them, and
+        // every loan's lender is already named elsewhere on this tooltip.)
+        let distinguished_by_holder = if by_loan.len() > 1 && by_loan.values().collect::<BTreeSet<_>>().len() > 1 {
+            let mut per_loan_holders: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
+            let mut holderless_texts: BTreeSet<&str> = BTreeSet::new();
+            for r in &reason_log {
+                if !by_loan.contains_key(&r.loan) || !vague(&r.text) { continue; }
+                if let Some(h) = r.why_holder.as_deref() {
+                    per_loan_holders.entry(r.loan).or_default().insert(h);
+                } else {
+                    holderless_texts.insert(r.text.as_str());
+                }
+            }
+            let all_have_holder = by_loan.keys().all(|l| per_loan_holders.get(l).is_some_and(|hs| !hs.is_empty()));
+            let total_holders: usize = per_loan_holders.values().map(BTreeSet::len).sum();
+            let unique_holders: BTreeSet<&str> = per_loan_holders.values().flat_map(|hs| hs.iter().copied()).collect();
+            let placed_at: BTreeSet<usize> = placed_reasons.iter().map(|(at, ..)| *at).collect();
+            let other_lines: Vec<&str> = lines.iter().enumerate()
+                .filter(|(i, _)| !placed_at.contains(i))
+                .map(|(_, l)| l.as_str()).collect();
+            let lender_named = |loan: usize, index: usize| -> bool {
+                if self.body.model.ends[index].lender.as_ref().is_some_and(Lender::is_caller) {
+                    return other_lines.iter().any(|l| l.contains("caller"));
+                }
+                let Some((lender_html, _, _)) = lender_of(loan, index) else { return false };
+                if let Some(ref_html) = lender_html.strip_prefix("the data behind ") {
+                    let star_html = styled_name_html(&format!("*{}", strip_html_spans(ref_html)));
+                    let pts = format!("{ref_html} points to");
+                    let thru = format!("through {ref_html}");
+                    let to_star = format!("to {star_html}");
+                    return other_lines.iter().any(|l| l.contains(&lender_html) || l.contains(&pts) || l.contains(&thru) || l.contains(&to_star));
+                }
+                other_lines.iter().any(|l| l.contains(&lender_html))
             };
-            let lenders: Vec<(usize, Option<(String, usize, usize)>)> = reason_log.iter().map(|(loan, index, ..)| (*loan, lender_of(*loan, *index))).collect();
+            all_have_holder
+                && total_holders == unique_holders.len()
+                && holderless_texts.len() <= 1
+                && loan_index.iter().all(|(&loan, &index)| lender_named(loan, index))
+        } else {
+            false
+        };
+        if by_loan.len() > 1 && by_loan.values().collect::<BTreeSet<_>>().len() > 1 && !distinguished_by_holder {
+            let lenders: Vec<(usize, Option<(String, usize, usize)>)> = reason_log.iter().map(|r| (r.loan, lender_of(r.loan, r.index))).collect();
             let loan_words = |loan: usize, index: usize| -> Option<(String, bool, String)> {
                 let info = self.table.loan(self.body.function, loan)?;
                 let (lender, line, col) = lender_of(loan, index)?;
@@ -4649,9 +4730,6 @@ impl<'a> Ctx<'a> {
                 };
                 on_end_path_meta(self.body, self.table, &self.body.model.ends[index], b.row, full, LineMeta::kind(kind))
             };
-            // (Only a reason that doesn't name its borrow itself, "this
-            // borrow": "The old h.0's shared borrow of b ends …" does.)
-            let vague = |text: &str| { let t = text.to_lowercase(); t.contains("this borrow") || t.contains("the borrow") || t.contains("so it ends") };
             metas.resize(lines.len(), LineMeta::default());
             for (at, loan, index, text, wk, lu_h) in &placed_reasons {
                 if vague(text) {
@@ -4664,11 +4742,11 @@ impl<'a> Ctx<'a> {
             // (A loan whose reason another loan's line said first: its
             // own sentence, after that one.)
             let mut seen: BTreeSet<(usize, String)> = placed_reasons.iter().map(|(_, loan, _, text, ..)| (*loan, text.clone())).collect();
-            for (loan, index, text, wk, lu_h) in &reason_log {
-                if !vague(text) || !seen.insert((*loan, text.clone())) { continue; }
-                let (line, pmeta, is_panic) = named(*loan, *index, text, wk, lu_h);
+            for r in &reason_log {
+                if !vague(&r.text) || !seen.insert((r.loan, r.text.clone())) { continue; }
+                let (line, pmeta, is_panic) = named(r.loan, r.index, &r.text, &r.kind, &r.lu_holder);
                 if has_rendered(lines, metas, &rendered_line(&line, &pmeta)) { continue; }
-                let after = placed_reasons.iter().filter(|(_, _, _, t, ..)| t == text).map(|(at, ..)| *at + 1).max().unwrap_or(lines.len());
+                let after = placed_reasons.iter().filter(|(_, _, _, t, ..)| *t == r.text).map(|(at, ..)| *at + 1).max().unwrap_or(lines.len());
                 let at = after.min(lines.len());
                 metas.resize(lines.len(), LineMeta::default());
                 lines.insert(at, line);
@@ -4676,7 +4754,7 @@ impl<'a> Ctx<'a> {
                 *path_placed = path_placed.iter().copied().map(|i| if i >= at { i + 1 } else { i }).collect();
                 *panic_placed = panic_placed.iter().copied().map(|i| if i >= at { i + 1 } else { i }).collect();
                 for p in placed_reasons.iter_mut() { if p.0 >= at { p.0 += 1; } }
-                if end_path_qualifier(self.body, &self.body.model.ends[*index], b.row).is_some() { path_placed.insert(at); }
+                if end_path_qualifier(self.body, &self.body.model.ends[r.index], b.row).is_some() { path_placed.insert(at); }
                 if is_panic { panic_placed.insert(at); }
             }
         }

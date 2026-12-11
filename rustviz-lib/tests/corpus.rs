@@ -76466,3 +76466,76 @@ fn txfix9_projected_call_result_into_staging_temporary() {
         &["When this operand is evaluated, field name of the value returned by pair is moved into the temporary created by (0, pair().name)"],
         &["When this operand is evaluated, the value returned by pair is moved into"]);
 }
+
+// trim1 Goal 1: drop "h held this borrow." when the same tooltip already names h
+// as a holder or user of that borrow (e.g. own holder end + last use, "while h
+// is in use", "its holder h doesn't use it again", or "until h's last use").
+// Keep it where nothing else on that tooltip names h as that borrow's holder.
+#[test]
+fn trim1_drops_redundant_held_this_borrow() {
+    // Own-column holder end + last use on aliasing1 a@L6: a's own borrow end
+    // already names a and x; dropping "a held this borrow." also leaves only
+    // one unexplained loan (a's borrow by b) so its "For the …:" prefix goes too.
+    let aliasing1 = run_with_local_backend("aliasing1").timeline_panel_string();
+    check_review_tip(&aliasing1, "a@L6:dot:",
+        &["a's immutable borrow ends; this is the borrow of x.",
+          "a was last used at L4 on this path.",
+          "a is no longer immutably borrowed.",
+          "This borrow ends when println! returns.",
+          "b held this borrow."],
+        &["a held this borrow.",
+          "For the shared borrow of x made at L3:",
+          "For the shared borrow of a made at L4:"]);
+    // Control: x@L6 has no other sentence naming a, so "a held this borrow." stays.
+    check_review_tip(&aliasing1, "x@L6:dot:",
+        &["x's value is no longer immutably borrowed.", "This borrow ends when println! returns.", "a held this borrow."],
+        &[]);
+    // Control: borrow_end_nll rb@L60 names n only as lender of rb's borrow, not
+    // as holder of z's borrow, so "For the mutable borrow of z made at L55: n held this borrow." stays.
+    cn2_pin("borrow_end_nll", "rb@L60:dot",
+        &["For the mutable borrow of z made at L55: n held this borrow."],
+        &[]);
+    // "while m is in use" already names m on edition2024/rv3_1955_13 v@L15.
+    let rv1955 = run_with_local_backend("edition2024/rv3_1955_13").timeline_panel_string();
+    check_review_tip(&rv1955, "v@L15:dot:",
+        &["v stays borrowed while m is in use.", "On the Else path: v's resource is no longer mutably borrowed."],
+        &["m held this borrow."]);
+    // "its holder refs doesn't use it again on this path" already names refs.
+    let q_occ = run_with_local_backend("holder_occupancy_q_occ").timeline_panel_string();
+    check_review_tip(&q_occ, "a@L12:dot:",
+        &["The borrow ended here; its holder refs doesn't use it again on this path."],
+        &["refs held this borrow."]);
+    // "until right's last use" already names right on rv3_1957_shared_payload_swap.
+    cn2_pin("rv3_1957_shared_payload_swap", "",
+        &["The borrow checker kept it borrowed until right's last use"],
+        &["right held this borrow."]);
+}
+
+// trim1 Goal 2: drop "For the … borrow of … made at Ln:" (and "For the caller's … borrow:")
+// when the mark carries only one loan that still needs a reason, or when every loan's
+// reason already distinguishes it by holder name and every lender is already named.
+#[test]
+fn trim1_drops_redundant_for_the_borrow_prefixes() {
+    // Only one unexplained loan: iterator's exhaustion sentence already names
+    // the iterator's borrow of *a, leaving only the caller's borrow.
+    let adapter = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    check_review_tip(&adapter, "a@L22:dot:",
+        &["When the iterator runs out of items, the `for` loop's borrow of the data behind a ends.",
+          "This borrow was last used at L20 by a on this path; the caller's value stays borrowed."],
+        &["For the caller's mutable borrow:"]);
+    // Loans distinguished by holder name (r1 vs r2) on the same lender s.
+    let c4_06 = run_with_local_backend("book/c4_06_nll_shared_then_mut").timeline_panel_string();
+    check_review_tip(&c4_06, "s@L5:dot:",
+        &["s's resource is no longer immutably borrowed.",
+          "This borrow ends when println! returns.",
+          "r1 uses this borrow for the last time here.",
+          "r2 uses this borrow for the last time here."],
+        &["For the shared borrow of s made at L3:",
+          "For the shared borrow of s made at L4:"]);
+    // Control: multiple loans held by the same holder (h.r) keep their prefixes
+    // (also covered by into_one_dot_ending_several_loans_names_each_loan).
+    cn2_pin("known_bugs/1604_field_two_lender_repoint", "h@L80:dot",
+        &["For the shared borrow of s made at L78: h.r is given another reference here",
+          "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow"],
+        &[]);
+}

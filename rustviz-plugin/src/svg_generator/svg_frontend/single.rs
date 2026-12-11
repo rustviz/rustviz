@@ -3866,6 +3866,7 @@ fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNo
             }
         }
     }
+    drop_redundant_held_lines(&mut items);
     if let Some(i) = items.iter().position(|(_, m)| m.trailing_note) {
         let (note, nmeta) = items.remove(i);
         match items.as_mut_slice() {
@@ -4040,6 +4041,105 @@ fn on_end_path_meta(body: &SingleBody, table: &StateTable, end: &crate::facts::d
     (text, meta, false)
 }
 
+/// trim1: drop unprefixed "`h` held this borrow." clauses when another clause on
+/// the same tooltip already names `h` as a holder or user of that borrow (or is
+/// an earlier identical "`h` held this borrow." on the same path condition),
+/// absorbing any statement tokens into the surviving clause so contract checks
+/// keep the end's tag.
+fn drop_redundant_held_lines(items: &mut Vec<(String, LineMeta)>) {
+    fn rsplit_outside_spans<'a>(s: &'a str, needle: &str) -> Option<(&'a str, &'a str)> {
+        let span = crate::svg_generator::hover_messages::SPAN_BEGIN;
+        let mut i = 0;
+        let mut last = None;
+        while i < s.len() {
+            if s[i..].starts_with(span) {
+                i += span.len();
+                continue;
+            }
+            if s[i..].starts_with(needle) { last = Some(i); }
+            i += s[i..].chars().next().map_or(1, char::len_utf8);
+        }
+        let pos = last?;
+        Some((&s[..pos], &s[pos + needle.len()..]))
+    }
+
+    fn parse_held(text: &str, rendered: &str) -> Option<(String, String)> {
+        if text.starts_with("For the ") || rendered.contains("For the ") { return None; }
+        let r_before = rendered.strip_suffix(" held this borrow.")?;
+        let (cond, who) = if let Some((q, w)) = rsplit_outside_spans(r_before, ": ") {
+            (q, w)
+        } else if r_before.starts_with("If ") || r_before.starts_with("On ") {
+            rsplit_outside_spans(r_before, ", ")?
+        } else {
+            ("", r_before)
+        };
+        if who.is_empty() { return None; }
+        let norm_cond = strip_html_spans(cond).trim().trim_end_matches([':', ',']).trim().to_owned();
+        Some((norm_cond, who.to_owned()))
+    }
+
+    fn names_holder_or_user(other: &str, who: &str) -> bool {
+        let h_lc = lower_first(who);
+        // Check each holder phrase in `who` (e.g. "`a` or `b`").
+        who.split(" or ").all(|part| {
+            let p = part.trim();
+            let p_lc = lower_first(p);
+            if p.is_empty() { return false; }
+            other.contains(&format!("while {p_lc} is in use"))
+                || other.contains(&format!("while {p} is in use"))
+                || other.contains(&format!("{p} was last used at L"))
+                || other.contains(&format!(" by {p_lc} on this path"))
+                || other.contains(&format!("after {p_lc}'s last use"))
+                || other.contains(&format!("until {p_lc}'s last use"))
+                || other.contains(&format!("{p} uses this borrow for the last time here"))
+                || other.contains(&format!("its holder {p_lc} doesn't use it again"))
+                || other.contains(&format!("its holder, {p_lc}, doesn't use it again"))
+                || other.contains(&format!("{p} doesn't use this borrow again"))
+                || other.contains(&format!("{p} isn't used while it holds this borrow"))
+                || other.contains(&format!("{p} is given another reference here"))
+                || other.contains(&format!("{p} no longer borrows "))
+                || other.contains(&format!("{p_lc} no longer borrows "))
+                || other.contains(&format!("borrowed by {p_lc};"))
+                || other.contains(&format!("borrowed by {p_lc}."))
+                || other.contains(&format!("borrowed by {p_lc} "))
+                || other.ends_with(&format!("borrowed by {p_lc}"))
+                || other.contains(&format!("{p}'s immutable borrow ends"))
+                || other.contains(&format!("{p}'s mutable borrow ends"))
+                || other.contains(&format!("{p}'s shared borrow ends"))
+        }) && !h_lc.is_empty()
+    }
+
+    let rendered: Vec<String> = items.iter().map(|(t, m)| rendered_line(t, m)).collect();
+    let parsed: Vec<Option<(String, String)>> = items.iter().zip(&rendered)
+        .map(|((t, _), r)| parse_held(t, r))
+        .collect();
+    let mut absorb_into: Vec<Option<usize>> = vec![None; items.len()];
+    for i in 0..items.len() {
+        let Some((cond, who)) = &parsed[i] else { continue };
+        // 1. Another non-held sentence on this tooltip already names `who` as holder/user.
+        let holder_line = (0..items.len()).find(|&j| j != i && parsed[j].is_none() && names_holder_or_user(&rendered[j], who));
+        if let Some(j) = holder_line {
+            absorb_into[i] = Some(j);
+            continue;
+        }
+        // 2. An earlier kept held-line on this tooltip states the same holder under the same path condition.
+        let dup_line = (0..i).find(|&j| absorb_into[j].is_none()
+            && parsed[j].as_ref().is_some_and(|(cj, wj)| cj == cond && lower_first(wj) == lower_first(who)));
+        if let Some(j) = dup_line {
+            absorb_into[i] = Some(j);
+        }
+    }
+    if absorb_into.iter().all(Option::is_none) { return; }
+    for i in 0..items.len() {
+        if let Some(target) = absorb_into[i] {
+            let tokens = items[i].1.tokens.clone();
+            absorb_tokens(&mut items[target].1.tokens, &tokens);
+        }
+    }
+    let mut idx = 0usize;
+    items.retain(|_| { let keep = absorb_into[idx].is_none(); idx += 1; keep });
+}
+
 fn end_why_stmt(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw_model::EndOccurrence, column: &[crate::facts::PlaceId], row: usize) -> Option<(String, StmtKind)> {
     let text = end_why_line(body, why, end, column, row)?;
     let kind = match why {
@@ -4048,6 +4148,20 @@ fn end_why_stmt(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: 
         _ => StmtKind::Plain,
     };
     Some((text, kind))
+}
+
+/// Holder (or region owner) named by `why` in its rendered sentence, if any.
+fn end_why_holder(why: &crate::facts::draw_model::EndWhy) -> Option<String> {
+    use crate::facts::draw_model::EndWhy;
+    match why {
+        EndWhy::LastUse(h, _) | EndWhy::Named(h, _) | EndWhy::LastUsedAt(h, _)
+        | EndWhy::Unused(h) | EndWhy::Replaced(h) | EndWhy::Overwritten(h)
+        | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) => Some(h.name.clone()),
+        EndWhy::TupleWhole(_, tuple) => Some(tuple.clone()),
+        EndWhy::Region(r) => Some(r.clone()),
+        EndWhy::Exhausted(_) => Some("<iterator>".to_owned()),
+        EndWhy::CallReturns(..) => None,
+    }
 }
 
 /// REL.C3's clause for one reason an end is here (`EndWhy`), on a mark of
