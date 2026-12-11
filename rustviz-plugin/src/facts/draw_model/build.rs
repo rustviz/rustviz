@@ -5566,6 +5566,9 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
             .flat_map(move |b| b.ends.iter().map(move |&i| (p.place_ix.0, i)))).collect();
     for (id, end) in end_occurrences.iter().enumerate() {
         if end.reason != EndReason::LoanEnds || !matches!(end.endpoint, EndEndpoint::LenderOnly) || end.folded { continue; }
+        // (txfix8 item 1: not a copy of a reference passed by value,
+        // `Box::new(rx)`: that call borrowed nothing, so no end is its.)
+        if facts.loans.iter().any(|l| l.loan == end.loan && l.by_value_argument) { continue; }
         // (The place lent: a `Lender::Deref` is the reference, its loan of
         // what that points to, `*rows`.)
         let Some(mut lent) = end.lender.as_ref().and_then(Lender::place_endpoint).and_then(Endpoint::place).cloned() else { continue };

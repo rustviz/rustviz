@@ -1234,7 +1234,7 @@ fn attach_column_returns_and_release_notes(
             // (REL.C3: whose last use or store ends it, `EndWhy`.)
             use crate::facts::draw_model::EndWhy;
             let mut said_holder = named.is_some();
-            for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
+            for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..))) {
                 let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                 said_holder = true;
                 let (text, meta) = apply_cond(text, wk);

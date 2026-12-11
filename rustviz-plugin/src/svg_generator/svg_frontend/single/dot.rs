@@ -2073,6 +2073,16 @@ impl<'a> Ctx<'a> {
                         // stated by the column's own lend, `field_through`.)
                         if part.is_some() && !loans.is_empty() && loans.is_subset(&loop_long)
                             && self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Borrow)) { continue; }
+                        // (txfix8 item 1: a copy of this reference passed by
+                        // value, `Box::new(rx)`'s implicit `&*rx`: the call
+                        // borrows nothing; what it gets is a copy of the
+                        // reference, and the call icon says what is passed.)
+                        if !loans.is_empty() && loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.by_value_argument)) {
+                            let copied = hm::event_dot_ref_copied(name, self.rap.points_to_copy());
+                            if !lines.contains(&copied) { lines.push(copied); }
+                            if !ds.events.contains(&"duplicate") { ds.events.push("duplicate"); }
+                            continue;
+                        }
                         if !lends.iter().any(|(_, k, t, _, _, l)| *k == kind && *t == target
                             && (deref || loans.is_empty() || l.is_empty() || !l.is_disjoint(&loans))) {
                             lends.push((holder.clone(), kind, target, value_type, key, loans));
@@ -3241,14 +3251,16 @@ impl<'a> Ctx<'a> {
             // A loan propagated into a stored value is not a
             // borrow of this destination. Only the loan's actual
             // issuance on this lender permits a fallback clause.
+            // (txfix8 item 1: not a copy of this reference passed by
+            // value, `Box::new(rx)`, which borrows nothing.)
             && b.loans.iter().any(|&loan| self.table.loan(self.body.function, loan)
-                .is_some_and(|info| info.issue == b.at && b.at.is_some()
+                .is_some_and(|info| info.issue == b.at && b.at.is_some() && !info.by_value_argument
                     && info.lender_local.is_some_and(|local| self.place.locals.contains(&local)))) {
             // (The kind of the loans issued here, `&mut self` for
             // `push_str`: the cell after a call that ended them
             // lends nothing.)
             let issued: Vec<_> = b.loans.iter().filter_map(|&loan| self.table.loan(self.body.function, loan))
-                .filter(|info| info.issue == b.at && info.lender_local.is_some_and(|local| self.place.locals.contains(&local))).collect();
+                .filter(|info| info.issue == b.at && !info.by_value_argument && info.lender_local.is_some_and(|local| self.place.locals.contains(&local))).collect();
             let exclusive = if issued.is_empty() {
                 after_cell.is_some_and(|c| c.lent.iter().any(|l| LoanKind::from(l.kind).exclusive()))
             } else { issued.iter().any(|info| LoanKind::from(info.kind).exclusive()) };
@@ -3347,6 +3359,10 @@ impl<'a> Ctx<'a> {
             // parameter's caller loan, is that loan's: its holder's
             // last use isn't a use of this column's borrow.)
             if holder.is_none() && !lender_side && !end.columns.contains(name) { continue; }
+            // (txfix8 item 1: a copy of this reference passed by value,
+            // `Box::new(rx)`'s implicit `&*rx`: the call borrowed nothing,
+            // so its end is no end of a borrow of what rx points to.)
+            if holder.is_none() && self.table.loan(self.body.function, end.loan).is_some_and(|i| i.by_value_argument) { continue; }
             // (txp2: a call's own borrow of a part of this column, `b.age`
             // in `println!("{}", b.age)`, ending when the call returns, is
             // stated on the deepest drawn column that holds the part: not
@@ -4075,11 +4091,18 @@ impl<'a> Ctx<'a> {
                     // (clfix1: through a shared reference the place stays
                     // immutably borrowed by the reference's own loan: only
                     // the operation's reborrow ends.)
+                    // (txfix8 item 2: "stays borrowed through r" only while
+                    // r's own reference is in use after this mark, rustc's
+                    // liveness on this path: at r's last use its loan ends
+                    // too, `assert_eq!(shared.left, read)` as shared's last
+                    // use. That end is said by r's own sentences.)
                     _ if part.is_some() && !mutable && self.rap.is_ref() && !self.rap.is_mutref() => {
                         let p = styled_name_html(part.as_ref().expect("checked"));
+                        let stays = after_cell.is_some_and(|c| c.reference_live() == Some(true))
+                            .then(|| format!("; {p} stays borrowed through {}", styled_name_html(&name))).unwrap_or_default();
                         push_end_plain(&mut end_lines, match borrower.as_ref() {
-                            Some(b) => format!("The shared borrow of {p} that {} took ends; {p} stays borrowed through {}", hm::borrower_html(b), styled_name_html(&name)),
-                            None => format!("This shared reborrow of {p} ends; {p} stays borrowed through {}", styled_name_html(&name)),
+                            Some(b) => format!("The shared borrow of {p} that {} took ends{stays}", hm::borrower_html(b)),
+                            None => format!("This shared reborrow of {p} ends{stays}"),
                         });
                     }
                     _ if part.is_some() => {

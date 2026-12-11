@@ -37340,9 +37340,14 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
         assert!(dots_with_all(&timeline, &["On an alternative control-flow path from this row", &format!("borrow of {lender} ends")]).is_empty(),
             "the G6 head-row wording is back for {lender}");
     }
-    // D39: migrated; the `break` arm's end names the iterator as the holder last used at the head (D12).
-    let d_ends: Vec<f64> = dots_with_all(&timeline, &["v's resource is no longer immutably borrowed", "The borrow ended after the `for` loop's iterator's last use at L19 on this path"])
+    // D39: migrated; the `break` arm's end names the holder last used (D12).
+    // (txfix8 item 3: d, not the iterator. `next()`'s result is tied to the
+    // iterator (`Iter<'a, String>::Item = &'a String`), so d keeps the loan
+    // and reads it at L20 (`d.len()`), after the head's `next()` at L19.)
+    let d_ends: Vec<f64> = dots_with_all(&timeline, &["v's resource is no longer immutably borrowed", "The borrow ended after d's last use at L20 on this path"])
         .into_iter().map(|p| p.1).collect();
+    assert!(dots_with_all(&timeline, &["The borrow ended after the `for` loop's iterator's last use at L19"]).is_empty(),
+        "the iterator's use at the head is not the loan's last on the `break` path");
     let (brk, cont) = (code_row_y(&code, "0 => break,"), code_row_y(&code, "1 => continue,"));
     assert!(d_ends.iter().any(|y| (y - brk).abs() < 1.0), "d's borrow doesn't end in the `break` arm (y={brk}): {d_ends:?}");
     assert!(d_ends.iter().all(|y| (y - cont).abs() > 1.0), "d's borrow ends in the `continue` arm (y={cont}): {d_ends:?}");
@@ -37403,7 +37408,12 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
     // D39: migrated; the iterator's loan ends on the leaving path as soon as the `if` arm is
     // entered (the iterator's last use is the loop head), so it is stated on the `if` row for
     // that path (D12 wording).
-    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "ended after the `for` loop's iterator's last use at"]);
+    // (txfix8 item 3: a, read at L8, and d, read at L16, keep the loan the
+    // iterator took after the head's `next()` (its result is tied to the
+    // iterator): the iterator's use at the head is not the last. The mark
+    // names the iterator as the loan's holder.)
+    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "The `for` loop's iterator held this borrow."]);
+    assert!(dots_with_all(&timeline, &["ended after the `for` loop's iterator's last use at"]).is_empty(), "the iterator's head use named as the last");
     for row in [code_row_y(&code, "if v.len() > 1 {"), code_row_y(&code, "if d.len() > 1 {")] {
         assert!(loop_ends.iter().any(|p| p.1 > row - 1.0 && p.1 < row + 20.0), "missing iterator release at {row}: {loop_ends:?}");
     }
@@ -37427,7 +37437,12 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
     // (contract: borrow end; a hedge where the model knows is forbidden).
     let r_ends = ends("r's shared borrow of the data behind s ends. This borrow no longer restricts access to the data behind s");
     assert!(r_ends.len() == 1 && r_ends[0] > ret + 1.0, "one release arrow, on the path that skips the if: {r_ends:?}");
-    assert!(dots_with_all(&timeline, &["On the If path: This borrow was last used at L41"]).iter().any(|p| p.1 < ret), "r's end on the `return` path");
+    // (txfix8 item 3: `let r = &s[..]` holds the caller's loan through
+    // Index's result, tied to s by its signature; r reads it at L42, so s's
+    // L41 use isn't its last: "last used at L41 by s" was false, txfix6's
+    // known gap. r's own last use states it.)
+    assert!(dots_with_all(&timeline, &["On the If path: r was last used at L42 on this path"]).iter().any(|p| p.1 < ret), "r's end on the `return` path");
+    assert!(dots_with_all(&timeline, &["This borrow was last used at L41 by s"]).is_empty(), "s's L41 use named as the last");
     let w_arm = code_row_y(&code, "if e.len() > 1 {");
     let w_ends = no_move_ends("w's shared borrow of t ends. This borrow no longer restricts access to t.");
     assert!(w_ends.len() == 1 && w_ends[0] > cont + 1.0, "one release arrow, on the path that skips the if: {w_ends:?}");
@@ -64483,7 +64498,11 @@ fn single_release_occurrences_use_the_exact_edge() {
     }
     let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
     let text = rv_elements(&svg, "z@L60:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("ended after n's last use at L58"), "{text}");
+    // (txfix8 item 3: `rb = &mut n` at L58 and rb read at L60 (`println!("{}",
+    // rb)` reads n's reference through rb): n's L58 use isn't the loan's last;
+    // rustc keeps z borrowed to L60. The end names n as whose borrow it was.)
+    assert!(text.contains("n held this borrow."), "{text}");
+    assert!(!text.contains("ended after n's last use at L58"), "{text}");
     assert!(!rv_elements(&svg, "n>z@L60:").iter().any(|(id, ..)| id.contains(":arrow:")), "an arrow acts from a dead holder");
     // MIR reads r again only on the If successor. Its copy into q before
     // the fork is r's last read only on the Else successor.
@@ -76058,8 +76077,13 @@ fn clfix1_one_off_closure_body_wording() {
     assert!(!tips.iter().any(|t| t.contains("so n isn't moved")), "{tips:#?}");
     assert!(tips.iter().any(|t| t.contains("println! borrows s for formatting through an implicit shared reference, so s isn't moved")), "{tips:#?}");
     let svg = run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string();
-    check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends; i.name stays borrowed through i"],
-        &["i.name is no longer immutably borrowed"]);
+    // (txfix8 item 2: i's use here is its last, and i goes out of scope on
+    // this mark: nothing goes on "through i". The caller's borrow, which
+    // keeps i.name borrowed until the closure returns, is the mark's own
+    // caller clause.)
+    check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends.",
+        "the caller's borrow continues at least until the call returns"],
+        &["i.name is no longer immutably borrowed", "i.name stays borrowed through i"]);
     let svg = run_with_local_backend("unwind_paths_1884").timeline_panel_string();
     check_review_tip(&svg, "slot@L37:dot:", &["opaque never returns, so this borrow ends only if it unwinds"], &["until opaque returns"]);
     let svg = run_with_local_backend("vfix1_closure_question_owned").timeline_panel_string();
@@ -76371,4 +76395,48 @@ fn home1_clause_on_its_subjects_column_1909() {
         check_review_tip(&svg, &format!("s@L{row}:dot:note"), &["The value being prepared for s receives the value returned by String::from"], &[]);
         forbid_on(&svg, &format!("tp@L{row}:"), &["prepared for", "access changes here"]);
     }
+
+// txfix8 item 2: `assert_eq!(shared.left, read)` is shared's last use on the
+// 1 path (`Pair` has no Drop): shared's own loan ends there too, so
+// shared.left doesn't stay borrowed through shared.
+#[test]
+fn txfix8_stays_borrowed_through_a_reference_only_while_it_is_live() {
+    cn2_pin("p4_reference_segments", "shared@b12_p0@L35:dot",
+        &["On the 1 path: The shared borrow of shared.left that assert_eq! took ends.",
+          "On the 1 path: shared's immutable borrow ends; this is the borrow of the data behind r."],
+        &["shared.left stays borrowed through shared"]);
+}
+
+// txfix8 item 3: `let (l, r) = inner.split_at(1);` ties split_at's result to
+// inner (`fn split_at(&self, mid: usize) -> (&[T], &[T])`), so r, read at L9,
+// keeps the loan inner took of *mid: inner's L7 use is not the last.
+#[test]
+fn txfix8_a_holders_last_use_follows_signature_ties() {
+    cn2_pin("shapes/v13b_d3_mid_shared_split", "mid@L9:dot",
+        &["The value mid points to is no longer borrowed through mid.", "This borrow ends when println! returns."],
+        &["The borrow ended after inner's last use at L7"]);
+}
+
+// txfix8 item 1: `from_box(Box::new(rx))` with `rx: &i32`. `Box::new(x: T)`
+// takes rx by value: MIR's `_20 = &(*_15)` is an implicit shared reborrow
+// borrowck tracks no loan for (`| Borrows` lists bw0..bw2 only), a copy of
+// rx that the Box keeps. Box::new borrows nothing; x's loan (bw2, rx's)
+// stays live until from_box returns ('?35 holds bb7[0..=1]).
+#[test]
+fn txfix8_a_reference_passed_by_value_is_no_borrow_of_the_call() {
+    cn2_pin("ref_unknown_lender_end", "rx@L29:dot",
+        &["rx's reference is copied (not the value it points to).", "rx's immutable borrow ends; this is the borrow of x.",
+          "This is the last use of this reference in rx on this path."],
+        &["Box::new no longer borrows", "This is the end of the borrow Box::new took", "borrowed by Box::new"]);
+    // (So does `r.into_iter()` for `r: &Vec<i32>`, `fn into_iter(self)`:
+    // the iterator keeps a copy of r until count returns; into_iter took no
+    // borrow of its own.)
+    cn2_pin("self_method_ref_receiver", "r@L4:dot",
+        &["r's reference is copied (not the resource it points to)."],
+        &["into_iter no longer borrows", "This is the end of the borrow into_iter took", "borrowed by into_iter"]);
+    // (A reborrow the student wrote, `u.push(&*rc)`, stays theirs.)
+    cn2_pin("rv3_issues/1823_explicit_reborrow_of_mut", "rc@L5:dot",
+        &["push stores the new reference in u."], &["rc's reference is copied"]);
+    cn2_pin("ref_unknown_lender_end", "x@L29:dot",
+        &["x's value is no longer immutably borrowed.", "This borrow ends when from_box returns.", "rx uses this borrow for the last time here."], &[]);
 }

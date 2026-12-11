@@ -1096,6 +1096,12 @@ pub struct LoanInfo {
     /// Type checking inserted the dereferences at this coercion site.
     #[serde(skip)]
     pub(crate) deref_coercion: bool,
+    /// txfix8: a compiler's shared reborrow `&*r` that only passes the
+    /// reference `r` to a call whose declared parameter isn't a reference
+    /// (`Box::new(rx)`): the call takes a copy of r, by value, and borrows
+    /// nothing of its own (`reference_passed_by_value`).
+    #[serde(skip)]
+    pub(crate) by_value_argument: bool,
     #[serde(skip)]
     pub(crate) reference_drop_holders: BTreeSet<PlaceId>,
     #[serde(skip)]

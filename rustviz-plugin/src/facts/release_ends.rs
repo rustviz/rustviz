@@ -114,6 +114,12 @@ pub(crate) enum EndWhy {
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
+    /// txfix8 item 3: a holder that held the loan whose last read isn't
+    /// the loan's last use: a place its value went into (a copy, a reborrow,
+    /// a call's result its signature ties to it) reads it later on the path
+    /// (`EndHolder::superseded`). Named as whose borrow ended, with no
+    /// "last used at".
+    Held(EndPlace),
     /// mf7: the end is the drop of the holder, or of the value it is part
     /// of (`h` for `h.0`): the destructor's use of the reference is the
     /// loan's last. The dropped place's name, whether the drop is of the old
@@ -1285,8 +1291,12 @@ fn mark_superseded_holders<'tcx>(
         }
         if family.len() == before { break; }
     }
+    // (txfix8 item 3: and, wherever it ends, the places that hold this very
+    // loan (borrowck's origins): `r` of `let (l, r) = inner.split_at(1)`
+    // holds the loan `inner` took, through split_at's result.)
     let family_places: BTreeSet<&PlaceId> = ctx.facts.loans.iter().filter(|l| family.contains(&l.loan))
-        .flat_map(|l| l.holders.iter().chain(&l.direct_holders)).collect();
+        .flat_map(|l| l.holders.iter().chain(&l.direct_holders))
+        .chain(ctx.info.holders.iter().filter(|p| p.projection.is_empty())).collect();
     // (Traced back to the nearest of these places, or a parameter's
     // incoming value: the stops are every holder but the one read.)
     let places: BTreeSet<Local> = holders.iter().map(|h| Local::from_usize(h.place.local)).chain(family_places.iter().map(|p| p.local)).collect();
@@ -1294,7 +1304,10 @@ fn mark_superseded_holders<'tcx>(
         let mut out = BTreeSet::new();
         let stops: BTreeSet<Local> = places.iter().copied().filter(|&l| l != p.local).collect();
         if let Some(slot) = mir_place(ctx.tcx, ctx.body, p) {
-            for v in &ctx.flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives { origin_locals(&v.origin, &mut out); }
+            let mut seen = BTreeSet::new();
+            for v in &ctx.flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives {
+                origin_locals(ctx, &stops, &v.origin, &mut out, &mut seen);
+            }
         }
         out
     };
@@ -1513,10 +1526,25 @@ pub(super) fn resolve<'tcx>(
 
 /// txfix6 item 1: the locals a traced value comes from: a place's, or a
 /// borrow's referent's (`&mut *a` comes from a).
-fn origin_locals(origin: &crate::facts::flow::Origin<'_>, out: &mut BTreeSet<usize>) {
+/// (txfix8 item 3: or a call's result's: the arguments its signature ties
+/// to the result (`result_ties`, as `Calls::Signatures` follows them), each
+/// traced at the call. `r` of `let (l, r) = inner.split_at(1)` comes from
+/// inner: borrowck keeps inner's loans for the result.)
+fn origin_locals<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, stops: &BTreeSet<Local>, origin: &crate::facts::flow::Origin<'tcx>,
+    out: &mut BTreeSet<usize>, seen: &mut BTreeSet<Location>) {
     match origin {
         crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => { out.insert(p.local.index()); }
-        crate::facts::flow::Origin::Borrow { referent, .. } => origin_locals(referent, out),
+        crate::facts::flow::Origin::Borrow { referent, .. } => origin_locals(ctx, stops, referent, out, seen),
+        crate::facts::flow::Origin::CallResult { call, .. } => {
+            if !seen.insert(*call) { return; }
+            let TerminatorKind::Call { func, args, destination, .. } = &ctx.body[call.block].terminator().kind else { return };
+            let Some(tie) = crate::facts::call_stores::result_ties(ctx.tcx, ctx.body, func, args, *destination, &[]) else { return };
+            for arg in tie.inputs.iter().filter_map(|&i| args.get(i)?.node.place()) {
+                for v in &ctx.flow.flow.value(arg, *call, crate::facts::flow::Stop::At(stops)).alternatives {
+                    origin_locals(ctx, stops, &v.origin, out, seen);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -1575,7 +1603,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
-            Some(line) if line != row && h.superseded => {}
+            Some(line) if line != row && h.superseded => if *reason == EndReason::LoanEnds { why.push(EndWhy::Held(h.place.clone())); },
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),
