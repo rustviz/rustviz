@@ -38938,7 +38938,7 @@ fn read_empty_tooltip_baseline() -> BTreeMap<String, usize> {
 /// empty). In the default renderer any such element fails, except the
 /// listed `(fixture, element)` pairs. is still bringing up
 /// the single-source renderer, so there the per-fixture counts are held
-/// to `empty_tooltips_single.tsv`: a count may go down, not up. The
+/// to `empty_tooltips_single.tsv`: a count must match (higher fails, and lower fails as stale). The
 /// failure prints the fixture and its element ids. Regenerate the
 /// baseline with `RV_WRITE_EMPTY_TOOLTIP_BASELINE=1` when a
 /// change intentionally alters the drawing.
@@ -38988,9 +38988,16 @@ fn corpus_has_no_empty_tooltips() {
             ));
         }
     }
+    // chk1: a baseline count above this run's is stale and fails too.
+    for (name, &before) in &baseline {
+        let now = counts.get(name).copied().unwrap_or(0);
+        if now < before {
+            regressions.push(format!("{name}: {before} -> {now} empty tooltips (stale baseline: lower it)"));
+        }
+    }
     assert!(
         regressions.is_empty(),
-        "empty-tooltip counts rose above the baseline \
+        "empty-tooltip counts differ from the baseline \
          (regenerate {} only if the new drawing is correct):\n  {}",
         empty_tooltip_baseline_path().display(),
         regressions.join("\n  ")
@@ -39038,8 +39045,8 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 }
 
 /// D53 (cx-rv3-tr1): the transfer census's unstated runtime transfers outside
-/// its listed limitations, by class, as this round left them; each class may
-/// only go down. The items are the report's: `try_value`, `union_field` and
+/// its listed limitations, by class, as this round left them; each class must
+/// match exactly (chk1: lower fails as stale). The items are the report's: `try_value`, `union_field` and
 /// `caller_hold_unmarked` transfers are listed limitations, not counted here.
 // (tr2: the census now credits a statement by effect identity and role,
 // not by phrase family, so it finds transfers tr1's census counted as
@@ -39059,7 +39066,10 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // check(&v)`): the match guard's own borrow of o for n (MIR's `RefForGuard`
 // local) has no named destination, as for every guard binding. Not text:
 // the census of drawn arrows.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 86), ("copy", 10), ("end", 135), ("move", 1)];
+// (chk1: the counts must now match. They were stale on txfix6, which
+// draws borrow 48, copy 8, end 56, move 0, where 86 / 10 / 135 / 1 were
+// listed; a class below its count fails as stale.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 48), ("copy", 8), ("end", 56)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -39070,7 +39080,7 @@ const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 86), ("copy", 10), ("en
 /// to `$CARGO_TARGET_TMPDIR/contract-coverage.jsonl` and its summary beside
 /// it (`scripts/contract-coverage.py` reads them), and fails if any
 /// fixture's missing facts or forbidden claims for a rule rise above
-/// `tests/contract_coverage_single.tsv` (counts may only go down), or if
+/// `tests/contract_coverage_single.tsv` (chk1: or fall below it, a stale baseline), or if
 /// the marks that carry required facts fall by more than 0.5% against
 /// `tests/contract_carrying_single.tsv` (a fixture listed in
 /// `CONTRACT_CARRYING_LOSS` is excused). `RV_WRITE_CONTRACT_BASELINE=1`
@@ -39137,8 +39147,16 @@ fn corpus_teaching_contract_coverage() {
     // listed limitations, by class: each class may only go down from
     // `TRANSFER_UNSTATED` (the round's known gaps, named in its report).
     let unstated: Vec<(String, usize)> = tally.transfer_classes.iter().filter(|((_, o), _)| o == "unstated").map(|((c, _), n)| (c.clone(), *n)).collect();
-    let risen: Vec<String> = unstated.iter().filter(|(c, n)| *n > TRANSFER_UNSTATED.iter().find(|(k, _)| k == c).map_or(0, |(_, m)| *m))
-        .map(|(c, n)| format!("{c}: {n} unstated (allowed {})", TRANSFER_UNSTATED.iter().find(|(k, _)| k == c).map_or(0, |(_, m)| *m))).collect();
+    // (chk1: each class must equal its listed count when the whole corpus
+    // ran: a class below it is stale, and fails like one above it.)
+    let whole = env::var("RV_INVARIANTS_ONLY").is_err();
+    let allowed = |c: &str| TRANSFER_UNSTATED.iter().find(|(k, _)| *k == c).map_or(0, |(_, m)| *m);
+    let mut risen: Vec<String> = unstated.iter().filter(|(c, n)| *n > allowed(c))
+        .map(|(c, n)| format!("{c}: {n} unstated (allowed {})", allowed(c))).collect();
+    if whole {
+        risen.extend(TRANSFER_UNSTATED.iter().filter(|(c, m)| unstated.iter().find(|(k, _)| k == c).map_or(0, |(_, n)| *n) < *m)
+            .map(|(c, m)| format!("{c}: {} unstated, listed {m} (stale: lower TRANSFER_UNSTATED)", unstated.iter().find(|(k, _)| k == c).map_or(0, |(_, n)| *n))));
+    }
     fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
     fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
     eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
@@ -39148,14 +39166,14 @@ fn corpus_teaching_contract_coverage() {
         unresolved.load(std::sync::atomic::Ordering::Relaxed), elsewhere.lock().unwrap());
     assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
     assert!(risen.is_empty() || env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1"),
-        "transfer census: unstated transfers rose, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
+        "transfer census: unstated transfers differ from TRANSFER_UNSTATED, by class (D53; the items: census:transfer rows with `missing` in {}): {risen:?}",
         out.join("contract-coverage.jsonl").display());
     let checked: BTreeSet<&String> = names.iter().collect();
     let mut baseline = read_contract_baseline();
     if env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1") {
         baseline.retain(|(fixture, _), _| !checked.contains(fixture));
         baseline.extend(tally.per_fixture.iter().map(|(k, v)| (k.clone(), *v)));
-        let mut text = String::from("# fixture\trule\tmissing\tforbidden (corpus_teaching_contract_coverage; counts may only go down)\n");
+        let mut text = String::from("# fixture\trule\tmissing\tforbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)\n");
         for ((fixture, rule), (missing, forbidden)) in &baseline {
             text.push_str(&format!("{fixture}\t{rule}\t{missing}\t{forbidden}\n"));
         }
@@ -39200,6 +39218,18 @@ fn corpus_teaching_contract_coverage() {
     assert!(worse.is_empty(),
         "teaching-contract coverage regressed (tests/contract_coverage_single.tsv; see {}):\n{}",
         out.join("contract-coverage.jsonl").display(), worse.join("\n"));
+    // chk1: a baseline count above what this run finds is stale (the gap
+    // was fixed, or a convention now explains it): it fails too, so the
+    // baseline always says exactly what is left.
+    let stale: Vec<String> = baseline.iter()
+        .filter(|((fixture, _), _)| checked.contains(fixture))
+        .filter_map(|((fixture, rule), &(m0, f0))| {
+            let (m, f) = tally.per_fixture.get(&(fixture.clone(), rule.clone())).copied().unwrap_or((0, 0));
+            (m < m0 || f < f0).then(|| format!("{fixture} {rule}: missing {m0} -> {m}, forbidden {f0} -> {f}"))
+        }).collect();
+    assert!(stale.is_empty(),
+        "tests/contract_coverage_single.tsv lists more than this run finds (lower the counts, or rewrite it with \
+         RV_WRITE_CONTRACT_BASELINE=1):\n{}", stale.join("\n"));
 }
 
 fn cells_baseline_path() -> PathBuf {

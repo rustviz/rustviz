@@ -9,9 +9,10 @@
 //!     element inside the canvas), and keeps the correct tooltips listed in
 //!     `must_contain`;
 //!   * a false tooltip that a fix removed stays removed (`must_not_contain`);
-//!   * a fix is *noticed*: when a `known_wrong` tooltip disappears, or a
-//!     known crash starts rendering, the test prints a note asking you to
-//!     update the table (it does not fail).
+//!   * a fix is *noticed*: when a `known_wrong` tooltip disappears, a
+//!     known crash starts rendering, or an `off_canvas` snippet is back on
+//!     canvas, the test fails and asks you to update the table (chk1: it
+//!     used to print a note, so the table could go stale silently).
 //!
 //! See `rustviz-plugin/tests/book/README.md` for the categories and how to
 //! update the table when a fix lands.
@@ -2524,8 +2525,8 @@ fn check_book_paths(id: &str, timeline: &str) {
 }
 
 /// Checks one snippet's outcome against its table entry, pushing to
-/// `failures` (test fails) or `notes` (table is out of date, test passes).
-fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut Vec<String>) {
+/// `failures` (a regression, or a stale table entry: chk1).
+fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>) {
     let (code, timeline) = match (outcome, s.status) {
         (Outcome::Error(e), _) => {
             failures.push(format!("{}: did not compile or run: {}", s.id, e));
@@ -2537,7 +2538,7 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut
             return;
         }
         (Outcome::Rendered { .. }, Crash) => {
-            notes.push(format!(
+            failures.push(format!(
                 "{}: known crash now renders. Promote it: set its status (Correct / Wrong / Missing) \
                  after reviewing the tooltips (RV_BOOK_DUMP), and add must_contain / known_wrong.",
                 s.id
@@ -2587,8 +2588,8 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut
             off.len(),
             &off[..off.len().min(5)]
         )),
-        (true, true) => notes.push(format!(
-            "{}: every element is on canvas now. Clear `off_canvas` in tests/book.rs.",
+        (true, true) => failures.push(format!(
+            "{}: every element is on canvas now (stale `off_canvas`). Clear it in tests/book.rs.",
             s.id
         )),
         _ => {}
@@ -2620,7 +2621,7 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>, notes: &mut
     }
     let gone: Vec<_> = s.known_wrong.iter().filter(|w| !present(w, &actual)).collect();
     if !gone.is_empty() {
-        notes.push(format!(
+        failures.push(format!(
             "{}: known-wrong tooltip(s) no longer shown {:?}. If a fix removed them, move them to \
              must_not_contain and add the corrected text to must_contain.",
             s.id, gone
@@ -2702,11 +2703,10 @@ fn book_corpus() {
     let outcomes = outcomes.into_inner().unwrap();
 
     let mut failures = Vec::new();
-    let mut notes = Vec::new();
     let (mut correct, mut wrong, mut missing, mut crashes, mut promoted) = (0, 0, 0, 0, 0);
     for (s, outcome) in selected.iter().zip(&outcomes) {
         let outcome = outcome.as_ref().expect("every snippet ran");
-        check(s, outcome, &mut failures, &mut notes);
+        check(s, outcome, &mut failures);
         match s.status {
             Correct => correct += 1,
             Wrong => wrong += 1,
@@ -2732,10 +2732,7 @@ fn book_corpus() {
     if promoted > 0 {
         report.push_str(&format!(" ({} now render)", promoted));
     }
-    report.push_str(&format!("; {} failure(s), {} note(s)\n", failures.len(), notes.len()));
-    for n in &notes {
-        report.push_str(&format!("  note: {}\n", n));
-    }
+    report.push_str(&format!("; {} failure(s)\n", failures.len()));
     let _ = std::io::stderr().write_all(report.as_bytes());
 
     assert!(

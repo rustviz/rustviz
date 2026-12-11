@@ -29,28 +29,24 @@ A string written `"L13 text"` only matches a tooltip drawn on source line
 13. Use this when the same text is right on one line and wrong on
 another, e.g. a borrow that ends too early.
 
-## What fails and what only prints a note
+## What fails
 
 The test **fails** when:
 
 - a snippet that renders now crashes, errors, draws outside the SVG (unless
   `off_canvas` is set), or has no timeline annotations;
 - a `must_contain` string is missing;
-- a `must_not_contain` string is present.
-
-It **passes but prints a note** (on stderr, visible without
-`--nocapture`) when:
-
-- a `known_wrong` string is no longer shown;
-- a `Crash` snippet now renders;
-- an `off_canvas` snippet is now fully on canvas.
+- a `must_not_contain` string is present;
+- the table is stale (since chk1; these used to print a note only):
+  a `known_wrong` string is no longer shown, a `Crash` snippet now
+  renders, or an `off_canvas` snippet is now fully on canvas.
 
 Every run ends with a summary like
-`book corpus: 127 render (C correct, W known-wrong, M missing), 0 known crashes; 0 failure(s), 0 note(s)`.
+`book corpus: 127 render (C correct, W known-wrong, M missing), 0 known crashes; 0 failure(s)`.
 
 ## When a fix lands
 
-The notes tell you which snippets your change affected. For each one:
+The stale-table failures tell you which snippets your change affected. For each one:
 
 1. Dump what the plugin prints now:
    `RV_BOOK_DUMP=/tmp/book RV_BOOK_ONLY=c4_09 cargo test -p rustviz-lib --test book`
@@ -63,7 +59,7 @@ The notes tell you which snippets your change affected. For each one:
    `known_wrong` must be empty), and edit `note`. For a crash that now
    renders, review all of its tooltips, then give it a status and lists
    like any other snippet.
-4. Clear `off_canvas` if the note says everything is on canvas.
+4. Clear `off_canvas` if the failure says everything is on canvas.
 
 Then confirm the new `must_not_contain` entries fail on the old plugin, as
 for `corpus.rs`. If a change makes a `known_wrong` string disappear but the

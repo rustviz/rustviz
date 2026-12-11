@@ -1,4 +1,4 @@
-# fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts may only go down)
+# fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)
 # str5d (cx-rv3-str5d, S5 layer 4): per-mark records are built from the final SVG's marks (`data-rv-mark`), not renderer hooks.
 # Rows raised here (night2/codexfix-cx-rv3-str5d.md lists each): a stroke's bevel joint is judged as its first piece's mark, so a
 # piece's missing fact counts again on it (OWN.C2/C3/C5, REF.R2); three fork/release dots whose detail the hook recorded before
