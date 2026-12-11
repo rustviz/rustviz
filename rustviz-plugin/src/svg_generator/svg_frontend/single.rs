@@ -6872,6 +6872,14 @@ pub(super) fn slant_permission(
     }
 }
 
+/// lv1 item 2: the construct that holds `lent`'s scrutinee loan before its
+/// binding takes it (`SingleBody::scrutinee_loans`, D23), for a holder that
+/// never reads it; none for a `let … else`'s binding.
+pub(super) fn unused_holder_construct(body: &SingleBody, lent: &crate::facts::schema::Lent) -> Option<&'static str> {
+    let let_else = lent.holder_place.as_ref().is_some_and(|h| body.let_else_stores.iter().any(|s| s.local == h.local));
+    body.scrutinee_loans.get(&lent.loan).copied().filter(|_| !let_else)
+}
+
 /// lv1 item 2: the facts end `loan` where `holder` is given it, and
 /// `holder` never reads it there or later (`EndWhy::Unused`, and no end of
 /// the loan names a read, a last use or a lifetime of `holder`): a
@@ -6932,8 +6940,16 @@ fn stroke_loan_lines(
                 // (lv1 item 2: never a holder that never reads the loan,
                 // `x2` in `if let Some(x2) = &o2 {}`: rustc's region for
                 // the loan stops where x2 gets it, so the loan doesn't
-                // last while x2 is in use, nor while it is alive.)
-                Some(Keeper::Place(..)) if lent.holder_place.as_ref().is_some_and(|h| holder_never_uses(body, lent.loan, h)) => continue,
+                // last while x2 is in use, nor while it is alive. A
+                // scrutinee's loan is the construct's until then, D23:
+                // "o stays borrowed while the match uses it"; a `let …
+                // else`'s, none.)
+                Some(Keeper::Place(..)) if lent.holder_place.as_ref().is_some_and(|h| holder_never_uses(body, lent.loan, h)) => {
+                    match unused_holder_construct(body, lent) {
+                        Some(w) => (&mut constructs, String::new(), w.to_owned()),
+                        None => continue,
+                    }
+                }
                 Some(Keeper::Place(h, ph)) => {
                     let s = ph.to_html();
                     // The item can keep the reborrow live after the hidden
