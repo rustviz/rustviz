@@ -3037,6 +3037,12 @@ fn lane_tree(plan: &BTreeMap<BranchId, PlaceBranch>, lane: &Leg) -> Vec<layout::
             let drawn: Vec<usize> = drawn_arms(pb).map(|a| a.index).collect();
             drawn.iter().position(|i| i == pi).is_none_or(|at| 2 * at + 1 <= drawn.len())
         })),
+        // (geo9: an exit fork's stubs that each leave on their own row and
+        // nest nothing, `PlaceArm::stub_row`: one x for them all.)
+        stacked: b.why == crate::facts::draw_model::cells::EXIT_FORK && {
+            let rows: Vec<Option<usize>> = drawn_arms(b).filter(|a| a.nested.is_empty()).map(|a| a.stub_row.or(b.fork)).collect();
+            rows.len() > 1 && rows.len() == drawn_arms(b).count() && rows.iter().collect::<BTreeSet<_>>().len() == rows.len()
+        },
     }).collect()
 }
 
@@ -3069,6 +3075,9 @@ struct SiteLayout {
     /// Per dividing branch: its fork and join ports, on the lane it leaves.
     fork: BTreeMap<BranchId, i64>,
     join: BTreeMap<BranchId, i64>,
+    /// geo9: per exit stub lane leaving on its own row
+    /// (`PlaceArm::stub_row`), its own fork port, a slant above that row.
+    stub_fork: BTreeMap<Leg, i64>,
     /// Per arm lane: its column's ends (the ends of its slants from the
     /// fork and to the join).
     top: BTreeMap<Leg, i64>,
@@ -3084,7 +3093,7 @@ struct SiteLayout {
 
 impl SiteLayout {
     fn new(plan: &BTreeMap<BranchId, PlaceBranch>, x0: f64, y: &dyn Fn(usize) -> Option<i64>) -> Self {
-        let mut out = Self { x: BTreeMap::new(), fork: BTreeMap::new(), join: BTreeMap::new(), top: BTreeMap::new(),
+        let mut out = Self { x: BTreeMap::new(), fork: BTreeMap::new(), join: BTreeMap::new(), stub_fork: BTreeMap::new(), top: BTreeMap::new(),
             bottom: BTreeMap::new(), open: BTreeSet::new(), dots: BTreeMap::new(), sites: BTreeMap::new() };
         out.x.insert(Leg::default(), x0);
         let tree = lane_tree(plan, &Leg::default());
@@ -3114,7 +3123,12 @@ impl SiteLayout {
             for (arm, (x, sub)) in drawn_arms(branch).zip(xs.into_iter().zip(&node.arms)) {
                 let label = arm_lane(lane, key, arm.index);
                 self.x.insert(label.clone(), x as f64);
-                let (column_top, column_bottom) = match (fork, join) {
+                // (geo9: a stub leaving on its own exit's row, below the
+                // branch's first, `PlaceArm::stub_row`: its own port.)
+                let own = arm.stub_row.filter(|r| exit_fork && Some(*r) != branch.fork).and_then(y)
+                    .map(|f| not_after(not_before(f - SLANT, after), before));
+                if let Some(f) = own { self.stub_fork.insert(label.clone(), f); }
+                let (column_top, column_bottom) = match (own.or(fork), join) {
                     // (geo7a2: an exit fork's stub slants down from the line
                     // to the exit's mark on the exit's row, as a `?`'s does,
                     // whatever row the branch joins on.)

@@ -2348,7 +2348,10 @@ fn draw_column_entry_and_exit_slants(
         let Some(lane_plan) = place.plan.lanes.get(lane) else { continue };
         let Some(arm) = &lane_plan.arm else { continue };
         let Some(branch) = plan.get(&arm.branch) else { continue };
-        if branch.fork != Some(*row) || fork_slanted.contains(lane) { continue; }
+        // (geo9: an exit stub leaves on its own exit's row,
+        // `PlaceArm::stub_row`.)
+        let stub_row = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.stub_row);
+        if stub_row.or(branch.fork) != Some(*row) || fork_slanted.contains(lane) { continue; }
         // (What the slant carries: the route into this exact arm before
         // its first effect, else the branch's fork cell. A condition can
         // change the place after the fork's incoming snapshot, notably a
@@ -2380,7 +2383,7 @@ fn draw_column_entry_and_exit_slants(
                 _ => entry,
             }
         } else { entry };
-        let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.fork.get(&arm.branch), anchors.top.get(lane)) else { continue };
+        let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.stub_fork.get(lane).or_else(|| anchors.fork.get(&arm.branch)), anchors.top.get(lane)) else { continue };
         let parent = lane_plan.parent.clone().unwrap_or_default();
         let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
         let shown_state = state_of(rap, &entry);

@@ -61,14 +61,18 @@ pub(crate) struct BranchTree {
     /// of the line it leaves, as a `?`'s is (a lone arm otherwise sits to
     /// its right, where the line's return arrows go).
     pub stub_left: bool,
+    /// geo9: an exit fork's stubs that each leave on a row of their own
+    /// (a `match`'s `break` arm and `continue` arm): one above the other,
+    /// at a lone stub's x.
+    pub stacked: bool,
 }
 
 impl BranchTree {
     /// Each arm's centre, `branch_centers`, with a lone exit stub mirrored
-    /// to the left (`stub_left`).
+    /// to the left (`stub_left`); stacked stubs all at the first's.
     fn centers(&self) -> Vec<i64> {
-        let mut centers = branch_centers(&self.arms);
-        if self.stub_left && centers.len() == 1 { centers[0] = -centers[0]; }
+        let mut centers = if self.stacked { vec![branch_centers(&self.arms[..1])[0]; self.arms.len()] } else { branch_centers(&self.arms) };
+        if self.stub_left && (centers.len() == 1 || self.stacked) { for c in &mut centers { *c = -*c; } }
         centers
     }
 }
@@ -92,11 +96,13 @@ impl ArmTree {
 fn column_width(branches: &[BranchTree]) -> usize {
     let mut max_width = 0;
     for branch in branches {
+        // (Stacked stubs take one arm's room.)
+        let arms = if branch.stacked { &branch.arms[..1] } else { &branch.arms[..] };
         let mut b_width = 0;
-        for arm in &branch.arms {
+        for arm in arms {
             b_width += arm.width;
         }
-        let padding = (branch.arms.len() - 1) * 2;
+        let padding = (arms.len() - 1) * 2;
         b_width += padding;
         max_width = max_width.max(b_width);
     }
@@ -691,7 +697,7 @@ mod tests {
     use super::*;
 
     fn leaves(n: usize) -> Vec<BranchTree> {
-        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect(), stub_left: false }]
+        vec![BranchTree { arms: (0..n).map(|_| ArmTree::new(Vec::new())).collect(), stub_left: false, stacked: false }]
     }
 
     #[test]
@@ -713,7 +719,7 @@ mod tests {
         // around it): the outer arms clear its leaves by 2 units.
         let branches = vec![BranchTree { arms: vec![
             ArmTree::new(Vec::new()), ArmTree::new(leaves(2)), ArmTree::new(Vec::new()),
-        ], stub_left: false }];
+        ], stub_left: false, stacked: false }];
         assert_eq!(branch_centers(&branches[0].arms), vec![-3, 0, 3]);
         assert_eq!(extent(&branches), (3, 3));
     }

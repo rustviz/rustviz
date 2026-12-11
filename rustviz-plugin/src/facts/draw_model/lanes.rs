@@ -599,6 +599,9 @@ fn resolve_lane_rows(
         && x.route.as_ref().is_some_and(|r| r.leaves_fn && r.kind == Some(ExitKind::Return));
     let returns_at = |l: &Leg| boundaries.iter().filter(|x| x.leg == *l && leaves_fn_at(x)).map(|x| x.row).min();
     let branch_returns_uncached = |key: &BranchId, b: &PlaceBranch| -> Option<usize> {
+        // (geo9: an exit's own arm, `cells::exit_arm_key`, is its one path:
+        // the paths that go on past it never ran it.)
+        if cells::exit_of_arm_key(key).is_some() { return None; }
         let arms: Vec<&PlaceArm> = b.arms.iter().filter(|a| b.live_arm.is_none_or(|i| a.index == i)).collect();
         let mut last: Option<usize> = None;
         for a in arms {
@@ -790,10 +793,12 @@ fn build_lane_spans(
     // the exit's row and ends at the exit's mark there.
     for (key, parent) in ctx.lanes_of {
         let b = &branches[key];
-        let Some(fork) = b.fork.filter(|_| cells::stub_fork(b.why)) else { continue };
-        let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
-            .map(|sp| sp.state.clone()).filter(live_value);
+        let Some(first) = b.fork.filter(|_| cells::stub_fork(b.why)) else { continue };
         for arm in b.arms.iter().filter(|a| a.exit_stub) {
+            // (geo9: each exit's stub from its own row, `PlaceArm::stub_row`.)
+            let fork = arm.stub_row.unwrap_or(first);
+            let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
+                .map(|sp| sp.state.clone()).filter(live_value);
             let label = parent.child(*key, arm.index);
             let Some(entry) = out.get_mut(&label) else { continue };
             if entry.spans.iter().any(|sp| sp.from <= fork && fork <= sp.to) { continue; }
