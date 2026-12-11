@@ -1729,6 +1729,13 @@ fn render_hopping_arrow(
         let far  = if goes_right { oxf + r } else { oxf - r };
         // (Over a raised icon, up: its dot is below it.)
         let up = !dot_positions.contains(&(*ox, y)) || hop_opens_up((*ox, y), true, dot_positions);
+        // (geo9: away from a slanted leg that ends at the dot, an exit
+        // stub's slant into its mark from above, where the other side
+        // meets no column's stroke and no dot.)
+        let into_dot: Vec<Piece> = dots.legs.iter().copied().filter(|&(p, q)| dist(p, (oxf, y_f)).min(dist(q, (oxf, y_f))) <= DOT_RADIUS).collect();
+        let strokes: Vec<Piece> = dots.legs.iter().chain(&dots.cols).chain(&dots.branch_cols).copied().collect();
+        let up = if dot_positions.contains(&(*ox, y)) && hop_meets_stroke((oxf, y_f), up, &into_dot)
+            && !hop_meets_stroke((oxf, y_f), !up, &strokes) && hop_opens_up((*ox, y), !up, dot_positions) == !up { !up } else { up };
         let sweep = u8::from(goes_right == up);
         // Straight on to just before the dot, then a half-circle
         // arc over it, then continue.
@@ -3119,6 +3126,17 @@ fn hop_overlaps_head(hop: &Hop, tri: &[(f64, f64)]) -> bool {
             (if hop.up { p.1 <= y } else { p.1 >= y }) && in_head(p)
         })
     })
+}
+
+/// geo9: whether a hop over the dot at `center`, opening `up` or down,
+/// runs over a column's stroke on that side (`strokes`: the slanted legs
+/// and the vertical stretches): an exit stub's slant ends at its dot from
+/// above, and nothing goes on below it.
+fn hop_meets_stroke(center: (f64, f64), up: bool, strokes: &[Piece]) -> bool {
+    let hop = Hop::half_circle(center, HOP_RADIUS, up, true);
+    let side = |pt: (f64, f64)| (pt.0 - center.0).abs() < HOP_RADIUS - 2.0 && if up { pt.1 < center.1 - 2.0 } else { pt.1 > center.1 + 2.0 };
+    strokes.iter().filter(|&&p| off_piece(center, p) <= HOP_RADIUS + SHAFT_HALF + 2.0)
+        .any(|&p| samples(&[p]).into_iter().any(|pt| side(pt) && hop.distance_to(pt) < SHAFT_HALF + 2.0))
 }
 
 fn hop_opens_up((x, y): (i64, i64), preferred: bool, dots: &DotPositions) -> bool {
