@@ -282,6 +282,7 @@ struct BranchPlanOutput {
     cells: cells::PlaceCells,
     plan_branches: BTreeMap<BranchId, PlaceBranch>,
     cover: Vec<CoverSpan>,
+    arm_real: BTreeMap<(BranchId, usize), rustc_hir::HirId>,
 }
 
 /// Stage 1 of `BodyModel::place`: sorts MIR samples by `drawn_row` and MIR RPO
@@ -1383,6 +1384,7 @@ fn build_cells_and_plan_branches(
     // branches its legs pass (`PlaceArm::entry`, `exit`).
     let mut arm_cells: BTreeMap<(BranchId, usize), (Option<Permission>, Option<Permission>)> = BTreeMap::new();
     let mut fork_cells: BTreeMap<BranchId, Permission> = BTreeMap::new();
+    let mut arm_real: BTreeMap<(BranchId, usize), rustc_hir::HirId> = BTreeMap::new();
     for (branch, seen) in branches.iter() {
         if let Some(cell) = seen.first().and_then(|arm| table.row_plan_fork(function, column, *arm)) {
             fork_cells.insert(branch_key(*branch), Drawn::of(cell.cell).permission());
@@ -1395,6 +1397,10 @@ fn build_cells_and_plan_branches(
             let cut = routes.cut_arms.contains(&(branch_key(*branch), index));
             let cell = |joining| table.row_plan_arm(function, column, arm, joining).filter(|_| !joining || !cut).map(|c| Drawn::of(c.cell).permission());
             arm_cells.insert((branch_key(*branch), index), (cell(false), cell(true)));
+            // (lv3: the arm's own observation on its real entry edge.)
+            if table.row_plan_arm_real(function, column, arm).is_some_and(|c| c.cell.is_ok()) {
+                arm_real.insert((branch_key(*branch), index), *branch);
+            }
         }
     }
     let cells = place_cells(p);
@@ -1609,7 +1615,7 @@ fn build_cells_and_plan_branches(
         }
     }
 
-    BranchPlanOutput { cells, plan_branches, cover }
+    BranchPlanOutput { cells, plan_branches, cover, arm_real }
 }
 
 /// Stage 7 of `BodyModel::place`: computes `never_rows`/`run_rows`, marks dead
@@ -2116,7 +2122,7 @@ fn trim_loop_exit_lanes_and_finalize(
     let completion = p.completion();
     let BranchForkInfo { tracked, joins, arm_joins, .. } = bf;
     let LegIntervals { legs, holes, unobserved_rows, live, live_within, lane_points } = li;
-    let BranchPlanOutput { cells, plan_branches, cover } = bpo;
+    let BranchPlanOutput { cells, plan_branches, cover, arm_real } = bpo;
     let PlaceState {
         mut boundaries, selections, attachments, unexplained, borrow_receipts,
         cell_after, checked_loan_cells, join_cells, cell_before, carried,
@@ -2242,7 +2248,7 @@ fn trim_loop_exit_lanes_and_finalize(
     span_cells(arena, &mut lanes);
     let plan = PlacePlan { branches: plan_branches, cover, lanes };
     PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,
-        contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches,
+        contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches, arm_real,
         alternative_stores: BTreeSet::new(), cells }
 
 }

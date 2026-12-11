@@ -3932,6 +3932,11 @@ pub(crate) struct PlaceModel {
     /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
     #[serde(skip)]
     pub cell_after: BTreeMap<(Leg, usize), CellRef>,
+    /// lv3: the arms whose own entry observation (`ArmBoundaries::
+    /// real_entry`) has a cell of the place, by key, with the branch's HIR
+    /// id to read it by (`StateTable::row_plan_arm_real`).
+    #[serde(skip)]
+    pub arm_real: BTreeMap<(BranchId, usize), rustc_hir::HirId>,
     /// t5b: per `(leg, row)`, the first cell there that keeps a loan only
     /// borrowck's imaginary edges make (`LoanInfo::runs`): the state a
     /// run arriving there holds, which the row's last cell no longer shows.

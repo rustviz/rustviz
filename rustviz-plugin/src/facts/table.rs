@@ -607,6 +607,10 @@ struct ArmBoundaryCells {
     join_runs: bool,
     synthetic_entry: Option<SyntheticCells>,
     synthetic_join: Option<SyntheticCells>,
+    /// lv3: `ArmBoundaries::real_entry`, `real_entry_own`.
+    real_entry: Option<Cells>,
+    real_entry_own: BTreeSet<usize>,
+    synthetic_real_entry: Option<SyntheticCells>,
 }
 
 #[derive(Debug)]
@@ -844,6 +848,21 @@ impl StateTable {
             let points = if joining { &route.exits } else { &route.entries };
             agree_cells(points.iter().map(|&point| body.point(point, column)))
         })
+    }
+
+    /// lv3: the place's cell on the real edge into `arm`'s own first block
+    /// (`ArmBoundaries::real_entry`), what the arm's entry slant draws.
+    pub(crate) fn row_plan_arm_real(&self, function: FunctionStart, column: RowPlanColumn<'_>,
+        arm: SourceArm,
+    ) -> Option<ObservedCell<'_>> {
+        let body = self.bodies.get(&function.body)?;
+        let bounds = body.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
+        RowSnapshot::Places(bounds.real_entry.as_ref(), bounds.synthetic_real_entry.as_ref()).select(column)
+    }
+
+    /// lv3: the loans `arm`'s own code issues (`ArmBoundaries::real_entry_own`).
+    pub(crate) fn arm_own_loans(&self, function: FunctionStart, arm: SourceArm) -> Option<&BTreeSet<usize>> {
+        Some(&self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.real_entry_own)
     }
 
     pub(crate) fn row_plan_join(&self, function: FunctionStart, column: RowPlanColumn<'_>,
@@ -1418,6 +1437,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             join_runs: bounds.join_runs,
             synthetic_entry: bounds.entry.as_ref().map(|state| state.synthetic.clone()),
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
+            real_entry: bounds.real_entry.as_ref().map(cells_of),
+            real_entry_own: bounds.real_entry_own.clone(),
+            synthetic_real_entry: bounds.real_entry.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
     let loops = b.loops.iter().map(|(&target, state)|

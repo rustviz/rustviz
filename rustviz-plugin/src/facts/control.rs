@@ -195,6 +195,45 @@ pub(super) fn candidate(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Opti
         })
 }
 
+/// lv3: the arm a match's dispatch `FalseEdge` commits to, guarded or not
+/// (`candidate` leaves a guarded arm out: its guard can still fail): the arm
+/// whose pattern the edge tests. Its real target is the arm's own first
+/// block, before its bindings and guard.
+pub(super) fn dispatch_arm(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Option<SourceArm> {
+    let term = body[loc.block].terminator();
+    if loc != body.terminator_loc(loc.block) || !matches!(term.kind, TerminatorKind::FalseEdge { .. }) {
+        return None;
+    }
+    let branch = body.location_to_hir_id(loc);
+    if let Node::Expr(expr) = tcx.hir_node(branch) {
+        if let ExprKind::Match(_, arms, _) = expr.kind {
+            let (index, _) = unique_pattern(arms, |arm| arm.pat.span == term.source_info.span)?;
+            return Some(SourceArm { branch, index });
+        }
+    }
+    candidate(tcx, body, loc)
+}
+
+/// lv3: the arm's pattern has an or-pattern (`A | B`, at any depth): its
+/// alternatives bind on separate paths, each its own way into the arm's
+/// code, so no one edge is the arm's entry.
+pub(super) fn arm_has_or_pattern(tcx: TyCtxt<'_>, arm: SourceArm) -> bool {
+    let pat = match tcx.hir_node(arm.branch) {
+        Node::Expr(expr) => match expr.kind {
+            ExprKind::Match(_, arms, _) => arms.get(arm.index).map(|a| a.pat),
+            ExprKind::If(cond, ..) => match cond.kind {
+                ExprKind::Let(binding) => Some(binding.pat),
+                ExprKind::DropTemps(inner) => match inner.kind { ExprKind::Let(binding) => Some(binding.pat), _ => None },
+                _ => None,
+            },
+            _ => None,
+        },
+        Node::LetStmt(stmt) => Some(stmt.pat),
+        _ => None,
+    };
+    pat.is_some_and(|p| !p.walk_short(|q| !matches!(q.kind, rustc_hir::PatKind::Or(_))))
+}
+
 fn unique_pattern<'hir>(arms: &'hir [Arm<'hir>], matches: impl Fn(&Arm<'hir>) -> bool) -> Option<(usize, &'hir Arm<'hir>)> {
     let mut matching = arms.iter().enumerate().filter(|(_, a)| matches(a));
     let first = matching.next()?;

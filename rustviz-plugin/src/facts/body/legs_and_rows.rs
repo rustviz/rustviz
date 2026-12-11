@@ -277,6 +277,50 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
             }
         }
     }
+    // lv3: each arm's state on the real edge into its own first block
+    // (`ArmBoundaries::real_entry`): a match's dispatch `FalseEdge` to its
+    // real target, else the switch's own edge into the arm. A switch edge
+    // into a block that only dispatches follows that block's real edge.
+    {
+        let only_dispatch = |block: BasicBlock| match body[block].terminator().kind {
+            TerminatorKind::FalseEdge { real_target, .. } if body[block].statements.is_empty() => Some(real_target),
+            _ => None,
+        };
+        let mut real_edges = rustc_data_structures::fx::FxIndexMap::<(rustc_hir::HirId, usize), BTreeSet<(Location, Location)>>::default();
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            let TerminatorKind::FalseEdge { real_target, .. } = data.terminator().kind else { continue };
+            let at = body.terminator_loc(block);
+            if !checked.contains(&block) { continue; }
+            if let Some(arm) = crate::facts::control::dispatch_arm(tcx, body, at) {
+                real_edges.entry((arm.branch, arm.index)).or_default().insert((at, real_target.start_location()));
+            }
+        }
+        let dispatched: rustc_data_structures::fx::FxHashSet<(rustc_hir::HirId, usize)> = real_edges.keys().copied().collect();
+        // (Only the branch's first test, the one every other test of it
+        // comes after: a let chain's or `&&`'s later test commits to the
+        // arm after code its lane already draws from the fork, and the
+        // edge into the arm's block is no state the slant stands for.)
+        let tests_of = |branch: rustc_hir::HirId| switches.iter().filter(|x| x.branch == Some(branch) && checked.contains(&x.edge.switch.block))
+            .map(|x| x.edge.switch).collect::<BTreeSet<_>>();
+        for exit in switches {
+            let (Some(branch), Some(index)) = (exit.branch, exit.arm) else { continue };
+            if dispatched.contains(&(branch, index)) || !checked.contains(&exit.edge.switch.block) { continue; }
+            if !tests_of(branch).iter().all(|&other| ldom(exit.edge.switch, other)) { continue; }
+            let (mut from, mut to) = (exit.edge.switch, exit.edge.successor);
+            while let Some(real) = only_dispatch(to) { (from, to) = (body.terminator_loc(to), real); }
+            real_edges.entry((branch, index)).or_default().insert((from, to.start_location()));
+        }
+        for ((branch, index), edges) in real_edges {
+            let [(from, to)] = edges.into_iter().collect::<Vec<_>>()[..] else { continue };
+            if crate::facts::control::arm_has_or_pattern(tcx, crate::facts::SourceArm { branch, index }) { continue; }
+            let Some(bounds) = arm_boundaries.get_mut(&branch).and_then(|arms| arms.get_mut(&index)) else { continue };
+            bounds.real_entry = Some(state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to })));
+            // (The loans the arm's own code issues: in a block the arm's
+            // first block dominates, its bindings' and guard's.)
+            bounds.real_entry_own = env.bwf.borrow_set.location_map().iter().enumerate()
+                .filter(|(_, (at, _))| doms.dominates(to.block, at.block)).map(|(i, _)| i).collect();
+        }
+    }
     use rustc_hir::{intravisit, Expr, ExprKind};
     #[derive(Default)]
     struct BranchSpans<'hir> {

@@ -775,6 +775,17 @@ pub struct ArmBoundaries {
     /// The first source row of any MIR entry used for this snapshot.
     pub entry_row: Option<usize>,
     pub entry: Option<State>,
+    /// lv3: the state on the one real edge into the arm's own first block:
+    /// a match's dispatch `FalseEdge` to its real target (the arm's
+    /// bindings and guard not yet run), else the switch's edge into the arm.
+    /// Loans borrowck keeps in scope only for an imaginary edge to a later
+    /// arm (in the dispatch block) or that reach the block only by one (a
+    /// guard's, at a later arm) are not in it. `None` where the arm has no
+    /// such edge or several.
+    pub(crate) real_entry: Option<State>,
+    /// lv3: the loans issued in the arm's own code (blocks its first block
+    /// dominates): its pattern's bindings and its guard.
+    pub(crate) real_entry_own: BTreeSet<usize>,
     /// The first instruction after the test's storage cleanup, read on
     /// the executable arm entries that reach this source row.
     pub(crate) row_entry: Option<(usize, State)>,
