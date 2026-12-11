@@ -32881,6 +32881,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["This segment leads into the \"hi\" branch. b is the owner of the resource"],
         must_not_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared"],
     },
+    // lv1 item 2: `if let Some(x2) = &o2 {}` (L22): x2 never reads the loan
+    // (bw3's region {bb11[0..=1]}, its binding only), so o2 doesn't stay
+    // borrowed while x2 is in use. x, used in the closure at L24, keeps its
+    // clause.
+    TooltipExpect {
+        name: "edition2024/progen_1906_2711_42_oracle_borrowed",
+        must_contain: &["This segment leads into the if let branch. o2's resource is being shared by one or more variables. o2 stays borrowed while x is in use"],
+        must_not_contain: &["o2 stays borrowed while x2 is in use", "The borrow checker keeps o2 borrowed while x2 is in use"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -76096,4 +76105,18 @@ fn lv1_arm_entry_slant_state_from_live_loans() {
     assert!(inner.contains("This segment leads into the if branch. v is the owner of the resource"), "{inner}");
     let outer = tooltip_of_id(&svg, "v@L20-21:branch_line:partial_privilege").expect("x2's loan is live into the if let");
     assert!(outer.contains("v stays borrowed while x2 is in use"), "{outer}");
+}
+
+// lv1 item 2: a binding that never reads its loan (`Some(x) => drop(o)`,
+// whose loan rustc ends at the binding, bb3[1]) is named as no holder; one
+// that reads it (`println!("{}", x)`) still is.
+#[test]
+fn lv1_unused_binding_names_no_holder() {
+    let svg = run_with_local_backend("unused_arm_binding_move_1503").timeline_panel_string();
+    for id in ["o@b7_p2@L49-50:branch_line:partial_privilege", "o@b6_p1@L39-40:branch_line:partial_privilege", "o@b7_p2@L49:dot:", "arr@b8_p0@L57-58:line:"] {
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(!tip.contains("while x is in use") && !tip.contains("while x2 is in use"), "{id}: {tip}");
+    }
+    let used = tooltip_of_id(&svg, "o@b10_p3@L70-71:branch_line:partial_privilege").expect("used binding's slant");
+    assert!(used.contains("o stays borrowed while x is in use"), "{used}");
 }

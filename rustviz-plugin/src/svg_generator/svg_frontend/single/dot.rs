@@ -2923,7 +2923,7 @@ impl<'a> Ctx<'a> {
         let lines = &mut ds.lines;
         let metas = &mut ds.metas;
         let keepers: BTreeSet<String> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l))
-            .flat_map(|info| info.holders.iter().filter(|h| info.direct_holders.contains(h) || info.via_call.contains(h)))
+            .flat_map(|info| info.holders.iter().filter(|h| (info.direct_holders.contains(h) || info.via_call.contains(h)) && !holder_never_uses(self.body, info.loan, h)))
             .filter(|h| !self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h)
                 && self.body.let_else_stores.iter().any(|s| PlaceId::local(s.local) == **h))
             .filter_map(|h| self.body.model.place_wording(h).map(str::to_owned)).filter(|h| !lines.iter().any(|l| l.contains(&styled_name_html(h)))).collect();
@@ -2940,6 +2940,9 @@ impl<'a> Ctx<'a> {
         let result_keepers: BTreeSet<(&'static str, String)> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l).map(|i| (l, i)))
             .filter_map(|(l, info)| {
                 let keeper = info.first_direct_holder().into_iter().chain(info.direct_holders.iter()).chain(&info.via_call).find(|h| !self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h) && info.place_wording(h).is_some() && place_of(h).is_some())?;
+                // (lv1 item 2: not a binding that never reads the loan, `x`
+                // in `Some(x) => drop(o)`: the loan ends where x gets it.)
+                if holder_never_uses(self.body, l, keeper) { return None }
                 let place = place_of(keeper)?;
                 let how = if place.locals.iter().any(|x| self.body.try_keepers.contains(x)) { "If the `?` succeeds" }
                     else if self.body.scrutinee_loans.contains_key(&l) && !self.body.let_else_stores.iter().any(|s| place.locals.contains(&s.local)) { "If the pattern matches" }
@@ -3953,7 +3956,10 @@ impl<'a> Ctx<'a> {
                     .filter_map(|l| shown(&l.holder).map(|c| (c, l.kind == LentKind::Reserved,
                         self.table.loan(self.body.function, l.loan).map(|i| i.lender.clone()),
                         protocol_construct(self.body, l.loan)))).collect();
-                let holders: BTreeMap<String, PlacePhrase> = end.remaining.iter().flatten().filter(|l| !is_call(l)).filter_map(|l| {
+                // (lv1 item 2: not a holder that never reads the loan, `x2`
+                // in `if let Some(x2) = &o2 {}`: the loan ends where x2 gets it.)
+                let holders: BTreeMap<String, PlacePhrase> = end.remaining.iter().flatten().filter(|l| !is_call(l))
+                    .filter(|l| !l.holder_place.as_ref().is_some_and(|h| holder_never_uses(self.body, l.loan, h))).filter_map(|l| {
                     let ph = if l.iterator.is_some() && l.holder.ends_with("()") {
                         PlacePhrase::plain(hm::LOOP_ITERATOR_HOLDER)
                     } else if let Some(ph) = self.body.model.payload_holders.get(&l.holder) {

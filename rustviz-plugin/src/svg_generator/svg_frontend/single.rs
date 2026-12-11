@@ -6832,6 +6832,24 @@ pub(super) fn slant_permission(
     }
 }
 
+/// lv1 item 2: the facts end `loan` where `holder` is given it, and
+/// `holder` never reads it there or later (`EndWhy::Unused`, and no end of
+/// the loan names a read, a last use or a lifetime of `holder`): a
+/// pattern's binding nobody uses. The loan ends right after the binding.
+pub(super) fn holder_never_uses(body: &SingleBody, loan: usize, holder: &PlaceId) -> bool {
+    use crate::facts::draw_model::EndWhy;
+    let is = |p: &crate::facts::schema::EndPlace| p.local == holder.local.index() && p.projection == holder.projection;
+    let ends = || body.model.ends.iter().filter(|e| e.loan == loan);
+    let name = body.model.place_wording(holder);
+    ends().any(|e| e.why.iter().any(|w| matches!(w, EndWhy::Unused(p) if is(p))))
+        && !ends().any(|e| e.why.iter().any(|w| match w {
+            EndWhy::Unused(_) | EndWhy::CallReturns(..) => false,
+            EndWhy::Region(r) => name.is_some_and(|n| n.split(['.', '[']).next() == Some(r.as_str())),
+            EndWhy::LastUse(p, _) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) | EndWhy::Replaced(p) | EndWhy::Overwritten(p)
+                | EndWhy::Dead(p) | EndWhy::Dropped(p, ..) | EndWhy::Exhausted(p) | EndWhy::TupleWhole(p, _) => is(p),
+        }))
+}
+
 /// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
 /// the cells after each on `lane`) owes the loans live anywhere on it that
 /// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
@@ -6871,6 +6889,11 @@ fn stroke_loan_lines(
             if carried_from == Some(*row) && !used_from_start(lent.holder_place.as_ref(), lent.loan) { continue; }
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
+                // (lv1 item 2: never a holder that never reads the loan,
+                // `x2` in `if let Some(x2) = &o2 {}`: rustc's region for
+                // the loan stops where x2 gets it, so the loan doesn't
+                // last while x2 is in use, nor while it is alive.)
+                Some(Keeper::Place(..)) if lent.holder_place.as_ref().is_some_and(|h| holder_never_uses(body, lent.loan, h)) => continue,
                 Some(Keeper::Place(h, ph)) => {
                     let s = ph.to_html();
                     // The item can keep the reborrow live after the hidden
