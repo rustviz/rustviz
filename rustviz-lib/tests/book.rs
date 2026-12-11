@@ -1089,9 +1089,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c9_07_question_result_string",
-        status: Missing,
-        note: "renders since #155 (was a crash in the probe); the tail `Ok(n * 2)` is not shown as returned",
+        // txp1: the tail's value is now stated as returned to the caller (MIR: `_0 = Result::Ok(move _k)`, `_k` the checked operator's result); every tooltip reviewed.
         must_contain: &[
+            "The value computed from n * 2 is returned to the Ok payload of the return value for the caller",
             "s is an immutable borrow from the caller",
             "A shared reference through s is passed to parse (as self). parse may read through it",
             "Move from double to r",
@@ -2013,9 +2013,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "x15_question_in_main_style",
-        status: Missing,
-        note: "renders since #155 (was a crash in the probe); the tail `Ok(x + y)` is not shown as returned",
+        // txp1: the tail's value is now stated as returned to the caller (MIR: `_0 = Result::Ok(move _k)`, `_k` the checked operator's result); every tooltip reviewed.
         must_contain: &[
+            "The value computed from x + y is returned to the Ok payload of the return value for the caller",
             // (bkfix2 3)
             "L4 On the early-return `?` at L4 path: b stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns",
             "a is an immutable borrow from the caller", "A shared reference through a is passed to parse (as self). parse may read through it", "A shared reference through b is passed to parse (as self). parse may read through it"],
