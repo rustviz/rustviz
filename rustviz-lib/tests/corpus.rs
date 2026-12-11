@@ -39232,6 +39232,58 @@ fn corpus_teaching_contract_coverage() {
          RV_WRITE_CONTRACT_BASELINE=1):\n{}", stale.join("\n"));
 }
 
+/// chk1: a timeline's dots as (column label, line, events, plain text).
+fn timeline_dots(timeline: &str) -> Vec<(String, usize, Vec<String>, String)> {
+    let doc = roxmltree::Document::parse(timeline).expect("timeline svg parses");
+    doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")).map(|n| {
+        let text = n.attribute("data-tooltip-text").unwrap_or("");
+        let mut plain = String::new();
+        let mut in_tag = false;
+        for c in text.chars() {
+            match c { '<' => in_tag = true, '>' if in_tag => in_tag = false, _ if !in_tag => plain.push(c), _ => {} }
+        }
+        (n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")).unwrap_or("").to_owned(),
+         n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0),
+         n.attribute("data-rv-event").unwrap_or("").split_whitespace().map(str::to_owned).collect(),
+         plain)
+    }).collect()
+}
+
+/// chk1 (coordinator decision 12-11): drawing conventions the cell check
+/// accepts, read from the drawn dots of the disagreement's place, each with
+/// why the drawing is right. Counted in the summary as `chk1:<name>`.
+const CELL_CONVENTIONS: &[(&str, &str)] = &[
+    ("temporary_nothing_left", "a scrutinee or let-chain temporary whose arm moved out everything that needs dropping: its line ends at the move, whose dot says nothing that needs dropping is left (as `fields_all_moved` for a struct; #2029)"),
+    ("exit_drops_nothing", "an exit that drops nothing (a Copy part, a moved-out payload) is stated on its dot and not forked off the line (geo7a2)"),
+    ("moved_out_scope_end", "the scope end of a value moved out earlier is a dot with no line: nothing is held, and the dot says nothing is dropped"),
+    ("value_made_and_moved_on_row", "a value made and moved (or dropped) on one row of its path, a `break` value or an exit, is that row's marks"),
+    ("break_moves_into_loop_value", "a `break` that moves the value into the loop's value ends its line on the break row"),
+    ("loop_latch_stroke", "the loop-back latch says the value is still held (or may have none) where the loop goes back to its start, on a row whose cells hold no value of that path"),
+    ("moved_before_nested_loop_head", "a value moved before a nested loop's head has no line until the head's maybe-no-value dot"),
+];
+
+/// The `CELL_CONVENTIONS` rule that explains one disagreement, if any.
+fn cell_convention(dots: &[(String, usize, Vec<String>, String)], place: &str, kind: &str, cause: &str, row: usize) -> Option<&'static str> {
+    let here: Vec<&(String, usize, Vec<String>, String)> = dots.iter().filter(|d| d.0 == place && d.1 == row).collect();
+    let says = |words: &[&str]| here.iter().any(|d| words.iter().any(|w| d.3.contains(w)));
+    let drops = says(&["Its resource is dropped", "resource is dropped here", "is dropped here", "any initialized"]);
+    // (The place's last move at or before the row, with no new value made since.)
+    let last_move = dots.iter().filter(|d| d.0 == place && d.1 <= row && d.2.iter().any(|e| e == "move")).max_by_key(|d| d.1);
+    let fresh_since = |line: usize| dots.iter().any(|d| d.0 == place && line < d.1 && d.1 < row && d.2.iter().any(|e| e == "acquire"));
+    match (kind, cause) {
+        ("cell-without-stroke", "C") if last_move.is_some_and(|m| m.3.contains("nothing that needs dropping is left") && !fresh_since(m.1)) => Some("temporary_nothing_left"),
+        ("exit-end-on-going-lane", "A") if !drops => Some("exit_drops_nothing"),
+        ("cell-without-stroke" | "exit-end-off-lane", "A" | "B") if !drops
+            && says(&["No resource is dropped", "Nothing is dropped", "no payload remains to drop", "nothing is left in it to drop"]) => Some("moved_out_scope_end"),
+        ("cell-without-stroke" | "exit-end-off-lane", "A") if says(&["is initialized with it when the loop ends"])
+            || here.iter().any(|d| d.2.iter().any(|e| e == "acquire") && d.2.iter().any(|e| e == "exit_path_drop" || e == "owner_go_out_of_scope")) => Some("value_made_and_moved_on_row"),
+        ("stroke-without-cell", "A") if says(&["moved into the loop's value"]) => Some("break_moves_into_loop_value"),
+        ("stroke-without-cell", "B") if says(&["where the loop goes back to its start", "the loop starts without one"]) => Some("loop_latch_stroke"),
+        ("cell-without-stroke", "L") if dots.iter().filter(|d| d.0 == place && d.1 < row).max_by_key(|d| d.1).is_some_and(|d| d.2.iter().any(|e| e == "move")) => Some("moved_before_nested_loop_head"),
+        _ => None,
+    }
+}
+
 fn cells_baseline_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/cell_consistency_single.tsv")
 }
@@ -39277,6 +39329,7 @@ fn corpus_cells_consistent_with_lanes() {
             return Err(format!("{name}: the plugin gave no cell reports (RV3_CONTRACT)"));
         };
         let mut lines = BTreeSet::new();
+        let dots = timeline_dots(&rv.timeline_panel_string());
         let mut inventory = [0usize; 5];
         let mut accepted: BTreeMap<String, usize> = BTreeMap::new();
         for r in reports {
@@ -39289,8 +39342,15 @@ fn corpus_cells_consistent_with_lanes() {
                 inventory[i + 1] += r[*key].as_u64().unwrap_or(0) as usize;
             }
             for d in r["disagreements"].as_array().into_iter().flatten() {
-                lines.insert(format!("{name}\t{function}\t{place}\t{}\t{}\t{}\t{}\t{}", d["kind"].as_str().unwrap_or(""),
-                    d["cause"].as_str().unwrap_or(""), d["row"], d["path"].as_str().unwrap_or(""), d["lane"].as_str().unwrap_or("")));
+                let (kind, cause) = (d["kind"].as_str().unwrap_or(""), d["cause"].as_str().unwrap_or(""));
+                // chk1: a disagreement a named drawing convention explains
+                // is counted under its name, not listed.
+                if let Some(rule) = cell_convention(&dots, place, kind, cause, d["row"].as_u64().unwrap_or(0) as usize) {
+                    *accepted.entry(format!("chk1:{rule}")).or_default() += 1;
+                    continue;
+                }
+                lines.insert(format!("{name}\t{function}\t{place}\t{kind}\t{cause}\t{}\t{}\t{}",
+                    d["row"], d["path"].as_str().unwrap_or(""), d["lane"].as_str().unwrap_or("")));
             }
         }
         Ok((lines, inventory, accepted))
