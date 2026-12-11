@@ -4224,17 +4224,20 @@ pub(crate) struct PlaceArm {
     /// lane (`exit_stub`): each leaving arm of one branch on its own exit's
     /// row, the branch's `fork` the first of them.
     pub stub_row: Option<usize>,
+    /// True when MIR shows this arm is entered but never reaches the branch
+    /// join (e.g. a never-returning call or an endless `loop {}`).
+    pub cut: bool,
 }
 
 impl PlaceArm {
     /// Whether the arm's path never reaches its branch's join: it leaves
-    /// (a `break`, a `return`, `PlaceArm::leaves` and `exits`) and has no
-    /// edge into the join (`exit`). An arm one of whose paths leaves, a
-    /// `?` in it, still reaches the join on the others.
+    /// (a `break`, a `return`, `PlaceArm::leaves` and `exits`) or diverges
+    /// (`cut`) and has no edge into the join (`exit`). An arm one of whose
+    /// paths leaves, a `?` in it, still reaches the join on the others.
     pub(crate) fn leaves_branch(&self) -> bool {
         if self.rejoins { return false; }
         if self.latch_row.is_some() { return true; }
-        self.exit.is_none() && (!self.leaves.is_empty() || !self.exits.is_empty())
+        self.exit.is_none() && (self.cut || !self.leaves.is_empty() || !self.exits.is_empty())
     }
 
     /// Where a leaving arm's paths end, for its lane: its last exit
@@ -4523,6 +4526,7 @@ pub(crate) fn plan_branches(
                 // join: its lane is the stub.)
                 || why == cells::EDGE_FORK && edge_arm == Some(i),
             stub_row: (why == cells::EXIT_FORK).then(|| exit_departures.get(&(key.clone(), i)).and_then(|rows| rows.first().copied())).flatten(),
+            cut: routes.cut_arms.contains(&(key.clone(), i)),
         }).collect();
         if why == cells::EXIT_FORK { for arm in &mut place_arms { arm.exit_stub &= arm.leaves_branch(); if !arm.exit_stub { arm.stub_row = None; } } }
         out.insert(key.clone(), PlaceBranch { forks, why, base_why, parent, fork, join, split, deferred, arms: place_arms, join_cell: join_cells.get(&key).cloned(),
@@ -4544,7 +4548,7 @@ pub(crate) fn plan_branches(
         let parent = arm_legs.first().map(|l| Leg(l.0.iter().take_while(|(b, _)| b != key).cloned().collect())).unwrap_or_default();
         let arm = PlaceArm { index: 0, observed: true, nested: Vec::new(), legs: arm_legs, leaves: vec![*row], exits: vec![*row],
             goes_round: kind == Some(ExitKind::Continue), returns: kind == Some(ExitKind::Return), breaks_to: None, rows: Some((*row, *row)),
-            entry: fork_cell.clone(), exit: None, rejoins: false, latch_row: None, exit_stub: departs, stub_row: departs.then_some(*row) };
+            entry: fork_cell.clone(), exit: None, rejoins: false, latch_row: None, exit_stub: departs, stub_row: departs.then_some(*row), cut: false };
         let why = if departs { cells::EXIT_FORK } else { cells::EXIT_ARM };
         out.insert(key.clone(), PlaceBranch { forks: departs, why, base_why: cells::EXIT_ARM, parent, fork: Some(*row), join: None, split: Some(*row),
             deferred: false, arms: vec![arm], join_cell: None, compiler_join: None, binds_at_split: false, lead: None, lane: None, fork_cell,
@@ -5638,7 +5642,7 @@ fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: r
 }
 
 /// A proven referent retains its MIR identity separately from its presentation.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct ReferenceTarget {
     pub place: EndPlace,
     pub within: bool,
@@ -7593,7 +7597,7 @@ mod tests {
     }
 
     fn arm(index: usize, rows: Option<(usize, usize)>, exits: Vec<usize>, exit: Option<Permission>) -> PlaceArm {
-        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, rows, entry: None, exit, rejoins: false, latch_row: None, exit_stub: false, stub_row: None }
+        PlaceArm { index, observed: true, nested: Vec::new(), legs: Vec::new(), leaves: Vec::new(), exits, goes_round: false, returns: false, breaks_to: None, rows, entry: None, exit, rejoins: false, latch_row: None, exit_stub: false, stub_row: None, cut: false }
     }
 
     #[test]

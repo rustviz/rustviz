@@ -777,8 +777,25 @@ impl<'a> Ctx<'a> {
                 && self.table.is_box(self.body.function, self.column_key().places)
                 && before.is_some_and(has_value)
                 && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if self.body.model.endpoint_is(to, self.place)));
+        let arrow_on_other_arm = |a: &Arrow| !b.leg.is_empty() && {
+            let mut legs = self.body.model.records_of(a)
+                .filter_map(|r| r.at)
+                .flat_map(|at| self.body.model.transfers.iter().filter(move |t| t.at == at && t.row == b.row && !t.leg.is_empty()))
+                .map(|t| &t.leg)
+                .peekable();
+            legs.peek().is_some() && legs.all(|l| l.0.iter().any(|(br, a)| b.leg.0.iter().any(|(br2, a2)| br == br2 && a != a2)))
+        };
+        // Never turn a move out (whole or projected: `*b`, `arr[0]`, `(opt as Some).0`)
+        // into an acquisition of ownership! Only treat `Fx::Move` as `Fx::Init` when
+        // there is no outgoing move and the place actually received a value here.
+        // (cx-rv3-lfC N8: every move the boundary carries is of another
+        // place's value, by its MIR effect: this place is where it goes,
+        // `n` for `let n = loop { … break if d { a } else { b } }`.)
+        let receives_only = b.occurrences.iter().any(|o| o.id.role == Fx::Move)
+            && b.occurrences.iter().filter(|o| o.id.role == Fx::Move).all(|o| matches!(&o.id.slot,
+                crate::facts::draw_model::EffectSlot::Place(p) if !self.place.locals.contains(&p.local)));
         let proj_moves = self.projected_moves_at(b, after_cell);
-        let has_whole_move_out = self.arrows_at(b.row).any(|a| mine(&a))
+        let has_whole_move_out = self.arrows_at(b.row).any(|a| !(receives_only && arrow_on_other_arm(a)) && mine(&a))
             || before.is_some_and(has_value) && after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Moved { .. })));
         // (#2029: a compiler temporary's own move record, `TempInfo::moves`,
         // at this boundary's MIR location is a move out of it, whatever the
@@ -806,15 +823,6 @@ impl<'a> Ctx<'a> {
         let gains_value = self.place.legs.iter()
             .filter(|(l, _)| **l == b.leg || l.is_empty() || b.leg.starts_with(l))
             .any(|(_, ivs)| ivs.iter().any(|iv| iv.from == b.row && iv.to > b.row && has_value(&iv.state)));
-        // Never turn a move out (whole or projected: `*b`, `arr[0]`, `(opt as Some).0`)
-        // into an acquisition of ownership! Only treat `Fx::Move` as `Fx::Init` when
-        // there is no outgoing move and the place actually received a value here.
-        // (cx-rv3-lfC N8: every move the boundary carries is of another
-        // place's value, by its MIR effect: this place is where it goes,
-        // `n` for `let n = loop { … break if d { a } else { b } }`.)
-        let receives_only = b.occurrences.iter().any(|o| o.id.role == Fx::Move)
-            && b.occurrences.iter().filter(|o| o.id.role == Fx::Move).all(|o| matches!(&o.id.slot,
-                crate::facts::draw_model::EffectSlot::Place(p) if !self.place.locals.contains(&p.local)));
         let moved_in = !has_move_out && !deref_write_here
             && ((!before.is_some_and(has_value) && (gains_value || leaves_undivided))
                 || assigned_here || receives_only);
@@ -1420,10 +1428,20 @@ impl<'a> Ctx<'a> {
                 // value being prepared takes it here; the place itself
                 // is assigned only where its statement finishes, its own
                 // later store (never "x acquires ownership" here).
-                let staged_from = self.body.model.transfers.iter()
-                    .find(|t| t.staged && t.row == b.row && matches!(t.how, "move" | "copy")
+                // Match the staged transfer to this boundary's MIR location/leg
+                // so two arms on one row (`if c { break a; } else { break b; }`)
+                // each name their own source rather than merging onto the first.
+                let base_staged = |t: &&crate::facts::draw_model::transfers::Transfer| {
+                    t.staged && t.row == b.row && matches!(t.how, "move" | "copy")
                         // (Its final store is into this column's place.)
-                        && t.proof.store.as_ref().is_some_and(|p| self.column_key().places.contains(p)))
+                        && t.proof.store.as_ref().is_some_and(|p| self.column_key().places.contains(p))
+                };
+                let staged_from = self.body.model.transfers.iter()
+                    .find(|t| base_staged(t) && (b.leg.is_empty() || t.leg == b.leg)
+                        && (b.at.is_some_and(|at| t.at == at || t.proof.read == Some(at))
+                            || b.occurrences.iter().any(|o| t.at == o.id.occurrence.at || t.proof.read == Some(o.id.occurrence.at))))
+                    .or_else(|| self.body.model.transfers.iter().find(|t| base_staged(t) && (b.leg.is_empty() || t.leg == b.leg)))
+                    .or_else(|| self.body.model.transfers.iter().find(base_staged))
                     .filter(|_| before.is_some_and(has_value));
                 // (The place's next own store, where the statement
                 // finishes; none of this where that is on this row.)
@@ -2046,9 +2064,39 @@ impl<'a> Ctx<'a> {
         };
         let mut row_arrows: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).collect();
         // (tr3: a part's loan is first said as lent to the call it
-        // is passed to, then the place that keeps the result.)
-        row_arrows.sort_by_key(|a| (matches!(a, Arrow::Borrow { holder, .. } if protocol_of_endpoint(self.body, holder) == Some(Protocol::Deref)),
-            part.is_some() && !matches!(a, Arrow::Borrow { holder, .. } if holder.is_call())));
+        // is passed to, then the place that keeps the result. Also demote a
+        // `via`-only stored-place arrow when a different direct call on the
+        // row took the borrow — e.g. `nested.push(pick(&mut p, &q, flag))`
+        // attributes p/q's borrow to `pick`, not `push` — without disturbing
+        // `let mut it = v.iter_mut()` or stored closure captures.)
+        let row_arrows_for_via = row_arrows.clone();
+        let demote_via = |a: &Arrow| -> bool {
+            let Arrow::Borrow { lender, holder: Endpoint::Place(_), kind, .. } = a else { return false };
+            let mut recs = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).peekable();
+            if recs.peek().is_none() || !recs.all(|r| r.via.is_some()) { return false; }
+            let vias: BTreeSet<&str> = self.body.model.arrow_records.iter()
+                .filter(|r| r.arrow == *a)
+                .filter_map(|r| r.via.as_deref())
+                .map(|v| v.trim_end_matches("()").rsplit(['.', ':']).next().unwrap_or(v))
+                .collect();
+            row_arrows_for_via.iter().any(|other| match other {
+                Arrow::Borrow { lender: ol, holder: oh @ Endpoint::Call(_), kind: ok, .. }
+                    if ol == lender && ok == kind
+                        && protocol_of_endpoint(self.body, oh) != Some(Protocol::Deref) =>
+                {
+                    endpoint_shown(&self.body.model, oh).is_some_and(|callee| {
+                        let c = callee.trim_end_matches("()").rsplit(['.', ':']).next().unwrap_or(&callee);
+                        !vias.contains(c)
+                    })
+                }
+                _ => false,
+            })
+        };
+        row_arrows.sort_by_key(|a| {
+            (matches!(a, Arrow::Borrow { holder, .. } if protocol_of_endpoint(self.body, holder) == Some(Protocol::Deref)),
+                demote_via(a),
+                part.is_some() && !matches!(a, Arrow::Borrow { holder, .. } if holder.is_call()))
+        });
         for a in row_arrows {
             if let Arrow::Borrow { lender, holder, kind, .. } = a {
                 // (Also a field reached through this reference,
@@ -2670,7 +2718,7 @@ impl<'a> Ctx<'a> {
         // binding while the guard runs.)
         let guards: BTreeSet<(String, Option<String>)> = lend_loans.iter()
             .filter_map(|&l| self.table.loan(self.body.function, l)).filter_map(|i| i.guard.clone()).collect();
-        let guard = (guards.len() == 1).then(|| guards.into_iter().next()).flatten().filter(|_| !mutable && !self.rap.is_ref());
+        let guard = (guards.len() == 1).then(|| guards.into_iter().next()).flatten().filter(|_| !mutable);
         // (tr2: a reference stored through another one,
         // `*el = &t1`: kept in what that one points to, not
         // by it.)
@@ -2757,8 +2805,17 @@ impl<'a> Ctx<'a> {
             lines.push(text.clone());
         } else if let Some((binding, test)) = guard {
             let test = test.as_deref().map_or_else(|| "the guard".to_owned(), |t| format!("the guard `{t}`"));
-            lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
-                what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
+            if self.rap.is_ref() {
+                if binding == name {
+                    lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live")));
+                } else {
+                    lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
+                        x = styled_name_html(&binding))));
+                }
+            } else {
+                lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
+                    what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
+            }
         } else if let Some((y, y_local, x_local)) = copied.filter(|_| self.rap.is_ref()) {
             // (The loan facts stay: what y refers to stays
             // borrowed while x is in use, D36.)

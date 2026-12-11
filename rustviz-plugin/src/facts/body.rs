@@ -1722,7 +1722,9 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     Rvalue::Cast(_, o, _) => is_tmp(o).then_some(None),
                     Rvalue::Aggregate(k, ops) => ops.iter_enumerated().find(|(_, o)| is_tmp(o))
                         .map(|(f, _)| Some((&**k, f))),
-                    Rvalue::Ref(_, _, p) => (p.local == tmp && p.projection.first() == Some(&ProjectionElem::Deref)).then_some(None),
+                    Rvalue::Ref(_, _, p) => (p.local == tmp && p.projection.first() == Some(&ProjectionElem::Deref)
+                        && !(self.body.local_decls[tmp].is_ref_for_guard()
+                            && p.projection[1..].contains(&ProjectionElem::Deref))).then_some(None),
                     Rvalue::RawPtr(_, p) => (p.local == tmp && p.projection.as_slice() == [ProjectionElem::Deref]).then_some(None),
                     _ => None,
                 };
@@ -2933,7 +2935,10 @@ pub(super) fn resolve_write_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, pl
 fn resolve_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, for_write: bool) -> Place<'tcx> {
     let mut place = place;
     for _ in 0..4 {
-        if place.projection.first() != Some(&ProjectionElem::Deref) || (!for_write && body.local_decls[place.local].is_user_variable()) || place.local == RETURN_PLACE || place.local.index() <= body.arg_count {
+        if place.projection.first() != Some(&ProjectionElem::Deref)
+            || (!for_write && body.local_decls[place.local].is_user_variable()
+                && !(body.local_decls[place.local].is_ref_for_guard() && place.projection.len() > 1))
+            || place.local == RETURN_PLACE || place.local.index() <= body.arg_count {
             return place;
         }
         if for_write && body.local_decls[place.local].ty.is_box() {

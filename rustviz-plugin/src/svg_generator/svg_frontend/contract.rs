@@ -1086,7 +1086,13 @@ fn stroke(
     } else {
         let kind = "stroke:own";
         m.kinds.push(kind);
-        let u = usable(state);
+        let u = if usable(state) == "maybe"
+            && cell.is_some_and(|c| c.borrowck_maybe && c.cause != Some("unassigned"))
+        {
+            "moved"
+        } else {
+            usable(state)
+        };
         // (A maybe-moved or partly moved stroke states that instead.)
         if matches!(u, "full" | "readonly" | "unusable") {
             m.required.push(req("OWN.R1", kind, if k.resource { "resource" } else { "value" }, &[]));
@@ -1126,7 +1132,7 @@ fn stroke(
                 let cause = cell.cause.or_else(|| ctx.table.cell(ctx.body.function, &cell.place, row, row)
                     .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause))
                     .or_else(|| super::join_why(ctx.body, ctx.table, ctx.place, ctx.rap, row, state));
-                let why = if cell.borrowck_maybe || cause == Some("imaginary") { "checked" }
+                let why = if cause == Some("imaginary") { "checked" }
                     else if cause == Some("unassigned") || cause.is_none() && cell.init == crate::facts::table::Init::Unassigned { "unassigned" }
                     else { "moved" };
                 m.required.push(req("OWN.C3", kind, "maybe_why", &[why]));

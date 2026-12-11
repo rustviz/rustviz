@@ -3042,6 +3042,12 @@ pub fn state_repointed_lender(name: &str, holder: &str, value: bool) -> String {
     format!("On paths where {holder} still points to {me}, {me}'s {} is mutably borrowed by {holder}. The borrow checker restricts access to {me} until the borrow ends", held(value))
 }
 
+pub fn state_repointed_away_lender(name: &str, holder: &str, value: bool) -> String {
+    let me = styled_name_html(name);
+    let holder = styled_name_html(holder);
+    format!("{holder} no longer points to {me}, but the borrow checker still keeps {me}'s {} mutably borrowed while {holder} is in use, because {holder}'s single lifetime also covers the reference {holder} held before; {me} can't be used until the borrow ends", held(value))
+}
+
 /// What the exclusive loan on this segment restricts.
 pub enum LentPlace {
     Owned { holds_value: bool },

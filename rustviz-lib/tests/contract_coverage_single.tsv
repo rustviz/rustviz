@@ -302,7 +302,7 @@ issue_1909_review_drop	PART.R2	3	0
 known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
 known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
 known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
-known_bugs/1732_stored_loan_kinds	CENSUS.TRANSFER	3	0
+known_bugs/1732_stored_loan_kinds	CENSUS.TRANSFER	1	0
 known_bugs/1736_try_call_arguments	CENSUS.TRANSFER	2	0
 known_bugs/1761_try_field_and_whole_assignment	CENSUS.TRANSFER	2	0
 known_bugs/call_slot_transfers_1898	OWN.C4	1	0

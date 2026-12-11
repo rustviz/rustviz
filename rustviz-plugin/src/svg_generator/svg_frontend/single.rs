@@ -2384,7 +2384,7 @@ impl CleanupClause {
 fn leaving_arm_label<'b>(body: &'b SingleBody, column: Option<&PlaceId>, row: usize) -> Option<&'b String> {
     column.and_then(|c| body.model.place_at(c)).and_then(|place| place.plan.branches.iter()
         .find_map(|(key, b)| b.arms.iter()
-            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && !o.leaves_branch()))
+            .find(|a| a.leaves.contains(&row) && b.arms.iter().any(|o| o.index != a.index && (!o.leaves_branch() || o.cut)))
             .and_then(|a| body.path_labels.get(key)?.get(a.index))))
 }
 
@@ -8180,6 +8180,14 @@ fn stroke_title_inner(
         side.protocol_calls = Some(&body.protocol_calls);
         let call_result_holder = |loan: usize| loan_call_result(body, loan);
         side.call_result_holder = Some(&call_result_holder);
+        let holder_repointed_away = |holder_places: &[PlaceId]| {
+            let Some(hp) = body.model.places.get(holder_places) else { return false };
+            let Some(Some(targets)) = reference_contents_at(hp, leg, row)
+                .or_else(|| (!leg.is_empty()).then(|| reference_contents_at(hp, &Leg::default(), row)).flatten())
+            else { return false };
+            !targets.is_empty() && targets.iter().all(|t| !t.caller && !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local)))
+        };
+        side.holder_repointed_away = Some(&holder_repointed_away);
         let arm = !leg.is_empty();
         titles::planned_segment(
             rap,
@@ -8229,7 +8237,7 @@ fn stroke_title_inner(
             .and_then(|o| o.cell.ok()).is_some_and(|c| c.borrowck_maybe && matches!(c.init, crate::facts::table::Init::Maybe | crate::facts::table::Init::Moved) && c.cause != Some("unassigned"));
         if checked {
             let n = styled_name_html(rap.name());
-            title = format!("{n} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {n} can't be used here");
+            title = format!("{n} was moved out, so it can't be used here");
         }
     }
     let mut seen_join_reasons: BTreeSet<String> = BTreeSet::new();
@@ -8385,8 +8393,8 @@ fn note_annotation_text(note: &BodyNote, typed: &ResourceAccessPoint) -> Option<
         BodyNote::LoopMaybeInit { nested: true, .. } => {
             hm::event_dot_loop_maybe_init_nested(name, typed.holds_value(), typed.is_mut())
         }
-        BodyNote::LoopMaybeInit { before_loop, prior_assignment, .. } => {
-            hm::event_dot_loop_maybe_init(name, typed.holds_value(), typed.is_mut(), None, *before_loop, *prior_assignment)
+        BodyNote::LoopMaybeInit { before_loop, prior_assignment, reassigned, .. } => {
+            hm::event_dot_loop_maybe_init(name, typed.holds_value(), typed.is_mut(), *reassigned, *before_loop, *prior_assignment)
         }
     })
 }

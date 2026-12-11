@@ -204,6 +204,8 @@ struct ColState<'a> {
     cell_check: Option<contract::PendingCells>,
     at: BTreeMap<(Leg, usize), DotEntry>,
     slot_stores: BTreeMap<(Leg, usize), Vec<(String, LineMeta)>>,
+    slot_hold_names: BTreeMap<(Leg, usize), BTreeSet<String>>,
+    slot_stored_refs: BTreeMap<(Leg, usize), Vec<crate::facts::draw_model::StoredReference>>,
     exit_drops: BTreeMap<(Leg, usize), Vec<crate::facts::ScopeEnd>>,
     members: BTreeMap<(Leg, usize), Vec<&'a ModelBoundary>>,
     neutral_marks: BTreeSet<(Leg, usize)>,
@@ -225,6 +227,8 @@ impl<'a> ColState<'a> {
             cell_check,
             at: BTreeMap::new(),
             slot_stores: BTreeMap::new(),
+            slot_hold_names: BTreeMap::new(),
+            slot_stored_refs: BTreeMap::new(),
             exit_drops: BTreeMap::new(),
             members: BTreeMap::new(),
             neutral_marks: BTreeSet::new(),
@@ -641,8 +645,12 @@ fn qualify_and_record_boundary_dot<'a>(
     let _ = (ctx, part);
     let at = &mut cs.at;
     let slot_stores = &mut cs.slot_stores;
+    let slot_hold_names = &mut cs.slot_hold_names;
+    let slot_stored_refs = &mut cs.slot_stored_refs;
     let members = &mut cs.members;
     let mut slot_store: Vec<(String, LineMeta)> = Vec::new();
+    let mut hold_names: BTreeSet<String> = BTreeSet::new();
+    let mut stored_refs: Vec<crate::facts::draw_model::StoredReference> = Vec::new();
     if rap.is_ref() && events.contains(&"acquire") {
         if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
             let lenders = titles::reference_target_labels(targets);
@@ -679,26 +687,32 @@ fn qualify_and_record_boundary_dot<'a>(
                     .flat_map(|o| o.loans.iter().copied().filter(|&l| vd.state_table.loan(body.function, l)
                         .is_some_and(|i| i.issue == o.at && i.lender_local.is_none_or(|lender| !place.locals.contains(&lender))))));
             }
-            let names: BTreeSet<_> = ids.iter().filter_map(|&id| {
+            hold_names.extend(ids.iter().filter_map(|&id| {
                 // (No loan keeps a constant borrowed: `display_loan_sources`.)
                 let loan = vd.state_table.loan(body.function, id).filter(|_| !vd.state_table.static_data(body.function, id))?;
                 loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
                     .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
                         rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
-            }).collect();
-            if !names.is_empty() {
-                slot_store.push((format!("The borrow checker keeps {} borrowed while {} is in use",
-                    and_list(&names.into_iter().collect::<Vec<_>>()), styled_name_html(rap.name())), LineMeta::default()));
-            }
+            }));
         }
         }
     }
     if !rap.is_ref() && events.contains(&"acquire") {
-        if let Some(contents) = stored_reference_title(place, &b.leg, b.row) {
-            // (bkfix 9: the contents named, the hedge that they aren't goes.)
+        let carried_from = place.carried.get(&b.leg).and_then(|c| c.iter().find(|c| c.row == b.row)).map(|c| c.from);
+        if let Some(targets) = place.iterator_contents.get(&(b.leg.clone(), b.row))
+            .or_else(|| carried_from.and_then(|from| place.iterator_contents.get(&(b.leg.clone(), from)))) {
+            let targets = titles::reference_target_labels(targets);
+            let contents = format!("{} is an iterator over {}", styled_name_html(&place.name),
+                targets.into_iter().collect::<Vec<_>>().join(" or "));
             for line in &mut lines { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
             for (line, _) in &mut slot_store { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
             slot_store.push((contents, LineMeta::default()));
+        }
+        if let Some(stored) = place.carried_contents.get(&(b.leg.clone(), b.row))
+            .or_else(|| carried_from.and_then(|from| place.carried_contents.get(&(b.leg.clone(), from)))) {
+            for line in &mut lines { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
+            for (line, _) in &mut slot_store { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
+            stored_refs.extend(stored.iter().cloned());
         }
     }
     // A cleanup sample can share the normal scope's brace even
@@ -966,6 +980,20 @@ fn qualify_and_record_boundary_dot<'a>(
     } else { (lane, None) };
     if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
     if !slot_store.is_empty() { slot_stores.entry((lane.clone(), b.row)).or_insert(slot_store); }
+    if !hold_names.is_empty() { slot_hold_names.entry((lane.clone(), b.row)).or_default().extend(hold_names); }
+    if !stored_refs.is_empty() {
+        let acc = slot_stored_refs.entry((lane.clone(), b.row)).or_default();
+        for sr in stored_refs {
+            if let Some(existing) = acc.iter_mut().find(|e| e.component == sr.component) {
+                existing.optional |= sr.optional;
+                for t in sr.targets {
+                    if !existing.targets.contains(&t) { existing.targets.push(t); }
+                }
+            } else {
+                acc.push(sr);
+            }
+        }
+    }
     let entry = at.entry((lane, b.row)).or_default();
     if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope")) {
         entry.scope_legs.push((b.leg.clone(), lines.clone(), boundary_own_locals(&place.locals, b)));
@@ -3071,7 +3099,7 @@ fn fold_floating_dots_and_emit_pending_dots(
     let pending_dots = &mut rs.pending_dots;
     let floating_ends = &mut rs.floating_ends;
     let strokes = &rs.strokes;
-    let ColState { mut at, mut slot_stores, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
+    let ColState { mut at, mut slot_stores, mut slot_hold_names, mut slot_stored_refs, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
     let scope_only = |e: &DotEntry| !e.drop && e.mark.is_none() && !e.events.is_empty()
         && e.events.iter().all(|ev| matches!(*ev, "ref_go_out_of_scope" | "owner_go_out_of_scope" | "exit_path_scope_end"));
     let reached = |lane: &Leg, row: usize| drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p <= row && row <= q))
@@ -3188,6 +3216,34 @@ fn fold_floating_dots_and_emit_pending_dots(
             // An existing init/reassignment sentence already states
             // the store; it does not state the new reference's lender.
             for (line, meta) in store { entry.add_line_meta(line, None, meta); }
+        }
+    }
+    for (key, names) in std::mem::take(&mut slot_hold_names) {
+        if let Some(entry) = at.get_mut(&key) {
+            if !names.is_empty() {
+                entry.add_line_meta(
+                    format!("The borrow checker keeps {} borrowed while {} is in use",
+                        and_list(&names.into_iter().collect::<Vec<_>>()), styled_name_html(rap.name())),
+                    None,
+                    LineMeta::default(),
+                );
+            }
+        }
+    }
+    for (key, stored) in std::mem::take(&mut slot_stored_refs) {
+        if let Some(entry) = at.get_mut(&key) {
+            let clauses: Vec<String> = stored.iter().map(|component| {
+                let targets = titles::reference_target_labels(&component.targets);
+                format!("{}reference stored in {} {} {}",
+                    if component.optional { "When present, the " } else { "The " },
+                    component.component.to_html(),
+                    if targets.len() == 1 { "refers to" } else { "can refer to" },
+                    targets.into_iter().collect::<Vec<_>>().join(" or "))
+            }).collect();
+            if !clauses.is_empty() {
+                for line in &mut entry.lines { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
+                entry.add_line_meta(clauses.join(". "), None, LineMeta::default());
+            }
         }
     }
     for ((leg, row), DotEntry { mut events, mut lines, mut keys, mut metas, drop, mark, at: locations, projected_access, identity, marks, stated_ends, scope_legs, .. }) in at {
@@ -5126,7 +5182,7 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
             // new value.)
             if !checked(mark_row) || d.events.contains(&"acquire") { continue; }
             let me = styled_name_html(&place.name);
-            let text = format!("{me} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {me} can't be used here");
+            let text = format!("{me} was moved out, so it can't be used here");
             append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
         }
     }

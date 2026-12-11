@@ -42,6 +42,10 @@ pub(crate) struct SideFacts<'a> {
     /// its callee (D46.4, "the `Iter` returned by `v.iter`"), already styled:
     /// it holds the borrow, not the call.
     pub call_result_holder: Option<&'a dyn Fn(usize) -> Option<String>>,
+    /// True when MIR value-flow proves the given reference holder definitely
+    /// no longer points to this lender on any path at this point (e.g.
+    /// `*r2 = &mut b` unconditionally repointing `r1` away from `a`).
+    pub holder_repointed_away: Option<&'a dyn Fn(&[crate::facts::PlaceId]) -> bool>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -55,6 +59,7 @@ impl<'a> SideFacts<'a> {
             fallback_owner_title,
             protocol_calls: None,
             call_result_holder: None,
+            holder_repointed_away: None,
         }
     }
 }
@@ -256,10 +261,11 @@ pub(crate) fn owner_segment_of<'a>(
             } else if (cell.always_assigned || cell.assigned_on_running_paths) && cell.cause == Some("unassigned") {
                 hover_messages::state_imaginary_unassigned(name)
             } else if cell.borrowck_maybe && cell.cause != Some("unassigned") {
-                // (OWN.C3, mf7: every path that runs moved it; only borrow
-                // checking counts one that didn't.)
+                // Every path that runs moved it out, so the plain reason it
+                // can't be used is the move (mentioning the borrow checker's
+                // unreachable path that kept it would not change the outcome).
                 let me = hover_messages::styled_name_html(name);
-                format!("{me} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {me} can't be used here")
+                format!("{me} was moved out, so it can't be used here")
             } else {
                 hover_messages::state_maybe(name, cell.cause)
             };
@@ -791,9 +797,16 @@ pub(crate) fn owner_loan_title(
                 .iter()
                 .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| holder_rap(h).is_some_and(|r| i.direct_holder.as_ref().is_some_and(|p| columns.places(fn_line.body, r).contains(p)))))
     }) {
+        let repointed_away = side.holder_repointed_away.is_some_and(|f| {
+            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r)))
+        });
         return (
             state,
-            hover_messages::state_repointed_lender(name, h, rap.holds_value()),
+            if repointed_away {
+                hover_messages::state_repointed_away_lender(name, h, rap.holds_value())
+            } else {
+                hover_messages::state_repointed_lender(name, h, rap.holds_value())
+            },
             true,
             false,
         );

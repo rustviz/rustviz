@@ -105,6 +105,7 @@ pub(crate) enum BodyNote {
         before_loop: Option<bool>,
         nested: bool,
         prior_assignment: bool,
+        reassigned: Option<bool>,
     },
 }
 
@@ -2660,6 +2661,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                                 before_loop,
                                 nested,
                                 prior_assignment,
+                                reassigned: after.reassigned.get(name).copied(),
                             })],
                         );
                     }
