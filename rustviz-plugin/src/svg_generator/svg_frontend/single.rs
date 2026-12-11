@@ -112,6 +112,12 @@ pub(crate) struct SingleBody {
     /// test); an edge from any other terminator (a call's return) runs
     /// inside the code it is in.
     pub switch_terminators: BTreeSet<rustc_middle::mir::Location>,
+    /// lv2: the real edges out of the blocks that only dispatch a match's
+    /// candidates (`falseEdge -> [real, imaginary]`, no statement): the
+    /// terminator and its real target. Borrowck keeps a loan live in such
+    /// a block for the imaginary edge's later arms; the arm the real edge
+    /// enters has only the loans live at its own first point.
+    pub dispatch_edges: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::BasicBlock)>,
     /// lv1 item 4: the body's one way out is one written `return`: no
     /// other `return` or `?`, and no path reaches the function's end
     /// without passing through that `return`'s own code. Its exit lines
@@ -2619,6 +2625,11 @@ pub(crate) fn single_body<'tcx>(
             .filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. } | rustc_middle::mir::TerminatorKind::FalseEdge { .. }))
             .map(|(block, data)| rustc_middle::mir::Location { block, statement_index: data.statements.len() }).collect(),
         sole_return: sole_return(body, &model),
+        dispatch_edges: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| match data.terminator().kind {
+            rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } if data.statements.is_empty() =>
+                Some((rustc_middle::mir::Location { block, statement_index: 0 }, real_target)),
+            _ => None,
+        }).collect(),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter_map(|at| {
@@ -6807,7 +6818,37 @@ pub(super) fn stroke_cells<'t>(
     // arm's own code, after its pattern's bindings or a use read the value
     // (`else { let x = ra; break; }` on the fork's row), is not one: the
     // loan is live until then.)
-    let mut dead: BTreeSet<usize> = BTreeSet::new();
+    // (The lane's entry: its first sample at or below the stroke's first
+    // row.)
+    let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
+    // (lv1 item 5: an edge from a `SwitchInt` or `FalseEdge` terminator,
+    // the one that enters the arm: never a call's return edge inside the
+    // arm, `l.push('!')` in `if take_left { l.push('!'); }`, whose loan
+    // rustc keeps into the arm's first block, bb1, and ends after the
+    // call.)
+    let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
+        Some(SegmentPoint::Edge { from, to }) if to.statement_index == 0 && body.switch_terminators.contains(&from));
+    // (Or in the code that runs before the arm is entered, a let chain's
+    // later test after `let Some(x3) = v.first()` bound x3, `fx8`'s
+    // blocks.)
+    let before = |b: &&crate::facts::draw_model::ModelBoundary| lane.0.last().zip(segment_location(b.point))
+        .is_some_and(|((branch, arm), at)| body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)));
+    let own_ends = |b: &&crate::facts::draw_model::ModelBoundary| b.leg == *lane && b.row >= start && b.row <= entry && (block_entry(b) || before(b));
+    // (lv2: on the real edge out of a match's dispatch block into the arm's
+    // own first block.)
+    let dispatch_end = |b: &&crate::facts::draw_model::ModelBoundary| b.leg == *lane && b.row >= start && b.row <= entry && matches!(b.point,
+        Some(SegmentPoint::Edge { from, to }) if to.statement_index == 0 && body.dispatch_edges.contains(&(from, to.block)));
+    // (A loan's own end, not one holder's: `if let Some(x) = o` hands o's
+    // loan on to x, which keeps it live.)
+    let loan_ends = |b: &crate::facts::draw_model::ModelBoundary| b.ends.iter().map(|&i| &body.model.ends[i]).filter(|e| !e.hold_end).map(|e| e.loan).collect::<Vec<_>>();
+    // (lv2: also where the stroke's cells are the lane's own, observed at
+    // the match's dispatch, a `falseEdge` block whose imaginary edge leads
+    // on to a later arm: a loan rustc ends on the arm's way into its own
+    // first block, `x` of `Some(ref x) if …` used only in the inner match's
+    // `None` arm, is dead entering `Some(x2)`, whose block its region
+    // leaves out.)
+    let mut dead: BTreeSet<usize> = if lane.is_empty() { BTreeSet::new() }
+        else { place.boundaries.iter().filter(|b| dispatch_end(b)).flat_map(loan_ends).collect() };
     while cells.is_empty() && !parent.is_empty() {
         parent = parent.parent();
         let found = (0..=start).rev().find_map(|r| {
@@ -6815,30 +6856,13 @@ pub(super) fn stroke_cells<'t>(
             Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
         }).filter(in_state);
         if let Some((from, _)) = found {
-            // (The lane's entry: its first sample at or below the fork.)
-            let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
-            // (lv1 item 5: an edge from a `SwitchInt` or `FalseEdge`
-            // terminator, the one that enters the arm: never a call's
-            // return edge inside the arm, `l.push('!')` in `if take_left {
-            // l.push('!'); }`, whose loan rustc keeps into the arm's first
-            // block, bb1, and ends after the call.)
-            let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
-                Some(SegmentPoint::Edge { from, to }) if to.statement_index == 0 && body.switch_terminators.contains(&from));
-            // (Or in the code that runs before the arm is entered, a let
-            // chain's later test after `let Some(x3) = v.first()` bound x3,
-            // `fx8`'s blocks.)
-            let before = |b: &&crate::facts::draw_model::ModelBoundary| lane.0.last().zip(segment_location(b.point))
-                .is_some_and(|((branch, arm), at)| body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)));
             dead.extend(place.boundaries.iter()
                 .filter(|b| lane.starts_with(&b.leg) && if b.leg == *lane {
-                    b.row >= start && b.row <= entry && (block_entry(b) || before(b))
+                    own_ends(b)
                 } else if b.leg.len() > parent.len() {
                     b.row >= from && b.row <= start
                 } else { from < b.row && b.row <= start })
-                .flat_map(|b| b.ends.iter().map(|&i| &body.model.ends[i]))
-                // (A loan's own end, not one holder's: `if let Some(x) =
-                // o` hands o's loan on to x, which keeps it live.)
-                .filter(|e| !e.hold_end).map(|e| e.loan));
+                .flat_map(loan_ends));
         }
         cells.extend(found);
     }

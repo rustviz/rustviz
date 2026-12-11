@@ -2194,6 +2194,12 @@ fn emit_lane_span_segments(
             let mut parts: Vec<(f64, i64, f64, i64, String, Permission)> = Vec::new();
             let mut top = y1;
             let seg_title = || stroke_title(body, vd, &body_cols, place, rap, lane, p, state, &shown_state, &lane_of_cell, Some(&span.leg), entering, gives_value, q);
+            // (lv2: the stroke from the fork down to the arm's first mark
+            // stands for the same path into the arm as its slant: where the
+            // loans live on that path leave the place in another state than
+            // the span's cell, `slant_permission`, both are drawn and titled
+            // in it.)
+            let mut entry_state: Option<Permission> = None;
             if from_fork {
                 // (S2: inside a staged `let` initializer the binding
                 // doesn't exist yet: the slant states the arm's value
@@ -2205,6 +2211,7 @@ fn emit_lane_span_segments(
                 // nothing there.)
                 let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
                 let slant_state = if plain && label.is_some() { slant_permission(body, &vd.state_table, place, lane, p..q, state) } else { state.clone() };
+                if slant_state != *state { entry_state = Some(slant_state.clone()); }
                 // (A reference's slant says what its stroke says: its
                 // kind, what it allows and what it can refer to; an
                 // owner's, who keeps it borrowed on the stroke, sk1.)
@@ -2233,7 +2240,17 @@ fn emit_lane_span_segments(
                 Some(label) => format!("{}: {}", crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html), seg_title()),
                 None => seg_title(),
             };
-            if bottom_y > top { parts.push((x, top, x, bottom_y, vertical_title(), state.clone())); }
+            match &entry_state {
+                Some(es) if bottom_y > top => {
+                    let own = stroke_title(body, vd, &body_cols, place, rap, lane, p, es, &state_of(rap, es), &lane_of_cell, Some(&span.leg), entering, gives_value, q);
+                    let title = match label.as_deref().filter(|l| beside_sibling && !l.is_empty()) {
+                        Some(label) => format!("{}: {}", crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html), own),
+                        None => own,
+                    };
+                    parts.push((x, top, x, bottom_y, title, es.clone()));
+                }
+                _ => if bottom_y > top { parts.push((x, top, x, bottom_y, vertical_title(), state.clone())); },
+            }
             // An arm's dot on its join row sits where the slant to
             // the join starts: the slant shows the state that dot
             // leaves, and there is none where it leaves no value

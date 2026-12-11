@@ -32922,6 +32922,28 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["On the Err(Some(s)) path: p is the owner of the resource. p's resource is being shared by one or more variables. p stays borrowed while the match uses it"],
         must_not_contain: &[],
     },
+    // lv2 item 1 (Carbon review of lv1): in `Some(x2) => {}` of the inner
+    // `match o.as_ref()` (L5), x (`ref x`, bw0, region {bb6[2..=9], bb7,
+    // bb8, bb10, bb12[0], bb13[0..=2]}) is read only in the `None` arm
+    // (bb13, `let r2 = x;`): the falseEdge bb12 -> bb14 into Some(x2)'s
+    // block leaves it behind. Only the match's own `o.as_ref()` loan (bw3,
+    // {.., bb12[0], bb14[0..=1]}) reaches the arm, until x2 is bound.
+    TooltipExpect {
+        name: "edition2024/progen_1906_1127_13_event_on_dead_column",
+        must_contain: &["This segment leads into the Some(x2) branch. o's resource is being shared by one or more variables. o stays borrowed while the match uses it"],
+        must_not_contain: &["o stays borrowed while x is in use"],
+    },
+    // lv2 item 1: `match o { Some(_) => { let m = &mut s; … } None => {
+    // …; println!("{}", x); } }` (L4): x's loan of s (bw0) is in scope at
+    // the dispatch block bb3 (its imaginary edge leads on to None) but not
+    // at Some(_)'s own first block bb5. The slant into Some(_), and the
+    // stroke from the fork down to the arm, are the owner's.
+    TooltipExpect {
+        name: "rv3_issues/1865_match_arm_head",
+        must_contain: &["This segment leads into the Some(_) branch. s is the owner of the resource",
+            "This segment leads into the None branch. s's resource is being shared by one or more variables. s stays borrowed while x is in use"],
+        must_not_contain: &["This segment leads into the Some(_) branch. s's resource is being shared"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
