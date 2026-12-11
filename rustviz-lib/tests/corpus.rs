@@ -75968,8 +75968,13 @@ fn clfix1_one_off_closure_body_wording() {
     assert!(!tips.iter().any(|t| t.contains("so n isn't moved")), "{tips:#?}");
     assert!(tips.iter().any(|t| t.contains("println! borrows s for formatting through an implicit shared reference, so s isn't moved")), "{tips:#?}");
     let svg = run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string();
-    check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends; i.name stays borrowed through i"],
-        &["i.name is no longer immutably borrowed"]);
+    // (txfix8 item 2: i's use here is its last, and i goes out of scope on
+    // this mark: nothing goes on "through i". The caller's borrow, which
+    // keeps i.name borrowed until the closure returns, is the mark's own
+    // caller clause.)
+    check_review_tip(&svg, "i@L35:dot:", &["The shared borrow of i.name that the comparison i.name == name took ends.",
+        "the caller's borrow continues at least until the call returns"],
+        &["i.name is no longer immutably borrowed", "i.name stays borrowed through i"]);
     let svg = run_with_local_backend("unwind_paths_1884").timeline_panel_string();
     check_review_tip(&svg, "slot@L37:dot:", &["opaque never returns, so this borrow ends only if it unwinds"], &["until opaque returns"]);
     let svg = run_with_local_backend("vfix1_closure_question_owned").timeline_panel_string();
@@ -76234,4 +76239,15 @@ fn lv1_or_pattern_part_drawn_maybe_moved() {
     // payload whichever matches, so r keeps the partly-moved owner style.)
     let svg = run_with_local_backend("or_pattern_if_let").timeline_panel_string();
     assert!(common::svg::has_id(&svg, "r@L3-5:branch_line:full_privilege", true), "r's definite partial move");
+}
+
+// txfix8 item 2: `assert_eq!(shared.left, read)` is shared's last use on the
+// 1 path (`Pair` has no Drop): shared's own loan ends there too, so
+// shared.left doesn't stay borrowed through shared.
+#[test]
+fn txfix8_stays_borrowed_through_a_reference_only_while_it_is_live() {
+    cn2_pin("p4_reference_segments", "shared@b12_p0@L35:dot",
+        &["On the 1 path: The shared borrow of shared.left that assert_eq! took ends.",
+          "On the 1 path: shared's immutable borrow ends; this is the borrow of the data behind r."],
+        &["shared.left stays borrowed through shared"]);
 }

@@ -4075,11 +4075,18 @@ impl<'a> Ctx<'a> {
                     // (clfix1: through a shared reference the place stays
                     // immutably borrowed by the reference's own loan: only
                     // the operation's reborrow ends.)
+                    // (txfix8 item 2: "stays borrowed through r" only while
+                    // r's own reference is in use after this mark, rustc's
+                    // liveness on this path: at r's last use its loan ends
+                    // too, `assert_eq!(shared.left, read)` as shared's last
+                    // use. That end is said by r's own sentences.)
                     _ if part.is_some() && !mutable && self.rap.is_ref() && !self.rap.is_mutref() => {
                         let p = styled_name_html(part.as_ref().expect("checked"));
+                        let stays = after_cell.is_some_and(|c| c.reference_live() == Some(true))
+                            .then(|| format!("; {p} stays borrowed through {}", styled_name_html(&name))).unwrap_or_default();
                         push_end_plain(&mut end_lines, match borrower.as_ref() {
-                            Some(b) => format!("The shared borrow of {p} that {} took ends; {p} stays borrowed through {}", hm::borrower_html(b), styled_name_html(&name)),
-                            None => format!("This shared reborrow of {p} ends; {p} stays borrowed through {}", styled_name_html(&name)),
+                            Some(b) => format!("The shared borrow of {p} that {} took ends{stays}", hm::borrower_html(b)),
+                            None => format!("This shared reborrow of {p} ends{stays}"),
                         });
                     }
                     _ if part.is_some() => {
