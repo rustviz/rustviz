@@ -40377,7 +40377,7 @@ fn function_result_arrows_and_logos_fit_in_the_timeline() {
 /// (`common/oracle.rs`): after a statement, a use of the variable that
 /// the drawing says is fine must compile, and one it forbids must not.
 /// Opt-in, since it compiles a few probe programs per snippet:
-/// `RV_ORACLE=1` (with `RV_INVARIANTS_EXTRA` / `RV_INVARIANTS_ONLY` as for
+/// `RV_ORACLE=1` or the gate's `RV3_ORACLE=1` (with `RV_INVARIANTS_EXTRA` / `RV_INVARIANTS_ONLY` as for
 /// the invariants). Violations main has today are listed in
 /// `KNOWN_ORACLE_FAILURES`; a new one fails, and so does a listed one
 /// that's gone.
@@ -40386,8 +40386,10 @@ fn corpus_oracle_holds() {
     use common::oracle::{check, known_list_problems, report, untested_listed, Checked, Stats};
     let problems = known_list_problems();
     assert!(problems.is_empty(), "KNOWN_ORACLE_FAILURES / ORACLE_EXEMPT: {:#?}", problems);
-    if env::var("RV_ORACLE").map_or(true, |v| v.is_empty() || v == "0") {
-        eprintln!("corpus_oracle_holds: skipped (set RV_ORACLE=1 to run it)");
+    // chk1: the gate's `RV3_ORACLE=1` runs it too (it was opt-in on
+    // `RV_ORACLE` alone, so no gate ran it and its list went stale).
+    if env::var("RV_ORACLE").map_or(true, |v| v.is_empty() || v == "0") && !rv3_oracle_on() {
+        eprintln!("corpus_oracle_holds: skipped (set RV_ORACLE=1 or RV3_ORACLE=1 to run it)");
         return;
     }
     let names = property_snippets();
@@ -40433,8 +40435,13 @@ fn corpus_oracle_holds() {
     eprintln!(
         "oracle: {} snippets, {} claims, {} tested, {} violations ({} in loops), {} listed entries not tested this run; skipped: {:?}",
         total.programs, total.claims, total.tested, total.violations, total.in_loop_violations,
-        untested_listed(&checked), total.skips
+        untested_listed(&checked).len(), total.skips
     );
+    let untested = untested_listed(&checked);
+    assert!(untested.is_empty(),
+        "KNOWN_ORACLE_FAILURES / ORACLE_EXEMPT entries that weren't tested this run: the drawing makes no claim \
+         there any more (or another kind of claim), so the entry can't be shown to still happen. Delete them, or \
+         list the claim the drawing now makes:\n  {}", untested.join("\n  "));
     assert!(
         diff.is_empty() && failed.is_empty(),
         "rustc oracle violations differ from KNOWN_ORACLE_FAILURES (rustviz-lib/tests/common/oracle.rs). \
@@ -40564,8 +40571,10 @@ fn corpus_facts_oracle_holds() {
     eprintln!(
         "fact oracle: {} snippets, {} claims, {} tested, {} violations ({} in loops), {} listed entries not tested this run; skipped: {:?}",
         total.programs, total.claims, total.tested, total.violations, total.in_loop_violations,
-        untested_facts_listed(&checked), total.skips
+        untested_facts_listed(&checked).len(), total.skips
     );
+    let untested = untested_facts_listed(&checked);
+    assert!(untested.is_empty(), "KNOWN_FACT_FAILURES entries that weren't tested this run (delete them):\n  {}", untested.join("\n  "));
     // A run that tested nothing proves nothing.
     assert!(total.tested > 0, "the fact oracle tested no state");
     assert!(

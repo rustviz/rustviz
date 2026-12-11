@@ -1,5 +1,5 @@
 //! rustc as ground truth for what a timeline says about each variable
-//! (`RV_ORACLE=1`, test `corpus_oracle_holds` in `corpus.rs`).
+//! (`RV_ORACLE=1` or `RV3_ORACLE=1`, test `corpus_oracle_holds` in `corpus.rs`).
 //!
 //! The invariant checks (`invariants.rs`) look for pictures that
 //! contradict themselves. This one asks the borrow checker. Between two
@@ -69,333 +69,11 @@ use syn::visit::{self, Visit};
 /// Violations main has today: (snippet, check, line, column, issue), one
 /// per drawn claim (the line the probe follows, the column's place name).
 pub const KNOWN_ORACLE_FAILURES: &[(&str, &str, u32, &str, u32)] = &[
-    // #1671: A field is borrowed; the struct is drawn a free owner.
-    ("field_through_ref", "oracle-usable", 9, "r", 1671),
-    // #1672: Whole struct borrowed, written through the reference in an arm: fields drawn free.
-    ("field_write_through_ref_column", "oracle-usable", 26, "s.inner", 1672),
-    ("field_write_through_ref_column", "oracle-usable", 26, "s.inner.n", 1672),
-    ("field_write_through_ref_column", "oracle-usable", 26, "s.inner.v", 1672),
-    // #1673: A Box's contents moved out: "b is the owner of the resource".
-    ("box_deref_write_1345", "oracle-usable", 16, "b2", 1673),
-    ("box_deref_write_1345", "oracle-usable", 17, "b2", 1673),
-    ("box_field_move", "oracle-usable", 5, "b", 1673),
-    ("box_field_move_all", "oracle-usable", 5, "b", 1673),
-    ("box_field_move_branch", "oracle-usable", 7, "b", 1673),
-    ("box_field_move_param", "oracle-usable", 4, "b", 1673),
-    ("box_partial_move_890", "oracle-usable", 22, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 25, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 26, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 26, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 29, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 29, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 30, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 30, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 30, "bq", 1673),
-    ("box_partial_move_890", "oracle-usable", 33, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 33, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 33, "bq", 1673),
-    ("box_partial_move_890", "oracle-usable", 34, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 34, "b4", 1673),
-    ("box_partial_move_890", "oracle-usable", 34, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 34, "bq", 1673),
-    ("box_partial_move_890", "oracle-usable", 37, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 37, "b4", 1673),
-    ("box_partial_move_890", "oracle-usable", 37, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 37, "bq", 1673),
-    ("box_partial_move_890", "oracle-usable", 38, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 38, "b4", 1673),
-    ("box_partial_move_890", "oracle-usable", 38, "bo", 1673),
-    ("box_partial_move_890", "oracle-usable", 38, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 38, "bq", 1673),
-    ("box_partial_move_890", "oracle-usable", 39, "b2", 1673),
-    ("box_partial_move_890", "oracle-usable", 39, "b4", 1673),
-    ("box_partial_move_890", "oracle-usable", 39, "bo", 1673),
-    ("box_partial_move_890", "oracle-usable", 39, "bp", 1673),
-    ("box_partial_move_890", "oracle-usable", 39, "bq", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 14, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 17, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 22, "b2", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 22, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 28, "b2", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 28, "b3", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 28, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 33, "b2", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 33, "b3", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 33, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 33, "bp", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 35, "b2", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 35, "b3", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 35, "b7", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 35, "bp", 1673),
-    ("box_partial_move_match_892", "oracle-usable", 35, "bq", 1673),
-    ("box_payload_reassign_893", "oracle-usable", 17, "bm", 1673),
-    ("box_payload_reassign_893", "oracle-usable", 22, "b2", 1673),
-    ("box_payload_reassign_893", "oracle-usable", 23, "b2", 1673),
-    ("box_payload_reassign_893", "oracle-usable", 28, "b3", 1673),
-    ("box_payload_reassign_893", "oracle-usable", 33, "bp", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 16, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 23, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 23, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 24, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 24, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 26, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 26, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 27, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 27, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 29, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 29, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 30, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 30, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 33, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 33, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 33, "b3", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 35, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 35, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 35, "b3", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 36, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 36, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 36, "b3", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 38, "b1", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 38, "b2", 1673),
-    ("box_payload_whole_move_898", "oracle-usable", 38, "b3", 1673),
-    ("edition2024/box_partial_move_chain_892", "oracle-usable", 6, "b5", 1673),
-    ("let_else_exit_drops_906", "oracle-usable", 37, "b", 1673),
-    ("let_else_nested_part_899", "oracle-usable", 27, "b", 1673),
-    ("tuple_scrutinee_var_field_977", "oracle-usable", 14, "y", 1673),
-    ("tuple_scrutinee_var_field_977", "oracle-usable", 16, "y", 1673),
-    ("tuple_scrutinee_var_field_977", "oracle-usable", 27, "q", 1673),
-    ("tuple_scrutinee_var_field_977", "oracle-usable", 32, "b", 1673),
-    // #1674: Partial moves in arms that #1646 doesn't cover (or-patterns, destructuring assignment, loops, tuple scrutinees).
-    ("destructure_assign_parts_1412", "oracle-usable", 59, "r", 1674),
-    ("edition2024/loop_always_breaks_1467", "oracle-usable", 186, "p", 1674),
-    ("edition2024/loop_always_breaks_1467", "oracle-usable", 191, "p", 1674),
-    ("edition2024/loop_always_breaks_1467", "oracle-usable", 192, "p", 1674),
-    ("loop_drop_flags_1026", "oracle-usable", 68, "x", 1674),
-    ("loop_struct_line_1031", "oracle-usable", 91, "x", 1674),
-    ("loop_struct_line_1031", "oracle-usable", 110, "y", 1674),
-    ("loop_struct_line_1031", "oracle-usable", 111, "y", 1674),
-    ("or_pattern_if_let_different_places", "oracle-usable", 4, "u", 1674),
-    ("or_pattern_if_let_different_values_else", "oracle-usable", 4, "t", 1674),
-    ("or_pattern_if_let_struct_different_places", "oracle-usable", 5, "t", 1674),
-    ("or_pattern_let_shadowed_name", "oracle-usable", 6, "u", 1674),
-    ("or_pattern_nested_if_let", "oracle-usable", 4, "t", 1674),
-    ("or_pattern_nested_if_let", "oracle-usable", 4, "t.1", 1674),
-    // #1675: A reference re-pointed in an arm: the old lender drawn borrowed on that path.
-    ("basic_if7", "oracle-borrowed", 7, "c", 1675),
-    ("borrow_end_join_one_branch", "oracle-borrowed", 10, "x", 1675),
-    ("branch_mut_lend_move_1132", "oracle-borrowed", 9, "other", 1675),
-    ("branch_mut_lend_move_1132", "oracle-borrowed", 33, "other", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 30, "a", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 74, "s", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 74, "v", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 75, "s", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 75, "v", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 76, "s", 1675),
-    ("dead_loan_write_796", "oracle-borrowed", 77, "s", 1675),
-    ("dead_loan_write_near_796", "oracle-borrowed", 26, "a", 1675),
-    ("else_if_join_1294", "oracle-borrowed", 19, "x", 1675),
-    ("else_if_join_1294", "oracle-borrowed", 21, "x", 1675),
-    ("else_if_join_1294", "oracle-borrowed", 37, "t", 1675),
-    ("known_bugs/1132_mut_borrow_vs_drop_arms", "oracle-borrowed", 8, "other", 1675),
-    ("mut_lend_move_join_1297", "oracle-borrowed", 14, "other", 1675),
-    ("mut_lend_move_join_1297", "oracle-borrowed", 26, "other", 1675),
-    ("mut_lend_move_join_1297", "oracle-borrowed", 51, "other", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 13, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 15, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 30, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 32, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 49, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 64, "x", 1675),
-    ("repoint_chain_one_return_1479", "oracle-borrowed", 66, "x", 1675),
-    ("repoint_ref_cond_call_loan_1557", "oracle-borrowed", 45, "a3", 1675),
-    // #1676: A holder overwritten before it is read: its first loan drawn live to the overwrite.
-    ("borrow_struct_moved_holder", "oracle-borrowed", 29, "a", 1676),
-    ("borrow_struct_moved_holder", "oracle-borrowed", 30, "a", 1676),
-    ("borrow_struct_moved_over", "oracle-borrowed", 13, "a", 1676),
-    ("borrow_struct_moved_over", "oracle-borrowed", 14, "a", 1676),
-    ("borrow_struct_overwrite_call", "oracle-borrowed", 21, "s", 1676),
-    ("borrow_struct_overwrite_call", "oracle-borrowed", 33, "a", 1676),
-    ("borrow_struct_overwrite_call", "oracle-borrowed", 34, "a", 1676),
-    ("borrow_struct_overwrite_whole", "oracle-borrowed", 15, "s", 1676),
-    ("borrow_struct_overwrite_whole", "oracle-borrowed", 50, "x", 1676),
-    ("borrow_struct_overwrite_whole", "oracle-borrowed", 50, "y", 1676),
-    ("holder_borrows_1094", "oracle-borrowed", 57, "h", 1676),
-    // #1678: A closure's shared capture given back by a later read's borrow end.
-    ("book/c13_12_closure_borrow_then_use", "oracle-usable", 4, "list", 1678),
-    // #1679: A loan stored into a Vec through iter_mut() isn't drawn.
-    ("iter_mut_holder_1399", "oracle-usable", 102, "t1", 1679),
-    ("iter_mut_holder_1399", "oracle-usable", 103, "t1", 1679),
-    ("iter_mut_holder_1399", "oracle-usable", 104, "t1", 1679),
-    ("iter_mut_holder_1399", "oracle-usable", 105, "t1", 1679),
-    ("iter_mut_holder_1399", "oracle-usable", 106, "t1", 1679),
-    ("iter_mut_holder_1399", "oracle-usable", 107, "t1", 1679),
-    // #1681: Two `e` bindings (last_mut / iter_mut): v drawn mutably borrowed after the block.
-    ("same_name_bindings_1400", "oracle-borrowed", 59, "v", 1681),
-    ("same_name_bindings_1400", "oracle-borrowed", 62, "v", 1681),
-    ("same_name_bindings_1400", "oracle-borrowed", 63, "v", 1681),
-    ("same_name_bindings_1400", "oracle-borrowed", 63, "w", 1681),
-    // #1727: `for item in &mut iter`: iter drawn mutably borrowed past the loop.
-    ("try_block_drops_1656", "oracle-borrowed", 45, "iter", 1727),
-    ("try_block_drops_1656", "oracle-borrowed", 48, "iter", 1727),
-    ("try_block_drops_1656", "oracle-borrowed", 49, "iter", 1727),
-    ("try_block_drops_1656", "oracle-borrowed", 51, "iter", 1727),
-    // #853: Loops are drawn as one pass: a loan carried into the next iteration isn't shown.
-    ("copied_ref_field_end_1568", "oracle-usable", 58, "e", 853),
-    ("shared_iter_loop_1081", "oracle-usable", 46, "p", 853),
-    // #1595: A struct's line through a conditional says "owner" in the arm after a field moved (PR #1646).
-    ("assign_branch_reborrow_holder_1482", "oracle-usable", 129, "w", 1595),
-    ("edition2024/if_let_chain_field_move", "oracle-usable", 10, "p", 1595),
-    ("edition2024/if_let_chain_field_move", "oracle-usable", 12, "p", 1595),
-    ("edition2024/if_let_chain_irrefutable_move", "oracle-usable", 9, "pair", 1595),
-    ("edition2024/if_let_chain_irrefutable_move", "oracle-usable", 11, "pair", 1595),
-    ("fields_maybe_all_moved_1583", "oracle-usable", 43, "x", 1595),
-    ("fields_maybe_all_moved_1583", "oracle-usable", 54, "y", 1595),
-    ("if_no_else_partial_move", "oracle-usable", 12, "p", 1595),
-    ("if_no_else_partial_move", "oracle-usable", 13, "p", 1595),
-    ("manually_drop_maybe_moved_1147", "oracle-usable", 80, "t", 1595),
-    ("manually_drop_maybe_moved_1147", "oracle-usable", 87, "u", 1595),
-    ("manually_drop_maybe_moved_1147", "oracle-usable", 94, "v", 1595),
-    ("no_drop_partial_maybe", "oracle-usable", 11, "w", 1595),
-    ("partial_move_if_branches", "oracle-usable", 19, "p", 1595),
-    ("partial_move_if_branches", "oracle-usable", 21, "p", 1595),
-    ("partial_move_if_branches", "oracle-usable", 28, "q", 1595),
-    ("partial_move_if_branches", "oracle-usable", 38, "r", 1595),
-    ("partial_move_if_branches", "oracle-usable", 40, "r", 1595),
-    ("partial_move_one_arm_struct", "oracle-usable", 19, "p", 1595),
-    ("struct_parts_moved_out_1157", "oracle-usable", 42, "q", 1595),
-    ("struct_parts_moved_out_1157", "oracle-usable", 43, "q", 1595),
-    ("struct_refilled_partial_drop_1577", "oracle-usable", 25, "p", 1595),
-    ("struct_refilled_partial_drop_1577", "oracle-usable", 26, "p", 1595),
-    ("struct_refilled_partial_drop_1577", "oracle-usable", 36, "p", 1595),
-    ("struct_refilled_partial_drop_1577", "oracle-usable", 37, "p", 1595),
-    ("try_partial_move_1184", "oracle-usable", 31, "r", 1595),
-    // Programs kept from the closed 2.x fix PRs (known_bugs/README.md); each is tracked by the issue named.
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 16, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 17, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 18, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 27, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 29, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 30, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 39, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 41, "s", 1575),
-    ("known_bugs/1575_dead_loan_then_mut_borrow", "oracle-borrowed", 42, "s", 1575),
-    ("known_bugs/1580_repoint_later_use", "oracle-borrowed", 22, "s", 1580),
-    ("known_bugs/1580_repoint_later_use", "oracle-borrowed", 64, "s", 1580),
-    ("known_bugs/1580_repoint_later_use", "oracle-borrowed", 76, "s", 1580),
-    ("known_bugs/1585_unused_ref_binding_nested_return", "oracle-usable", 27, "p", 1585),
-    ("known_bugs/1588_field_repoint_in_arm", "oracle-usable", 59, "s", 1588),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 24, "p", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 30, "q", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 31, "q", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 49, "t", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 50, "t", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 58, "m", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 59, "m", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 67, "l", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 68, "l", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 75, "e", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 76, "e", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 77, "e", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 78, "e", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 103, "o", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 103, "o.inner", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 104, "o", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 104, "o.inner", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 110, "g", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 118, "h", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 119, "h", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 125, "v.b", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 160, "d", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 167, "hh", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 168, "hh", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 174, "ta", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 221, "ec", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 262, "de", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 263, "de", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 279, "ti", 1595),
-    ("known_bugs/1595_struct_arm_parts_moved", "oracle-usable", 280, "ti", 1595),
-    ("known_bugs/1604_field_two_lender_repoint", "oracle-borrowed", 42, "s", 1604),
-    ("known_bugs/1604_field_two_lender_repoint", "oracle-borrowed", 73, "t", 1604),
-    ("known_bugs/1604_field_two_lender_repoint", "oracle-borrowed", 80, "s", 1604),
-    ("known_bugs/1604_field_two_lender_repoint", "oracle-borrowed", 80, "t", 1604),
-    ("known_bugs/1625_repoint_live_reborrow", "oracle-borrowed", 8, "r", 1625),
-    ("known_bugs/1625_repoint_live_reborrow", "oracle-borrowed", 21, "cursor", 1625),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 12, "p.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 13, "p.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 21, "q.b", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 22, "q.b", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 30, "t.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 31, "t.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 39, "d.0.0", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 39, "d.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 40, "d.0.0", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 40, "d.1", 1632),
-    ("known_bugs/1632_extend_field_loan", "oracle-borrowed", 60, "p2.1", 1632),
-    ("known_bugs/1637_drop_holder_return", "oracle-borrowed", 14, "n", 1637),
-    ("known_bugs/1637_drop_holder_return", "oracle-borrowed", 23, "n2", 1637),
-    ("known_bugs/1638_borrow_ref_scrutinee", "oracle-borrowed", 23, "n", 1638),
-    ("known_bugs/1638_borrow_ref_scrutinee", "oracle-borrowed", 33, "n", 1638),
-    ("known_bugs/1653_or_pattern_unreachable", "oracle-usable", 30, "if_pair", 1653),
-    ("known_bugs/1662_arm_loan_kinds", "oracle-readable", 54, "n", 1662),
-    ("known_bugs/1662_arm_loan_kinds", "oracle-usable", 34, "d", 1662),
-    ("known_bugs/1676_unread_holder_overwrite", "oracle-borrowed", 7, "a", 1676),
-    ("known_bugs/1676_unread_holder_overwrite", "oracle-borrowed", 8, "a", 1676),
-    ("known_bugs/1677_drop_holder_rhs", "oracle-usable", 13, "b", 1677),
-    ("known_bugs/1677_drop_holder_rhs", "oracle-usable", 43, "old", 1677),
-    ("known_bugs/1677_drop_holder_rhs", "oracle-usable", 47, "old", 1677),
-    ("known_bugs/1678_closure_shared_read", "oracle-usable", 6, "list", 1678),
-    ("known_bugs/1678_closure_shared_read", "oracle-usable", 14, "branch_list", 1678),
-    ("known_bugs/1681_reused_element", "oracle-borrowed", 10, "v", 1681),
-    ("known_bugs/1683_nested_if_let_join", "oracle-borrowed", 13, "v", 1683),
-    ("known_bugs/1686_box_shared_across_read", "oracle-usable", 12, "b", 1686),
-    ("known_bugs/1689_kept_field_loans", "oracle-borrowed", 22, "s.1", 1689),
-    ("known_bugs/1689_kept_field_loans", "oracle-borrowed", 23, "s.1", 1689),
-    ("known_bugs/1689_kept_field_loans", "oracle-usable", 14, "p.0", 1689),
-    ("known_bugs/1689_kept_field_loans", "oracle-usable", 15, "p.0", 1689),
-    ("known_bugs/1689_kept_field_loans", "oracle-usable", 39, "p.0", 1689),
-    ("known_bugs/1689_kept_field_loans", "oracle-usable", 48, "b", 1689),
-    ("known_bugs/1694_nested_overlapping_loans", "oracle-usable", 23, "v17", 1694),
-    ("known_bugs/1694_nested_overlapping_loans", "oracle-usable", 25, "v17", 1694),
-    ("known_bugs/1694_nested_overlapping_loans", "oracle-usable", 39, "mixed_v", 1694),
-    ("known_bugs/1699_try_projected_place", "oracle-usable", 52, "maybe_nested", 1699),
-    ("known_bugs/1699_try_projected_place", "oracle-usable", 53, "maybe_nested", 1699),
-    ("known_bugs/1711_struct_inner_move_chain", "oracle-usable", 8, "q", 1711),
-    ("known_bugs/1711_struct_inner_move_chain", "oracle-usable", 14, "r", 1711),
-    ("known_bugs/1711_struct_inner_moves", "oracle-usable", 13, "p", 1711),
-    ("known_bugs/1711_struct_inner_moves", "oracle-usable", 14, "p", 1711),
-    ("known_bugs/1711_struct_inner_moves", "oracle-usable", 15, "p", 1711),
-    ("known_bugs/1724_try_and_or_pattern_let_chains", "oracle-usable", 13, "chain_pair", 1724),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 19, "p", 1728),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 19, "p.i", 1728),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 20, "p", 1728),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 20, "p.i", 1728),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 21, "p", 1728),
-    ("known_bugs/1728_struct_nested_maybe_moves", "oracle-usable", 21, "p.i", 1728),
-    ("known_bugs/1732_stored_loan_kinds", "oracle-borrowed", 70, "q", 1732),
-    ("known_bugs/1750_chain_mixed", "oracle-readable", 10, "exclusive", 1750),
-    ("known_bugs/1750_mixed_arm_holder", "oracle-readable", 18, "d", 1750),
-    ("known_bugs/1791_short_circuit_reassignment", "oracle-usable", 6, "s", 1791),
-    ("known_bugs/1791_short_circuit_reassignment", "oracle-usable", 7, "s", 1791),
-    ("known_bugs/1791_short_circuit_reassignment", "oracle-usable", 13, "t", 1791),
-    ("known_bugs/1791_short_circuit_reassignment", "oracle-usable", 14, "t", 1791),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 62, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 63, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 64, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 65, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 66, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 67, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 68, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 68, "q24", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 69, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 70, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 71, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 72, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 73, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 74, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 75, "b25", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_hedge", "oracle-borrowed", 75, "c23", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_siblings", "oracle-usable", 93, "a8.x", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_siblings", "oracle-usable", 121, "b12", 1823),
+    // chk1 (12-11): emptied. orc0 found all 314 entries stale: each place's
+    // drawing had changed since 2.x and rustc agrees with the new drawing
+    // (night2/codexfix-cx-rv3-orc0.md). They went unnoticed because an
+    // entry only counted as gone under its own check name, and an untested
+    // entry only printed. Both now fail (`report_against`, `untested_listed`).
 ];
 
 
@@ -403,12 +81,9 @@ pub const KNOWN_ORACLE_FAILURES: &[(&str, &str, u32, &str, u32)] = &[
 /// borrow checker, which is conservative: (snippet, check, line, column, why). The
 /// test ignores these, and fails if one no longer happens.
 pub const ORACLE_EXEMPT: &[(&str, &str, u32, &str, &str)] = &[
-    // The code after an `if let` body that always returns never runs, so
-    // the drawing shows nothing there. rustc still checks it via the
-    // implicit way past the pattern (#995, #1004, #1013, #949). The dead
-    // `else` itself is drawn as a leg and checked (#1873).
-    ("edition2024/irrefutable_iflet_inline_995", "oracle-moved", 34, "p", "irrefutable pattern: code after never runs"),
-    ("edition2024/irrefutable_iflet_inline_995", "oracle-moved", 35, "p", "irrefutable pattern: code after never runs"),
+    // chk1: the two `irrefutable_iflet_inline_995` p entries (L34, L35) are
+    // gone: the drawing makes no claim after the dead `else` (no line, the
+    // column's last dot is its scope end), so there is nothing to exempt.
 ];
 
 
@@ -2146,9 +1821,12 @@ fn report_against(results: &BTreeMap<String, Checked>, known: &[Known], exempt: 
             out.push_str(&format!("       {w}\n"));
         }
     }
+    // (chk1) Gone: the place passed at that line under ANY check (its
+    // drawn state may have changed kind, borrowed -> usable), and the
+    // listed violation wasn't found.
     let gone = |s: &str, c: &str, l: u32, v: &str| {
         results.get(s).is_some_and(|(vs, passed)| {
-            passed.iter().any(|(pl, pv, pc)| *pl == l && pv == v && *pc == c)
+            passed.iter().any(|(pl, pv, _)| *pl == l && pv == v)
                 && !vs.iter().any(|x| x.check == c && x.line == l && x.var == v)
         })
     };
@@ -2169,24 +1847,27 @@ fn report_against(results: &BTreeMap<String, Checked>, known: &[Known], exempt: 
 }
 
 /// Listed entries whose claim wasn't tested this run (neither found nor
-/// gone): reported, not failed.
-pub fn untested_listed(results: &BTreeMap<String, Checked>) -> usize {
+/// passed under any check), for the snippets that ran. chk1: a listed
+/// entry that isn't tested fails the test (it can't be shown to still
+/// happen), so the lists can't go stale silently.
+pub fn untested_listed(results: &BTreeMap<String, Checked>) -> Vec<String> {
     untested_in(results, KNOWN_ORACLE_FAILURES.iter().map(|(s, c, l, v, _)| (*s, *c, *l, *v))
         .chain(ORACLE_EXEMPT.iter().map(|(s, c, l, v, _)| (*s, *c, *l, *v))))
 }
 
 /// `untested_listed` for `KNOWN_FACT_FAILURES`.
-pub fn untested_facts_listed(results: &BTreeMap<String, Checked>) -> usize {
+pub fn untested_facts_listed(results: &BTreeMap<String, Checked>) -> Vec<String> {
     untested_in(results, KNOWN_FACT_FAILURES.iter().map(|(s, c, l, v, _)| (*s, *c, *l, *v)))
 }
 
-fn untested_in<'a>(results: &BTreeMap<String, Checked>, entries: impl Iterator<Item = (&'a str, &'a str, u32, &'a str)>) -> usize {
+fn untested_in<'a>(results: &BTreeMap<String, Checked>, entries: impl Iterator<Item = (&'a str, &'a str, u32, &'a str)>) -> Vec<String> {
     entries
-        .filter(|(s, c, l, v)| results.get(*s).is_none_or(|(vs, passed)| {
-            !passed.iter().any(|(pl, pv, pc)| pl == l && pv == v && pc == c)
+        .filter(|(s, c, l, v)| results.get(*s).is_some_and(|(vs, passed)| {
+            !passed.iter().any(|(pl, pv, _)| pl == l && pv == v)
                 && !vs.iter().any(|x| x.check == *c && x.line == *l && x.var == *v)
         }))
-        .count()
+        .map(|(s, c, l, v)| format!("{s}: {c} {v} after L{l}"))
+        .collect()
 }
 
 /// Every entry names a check, and none is listed twice.
@@ -2222,6 +1903,20 @@ fn list_problems<'a>(entries: impl Iterator<Item = (&'a str, &'a str, u32, &'a s
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    /// chk1: a listed entry is gone when its place passed at that line under
+    /// any check (the drawing changed kind), and untested when it neither
+    /// passed nor was found; a snippet that didn't run says nothing.
+    #[test]
+    fn stale_entries_are_gone_or_untested() {
+        let mut results: BTreeMap<String, Checked> = BTreeMap::new();
+        results.insert("a".into(), (vec![], vec![(9, "r".into(), "oracle-usable")]));
+        results.insert("b".into(), (vec![], vec![]));
+        let known: [Known; 1] = [("a", "oracle-borrowed", 9, "r", 1)];
+        assert!(report_against(&results, &known, &[], "K", "E").contains("GONE a: oracle-borrowed r after L9"));
+        let entries = [("a", "oracle-borrowed", 9u32, "r"), ("b", "oracle-usable", 3, "s"), ("c", "oracle-usable", 1, "t")];
+        assert_eq!(untested_in(&results, entries.into_iter()), vec!["b: oracle-usable s after L3".to_owned()]);
+    }
 
     fn points(src: &str) -> Vec<(u32, bool)> {
         let mut p = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
