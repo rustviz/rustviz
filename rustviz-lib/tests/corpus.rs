@@ -76243,13 +76243,15 @@ fn lv2_exit_stub_state_from_live_loans() {
 
 // home1 (D46 narrowed): a statement goes on its subject's own column. In
 // `let Some(s) = Some(String::from("hi")) else { return; };` (L7, L18) the
-// call's result goes into the `Some` whose payload s binds (L9, L20);
-// String::from's ƒ is on s's row, not on L7. The clause about the value
-// being prepared for s is on s's column at L7 (a `note` dot), never on tp's
-// mark: tp isn't touched there. Nor does tp get a dot saying its access
-// changes at L7: both match arms hand on tp with tp.0 moved (L4, L5:
-// `_N = move (_1.0: String)`), the state it has at and after L7 (draw_model
-// read the leg's last observation from before the match).
+// call's result goes into the `Some` whose payload s binds (MIR of `main`:
+// `_8 = <String as From<&str>>::from(..)`, `_7 = Option::<String>::Some(move
+// _8)`, then `_6 = move ((_7 as Some).0: String)`); String::from's ƒ is on
+// s's row (L9), not on L7. The clause about the value being prepared for s
+// is on s's column at L7 (a `note` dot), never on tp's mark: tp (`_1`)
+// isn't touched there. Nor does tp get a dot saying its access changes at
+// L7: both match arms move tp.0 (`_4 = move (_1.0: String)`, `_5 = move
+// (_1.0: String)`), so tp is partly moved on both ways into L7 and after it
+// (draw_model read the leg's last observation from before the match).
 #[test]
 fn home1_clause_on_its_subjects_column_1909() {
     let svg = run_with_local_backend("issue_1909_sibling_move").timeline_panel_string();
