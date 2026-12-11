@@ -13,6 +13,10 @@ pub(crate) enum EndReason {
     LoanEnds,
     HolderStopsUsing,
     ForwardedTo(Vec<EndPlace>),
+    /// txfix13 item 5: the holder is borrowed itself here (`let q = &mut z`
+    /// borrows z, not z's referent): it still holds its reference, which
+    /// the destination can reach through it (`**q`). Nothing is passed on.
+    BorrowedBy(Vec<EndPlace>),
     Returned,
 }
 
@@ -1276,6 +1280,10 @@ fn resolve_end_reason<'tcx>(ctx: &ResolveCtx<'_, 'tcx>) -> EndReason {
             }
             if !ctx.ev.end_places.iter().any(|p| p.matches(ctx.tcx, source)) { return None; }
             let (name, _) = resolved_place_label(ctx.tcx, ctx.body, ctx.facts, a.0)?;
+            // (txfix13 item 5: the source is the holder itself, so a borrow
+            // of it, `&mut z`, makes a reference to the holder, not a copy
+            // of its reference: the holder keeps its reference.)
+            if matches!(&a.1, Rvalue::Ref(..)) { return Some(EndReason::BorrowedBy(vec![EndPlace::new(ctx.tcx, a.0, name)])); }
             Some(EndReason::ForwardedTo(vec![EndPlace::new(ctx.tcx, a.0, name)]))
         });
         forwarded.unwrap_or(EndReason::HolderStopsUsing)

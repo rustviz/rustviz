@@ -3399,6 +3399,9 @@ pub(crate) struct DropRecord {
     /// `(&v2, &temp)`): the drawing's marks for that hand-off.
     pub lent_with: Vec<String>,
     pub iterator_rest: Option<Vec<String>>,
+    /// txfix13 item 4: a temporary's drop that runs before a `let`-`else`'s
+    /// `else` block (`drop_before_else`): its statement doesn't end there.
+    pub before_else: bool,
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -3469,8 +3472,60 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
             && facts.emptied_box_drops.contains(&(ev.occurrence, path.clone())) => Some(super::body::box_allocates(tcx, body.typing_env(tcx), ty)),
         _ => None,
     };
+    let before_else = temporary && ev.drop_route != DropRoute::Unwind && drop_before_else(tcx, body, ev.location);
     Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest })
+        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else })
+}
+
+/// txfix13 item 4: whether the drop at `at` runs before the `else` block of
+/// the `let`-`else` statement it belongs to (a scrutinee temporary on the
+/// path whose pattern doesn't match: rustc drops it before the block runs,
+/// and the block diverges, so the statement never ends on that path). The
+/// first code its path reaches by MIR's normal successors, past code of the
+/// statement itself, is in that `else` block (HIR's `LetStmt::els`).
+fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> bool {
+    use rustc_hir::intravisit::{self, Visitor};
+    struct LetElses(Vec<(rustc_span::Span, rustc_span::Span)>);
+    impl<'tcx> Visitor<'tcx> for LetElses {
+        fn visit_stmt(&mut self, s: &'tcx rustc_hir::Stmt<'tcx>) {
+            if let rustc_hir::StmtKind::Let(l) = s.kind { if let Some(els) = l.els { self.0.push((s.span, els.span)); } }
+            intravisit::walk_stmt(self, s);
+        }
+    }
+    let Some(def) = body.source.def_id().as_local() else { return false };
+    if !tcx.is_mir_available(def) || tcx.hir_maybe_body_owned_by(def).is_none() { return false; }
+    let mut lets = LetElses(Vec::new());
+    lets.visit_body(tcx.hir_body_owned_by(def));
+    let span = body.source_info(at).span;
+    let Some(&(stmt, els)) = lets.0.iter().filter(|(stmt, _)| span.find_ancestor_inside(*stmt).is_some())
+        .min_by_key(|(stmt, _)| stmt.hi() - stmt.lo()) else { return false };
+    if span.find_ancestor_inside(els).is_some() { return false; }
+    // (Code that moves nothing and names no source, storage markers and
+    // jumps, is passed over.)
+    let quiet = |l: Location| match body[l.block].statements.get(l.statement_index) {
+        Some(st) => matches!(st.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop
+            | StatementKind::FakeRead(_) | StatementKind::PlaceMention(_) | StatementKind::AscribeUserType(..) | StatementKind::Coverage(_)),
+        None => matches!(body[l.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }),
+    };
+    let next = |l: Location| -> Vec<Location> {
+        if l.statement_index < body[l.block].statements.len() { return vec![l.successor_within_block()]; }
+        body[l.block].terminator().successors().filter(|bb| !body[*bb].is_cleanup)
+            .map(|bb| Location { block: bb, statement_index: 0 }).collect()
+    };
+    let mut seen = BTreeSet::new();
+    let mut work = next(at);
+    let mut reaches = false;
+    while let Some(l) = work.pop() {
+        if !seen.insert(l) { continue; }
+        let s = body.source_info(l).span;
+        if !quiet(l) {
+            if s.find_ancestor_inside(els).is_some() { reaches = true; continue; }
+            // (Past the statement: its end, on this path.)
+            if s.find_ancestor_inside(stmt).is_none() { return false; }
+        }
+        work.extend(next(l));
+    }
+    reaches
 }
 
 /// The columns whose references are operands of the same aggregate or call

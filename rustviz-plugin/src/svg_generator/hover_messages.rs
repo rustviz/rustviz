@@ -788,7 +788,9 @@ pub(crate) fn event_dot_lend_typed<'a>(
         (BorrowTarget::BindingSlot, false) => format!("{n} cannot be replaced while the borrow is live"),
         (BorrowTarget::BindingSlot, true) => format!("{n} cannot be used or replaced while the borrow is live"),
         (BorrowTarget::Referent, true) => format!("the original reference held in {n} can't be used to access that data while the borrow is live"),
-        (BorrowTarget::Referent, false) => format!("the borrowed data can only be read through {n} while the borrow is live"),
+        // (txfix13 item 1: a shared borrow leaves the data readable by
+        // anyone, through n or not: what it forbids is writing it.)
+        (BorrowTarget::Referent, false) => "the borrowed data is read-only while the borrow is live".to_owned(),
         (BorrowTarget::Projected, true) => "the borrowed place cannot be used while the borrow is live".to_owned(),
         (BorrowTarget::Projected, false) => "the borrowed place is read-only while the borrow is live".to_owned(),
         (BorrowTarget::Unknown, _) => "the borrow checker restricts conflicting access while this loan is live".to_owned(),

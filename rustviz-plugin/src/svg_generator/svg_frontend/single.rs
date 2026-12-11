@@ -9331,7 +9331,11 @@ impl<'a> Ctx<'a> {
         });
         // (Where: the loop's end for its iterator, the end of the statement
         // the region scope tree gives it, when no exit leaves early.)
+        // (txfix13 item 4: a `let`-`else` scrutinee's temporary on the
+        // path whose pattern doesn't match is dropped before the `else`
+        // block runs; that block leaves, so the statement never ends.)
         let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, t.statement_scope && !d.extended) {
+            _ if d.before_else => " here, before the `else` block runs",
             (true, true, _) => " here, when the `for` loop ends",
             (true, false, true) => " at the end of this statement",
             _ => " here",
@@ -9840,6 +9844,20 @@ impl<'a> Ctx<'a> {
         let Some(Lender::Column(e @ Endpoint::Place(_))) = &end.lender else { return None };
         let words = self.body.model.endpoint_wording(e);
         (words != self.rap.name().as_str() && !words.is_empty()).then(|| words.to_owned())
+    }
+
+    /// txfix13 item 2: the end is rustc's kill of a reborrow through a
+    /// reference local (`&mut *r2`) where that local's storage ends (its
+    /// scope end sites), not the holder's: a holder of the reborrow is
+    /// still live there (`Some(r2)` stored in y, y used later), and the
+    /// loan r2 made goes on in it (borrowck's outlives constraints).
+    fn reborrow_killed_with_reference(&self, end: &crate::facts::draw_model::EndOccurrence) -> bool {
+        let Some(info) = self.table.loan(self.body.function, end.loan) else { return false };
+        let Some(local) = info.lender_local else { return false };
+        info.source == crate::facts::LoanSource::Borrow
+            && info.lender_place.as_ref().is_some_and(|p| p.local == local && p.projection.first() == Some(&crate::facts::EndProjection::Deref))
+            && self.body.scope_end_sites.get(&local).is_some_and(|sites| sites.contains(&end.occurrence.at))
+            && end.holders.iter().any(|h| h.live)
     }
 
     fn deeper_through(&self, loans: impl IntoIterator<Item = usize>) -> Option<String> {

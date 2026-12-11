@@ -1282,7 +1282,8 @@ pub struct LoanInfo {
     /// A reborrow through a reference local (`*local`) whose local is directly
     /// assigned in MIR while this loan is still in scope in borrowck (e.g.
     /// `while let Some(n) = cur.as_mut() { cur = &mut n.next; }` or
-    /// `slice = &mut slice[1..];`).
+    /// `slice = &mut slice[1..];`). For an untracked reborrow (`&*q` of a
+    /// shared `q`), where the loan is in some origin there (txfix13).
     #[serde(skip)]
     pub(crate) lender_reassigned_while_live: bool,
 }

@@ -3770,6 +3770,12 @@ impl<'a> Ctx<'a> {
                 let to = destinations.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
                 push_end_plain(&mut end_lines, format!("{n} stops using {what} after passing it to {to}; the borrow continues."));
             }
+            // (txfix13 item 5: `let q = &mut z` borrows z itself; z keeps
+            // its reference, and q can reach it, `**q`.)
+            EndReason::BorrowedBy(borrowers) => {
+                let by = borrowers.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
+                push_end_plain(&mut end_lines, format!("{n} still holds {what}; {by} borrows {n} and can reach that reference through it; the borrow continues."));
+            }
             // (A caller's loan outlives the body: the holder stops,
             // the caller's value stays borrowed.)
             EndReason::HolderStopsUsing if end.lender.as_ref().is_some_and(Lender::is_caller) =>
@@ -4205,6 +4211,34 @@ impl<'a> Ctx<'a> {
                     // points to", never the value c itself points to.)
                     (BorrowTarget::Referent, Some(deep), None) if !(mutable && !self.rap.is_mutref()) && b.lender_ends.contains(&index) => push_end_plain(&mut end_lines,
                         format!("The {} {} points to is no longer borrowed through {n}", if value { "value" } else { "resource" }, styled_name_html(&deep))),
+                    // (txfix13 item 3: this reference was given another
+                    // reference while the loan of what it pointed to was
+                    // live, `p = q; q = t;` (borrowck's assignment to the
+                    // loan's base local): "the resource q points to" would
+                    // name its new referent. The loan's referent is what
+                    // q held when the loan was made, borrowck's
+                    // `made_through` loans: named when they lend one place
+                    // and q's own value was that loan's reference (not one
+                    // a call made from it, `for s in &v`: an element of v).)
+                    (BorrowTarget::Referent, ..) if !(mutable && !self.rap.is_mutref()) && info.is_some_and(|i| i.lender_reassigned_while_live) => {
+                        let i = info.expect("checked");
+                        let at = *self.source_to_panel.get(&i.line).unwrap_or(&i.line);
+                        let direct = |m: &crate::facts::schema::LoanInfo| i.lender_local.is_some_and(|l| m.direct_holders.contains(&PlaceId::local(l)));
+                        let referents: BTreeSet<String> = i.made_through.iter().filter_map(|&m| self.table.loan(self.body.function, m))
+                            .map(|m| (m.source == LoanSource::Borrow && direct(m)).then(|| m.projected.as_ref().map(hm::projected_place_html)
+                                .unwrap_or_else(|| styled_name_html(&m.lender)))).collect::<Option<_>>().unwrap_or_default();
+                        // (A loan made on a later row, a loop's earlier
+                        // pass, `r = i` at L29 ending at L26: no row named.)
+                        let when = if i.line <= b.row { format!("at L{at}") } else { "when the borrow was made".to_owned() };
+                        let what = match (referents.len(), i.made_through.is_empty()) {
+                            (1, false) => format!("{}, which {n} pointed to {when}", referents.first().expect("one")),
+                            _ => format!("the {} {n} pointed to {when}", if value { "value" } else { "resource" }),
+                        };
+                        push_end_plain(&mut end_lines, match borrower.as_ref() {
+                            Some(b) => format!("{} no longer borrows {what}", hm::sentence_start(&hm::borrower_html(b))),
+                            None => format!("The borrow made through {n} {when} ends"),
+                        });
+                    }
                     (BorrowTarget::Referent, ..) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_through_ref(name, borrower.as_ref().map(hm::Borrower::Phrase), mutable, self.rap.is_mutref(),
                         value)),
                     (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true, call: end.call_return.clone() }),
@@ -4295,8 +4329,13 @@ impl<'a> Ctx<'a> {
             // the construct keeps it, tr3.)
             // (W1.6: a loan a macro's expansion makes and a binding
             // keeps, `let vr = vec![&s];`, is that binding's.)
+            // (txfix13 item 2: not where the reborrow through this
+            // reference is killed because the reference goes out of
+            // scope while its holder is still in use, `Some(r2)` stored
+            // in y: y goes on using it.)
             if end.why.iter().all(|w| matches!(w, EndWhy::CallReturns(..))) && end.reason == EndReason::LoanEnds
                 && !self.body.scrutinee_loans.contains_key(&end.loan)
+                && !self.reborrow_killed_with_reference(end)
                 && info.is_some_and(|i| i.to_call.is_none() && (i.in_macro.is_none() || matches!(end.endpoint, EndEndpoint::Holder(_)))) {
                 // (A holder acting here: its use of the loan ends here.
                 // Else, mf7's judging (#3): the loan's identity only,
@@ -4329,7 +4368,12 @@ impl<'a> Ctx<'a> {
                 if !shown_held.is_empty() && !end_lines.iter().any(named)
                     && !self.body.unbound_loan_ends.contains(&(end.loan, end.occurrence)) {
                     let who = shown_held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                    push_end_plain(&mut end_lines, format!("{who} held this borrow."));
+                    // (txfix13 item 2: rustc stops tracking the reborrow
+                    // through this reference as it goes out of scope; its
+                    // holder still has it.)
+                    push_end_plain(&mut end_lines, if self.reborrow_killed_with_reference(end) {
+                        format!("{who} still refers to what {n} pointed to, which stays borrowed while {who} is in use.")
+                    } else { format!("{who} held this borrow.") });
                 } else if shown_held.is_empty() && !end_lines.iter().any(named) && loop_long.contains(&end.loan)
                     && before_cell.is_some_and(|c| c.lent.iter().any(|l| l.loan == end.loan && l.iterator.is_some())) {
                     // (A loan the `for` loop's iterator kept until the
@@ -4494,6 +4538,20 @@ impl<'a> Ctx<'a> {
                 // while first is in use. Nothing of first's ends.)
                 if used_later && repointed_here && end.holders.iter().any(|h| self.owns(&h.place) && h.live) {
                     let text = format!("{} is given another reference here, so {n}'s borrow is no longer tracked through {}; {n} still refers to what {} pointed to before, which stays borrowed while {n} is in use",
+                        styled_name_html(r), styled_name_html(r), styled_name_html(r));
+                    for (line, lmeta) in &mut end_lines {
+                        if line.starts_with(&format!("{n}'s")) && line.contains(" borrow ends") {
+                            *line = text.clone();
+                            lmeta.kind = StmtKind::Plain;
+                        }
+                    }
+                }
+                // (txfix13 item 2: the reborrow through r that rustc stops
+                // tracking where r goes out of scope, its holder still in
+                // use, `Some(r2)` stored in y: nothing of the holder's
+                // borrow ends; the loan r made goes on in it.)
+                if used_later && !repointed_here && self.reborrow_killed_with_reference(end) {
+                    let text = format!("{} goes out of scope here, so {n}'s borrow is no longer tracked through {}; {n} still refers to what {} pointed to, which stays borrowed while {n} is in use",
                         styled_name_html(r), styled_name_html(r), styled_name_html(r));
                     for (line, lmeta) in &mut end_lines {
                         if line.starts_with(&format!("{n}'s")) && line.contains(" borrow ends") {
