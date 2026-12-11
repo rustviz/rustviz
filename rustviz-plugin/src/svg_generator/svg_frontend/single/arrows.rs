@@ -908,9 +908,28 @@ fn resolve_arrow_dots_and_types<'b>(
         .filter(|p| temp_column(p.local).is_none()) {
         if let Some(what) = body.temp_sources.get(&temp.local) {
             let producer = rec.and_then(|r| r.from_call.as_ref()).expect("temporary result operand");
-            let value = crate::facts::draw_model::result_noun_words("value", producer, &|n| styled_name_html(n));
+            // M0/txfix9: a projected part of a call's result (e.g. `move (_6.0: String)` for
+            // `make_q().name`) is never described as the whole result moving into the temporary.
+            let origin = rec.and_then(|r| r.call_result.as_ref()).filter(|o| !o.projection.is_empty() || o.borrow.is_some());
+            let value = match origin {
+                Some(origin) => {
+                    let call = styled_name_html(crate::facts::draw_model::operator_written(producer)
+                        .unwrap_or_else(|| producer.strip_suffix("()").unwrap_or(producer)));
+                    let part = match &origin.part {
+                        Some(part) => with_code_spans(part).replace("{call}", &call),
+                        None if origin.projection.is_empty() => format!("the {}", crate::facts::draw_model::result_noun_words("value", producer, &|n| styled_name_html(n))),
+                        None => format!("part of the {}", crate::facts::draw_model::result_noun_words("value", producer, &|n| styled_name_html(n))),
+                    };
+                    match origin.borrow {
+                        Some("mut") => format!("a mutable reference to {part}"),
+                        Some(_) => format!("a shared reference to {part}"),
+                        None => part,
+                    }
+                }
+                None => format!("the {}", crate::facts::draw_model::result_noun_words("value", producer, &|n| styled_name_html(n))),
+            };
             let how = if rec.is_some_and(|r| r.copy_value == Some(true)) { "copied" } else { "moved" };
-            let title = format!("When this operand is evaluated, the {value} is {how} into the temporary created by {}", styled_name_html(what));
+            let title = format!("When this operand is evaluated, {value} is {how} into the temporary created by {}", styled_name_html(what));
             bctx.skip(arrow, "aggregate_temporary");
             bctx.folded.push((recs.iter().filter_map(|r| r.producer_at().copied()).collect(), BTreeSet::new(),
                 title, None, arrow.clone(), rv_attrs::MOVE));

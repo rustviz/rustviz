@@ -76441,3 +76441,28 @@ fn txfix8_a_reference_passed_by_value_is_no_borrow_of_the_call() {
     cn2_pin("ref_unknown_lender_end", "x@L29:dot",
         &["x's value is no longer immutably borrowed.", "This borrow ends when from_box returns.", "rx uses this borrow for the last time here."], &[]);
 }
+
+// txfix9: when a staging aggregate temporary receives a projected field of a
+// call's result (e.g. `if let (Some(d), n) = (z, make_q().name)` in
+// `tuple_scrutinee_field_bind_976`, MIR `bb2`: `_6 = make_q() -> [return: bb3]`,
+// `bb3`: `_5 = move (_6.0: std::string::String); _3 = (move _4, move _5);`),
+// only field `name` moves into the tuple temporary; `tag` stays in `_6` and is
+// dropped with it. Never say the whole value returned by `make_q` moved.
+#[test]
+fn txfix9_projected_call_result_into_staging_temporary() {
+    cn2_pin("tuple_scrutinee_field_bind_976", "make_q>n@L12:fn:move",
+        &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (z, make_q().name)"],
+        &["When this operand is evaluated, the value returned by make_q is moved into"]);
+    cn2_pin("tuple_scrutinee_call_field_1350", "",
+        &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (z, make_q().name)",
+          "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (w, make_q().name)",
+          "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (1, make_q().name)"],
+        &["When this operand is evaluated, the value returned by make_q is moved into"]);
+    cn2_pin("scrutinee_literal_temps_954", "",
+        &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (y, make_q().name)",
+          "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (w, make_q().name)"],
+        &["When this operand is evaluated, the value returned by make_q is moved into"]);
+    cn2_pin("rv3_call_result_projections", "",
+        &["When this operand is evaluated, field name of the value returned by pair is moved into the temporary created by (0, pair().name)"],
+        &["When this operand is evaluated, the value returned by pair is moved into"]);
+}
