@@ -1285,8 +1285,12 @@ fn mark_superseded_holders<'tcx>(
         }
         if family.len() == before { break; }
     }
+    // (txfix8 item 3: and, wherever it ends, the places that hold this very
+    // loan (borrowck's origins): `r` of `let (l, r) = inner.split_at(1)`
+    // holds the loan `inner` took, through split_at's result.)
     let family_places: BTreeSet<&PlaceId> = ctx.facts.loans.iter().filter(|l| family.contains(&l.loan))
-        .flat_map(|l| l.holders.iter().chain(&l.direct_holders)).collect();
+        .flat_map(|l| l.holders.iter().chain(&l.direct_holders))
+        .chain(ctx.info.holders.iter().filter(|p| p.projection.is_empty())).collect();
     // (Traced back to the nearest of these places, or a parameter's
     // incoming value: the stops are every holder but the one read.)
     let places: BTreeSet<Local> = holders.iter().map(|h| Local::from_usize(h.place.local)).chain(family_places.iter().map(|p| p.local)).collect();
@@ -1294,7 +1298,10 @@ fn mark_superseded_holders<'tcx>(
         let mut out = BTreeSet::new();
         let stops: BTreeSet<Local> = places.iter().copied().filter(|&l| l != p.local).collect();
         if let Some(slot) = mir_place(ctx.tcx, ctx.body, p) {
-            for v in &ctx.flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives { origin_locals(&v.origin, &mut out); }
+            let mut seen = BTreeSet::new();
+            for v in &ctx.flow.flow.value(slot, read, crate::facts::flow::Stop::At(&stops)).alternatives {
+                origin_locals(ctx, &stops, &v.origin, &mut out, &mut seen);
+            }
         }
         out
     };
@@ -1513,10 +1520,25 @@ pub(super) fn resolve<'tcx>(
 
 /// txfix6 item 1: the locals a traced value comes from: a place's, or a
 /// borrow's referent's (`&mut *a` comes from a).
-fn origin_locals(origin: &crate::facts::flow::Origin<'_>, out: &mut BTreeSet<usize>) {
+/// (txfix8 item 3: or a call's result's: the arguments its signature ties
+/// to the result (`result_ties`, as `Calls::Signatures` follows them), each
+/// traced at the call. `r` of `let (l, r) = inner.split_at(1)` comes from
+/// inner: borrowck keeps inner's loans for the result.)
+fn origin_locals<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, stops: &BTreeSet<Local>, origin: &crate::facts::flow::Origin<'tcx>,
+    out: &mut BTreeSet<usize>, seen: &mut BTreeSet<Location>) {
     match origin {
         crate::facts::flow::Origin::Place(p) | crate::facts::flow::Origin::Temporary(p) => { out.insert(p.local.index()); }
-        crate::facts::flow::Origin::Borrow { referent, .. } => origin_locals(referent, out),
+        crate::facts::flow::Origin::Borrow { referent, .. } => origin_locals(ctx, stops, referent, out, seen),
+        crate::facts::flow::Origin::CallResult { call, .. } => {
+            if !seen.insert(*call) { return; }
+            let TerminatorKind::Call { func, args, destination, .. } = &ctx.body[call.block].terminator().kind else { return };
+            let Some(tie) = crate::facts::call_stores::result_ties(ctx.tcx, ctx.body, func, args, *destination, &[]) else { return };
+            for arg in tie.inputs.iter().filter_map(|&i| args.get(i)?.node.place()) {
+                for v in &ctx.flow.flow.value(arg, *call, crate::facts::flow::Stop::At(stops)).alternatives {
+                    origin_locals(ctx, stops, &v.origin, out, seen);
+                }
+            }
+        }
         _ => {}
     }
 }

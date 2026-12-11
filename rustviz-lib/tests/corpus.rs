@@ -76251,3 +76251,13 @@ fn txfix8_stays_borrowed_through_a_reference_only_while_it_is_live() {
           "On the 1 path: shared's immutable borrow ends; this is the borrow of the data behind r."],
         &["shared.left stays borrowed through shared"]);
 }
+
+// txfix8 item 3: `let (l, r) = inner.split_at(1);` ties split_at's result to
+// inner (`fn split_at(&self, mid: usize) -> (&[T], &[T])`), so r, read at L9,
+// keeps the loan inner took of *mid: inner's L7 use is not the last.
+#[test]
+fn txfix8_a_holders_last_use_follows_signature_ties() {
+    cn2_pin("shapes/v13b_d3_mid_shared_split", "mid@L9:dot",
+        &["The value mid points to is no longer borrowed through mid.", "This borrow ends when println! returns."],
+        &["The borrow ended after inner's last use at L7"]);
+}
