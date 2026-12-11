@@ -4682,11 +4682,25 @@ fn find_clause_home(
         || any_stroke(&pending_strokes).is_some() && (drop_note || own_logo.is_none());
     let logo_home = || own_logo.or(row_logo).or_else(&producing).or_else(|| mark_of(&receivers));
     // (A transport's store goes into the place it writes, by its MIR
-    // local: where that place has a mark on the row, a temporary's that
-    // holds the value being prepared for a binding (`match Some(make())`'s
+    // local (or its producing call's destination), or into the locals that
+    // value is moved into on the same row,
+    // `moved_into`: where one has a mark on the row, the temporary that
+    // holds the value being prepared for a binding (`match Some(make())`:
+    // `_2 = make()`, `_1 = Some(move _2)`, `_1` the scrutinee temporary,
     // for the `r` its pattern binds), the statement is about that mark.)
-    let store = own.and_then(|t| t.proof.store.as_ref()).map(|p| p.local);
-    if let Some(index) = store.and_then(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(&l))) {
+    // (Where a call produces the value, the call's destination is where
+    // it is first prepared: `_2 = make()`.)
+    let mut stored: Vec<rustc_middle::mir::Local> = own.and_then(|t| t.proof.store.as_ref()).map(|p| p.local).into_iter()
+        .chain(own.and_then(|t| t.producer).and_then(|at| body.call_destinations.get(&at).copied())).collect();
+    let mut next = 0;
+    while next < stored.len() && stored.len() < 16 {
+        let from = stored[next];
+        next += 1;
+        for &(into, r) in body.moved_into.get(&from).into_iter().flatten() {
+            if r == row && !stored.contains(&into) { stored.push(into); }
+        }
+    }
+    if let Some(index) = stored.iter().find_map(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(l))) {
         let var = pending_dots[index].var.clone();
         append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
         break 'place Some(at_home("dot", &var));

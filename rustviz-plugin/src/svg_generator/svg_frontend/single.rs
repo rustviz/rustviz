@@ -404,6 +404,13 @@ pub(crate) struct SingleBody {
     /// D58.4: each temporary's operands that are variables, by MIR
     /// (`temp_operands`).
     pub temp_operands: BTreeMap<rustc_middle::mir::Local, Vec<rustc_middle::mir::Local>>,
+    /// home1: the locals each local's whole value is moved into, by MIR,
+    /// with the row of the move (`moved_into`): `_1 = Some(move _2)` gives
+    /// `_2` → (`_1`, its row).
+    pub moved_into: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>>,
+    /// home1: each call's destination local, by the call's location
+    /// (`_2 = make()` gives `_2`): where a call's result first lands.
+    pub call_destinations: BTreeMap<rustc_middle::mir::Location, rustc_middle::mir::Local>,
     /// D58.4: the words naming the paths each temporary's normal drop
     /// drops something on, by the drop's location (`temp_drop_paths`).
     pub temp_drop_paths: BTreeMap<rustc_middle::mir::Location, Option<String>>,
@@ -2821,6 +2828,12 @@ pub(crate) fn single_body<'tcx>(
         constant_returns: BTreeSet::new(),
         static_references: BTreeSet::new(),
         temp_operands: temp_operands(body, facts),
+        moved_into: moved_into(tcx, body),
+        call_destinations: body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| match &data.terminator().kind {
+            rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.projection.is_empty() =>
+                Some((body.terminator_loc(bb), destination.local)),
+            _ => None,
+        }).collect(),
         temp_drop_paths: BTreeMap::new(),
         operator_moves: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| match &ev.fact {
             crate::facts::Fact::Move { to, .. } => crate::facts::draw_model::operator_consumer_at(tcx, body, ev.occurrence.at, to)
@@ -11043,6 +11056,34 @@ fn returned_parts<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle
         if t.reference && reads_static(t) { statics.insert(i); }
     }
     (elements, constants, statics)
+}
+
+/// home1: where each local's whole value is moved into another local
+/// (`SingleBody::moved_into`), by MIR: an assignment to a whole local whose
+/// operand (of a use or an aggregate) moves the whole of another, with the
+/// row it is on. `match Some(make())`: `_2 = make()`, `_1 = Some(move _2)`.
+fn moved_into<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> {
+    use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+    let mut out: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            if !a.0.projection.is_empty() { continue; }
+            let ops: Vec<&Operand<'_>> = match &a.1 {
+                Rvalue::Aggregate(_, ops) => ops.iter().collect(),
+                Rvalue::Use(op) => vec![op],
+                _ => Vec::new(),
+            };
+            let row = tcx.row_of(st.source_info.span.source_callsite()).0;
+            for op in ops {
+                let Operand::Move(p) = op else { continue };
+                if !p.projection.is_empty() || p.local == a.0.local { continue; }
+                let into = out.entry(p.local).or_default();
+                if !into.contains(&(a.0.local, row)) { into.push((a.0.local, row)); }
+            }
+        }
+    }
+    out
 }
 
 /// D58.4: each temporary's operands that are variables (`SingleBody::
