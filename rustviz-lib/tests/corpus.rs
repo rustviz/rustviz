@@ -76395,6 +76395,7 @@ fn home1_clause_on_its_subjects_column_1909() {
         check_review_tip(&svg, &format!("s@L{row}:dot:note"), &["The value being prepared for s receives the value returned by String::from"], &[]);
         forbid_on(&svg, &format!("tp@L{row}:"), &["prepared for", "access changes here"]);
     }
+}
 
 // txfix8 item 2: `assert_eq!(shared.left, read)` is shared's last use on the
 // 1 path (`Pair` has no Drop): shared's own loan ends there too, so
