@@ -1620,6 +1620,7 @@ mod tests {
                 reference_label: None,
                 reference_phrase: None,
                 deref_coercion: false,
+                by_value_argument: false,
                 reference_drop_holders: Default::default(),
                 inherited_holders: Default::default(),
                 region_holder: None,

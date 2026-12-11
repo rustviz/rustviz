@@ -489,3 +489,30 @@ pub(super) fn collect_loan_holders_any<'tcx>(
         holders_any,
     }
 }
+
+/// txfix8 item 1: a compiler's shared reborrow `&*r` of all a shared
+/// reference `r` points to, made only to pass `r` to a call whose declared
+/// parameter isn't a reference (`Box::new(rx)`: `fn new(x: T)`; `v.push(r)`:
+/// `value: T`). The call takes the reference itself, by value: a copy of
+/// `r`, as `&T` is `Copy`. It borrows nothing of its own (borrowck tracks no
+/// loan for it), and the loan the copy carries stays r's, kept for as long
+/// as the copy is (the Box, the Vec). `LoanInfo::by_value_argument`: the
+/// loan stays in the facts (r's use there is the copy), but no lane of r's
+/// pictures it and nothing says the call borrowed, or stopped borrowing,
+/// the value r points to.
+/// (A parameter declared as a reference, `fn len(&self)`, `fn f(x: &i32)`,
+/// is the callee's borrow: kept.)
+pub(super) fn reference_passed_by_value<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, assigned: Place<'tcx>, place: Place<'tcx>,
+    kind: BorrowKind) -> bool {
+    if !matches!(kind, BorrowKind::Shared) || place.projection.as_slice() != [ProjectionElem::Deref] { return false; }
+    if !matches!(body.local_decls[place.local].ty.kind(), TyKind::Ref(_, _, rustc_middle::mir::Mutability::Not)) { return false; }
+    let Some(temp) = assigned.as_local().filter(|&l| body.local_kind(l) == rustc_middle::mir::LocalKind::Temp) else { return false };
+    body.basic_blocks.iter().any(|data| {
+        let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return false };
+        let Some(index) = args.iter().position(|a| matches!(a.node, Operand::Move(p) if p == Place::from(temp))) else { return false };
+        let Some((def, _)) = func.const_fn_def() else { return false };
+        if crate::facts::call_relationships::kind(tcx, Some(def)).is_callable() { return false; }
+        let sig = tcx.fn_sig(def).instantiate_identity().skip_norm_wip();
+        sig.skip_binder().inputs().get(index).is_some_and(|ty| !ty.is_ref())
+    })
+}

@@ -76261,3 +76261,17 @@ fn txfix8_a_holders_last_use_follows_signature_ties() {
         &["The value mid points to is no longer borrowed through mid.", "This borrow ends when println! returns."],
         &["The borrow ended after inner's last use at L7"]);
 }
+
+// txfix8 item 1: `from_box(Box::new(rx))` with `rx: &i32`. `Box::new(x: T)`
+// takes rx by value: MIR's `_20 = &(*_15)` is an implicit shared reborrow
+// borrowck tracks no loan for (`| Borrows` lists bw0..bw2 only), a copy of
+// rx that the Box keeps. Box::new borrows nothing; x's loan (bw2, rx's)
+// stays live until from_box returns ('?35 holds bb7[0..=1]).
+#[test]
+fn txfix8_a_reference_passed_by_value_is_no_borrow_of_the_call() {
+    cn2_pin("ref_unknown_lender_end", "rx@L29:dot",
+        &["rx's immutable borrow ends; this is the borrow of x.", "This is the last use of this reference in rx on this path."],
+        &["Box::new no longer borrows", "This is the end of the borrow Box::new took", "borrowed by Box::new"]);
+    cn2_pin("ref_unknown_lender_end", "x@L29:dot",
+        &["x's value is no longer immutably borrowed.", "This borrow ends when from_box returns.", "rx uses this borrow for the last time here."], &[]);
+}

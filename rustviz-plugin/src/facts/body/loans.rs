@@ -303,6 +303,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             reference_label: reference_phrase.as_ref().map(crate::facts::place_wording::PlacePhrase::to_plain),
             reference_phrase,
             deref_coercion: written != bp,
+            by_value_argument: false,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
@@ -467,6 +468,18 @@ pub(super) fn collect_untracked_loans<'tcx>(
             (_, Some(loc)) => (cx.row_of(loc), cx.rows.col.get(&loc).copied().unwrap_or(0)),
             _ => (0, 0),
         };
+        // (txfix8 item 1: `Box::new(rx)`'s implicit `&*rx`: a copy of rx.)
+        let by_value_argument = match (u.place, u.at) {
+            (Some(place), Some(loc)) if u.source == LoanSource::Untracked => {
+                let bk = match &body.basic_blocks[loc.block].statements.get(loc.statement_index).map(|s| &s.kind) {
+                    Some(StatementKind::Assign(a)) => match &a.1 { Rvalue::Ref(_, bk, _) => Some(*bk), _ => None },
+                    _ => None,
+                };
+                bk.is_some_and(|bk| super::polonius::reference_passed_by_value(tcx, body, u.assigned, place, bk))
+                    && !cx.borrow_spelling.is_written(tcx, body, loc)
+            }
+            _ => false,
+        };
         let reference_phrase = u.place.and_then(|p| {
             let written = crate::facts::place_wording::coerced_from(tcx, body, p)
                 .filter(|_| u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at)))?;
@@ -486,6 +499,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             reference_phrase,
             deref_coercion: u.place.is_some_and(|p| crate::facts::place_wording::coerced_from(tcx, body, p).is_some()
                 && u.at.is_some_and(|at| cx.borrow_spelling.is_deref_coercion(body, at))),
+            by_value_argument,
             reference_drop_holders: BTreeSet::new(),
             inherited_holders: BTreeSet::new(),
             region_holder: None,
@@ -509,7 +523,8 @@ pub(super) fn collect_untracked_loans<'tcx>(
             // the end has a mark there. Only a binding nothing reassigns:
             // a repointed r would picture the old referent as its own. One
             // that ends on its own row is cleared below, with the ends.)
-            columns: u.place.filter(|p| u.source == LoanSource::Untracked && u.kind == FactBorrowKind::Shared
+            // (txfix8 item 1: not a copy of r passed by value: no lane.)
+            columns: u.place.filter(|p| u.source == LoanSource::Untracked && u.kind == FactBorrowKind::Shared && !by_value_argument
                     && p.projection.as_slice() == [ProjectionElem::Deref]
                     && body.local_decls[p.local].mutability == rustc_middle::mir::Mutability::Not
                     && body.local_decls[p.local].ty.is_ref())

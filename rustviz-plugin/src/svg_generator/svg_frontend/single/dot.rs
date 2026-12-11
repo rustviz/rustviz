@@ -2073,6 +2073,10 @@ impl<'a> Ctx<'a> {
                         // stated by the column's own lend, `field_through`.)
                         if part.is_some() && !loans.is_empty() && loans.is_subset(&loop_long)
                             && self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Borrow)) { continue; }
+                        // (txfix8 item 1: a copy of this reference passed by
+                        // value, `Box::new(rx)`: the call borrows nothing;
+                        // the call icon says what is passed.)
+                        if !loans.is_empty() && loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.by_value_argument)) { continue; }
                         if !lends.iter().any(|(_, k, t, _, _, l)| *k == kind && *t == target
                             && (deref || loans.is_empty() || l.is_empty() || !l.is_disjoint(&loans))) {
                             lends.push((holder.clone(), kind, target, value_type, key, loans));
@@ -3241,14 +3245,16 @@ impl<'a> Ctx<'a> {
             // A loan propagated into a stored value is not a
             // borrow of this destination. Only the loan's actual
             // issuance on this lender permits a fallback clause.
+            // (txfix8 item 1: not a copy of this reference passed by
+            // value, `Box::new(rx)`, which borrows nothing.)
             && b.loans.iter().any(|&loan| self.table.loan(self.body.function, loan)
-                .is_some_and(|info| info.issue == b.at && b.at.is_some()
+                .is_some_and(|info| info.issue == b.at && b.at.is_some() && !info.by_value_argument
                     && info.lender_local.is_some_and(|local| self.place.locals.contains(&local)))) {
             // (The kind of the loans issued here, `&mut self` for
             // `push_str`: the cell after a call that ended them
             // lends nothing.)
             let issued: Vec<_> = b.loans.iter().filter_map(|&loan| self.table.loan(self.body.function, loan))
-                .filter(|info| info.issue == b.at && info.lender_local.is_some_and(|local| self.place.locals.contains(&local))).collect();
+                .filter(|info| info.issue == b.at && !info.by_value_argument && info.lender_local.is_some_and(|local| self.place.locals.contains(&local))).collect();
             let exclusive = if issued.is_empty() {
                 after_cell.is_some_and(|c| c.lent.iter().any(|l| LoanKind::from(l.kind).exclusive()))
             } else { issued.iter().any(|info| LoanKind::from(info.kind).exclusive()) };
