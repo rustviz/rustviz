@@ -32848,6 +32848,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["This segment leads from the 0 if store_false(&mut guard_refs, &guard_t) branch to where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a and guard_t borrowed while guard_refs is in use"],
         must_not_contain: &["where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a borrowed while guard_refs is in use"],
     },
+    // txfix7 E: the value a `return` inside a branch hands to the caller
+    // is said on that return's path, as n's scope end there is: never
+    // unconditionally on n's undivided line.
+    TooltipExpect {
+        name: "if_let_temp_exit_fork_1360",
+        // (The harness reads a grouped dot, "If the function returns
+        // through the `return` at L34:" over its lines, as each line with
+        // that prefix, `expand_lead_in`.)
+        must_contain: &[
+            "If the function returns through the `return` at L25, the value computed from s.len() + n is returned to the caller",
+            "If the function returns through the `return` at L34, the value computed from s.len() + n is returned to the caller",
+        ],
+        must_not_contain: &["=The value computed from s.len() + n is returned to the caller."],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

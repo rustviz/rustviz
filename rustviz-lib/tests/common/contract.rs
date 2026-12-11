@@ -62,7 +62,9 @@ pub fn expand_lead_in(t: &str) -> String {
     if rest.len() < 2 || !lead.ends_with(':') || lead.starts_with('\u{2022}') || !rest.iter().all(|p| plain(p).starts_with("\u{2022} ")) {
         return t.to_owned();
     }
-    const COMMA: [&str; 6] = ["On an outgoing branch", "If the function returns through ", "On an alternative control-flow path from this row",
+    // (txfix7 E: a closure's `return` is worded as a function's, "If the
+    // closure returns through …", and expands the same way.)
+    const COMMA: [&str; 7] = ["On an outgoing branch", "If the function returns through ", "If the closure returns through ", "On an alternative control-flow path from this row",
         "On an alternative path inside this macro invocation", "On the early-return ", "If this match guard fails"];
     let comma = COMMA.iter().any(|c| lead.starts_with(c));
     let head = head.trim_end().strip_suffix(':').unwrap_or(head);

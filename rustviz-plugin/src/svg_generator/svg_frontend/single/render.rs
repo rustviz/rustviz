@@ -3939,7 +3939,9 @@ fn collect_body_region_and_margin_entries(
             for index in targets {
                 // (On a dot whose boundary is said on an exit's path, D10,
                 // its transport is that path's too.)
-                let (dtext, dmeta) = pending_dots[index].exit_conditions.get(&transfer.at)
+                let cond = pending_dots[index].exit_conditions.get(&transfer.at)
+                    .or_else(|| unqualified(&tmeta).then(|| return_exit_condition(&pending_dots[index], transfer)).flatten());
+                let (dtext, dmeta) = cond
                     .map_or_else(|| (text.clone(), tmeta.clone()), |cond| {
                         let (et, em) = transfer_title_meta(body, transfer, &transfer.leg, Some(cond));
                         with_occ(et, em)
@@ -4275,6 +4277,27 @@ fn place_body_margin_entries<'a>(
 /// Stage 3d2: runs the home-finding cascade for one margin clause (temporary
 /// operand dot -> candidate column dot -> staged branch-result dot -> dead-row dot ->
 /// candidate column stroke -> drop-note dot -> nearest dot -> call logo).
+/// txfix7 E: the value a `return` hands to the caller (its store into the
+/// return place) is that `return`'s own: on a dot said on one `return`'s
+/// path (D10), that path's condition, "If the function returns through the
+/// `return` at L34", for "… the value computed from … is returned to the
+/// caller".
+/// A statement with no path of its own: neither an arm's ("On the If
+/// path: x is returned", a value chosen inside the `return`, `return if d
+/// { x } else { y }`) nor "depending on the path".
+fn unqualified(meta: &LineMeta) -> bool { meta.qualifiers.is_empty() && !meta.depending_on_path }
+
+fn return_exit_condition<'d>(dot: &'d SingleDot, transfer: &crate::facts::draw_model::transfers::Transfer) -> Option<&'d String> {
+    if !transfer.returned { return None; }
+    // (The dot's boundaries said on the exit's path, by location, and its
+    // exit's own lines: its scope end there, `exit_route` / `bare_exit`.)
+    let mut conds = dot.exit_conditions.values()
+        .chain(dot.metas.iter().flat_map(|m| m.exit_route.iter().map(|(c, _)| c).chain(&m.bare_exit)))
+        .filter(|c| c.contains("returns through the `return`"));
+    let first = conds.next()?;
+    conds.all(|c| c == first).then_some(first)
+}
+
 fn find_clause_home(
     rs: &mut RenderState<'_>,
     arrows: &ModelArrows,
@@ -4384,7 +4407,21 @@ fn find_clause_home(
     });
     if let Some(index) = home {
         let var = pending_dots[index].var.clone();
-        append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        // (txfix7 E: a value returned to the caller, said on a mark said on
+        // that `return`'s path, is said on that path too.)
+        let on_exit = transfer.map(|t| &body.model.transfers[t]).filter(|t| t.occurrence.is_none())
+            .filter(|_| unqualified(&clause.meta))
+            .and_then(|t| return_exit_condition(&pending_dots[index], t).map(|cond| (t, cond.clone())));
+        if let Some((t, cond)) = on_exit {
+            let (et, mut em) = transfer_title_meta(body, t, &t.leg, Some(&cond));
+            em.tokens.clone_from(&clause.meta.tokens);
+            // (In the prefix form its scope end on that path has, "If the
+            // function returns through the `return` at L25, the value …".)
+            em.qualifiers = vec![PathQualifier::phrase(cond.clone(), cond, true)];
+            append_drop_note_meta(&mut pending_dots, index, &et, identity, None, em);
+        } else {
+            append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        }
         if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { carried_receipt_gives_value(&mut pending_dots[index], transfer); }
         break 'place Some(at_home("dot", &var));
     }
