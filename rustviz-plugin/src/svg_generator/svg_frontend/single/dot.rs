@@ -938,7 +938,12 @@ impl<'a> Ctx<'a> {
 
         for effect in effects {
             let effect_key = if matches!(effect, Fx::BorrowEnd | Fx::HoldEnd) {
-                b.ends.iter().map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min().or(own_key.map(|(x, y, _)| (x, y, 1)))
+                // (txp2: not by an end stated only as the lender's containing
+                // column, `lender_ends`: those keep their own point, and the
+                // mark's other ends where they were.)
+                b.ends.iter().filter(|i| !b.lender_ends.contains(i)).map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min()
+                    .or_else(|| b.ends.iter().map(|&i| self.key_at(self.body.model.ends[i].occurrence.at, 1)).min())
+                    .or(own_key.map(|(x, y, _)| (x, y, 1)))
             } else {
                 b.occurrences.iter().find(|o| o.id.role == *effect).map(|o| self.key_at(o.id.occurrence.at, 0)).or(own_key)
             };

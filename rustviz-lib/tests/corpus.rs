@@ -32969,7 +32969,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // String, y: &'a String, f: bool) -> &'a String` ties x and y (not f).
     TooltipExpect {
         name: "known_bugs/1732_stored_loan_kinds",
-        must_contain: &["x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result"],
+        must_contain: &["On the Else path: x isn't returned on this path. The signature ties x and y to the result lifetime 'a, so the caller keeps both borrowed while it uses the result"],
         must_not_contain: &["The signature ties two input references to the result lifetime"],
     },
     // txp2 class C1: a copy through a reference says where it goes: `let _
@@ -70034,8 +70034,11 @@ fn single_geoe_arrows_end_at_their_exact_sites() {
         ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
         ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
         // (lfG1, K10: x21 holds only v's loan, so its end is stated.)
+        // (txp2: the same dot also states the end of `x21.is_empty()`'s own
+        // borrow, `_r = &(*x21)` returned from is_empty, so its id lists
+        // static_reacquire too.)
         ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "x21's shared borrow of v ends",
-            "x21@L15:dot:static_lend+static_die", Some("v@L15:dot:static_reacquire+static_lend")),
+            "x21@L15:dot:static_lend+static_die+static_reacquire", Some("v@L15:dot:static_reacquire+static_lend")),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         check_review_tip(&svg, arrow, &[tip], &[]);
