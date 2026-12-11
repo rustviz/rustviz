@@ -32862,6 +32862,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["=The value computed from s.len() + n is returned to the caller."],
     },
+    // txfix7 F: `let [head, tail @ ..] = a` with `a: [String; 65]` moves
+    // an owned `[String; 64]` into tail (MIR `move _1[1..65]`), never a
+    // slice.
+    TooltipExpect {
+        name: "scope_drop_review",
+        must_contain: &["At L25, a[0] was moved to head and the rest of a (a[1..]) was moved to tail"],
+        must_not_contain: &["a slice of a"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

@@ -234,6 +234,24 @@ fn spell_then_phrase<'tcx>(tcx: TyCtxt<'tcx>, root: Root, root_ty: Ty<'tcx>, pro
             ProjectionElem::ConstantIndex { offset, from_end: false, .. } => paren(label, std::mem::take(&mut derefs)).with_code(format!("[{offset}]")),
             ProjectionElem::ConstantIndex { offset, from_end: true, .. } => { prose = true; from_end_element_phrase(offset, label) }
             ProjectionElem::Subslice { from, to, from_end } => match style {
+                // (txfix7 F: a pattern's `rest @ ..` of an array, `let [head,
+                // tail @ ..] = a;` with `a: [String; 65]`, is an owned array
+                // of the remaining elements, `[String; 64]`, never a slice:
+                // "the rest of a (`a[1..]`)", in the index style of `a[0]`.)
+                Style::Words if !from_end && matches!(base.ty.kind(), TyKind::Array(..)) => {
+                    let len = match base.ty.kind() { TyKind::Array(_, n) => n.try_to_target_usize(tcx), _ => None };
+                    let tail = len == Some(to);
+                    let range = if tail { format!("[{from}..]") } else { format!("[{from}..{to}]") };
+                    let simple = !prose && label.to_plain().chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                    let code = simple.then(|| label.clone().with_code(range));
+                    prose = true;
+                    let words = match (tail, from) {
+                        (true, 0) => PlacePhrase::lead("every element of ", label),
+                        (true, _) => PlacePhrase::lead("the rest of ", label),
+                        _ => PlacePhrase::lead("part of ", label),
+                    };
+                    match code { Some(code) => words.with_plain(" (").with(code).with_plain(")"), None => words }
+                }
                 Style::Words => { prose = true; PlacePhrase::lead("a slice of ", label) }
                 Style::Code(_) | Style::CodePhrase(_) if from_end => {
                     prose = true;
