@@ -4058,6 +4058,8 @@ fn end_why_line(body: &SingleBody, why: &crate::facts::draw_model::EndWhy, end: 
         EndWhy::Dead(h) if going_on || column.contains(&h.id()) => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
+        // (txfix8 item 3: its last read isn't the borrow's last use.)
+        EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
         EndWhy::TupleWhole(_, tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks the tuple {t} as a whole.", t = styled_name_html(tuple)),
@@ -6904,7 +6906,7 @@ pub(super) fn holder_never_uses(body: &SingleBody, loan: usize, holder: &PlaceId
             EndWhy::Unused(_) | EndWhy::CallReturns(..) => false,
             EndWhy::Region(r) => name.is_some_and(|n| n.split(['.', '[']).next() == Some(r.as_str())),
             EndWhy::LastUse(p, _) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) | EndWhy::Replaced(p) | EndWhy::Overwritten(p)
-                | EndWhy::Dead(p) | EndWhy::Dropped(p, ..) | EndWhy::Exhausted(p) | EndWhy::TupleWhole(p, _) => is(p),
+                | EndWhy::Dead(p) | EndWhy::Held(p) | EndWhy::Dropped(p, ..) | EndWhy::Exhausted(p) | EndWhy::TupleWhole(p, _) => is(p),
         }))
 }
 

@@ -1678,6 +1678,11 @@ fn dot_release_rules(
             // (A constant's synthetic record: no loan ends, so nothing is
             // owed about one; `static_claims` forbids stating one.)
             if ctx.table.loan(ctx.body.function, end.loan).is_some_and(LoanInfo::is_constant) { continue; }
+            // (txfix8 item 1: a copy of a reference passed by value, `Box::new(rx)`'s
+            // implicit `&*rx`: no call took a borrow, so the reference's
+            // mark owes no end of one. A holder's mark still owes its own.)
+            if ctx.table.loan(ctx.body.function, end.loan).is_some_and(|i| i.by_value_argument)
+                && !end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)) { continue; }
             // (D34: nor is anything owed, by its holder, about a reborrow of
             // static data, `*text` of a string literal's reference. The
             // lender's side, a call borrowing through it, still owes its end.)
@@ -2711,7 +2716,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
                 match why {
                     EndWhy::Region(h) => holder_names.extend(endpoint(h)),
                     EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
-                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) | EndWhy::TupleWhole(h, _) => holder_names.extend(endpoint(&h.name)),
+                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) | EndWhy::TupleWhole(h, _) => holder_names.extend(endpoint(&h.name)),
                     EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
                 }
             }
@@ -2767,7 +2772,11 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // storage end while its holder keeps the loan it was made through:
     // nothing is released; the base loan's end states it.)
     let raw_ptr_coercion = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|i| i.to_raw_ptr);
-    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
+    // (txfix8 item 1: a copy of a reference passed by value, `r.into_iter()`'s
+    // implicit `&*r`: no call took a borrow; its end is no teaching fact.)
+    let by_value = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|i| i.by_value_argument);
+    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
+        else if by_value { "exempt:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }
         else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
     // (A drawn release arrow names the holder it starts at and the lender

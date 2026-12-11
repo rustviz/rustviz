@@ -114,6 +114,12 @@ pub(crate) enum EndWhy {
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
+    /// txfix8 item 3: a holder that held the loan whose last read isn't
+    /// the loan's last use: a place its value went into (a copy, a reborrow,
+    /// a call's result its signature ties to it) reads it later on the path
+    /// (`EndHolder::superseded`). Named as whose borrow ended, with no
+    /// "last used at".
+    Held(EndPlace),
     /// mf7: the end is the drop of the holder, or of the value it is part
     /// of (`h` for `h.0`): the destructor's use of the reference is the
     /// loan's last. The dropped place's name, whether the drop is of the old
@@ -1597,7 +1603,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         if exhausted && h.place.name == "<iterator>" { why.push(EndWhy::Exhausted(h.place.clone())); continue; }
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
-            Some(line) if line != row && h.superseded => {}
+            Some(line) if line != row && h.superseded => if *reason == EndReason::LoanEnds { why.push(EndWhy::Held(h.place.clone())); },
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),
