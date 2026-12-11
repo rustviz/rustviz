@@ -2214,7 +2214,9 @@ fn emit_lane_span_segments(
                 // nothing there.)
                 let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
                 let slant_state = if plain && label.is_some() { slant_permission(body, &vd.state_table, place, lane, p..q, state) } else { state.clone() };
-                if slant_state != *state { entry_state = Some(slant_state.clone()); }
+                // (No entry observation, a let chain's arm: as its slant, lv2.)
+                let down = arm_stroke_permission(body, &vd.state_table, place, lane, p..q, state).unwrap_or_else(|| slant_state.clone());
+                if plain && label.is_some() && down != *state { entry_state = Some(down); }
                 // (A reference's slant says what its stroke says: its
                 // kind, what it allows and what it can refer to; an
                 // owner's, who keeps it borrowed on the stroke, sk1.)
@@ -2224,7 +2226,7 @@ fn emit_lane_span_segments(
                     // why, or which part left, as its stroke does.)
                     // (OWN.C5: a closure's, what it captures, as its stroke does.)
                     if !plain { return crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()); }
-                    with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
+                    with_slant_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
                         crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, &slant_state)))
                 });
                 top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
@@ -2422,26 +2424,22 @@ fn draw_column_entry_and_exit_slants(
         // (lv1: an owner's slant into a labelled arm is drawn and titled in
         // the state the loans live on that path leave it in, as the fork
         // slant's is.)
-        // (lv2 item 2: so is an exit's stub, which leaves in the state of
-        // the line it leaves, geo8, less the loans rustc ends on the exit's
-        // way: `if d { return; }` after `let q = &b;` with q used only
-        // below, whose loan the `return` arm's block is outside of.)
+        // (lv3: an exit's stub leaves in the state its exit's own path
+        // enters the exit with, `exit_departure`: the line it leaves less
+        // every loan rustc keeps only on the path that goes on (`if d {
+        // return; }` after `let q = &b;` with q used only below; `let
+        // Some(ref x) = t else { return };`, whose pattern lends t only on
+        // the matching path). Its loans only: the moved or maybe state is
+        // the line's, geo8.)
         let stub = crate::facts::draw_model::cells::stub_fork(branch.why);
-        let slant_state = if (label.is_some() || stub) && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
+        let slant_state = if stub {
+            match exit_departure(place, lane, *row).filter(has_value).filter(|_| !staged && !rap.is_ref()) {
+                Some(d) => Permission { shared: d.shared, mutable: d.mutable, reserved: d.reserved, ..entry.clone() },
+                None => entry.clone(),
+            }
+        } else if label.is_some() && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
             slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
         } else { entry.clone() };
-        // (lv2 item 2: and a stub whose arm leaves by `return` keeps no
-        // loan its arm is entered without, `let … else { return }` after a
-        // `ref x` the pattern only takes on the path that goes on: nothing
-        // its arm does keeps a loan of a local past the `return`.)
-        let returns = branch.arms.iter().find(|a| a.index == arm.index).is_some_and(|a| a.returns);
-        let slant_state = match arm_entry.filter(|e| stub && returns && has_value(e) && !rap.is_ref()) {
-            Some(e) if (slant_state.shared && !e.shared) || (slant_state.mutable && !e.mutable) => Permission {
-                shared: slant_state.shared && e.shared, mutable: slant_state.mutable && e.mutable,
-                reserved: slant_state.reserved && (e.shared || e.mutable), ..slant_state
-            },
-            _ => slant_state,
-        };
         let lv1 = slant_state != entry;
         let shown_state = state_of(rap, &slant_state);
         // (S2: a branch inside a staged `let` initializer: the binding
@@ -2484,7 +2482,7 @@ fn draw_column_entry_and_exit_slants(
                     None => path,
                 };
                 // (The cell after the fork row alone, as the slant's own.)
-                with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, *row..*row, &entry, path)
+                with_slant_loans(body, &vd.state_table, &body_cols, place, rap, lane, *row..*row, &entry, path)
             },
         ) };
         strokes.push(((px, y1 as f64), (x, y2 as f64)));

@@ -112,12 +112,6 @@ pub(crate) struct SingleBody {
     /// test); an edge from any other terminator (a call's return) runs
     /// inside the code it is in.
     pub switch_terminators: BTreeSet<rustc_middle::mir::Location>,
-    /// lv2: the real edges out of the blocks that only dispatch a match's
-    /// candidates (`falseEdge -> [real, imaginary]`, no statement): the
-    /// terminator and its real target. Borrowck keeps a loan live in such
-    /// a block for the imaginary edge's later arms; the arm the real edge
-    /// enters has only the loans live at its own first point.
-    pub dispatch_edges: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::BasicBlock)>,
     /// lv1 item 4: the body's one way out is one written `return`: no
     /// other `return` or `?`, and no path reaches the function's end
     /// without passing through that `return`'s own code. Its exit lines
@@ -2636,11 +2630,6 @@ pub(crate) fn single_body<'tcx>(
             .filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. } | rustc_middle::mir::TerminatorKind::FalseEdge { .. }))
             .map(|(block, data)| rustc_middle::mir::Location { block, statement_index: data.statements.len() }).collect(),
         sole_return: sole_return(body, &model),
-        dispatch_edges: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| match data.terminator().kind {
-            rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } if data.statements.is_empty() =>
-                Some((rustc_middle::mir::Location { block, statement_index: 0 }, real_target)),
-            _ => None,
-        }).collect(),
         chain_parts: body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
             (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
             .filter_map(|at| {
@@ -6762,6 +6751,55 @@ pub(super) fn one_row_join_keeper<'a>(body: &SingleBody, table: &'a StateTable, 
     }
 }
 
+/// lv3: the arm's own entry observation for `lane` (`ArmBoundaries::
+/// real_entry`): the place's cell on the real edge into the arm's own first
+/// block, where the lane is an arm's that the place's entry observation
+/// covers. `None` for an exit's stub (`cells::stub_fork`): it leaves by its
+/// exit, `exit_departure`.
+pub(super) fn arm_entry_cell<'t>(
+    body: &SingleBody,
+    table: &'t StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    lane: &Leg,
+) -> Option<&'t crate::facts::table::Cell> {
+    let arm = place.plan.lanes.get(lane)?.arm.as_ref()?;
+    if place.plan.branches.get(&arm.branch).is_some_and(|b| crate::facts::draw_model::cells::stub_fork(b.why)) { return None; }
+    let hir = place.arm_real.get(&(arm.branch.clone(), arm.index))?;
+    let source = crate::facts::SourceArm { branch: *hir, index: arm.index };
+    table.row_plan_arm_real(body.function, place_column(body, place), source)?.cell.ok()
+}
+
+/// lv3: the loans live on the way into `lane`'s arm and in its own code:
+/// those of its entry observation (`arm_entry_cell`) and those the arm's
+/// own bindings and guard issue (`StateTable::arm_own_loans`). Any other
+/// loan a cell of the arm's first row lends was observed where only an
+/// imaginary edge keeps it, a match's dispatch block.
+pub(super) fn arm_live_loans(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    lane: &Leg,
+) -> Option<BTreeSet<usize>> {
+    let cell = arm_entry_cell(body, table, place, lane)?;
+    let arm = place.plan.lanes.get(lane)?.arm.as_ref()?;
+    let hir = place.arm_real.get(&(arm.branch.clone(), arm.index))?;
+    let own = table.arm_own_loans(body.function, crate::facts::SourceArm { branch: *hir, index: arm.index })?;
+    Some(cell.lent.iter().map(|l| l.loan).chain(own.iter().copied()).collect())
+}
+
+/// lv3: the state an exit's stub leaves in: the place's cell entering the
+/// exit's own path on its departure row (`cells::PathKey::exit`), the
+/// state the exit's code finds, on the stub's arm's path.
+pub(super) fn exit_departure(place: &crate::facts::draw_model::PlaceModel, lane: &Leg, row: usize) -> Option<Permission> {
+    let arm = place.plan.lanes.get(lane)?.arm.as_ref()?;
+    let own = crate::facts::draw_model::cells::exit_of_arm_key(&arm.branch);
+    let mut found = place.cells.cells.iter().filter(|((p, r), _)| *r == row && p.exit.is_some_and(|e|
+        place.cells.exits.get(&e).is_some_and(|x| x.row == row) && (own == Some(e) || p.route.0.contains(&(arm.branch.clone(), arm.index)))))
+        .filter_map(|(_, c)| c.before.clone());
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
+}
+
 /// lv1: the cells a stroke over `rows` on `lane` in `state` stands for
 /// (`stroke_loan_lines`' choice), the row of a carried one, and the loans
 /// the facts end on the way from a parent lane's cell into `lane` (dead on
@@ -6770,6 +6808,11 @@ pub(super) struct StrokeCells<'t> {
     pub(super) cells: Vec<(usize, &'t crate::facts::table::Cell)>,
     pub(super) carried_from: Option<usize>,
     pub(super) dead: BTreeSet<usize>,
+    /// lv3: the loans of the arm's own entry observation (`arm_entry_cell`)
+    /// for a stroke from the lane's own fork row, where there is one: the
+    /// loans live on the real edge into the arm. They decide which of the
+    /// cells' loans the stroke states, and `dead` is empty.
+    pub(super) live: Option<BTreeSet<usize>>,
 }
 
 pub(super) fn stroke_cells<'t>(
@@ -6779,8 +6822,15 @@ pub(super) fn stroke_cells<'t>(
     lane: &Leg,
     rows: std::ops::Range<usize>,
     state: &Permission,
+    slant: bool,
 ) -> StrokeCells<'t> {
     let column = place_column(body, place);
+    let fork = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref()).and_then(|a| place.plan.branches.get(&a.branch)).and_then(|b| b.fork);
+    // (A slant stands for the way into the arm only: the arm's own loans
+    // are issued after it, by the arm's first mark.)
+    let own = if slant {
+        arm_entry_cell(body, table, place, lane).map(|c| c.lent.iter().map(|l| l.loan).collect::<BTreeSet<_>>())
+    } else { arm_live_loans(body, table, place, lane) }.filter(|_| fork == Some(rows.start));
     let cell_at = |r: usize| {
         let cref = place.cell_after.get(&(lane.to_owned(), r))?;
         Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
@@ -6817,6 +6867,10 @@ pub(super) fn stroke_cells<'t>(
     // the state it leaves the fork in: the latest cell in its state on the
     // lane it forks from, at or above its first row.)
     let mut parent = lane.clone();
+    // (lv3: the rules below infer what an arm's own entry observation
+    // states; they apply only to an arm without one, `arm_entry_cell`: a
+    // let chain's or `&&`'s arm, whose lane starts at its first test, an
+    // or-pattern's, or one entered by several edges.)
     // (txfix7 A: that cell is the state where it was observed, on the
     // parent lane above the fork. A loan whose end rustc's facts put on the
     // way from there into this lane is dead on this path, and the borrow
@@ -6845,21 +6899,10 @@ pub(super) fn stroke_cells<'t>(
     let before = |b: &&crate::facts::draw_model::ModelBoundary| lane.0.last().zip(segment_location(b.point))
         .is_some_and(|((branch, arm), at)| body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)));
     let own_ends = |b: &&crate::facts::draw_model::ModelBoundary| b.leg == *lane && b.row >= start && b.row <= entry && (block_entry(b) || before(b));
-    // (lv2: on the real edge out of a match's dispatch block into the arm's
-    // own first block.)
-    let dispatch_end = |b: &&crate::facts::draw_model::ModelBoundary| b.leg == *lane && b.row >= start && b.row <= entry && matches!(b.point,
-        Some(SegmentPoint::Edge { from, to }) if to.statement_index == 0 && body.dispatch_edges.contains(&(from, to.block)));
     // (A loan's own end, not one holder's: `if let Some(x) = o` hands o's
     // loan on to x, which keeps it live.)
     let loan_ends = |b: &crate::facts::draw_model::ModelBoundary| b.ends.iter().map(|&i| &body.model.ends[i]).filter(|e| !e.hold_end).map(|e| e.loan).collect::<Vec<_>>();
-    // (lv2: also where the stroke's cells are the lane's own, observed at
-    // the match's dispatch, a `falseEdge` block whose imaginary edge leads
-    // on to a later arm: a loan rustc ends on the arm's way into its own
-    // first block, `x` of `Some(ref x) if …` used only in the inner match's
-    // `None` arm, is dead entering `Some(x2)`, whose block its region
-    // leaves out.)
-    let mut dead: BTreeSet<usize> = if lane.is_empty() { BTreeSet::new() }
-        else { place.boundaries.iter().filter(|b| dispatch_end(b)).flat_map(loan_ends).collect() };
+    let mut dead: BTreeSet<usize> = BTreeSet::new();
     while cells.is_empty() && !parent.is_empty() {
         parent = parent.parent();
         let found = (0..=start).rev().find_map(|r| {
@@ -6877,7 +6920,12 @@ pub(super) fn stroke_cells<'t>(
         }
         cells.extend(found);
     }
-    StrokeCells { cells, carried_from, dead }
+    // (lv3: the arm's own entry observation, where there is one, decides
+    // which loans are live on the way in: no inferred dead set.)
+    if let Some(live) = own {
+        return StrokeCells { cells, carried_from, dead: BTreeSet::new(), live: Some(live) };
+    }
+    StrokeCells { cells, carried_from, dead, live: None }
 }
 
 /// lv1: the state an arm's entry slant draws, from the loans live on the
@@ -6893,8 +6941,16 @@ pub(super) fn slant_permission(
     rows: std::ops::Range<usize>,
     state: &Permission,
 ) -> Permission {
+    // (lv3: the arm's own entry observation, both ways: a loan rustc keeps
+    // on the real edge into the arm restricts the slant, one it doesn't
+    // never does.)
+    let fork = place.plan.lanes.get(lane).and_then(|l| l.arm.as_ref()).and_then(|a| place.plan.branches.get(&a.branch)).and_then(|b| b.fork);
+    if let Some(cell) = arm_entry_cell(body, table, place, lane).filter(|_| fork == Some(rows.start) && state.has_value()) {
+        let own = crate::facts::draw_model::Drawn::of(Ok(cell)).permission();
+        return Permission { shared: own.shared, mutable: own.mutable, reserved: own.reserved, ..state.clone() };
+    }
     if !(state.shared || state.mutable) { return state.clone(); }
-    let StrokeCells { cells, dead, .. } = stroke_cells(body, table, place, lane, rows, state);
+    let StrokeCells { cells, dead, .. } = stroke_cells(body, table, place, lane, rows, state, false);
     if dead.is_empty() || cells.is_empty() { return state.clone(); }
     let live: Vec<Permission> = cells.iter().map(|(_, c)| {
         let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
@@ -6905,6 +6961,32 @@ pub(super) fn slant_permission(
         shared: live.iter().any(|p| p.shared), mutable: live.iter().any(|p| p.mutable),
         reserved: live.iter().any(|p| p.reserved), ..state.clone()
     }
+}
+
+/// lv3: the state of the stroke from an arm's fork down to its first mark:
+/// `state` (its cells') less the loans neither live on the way into the arm
+/// nor issued by its own code (`arm_live_loans`). `None` where the arm has
+/// no entry observation.
+pub(super) fn arm_stroke_permission(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    lane: &Leg,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+) -> Option<Permission> {
+    let StrokeCells { cells, live, .. } = stroke_cells(body, table, place, lane, rows, state, false);
+    let live = live?;
+    if !(state.shared || state.mutable) || cells.is_empty() { return Some(state.clone()); }
+    let kept: Vec<Permission> = cells.iter().map(|(_, c)| {
+        let mut drawn = crate::facts::draw_model::Drawn::of(Ok(c));
+        drawn.lent.retain(|(loan, _)| live.contains(loan));
+        drawn.permission()
+    }).collect();
+    Some(Permission {
+        shared: kept.iter().any(|p| p.shared), mutable: kept.iter().any(|p| p.mutable),
+        reserved: kept.iter().any(|p| p.reserved), ..state.clone()
+    })
 }
 
 /// lv1 item 2: the construct that holds `lent`'s scrutinee loan before its
@@ -6953,12 +7035,14 @@ fn stroke_loan_lines(
     rows: std::ops::Range<usize>,
     state: &Permission,
     title: &str,
+    slant: bool,
 ) -> Vec<String> {
     use crate::svg_generator::hover_messages as hm;
     if rap.is_ref() { return Vec::new(); }
     let column = place_column(body, place);
     let (end, start) = (rows.end, rows.start);
-    let StrokeCells { cells, carried_from, dead } = stroke_cells(body, table, place, lane, rows, state);
+    let StrokeCells { cells, carried_from, dead, live } = stroke_cells(body, table, place, lane, rows, state, slant);
+    let gone = |loan: usize| dead.contains(&loan) || live.as_ref().is_some_and(|l| !l.contains(&loan));
     // (Used: a read, a move or copy of it, a borrow through it, or the
     // end of this loan where it is held, `*cursor = …` at the loan's end.)
     let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
@@ -6972,8 +7056,8 @@ fn stroke_loan_lines(
     let mut constructs: Vec<String> = Vec::new();
     let mut drops: Vec<crate::facts::schema::DropLoanHolder> = Vec::new();
     for (row, cell) in &cells {
-        some_paths |= cell.may_lend && cell.lent.iter().any(|l| !dead.contains(&l.loan));
-        for lent in cell.lent.iter().filter(|l| !dead.contains(&l.loan)) {
+        some_paths |= cell.may_lend && cell.lent.iter().any(|l| !gone(l.loan));
+        for lent in cell.lent.iter().filter(|l| !gone(l.loan)) {
             if carried_from == Some(*row) && !used_from_start(lent.holder_place.as_ref(), lent.loan) { continue; }
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
@@ -7078,7 +7162,7 @@ fn stroke_loan_lines(
         let held_elsewhere = |info: &&crate::facts::LoanInfo| !used_later && info.columns.iter()
             .filter_map(|c| table.cell(body.function, c, *row, *row))
             .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
-        let infos: Vec<_> = cell.holds.iter().filter(|l| !dead.contains(l)).filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
+        let infos: Vec<_> = cell.holds.iter().filter(|&&l| !dead.contains(&l)).filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
         // (A reborrow's chain is said through its own lender, as
         // `staged_holds` says it.)
         let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
@@ -7121,7 +7205,27 @@ fn with_stroke_loans(
     state: &Permission,
     title: String,
 ) -> String {
-    let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title);
+    let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title, false);
+    if lines.is_empty() { return title; }
+    let mut title = title.trim_end_matches('.').to_owned();
+    for line in lines { title = crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line); }
+    title
+}
+
+/// lv3: `with_stroke_loans` for an arm's entry slant: only the loans of the
+/// arm's entry observation, never one its own first mark issues.
+fn with_slant_loans(
+    body: &SingleBody,
+    table: &StateTable,
+    columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    lane: &Leg,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+    title: String,
+) -> String {
+    let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title, true);
     if lines.is_empty() { return title; }
     let mut title = title.trim_end_matches('.').to_owned();
     for line in lines { title = crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line); }

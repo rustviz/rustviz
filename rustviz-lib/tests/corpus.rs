@@ -32946,6 +32946,49 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "This segment leads into the None branch. s's resource is being shared by one or more variables. s stays borrowed while x is in use"],
         must_not_contain: &["This segment leads into the Some(_) branch. s's resource is being shared"],
     },
+    // lv3: an arm's entry slant reads the arm's own observation, on the
+    // real edge into its first block (`ArmBoundaries::real_entry`). A
+    // guarded arm's first block is its guard's: `x if x > 0` (bb1 ->
+    // bb3, whose first statement issues the guard's `&n`, bw1) has no
+    // loan of n there; lv2 read the state after the guard (bb4, bw1 live).
+    TooltipExpect {
+        name: "match_with_guard",
+        must_contain: &["This segment leads into the x if x > 0 branch. n holds a copyable value"],
+        must_not_contain: &["This segment leads into the x if x > 0 branch. n's value is being shared"],
+    },
+    // lv3: `if let Some(&(a, b)) = op` with `op = Some(&p)`: op's loan of
+    // p (bw1) is in scope on the edge into the arm's block (bb19 -> bb20),
+    // whose first statements copy a and b through it.
+    TooltipExpect {
+        name: "ref_subpattern_copy_874",
+        must_contain: &["This segment leads into the if let branch. p.0's value is being shared by one or more variables"],
+        must_not_contain: &["This segment leads into the if let branch. p.0 holds a copyable value"],
+    },
+    // lv3: `for d in &v { match d.len() { 0 => break, … } }`: the
+    // iterator's loan (bw11) is in scope at the dispatch block bb50, not
+    // at the `0` arm's block bb52 (its `break` leaves the loop).
+    TooltipExpect {
+        name: "for_break_borrow_end",
+        must_contain: &["This segment leads into the 0 branch. v is the owner of the resource"],
+        must_not_contain: &["This segment leads into the 0 branch. v's resource is being shared"],
+    },
+    // lv3: `if let Some(&mut ref x) = s.v`: no loan of s on the edge into
+    // the arm's block (bb2 -> bb3); x's reborrow is the arm's own first
+    // statement, which the stroke below the slant states.
+    TooltipExpect {
+        name: "rv3_part_loan_titles",
+        must_contain: &["the borrow checker counts what the reference in s.v points to as immutably borrowed while x is in use"],
+        must_not_contain: &["This segment leads into the if let branch. s's value is being shared by one or more variables. s stays borrowed while x is in use"],
+    },
+    // lv3 (settled): 603's `None` arm is entered from the switch (bb2 ->
+    // bb6); the guard's `r = &s` reaches bb6 only by the guard's imaginary
+    // edge, so the arm's own observation lends nothing: the owner's slant.
+    // (lv2 drew the same; a regression pin.)
+    TooltipExpect {
+        name: "match_guard_assigns_ref_603",
+        must_contain: &["This segment leads into the None branch. s is the owner of the resource"],
+        must_not_contain: &["This segment leads into the None branch. s's resource is being shared"],
+    },
     // lv2 item 3 (Carbon review of lv1): `return User { name, age };` is
     // build's only way out (and `return s;` make's, `return n` num's): the
     // scope ends on it are said with no "If the function returns through"
