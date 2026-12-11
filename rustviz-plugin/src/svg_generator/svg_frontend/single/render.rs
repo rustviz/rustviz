@@ -2276,10 +2276,15 @@ fn emit_lane_span_segments(
             // which may have been moved keeps the owner's: it still
             // owns its other fields; so does one whose stroke ends in
             // a drop of what may be left, D5's drop flag.)
+            // (lv1 item 3: so is one whose part an or-pattern's alternative
+            // moved, `(Some(x), _) | (_, Some(x))`: only the alternative that
+            // matches runs, so t.1 may have been moved, as its title says,
+            // though the row's cell, the second alternative's, has it moved.)
             let maybe_part = !rap.is_ref() && !at.get(&(lane.clone(), q)).is_some_and(|e| e.drop) && stroke_cell(body, &vd.state_table, place, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value)
                 .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Partly && c.unnamed_maybe
                     || c.init == crate::facts::table::Init::Partly && c.parts.as_ref().is_none_or(|parts| parts.moved.is_empty() && parts.maybe.is_empty())
-                        && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell));
+                        && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell)
+                    || c.init == crate::facts::table::Init::Partly && alternative_part_moved(body, place, p));
             for (x1, y1, x2, y2, title, part_state) in parts {
                 let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                 let mark = stroke_mark(recording, body_ix, hash, lane, p, q, Some(&part_state), None);

@@ -7592,6 +7592,34 @@ fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bo
         .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination))
 }
 
+/// lv1 item 3: the latest move of a part of `place` at or above `row` (by
+/// MIR place, `ArrowRecord`) is made by an or-pattern's alternatives
+/// (`alternative_move_at`), and some alternative of that pattern (its own
+/// binding block) moves no part of `place`: `(Some(x), _) | (_, Some(x))`
+/// moves t.1's payload only in the second, so after it the part may have
+/// been moved. Never where every alternative moves a part of it, `Ok(s) |
+/// Err(s)` of r, `(true, x, y) | (false, y, x)` of t.1: moved whichever
+/// matches.
+pub(super) fn alternative_part_moved(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
+    let col = place_column(body, place);
+    let moves = || body.model.arrow_records.iter().filter(|r| matches!(r.arrow, Arrow::Move { .. }));
+    let Some(last) = moves().filter(|r| body.model.source_is_part(r, col.places) == Some(true))
+        .map(|r| arrow_row(&r.arrow)).filter(|w| *w <= row).max() else { return false };
+    // (Every move on that row, by the alternative, its binding block, that
+    // makes it; whether it is of a part of this place.)
+    let mut alternatives: BTreeMap<rustc_middle::mir::BasicBlock, bool> = BTreeMap::new();
+    for r in moves().filter(|r| arrow_row(&r.arrow) == last) {
+        let Some(at) = r.at else { continue };
+        let mine = body.model.source_is_part(r, col.places).is_some();
+        if !alternative_move_at(body, at) {
+            if mine { return false; }
+            continue;
+        }
+        *alternatives.entry(at.block).or_default() |= mine;
+    }
+    alternatives.len() > 1 && alternatives.values().any(|m| *m) && alternatives.values().any(|m| !*m)
+}
+
 /// txp1 class 1 (OWN.C2, OWN.C4): a partly moved place's stroke sentence
 /// naming the part that left, where the part has no column of its own (an
 /// enum payload, a Box's contents): from the MIR moves out of the place's

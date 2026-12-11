@@ -76120,3 +76120,18 @@ fn lv1_unused_binding_names_no_holder() {
     let used = tooltip_of_id(&svg, "o@b10_p3@L70-71:branch_line:partial_privilege").expect("used binding's slant");
     assert!(used.contains("o stays borrowed while x is in use"), "{used}");
 }
+
+// lv1 item 3: `if let (Some(x), _) | (_, Some(x)) = t` moves t.1's payload
+// only in the second alternative: t.1's stroke in the body is drawn in the
+// "may have been moved" style its title states, as t.0's is.
+#[test]
+fn lv1_or_pattern_part_drawn_maybe_moved() {
+    let svg = run_with_local_backend("or_pattern_if_let_different_values_else").timeline_panel_string();
+    let t1 = tooltip_of_id(&svg, "t.1@L3-5:branch_line:full_privilege_uninit").expect("t.1 in the maybe style");
+    assert!(t1.contains("the Some payload of t.1 may have been moved to x"), "{t1}");
+    assert!(!common::svg::has_id(&svg, "t.1@L3-5:branch_line:full_privilege", true), "t.1 in the owner style");
+    // (Every alternative moves a part of r: `Ok(s) | Err(s)` moves r's
+    // payload whichever matches, so r keeps the partly-moved owner style.)
+    let svg = run_with_local_backend("or_pattern_if_let").timeline_panel_string();
+    assert!(common::svg::has_id(&svg, "r@L3-5:branch_line:full_privilege", true), "r's definite partial move");
+}
