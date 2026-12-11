@@ -2083,6 +2083,19 @@ fn trim_loop_exit_lanes_and_finalize(
                         let row_sites = sp.row_sites.iter().filter(|(r, _)| *r >= from).copied().collect();
                         out.push(LaneSpan { from, row_sites, ..sp });
                     }
+                    // (geo8, item 3: a stroke past the loop in the state the
+                    // borrow checker merges there, `maybe`, from the loop's
+                    // last row, `for _ in 0..k { u = …; drop(u); }` where u
+                    // may still hold the value the loop never replaced: it
+                    // goes on from the lane's last mark in the loop, where
+                    // its last stroke there ends.)
+                    Some(lp) if sp.state.init == "maybe" && sp.from == lp.end && sp.to > lp.end
+                        && out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max()
+                            .is_some_and(|f| marked(lane, f)) => {
+                        let from = out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max().unwrap_or(sp.from);
+                        if debug().lane { eprintln!("RV3_LOOP_EXIT_START {name} lane {lane} {}..{} -> {from} (maybe, from the loop's last mark)", sp.from, sp.to); }
+                        out.push(LaneSpan { from, ..sp });
+                    }
                     Some(lp) => { if debug().lane { eprintln!("RV3_LOOP_EXIT_START {name} lane {lane} {}..{} dropped (loop end {})", sp.from, sp.to, lp.end); } }
                     None => out.push(sp),
                 }
