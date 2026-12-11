@@ -908,11 +908,22 @@ fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
         } else if let Some(region) = info.and_then(|i| i.region_holder.as_ref().and_then(|p| i.place_wording(p))) {
             out.insert(crate::expr_visitor_utils::display_text(region));
         } else if let Some(h) = endpoint(&lent.holder) {
+            // (lv1 item 2: never a holder that never reads the loan, a
+            // binding nobody uses: the loan ends where it gets it.)
+            if lent.holder_place.as_ref().is_some_and(|p| super::holder_never_uses(ctx.body, lent.loan, p)) { continue }
             out.insert(h);
         }
     }
     out
 }
+}
+
+/// lv1 item 2: the names of `loan`'s holders that never read it
+/// (`single::holder_never_uses`): no clause names them as keeping it.
+fn unused_holder_names(ctx: &Ctx<'_>, loan: usize) -> BTreeSet<String> {
+    ctx.table.loan(ctx.body.function, loan).into_iter().flat_map(|info| info.holders.iter()
+        .filter(|p| super::holder_never_uses(ctx.body, loan, p)).filter_map(|p| info.place_wording(p)).filter_map(endpoint))
+        .collect()
 }
 
 /// The lenders a cell's value keeps borrowed (`Cell.holds`), as the text
@@ -1532,6 +1543,7 @@ fn dot_fact_rules(
                                 .into_iter().filter(|holder| holder != var).collect::<Vec<_>>().join("|");
                             if !current.is_empty() { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
                         }
+                        Ok(h) if h != var && unused_holder_names(ctx, *loan).contains(&h) => m.info.push(format!("LEND.R2: {h} never reads this loan (lv1)")),
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
                         Ok(_) => {}
                         // (F2: a match guard's binding, MIR's `RefForGuard`, holds
@@ -1548,7 +1560,7 @@ fn dot_fact_rules(
                             // borrowed while that place is in use, P12 and D23.)
                             let keeper = ctx.table.loan(ctx.body.function, *loan).filter(|_| why == "deref").and_then(|info|
                                 info.direct_holders.iter().chain(&info.via_call).find_map(|h| info.place_wording(h)))
-                                .and_then(|h| endpoint(h)).filter(|k| k != var);
+                                .and_then(|h| endpoint(h)).filter(|k| k != var && !unused_holder_names(ctx, *loan).contains(k));
                             if let Some(keeper) = keeper { m.required.push(req("LEND.R2", kind, "name", &[&keeper])) }
                         }
                     } }
