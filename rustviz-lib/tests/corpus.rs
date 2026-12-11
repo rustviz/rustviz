@@ -75878,3 +75878,62 @@ fn txfix6_loop_exit_end_keeps_its_teaching_clause() {
     cn2_pin("edition2024/progen_1968_6607_repointed_copy_hold_end", "b@L26:dot",
         &["b's resource is no longer immutably borrowed.", "Ending the borrow does not move the borrowed data."], &[]);
 }
+
+// geo9 item 1: an exit written in no arm that divides its path from the one
+// that goes on gets its own stub. brk's `return b.len()` sits straight in the
+// `loop` body; its path drops b (MIR: `drop(_1)` at bb4[2], on the return's
+// tail only) while the `break` path goes on to L48. first_nonempty's `return`
+// at L36 drops g (and the `for` loop's iterator) while the loop's exit path
+// holds g to L38-39: g's line runs on through L37.
+// geo9 item 2: each exit arm of one `match` stubs on its own row:
+// exit_break_continue_drops's c is dropped by `break 'outer` (L16) and by
+// `continue` (L17), each on its own path.
+// geo9 item 3: exit_loop_body_temporary's temporary is dropped at the
+// `break` (L12, MIR bb8[3]) and at the `continue` (L14, bb9[2]); the line
+// runs to L14 and the break's drop is a stub at L12.
+// geo9 item 4: a level arrow's hop over p.1's exit-stub dot in
+// drop_exit_sites_1904 (L94) opens down, away from the stub's slant.
+#[test]
+fn geo9_exits_in_no_arm_and_each_exit_arm_stub_off_the_going_line() {
+    for (name, var, row) in [("breakless_loop_return_1041", "b", "46"), ("return_in_loop_1020", "g", "36"),
+        ("exit_break_continue_drops", "c", "16"), ("exit_break_continue_drops", "c", "17"), ("exit_loop_body_temporary", "(temporary)", "12")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let drops: Vec<_> = drawn_clauses(&svg, var, row).into_iter().filter(|(_, _, tip)| tip.contains("dropped here")).collect();
+        let [(x, y, _)] = drops.as_slice() else { panic!("{name}: one mark drops {var} at L{row}: {drops:?}") };
+        assert!(exit_stub_start(&svg, f64::from(*x), f64::from(*y)).is_some(), "{name}: {var}'s drop at L{row} ends a stub");
+    }
+    // (brk: the borrow at L46 runs on every path through L46: its dot is the
+    // line's, without the return's qualifier.)
+    let svg = run_with_local_backend("breakless_loop_return_1041").timeline_panel_string();
+    let borrow: Vec<_> = drawn_clauses(&svg, "b", "46").into_iter().filter(|(_, _, tip)| tip.contains("immutably borrowed by len")).collect();
+    let [(x, y, tip)] = borrow.as_slice() else { panic!("one mark at L46 says b is borrowed by len: {borrow:?}") };
+    assert!(exit_stub_start(&svg, f64::from(*x), f64::from(*y)).is_none() && !tip.contains("If the function returns"), "{tip}");
+    cn2_pin("breakless_loop_return_1041", "b@L46-48:line", &["b is the owner of the resource"], &[]);
+    cn2_pin("return_in_loop_1020", "g@b5_p2@L36-38:line", &["g is the owner of the resource"], &[]);
+    cn2_pin("return_in_loop_1020", "(temporary)@b5_p2@L36-37:line", &["(temporary) is the owner of the resource"], &[]);
+    // (1904: the arc over p.1's dot at L94 lies below the arrow.)
+    let svg = run_with_local_backend("drop_exit_sites_1904").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let dot = doc.descendants().find(|e| e.attribute("data-rv-kind") == Some("dot") && e.attribute("data-rv-label") == Some("p.1")
+        && e.attribute("data-rv-line") == Some("94")).and_then(|d| d.descendants().find(|n| n.has_tag_name("circle"))).expect("p.1's dot at L94");
+    let (cx, cy): (f64, f64) = (dot.attribute("cx").unwrap().parse().unwrap(), dot.attribute("cy").unwrap().parse().unwrap());
+    let mut hops = Vec::new();
+    for path in doc.descendants().filter(|e| e.has_tag_name("path")).filter_map(|e| e.attribute("d")) {
+        let t: Vec<&str> = path.split_whitespace().collect();
+        let mut at = (0.0f64, 0.0f64);
+        let mut k = 0;
+        while k < t.len() {
+            match t[k] {
+                "M" | "L" if k + 2 < t.len() => { at = (t[k + 1].parse().unwrap_or(0.0), t[k + 2].parse().unwrap_or(0.0)); k += 3; }
+                "A" if k + 7 < t.len() => {
+                    let (sweep, to): (u8, (f64, f64)) = (t[k + 5].parse().unwrap_or(0), (t[k + 6].parse().unwrap_or(0.0), t[k + 7].parse().unwrap_or(0.0)));
+                    let centre = ((at.0 + to.0) / 2.0, at.1);
+                    if (centre.0 - cx).abs() < 2.0 && (centre.1 - cy).abs() < 2.0 { hops.push((sweep == 1) == (to.0 > at.0)); }
+                    at = to; k += 8;
+                }
+                _ => k += 1,
+            }
+        }
+    }
+    assert_eq!(hops, vec![false], "one hop over p.1's L94 dot, opening down");
+}

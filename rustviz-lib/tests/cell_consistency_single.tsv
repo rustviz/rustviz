@@ -1,14 +1,9 @@
 # fixture	function	place	kind	cause	row	path	lane (corpus_cells_consistent_with_lanes: where the drawn strokes disagree with the cell table; geo7's drawing work)
-breakless_loop_return_1041	brk	b	exit-drop-on-going-lane	A	46	[]x1	
-exit_break_continue_drops	main	c	exit-drop-on-going-lane	A	17	[61.1]x1	
-exit_loop_body_temporary	h	(temporary)	cell-without-stroke	C	14	[8.0/37.1]	
-exit_loop_body_temporary	h	(temporary)	exit-end-off-lane	C	14	[8.0/37.1]x1	
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
 return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
-return_in_loop_1020	first_nonempty	(temporary)	cell-without-stroke	C	37	[]	
 rv3_issues/1692_for_collect_through_shared_ref_b	main	(temporary)	cell-without-stroke	C	4	[107.1]	
 rv3_issues/1743_return_if_rebox	f	_old	exit-end-off-lane	A	8	[26.0]x0	
 rv3_issues/1743_return_if_rebox	f	b	exit-end-off-lane	A	8	[26.0]x0	
