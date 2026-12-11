@@ -3203,7 +3203,17 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         let whole_end_line = else_expr
             .map(|e| self.tcx.end_row_of(e.span).0)
             .unwrap_or_else(|| self.tcx.end_row_of(if_expr.span).0);
-        self.record_chain_fail_parts(if_hir, cond, &[fail_line], path, false, fail_span, whole_end_line);
+        // (txfix14: with no `else`, the failing chain skips the body and
+        // goes on after the `if`; its marks are the condition's, on each row
+        // from the condition's first to the body's `{` (`if_expr` is the
+        // body block), and the single-row-per-note lookup keeps a
+        // mark inside the body, which runs only when the chain held, from
+        // taking it.)
+        let fail_lines: Vec<usize> = match else_expr {
+            Some(_) => vec![fail_line],
+            None => (self.tcx.row_of(cond.span).0.min(fail_line)..=self.tcx.end_row_of(cond.span).0.max(fail_line)).collect(),
+        };
+        self.record_chain_fail_parts(if_hir, cond, &fail_lines, path, false, fail_span, whole_end_line);
     }
 
     fn record_match_guard_fail(

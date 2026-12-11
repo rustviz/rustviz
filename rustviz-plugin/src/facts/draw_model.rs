@@ -5356,6 +5356,9 @@ pub(crate) struct BodyModel {
     /// D53: the statements that read out of a union's field (`transfer_census::union_reads`).
     #[serde(skip)]
     pub union_reads: BTreeSet<rustc_middle::mir::Location>,
+    /// txfix14: the statements that store into a union's field (`transfer_census::union_writes`).
+    #[serde(skip)]
+    pub union_writes: BTreeSet<rustc_middle::mir::Location>,
     /// The blocks that run (`running_blocks`, no cleanup): a transport
     /// elsewhere is in code that never runs (D46.2).
     #[serde(skip)]

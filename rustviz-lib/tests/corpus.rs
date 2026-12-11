@@ -32482,7 +32482,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "b's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before",
             "r1 holds an immutable reference; it can read the borrowed resource. r1 is a shared reference to b",
             "r2 holds an immutable reference; it can read the borrowed resource. r2 is a shared reference to a",
-            "a stays borrowed while r1 is in use. a stays borrowed while r2 is in use",
+            // (txfix14 C006: r1 points to b after the swap; it still holds a's
+            // loan by its single lifetime, and r2 now points to a.)
+            "r1 no longer points to a, but the borrow checker still keeps a's resource immutably borrowed while r1 is in use, because r1's single lifetime also covers the reference r1 held before; a is read-only until the borrow ends. a stays borrowed while r2 is in use",
         ],
         must_not_contain: &[
             "r2's immutable borrow ends; this is the borrow of b",
@@ -43165,8 +43167,10 @@ fn typed_model_payload_end_is_not_a_whole_container_last_use() {
     // A payload holder end must not add an unqualified whole-value end.
     let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
     check_review_tip(&svg, "w.o@L118:dot:",
-        &["on the path where the pattern doesn't match", "w.o stays borrowed while x is in use", "z stays borrowed"],
-        &["This is the last use of this value in w.o on this path."]);
+        // (txfix14: the prefix form, "If the pattern doesn't match: … on
+        // this path"; an unqualified end is a bullet of its own.)
+        &["If the pattern doesn't match: This is the last use of this value in w.o on this path", "w.o stays borrowed while x is in use", "z stays borrowed"],
+        &["• This is the last use of this value in w.o"]);
 }
 
 /// Snippets whose output used to depend on HashMap/HashSet iteration
@@ -64519,8 +64523,11 @@ fn single_release_occurrences_use_the_exact_edge() {
     // the fork is r's last read only on the Else successor.
     let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
     let text = rv_elements(&svg, "r@L6:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("last use of this reference in r on the Else path"), "{text}");
-    assert!(!text.contains("last use of this reference in r on this path"), "{text}");
+    // (txfix14: path statements take the prefix form, "On the Else path:
+    // … on this path"; every last-use sentence for r still carries it.)
+    assert!(text.contains("On the Else path: This is the last use of this reference in r on this path"), "{text}");
+    assert_eq!(text.matches("last use of this reference in r").count(),
+        text.matches("On the Else path: This is the last use of this reference in r").count(), "{text}");
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     let text = rv_elements(&svg, "a@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
     assert!(text.contains("ended after copy.0's last use at L21"), "{text}");
@@ -76828,4 +76835,113 @@ fn txfix10b_e7_ref_guard_method_borrows_through_ref() {
     cn2_pin("geometry_1907/rv3_1907_1127_22_arrow_along_leg", "x6@L9:call:pass_by_static_reference",
         &["A shared reference through x6 is passed to len (as self). len may read through it"],
         &[]);
+}
+
+// txfix14 C006: `*w = &t` (L71) repoints o from s to t (run probe: `std::ptr::eq(o, &t)`
+// is true). s stays borrowed until o's last use at L72 (probe: `s.push` between L71
+// and L72 gives E0502), but o no longer holds a borrow of s: s's segment is cut at L71
+// and says why s is still borrowed.
+#[test]
+fn txfix14_c006_repointed_holder_does_not_hold_shared_borrow() {
+    cn2_pin("borrow_end_nll_call_deref", "s@L71-72:line",
+        &["o no longer points to s, but the borrow checker still keeps s's resource immutably borrowed while o is in use, because o's single lifetime also covers the reference o held before"],
+        &[]);
+    let svg = run_with_local_backend("borrow_end_nll_call_deref").timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "s@L68-72:").into_iter().filter(|(_, tip, ..)| tip.contains("o holds a shared borrow")).collect();
+    assert!(bad.is_empty(), "s's L68-72 segment says o holds a shared borrow after o was repointed at L71: {bad:?}");
+}
+
+// txfix14 C046: `drop(z)` (L50) moves z (MIR `move _z` into drop); p.y's reference
+// then refers to nothing valid (probe: using p.y after drop(z) gives E0505).
+#[test]
+fn txfix14_c046_stored_reference_after_referent_moved() {
+    cn2_pin("struct_field_holder_1088", "p@L50-52:line",
+        &["The reference stored in p.y referred to data within z, but z has been moved out since, so this reference can't be used",
+          "The reference stored in p.x refers to data within a"],
+        &[]);
+    let svg = run_with_local_backend("struct_field_holder_1088").timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "p@L49-52:").into_iter().collect();
+    assert!(bad.is_empty(), "p's stroke must be cut where z is moved (L50): {bad:?}");
+    // (A move on only one path says nothing about a reference stored on
+    // another: h.r = longest(&s2, &s) on the If path, `let s3 = s` on the
+    // else-if path; `println!("{}", h.r)` after the join compiles.)
+    let svg = run_with_local_backend("edition2024/progen_1968_6607_field_release_on_sibling_leg").timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "h").into_iter().filter(|(_, tip, ..)| tip.contains("moved out since")).collect();
+    assert!(bad.is_empty(), "h.r said unusable after a move on another path: {bad:?}");
+}
+
+// txfix14 C017: L10 is inside the `if` body, reached only when `z = s` ran and the
+// chain was true: the note about the body being skipped belongs to the condition's row.
+#[test]
+fn txfix14_c017_chain_fail_note_not_inside_body() {
+    let svg = run_with_local_backend("edition2024/if_let_chain_assign_no_else").timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "z@L10:").into_iter().filter(|(_, tip, ..)| tip.contains("the body is skipped")).collect();
+    assert!(bad.is_empty(), "z@L10 (inside the if body) says the body is skipped: {bad:?}");
+    cn2_pin("edition2024/if_let_chain_assign_no_else", "z@L9:dot:branch",
+        &["the body is skipped but the assignment has happened"], &[]);
+}
+
+// txfix14 C027: `Team { names: vec![], size: 0 }.print_all()` (L56): MIR
+// `_18 = Team { names: move _19, .. }; print_all(move _18)`: vec!'s value is a field
+// of the argument, not the argument.
+#[test]
+fn txfix14_c027_macro_value_into_aggregate_argument() {
+    cn2_pin("for_head_moved_1129_1164", "w@L54-57:line",
+        &["the value created by vec! becomes part of the value passed to print_all"],
+        &["the value created by vec! is passed to print_all"]);
+}
+
+// txfix14 C047: `g2 = Holder { n: 2, ..g }` (L79): MIR `_25 = Holder { r: copy (_4.0), n: 2 };
+// _7 = move _25`: g.r is copied (`&String` is Copy) and g isn't moved.
+#[test]
+fn txfix14_c047_struct_update_copies_reference_field() {
+    cn2_pin("struct_update_after_return_1530", "g2@L79:dot",
+        &["Copy from g.r to field r of g2"],
+        &["g.r travels with the moved value into g2.r"]);
+    // (A whole-struct move still carries its fields, L55 `let w2 = w;`.)
+    cn2_pin("struct_update_after_return_1530", "w2.r@L55:dot",
+        &["w.r travels with the moved value into w2.r"], &[]);
+}
+
+// txfix14 C023: `n += 1` (L27) on an n initialized at L20: the join says the assignment
+// gives n a new value, not that it initializes n (`+=` needs n initialized: E0381 otherwise).
+#[test]
+fn txfix14_c023_compound_assignment_does_not_initialize() {
+    cn2_pin("exit_if_let_local_break", "n@b4_p1@L28-29:line",
+        &["An assignment gives n a new value on every path that reaches this point"],
+        &["An assignment initializes n on every path that reaches this point"]);
+}
+
+// txfix14 C049: `d.a = 3` (L57), MIR `(_10.0: i32) = const 3_i32`: a union field write
+// overwrites d in place; no resource is acquired and nothing is dropped (run probe:
+// D's Drop prints only on the whole assignment and at scope end).
+#[test]
+fn txfix14_c049_union_field_write_acquires_nothing() {
+    cn2_pin("union_maybe_uninit_drops_1146", "d@L57:dot",
+        &["d.a is assigned a new value. A union's fields share one storage, so this overwrites what d holds in place; nothing is dropped"],
+        &[]);
+    let svg = run_with_local_backend("union_maybe_uninit_drops_1146").timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "d@L57:").into_iter().filter(|(_, tip, ..)| tip.contains("acquires ownership")).collect();
+    assert!(bad.is_empty(), "d.a = 3 said to acquire a resource: {bad:?}");
+}
+
+// txfix14 C020: (a) the closure in len_opt captures `*s` (MIR `_9 = &(*_1); _8 = {closure} { s: move _9 }`),
+// never s; (b) String::from("ab") runs only on the Else path of L29; (c) m is used
+// again at L30 on the If path when the L24 pattern matches.
+#[test]
+fn txfix14_c020_closure_capture_and_path_prefixes() {
+    let f = "edition2024/rv3_1969_00108";
+    cn2_pin(f, "s@b7_p1@L10:dot",
+        &["The closure passed to map no longer borrows the resource s points to"],
+        &["The closure passed to map no longer borrows s."]);
+    cn2_pin(f, "s3@L29:dot",
+        &["On the Else path: s3 receives the value returned by String::from", "On the If path: s3 receives the value returned by s2.clone"],
+        &[]);
+    cn2_pin(f, "m@L17:dot",
+        &["on the If path, if the pattern doesn't match: This is the last use of this reference in m on this path"],
+        &["This is the last use of this reference in m on the If path."]);
+    let svg = run_with_local_backend(f).timeline_panel_string();
+    let bad: Vec<_> = rv_elements_by_id(&svg, "s3@L29:").into_iter()
+        .filter(|(_, tip, ..)| tip.contains("• s3 receives the value returned by String::from")).collect();
+    assert!(bad.is_empty(), "unqualified String::from receipt at L29: {bad:?}");
 }

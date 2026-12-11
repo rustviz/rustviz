@@ -1167,6 +1167,23 @@ fn collect_store_receipts<'a, 'tcx>(
             // Keep the field's typed path at the receiver; a Copy field in a
             // non-Copy aggregate is carried by that move, not independently
             // copied out of the original slot.
+            // (txfix14: a temporary the student never named that MIR built
+            // as an aggregate in place, `g2 = Holder { n: 2, ..g }`'s
+            // `_t = Holder { r: copy g.r, .. }; g2 = move _t`: a field whose
+            // operand was a copy didn't travel with any moved value; g still
+            // holds it, and its own transfer says the copy. Fields the
+            // aggregate's operands moved in do travel with `_t`.)
+            let copied_into_aggregate = |p: &Place<'tcx>, suffix: &[PlaceElem<'tcx>]| {
+                let [ProjectionElem::Field(f, _), ..] = suffix else { return false };
+                p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local)
+                    && body.basic_blocks.iter().flat_map(|d| &d.statements).any(|st| match &st.kind {
+                        StatementKind::Assign(b) if b.0.as_local() == Some(p.local) => match &b.1 {
+                            Rvalue::Aggregate(_, ops) => matches!(ops.get(*f), Some(Operand::Copy(_))),
+                            _ => false,
+                        },
+                        _ => false,
+                    })
+            };
             if let Rvalue::Use(Operand::Move(source)) = &a.1 {
                 if !tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty)) {
                     let prefix = PlaceId::new(tcx, dest);
@@ -1175,6 +1192,7 @@ fn collect_store_receipts<'a, 'tcx>(
                         if p.projection.len() <= prefix.projection.len() || !p.projection.starts_with(&prefix.projection) { continue; }
                         let Some(target) = mir_place(tcx, body, p) else { continue };
                         let suffix = &target.projection[dest.projection.len()..];
+                        if copied_into_aggregate(source, suffix) { continue; }
                         // (#2024: past a reference, the data is the
                         // referent's, not part of the moved value: moving
                         // `n: &mut Node` moves the reference, and n.next
@@ -1404,7 +1422,11 @@ fn finalize_transfers<'a, 'tcx>(
     // same path is one label, said as the dot's own path qualifiers are.
     let outer_first = |leg: &[SourceArm]| {
         let mut arms = leg.to_vec();
-        arms.sort_by_key(|arm| leg.iter().filter(|other| tcx.hir_parent_id_iter(arm.branch).any(|p| p == other.branch)).count());
+        // (txfix14: two branches neither of which is inside the other, a
+        // `let … else` and a later `if`, in source order: samples list them
+        // in either order, and one path must get one label.)
+        arms.sort_by_key(|arm| (leg.iter().filter(|other| tcx.hir_parent_id_iter(arm.branch).any(|p| p == other.branch)).count(),
+            tcx.hir_span(arm.branch).lo(), arm.index));
         leg_label(&arms)
     };
     let leg_at = |at: Location| {
