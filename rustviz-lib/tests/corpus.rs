@@ -32785,6 +32785,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["The contents of b (*b) are moved to take"],
         must_not_contain: &["b's resource is moved."],
     },
+    // txp1 item 8: on the `break` path out of `while let Some(_) =
+    // Some(make())` the scrutinee temporary is dropped before the jump (MIR:
+    // `bb19: drop(_14) -> bb22`, bb22 the loop's exit), so its L25 dot never
+    // says it still holds its resource.
+    TooltipExpect {
+        name: "temporary_drop_if_while_for",
+        must_contain: &["If the loop ends through the `break` at L25, (temporary 4), the temporary created by Some(make()), is dropped here"],
+        must_not_contain: &["(temporary 4) still holds its resource"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
