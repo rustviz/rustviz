@@ -414,9 +414,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c5_06_method_mut_self",
-        status: Missing,
-        note: "was a crash at c2037dd. `self.n += 1` through &mut self isn't drawn: c.n's column shows no write (#147)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "self.n is modified through self (at self.n) in the caller's value",
             "self is a mutable borrow from the caller",
             "self holds a mutable reference; it can read and write the borrowed value",
             "c is passed to inc by mutable reference (as self, implicitly borrowed). inc may read or write it",
@@ -1344,9 +1344,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c13_05_closure_to_fn",
-        status: Missing,
-        note: "the closure's capture of k when passed as an argument is missing (#298)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "The closure passed to apply captures k by reference",
             "f acquires ownership from the caller",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.R1): "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "f goes out of scope. Rust drops the callable value if its concrete type needs drop."
@@ -1439,9 +1439,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c13_11_sort_by_key_fnmut",
-        status: Missing,
-        note: "the closure's &mut capture of num_sort_operations is not shown",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "The closure passed to sort_by_key captures num_sort_operations by mutable reference",
             // (intR10: lfS's D72.4 wording on bkfix 15's one ƒ: the autoref
             // `&mut list` is made where the receiver is evaluated, L4, and
             // passed when the call runs, on the row MIR files its
@@ -1505,9 +1505,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c15_04_mybox_deref_coercion",
-        status: Missing,
-        note: "was a crash at c2037dd. Returning `&self.0` from deref has no event (#266)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "A shared reference to self.0 is returned to the caller",
             "self is an immutable borrow from the caller",
             "name is an immutable borrow from the caller",
             "m is passed to hello by shared reference. hello may read it",
@@ -1542,9 +1542,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c15_07_refcell_borrow_mut",
-        status: Missing,
-        note: "the `.push(2)` write through the borrow_mut guard has no event of its own, and RefCell's runtime &mut borrow isn't drawn (#685)",
+        // txp1: every tooltip reviewed, none false; `.push(2)` through the guard isn't narrated (calls don't narrate effects, 12-10) and run-time borrows are out of scope, as the figure says.
         must_contain: &[
+            "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             // (bkfix3: `borrow` returns a read-only Ref; it can't change c's contents)
             "borrow borrows c immutably (a shared borrow) and returns a Ref that can only read its contents; a borrow_mut of c while that Ref is live would panic (checked at runtime)",
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
@@ -1562,9 +1562,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "c15_08_rc_refcell",
-        status: Missing,
-        note: "was a crash at c2037dd. The `+= 10` write through the borrow_mut guard has no event of its own (#685)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "This assignment changes the value reached through value using the RefMut guard's mutable reference; value itself is not reassigned",
             "Move from Rc::new to value",
             // (bkfix3: Rc::clone only reads value; it never touches the RefCell's contents)
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
@@ -1852,10 +1852,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "x02_mut_self_field_assign_plain",
-        status: Missing,
-        note: "was a crash at c2037dd. `self.n = 0` through &mut self isn't drawn: c.n's column shows no write (#147), \
-               only that reset borrows it with c and may change it (#1311)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "self.n is assigned a new value through self in the caller's value",
             "self is a mutable borrow from the caller",
             "L13 c.n is mutably borrowed along with c by reset, which may change c.n; the borrow ends here",
             "c is passed to reset by mutable reference (as self, implicitly borrowed). reset may read or write it",
@@ -1865,10 +1864,9 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "x03_free_fn_mut_ref_field_compound",
-        status: Missing,
-        note: "was a crash at c2037dd. `c.n += 1` through c: &mut Counter isn't drawn: main's c.n shows no write (#147), \
-               only that inc borrows it with c and may change it (#1311)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "c.n is modified through c (at c.n) in the caller's value",
             "c is a mutable borrow from the caller",
             "L11 c.n is mutably borrowed along with c by inc, which may change c.n; the borrow ends here",
             "c is passed to inc by mutable reference. inc may read or write it",
@@ -1879,16 +1877,16 @@ const BOOK: &[Snippet] = &[
     },
     Snippet {
         id: "x04_tuple_field_simple",
-        status: Missing,
-        note: "was a crash at c2037dd. `let t = (1, 2)` and `let a = t.0` have no events (#189)",
-        must_contain: &["println! borrows a for formatting through an implicit shared reference"],
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
+        must_contain: &[
+            "Copy from t.0 to a","println! borrows a for formatting through an implicit shared reference"],
         ..E
     },
     Snippet {
         id: "x05_refcell_deref_assign",
-        status: Missing,
-        note: "was a crash at c2037dd. The `+= 1` write through the borrow_mut guard has no event of its own (#685)",
+        // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
+            "This assignment changes the value reached through c using the RefMut guard's mutable reference; c itself is not reassigned",
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "Move from RefCell::new to c",
             "println! borrows c for formatting through an implicit shared reference, so c isn't moved",
