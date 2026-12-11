@@ -176,6 +176,10 @@ pub(crate) struct SingleBody {
     /// cn2 F7: an exit written on a row with another of its kind, by its
     /// written position: the words that tell it apart (`exit_words`).
     pub exit_words: BTreeMap<(usize, usize), ExitWords>,
+    /// vfix14a (NC5): each location of a `break`'s own MIR (the code of
+    /// its value, `ExitPoint::own`): that `break`, and the boolean test
+    /// inside its value the location is reached by (`break_values`).
+    pub break_values: BTreeMap<rustc_middle::mir::Location, BreakValue>,
     pub exit_scope_locals: BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
     /// CR15: the exits to a loop outside the innermost one they are
     /// written in (`labeled_exits`).
@@ -822,6 +826,38 @@ impl SingleBody {
             && !self.model.exit_points.iter().any(|e| e.kind == crate::facts::draw_model::ExitKind::Diverge)
     }
 
+    /// vfix14a (NC5): the D10 condition of a `break` (`exit`, written on
+    /// `row`) for a value stored at the locations `at`: which `break` by
+    /// its column where its row has another (`exit_words_at`), and the
+    /// test inside its value that stores it ("… at L5 when d is true").
+    /// Values of several `break`s (one arrow for two calls) name each.
+    /// `None` where a location isn't a `break`'s and its row has more than
+    /// one: which `break` it is isn't known.
+    pub(super) fn break_value_condition(&self, exit: Exit, row: usize, at: impl IntoIterator<Item = rustc_middle::mir::Location>) -> Option<String> {
+        let mut values = BTreeSet::new();
+        for at in at {
+            match self.break_values.get(&at) {
+                Some(v) => { values.insert(v); }
+                None => if self.exit_words.range((row, 0)..=(row, usize::MAX)).next().is_some() { return None; },
+            }
+        }
+        let words = |v: &BreakValue| {
+            let base = self.exit_words_at(Some(v.written), row).map_or_else(|| self.exit_cond_text(exit, row), |(text, _)| text);
+            match &v.test {
+                Some((name, value)) => format!("{base} when {} is {value}", styled_name_html(name)),
+                None => base,
+            }
+        };
+        match values.len() {
+            0 => Some(self.exit_cond_text(exit, row)),
+            1 => values.first().map(|v| words(v)),
+            _ => Some(values.iter().enumerate().map(|(i, v)| {
+                let w = words(v);
+                if i == 0 { w } else { w.replacen("If ", "or if ", 1) }
+            }).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
     fn exit_cond_text(&self, exit: Exit, row: usize) -> String {
         let text = exit.condition(row);
         if self.closure_frame.is_some() { text.replacen("If the function returns", "If the closure returns", 1) } else { text }
@@ -996,6 +1032,39 @@ pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::fac
     for p in points {
         if p.kind == ExitKind::Diverge || !points.iter().any(|q| q.id != p.id && q.kind == p.kind && q.written.0 == p.written.0) { continue; }
         out.insert(p.written, ExitWords { kind: p.kind, target: p.target, test: p.route.last().and_then(test) });
+    }
+    out
+}
+
+/// vfix14a (NC5): where a location of a `break`'s value runs: the
+/// `break`'s written position (line, 1-based column), and the outcome of a
+/// boolean test written inside the value that alone reaches the location
+/// (`break 'outer if d { a } else { b }` stores a only when d is true).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BreakValue {
+    pub written: (usize, usize),
+    pub test: Option<(String, bool)>,
+    /// The number of locations of the `break`'s own MIR: of nested
+    /// `break`s (`break 'a loop { break x }`), the innermost is kept.
+    size: usize,
+}
+
+/// vfix14a (NC5): `SingleBody::break_values`, from each `break`'s own MIR
+/// (`ExitPoint::own`, every location whose HIR is inside the `break`) and
+/// the boolean switch that alone reaches the location (`bool_test`), when
+/// that switch is itself inside the `break`.
+pub(crate) fn break_values<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts,
+    points: &[crate::facts::draw_model::exits::ExitPoint],
+) -> BTreeMap<rustc_middle::mir::Location, BreakValue> {
+    let mut out: BTreeMap<rustc_middle::mir::Location, BreakValue> = BTreeMap::new();
+    for p in points.iter().filter(|p| p.kind == crate::facts::draw_model::ExitKind::Break) {
+        for &at in &p.own {
+            if out.get(&at).is_some_and(|v| v.size <= p.own.len()) { continue; }
+            let test = crate::facts::draw_model::bool_test(tcx, body, facts, at.block, true)
+                .filter(|(switch, ..)| p.own.contains(switch)).map(|(_, name, value)| (name, value));
+            out.insert(at, BreakValue { written: p.written, test, size: p.own.len() });
+        }
     }
     out
 }
@@ -2677,6 +2746,7 @@ pub(crate) fn single_body<'tcx>(
         scope_ends: facts.scope_ends.clone(),
         exit_positions: exit_positions(tcx, facts),
         exit_words: exit_words(tcx, &model.exit_points),
+        break_values: break_values(tcx, body, facts, &model.exit_points),
         exit_scope_locals: exit_scope_locals(tcx, facts, def_id),
         labeled_exits: labeled_exits(tcx, facts, def_id),
         staged_residuals: staged_residuals(tcx, facts),
@@ -6493,6 +6563,9 @@ fn reference_lenders_over(
     columns: &BodyColumns<'_>,
 ) -> Option<BTreeSet<String>> {
     if !rap.is_ref() { return None; }
+    if std::env::var("VFIXDBG").is_ok() {
+        for row in rows.clone() { eprintln!("VFIXOVER {} {:?} row {row} {:?}", rap.name(), leg, reference_contents_at(place, leg, row).map(|o| o.map(|ts| ts.iter().map(|t| t.place.name.clone()).collect::<Vec<_>>()))); }
+    }
     let mut all = BTreeSet::new();
     for row in rows.clone() {
         match reference_contents_at(place, leg, row) {
@@ -8146,6 +8219,11 @@ fn stroke_title_inner(
             // (cn2 F6: what the span's own cell refers to first, as the
             // contract reads it.)
             let own_rows = rows.clone().any(|r| reference_contents_at(place, leg, r).is_some());
+    if std::env::var("VFIXDBG").is_ok() && rap.is_ref() {
+        eprintln!("VFIXDBG {} leg {:?} row {row} rows {:?} own_rows {own_rows} span {:?} over {:?} contents {:?}", rap.name(), leg, rows,
+            span_lenders(body, table, place, rap, leg, row, state), reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns),
+            place.contents.keys().collect::<Vec<_>>());
+    }
             let what = match (if own_rows { None } else { span_lenders(body, table, place, rap, leg, row, state) })
                 .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)) {
                 Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
@@ -9169,6 +9247,11 @@ impl<'a> Ctx<'a> {
             .flat_map(|o| o.loans.iter().copied()).chain(b.loans.iter().copied()).collect();
         let has_holder_loan = path_loans.iter().any(|&l| self.table.loan(self.body.function, l)
             .is_some_and(|i| !i.lender_local.is_some_and(|loc| self.place.locals.contains(&loc))));
+        // (vfix14a, NC5: in a `break`'s value, only what that `break`'s
+        // own MIR borrows, by its records' locations: `break ra` moves ra
+        // and borrows nothing, even where `break rb` on its row reborrows.)
+        let in_break = |at: Option<rustc_middle::mir::Location>| at.and_then(|at| self.body.break_values.get(&at)).map(|v| (v.written, v.test.clone()));
+        let own_break = in_break(b.at);
         for a in self.arrows_at(row) {
             let Arrow::Borrow { holder, lender, kind, .. } = a else { continue };
             if !self.body.model.endpoint_is(holder, self.place) { continue; }
@@ -9176,6 +9259,7 @@ impl<'a> Ctx<'a> {
             if has_holder_loan && rec.and_then(|r| r.loan).is_some_and(|l| !path_loans.contains(&l)) {
                 continue;
             }
+            if own_break.is_some() && rec.and_then(|r| in_break(r.at)).is_some_and(|other| Some(other) != own_break) { continue; }
             let label = styled_name_html(&rec.and_then(|r| r.place_label.clone().filter(|_| r.projected))
                 .unwrap_or_else(|| self.body.model.endpoint_wording(lender).to_owned()));
             // (A borrow of a temporary, `&String::from("x")`, says so.)

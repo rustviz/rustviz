@@ -4991,6 +4991,32 @@ fn resolve_place_contents<'a, 'tcx>(
             if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
             if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
         }
+        // (vfix14a, NC7: a trunk row whose code leaves it only into a
+        // join, an arm's `} else {` going on past the `if`, is observed
+        // where the arms meet: the referents of every arm. The stroke
+        // below the row is on the paths that go on to the next row, the
+        // other arm's, and none of those passes the join first: it holds
+        // what that next row's input holds.)
+        let preds = body.basic_blocks.predecessors();
+        // (The next row's inputs, on any leg: the trunk may have none there,
+        // the arm's code alone runs on it.)
+        let into_join: Vec<((Leg, usize), Vec<rustc_middle::mir::Location>)> = contents.keys()
+            .filter(|(leg, _)| leg.is_empty())
+            .filter_map(|key| {
+                let points = observations.get(key)?;
+                let next_row = model.cell_before.keys().map(|(_, r)| *r).filter(|r| *r > key.1).min()?;
+                let next: Vec<_> = model.cell_before.iter().filter(|((_, r), _)| *r == next_row)
+                    .filter_map(|(_, p)| point_location(body, *p)).collect();
+                let joins = !points.is_empty() && !next.is_empty() && points.iter().all(|p| p.statement_index == 0
+                    && preds[p.block].iter().filter(|b| !body[**b].is_cleanup).count() > 1
+                    && next.iter().all(|n| p != n && !reaches_in_pass(body, *p, *n)));
+                joins.then(|| (key.clone(), next))
+            })
+            .collect();
+        for (key, next) in into_join {
+            if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
+            if let (Ok(targets), _, _) = resolve(&next) { contents.insert(key, Some(targets)); }
+        }
         model.contents = contents;
     }
     // Registration can share one column across successive loop bindings

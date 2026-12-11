@@ -835,8 +835,20 @@ impl<'a> Ctx<'a> {
             && b.effects.iter().all(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
             && self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
         let leaves_undivided = leaves_undivided || exit_scope_end;
+        // (vfix14a, NC5: a boundary in a `break`'s value, its store into
+        // the loop's value, is on that `break`'s path: its written
+        // position tells it from another `break` on the row, and a test
+        // inside the value that reaches it is part of its path.)
+        let break_value = b.at.and_then(|at| self.body.break_values.get(&at));
         let exit_cond = leaves_undivided.then(|| match self.body.exits.get(&b.row).map(Vec::as_slice) {
-            Some([exit]) => Some(self.body.exit_condition(*exit, b.row, b.route.as_ref().and_then(|r| r.written), b.row, &self.boundary_locals(b))),
+            Some([exit]) => {
+                let mut cond = self.body.exit_condition(*exit, b.row,
+                    b.route.as_ref().and_then(|r| r.written).or_else(|| break_value.map(|v| v.written)), b.row, &self.boundary_locals(b));
+                if let Some((test, value)) = break_value.filter(|_| matches!(exit, Exit::BreakLoop | Exit::BreakBlock)).and_then(|v| v.test.as_ref()) {
+                    cond.text = format!("{} when {} is {value}", cond.text, styled_name_html(test));
+                }
+                Some(cond)
+            }
             _ => None,
         }).flatten();
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
