@@ -32794,6 +32794,82 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["If the loop ends through the `break` at L25, (temporary 4), the temporary created by Some(make()), is dropped here"],
         must_not_contain: &["(temporary 4) still holds its resource"],
     },
+    // txfix7 A: an arm-entry slant names a loan only where rustc keeps it
+    // live on that arm's path. `let x = b.as_str()` (bw0 at bb2[4]) has the
+    // region {bb2[4..=5], bb3, bb4, bb5[0..=4], bb6[0], bb7[0]}: bb6 is the
+    // "hi" arm's falseEdge, bb8 its body, outside it. x is used only in the
+    // `_` arm, so entering "hi" the loan is dead: the slant keeps its state
+    // sentence but never "b stays borrowed while x is in use".
+    TooltipExpect {
+        name: "rv3_issues/1686_d_match_arm_unused_deref_borrow",
+        must_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables"],
+        must_not_contain: &["This segment leads into the \"hi\" branch. b's resource is being shared by one or more variables. b stays borrowed while x is in use"],
+    },
+    // txfix7 A: a let chain's earlier test, `x2.is_empty() && let Some(x3)
+    // = v.first()` (L21): x2's loan (bw0, region ending at bb18[5], before
+    // the chain's second test) is dead on the way into the inner `if`'s
+    // body (bb25, L22). The outer `if let` slant, where x2 is used at L21,
+    // keeps its true clause.
+    TooltipExpect {
+        name: "edition2024/rv3_1955_09",
+        must_contain: &[
+            "This segment leads into the if let branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use",
+            "This segment leads into the if branch. v's resource is being shared by one or more variables",
+        ],
+        must_not_contain: &["This segment leads into the if branch. v's resource is being shared by one or more variables. v stays borrowed while x2 is in use"],
+    },
+    // txfix7 B: a moved payload that is a struct holding references is
+    // that struct, holding all of them at once, not "a reference": `w =
+    // Some(W { e: E { part: &s, n: 1 }, m: &mut k })` moves a W (`&str`
+    // would be Copy, never moved), which holds data within s and k.
+    TooltipExpect {
+        name: "pattern_struct_ref_fields",
+        must_contain: &[
+            "At L18, the Some payload of w (a W value holding references to data within s and k) was moved to y",
+            "At L11, the Some payload of o (an E value holding a reference to data within s) was moved to x",
+        ],
+        must_not_contain: &["(a reference to k or data within s)", "the Some payload of o (a reference to data within s)"],
+    },
+    // txfix7 C: `if let (Some(x), _) | (_, Some(x)) = t` moves t.1's
+    // payload only when the first alternative doesn't match: in the body,
+    // t.1 may have been moved, never was (MIR: t.0's Some edge binds x from
+    // t.0 and skips t.1's test).
+    TooltipExpect {
+        name: "or_pattern_if_let_different_values_else",
+        must_contain: &["At L3, the Some payload of t.1 may have been moved to x"],
+        must_not_contain: &["the Some payload of t.1 was moved to x", "Part of t.1 was moved out"],
+    },
+    // txfix7 D: the slant from the guarded arm to the join states the
+    // state the arm leaves: the guard's call pushed &guard_t into
+    // guard_refs, so both loans are live while guard_refs is in use (L18),
+    // never only a's, from the cell above the fork.
+    TooltipExpect {
+        name: "guard_stores_borrow_1769",
+        must_contain: &["This segment leads from the 0 if store_false(&mut guard_refs, &guard_t) branch to where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a and guard_t borrowed while guard_refs is in use"],
+        must_not_contain: &["where the branches join. guard_refs is the owner of the resource. The borrow checker keeps a borrowed while guard_refs is in use"],
+    },
+    // txfix7 E: the value a `return` inside a branch hands to the caller
+    // is said on that return's path, as n's scope end there is: never
+    // unconditionally on n's undivided line.
+    TooltipExpect {
+        name: "if_let_temp_exit_fork_1360",
+        // (The harness reads a grouped dot, "If the function returns
+        // through the `return` at L34:" over its lines, as each line with
+        // that prefix, `expand_lead_in`.)
+        must_contain: &[
+            "If the function returns through the `return` at L25, the value computed from s.len() + n is returned to the caller",
+            "If the function returns through the `return` at L34, the value computed from s.len() + n is returned to the caller",
+        ],
+        must_not_contain: &["=The value computed from s.len() + n is returned to the caller."],
+    },
+    // txfix7 F: `let [head, tail @ ..] = a` with `a: [String; 65]` moves
+    // an owned `[String; 64]` into tail (MIR `move _1[1..65]`), never a
+    // slice.
+    TooltipExpect {
+        name: "scope_drop_review",
+        must_contain: &["At L25, a[0] was moved to head and the rest of a (a[1..]) was moved to tail"],
+        must_not_contain: &["a slice of a"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

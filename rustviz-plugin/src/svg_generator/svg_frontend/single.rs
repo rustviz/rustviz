@@ -6740,17 +6740,72 @@ fn stroke_loan_lines(
     if cells.is_empty() {
         cells.extend(cell_at(end).filter(in_state));
     }
+    // (txfix7 D: an arm's stroke whose rows have no cell of its own, the
+    // slant from the arm to the join below its last row, stands for the
+    // state the arm leaves: its lane's latest cell at or above the stroke's
+    // end, `guard_refs` after the guard's call stored `&guard_t` in it,
+    // never the cell above the fork the lane began from. That cell is
+    // from an earlier row: a holder it names is one only if it is still
+    // used below the stroke's first row (the stroke is the state after
+    // that row), never `q` after `let q = &b; vec![q]` handed the loan on
+    // to the value being built, nor a loop's `n` after its last use.)
+    let mut carried_from: Option<usize> = None;
+    if cells.is_empty() && !lane.is_empty() {
+        let found = (0..=end).rev().find_map(cell_at).filter(in_state);
+        carried_from = found.map(|(r, _)| r);
+        cells.extend(found);
+    }
+    // (Used: a read, a move or copy of it, a borrow through it, or the
+    // end of this loan where it is held, `*cursor = …` at the loan's end.)
+    let used_from_start = |holder: Option<&PlaceId>, loan: usize| holder.and_then(|h| body.model.place_at(h)).is_some_and(|p| p.boundaries.iter()
+        .any(|o| o.row > start && (!o.last_uses.is_empty() || o.loans.contains(&loan)
+            || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     // (txp1 class 3, OWN.C4: an arm's entry slant, whose lane's cells are
     // already the arm's (`if let Some(q) = y` moved y's payload), stands for
     // the state it leaves the fork in: the latest cell in its state on the
     // lane it forks from, at or above its first row.)
     let mut parent = lane.clone();
+    // (txfix7 A: that cell is the state where it was observed, on the
+    // parent lane above the fork. A loan whose end rustc's facts put on the
+    // way from there into this lane is dead on this path, and the borrow
+    // checker no longer keeps it: the slant names no holder of it. Such an
+    // end is one on the lanes above this one by the slant's first row
+    // (inside a let chain's earlier test, `x2.is_empty() && let …`), or one
+    // on this lane's edge into its first block (`"hi" => {}` after `let x =
+    // b.as_str()` with x used only in another arm) or before it, in a let
+    // chain's tests (x3 bound and never used). An end inside the
+    // arm's own code, after its pattern's bindings or a use read the value
+    // (`else { let x = ra; break; }` on the fork's row), is not one: the
+    // loan is live until then.)
+    let mut dead: BTreeSet<usize> = BTreeSet::new();
     while cells.is_empty() && !parent.is_empty() {
         parent = parent.parent();
-        cells.extend((0..=start).rev().find_map(|r| {
+        let found = (0..=start).rev().find_map(|r| {
             let cref = place.cell_after.get(&(parent.clone(), r))?;
             Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
-        }).filter(in_state));
+        }).filter(in_state);
+        if let Some((from, _)) = found {
+            // (The lane's entry: its first sample at or below the fork.)
+            let entry = place.boundaries.iter().filter(|b| b.leg == *lane && b.row >= start).map(|b| b.row).min().unwrap_or(start).min(end);
+            let block_entry = |b: &&crate::facts::draw_model::ModelBoundary| matches!(b.point,
+                Some(SegmentPoint::Edge { to, .. }) if to.statement_index == 0);
+            // (Or in the code that runs before the arm is entered, a let
+            // chain's later test after `let Some(x3) = v.first()` bound x3,
+            // `fx8`'s blocks.)
+            let before = |b: &&crate::facts::draw_model::ModelBoundary| lane.0.last().zip(segment_location(b.point))
+                .is_some_and(|((branch, arm), at)| body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)));
+            dead.extend(place.boundaries.iter()
+                .filter(|b| lane.starts_with(&b.leg) && if b.leg == *lane {
+                    b.row >= start && b.row <= entry && (block_entry(b) || before(b))
+                } else if b.leg.len() > parent.len() {
+                    b.row >= from && b.row <= start
+                } else { from < b.row && b.row <= start })
+                .flat_map(|b| b.ends.iter().map(|&i| &body.model.ends[i]))
+                // (A loan's own end, not one holder's: `if let Some(x) =
+                // o` hands o's loan on to x, which keeps it live.)
+                .filter(|e| !e.hold_end).map(|e| e.loan));
+        }
+        cells.extend(found);
     }
     let me = rap.name();
     let mut lines = Vec::new();
@@ -6760,8 +6815,9 @@ fn stroke_loan_lines(
     let mut constructs: Vec<String> = Vec::new();
     let mut drops: Vec<crate::facts::schema::DropLoanHolder> = Vec::new();
     for (row, cell) in &cells {
-        some_paths |= cell.may_lend && !cell.lent.is_empty();
-        for lent in &cell.lent {
+        some_paths |= cell.may_lend && cell.lent.iter().any(|l| !dead.contains(&l.loan));
+        for lent in cell.lent.iter().filter(|l| !dead.contains(&l.loan)) {
+            if carried_from == Some(*row) && !used_from_start(lent.holder_place.as_ref(), lent.loan) { continue; }
             let lent = one_row_join_keeper(body, table, column, lent, *row);
             let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
                 Some(Keeper::Place(h, ph)) => {
@@ -6852,7 +6908,7 @@ fn stroke_loan_lines(
         let held_elsewhere = |info: &&crate::facts::LoanInfo| !used_later && info.columns.iter()
             .filter_map(|c| table.cell(body.function, c, *row, *row))
             .any(|c| c.lent.iter().any(|l| l.loan == info.loan && !l.current.is_empty() && !l.current.iter().any(|h| hm::same_or_part(h, me))));
-        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
+        let infos: Vec<_> = cell.holds.iter().filter(|l| !dead.contains(l)).filter_map(|&l| table.loan(body.function, l)).filter(|i| !held_elsewhere(i)).collect();
         // (A reborrow's chain is said through its own lender, as
         // `staged_holds` says it.)
         let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
@@ -7452,6 +7508,16 @@ fn stroke_maybe_cause(
         .or_else(declared_init)
 }
 
+/// A move at `at` that is one of an or-pattern's alternatives, `(Some(x),
+/// _) | (_, Some(x))`: another alternative moves another source into the
+/// same destination on the same row and path, and only the one that
+/// matches runs.
+fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bool {
+    let transfers = &body.model.transfers;
+    transfers.iter().any(|t| t.alternative && t.at == at && transfers.iter()
+        .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination))
+}
+
 /// txp1 class 1 (OWN.C2, OWN.C4): a partly moved place's stroke sentence
 /// naming the part that left, where the part has no column of its own (an
 /// enum payload, a Box's contents): from the MIR moves out of the place's
@@ -7470,8 +7536,12 @@ fn moved_part_title(
 ) -> Option<String> {
     use crate::svg_generator::hover_messages as hm;
     let col = place_column(body, place);
-    let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>)> = Vec::new();
+    // (Each move: the part, its destination, its row, its MIR place, and
+    // what its value is: a reference, else its aggregate noun.)
+    #[allow(clippy::type_complexity)]
+    let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>, (bool, Option<PlacePhrase>))> = Vec::new();
     let mut contents = false;
+    let mut alternative = false;
     for r in &body.model.arrow_records {
         let to = match &r.arrow {
             Arrow::Move { to, .. } => Some(to),
@@ -7496,8 +7566,10 @@ fn moved_part_title(
             Some(t) => endpoint_destination(&body.model, t).map(|d| styled_name_html(&d)),
         };
         let row = arrow_row(&r.arrow);
-        if !moves.iter().any(|(p, d, w, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
-            moves.push((phrase, dest, row, r.source_place.clone()));
+        alternative |= r.at.is_some_and(|at| alternative_move_at(body, at));
+        if !moves.iter().any(|(p, d, w, _, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
+            let reference = r.value_type.is_some_and(|t| t.reference.is_some());
+            moves.push((phrase, dest, row, r.source_place.clone(), (reference, r.value_noun.clone())));
         }
     }
     if contents && table.is_box(body.function, col.places) {
@@ -7511,18 +7583,38 @@ fn moved_part_title(
     // (What the place stored just before the move's row: its latest stored
     // references above that row, never an earlier value's, `y = …` above.)
     let before = place.carried_contents.keys().map(|(_, r)| *r).filter(|r| *r < row).max();
+    // (txfix7 C: a move by one of an or-pattern's alternatives, `(Some(x),
+    // _) | (_, Some(x))`, happens only when that alternative is the one
+    // that matches: after the pattern, the part may have been moved, never
+    // was, whatever path the stroke is on.)
+    let maybe = maybe || alternative;
     let verb = if maybe { "may have been" } else { "was" };
-    let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source)| {
+    let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source, (reference, noun))| {
         // (What the moved part referred to: the place's stored references
-        // inside that part, by MIR place.)
-        let targets: BTreeSet<String> = source.iter().flat_map(|s| place.carried_contents.iter()
+        // inside that part, by MIR place, per reference slot.)
+        let mut slots: BTreeMap<Vec<crate::facts::EndProjection>, BTreeSet<String>> = BTreeMap::new();
+        for c in source.iter().flat_map(|s| place.carried_contents.iter()
             .filter(|((_, r), _)| Some(*r) == before).flat_map(|(_, v)| v)
-            .filter(move |c| c.component.local == s.local.index() && c.component.projection.starts_with(&s.projection)))
-            .flat_map(|c| titles::reference_target_labels(&c.targets)).collect();
-        let refers = match targets.len() {
-            0 => String::new(),
-            1 => format!(" (a reference to {})", targets.iter().next().expect("one")),
-            _ => format!(" (a reference to {})", targets.into_iter().collect::<Vec<_>>().join(" or ")),
+            .filter(move |c| c.component.local == s.local.index() && c.component.projection.starts_with(&s.projection))) {
+            slots.entry(c.component.projection.clone()).or_default().extend(titles::reference_target_labels(&c.targets));
+        }
+        slots.retain(|_, targets| !targets.is_empty());
+        let alternatives = |targets: &BTreeSet<String>| targets.iter().cloned().collect::<Vec<_>>().join(" or ");
+        // (txfix7 B: the part itself is a reference only when its value is
+        // one, its slot the part's own place; a struct payload holding
+        // references, `Part { part: &s }`, is that value, holding them, all
+        // at once: never "a reference to k or data within s".)
+        let whole = *reference || source.as_ref().is_some_and(|s| slots.keys().all(|k| *k == s.projection));
+        let refers = if slots.is_empty() { String::new() } else if whole {
+            format!(" (a reference to {})", alternatives(&slots.values().flatten().cloned().collect()))
+        } else {
+            let mut held: Vec<String> = slots.values().map(alternatives).collect();
+            held.dedup();
+            let what = noun.as_ref().map_or_else(|| "a value".to_owned(), PlacePhrase::to_html);
+            let held = if slots.len() == 1 { format!("a reference to {}", held[0]) }
+                else if slots.values().all(|t| t.len() == 1) { format!("references to {}", crate::svg_generator::svg_frontend::statement::and_list(&held)) }
+                else { crate::svg_generator::svg_frontend::statement::and_list(&held.iter().map(|h| format!("a reference to {h}")).collect::<Vec<_>>()) };
+            format!(" ({what} holding {held})")
         };
         match dest {
             Some(d) => format!("{}{refers} {verb} moved to {d}", phrase.to_html()),
@@ -9498,9 +9590,7 @@ impl<'a> Ctx<'a> {
     /// (Not alternatives drawn on paths of their own, a branch's arms:
     /// their marks are on their paths. Only ones that share a path.)
     fn alternative_move(&self, b: &ModelBoundary) -> bool {
-        let transfers = &self.body.model.transfers;
-        b.at.is_some_and(|at| transfers.iter().any(|t| t.alternative && t.at == at && transfers.iter()
-            .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination)))
+        b.at.is_some_and(|at| alternative_move_at(self.body, at))
     }
 
     /// JOIN.R2: why the incoming paths of a join differ for this place, per
