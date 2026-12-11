@@ -3550,9 +3550,60 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
     }).collect();
     routes.runs = runs.clone();
     routes.never_returning_calls = never_returning.calls.clone();
+    let endless_loop_arm = |arm: SourceArm, entries: &[SegmentPoint], arm_exits: &[SegmentPoint]| -> bool {
+        if loop_branches.contains(&arm.branch) || !arm_exits.is_empty()
+            || exits.iter().any(|e| e.arm == Some(arm))
+        {
+            return false;
+        }
+        let join_bb = facts.legs.join(arm.branch).map(|j| j.block);
+        let starts: Vec<rustc_middle::mir::BasicBlock> = entries.iter().filter_map(|p| match *p {
+            SegmentPoint::Edge { to, .. } => runs.contains(&to.block).then_some(to.block),
+            SegmentPoint::Before(l) | SegmentPoint::After(l) => runs.contains(&l.block).then_some(l.block),
+        }).collect();
+        if starts.is_empty() { return false; }
+        let mut visited: BTreeSet<rustc_middle::mir::BasicBlock> = BTreeSet::new();
+        let mut queue: Vec<rustc_middle::mir::BasicBlock> = starts;
+        while let Some(bb) = queue.pop() {
+            if !visited.insert(bb) { continue; }
+            if Some(bb) == join_bb { return false; }
+            let data = &body.basic_blocks[bb];
+            if data.is_cleanup { continue; }
+            match &data.terminator().kind {
+                TerminatorKind::Return | TerminatorKind::Unreachable
+                | TerminatorKind::TailCall { .. } | TerminatorKind::Yield { .. }
+                | TerminatorKind::CoroutineDrop | TerminatorKind::UnwindResume
+                | TerminatorKind::UnwindTerminate(_) => return false,
+                TerminatorKind::Call { target: None, .. } => return false,
+                TerminatorKind::Call { target: Some(t), .. }
+                | TerminatorKind::Goto { target: t }
+                | TerminatorKind::Drop { target: t, .. }
+                | TerminatorKind::Assert { target: t, .. }
+                | TerminatorKind::FalseEdge { real_target: t, .. }
+                | TerminatorKind::FalseUnwind { real_target: t, .. } => {
+                    if !visited.contains(t) { queue.push(*t); }
+                }
+                TerminatorKind::SwitchInt { targets, .. } => {
+                    for t in targets.all_targets() {
+                        if !visited.contains(t) { queue.push(*t); }
+                    }
+                }
+                TerminatorKind::InlineAsm { targets, .. } => {
+                    if targets.is_empty() { return false; }
+                    for t in targets {
+                        if !visited.contains(t) { queue.push(*t); }
+                    }
+                }
+            }
+        }
+        !visited.is_empty()
+    };
     routes.cut_arms = facts.switches.iter().filter_map(|sw| Some(SourceArm { branch: sw.branch?, index: sw.arm? }))
-        .filter(|arm| facts.legs.arm(*arm).is_some_and(|a| !a.exits.is_empty()
-            && a.exits.iter().all(|p| point_locations(*p).iter().any(|l| never_returning.after.contains(&l.block)))))
+        .filter(|arm| facts.legs.arm(*arm).is_some_and(|a| {
+            let never_returns = !a.exits.is_empty()
+                && a.exits.iter().all(|p| point_locations(*p).iter().any(|l| never_returning.after.contains(&l.block)));
+            never_returns || endless_loop_arm(*arm, &a.entries, &a.exits)
+        }))
         .map(|arm| (branch_key(arm.branch), arm.index)).collect();
     let loop_heads = for_loop_heads(tcx, &decided);
     routes.loop_heads = loop_heads.keys().cloned().collect();

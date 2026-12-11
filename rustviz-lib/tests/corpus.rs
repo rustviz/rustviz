@@ -30101,8 +30101,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D57 (agg1): migrated; the fact is stated in current words; was "Calling c consumes it on the branch that exits here"
             "c is called here. The call takes c by value: c is moved into the call and can't be used after it",
-            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; was "c was consumed on every path that completes the block at runtime. The borrow checker rejects uses of c after the block"
-            "c was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so c can't be used here",
+            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; txfix10b Group D: drop the misleading "borrow checker also counts a path that leaves it holding a value" clause
+            "c was moved out, so it can't be used here",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "c goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag."
         ],
         must_not_contain: &["c isn't moved in any of the branches above", "c goes out of scope. Its 1 captured resource is dropped."],
@@ -30212,8 +30212,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "c goes out of scope. Its 1 captured resource is dropped. Rust tracks this with a runtime drop flag."
             "c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. s, which c captured, is moved out of the closure as the call's result",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "z acquires ownership of a Some value holding the resource c() returns, when the block ends with break 'blk Some(c())"
-            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; was "c was consumed on every path that completes the block at runtime. The borrow checker rejects uses of c after the block"
-            "c was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so c can't be used here",
+            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; txfix10b Group D: drop the misleading "borrow checker also counts a path that leaves it holding a value" clause
+            "c was moved out, so it can't be used here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "c is moved into a temporary before evaluating the call arguments on the branch that exits here"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; OWN.C5): "c is moved before the arguments are evaluated. If they finish, c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. If the call starts, s, which c captured, is moved out of the closure as the call's result"
         ],
@@ -39412,7 +39412,10 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // reads the argument's call icon, "push's signature lets it store this
 // reference in muts"; copy 8 -> 6, `(*first, *second)` says "into a
 // tuple". night2/codexfix-cx-rv3-txp2.md.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 44), ("copy", 6), ("end", 19)];
+// (txfix10b: borrow 44 -> 42, demoting `via`-only stored-place arrows when a
+// distinct direct call took the borrow fixes p/q's `pick` borrows on
+// `known_bugs/1732_stored_loan_kinds` L70.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 42), ("copy", 6), ("end", 19)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -70474,7 +70477,7 @@ fn mf7_maybe_connectors_say_why() {
         assert!(tip.contains("t may have been moved out") && !tip.contains("can't prove"), "{id}: {tip}");
     }
     let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
-    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out on every path that runs here, but the borrow checker also counts a path"], &[]);
+    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out, so it can't be used here"], &["borrow checker also counts"]);
 }
 
 /// cx-rv3-mf7 (REL.R2/C3, D12): the end of a holder's loan at its drop says
@@ -76537,5 +76540,146 @@ fn trim1_drops_redundant_for_the_borrow_prefixes() {
     cn2_pin("known_bugs/1604_field_two_lender_repoint", "h@L80:dot",
         &["For the shared borrow of s made at L78: h.r is given another reference here",
           "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow"],
+        &[]);
+}
+
+// txfix10b C1: `y = if c { y } else { m };` (reassign_branch_value_1010::keeps L52).
+// Only the If arm moves `y` (`bb2[0]: _4 = move _3`); on Else (`bb3[0]: _4 = move _2`),
+// `m` moves into the staged branch value and `y`'s old value is dropped on overwrite.
+#[test]
+fn txfix10b_c1_reassign_branch_value_no_move_on_else() {
+    cn2_pin("reassign_branch_value_1010", "y@L52:dot",
+        &["y's resource is moved to y (on the If path).",
+          "y acquires ownership of a resource (on the Else path)."],
+        &["y's resource is moved (on the Else path)."]);
+}
+
+// txfix10b C2: `r = loop { if c { break a; } else { break b; } };`
+// (loop_break_several_receivers L16). Each arm's staged transfer binds its own source:
+// If takes `a`, Else takes `b`; never merge both onto `a`.
+#[test]
+fn txfix10b_c2_loop_break_several_receivers_distinct_arms() {
+    cn2_pin("loop_break_several_receivers", "r@L16:dot:acquire",
+        &["takes a's resource; r is assigned it when the assignment finishes (on the If path).",
+          "takes b's resource; r is assigned it when the assignment finishes (on the Else path)."],
+        &["On the Else and If paths: If the loop ends through the `break` at L16, the value being prepared for r takes a's resource"]);
+}
+
+// txfix10b D1: `basic_if3` L14. When every running path moved `x` out, state the move
+// directly without claiming the borrow checker also counts a path leaving it holding a value.
+#[test]
+fn txfix10b_d1_basic_if3_plain_moved_wording() {
+    cn2_pin("basic_if3", "x@L14:dot:owner_go_out_of_scope",
+        &["x was moved out, so it can't be used here."],
+        &["borrow checker also counts a path"]);
+}
+
+// txfix10b D2: `issue_1909_review_exits` L6 and L27. Same plain moved wording on both
+// `return_selected` (`s@b3_p0@L6`) and `selected_move` (`s@b6_p1@L27`).
+#[test]
+fn txfix10b_d2_issue_1909_review_exits_plain_moved_wording() {
+    cn2_pin("issue_1909_review_exits", "s@b3_p0@L6:dot:owner_go_out_of_scope",
+        &["s was moved out, so it can't be used here."],
+        &["borrow checker also counts a path"]);
+    cn2_pin("issue_1909_review_exits", "s@b6_p1@L27:dot:owner_go_out_of_scope",
+        &["s was moved out, so it can't be used here."],
+        &["borrow checker also counts a path"]);
+}
+
+// txfix10b E1: `let _y = Some(h());` (ctor_call_value_1183 L7). The arrow names the
+// `Some` payload of `_y`, not `_y` itself, as receiving the `i32` returned by `h`.
+#[test]
+fn txfix10b_e1_ctor_call_value_names_some_payload() {
+    let svg = run_with_local_backend("ctor_call_value_1183").timeline_panel_string();
+    check_review_tip(&svg, "h>_y@L7:arrow:copy",
+        &["The value returned by h is copied into the Some payload of _y"],
+        &["_y receives the value returned by h"]);
+}
+
+// txfix10b E2: `known_bugs/1823_shared_ref_of_mut_hedge` L30 (`o18`) and L61 (`o23`).
+// Shared-row `acquire` dots union `carried_contents` across all arms so `if f` (`r18 -> a18`,
+// `r23 -> a23`) is not dropped by `.or_insert`.
+#[test]
+fn txfix10b_e2_1823_shared_ref_of_mut_unions_arm_targets() {
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_hedge", "o18@L30:dot:acquire",
+        &["When present, the reference stored in the Some payload of o18 can refer to a18 or b18."],
+        &["When present, the reference stored in the Some payload of o18 refers to b18."]);
+    cn2_pin("known_bugs/1823_shared_ref_of_mut_hedge", "o23@L61:dot:acquire",
+        &["When present, the reference stored in the Some payload of o23 can refer to a23 or b23 or c23."],
+        &["When present, the reference stored in the Some payload of o23 can refer to b23 or c23."]);
+}
+
+// txfix10b E3: `fubatch1_rt37_mut_mut_repoint_inner` L9-11 (`a`). In this branchless
+// function `*r2 = &mut b;` unconditionally repoints `r1` away from `a`, so MIR proves `r1`
+// no longer points to `a` on any path — do not invent "On paths where r1 still points to a".
+#[test]
+fn txfix10b_e3_mut_mut_repoint_inner_no_invented_paths() {
+    cn2_pin("fubatch1_rt37_mut_mut_repoint_inner", "a@L9-10:line:revoked_privilege",
+        &["r1 no longer points to a, but the borrow checker still keeps a's resource mutably borrowed while r1 is in use"],
+        &["On paths where r1 still points to a"]);
+    cn2_pin("fubatch1_rt37_mut_mut_repoint_inner", "a@L10-11:line:revoked_privilege",
+        &["r1 no longer points to a, but the borrow checker still keeps a's resource mutably borrowed while r1 is in use"],
+        &["On paths where r1 still points to a"]);
+}
+
+// txfix10b E4: `vfix7_unreachable_after_diverging` L58-61 (`after_endless_loop`).
+// `if c { loop {} take(s); }` never reaches the join from the `if` arm, so no join segment
+// ("This segment leads from the if branch to where the branches join") may be drawn.
+#[test]
+fn txfix10b_e4_vfix7_endless_loop_no_join_segment() {
+    let svg = run_with_local_backend("vfix7_unreachable_after_diverging").timeline_panel_string();
+    let join_segs: Vec<_> = rv_elements_by_id(&svg, "s@")
+        .into_iter()
+        .filter(|(id, tip, ..)| id.contains("@L58-61:") && tip.contains("leads from the if branch to where the branches join"))
+        .collect();
+    assert!(join_segs.is_empty(), "endless loop arm must not draw a join segment: {join_segs:?}");
+}
+
+// txfix10b E5: `known_bugs/1732_stored_loan_kinds` L70 (`nested.push(pick(&mut p, &q, flag))`)
+// and L34 (`rx = if flag { &x } else { &y }`). `pick` borrows `p` and `q` (not `push`),
+// and `rx`'s shared-row dot unions all arms' held loans (`e`, `g`, `x`, `y`).
+#[test]
+fn txfix10b_e5_1732_stored_loan_kinds_pick_and_rx_union() {
+    cn2_pin("known_bugs/1732_stored_loan_kinds", "p@L70:dot:",
+        &["p is mutably borrowed by pick;",
+          "The value pick returns keeps this borrow; push stores it in nested, so the borrow lasts while nested is in use."],
+        &["p is mutably borrowed by the call push()"]);
+    cn2_pin("known_bugs/1732_stored_loan_kinds", "q@L70:dot:",
+        &["q is immutably borrowed by pick;",
+          "The value pick returns keeps this borrow; push stores it in nested, so the borrow lasts while nested is in use."],
+        &["q is immutably borrowed by the call push()"]);
+    cn2_pin("known_bugs/1732_stored_loan_kinds", "rx@L34:dot:",
+        &["The borrow checker keeps e, g, x and y borrowed while rx is in use."],
+        &["The borrow checker keeps g and y borrowed while rx is in use."]);
+}
+
+// txfix10b E6: `known_bugs/1789_join_after_arm_loop` (`s` L6/L8, `t` L18). Both `s` and `t`
+// are unconditionally reassigned after the loop (L10/L22), so any value assigned by the loop
+// is dropped when reassigned, not when going out of scope.
+#[test]
+fn txfix10b_e6_1789_join_after_arm_loop_drop_on_reassign() {
+    cn2_pin("known_bugs/1789_join_after_arm_loop", "s@L6:dot:branch_join",
+        &["If the loop assigned it, its resource is dropped when s is assigned again."],
+        &["If the loop assigned it, its resource is dropped when s goes out of scope."]);
+    cn2_pin("known_bugs/1789_join_after_arm_loop", "s@L8:dot:branch_join",
+        &["If the loop assigned it, its resource is dropped when s is assigned again."],
+        &["If the loop assigned it, its resource is dropped when s goes out of scope."]);
+    cn2_pin("known_bugs/1789_join_after_arm_loop", "t@L18:dot:",
+        &["If the loop assigned it, its resource is dropped when t is assigned again."],
+        &["If the loop assigned it, its resource is dropped when t goes out of scope."]);
+}
+
+// txfix10b E7: `geometry_1907/rv3_1907_1127_22_arrow_along_leg` L9 (`Some(ref x6) if x6.len() > 1`).
+// `x6` (`&String`) is borrowed by the guard (`RefForGuard`, `&&String`), while `len` borrows
+// `*x6` (`&String`, through `x6`), not `&x6` (`&&String`).
+#[test]
+fn txfix10b_e7_ref_guard_method_borrows_through_ref() {
+    cn2_pin("geometry_1907/rv3_1907_1127_22_arrow_along_leg", "x6@L9:dot:",
+        &["x6 is immutably borrowed while the guard x6.len() > 1 runs; x6 is read-only while the borrow is live",
+          "The resource x6 points to is immutably borrowed by len. A shared reference through x6 is passed to len (as self). len may read through it"],
+        &["x6 is immutably borrowed by len",
+          "x6 is passed to len by shared reference"]);
+    cn2_pin("geometry_1907/rv3_1907_1127_22_arrow_along_leg", "x6@L9:call:pass_by_static_reference",
+        &["A shared reference through x6 is passed to len (as self). len may read through it"],
         &[]);
 }

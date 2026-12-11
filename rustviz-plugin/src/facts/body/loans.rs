@@ -168,7 +168,21 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             BorrowKind::Mut { .. } => (FactBorrowKind::Mut, false),
         };
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);
-        let bp = bd.borrowed_place();
+        let raw_bp = bd.borrowed_place();
+        // A borrow inside a match guard through the guard's RefForGuard binding
+        // (`_8 = &_7; _11 = &(*(*_8))` for `Some(ref x6) if x6.len() > 1`):
+        // `*_8` is `_7` (`x6`), so `*(*_8)` borrows `*_7` (`*x6`), not `x6`.
+        let bp = if raw_bp.projection.first() == Some(&ProjectionElem::Deref)
+            && body.local_decls[raw_bp.local].is_ref_for_guard()
+            && raw_bp.projection.len() > 1
+        {
+            bwf.borrow_set.location_map().values()
+                .find(|b| b.assigned_place().as_local() == Some(raw_bp.local))
+                .map(|b| b.borrowed_place().project_deeper(&raw_bp.projection[1..], tcx))
+                .unwrap_or(raw_bp)
+        } else {
+            raw_bp
+        };
         let in_macro = cx.macro_at(*loc);
         let (mut direct, direct_elem, direct_place, _, mut direct_dest, direct_raw) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
         if direct_elem && direct == "<temp>" {

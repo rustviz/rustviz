@@ -2807,7 +2807,17 @@ fn finalize_arrow_event_and_notes<'b>(
         let noun = if wrapped.is_some_and(|(_, resource)| *resource) { "resource" } else { "value" };
         let wrapped = wrapped.map(|(p, _)| p);
         let value = format!("the {noun} returned by {}", styled_name_html(f));
-        titles.insert(id, if owned { format!("{receiver} acquires ownership of the resource {} returns", styled_name_html(&format!("{f}()"))) }
+        let dest_part = res.destination_part.as_ref().cloned().or_else(|| {
+            (!to_ep.is_caller()).then(|| {
+                let prod = recs.iter().find_map(|r| r.producer_at().or(r.at.as_ref()));
+                body.model.transfers.iter().find(|t| t.row == row && prod.is_some_and(|at| t.producer == Some(*at))
+                    && !t.proof.destination_component.is_empty()).map(|t| t.destination_phrase.clone())
+            }).flatten()
+        });
+        titles.insert(id, if let Some(part) = dest_part {
+            let how = if matches!(&ev, GivenArrow::Copy { .. }) || copied || rec.is_some_and(|r| r.value_type.is_some_and(|t| t.copy)) { "copied" } else { "moved" };
+            format!("{} is {how} into {}", upper_first(&value), part.to_html())
+        } else if owned { format!("{receiver} acquires ownership of the resource {} returns", styled_name_html(&format!("{f}()"))) }
             else if let Some(path) = wrapped { format!("{receiver} receives {}", crate::svg_generator::hover_messages::returned_value_containing(path, value)) }
             else { format!("{receiver} receives {value}") });
     }
