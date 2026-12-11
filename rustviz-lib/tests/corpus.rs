@@ -32962,6 +32962,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["The value **c points to is no longer borrowed through c"],
         must_not_contain: &["The shared borrow of the data behind c that println! took"],
     },
+    // txp2 class C1: a copy through a reference says where it goes: `let _
+    // = (*first, *second);` builds a tuple from `copy (*first)` (MIR's
+    // aggregate). lv1 said only "*first's value is copied".
+    TooltipExpect {
+        name: "rv3_1957_shared_payload_swap",
+        must_contain: &["*first's value is copied into a tuple", "*second's value is copied into a tuple"],
+        must_not_contain: &[],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

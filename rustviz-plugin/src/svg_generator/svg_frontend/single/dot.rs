@@ -1855,7 +1855,10 @@ impl<'a> Ctx<'a> {
                 if source || deref_copy {
                     events.push("duplicate");
                     if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
-                        lines.push(format!("{}'s value is copied", label.to_html()));
+                        // (txp2: and where it goes, an aggregate the MIR
+                        // builds from it, `(*first, *second)`: "into a tuple".)
+                        let into = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| format!(" into {}", into.to_html())).unwrap_or_default();
+                        lines.push(format!("{}'s value is copied{into}", label.to_html()));
                     } else if let Some((dest, passed)) = self.body.teaching.copy_captures.get(&(name.clone(), b.row)) {
                         // (A Copy value a `move` closure captures: the copy
                         // is the closure's, T089.)
@@ -1886,9 +1889,10 @@ impl<'a> Ctx<'a> {
                     } else if self.rap.is_ref() && !copied.is_empty() && copied.iter().all(|p| p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref)) {
                         // (N1: the copy MIR makes is of what the reference
                         // points to, `copy (*r)`, not of the reference.)
+                        let into = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| format!(" into {}", into.to_html())).unwrap_or_default();
                         lines.push(if copied.iter().all(|p| p.projection.len() == 1) {
-                            format!("{}'s value is copied", styled_name_html(&format!("*{name}")))
-                        } else { format!("A value {n} points to is copied") });
+                            format!("{}'s value is copied{into}", styled_name_html(&format!("*{name}")))
+                        } else { format!("A value {n} points to is copied{into}") });
                     } else if let Some(into) = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| into.to_html()) {
                         // (D53: into a static or an aggregate, by the MIR use
                         // of the temporary the fact layer names.)
