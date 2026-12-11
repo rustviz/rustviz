@@ -9494,6 +9494,39 @@ impl<'a> Ctx<'a> {
         self.table.is_box(self.body.function, self.column_key().places).then(|| self.table.box_allocates(self.body.function, self.column_key().places))
     }
 
+    /// txp2: the place an end's loan borrowed, where it lies strictly inside
+    /// this column's place (`(*b).1` in `b`, `(*p).a` in `p`).
+    fn lent_inside<'e>(&self, end: &'e crate::facts::draw_model::EndOccurrence) -> Option<&'e PlaceId> {
+        use crate::facts::draw_model::Lender;
+        let l = match &end.lender { Some(Lender::Column(e) | Lender::Deref(e)) => e.place()?, _ => return None };
+        let typed = &self.body.model.sites.places[self.place.place_ix.0 as usize].typed;
+        (!typed.contains(l) && typed.iter().any(|p| p.contains(l))).then_some(l)
+    }
+
+    /// txp2: whether a drawn column of a place between this column's and
+    /// the part an end's loan borrowed (that part included) states the end.
+    fn deeper_column_lends(&self, end: &crate::facts::draw_model::EndOccurrence) -> bool {
+        let Some(l) = self.lent_inside(end) else { return false };
+        let typed = &self.body.model.sites.places[self.place.place_ix.0 as usize].typed;
+        let own = typed.iter().filter(|p| p.contains(l)).map(|p| p.projection.len()).max().unwrap_or(0);
+        (own + 1..=l.projection.len()).any(|k| {
+            let q = PlaceId { local: l.local, projection: l.projection[..k].to_vec() };
+            !typed.contains(&q) && self.cols.column_for_place(self.body.function.body, &q).is_some()
+        })
+    }
+
+    /// txp2: an end's borrowed part of this owned column (not through a
+    /// reference: a Box's or a struct's field), as the model words it
+    /// (`b.age`), where it has a column-free name.
+    fn lent_part_of_column(&self, end: &crate::facts::draw_model::EndOccurrence) -> Option<String> {
+        use crate::facts::draw_model::{Endpoint, Lender};
+        if self.rap.is_ref() || !matches!(end.endpoint, crate::facts::draw_model::release_ends::EndEndpoint::LenderOnly) { return None; }
+        self.lent_inside(end)?;
+        let Some(Lender::Column(e @ Endpoint::Place(_))) = &end.lender else { return None };
+        let words = self.body.model.endpoint_wording(e);
+        (words != self.rap.name().as_str() && !words.is_empty()).then(|| words.to_owned())
+    }
+
     fn deeper_through(&self, loans: impl IntoIterator<Item = usize>) -> Option<String> {
         let name = self.rap.name();
         let mut throughs = loans.into_iter().map(|id| self.table.loan(self.body.function, id).and_then(|info| info.through.clone()));
@@ -11197,7 +11230,6 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
     let crate::facts::draw_model::EffectSlot::Loan(loan) = &item.id.slot else { return None };
     let info = table.loan(body.function, loan.loan)?;
     let end = body.model.ends.iter().find(|e| e.occurrence == item.id.occurrence && e.loan == loan.loan);
-    let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
     let holder = shown(&item.to).filter(|_| !item.to.ends_with("()") && !item.to.ends_with('!'));
     if info.source == LoanSource::Caller {
         let h = holder?;
@@ -11210,23 +11242,33 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
         Some(Lender::Column(c @ Endpoint::Place(_)) | Lender::Deref(c @ Endpoint::Place(_))) => Some(body.model.endpoint_wording(c).to_owned()),
         _ => shown(&item.from),
     };
-    let lender = info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html).or_else(|| match end.and_then(|e| e.lender.as_ref()) {
+    let text = call_borrow_end_text(body, info, end?, lender_column.as_deref())?;
+    Some((lender_column?, text))
+}
+
+/// D53: "The shared borrow of the data behind r that len took ends when len
+/// returns": a call's own borrow ending when the call returns (D19: an
+/// operator is named by its expression and is evaluated; D52: a desugared
+/// call by its construct), by its lender (`column`: the lender column's
+/// words, where the end's lender has none). `None` where no call's return
+/// ends it. (txp2: also the lender column's own mark's sentence for such
+/// an end, `lender_ends`.)
+pub(super) fn call_borrow_end_text(body: &SingleBody, info: &crate::facts::schema::LoanInfo, end: &crate::facts::draw_model::EndOccurrence, column: Option<&str>) -> Option<String> {
+    let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
+    let lender = info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html).or_else(|| match end.lender.as_ref() {
         Some(Lender::Column(c @ Endpoint::Place(_))) => Some(styled_name_html(body.model.endpoint_wording(c))),
         Some(Lender::Deref(c @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(body.model.endpoint_wording(c)))),
         _ => None,
-    }).or_else(|| lender_column.as_deref().map(styled_name_html))?;
-    let call = end.and_then(|e| e.call_return.as_deref())?;
-    // (D19: an operator is named by its expression and is evaluated; D52: a
-    // desugared call by its construct.)
-    let operator = end.and_then(|e| e.why.iter().find_map(|w| match w {
+    }).or_else(|| column.map(styled_name_html))?;
+    let call = end.call_return.as_deref()?;
+    let operator = end.why.iter().find_map(|w| match w {
         crate::facts::draw_model::EndWhy::CallReturns(_, Some(operator)) => Some(operator.clone()),
         _ => None,
-    }));
-    let text = match (protocol_construct(body, loan.loan).or(operator), call) {
+    });
+    Some(match (protocol_construct(body, end.loan).or(operator), call) {
         (Some(construct), _) => format!("The {kind}borrow of {lender} that {0} took ends once it has been evaluated", with_code_spans(&construct)),
         (None, call) => format!("The {kind}borrow of {lender} that {0} took ends when {0} returns", styled_name_html(call.rsplit("::").next().unwrap_or(call))),
-    };
-    Some((lender_column?, text))
+    })
 }
 
 #[cfg(test)]

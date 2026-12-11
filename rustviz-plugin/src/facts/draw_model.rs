@@ -3654,6 +3654,14 @@ pub(crate) struct ModelBoundary {
     /// order. Every place at the sample shares them; its role in each (a
     /// holder, the lender, neither) is the occurrence's.
     pub ends: Vec<usize>,
+    /// txp2: of `ends`, those a lender column states only because its place
+    /// contains the borrowed one (a call's own borrow of `b.age`, of `(*p).a`,
+    /// of `*rows`, `attach_ends_and_boundary_effects`): stated on the
+    /// deepest drawn column, and never as this column's own lend.
+    pub lender_ends: Vec<usize>,
+    /// txp2: its end effect is there only for `lender_ends`: the mark
+    /// states those ends alone, as before the other ends it carries.
+    pub lender_effect: bool,
     /// Actual last-read occurrences whose value ends later (D12).
     pub last_uses: Vec<usize>,
     pub row: usize,
@@ -3767,7 +3775,7 @@ pub(crate) struct ModelBoundary {
 
 impl Default for ModelBoundary {
     fn default() -> Self {
-        Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
+        Self { sample: None, ends: Vec::new(), lender_ends: Vec::new(), lender_effect: false, last_uses: Vec::new(), row: 0, leg: Leg::default(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
             occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, pass_scope_locals: BTreeSet::new(), jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, cond_why: None, sites: Vec::new() }

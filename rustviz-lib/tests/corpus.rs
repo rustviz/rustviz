@@ -32922,6 +32922,46 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["On the Err(Some(s)) path: p is the owner of the resource. p's resource is being shared by one or more variables. p stays borrowed while the match uses it"],
         must_not_contain: &[],
     },
+    // txp2 class E1: a call's own borrow of a part reached through a Box
+    // ends when the call returns, and the Box's dot says so. Borrowck MIR
+    // (`main`, renumber): `_52 = &((*_38).1: u32)` for println!'s
+    // arguments, `_print(move _50) -> bb28`, the loan's end at
+    // bb27[4]~bb28[0]. lv1 states the lend ("b.age is immutably borrowed by
+    // println! (part of b's value)") and never its end. (The forbidden
+    // line is a regression guard: a second lend sentence an earlier version
+    // of this fix added to the same dot.)
+    TooltipExpect {
+        name: "element_box_field_borrow_1176",
+        must_contain: &["The shared borrow of b.age that println! took ends when println! returns"],
+        must_not_contain: &["Part of b (b.age) is immutably borrowed by println!"],
+    },
+    // txp2 class E1, through a reference: `_27 = &((*_6).0: i32)` (p.a
+    // through `p = &make()`), `_print(move _23) -> bb18`, the end at
+    // bb17[4]~bb18[0]. lv1's p dot says p.a is borrowed by println!
+    // through p, never that the borrow ends.
+    TooltipExpect {
+        name: "borrow_call_result_no_drop_1155",
+        must_contain: &["The shared borrow of p.a that println! took ends when println! returns"],
+        must_not_contain: &[],
+    },
+    // txp2 class E2: an indexing's borrow ends once its element is read.
+    // `inner`: `_6 = &(*_1)`; `_5 = index(move _6, 0)`; `_4 =
+    // &(*(*_5))` is _5's last use (bb1[0]), where borrowck ends the loan of
+    // `*rows`; the returned reference is reborrowed from the inner Vec.
+    TooltipExpect {
+        name: "lifetime_inside_arg_1084",
+        must_contain: &["The indexing rows[0] no longer borrows the resource rows points to"],
+        must_not_contain: &[],
+    },
+    // txp2 class E1, deeper behind a reference: `_11 = &(*(*(*_4)))`
+    // (`***c`, c: &&&i32) for println!, `_print -> bb5`. The end names what
+    // was borrowed as the lend does, "the value **c points to", never "the
+    // data behind c" (b, what c itself points to).
+    TooltipExpect {
+        name: "basic_alias",
+        must_contain: &["The value **c points to is no longer borrowed through c"],
+        must_not_contain: &["The shared borrow of the data behind c that println! took"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
