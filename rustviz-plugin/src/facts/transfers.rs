@@ -1587,6 +1587,10 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                 None => labels.construction_parts(built_loc, &mut seen),
                 Some(field) => match body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind) {
                     Some(StatementKind::Assign(b)) => match &b.1 {
+                        // (NC11: `(x as Err).0` selects nothing out of a
+                        // new `Ok(..)`: a downcast to another variant than
+                        // the one built gets none of its operands.)
+                        Rvalue::Aggregate(kind, _) if !downcast_matches(p_projection(&a.1), kind) => continue,
                         Rvalue::Aggregate(_, ops) => match ops.get(field) {
                             Some(op) => labels.construction_part(op, built_loc, &mut seen),
                             None => continue,
@@ -1614,6 +1618,23 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
         }
     }
     out
+}
+
+/// The projection a pattern binding's read selects with (`[Downcast, Field]`
+/// or `[Field]`), or none.
+fn p_projection<'a, 'tcx>(rvalue: &'a Rvalue<'tcx>) -> &'a [rustc_middle::mir::PlaceElem<'tcx>] {
+    match rvalue {
+        Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) => p.projection.as_slice(),
+        _ => &[],
+    }
+}
+
+/// Whether a read's downcast (if any) names the variant the aggregate builds.
+fn downcast_matches(projection: &[rustc_middle::mir::PlaceElem<'_>], kind: &rustc_middle::mir::AggregateKind<'_>) -> bool {
+    match (projection.first(), kind) {
+        (Some(ProjectionElem::Downcast(_, read)), rustc_middle::mir::AggregateKind::Adt(_, built, ..)) => read == built,
+        _ => true,
+    }
 }
 
 fn location<S: serde::Serializer>(at: &Location, s: S) -> Result<S::Ok, S::Error> {
