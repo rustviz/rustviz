@@ -4589,12 +4589,145 @@ fn find_clause_home(
         }
         break 'place Some(at_home("line", &column));
     }
+    let own = transfer.map(|t| &body.model.transfers[t]);
+    let results: Vec<&UnhomedResult> = clause.unhomed_indices.iter().map(|&ui| &arrows.unhomed[ui]).collect();
+    let producers: BTreeSet<Location> = own.and_then(|t| t.producer.clone()).into_iter()
+        .chain(results.iter().flat_map(|u| u.producers.iter().cloned())).collect();
+    let receivers: BTreeSet<Location> = own.filter(|t| t.how == "argument").map(|t| t.at).into_iter()
+        .chain(results.iter().flat_map(|u| u.receivers.iter().cloned())).collect();
+    let calls: BTreeSet<Location> = own.map(|t| t.at).into_iter()
+        .chain(producers.iter().cloned()).chain(receivers.iter().cloned()).collect();
+    let logos: Vec<_> = arrows.logos.iter().filter(|(b, r, _, _)| *b == ix && *r == row).collect();
+    // (A statement on a call's ƒ, D46.4: off its row it reads "At L<n>: …".)
+    let home_on_logo = |logo_notes: &mut BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>, (logo_row, id): (usize, usize)| {
+        let notes = logo_notes.entry(id).or_default();
+        let logo_line = source_to_panel.get(&logo_row).copied().unwrap_or(logo_row);
+        let at_line = format!("At L{line}:");
+        let (text, at) = if logo_row == row { (upper_first(&rendered), None) }
+            else if rendered.starts_with(&at_line) { (rendered.clone(), Some(line)) }
+            else { (format!("{at_line} {}", lower_first(&rendered)), Some(line)) };
+        match notes.iter_mut().find(|n| n.text == text) {
+            Some(n) => absorb_tokens(&mut n.tokens, &home_tokens),
+            None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { text, off_row: at.is_some(), tokens: home_tokens.clone() }),
+        }
+        contract::Home { elem: "fn", var: String::new(), line: logo_line, at, inside: None }
+    };
+    // home1 (D46 narrowed): with no mark of the column the statement is
+    // about on its row, never another column's mark first. (1) A
+    // statement of what a call does, a value passed into it or a call's
+    // result handed to another call, goes on that call's ƒ on the row.
+    // (2) Else a statement about a drawn column gets a mark of its own on
+    // that column at the row, `note`: 1909's clause about the `s` being
+    // prepared at L7 goes on s's column, never on tp's. (3) A statement
+    // whose subject has no column (or one (2) leaves out, below) takes
+    // D46's other homes: any mark on the row, a stroke, a call's ƒ, the
+    // header.
+    let call_effect = own.is_some_and(|t| t.how == "argument") || clause.kind == MarginKind::Result;
+    if call_effect {
+        if let Some(&&(_, r, id, _)) = logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&calls)) {
+            break 'place Some(home_on_logo(logo_notes, (r, id)));
+        }
+    }
     // (A drop of another place is no clause of a neighbour's
     // dot, which states its own lend or fork: it goes on a
     // stroke across the row first.)
     let any_stroke = |strokes: &[PendingStroke]| body_drawn.iter()
         .find(|&&(hash, _)| stroke_across(strokes, hash, display_row).is_some())
         .map(|&(hash, c)| (hash, c.to_owned()));
+    // D46.4: with no mark of the function on the row, the ƒ of a
+    // call on the row, the statement's own call first; else its
+    // producing call's ƒ, and where that call has none and took
+    // its input straight from another call, that call's, back
+    // along the chain (by MIR location); else its receiving
+    // call's on another row. Only an ƒ the drawing has (lfG1,
+    // the D46.4 correction: no new ƒ in a margin or an empty
+    // panel). Off its row it reads "At L<n>: …".
+    // Never a mark of another function: with none, the
+    // statement has no home, and the census lists it
+    // (`no_home`).
+    let row_logo = logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&calls)).or(logos.first()).map(|&&(_, r, id, _)| (r, id));
+    // (A call's ƒ: the logo of an arrow it gives or takes,
+    // nearest the row.)
+    let mark_of = |calls: &BTreeSet<Location>| arrows.logos.iter().filter(|(b, _, _, at)| *b == ix && !at.is_disjoint(calls))
+        .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r)).map(|&(_, r, id, _)| (r, id));
+    let producing = || {
+        let mut at = producers.clone();
+        for _ in 0..8 {
+            if let Some(found) = mark_of(&at) { return Some(found); }
+            let next: BTreeSet<Location> = arrows.handoffs.iter().filter(|(b, _, into)| *b == ix && !into.is_disjoint(&at))
+                .flat_map(|(_, from, _)| from.iter().cloned()).collect();
+            if next.is_empty() || next == at { break; }
+            at = next;
+        }
+        None
+    };
+    // (D46.4 correction, lfG1: only an ƒ the drawing already
+    // has, one rv3 draws; never a new one in the margin or in an
+    // empty panel. With none, the statement has no home and the
+    // census lists it.)
+    // (bkfix 16, Book c9_05: a call's result handed on,
+    // `return Err(String::from(..))`, goes on that call's own
+    // ƒ on the row before any unrelated stroke across it.)
+    let own_logo = own.filter(|t| t.producer.is_some()).and_then(|_| logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&producers)).map(|&&(_, r, id, _)| (r, id)));
+    // (D41: an unwind note adds no mark; a row that never runs keeps its
+    // own homes, above. Only where the homes below would put it on
+    // another column's mark, or nowhere: a statement they put on a call's
+    // ƒ keeps it. Nor an exit's scope end or drop of a column with no
+    // line there, lfF: its line ended at a move or its last use, and a
+    // mark of it would float below that end; it keeps D46's homes below,
+    // which say which place they are about.)
+    let other_mark = pending_dots.iter().any(|d| on_row(d))
+        || any_stroke(&pending_strokes).is_some() && (drop_note || own_logo.is_none());
+    let logo_home = || own_logo.or(row_logo).or_else(&producing).or_else(|| mark_of(&receivers));
+    // (A transport's store goes into the place it writes, by its MIR
+    // local (or its producing call's destination), or into the locals that
+    // value is moved into on the same row,
+    // `moved_into`: where one has a mark on the row, the temporary that
+    // holds the value being prepared for a binding (`match Some(make())`:
+    // `_2 = make()`, `_1 = Some(move _2)`, `_1` the scrutinee temporary,
+    // for the `r` its pattern binds), the statement is about that mark.)
+    // (Where a call produces the value, the call's destination is where
+    // it is first prepared: `_2 = make()`.)
+    let mut stored: Vec<rustc_middle::mir::Local> = own.and_then(|t| t.proof.store.as_ref()).map(|p| p.local).into_iter()
+        .chain(own.and_then(|t| t.producer).and_then(|at| body.call_destinations.get(&at).copied())).collect();
+    let mut next = 0;
+    while next < stored.len() && stored.len() < 16 {
+        let from = stored[next];
+        next += 1;
+        for &(into, r) in body.moved_into.get(&from).into_iter().flatten() {
+            if r == row && !stored.contains(&into) { stored.push(into); }
+        }
+    }
+    if let Some(index) = stored.iter().find_map(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(l))) {
+        let var = pending_dots[index].var.clone();
+        append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        break 'place Some(at_home("dot", &var));
+    }
+    let subject = candidates.iter().find(|c| body_drawn.iter().any(|(_, n)| *n == c.as_str())).cloned()
+        .filter(|_| !clause.meta.unwind_note && !dead_row && !drop_note && clause.kind != MarginKind::ScopeEnd
+            && (other_mark || logo_home().is_none()));
+    if let Some(column) = subject {
+        let model = pending_dots.iter().filter(|d| d.body == ix && !d.dead && d.var == column)
+            .min_by_key(|d| (d.row.abs_diff(display_row), d.x)).cloned();
+        if let Some(mut dot) = model {
+            dot.row = display_row;
+            dot.y = y;
+            dot.events = vec!["note"];
+            dot.lines = vec![text.clone()];
+            dot.keys = vec![None];
+            dot.metas = vec![clause.meta.clone()];
+            dot.drop = false;
+            dot.notes = Vec::new();
+            dot.at = BTreeSet::new();
+            dot.stated_ends = Vec::new();
+            dot.exit_conditions = BTreeMap::new();
+            dot.drops = Vec::new();
+            dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
+            dot.never_initialized = false;
+            pending_dots.push(dot);
+            break 'place Some(at_home("dot", &column));
+        }
+    }
     // (bkfix 16: a temporary's drop with no column of its own,
     // `vec![2, 3, 4]` in `assert_eq!(v2, vec![2, 3, 4])`: on
     // the row's mark of the one column MIR lends beside the
@@ -4622,72 +4755,14 @@ fn find_clause_home(
         append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
         break 'place Some(at_home("dot", &var));
     }
-    // D46.4: with no mark of the function on the row, the ƒ of a
-    // call on the row, the statement's own call first; else its
-    // producing call's ƒ, and where that call has none and took
-    // its input straight from another call, that call's, back
-    // along the chain (by MIR location); else its receiving
-    // call's on another row. Only an ƒ the drawing has (lfG1,
-    // the D46.4 correction: no new ƒ in a margin or an empty
-    // panel). Off its row it reads "At L<n>: …".
-    // Never a mark of another function: with none, the
-    // statement has no home, and the census lists it
-    // (`no_home`).
-    let own = transfer.map(|t| &body.model.transfers[t]);
-    let results: Vec<&UnhomedResult> = clause.unhomed_indices.iter().map(|&ui| &arrows.unhomed[ui]).collect();
-    let producers: BTreeSet<Location> = own.and_then(|t| t.producer.clone()).into_iter()
-        .chain(results.iter().flat_map(|u| u.producers.iter().cloned())).collect();
-    let receivers: BTreeSet<Location> = own.filter(|t| t.how == "argument").map(|t| t.at).into_iter()
-        .chain(results.iter().flat_map(|u| u.receivers.iter().cloned())).collect();
-    let calls: BTreeSet<Location> = own.map(|t| t.at).into_iter()
-        .chain(producers.iter().cloned()).chain(receivers.iter().cloned()).collect();
-    let logos: Vec<_> = arrows.logos.iter().filter(|(b, r, _, _)| *b == ix && *r == row).collect();
-    let row_logo = logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&calls)).or(logos.first()).map(|&&(_, r, id, _)| (r, id));
-    // (A call's ƒ: the logo of an arrow it gives or takes,
-    // nearest the row.)
-    let mark_of = |calls: &BTreeSet<Location>| arrows.logos.iter().filter(|(b, _, _, at)| *b == ix && !at.is_disjoint(calls))
-        .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r)).map(|&(_, r, id, _)| (r, id));
-    let producing = || {
-        let mut at = producers.clone();
-        for _ in 0..8 {
-            if let Some(found) = mark_of(&at) { return Some(found); }
-            let next: BTreeSet<Location> = arrows.handoffs.iter().filter(|(b, _, into)| *b == ix && !into.is_disjoint(&at))
-                .flat_map(|(_, from, _)| from.iter().cloned()).collect();
-            if next.is_empty() || next == at { break; }
-            at = next;
-        }
-        None
-    };
-    // (D46.4 correction, lfG1: only an ƒ the drawing already
-    // has, one rv3 draws; never a new one in the margin or in an
-    // empty panel. With none, the statement has no home and the
-    // census lists it.)
-    // (bkfix 16, Book c9_05: a call's result handed on,
-    // `return Err(String::from(..))`, goes on that call's own
-    // ƒ on the row before any unrelated stroke across it.)
-    let own_logo = own.filter(|t| t.producer.is_some()).and_then(|_| logos.iter().find(|(_, _, _, at)| !at.is_disjoint(&producers)).map(|&&(_, r, id, _)| (r, id)));
     // (A stroke of any column across the row.)
     if let Some((hash, column)) = any_stroke(&pending_strokes).filter(|_| own_logo.is_none()) {
         let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
         add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled());
         break 'place Some(at_home("line", &column));
     }
-    let found = own_logo.or(row_logo).or_else(producing).or_else(|| mark_of(&receivers));
-    match found {
-        Some((logo_row, id)) => {
-            let notes = logo_notes.entry(id).or_default();
-            let logo_line = source_to_panel.get(&logo_row).copied().unwrap_or(logo_row);
-            let at_line = format!("At L{line}:");
-            let (text, at) = if logo_row == row { (upper_first(&rendered), None) }
-                else if rendered.starts_with(&at_line) { (rendered.clone(), Some(line)) }
-                else { (format!("{at_line} {}", lower_first(&rendered)), Some(line)) };
-            match notes.iter_mut().find(|n| n.text == text) {
-                Some(n) => absorb_tokens(&mut n.tokens, &home_tokens),
-                None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { text, off_row: at.is_some(), tokens: home_tokens.clone() }),
-            }
-            break 'place Some(contract::Home { elem: "fn", var: String::new(), line: logo_line, at, inside: None });
-        }
-        None => {}
+    if let Some(found) = logo_home() {
+        break 'place Some(home_on_logo(logo_notes, found));
     }
     no_home = true;
     about = candidates;
