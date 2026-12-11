@@ -640,8 +640,9 @@ const BOOK: &[Snippet] = &[
             "L6 s goes out of scope. No resource is dropped. For Some, the String payload was moved out.",
             // D39/D57: retired (Book pass list); covered by the contract census (DROP.C1/INIT.R2): "The following applies only if the pattern matches. Move from s to x"
             // D39/D57: retired (Book pass list); covered by the contract census (NOTE.CHECKED): "The following applies only if the pattern matches. x acquires ownership of a resource"
-            // (txp1 class 1: the part named.)
-            "L4 s is partially moved: at L4, the Some payload of s was moved to x, so s can't be used as a whole",
+            "L4 Part of s was moved out, so s can't be used as a whole",
+            // (txp1 class 1: which part, as its own sentence.)
+            "L4 At L4, the Some payload of s was moved to x",
             "x is the owner of the resource",
             "x's resource is moved to the caller",
             "x goes out of scope. No resource is dropped.",

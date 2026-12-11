@@ -32450,7 +32450,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // after its reference moved to found.
     TooltipExpect {
         name: "rtfix1_rt18_iter_mut_break_keep_ref",
-        must_contain: &["target is partially moved: at L14, the Some payload of target (a reference to an element of words (reborrowed through *w)) was moved to found, so target can't be used as a whole"],
+        must_contain: &["Part of target was moved out, so target can't be used as a whole"],
         must_not_contain: &["Part of target was moved out, so target can't be used as a whole. The borrow checker keeps words borrowed while target is in use"],
     },
     // rtfix1 F6 (red team rt40): `Some(tup.1)` moves tup.1 in the `if` arm
@@ -32754,8 +32754,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // discriminant; only the Some edge moves), never only "Part of k2".
     TooltipExpect {
         name: "one_line_join_below_1392",
-        must_contain: &["k2 is partially moved: at L8, the Some payload of k2 (a reference to s) may have been moved to x, so k2 can't be used as a whole"],
-        must_not_contain: &["Part of k2 may have been moved out"],
+        must_contain: &["At L8, the Some payload of k2 (a reference to s) may have been moved to x"],
+        must_not_contain: &["=Part of k2 may have been moved out, so k2 can't be used as a whole"],
     },
     // txp1 class 2 (OWN.C3): the entry into the let-chain's then-branch says
     // why s may hold nothing: the chain's block `{ if a > 2 { take(s); } … }`
@@ -32774,7 +32774,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "assign_block_reborrow_1486",
         must_contain: &[
             "This segment leads into the if let branch. y holds a value. The borrow checker keeps c borrowed while y is in use",
-            "y is partially moved: at L45, the Some payload of y (a reference to c (reborrowed through *r3)) was moved to q, so y can't be used as a whole",
+            "At L45, the Some payload of y (a reference to c (reborrowed through *r3)) was moved to q",
         ],
         must_not_contain: &["=This segment leads into the if let branch. y holds a value", "or w)"],
     },
@@ -32782,7 +32782,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // resource; the Box stays in b (the clause before says so).
     TooltipExpect {
         name: "box_plain_contents_scope_end_929",
-        must_contain: &["The contents of b (*b) are moved to take"],
+        must_contain: &["*b's value is moved to take"],
         must_not_contain: &["b's resource is moved."],
     },
     // txp1 item 8: on the `break` path out of `while let Some(_) =
@@ -42290,7 +42290,10 @@ fn owner_titles_explain_cell_qualifiers() {
     assert_owner_title("downgrade_through_call_1510", "s", 25, 26, None, "s's resource is mutably borrowed", "by r2");
     // `[Some(a), _]` moves opts[0]'s payload, not opts[0]; when only an
     // `if let` matched, it may have been.
-    assert_owner_title("slice_elem_moves_1285", "opts", 21, 22, None, "Part of opts may have been moved out", "opts[0]");
+    // (txp1: the stroke now names that payload, "the Some payload of opts[0]
+    // may have been moved to a" (MIR `a = move ((opts[0] as Some).0)`), so
+    // the forbidden text is the element's own move, not its name.)
+    assert_owner_title("slice_elem_moves_1285", "opts", 21, 22, None, "Part of opts may have been moved out", "opts[0] may have been moved out");
     // `(Some(x), _) | (_, Some(x))` moves at most one payload.
     // D39: F (left failing): single's if-let lane says "t is partially
     // moved: part of t.1 was moved out … t still owns t.0", but with t =
@@ -68684,7 +68687,10 @@ fn single_fx5_prose_is_never_in_code_font() {
                 let close = rest[open..].find('»').map_or(rest.len(), |c| open + c);
                 let span = &rest[open + '«'.len_utf8()..close];
                 seen = true;
-                for lead in ["the ", "a ", "an ", "field ", "element ", "each "] {
+                // (txp1: an operator expression as written, `a + 1`, is code,
+                // whatever its first operand is called.)
+                let expression = [" + ", " - ", " * ", " / ", " % "].iter().any(|op| span.contains(op));
+                for lead in ["the ", "a ", "an ", "field ", "element ", "each "].into_iter().filter(|_| !expression) {
                     assert!(!span.starts_with(lead), "{fixture}: {id}: prose in code font: «{span}» in {tip}");
                 }
                 for word in [" of ", " by ", " to ", " from ", " over ", " payload "] {

@@ -1774,8 +1774,8 @@ impl<'a> Ctx<'a> {
                         _ if !self.rap.is_ref() && projected_move && self.table.is_box(self.body.function, self.column_key().places) => {
                             let contents = styled_name_html(&format!("*{name}"));
                             match to.as_deref().filter(|t| !t.starts_with('<')) {
-                                Some(t) => format!("The contents of {n} ({contents}) are moved to {}", styled_name_html(t)),
-                                None => format!("The contents of {n} ({contents}) are moved out"),
+                                Some(t) => format!("{contents}'s value is moved to {}", styled_name_html(t)),
+                                None => format!("{contents}'s value is moved out"),
                             }
                         }
                         _ => hm::event_dot_move_to(name, self.rap.holds_value()),

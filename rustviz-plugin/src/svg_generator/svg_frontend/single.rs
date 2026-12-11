@@ -7497,7 +7497,6 @@ fn moved_part_title(
     // (What the place stored just before the move's row: its latest stored
     // references above that row, never an earlier value's, `y = …` above.)
     let before = place.carried_contents.keys().map(|(_, r)| *r).filter(|r| *r < row).max();
-    let n = styled_name_html(rap.name());
     let verb = if maybe { "may have been" } else { "was" };
     let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source)| {
         // (What the moved part referred to: the place's stored references
@@ -7516,7 +7515,9 @@ fn moved_part_title(
             None => format!("{}{refers} {verb} moved out", phrase.to_html()),
         }
     }).collect();
-    Some(format!("{n} is partially moved: at L{row}, {}, so {n} can't be used as a whole", items.join(" and ")))
+    // (The established sentence first, then which part, D20: "Part of k2
+    // may have been moved out, …. At L8, the Some payload of k2 …".)
+    Some(format!("{}. At L{row}, {}", hm::state_unnamed_part(rap.name(), maybe), items.join(" and ")))
 }
 
 #[allow(clippy::too_many_arguments)]
