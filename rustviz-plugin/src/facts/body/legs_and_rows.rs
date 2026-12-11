@@ -312,7 +312,8 @@ pub(super) fn collect_arm_boundaries_and_legs<'e, 'a, 'bwf, 'tcx>(
         }
         for ((branch, index), edges) in real_edges {
             let [(from, to)] = edges.into_iter().collect::<Vec<_>>()[..] else { continue };
-            if crate::facts::control::arm_has_or_pattern(tcx, crate::facts::SourceArm { branch, index }) { continue; }
+            if crate::facts::control::arm_has_or_pattern(tcx, crate::facts::SourceArm { branch, index })
+                || crate::facts::control::desugared_match(tcx, branch) { continue; }
             let Some(bounds) = arm_boundaries.get_mut(&branch).and_then(|arms| arms.get_mut(&index)) else { continue };
             bounds.real_entry = Some(state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to })));
             // (The loans the arm's own code issues: in a block the arm's

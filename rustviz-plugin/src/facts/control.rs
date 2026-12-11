@@ -217,13 +217,25 @@ pub(super) fn dispatch_arm(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> O
 /// lv3: the arm's pattern has an or-pattern (`A | B`, at any depth): its
 /// alternatives bind on separate paths, each its own way into the arm's
 /// code, so no one edge is the arm's entry.
+/// lv3: a match the compiler writes (`?`, `for`, `.await`): its arms' MIR
+/// order need not be its HIR order, so no observation is keyed to them.
+pub(super) fn desugared_match(tcx: TyCtxt<'_>, branch: HirId) -> bool {
+    matches!(tcx.hir_node(branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, source) if source != rustc_hir::MatchSource::Normal))
+}
+
 pub(super) fn arm_has_or_pattern(tcx: TyCtxt<'_>, arm: SourceArm) -> bool {
+    fn let_pat<'h>(cond: &'h rustc_hir::Expr<'h>) -> Option<&'h rustc_hir::Pat<'h>> { match cond.kind {
+        ExprKind::Let(binding) => Some(binding.pat),
+        ExprKind::DropTemps(inner) => match inner.kind { ExprKind::Let(binding) => Some(binding.pat), _ => None },
+        _ => None,
+    } }
     let pat = match tcx.hir_node(arm.branch) {
         Node::Expr(expr) => match expr.kind {
             ExprKind::Match(_, arms, _) => arms.get(arm.index).map(|a| a.pat),
-            ExprKind::If(cond, ..) => match cond.kind {
-                ExprKind::Let(binding) => Some(binding.pat),
-                ExprKind::DropTemps(inner) => match inner.kind { ExprKind::Let(binding) => Some(binding.pat), _ => None },
+            ExprKind::If(cond, ..) => let_pat(cond),
+            // (A `while let`'s arm is keyed by its loop, `enclosing_while`.)
+            ExprKind::Loop(block, ..) => match block.expr.map(|e| e.kind) {
+                Some(ExprKind::If(cond, ..)) => let_pat(cond),
                 _ => None,
             },
             _ => None,
