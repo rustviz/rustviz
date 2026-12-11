@@ -7464,6 +7464,16 @@ fn stroke_maybe_cause(
         .or_else(declared_init)
 }
 
+/// A move at `at` that is one of an or-pattern's alternatives, `(Some(x),
+/// _) | (_, Some(x))`: another alternative moves another source into the
+/// same destination on the same row and path, and only the one that
+/// matches runs.
+fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bool {
+    let transfers = &body.model.transfers;
+    transfers.iter().any(|t| t.alternative && t.at == at && transfers.iter()
+        .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination))
+}
+
 /// txp1 class 1 (OWN.C2, OWN.C4): a partly moved place's stroke sentence
 /// naming the part that left, where the part has no column of its own (an
 /// enum payload, a Box's contents): from the MIR moves out of the place's
@@ -7487,6 +7497,7 @@ fn moved_part_title(
     #[allow(clippy::type_complexity)]
     let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>, (bool, Option<PlacePhrase>))> = Vec::new();
     let mut contents = false;
+    let mut alternative = false;
     for r in &body.model.arrow_records {
         let to = match &r.arrow {
             Arrow::Move { to, .. } => Some(to),
@@ -7511,6 +7522,7 @@ fn moved_part_title(
             Some(t) => endpoint_destination(&body.model, t).map(|d| styled_name_html(&d)),
         };
         let row = arrow_row(&r.arrow);
+        alternative |= r.at.is_some_and(|at| alternative_move_at(body, at));
         if !moves.iter().any(|(p, d, w, _, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
             let reference = r.value_type.is_some_and(|t| t.reference.is_some());
             moves.push((phrase, dest, row, r.source_place.clone(), (reference, r.value_noun.clone())));
@@ -7527,6 +7539,11 @@ fn moved_part_title(
     // (What the place stored just before the move's row: its latest stored
     // references above that row, never an earlier value's, `y = …` above.)
     let before = place.carried_contents.keys().map(|(_, r)| *r).filter(|r| *r < row).max();
+    // (txfix7 C: a move by one of an or-pattern's alternatives, `(Some(x),
+    // _) | (_, Some(x))`, happens only when that alternative is the one
+    // that matches: after the pattern, the part may have been moved, never
+    // was, whatever path the stroke is on.)
+    let maybe = maybe || alternative;
     let verb = if maybe { "may have been" } else { "was" };
     let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source, (reference, noun))| {
         // (What the moved part referred to: the place's stored references
@@ -9529,9 +9546,7 @@ impl<'a> Ctx<'a> {
     /// (Not alternatives drawn on paths of their own, a branch's arms:
     /// their marks are on their paths. Only ones that share a path.)
     fn alternative_move(&self, b: &ModelBoundary) -> bool {
-        let transfers = &self.body.model.transfers;
-        b.at.is_some_and(|at| transfers.iter().any(|t| t.alternative && t.at == at && transfers.iter()
-            .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination)))
+        b.at.is_some_and(|at| alternative_move_at(self.body, at))
     }
 
     /// JOIN.R2: why the incoming paths of a join differ for this place, per

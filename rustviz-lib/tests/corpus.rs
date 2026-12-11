@@ -32830,6 +32830,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["(a reference to k or data within s)", "the Some payload of o (a reference to data within s)"],
     },
+    // txfix7 C: `if let (Some(x), _) | (_, Some(x)) = t` moves t.1's
+    // payload only when the first alternative doesn't match: in the body,
+    // t.1 may have been moved, never was (MIR: t.0's Some edge binds x from
+    // t.0 and skips t.1's test).
+    TooltipExpect {
+        name: "or_pattern_if_let_different_values_else",
+        must_contain: &["At L3, the Some payload of t.1 may have been moved to x"],
+        must_not_contain: &["the Some payload of t.1 was moved to x", "Part of t.1 was moved out"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
