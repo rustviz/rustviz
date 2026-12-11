@@ -32778,6 +32778,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["=This segment leads into the if let branch. y holds a value", "or w)"],
     },
+    // txp1 class 4 (PART.F1): `take(*b)` moves the Box's contents, not b's
+    // resource; the Box stays in b (the clause before says so).
+    TooltipExpect {
+        name: "box_plain_contents_scope_end_929",
+        must_contain: &["The contents of b (*b) are moved to take"],
+        must_not_contain: &["b's resource is moved."],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

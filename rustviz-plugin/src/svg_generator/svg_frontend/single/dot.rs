@@ -1758,6 +1758,16 @@ impl<'a> Ctx<'a> {
                             let into = self.consumer_phrase(b, Fx::Move).unwrap().to_html();
                             if self.rap.is_ref() { format!("{n}'s {reference} is moved into {into} {}", pointee()) } else { format!("{n}'s {res} is moved into {into}") }
                         }
+                        // (txp1 class 4: a Box's contents moved out, `take(*b)`:
+                        // what moves is `*b`, never b's resource, which the
+                        // clause above says stays in b, PART.F1.)
+                        _ if !self.rap.is_ref() && projected_move && self.table.is_box(self.body.function, self.column_key().places) => {
+                            let contents = styled_name_html(&format!("*{name}"));
+                            match to.as_deref().filter(|t| !t.starts_with('<')) {
+                                Some(t) => format!("The contents of {n} ({contents}) are moved to {}", styled_name_html(t)),
+                                None => format!("The contents of {n} ({contents}) are moved out"),
+                            }
+                        }
                         _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                     });
                     // (G3: a move on one alternative of an or-pattern, `(true,
