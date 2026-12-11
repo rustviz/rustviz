@@ -387,7 +387,6 @@ loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
 loop_break_value_local	DROP.R2	1	0
 loop_exhaustion_paths_1864	G3	1	0
-manually_drop_maybe_moved_1147	DROP.R2	2	0
 match_arm_call_no_blank_row	INIT.R2	1	0
 match_as_let_rhs	INIT.R2	1	0
 match_guard_borrow	CENSUS.TRANSFER	1	0
@@ -397,7 +396,6 @@ match_scrutinee_move	MOVEIN.R2	2	0
 match_three_arms	CENSUS.DROP	1	0
 mut_ref_moved_into_result_1128	OWN.C4	1	0
 mut_ref_param_into_holder_1289	OWN.C4	1	0
-mut_ref_param_into_holder_1289	REL.H1	1	0
 mut_ref_to_ref_write_end_904	REF.R2	3	0
 nested_extended_temporary	CENSUS.TRANSFER	2	0
 nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
