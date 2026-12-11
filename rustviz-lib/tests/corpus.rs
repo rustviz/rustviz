@@ -41036,6 +41036,87 @@ fn corpus_facts_oracle_holds() {
     );
 }
 
+/// orc2: rustc's NLL facts as ground truth for the tooltips' sentences
+/// about borrow holders (`common/holders.rs`): "the borrow ended after X's
+/// last use at Ln", "X held this borrow", "X doesn't use this borrow
+/// again", "the borrow checker keeps A borrowed while X is in use". Each
+/// program is compiled once more with `-Zdump-mir=nll -Znll-facts` (cached
+/// like the drawing oracle); each claim is checked against the loan's
+/// region, the outlives constraints and the uses of each local. Opt-in like
+/// the other rustc oracles (`RV3_ORACLE=1`, with `RV_INVARIANTS_EXTRA` /
+/// `RV_INVARIANTS_ONLY`; `RV_ORACLE_VERBOSE=1` prints every violation).
+/// Violations the branch has today are listed in `KNOWN_HOLDER_FAILURES`
+/// with their cause; a new one fails, and so does a listed one that's gone
+/// or no longer tested.
+#[test]
+fn corpus_holder_claims_hold() {
+    use common::holders::{check, known_list_problems, report, untested_listed, Checked, Stats};
+    let problems = known_list_problems();
+    assert!(problems.is_empty(), "KNOWN_HOLDER_FAILURES: {:#?}", problems);
+    if !rv3_oracle_on() {
+        eprintln!("corpus_holder_claims_hold: skipped (set RV3_ORACLE=1 to run it)");
+        return;
+    }
+    let started = std::time::Instant::now();
+    let names = property_snippets();
+    prerender(names.iter().map(|n| n.as_str()));
+    let rendered = started.elapsed();
+    let results: Mutex<Vec<(String, Result<(Checked, Stats), String>)>> = Mutex::new(Vec::new());
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len().max(1));
+    std::thread::scope(|sc| {
+        for _ in 0..workers {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(name) = names.get(i) else { break };
+                let r = render_cell(name).map(|rv| check(&read_corpus(name), &rv.timeline_panel_string()));
+                results.lock().unwrap().push((name.clone(), r));
+            });
+        }
+    });
+    let mut checked: BTreeMap<String, Checked> = BTreeMap::new();
+    let mut failed = Vec::new();
+    let mut total = Stats::default();
+    for (name, r) in results.into_inner().unwrap() {
+        match r {
+            Ok((c, st)) => {
+                total.add(&st);
+                checked.insert(name, c);
+            }
+            Err(e) => failed.push(e),
+        }
+    }
+    failed.sort();
+    if env::var("RV_ORACLE_VERBOSE").is_ok_and(|v| !v.is_empty()) {
+        for (snippet, (vs, _)) in &checked {
+            for v in vs {
+                eprintln!("HOLDER\t{snippet}\t{}\t{}\t{}\t{}\t{}", v.check, v.row, v.column, v.claim, v.why);
+            }
+        }
+    }
+    let diff = report(&checked);
+    let untested = untested_listed(&checked);
+    eprintln!(
+        "holder oracle: {} programs, {} claims, {} tested, {} violations in {} programs, {} listed entries not tested; \
+         per check (held, violated): {:?}; skipped: {:?}; {:.1?} ({:.1?} rendering)",
+        total.programs, total.claims, total.tested, total.violations,
+        checked.values().filter(|(vs, _)| !vs.is_empty()).count(), untested.len(), total.per_check, total.skips,
+        started.elapsed(), rendered
+    );
+    assert!(untested.is_empty(),
+        "KNOWN_HOLDER_FAILURES entries that weren't tested this run: the tooltip no longer makes that claim (or it \
+         is skipped now), so the entry can't be shown to still happen. Delete them:\n  {}", untested.join("\n  "));
+    assert!(total.tested > 0, "the holder oracle tested no claim");
+    assert!(
+        diff.is_empty() && failed.is_empty(),
+        "rustc's NLL facts contradict tooltip sentences about borrow holders, differently from \
+         KNOWN_HOLDER_FAILURES (rustviz-lib/tests/common/holders.rs). A NEW one is a false sentence: a bug this \
+         change introduced, or an old one nobody listed (list it with its cause); a GONE one was tested and \
+         holds (delete its entry).\n{}\nSnippets the plugin failed on: {:#?}",
+        diff, failed
+    );
+}
+
 /// The body `func` of a fixture's facts.
 fn fact_body<'a>(facts: &'a serde_json::Value, func: &str) -> &'a serde_json::Value {
     facts["bodies"].as_array().unwrap().iter().find(|b| b["func"] == func)
