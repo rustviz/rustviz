@@ -305,6 +305,7 @@ fx5_try_in_heads	ARROW.R1	1	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
+if_let_temp_exit_fork_1360	LANE.R1	1	0
 issue_1909_review_drop	PART.R2	3	0
 known_bugs/1578_match_scrutinee_ref_repointed	CENSUS.TRANSFER	1	0
 known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
