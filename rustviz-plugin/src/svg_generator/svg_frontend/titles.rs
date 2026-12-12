@@ -45,7 +45,7 @@ pub(crate) struct SideFacts<'a> {
     /// True when MIR value-flow proves the given reference holder definitely
     /// no longer points to this lender on any path at this point (e.g.
     /// `*r2 = &mut b` unconditionally repointing `r1` away from `a`).
-    pub holder_repointed_away: Option<&'a dyn Fn(&[crate::facts::PlaceId]) -> bool>,
+    pub holder_repointed_away: Option<&'a dyn Fn(&[crate::facts::PlaceId], &[usize]) -> bool>,
     /// hfix1 C4: for a loan and the holder a title would name, the
     /// variables that keep the loan instead, where rustc's facts don't
     /// count that holder as used after the stroke's row (maybe none).
@@ -846,7 +846,7 @@ pub(crate) fn owner_loan_title(
                 .all(|l| table.loan(fn_line, l.loan).is_some_and(|i| holder_rap(h).is_some_and(|r| i.direct_holder.as_ref().is_some_and(|p| columns.places(fn_line.body, r).contains(p)))))
     }) {
         let repointed_away = side.holder_repointed_away.is_some_and(|f| {
-            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r)))
+            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r), &loans.iter().map(|l| l.loan).collect::<Vec<_>>()))
         });
         return (
             state,
@@ -915,7 +915,7 @@ pub(crate) fn owner_loan_title(
     // lifetime, as the end's mark says.)
     if !exclusive && whole && !imaginary && !reserved && !iterator && !cell.may_lend && drop_holder.is_none() {
         if let Some(h) = shown_holder.as_deref().filter(|h| side.holder_repointed_away.is_some_and(|f|
-            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r))))) {
+            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r), &loans.iter().map(|l| l.loan).collect::<Vec<_>>())))) {
             title = hover_messages::state_repointed_away_shared_lender(name, h, rap.holds_value());
         }
     }
