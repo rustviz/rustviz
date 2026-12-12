@@ -55516,7 +55516,8 @@ fn loop_result_comes_from_selected_break_1884() {
         // L13, … mutably borrows *rb" was false on the If path, where ra is
         // moved instead.)
         check_review_tip(&svg, &format!("r@L{exit}:dot:"),
-            &[&format!("If c is false and the loop ends through the `break` at L{exit}:C35, the loop's value mutably borrows *{slot}")],
+            // (intR48: txfix17 puts the path first.)
+            &[&format!("On the Else path, if c is false and the loop ends through the `break` at L{exit}:C35, the loop's value mutably borrows *{slot}")],
             &["the branch that breaks out", "On the Else and If paths"]);
         check_review_tip(&svg, &format!("{slot}@L{exit}:dot:"),
             &[&format!("On the Else path: the resource {slot} points to is mutably borrowed by r through {slot}"), "can't be used while the borrow is live."],
@@ -68645,7 +68646,10 @@ fn runs_follow_value_flow_edges_b2() {
     // at L13. So r's line starts at L13, not at the breaks.)
     // (D40.2/lfE: the clause both breaks' paths share is stated once, naming them.)
     check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L12:") && (m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends (on the If path)")
-        && m.tip.contains("(on the Else path)") || m.tip.contains("On the Else and If paths:") && m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends"))),
+        && m.tip.contains("(on the Else path)") || m.tip.contains("On the Else and If paths:") && m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends")
+        // (intR48: txfix17's path-first form of vfix14a2 NC5's per-break sentences.)
+        || m.tip.contains("On the If path, if c is true and the loop ends through the `break` at L12:C16, the loop's value owns a resource; r is initialized with it when the loop ends")
+            && m.tip.contains("On the Else path, if c is false and the loop ends through the `break` at L12:C34, the loop's value owns a resource"))),
         "loop_break_several_values: each break stages the loop's value".to_owned());
     check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L13:") && m.tip.contains("r acquires ownership of a resource here, where its `let` finishes"))
         && marks.iter().any(|m| m.var == "r" && m.is_stroke() && m.id.starts_with("r@L13-")),
@@ -77039,8 +77043,9 @@ fn txfix10b_c1_reassign_branch_value_no_move_on_else() {
 #[test]
 fn txfix10b_c2_loop_break_several_receivers_distinct_arms() {
     cn2_pin("loop_break_several_receivers", "r@L16:dot:acquire",
-        &["On the If path, if the loop ends through the `break` at L16, the value being prepared for r takes a's resource; r is assigned it when the assignment finishes.",
-          "On the Else path, if the loop ends through the `break` at L16, the value being prepared for r takes b's resource; r is assigned it when the assignment finishes."],
+        // (intR48: txfix17 puts the path first; vfix14a2 NC5's condition and column follow it.)
+        &["On the If path, if c is true and the loop ends through the `break` at L16:C16, the value being prepared for r takes a's resource; r is assigned it when the assignment finishes.",
+          "On the Else path, if c is false and the loop ends through the `break` at L16:C34, the value being prepared for r takes b's resource; r is assigned it when the assignment finishes."],
         &["On the Else and If paths: If the loop ends through the `break` at L16, the value being prepared for r takes a's resource"]);
 }
 
@@ -77409,10 +77414,12 @@ fn txfix11_hol2_c048_let_else_temp_drop_before_else_and_whole() {
         // (intR46: txfix13 item 4's MIR `before_else` fact gives the timing; its words say "here, before".
         // intR48: txfix17 puts the path qualifier first.)
         &["On this control-flow path: (temporary), the temporary created by res(), is dropped here, before the `else` block runs."],
-        &["is dropped at the end of this statement", "(on this control-flow path)"]);
+        &["On this control-flow path: (temporary), the temporary created by res(), is dropped at the end of this statement", "(on this control-flow path)"]);
     cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot:",
         &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs."],
-        &["is dropped at the end of this statement", "(on this control-flow path)"]);
+        // (The match path's own drop, bb15, is at the statement's end: only the
+        // else path's sentence may not say so.)
+        &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped at the end of this statement", "(on this control-flow path)"]);
 }
 
 // txfix12 (class 2, fj-tx11-0 C007 / fj-tx11-1 C061): `StorageDead(r)` ends r, not the
@@ -77557,7 +77564,8 @@ fn txfix13_let_else_temporary_dropped_before_the_else_block() {
         // (intR46: on the else path nothing was moved out of make_o() (`opt` is None
         // there); txfix11's `drop_event` fix drops the "what is left" clause on that
         // path, so it is now forbidden here.)
-        &["(temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs (on this control-flow path)",
+        // (intR48: txfix17 puts the path first.)
+        &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs",
           // (The match path's drop, bb15, after x is bound: at the end of the statement.)
           "(temporary 3), the temporary created by make_o(), is dropped at the end of this statement, with what is left of its value (the parts not moved out)."],
         &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)",
@@ -77899,8 +77907,9 @@ fn vfix14a2_nc5_break_value_names_its_break() {
           "If the loop ends through the `break` at L34:C38: the value being prepared for w receives the value returned by String::from"],
         &["`break` at L34: ", "`break` at L34, "]);
     cn2_pin("loop_break_borrow_alt", "r@b3_p0@L13:dot",
-        &["If c is false and the loop ends through the `break` at L13:C35, the loop's value mutably borrows *rb",
-          "If c is true and the loop ends through the `break` at L13:C16, the loop's value is a mutable reference"],
+        // (intR48: txfix17 puts the path first; vfix14a2 NC5's condition and column follow it.)
+        &["On the Else path, if c is false and the loop ends through the `break` at L13:C35, the loop's value mutably borrows *rb",
+          "On the If path, if c is true and the loop ends through the `break` at L13:C16, the loop's value is a mutable reference"],
         &["On the Else and If paths: If the loop ends through the `break` at L13"]);
     cn2_pin("vfix14a2_nc5_break_two_calls", "w@L8:dot",
         &["If the loop ends through the `break` at L8:C24: Move from a to the value being prepared for w"],
@@ -77933,9 +77942,10 @@ fn vfix14a2_nc5_break_value_names_its_break() {
 fn vfix14a2_nc6_slice_length_test_is_not_the_first_arm() {
     cn2_pin("shapes/v13_s27_slice_pattern_first_last", "v@b3_p0@L6:dot",
         &["v's reference is copied (not the resource it points to).",
-          "(*v)[0] is immutably borrowed by only; the borrowed place is read-only while the borrow is live (on the [only] path)",
-          "v's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns (on the [only] path)"],
-        &["(on the [first, .., last] path)"]);
+          // (intR48: txfix17 puts the path first.)
+          "On the [only] path: (*v)[0] is immutably borrowed by only; the borrowed place is read-only while the borrow is live",
+          "On the [only] path: v's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns"],
+        &["(on the [first, .., last] path)", "On the [first, .., last] path"]);
 }
 
 // vfix14a2 NC7 (ver14 P003): the trunk's stroke below `} else {` (L56) runs
@@ -78250,8 +78260,12 @@ fn txfix15_c076_region_only_holder_is_not_said_to_hold() {
     assert!(!tips.iter().any(|t| t.contains("pair.left held this borrow")), "{tips:#?}");
     cn2_pin("rv3_arrow_operand_provenance", "b@L28:dot",
         &["pair.right refers to a, but its one lifetime also covers this borrow, so the borrow ends with pair.right's last use here"], &[]);
+    // (intR48: txfix16's C012 fix (`not_carried`) rewrites this same end
+    // first: q.inner.r was given &f at L56, and e stays borrowed only by q's
+    // one lifetime, to q's last use here. Both rounds' sentences are true;
+    // the merge states txfix16's.)
     cn2_pin("borrow_struct_field_overwrite_var", "e@L57:dot",
-        &["q.inner.r refers to f, but its one lifetime also covers this borrow"],
+        &["The borrow checker kept it borrowed until q's last use, because q's single lifetime also covered the reference q held before"],
         &["q.inner.r uses this borrow for the last time here"]);
 }
 
