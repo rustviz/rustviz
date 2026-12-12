@@ -16,3 +16,12 @@ staged_residual_drop_1911	extracted	(temporary)	exit-end-off-lane	C	41	[18.0]x0
 temporary_drop_if_while_for	main	(temporary 4)	cell-without-stroke	C	27	[81.0]	81.0
 temporary_scrutinee_partly_moved	main	(temporary 4)	exit-end-off-lane	C	33	[183.0/197.0]x0	183.0
 try_block_drops_1656	loops	(temporary)	exit-end-off-lane	C	50	[196.1/156.0]x1	
+# geo10 (geo9b's per-place forks): a binding declared in a loop body before a `break`ing branch now forks there; the arm that goes on bevels back into the pass-end dot at the closing brace, drawn at the trunk's x (judged correct at 2x: crops/w7/1280-in_match.png in the geo10 report).
+break_field_out_1280	in_match	m	exit-end-off-lane	B	51	[26.0]x0	
+break_field_out_1280	in_match	m.bio	exit-end-off-lane	B	51	[26.0]x0	
+# geo10: both arms leave the pass (`5 => break`, `_ => continue`), so v's line now ends at each arm's drop (L26, L27) instead of running on to L29 as base drew it; the L29 dot ("No path reaches this closing brace") stands on no stroke (crops/w7/exit_loop_body_all_exit-g.png).
+exit_loop_body_all_exit	g	v	exit-end-off-lane	B	29	[32.0]x0	
+# geo10: the `break k` move is now stated on its own row (L42), where MIR moves k; k's L42-43 stroke (unchanged, true: the pass that goes round still holds the reference) no longer has the move's cell at L43.
+loop_break_ref_lender	in_loop	k	stroke-without-cell	B	43	[]	
+# geo10 fixture, pre-existing (identical on the base plugin): after a `for` loop that moves p.name, p.name's maybe-moved line past the loop's exit starts at no dot (#2022, the loop-exit row).
+geo10_after_loop_partly	for_loop	p.name	cell-without-stroke	B	40	[]	

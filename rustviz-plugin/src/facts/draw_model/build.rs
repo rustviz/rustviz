@@ -3529,6 +3529,11 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
     }).collect();
     routes.bindings = facts.bindings.locals.keys().copied().collect();
     routes.decl_spans = body.local_decls.iter_enumerated().map(|(l, d)| (l, d.source_info.span.source_callsite())).collect();
+    // (geo9b: per continuation, the loops a `break` written in that arm
+    // leaves, with the arm's conditional.)
+    routes.continuation_spans = continuations.iter().flat_map(|arm| exits.iter()
+        .filter(move |e| matches!(e.kind, ExitKind::Break) && e.arm == Some(*arm))
+        .filter_map(move |e| Some((*arm, tcx.hir_span(e.target?).source_callsite(), tcx.hir_span(arm.branch).source_callsite())))).collect();
     // The loops and blocks an arm whose written exits are all `break`s
     // or `continue`s leaves: a path the model counts as returning (the
     // code past the target runs straight on to the function's end)
