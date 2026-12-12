@@ -151,6 +151,13 @@ impl Cell {
         // minimum evidence of use.
         self.reference_type.map(|_| self.live_reference.0 || !self.holds.is_empty() || self.caller_reborrow)
     }
+
+    /// Whether the slot's reference is used later (`liveness.rs`), without
+    /// `reference_live`'s other evidence (the loans it still holds, a
+    /// caller's reborrow).
+    pub(crate) fn reference_used_later(&self) -> Option<bool> {
+        self.reference_type.map(|_| self.live_reference.0)
+    }
 }
 
 pub(crate) type RowCell<'a> = Result<&'a Cell, &'a SyntheticCell>;

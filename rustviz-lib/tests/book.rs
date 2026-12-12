@@ -642,7 +642,10 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (NOTE.CHECKED): "The following applies only if the pattern matches. x acquires ownership of a resource"
             "L4 Part of s was moved out, so s can't be used as a whole",
             // (txp1 class 1: which part, as its own sentence.)
-            "L4 At L4, the Some payload of s was moved to x",
+            // (vfix14c: the move runs at the pattern, L2 (MIR `_3 = move
+            // ((_1 as Some).0)` at 2:14); rule 4 draws it on the `};` row.)
+            "L4 At L2, the Some payload of s was moved to x",
+            "The pattern is matched at L2; this is drawn here, where the `let … else` statement ends.",
             "x is the owner of the resource",
             "x's resource is moved to the caller",
             "x goes out of scope. No resource is dropped.",
@@ -655,6 +658,8 @@ const BOOK: &[Snippet] = &[
             "The following applies only if the pattern matches. x is the owner of the resource",
             "The following applies only if the pattern matches. x's resource is moved to the caller",
             "The following applies only if the pattern matches. x goes out of scope",
+            // (vfix14c: named on the `};` row before.)
+            "At L4, the Some payload of s was moved to x",
         ],
         ..E
     },
@@ -1304,6 +1309,9 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c13_02_fnonce_move_return",
         must_contain: &[
+            // (vfix14c: f is FnOnce; a second call is E0382, "closure cannot
+            // be invoked more than once".)
+            "Body of f: this code runs when f is called, not when f is defined. f can be called at most once: calling it consumes f.",
             "Closure capture (move) from s to f",
             "s goes out of scope. No resource is dropped.",
             "t goes out of scope. Its resource is dropped.",
@@ -1315,6 +1323,8 @@ const BOOK: &[Snippet] = &[
             "f goes out of scope. Its 1 captured resource is dropped.",
             "t receives the value f() returns",
             "Move from f to t",
+            // (vfix14c: f is FnOnce, its body runs at most once.)
+            "this code runs each time f is called",
         ],
         ..E
     },

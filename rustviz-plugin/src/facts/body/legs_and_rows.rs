@@ -767,7 +767,8 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     let let_else_stores = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block) && cx.r.let_else_end(**l).is_some())
         .filter_map(|(&at, &row)| {
             let StatementKind::Assign(a) = &body.basic_blocks[at.block].statements.get(at.statement_index)?.kind else { return None };
-            Some(crate::facts::notes::LetElseStore { at, local: a.0.local, row })
+            let pattern_row = cx.r.line_lo(body.source_info(at).span);
+            Some(crate::facts::notes::LetElseStore { at, local: a.0.local, row, pattern_row })
         }).collect();
     let mut arm_runs = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, bool>>::default();
     for switch in switches {

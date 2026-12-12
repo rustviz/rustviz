@@ -4513,6 +4513,8 @@ fn find_clause_home(
     } = input;
     let rendered = rendered.to_owned();
     let home_tokens = home_tokens.to_vec();
+    // (NC14: the paths of the drops it states: never another arm's stroke.)
+    let paths = StrokePaths::of(body, &clause.drops);
     let vd = rs.vd;
     let layout = rs.layout;
     let source_to_panel = &rs.source_to_panel;
@@ -4681,7 +4683,7 @@ fn find_clause_home(
     };
     if let Some((hash, column, (owner_key, is_member, x))) = candidates.iter().find_map(|c| {
         let hash = body_drawn.iter().rev().find(|(_, n)| *n == c.as_str())?.0;
-        stroke_across(&pending_strokes, hash, display_row).map(|at| (hash, c.clone(), at))
+        stroke_across(&pending_strokes, hash, display_row, &paths).map(|at| (hash, c.clone(), at))
     }) {
         // (A drop needs a visible mark: the column's own, there.)
         let model = pending_dots.iter().filter(|d| d.body == ix && d.var == column)
@@ -4718,7 +4720,7 @@ fn find_clause_home(
             // names its row, as any statement there, D46.1.)
             None => {
                 let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-                add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled());
+                add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled(), &paths);
             }
         }
         break 'place Some(at_home("line", &column));
@@ -4766,7 +4768,7 @@ fn find_clause_home(
     // dot, which states its own lend or fork: it goes on a
     // stroke across the row first.)
     let any_stroke = |strokes: &[PendingStroke]| body_drawn.iter()
-        .find(|&&(hash, _)| stroke_across(strokes, hash, display_row).is_some())
+        .find(|&&(hash, _)| stroke_across(strokes, hash, display_row, &paths).is_some())
         .map(|&(hash, c)| (hash, c.to_owned()));
     // D46.4: with no mark of the function on the row, the ƒ of a
     // call on the row, the statement's own call first; else its
@@ -4879,7 +4881,7 @@ fn find_clause_home(
     }
     if drop_note {
         let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-        if let Some((hash, column)) = any_stroke(&pending_strokes) { add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled()); break 'place Some(at_home("line", &column)); }
+        if let Some((hash, column)) = any_stroke(&pending_strokes) { add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled(), &paths); break 'place Some(at_home("line", &column)); }
     }
     // (D27: a temporary's mark states the temporary's own
     // facts; another place's statement goes on a named
@@ -4892,7 +4894,7 @@ fn find_clause_home(
     // (A stroke of any column across the row.)
     if let Some((hash, column)) = any_stroke(&pending_strokes).filter(|_| own_logo.is_none()) {
         let cs: &[Clause] = if clause.meta.qualifiers.is_empty() { &clause.meta.clauses } else { &[] };
-        add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled());
+        add_stroke_note(&mut pending_strokes, hash, display_row, line, &rendered, cs, &home_tokens, rctx.contract.enabled(), &paths);
         break 'place Some(at_home("line", &column));
     }
     if let Some(found) = logo_home() {
@@ -5279,7 +5281,7 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
                 // (The column's own dot on that row and lane, or on that row
                 // where no stroke crosses it (the fork of a one-line `let …
                 // else { continue; }`), says it: one mark per spot.)
-                let stroke = stroke_across(&pending_strokes, d.hash, dr);
+                let stroke = stroke_across(&pending_strokes, d.hash, dr, &StrokePaths::default());
                 let lane_x = stroke.and_then(|(_, _, x)| col_lanes.get(&d.hash).and_then(|lanes| lanes.iter().copied()
                     .min_by(|a, b| (*a as f64 - x).abs().total_cmp(&(*b as f64 - x).abs()))));
                 let existing = pending_dots.iter().position(|o| o.body == d.body && o.hash == d.hash && o.row == dr && !o.dead

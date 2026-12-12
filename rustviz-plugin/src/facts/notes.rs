@@ -102,6 +102,8 @@ pub(crate) struct LetElseStore {
     pub local: rustc_middle::mir::Local,
     /// The row the store is drawn on (past the `else` block).
     pub row: usize,
+    /// The row of the pattern that binds it: where the store runs.
+    pub pattern_row: usize,
 }
 
 /// The dead regions of a body (`dead_lines`), each a connected set of

@@ -2178,7 +2178,16 @@ enum StrokeTarget {
 /// Find the best eligible pending stroke of `hash` across display `row`
 /// (passing through `row` first, else starting on `row`), matching the
 /// panel order `(owner_key, is_member, paint_index)`.
-fn best_stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Option<(i64, bool, f64, StrokeTarget)> {
+fn best_stroke_across(strokes: &[PendingStroke], hash: u64, row: usize, paths: &StrokePaths) -> Option<(i64, bool, f64, StrokeTarget)> {
+    // (NC14: where the only stroke across the row is another arm's, the
+    // stated path's own arm stroke ending on the row.)
+    best_stroke_across_with(strokes, hash, row, paths, false).or_else(|| {
+        let rejected = best_stroke_across_with(strokes, hash, row, &StrokePaths::default(), false).is_some();
+        rejected.then(|| best_stroke_across_with(strokes, hash, row, paths, true)).flatten()
+    })
+}
+
+fn best_stroke_across_with(strokes: &[PendingStroke], hash: u64, row: usize, paths: &StrokePaths, ending: bool) -> Option<(i64, bool, f64, StrokeTarget)> {
     let mut best: Option<((bool, i64, bool, usize, usize), (i64, bool, f64, StrokeTarget))> = None;
     for (idx, stroke) in strokes.iter().enumerate() {
         match stroke {
@@ -2192,12 +2201,15 @@ fn best_stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Optio
                 }
             }
             PendingStroke::Arm(arm) => {
-                if arm.hash != hash { continue; }
+                if arm.hash != hash || !paths.allows(arm.branch, arm.arm) { continue; }
                 for (si, ps) in arm.segments.iter().enumerate() {
                     if ps.is_jump || state_is_gray(&ps.seg.state) { continue; }
                     if (ps.seg.p2.0 - ps.seg.p1.0).abs() < 1e-6 && (ps.seg.p2.1 - ps.seg.p1.1).abs() < 1e-6 { continue; }
                     let (a, b) = ps.seg.rows;
-                    if !(a <= row && row < b.max(a + 1)) { continue; }
+                    // (NC14: a statement of one arm's path may go on that
+                    // arm's own stroke ending on its row.)
+                    let ends_here = ending && paths.on_arm(arm.branch, arm.arm) && b == row && a < row;
+                    if !(a <= row && row < b.max(a + 1)) && !ends_here { continue; }
                     let key = (a == row, arm.owner_key, arm.is_member, idx, si);
                     if best.as_ref().is_none_or(|(k, _)| key < *k) {
                         best = Some((key, (arm.owner_key, arm.is_member, ps.seg.p1.0, StrokeTarget::Arm(idx, si))));
@@ -2209,10 +2221,35 @@ fn best_stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Optio
     best.map(|(_, hit)| hit)
 }
 
+/// NC14: the paths a statement is about, as the raw legs of the effects it
+/// states (`EffectOccurrence::raw_leg`): an arm's stroke of a branch those
+/// legs all enter by another arm isn't its home. Empty: any stroke.
+#[derive(Default)]
+struct StrokePaths(Vec<Leg>);
+
+impl StrokePaths {
+    /// The legs of `effects` in `body`'s model, when each has one.
+    fn of(body: &SingleBody, effects: &[crate::facts::draw_model::EffectId]) -> Self {
+        let legs: Option<Vec<Leg>> = effects.iter().map(|id| body.model.places.values()
+            .flat_map(|p| p.occurrences.values().flatten().chain(p.boundaries.iter().flat_map(|b| &b.occurrences)))
+            .find(|o| o.id == *id).map(|o| o.raw_leg.clone())).collect();
+        Self(legs.unwrap_or_default())
+    }
+    /// Whether arm `arm` of branch `branch` is on every stated path, or
+    /// says nothing of their branch.
+    fn allows(&self, branch: usize, arm: usize) -> bool {
+        self.0.iter().all(|leg| leg.0.iter().find(|(b, _)| b.0 as usize == branch).is_none_or(|(_, i)| *i == arm))
+    }
+    /// Whether every stated path goes through arm `arm` of branch `branch`.
+    fn on_arm(&self, branch: usize, arm: usize) -> bool {
+        !self.0.is_empty() && self.0.iter().all(|leg| leg.0.iter().any(|(b, i)| b.0 as usize == branch && *i == arm))
+    }
+}
+
 /// D44: the stroke of `hash` across display `row` (through it, else
 /// starting on it): its panel and x.
-fn stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Option<(i64, bool, f64)> {
-    best_stroke_across(strokes, hash, row).map(|(key, member, x, _)| (key, member, x))
+fn stroke_across(strokes: &[PendingStroke], hash: u64, row: usize, paths: &StrokePaths) -> Option<(i64, bool, f64)> {
+    best_stroke_across(strokes, hash, row, paths).map(|(key, member, x, _)| (key, member, x))
 }
 
 /// D44: add `text`, a statement about source line `line`, to the tooltip of
@@ -2220,8 +2257,8 @@ fn stroke_across(strokes: &[PendingStroke], hash: u64, row: usize) -> Option<(i6
 /// rows than `row` names the line, "At L<n>: …", unless the statement names
 /// it already.
 #[allow(clippy::too_many_arguments)]
-fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: usize, text: &str, clauses: &[Clause], tokens: &[String], contract_enabled: bool) -> bool {
-    let Some((owner_key, is_member, _, target)) = best_stroke_across(strokes, hash, row) else { return false };
+fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: usize, text: &str, clauses: &[Clause], tokens: &[String], contract_enabled: bool, paths: &StrokePaths) -> bool {
+    let Some((owner_key, is_member, _, target)) = best_stroke_across(strokes, hash, row, paths) else { return false };
     let (kind, state_key, rows, sites) = match target {
         StrokeTarget::Line(idx) => {
             let PendingStroke::Line(l) = &strokes[idx] else { return false };
@@ -2987,8 +3024,12 @@ fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTree
     let index = body.function.body.index;
     let line = |d: &SingleDot| rows.model_row(SvgRow(d.row)).0;
     for store in &body.let_else_stores {
+        // (c6_08: drawn on the `};` row, the binding's dot says where the
+        // pattern is.)
+        let pattern = (store.pattern_row != store.row).then(|| *source_to_panel.get(&store.pattern_row).unwrap_or(&store.pattern_row));
+        let note = titles::DotNote::LetElseSuccess(pattern);
         for d in dots.iter_mut().filter(|d| d.body == index && d.locals.contains(&store.local) && d.at.contains(&store.at)) {
-            if !d.notes.contains(&titles::DotNote::LetElseSuccess) { d.notes.push(titles::DotNote::LetElseSuccess); }
+            if !d.notes.iter().any(|n| matches!(n, titles::DotNote::LetElseSuccess(_))) { d.notes.push(note.clone()); }
         }
     }
     for lp in &body.loop_notes {
@@ -3883,7 +3924,7 @@ fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNo
     let multi = items.len() > 1;
     let mut stmts: Vec<Statement> = Vec::new();
     if dead { stmts.push(Statement::plain("This path never runs. Rust's borrow checker still checks it. The following describes the checked path only.")); }
-    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess);
+    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess(_));
     let push_notes = |stmts: &mut Vec<Statement>, filter: bool| {
         for note in notes.iter().filter(|n| qualifies(n) == filter) {
             // (S5: a note of the dot's own, `DotNote::Other`, states the dot's effects.)
@@ -6306,7 +6347,13 @@ fn stroke_cell<'a>(
             let entry = place.cell_before.iter().filter(|((l, r), _)| l == source && *r > row).min_by_key(|((_, r), _)| *r)
                 .and_then(|(_, &pt)| table.row_plan_cell(body.function, col, pt)).filter(|&o| matches_state(o));
             let fields: Vec<PlaceId> = body.model.sites.places[place.place_ix.0 as usize].typed.iter().flat_map(|p| table.fields_of(body.function, p)).collect();
-            if let (Some(o), Some(e)) = (own, entry) { if alternatives_join(o, e, &fields) { return entry; } }
+            // (NC9: the sampled alternative's cell can be on the leg above
+            // the arm, `if let (x, _) | (_, x) = u` whose arm's leg starts
+            // past the pattern's row: the latest one at or before the row
+            // on a leg drawn on this lane.)
+            let sampled = own.or_else(|| place.cell_after.iter().filter(|((l, r), _)| *r <= row && lane_of(l, *r) == *leg)
+                .max_by_key(|((_, r), _)| *r).and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o)));
+            if let (Some(o), Some(e)) = (sampled, entry) { if alternatives_join(o, e, &fields) { return entry; } }
         }
         if let Some(arm) = undivided_arm_cell(body, table, place, col, source, row, lane_of).filter(|&o| matches_state(o)) {
             return Some(arm);
@@ -7892,7 +7939,76 @@ fn stroke_title(
     through: usize,
 ) -> String {
     let title = stroke_title_inner(body, vd, columns, place, rap, leg, row, state, shown_state, lane_of, source, entering, gives_value, through);
-    explain_vague(body, &vd.state_table, place, rap, leg, row, through, state, title)
+    let title = explain_vague(body, &vd.state_table, place, rap, leg, row, through, state, title);
+    match dead_reference_arm(body, &vd.state_table, place, rap, leg, row, through, state) {
+        // (NC13: what the reference permits is said for the paths that use
+        // it, not on this arm's rows; what it refers to stays true.)
+        Some(arm_leg) => {
+            let n = styled_name_html(rap.name());
+            let name = rap.name().to_owned();
+            // (REF.R1: the sentence it replaces said shared or mutable.)
+            let permits = [(true, hm_ref_permits(&name, true)), (false, hm_ref_permits(&name, false))];
+            let found = permits.iter().find_map(|(m, ps)| ps.iter().find(|p| title.starts_with(p.as_str())).map(|p| (*m, p)));
+            let kind = match found { Some((true, _)) => "mutable reference", Some((false, _)) => "shared reference", None => "reference" };
+            let said = format!("On {}, the {kind} {n} holds here is not used again. Its line goes on because {n} is still used on another path", path_phrase(body, &arm_leg));
+            match found {
+                Some((_, p)) => format!("{said}{}", &title[p.len()..]),
+                None => format!("{said}. {title}"),
+            }
+        }
+        None => title,
+    }
+}
+
+/// What a live reference's line says it permits (`hover_messages`), for
+/// either referent type.
+fn hm_ref_permits(name: &String, mutable: bool) -> Vec<String> {
+    use crate::svg_generator::hover_messages as hm;
+    [true, false].into_iter().map(|copy| if mutable { hm::state_mut_ref_full_privilege(name, copy) } else { hm::state_static_ref_full_privilege(name, copy) }).collect()
+}
+
+/// NC13: a reference drawn undivided through a conditional (D9, m167: its
+/// last use on one arm's path doesn't divide it) is drawn live for the
+/// paths that still use it. Over the rows of an arm on whose path the
+/// reference it holds is no longer used (NLL liveness: its value is dead
+/// there, whether or not the place gets another value later), which run
+/// only on that path, while another arm's path uses it: that arm's leg.
+fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint, leg: &Leg, row: usize, through: usize, state: &Permission) -> Option<Leg> {
+    if !rap.is_ref() || state.reference_live != Some(true) { return None; }
+    let rows = row..through.max(row + 1);
+    place.plan.branches.iter().filter(|(_, b)| !b.forks && b.parent == *leg).find_map(|(key, branch)| {
+        let arm = branch.arms.iter().find(|a| a.rows.is_some_and(|(lo, hi)| lo <= row && rows.end <= hi))?;
+        if branch.arms.iter().any(|o| o.index != arm.index && o.rows.is_some_and(|(lo, hi)| lo < rows.end && row < hi)) { return None; }
+        let arm_leg = leg.child(*key, arm.index);
+        let ivs = place.legs.get(&arm_leg)?;
+        // (The line goes on for another arm whose path uses the reference:
+        // MIR liveness of the slot (not the loans it still holds) on the
+        // real edge into that arm's own first block
+        // (`ArmBoundaries::real_entry`), where taking the arm has already ended what
+        // only the other paths use. Without that cell, at a point observed
+        // on that arm's legs, before one of its rows but its last (the
+        // join's, where a parameter's reference can be live only for the
+        // caller), that no leg outside the arm shares: a shared one, the
+        // switch's, carries the liveness before the switch.)
+        let column = place_column(body, place);
+        let used_elsewhere = branch.arms.iter().filter(|o| o.index != arm.index).any(|o| {
+            let o_leg = leg.child(*key, o.index);
+            let entry = place.arm_real.get(&(*key, o.index)).and_then(|hir| table.row_plan_arm_real(body.function, column,
+                crate::facts::SourceArm { branch: *hir, index: o.index })).and_then(|c| c.cell.ok());
+            if let Some(c) = entry {
+                return c.reference_used_later() == Some(true);
+            }
+            let shared: Vec<_> = place.cell_before.iter().filter(|((l, _), _)| !l.starts_with(&o_leg)).map(|(_, pt)| *pt).collect();
+            o.rows.is_some_and(|(lo, hi)| place.cell_before.iter()
+                .filter(|((l, r), pt)| l.starts_with(&o_leg) && lo <= *r && *r < hi && !shared.contains(pt))
+                .any(|(_, pt)| table.row_plan_cell(body.function, column, *pt)
+                    .is_some_and(|c| permission_of(c.cell).reference_live == Some(true))))
+        });
+        (used_elsewhere && rows.clone().all(|r| {
+            let mut on = ivs.iter().filter(|iv| iv.from <= r && r <= iv.to).peekable();
+            on.peek().is_some() && on.all(|iv| iv.state.reference_live == Some(false))
+        })).then_some(arm_leg)
+    })
 }
 
 /// txp1 classes 1 and 2: a stroke's or slant's title that says only "Part
@@ -8026,6 +8142,7 @@ fn moved_part_title(
     let mut moves: Vec<(PlacePhrase, Option<String>, usize, Option<PlaceId>, (bool, Option<PlacePhrase>))> = Vec::new();
     let mut contents = false;
     let mut alternative = false;
+    let mut said_rows: BTreeSet<usize> = BTreeSet::new();
     for r in &body.model.arrow_records {
         let to = match &r.arrow {
             Arrow::Move { to, .. } => Some(to),
@@ -8050,6 +8167,7 @@ fn moved_part_title(
             Some(t) => endpoint_destination(&body.model, t).map(|d| styled_name_html(&d)),
         };
         let row = arrow_row(&r.arrow);
+        said_rows.insert(r.at.and_then(|at| body.let_else_stores.iter().find(|s| s.at == at)).map_or(row, |s| s.pattern_row));
         alternative |= r.at.is_some_and(|at| alternative_move_at(body, at));
         if !moves.iter().any(|(p, d, w, _, _)| p.to_plain() == phrase.to_plain() && *d == dest && *w == row) {
             let reference = r.value_type.is_some_and(|t| t.reference.is_some());
@@ -8061,6 +8179,9 @@ fn moved_part_title(
     }
     let row = moves.first()?.2;
     if moves.iter().any(|m| m.2 != row) { return None; }
+    // (c6_08: a `let … else` binding's move is drawn past its `else`
+    // block, rule 4; it runs at its pattern, which is the line named.)
+    let said_row = match said_rows.iter().collect::<Vec<_>>().as_slice() { [only] => **only, _ => row };
     // (Two parts into one destination are alternatives, an or-pattern's
     // `Ok(s) | Err(s)`: only one runs, which the stroke can't say.)
     if moves.iter().enumerate().any(|(i, a)| moves[i + 1..].iter().any(|b| a.1.is_some() && a.1 == b.1)) { return None; }
@@ -8107,7 +8228,7 @@ fn moved_part_title(
     }).collect();
     // (The established sentence first, then which part, D20: "Part of k2
     // may have been moved out, …. At L8, the Some payload of k2 …".)
-    Some(format!("{}. At L{row}, {}", hm::state_unnamed_part(rap.name(), maybe), items.join(" and ")))
+    Some(format!("{}. At L{said_row}, {}", hm::state_unnamed_part(rap.name(), maybe), items.join(" and ")))
 }
 
 #[allow(clippy::too_many_arguments)]

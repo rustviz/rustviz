@@ -1679,8 +1679,10 @@ pub(crate) enum DotNote {
     Other(String),
     UnreachedScopeExit,
     /// A `let … else` binding's store, which runs only on the path where
-    /// the pattern matched (N2).
-    LetElseSuccess,
+    /// the pattern matched (N2). With the line of its pattern, as the code
+    /// panel numbers it, where that isn't the row it is drawn on (c6_08:
+    /// rule 4 draws it past the `else` block).
+    LetElseSuccess(Option<usize>),
 }
 
 impl DotNote {
@@ -1693,7 +1695,8 @@ impl DotNote {
             DotNote::UnreachedScopeExit if !super::timeline_panel::single::unwind_notes() =>
                 "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs.".to_owned(),
             DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
-            DotNote::LetElseSuccess => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
+            DotNote::LetElseSuccess(None) => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
+            DotNote::LetElseSuccess(Some(line)) => format!("{}The pattern is matched at L{line}; this is drawn here, where the `let … else` statement ends.", LET_ELSE_SUCCESS_TOOLTIP),
         }
     }
 }
@@ -1701,7 +1704,7 @@ impl DotNote {
 /// A dot's tooltip with its approximation notes, each on a line of its
 /// own after the events' text (which stays as it was).
 pub(crate) fn with_approx_notes(title: String, notes: &[DotNote]) -> String {
-    let qualifies = |note: &DotNote| matches!(note, DotNote::UnreachedScopeExit | DotNote::LetElseSuccess);
+    let qualifies = |note: &DotNote| matches!(note, DotNote::UnreachedScopeExit | DotNote::LetElseSuccess(_));
     let mut lines: Vec<_> = notes.iter().filter(|n| qualifies(n)).map(DotNote::text).collect();
     if !title.is_empty() {
         lines.push(title);
