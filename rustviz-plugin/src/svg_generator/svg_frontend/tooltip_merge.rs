@@ -43,7 +43,7 @@ pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> (Vec<String>, Vec
             Seg { tokens: tokens.0, qualifier: qualifier.clone(), text: c.text.clone() }
         })
     }).collect();
-    let hoist = notes.len() > 1 && notes.iter().all(|n| n.bullet && !n.suffix_qualifier && !n.qualifiers.is_empty() && n.qualifier_key() == notes[0].qualifier_key());
+    let hoist = notes.len() > 1 && notes.iter().all(|n| n.bullet && !n.leg_qualifier && !n.qualifiers.is_empty() && n.qualifier_key() == notes[0].qualifier_key());
     let lead = hoist.then(|| {
         let head = render_qualifiers_head(&notes[0].qualifiers);
         for n in &mut notes { n.qualifiers.clear(); }
@@ -74,11 +74,11 @@ fn covers(a: &Statement, b: &Statement) -> bool {
 }
 
 fn arms_only(stmt: &Statement) -> bool {
-    !stmt.suffix_qualifier && stmt.qualifiers.iter().all(PathQualifier::is_arm)
+    !stmt.leg_qualifier && stmt.qualifiers.iter().all(PathQualifier::is_arm)
 }
 
 fn chain_test_only(stmt: &Statement) -> bool {
-    !stmt.suffix_qualifier && !stmt.qualifiers.is_empty() && stmt.qualifiers.iter().all(PathQualifier::is_chain_test)
+    !stmt.leg_qualifier && !stmt.qualifiers.is_empty() && stmt.qualifiers.iter().all(PathQualifier::is_chain_test)
 }
 
 fn join_stmts(notes: &mut [Statement], gone: &mut [bool], keep: usize, other: usize) {
@@ -137,7 +137,7 @@ fn subsume(notes: &mut Vec<Statement>) {
         }
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| matches!(&s.kind, StmtKind::LendTo { place: p, call: Some(c), through: false } if *p == place && *c == call)) {
             join_stmts(notes, &mut gone, j, i);
-            if notes[j].suffix_qualifier { notes[j].suffix_qualifier = false; }
+            if notes[j].leg_qualifier { notes[j].leg_qualifier = false; }
         }
     }
 
@@ -298,9 +298,9 @@ fn guard_edge(a: &Statement, b: &Statement) -> Option<String> {
     // (txfix2: the same effect on a guarded arm's path and on its guard's
     // false path, the guard's temporary dropped on each edge out of it.)
     if let ([PathQualifier::Arm { plain, .. }], [q]) = (a.qualifiers.as_slice(), b.qualifiers.as_slice()) {
-        if q.guard_false_arm() == Some(plain.as_str()) && !b.suffix_qualifier { return q.guard_false_test().map(str::to_owned); }
+        if q.guard_false_arm() == Some(plain.as_str()) && !b.leg_qualifier { return q.guard_false_test().map(str::to_owned); }
     }
-    if !a.qualifiers.is_empty() || a.suffix_qualifier || b.suffix_qualifier || !matches!(a.kind, StmtKind::NoLongerBorrowed { .. }) { return None; }
+    if !a.qualifiers.is_empty() || a.leg_qualifier || b.leg_qualifier || !matches!(a.kind, StmtKind::NoLongerBorrowed { .. }) { return None; }
     match b.qualifiers.as_slice() { [q] => q.guard_false_test().map(str::to_owned), _ => None }
 }
 
@@ -324,14 +324,14 @@ fn merge_paths(notes: &mut Vec<Statement>) {
             }
             if let Some(test) = guard_edge(prev, &note).or_else(|| guard_edge(&note, prev)) {
                 prev.qualifiers.clear();
-                prev.suffix_qualifier = false;
+                prev.leg_qualifier = false;
                 let base = no_period(&render_clauses(&prev.clauses)).to_owned();
                 let guard = if test.is_empty() { "the guard".to_owned() } else { format!("the guard {test}") };
                 prev.clauses = vec![Clause::made_from(format!("{base} on either path out of {guard}."), prev.clauses.iter())];
                 continue;
             }
-            if prev.qualifier_key() != note.qualifier_key() && prev.suffix_qualifier {
-                prev.suffix_qualifier = false;
+            if prev.qualifier_key() != note.qualifier_key() && prev.leg_qualifier {
+                prev.leg_qualifier = false;
                 if let Some(last) = prev.clauses.last_mut() {
                     if !last.text.trim_end().ends_with(['.', '?', '!']) { last.text = format!("{}.", last.text.trim_end()); }
                 }
@@ -444,15 +444,16 @@ mod tests {
     }
 
     #[test]
-    fn implicit_else_suffix_merges_with_a_written_path() {
+    fn implicit_else_leg_path_merges_with_a_written_path() {
         let t = c("(temporary)");
         let stmts = vec![
-            Statement::plain(format!("{t}, the temporary created by make(), is dropped here.")).with_suffix_qualifier(PathQualifier::arm("If", "If")),
-            Statement::plain(format!("{t}, the temporary created by make(), is dropped here.")).with_suffix_qualifier(PathQualifier::NoElse(NoElseKind::ConditionFalse)),
+            Statement::plain(format!("{t}, the temporary created by make(), is dropped here.")).with_leg_qualifier(PathQualifier::arm("If", "If")),
+            Statement::plain(format!("{t}, the temporary created by make(), is dropped here.")).with_leg_qualifier(PathQualifier::NoElse(NoElseKind::ConditionFalse)),
         ];
         assert_eq!(consolidate(stmts), vec![format!("On the If path and the path where the condition is false: {t}, the temporary created by make(), is dropped here.")]);
-        let alone = vec![Statement::plain(format!("{t} is dropped here.")).with_suffix_qualifier(PathQualifier::NoElse(NoElseKind::PatternNoMatch))];
-        assert_eq!(consolidate(alone), vec![format!("{t} is dropped here (on the path where the pattern doesn't match).")]);
+        let alone = vec![Statement::plain(format!("{t} is dropped here.")).with_leg_qualifier(PathQualifier::NoElse(NoElseKind::PatternNoMatch))];
+        // (txfix17: the path first, never "… (on the path where …).")
+        assert_eq!(consolidate(alone), vec![format!("If the pattern doesn't match: {t} is dropped here.")]);
     }
 
     #[test]
