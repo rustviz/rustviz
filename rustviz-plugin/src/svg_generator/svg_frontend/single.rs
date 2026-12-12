@@ -138,6 +138,16 @@ pub(crate) struct SingleBody {
     /// location (`bb3[4]`): whether it is `DerefMut`, and the type its
     /// result points to (`str` for a `String`).
     pub deref_calls: BTreeMap<Location, (bool, String)>,
+    /// sbsO C050: the `deref_calls` whose HIR expression is a written
+    /// dereference, `*h.a` (an overloaded `UnOp::Deref`), not a deref
+    /// coercion the compiler inserts.
+    pub written_derefs: BTreeSet<Location>,
+    /// sbsO C030: the `model.ends` (by index) that some path from the
+    /// function's entry reaches without passing the loan's issue, on the
+    /// edges that run (a `FalseEdge` by its real target): `let r = if left
+    /// { a } else { b };` reborrows b on one arm only, so an end of r's
+    /// loan of b after the join is that loan's on the other arm's paths only.
+    pub unissued_end_paths: BTreeSet<usize>,
     /// tr3 (sk1 follow-up 1, D23): the loans a `match` or `if let` makes
     /// for its scrutinee (`match v.as_slice()`), by loan id: the construct
     /// that holds the loan wherever an arm's binding doesn't yet, before the
@@ -2024,6 +2034,42 @@ fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     }).collect()
 }
 
+/// sbsO C030: `SingleBody::unissued_end_paths`.
+fn unissued_end_paths(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts, model: &BodyModel) -> BTreeSet<usize> {
+    use rustc_middle::mir::{BasicBlock, TerminatorKind, START_BLOCK};
+    let mut preds: BTreeMap<BasicBlock, Vec<BasicBlock>> = BTreeMap::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        if data.is_cleanup { continue; }
+        let succs: Vec<BasicBlock> = match data.terminator().kind {
+            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![real_target],
+            _ => data.terminator().successors().collect(),
+        };
+        for s in succs { preds.entry(s).or_default().push(bb); }
+    }
+    model.ends.iter().enumerate().filter_map(|(i, end)| {
+        let issue = facts.loans.iter().find(|l| l.loan == end.loan)?.issue?;
+        let at = end.occurrence.at;
+        if body.basic_blocks[at.block].is_cleanup || issue.block == at.block && issue.statement_index <= at.statement_index { return None; }
+        if at.block == START_BLOCK { return Some(i); }
+        let mut work: Vec<BasicBlock> = preds.get(&at.block).cloned().unwrap_or_default();
+        let mut seen = BTreeSet::new();
+        while let Some(bb) = work.pop() {
+            if !seen.insert(bb) || bb == issue.block { continue; }
+            if bb == START_BLOCK { return Some(i); }
+            work.extend(preds.get(&bb).into_iter().flatten().copied());
+        }
+        None
+    }).collect()
+}
+
+/// sbsO C050: the `Deref` / `DerefMut` calls (`deref_calls`) the student
+/// wrote as `*e`: the call's HIR node is an overloaded unary dereference.
+fn written_derefs<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeSet<Location> {
+    use rustc_utils::BodyExt;
+    deref_calls(tcx, body).into_keys().filter(|&at| matches!(tcx.hir_node(body.location_to_hir_id(at)),
+        rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Unary(rustc_hir::UnOp::Deref, _)))).collect()
+}
+
 /// tr3 (D22): each `?`'s success binding (`SingleBody::try_payloads`):
 /// the MIR locals the `?`'s desugaring declares inside its own `match`
 /// (`Continue(val) => val`), with the operand the student wrote and the
@@ -2799,6 +2845,8 @@ pub(crate) fn single_body<'tcx>(
             }).collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
+        written_derefs: written_derefs(tcx, body),
+        unissued_end_paths: unissued_end_paths(body, facts, &model),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
         guard_loans: guard_loans(tcx, body, facts),
         branch_keywords: facts.switches.iter().filter_map(|s| s.branch).filter_map(|branch| match tcx.hir_node(branch) {
@@ -5137,8 +5185,11 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     // "If `stop` is true: …", as CR23 says for ends. Inside an arm whose
     // label bkfix2 5 drops it is the only thing that qualifies the move.)
     let part_words = body.condition_parts.get(&transfer.at);
+    // (sbsO C077: an exit's condition doesn't replace the arm's label: in
+    // `return if c { b = Box::new(..); b } else { q };` the move into b
+    // runs on that `return`'s path only where c is true.)
     if let Some(cond) = exit { meta.qualifiers.push(PathQualifier::phrase(cond, cond, false)); }
-    else if !leg.is_empty() {
+    if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
         // student wrote: its arm is no label.)
         let arms: Vec<(BranchId, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
@@ -5188,6 +5239,7 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
             }
             return (base_text, meta);
         }
+        if exit.is_some() { return (base_text, meta); }
         if let Some(words) = part_words {
             meta.qualifiers.push(cond_part_qual(words));
             return (base_text, meta);
@@ -5196,6 +5248,7 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         // every arm of its leg encloses it.)
         let own_arm = !arms.is_empty() && arms.iter().all(|(branch, arm)| inside(branch, *arm));
         if hedge && !own_arm { meta.depending_on_path = true; }
+    } else if exit.is_some() {
     } else if let Some(words) = part_words {
         meta.qualifiers.push(cond_part_qual(words));
     } else if hedge {
@@ -5759,12 +5812,16 @@ fn construct_words(method: &str, expression: &str) -> String {
 /// `capture`: the call `f` the closure is passed to), as the call mark
 /// words it: "the closure passed to `f` captures x by mutable reference".
 /// The captured place is the record's (`*r` through a reference).
-fn capture_implicit(capture: &Option<String>, named: Option<&str>, from: &ResourceTy, kind: &str, shared: bool)
+/// (sbsO C020: a unique capture of a place reached through the reference
+/// `through_ref`, `self.next = …` with `self: &mut Iter`, is the closure's
+/// mutable reborrow through it, as for `*r` (rtfix1 F11): "unique
+/// immutable" is only the binding's own capture.)
+fn capture_implicit(capture: &Option<String>, named: Option<&str>, from: &ResourceTy, kind: &str, shared: bool, through_ref: bool)
     -> Option<crate::svg_generator::data::ImplicitRef> {
     capture.as_ref()?;
     Some(crate::svg_generator::data::ImplicitRef::Capture {
         place: named.map_or_else(|| from.name(), str::to_owned),
-        unique: LoanKind::from_fact(kind) == LoanKind::Unique,
+        unique: LoanKind::from_fact(kind) == LoanKind::Unique && !through_ref,
         interior_mut: shared && from.extract_rap().is_some_and(|r| r.has_interior_mut()),
     })
 }
@@ -8631,6 +8688,18 @@ fn stroke_title_inner(
         let dead = table.segment_never_runs(body.function, row);
         let staged = place.boundaries.iter().filter_map(|b| b.staged.map(|sb| (b.row, sb)))
             .find(|(from, sb)| *from <= row && row < sb.row);
+        // (sbsO C006: past a `break 'blk m;` row, the rows the stroke
+        // stands for run only on the path that didn't break, `drop(m);`
+        // before the tail `String::new()`: that path has no block value
+        // until the later staged mark produces it.)
+        let pending = staged.filter(|(from, _)| body.exits.get(from).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakBlock | Exit::BreakLoop))))
+            .and_then(|(_, sb)| place.boundaries.iter().filter_map(|b| b.staged.map(|o| (b.row, o)))
+                .filter(|(at, o)| row < *at && o.row == sb.row).map(|(at, _)| at).min().map(|at| (sb, at)));
+        if let Some((sb, _)) = pending {
+            let copy = table.place_value_type(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).is_some_and(|t| t.copy);
+            let title = crate::svg_generator::hover_messages::staged_binding_pending(rap.name(), staged_pattern(body, sb), binding_value(rap, copy).0, sb.init);
+            return if table.segment_never_runs(body.function, row) { titles::unreachable_title(true, &title) } else { title };
+        }
         if let Some((_, sb)) = staged {
             let copy = table.place_value_type(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).is_some_and(|t| t.copy);
             // (What the arm's reference refers to, as the binding's would say.)
@@ -8681,6 +8750,41 @@ fn stroke_title_inner(
         c
     });
     let obs = match (&hedged, obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
+    // (sbsO C038: a trunk stroke that runs on through a join inside its
+    // rows, where a path that skipped a part's move comes back, `break
+    // 'blk` before `s3 = p.b`: from that join on, the part may still be
+    // there, as the table's snapshots on the stroke's later rows say. The
+    // stroke says what holds on all of its rows.)
+    // (sbsO C038: a trunk stroke that runs on through a join inside its
+    // rows, where a path that skipped a part's move comes back, `break
+    // 'blk` before `s3 = p.b`: from that join on, the part may still be
+    // there, as that part's own column's trunk cells say ("maybe" entering
+    // a later row of the stroke). The stroke says what holds on all of its
+    // rows.)
+    let span_hedged: Option<crate::facts::table::Cell> = obs.and_then(|o| o.cell.ok())
+        .filter(|c| leg.is_empty() && titles::has_partial_move(c))
+        .and_then(|c| {
+            let parts = c.parts.as_ref()?;
+            let later: BTreeSet<String> = table.fields_of(body.function, &c.place).iter()
+                .filter_map(|f| Some((table.column_name(body.function, f)?.to_owned(), body.model.place_at(f)?)))
+                .filter(|(name, model)| parts.moved.contains(name) && model.cells.cells.iter().any(|((key, r), cell)|
+                    key.route.is_empty() && key.exit.is_none() && row < *r && *r <= through
+                    && cell.before.as_ref().is_some_and(|p| p.init == "maybe")))
+                .map(|(name, _)| name).collect();
+            (!later.is_empty()).then(|| {
+                let mut c = c.clone();
+                c.may = true;
+                if let Some(parts) = c.parts.as_mut() {
+                    let (maybe, moved): (Vec<String>, Vec<String>) = std::mem::take(&mut parts.moved).into_iter().partition(|m| later.contains(m));
+                    parts.moved = moved;
+                    parts.maybe.extend(maybe);
+                    parts.maybe.sort();
+                    parts.maybe.dedup();
+                }
+                c
+            })
+        });
+    let obs = match (&span_hedged, obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from(loan.kind) == LoanKind::Unique));
     let mut title = if unique_capture {
@@ -12361,7 +12465,19 @@ pub(super) fn call_borrow_end_text(body: &SingleBody, info: &crate::facts::schem
         Some(Lender::Column(c @ Endpoint::Place(_))) => Some(styled_name_html(body.model.endpoint_wording(c))),
         Some(Lender::Deref(c @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(body.model.endpoint_wording(c)))),
         _ => None,
-    }).or_else(|| column.map(styled_name_html))?;
+    }).or_else(|| {
+        // (A loan of what the column's reference points to, `show(x)` for
+        // `x: &String` in `for x in &xs`, whose release carries no lender
+        // (the loop reassigns x): the call borrowed `*x`, not x. k levels
+        // deep, `s.parse()` for `s: &&str`, it is the data behind `*s`; a
+        // field behind it is named by none of these: say nothing.)
+        let column = column?;
+        let Some(borrowed) = end.borrowed.as_ref()
+            .filter(|p| p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref)
+                && body.model.place_wording(&PlaceId::local(p.local)) == Some(column)) else { return Some(styled_name_html(column)) };
+        borrowed.projection.iter().all(|e| *e == crate::facts::schema::EndProjection::Deref)
+            .then(|| crate::facts::place_wording::data_behind(&styled_name_html(&format!("{}{column}", "*".repeat(borrowed.projection.len() - 1)))))
+    })?;
     let call = end.call_return.as_deref()?;
     let operator = end.why.iter().find_map(|w| match w {
         crate::facts::draw_model::EndWhy::CallReturns(_, Some(operator)) => Some(operator.clone()),

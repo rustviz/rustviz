@@ -695,7 +695,18 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     .or_else(indirect_name)
                     .or_else(|| callee_name(tcx, func, *fn_span))
             } else {
-                callee_name(tcx, func, *fn_span).or_else(indirect_name)
+                callee_name(tcx, func, *fn_span).or_else(|| {
+                    // (sbsO C035: a call through a `fn` pointer held by a
+                    // binding, `let t = f(s)` with `f: fn(String) -> String`,
+                    // is named as the call `f()`: s moves into the call and t
+                    // gets its result, nothing moves into or out of f.)
+                    let name = indirect_name()?;
+                    let through_binding = func.place().filter(|p| p.ty(body, tcx).ty.is_fn_ptr())
+                        .and_then(|operand| flow.value(operand, at))
+                        .is_some_and(|traced| matches!(traced.origin, crate::facts::flow::Origin::Place(p)
+                            if p.projection.is_empty() && facts.bindings.locals.contains_key(&p.local)));
+                    Some(if through_binding && !name.ends_with(')') { format!("{name}()") } else { name })
+                })
             };
             if let Some(raw_name) = raw_name {
                 let is_macro = macro_info.is_some() && raw_name.ends_with('!');

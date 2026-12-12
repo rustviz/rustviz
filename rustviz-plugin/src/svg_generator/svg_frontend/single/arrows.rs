@@ -1667,7 +1667,7 @@ fn build_transfer_or_borrow_event<'b>(
                 &from.extract_rap().map(|r| registered_places(vd, body.function.body, r)).unwrap_or_default()).0;
             let is_reborrow = from.is_ref() && target == BorrowTarget::Referent && capture_of.is_none();
             let of_ref_var = from.is_ref() && target == BorrowTarget::BindingSlot;
-            let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, false).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+            let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, false, from.is_ref() && matches!(target, BorrowTarget::Referent | BorrowTarget::Projected)).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                 Ingredient::Implicit(imp) => Some(imp.clone()),
                 _ => None,
             }).unwrap_or(crate::svg_generator::data::ImplicitRef::No));
@@ -1790,7 +1790,7 @@ fn build_transfer_or_borrow_event<'b>(
             let target = arrow_borrow_facts(body, &vd.state_table, arrow,
                 &from.extract_rap().map(|r| registered_places(vd, body.function.body, r)).unwrap_or_default()).0;
             let of_ref_var = from.is_ref() && target == BorrowTarget::BindingSlot;
-            let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, true).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+            let implicit = capture_implicit(&capture_of, named.as_deref(), &from, kind, true, from.is_ref() && matches!(target, BorrowTarget::Referent | BorrowTarget::Projected)).unwrap_or_else(|| anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                 Ingredient::Implicit(imp) => Some(imp.clone()),
                 _ => None,
             }).unwrap_or(crate::svg_generator::data::ImplicitRef::No));

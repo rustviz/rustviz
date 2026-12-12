@@ -1212,6 +1212,13 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
         let Some(last) = (if outlives { points.iter().rev().find(|o| !dead(o)) } else { Some(tail) }) else { continue };
         let row = last.row;
         if last.state.is_none() { continue; }
+        // (sbsO C048: nor a compiler temporary that holds nothing where the
+        // path ends: a `for` loop's iterator, dropped and its storage ended
+        // where the loop ends, or never made on this path (an inner loop's
+        // iterator on the path where the outer loop's body never runs); the
+        // function's end isn't where it ends.)
+        if !locals.is_empty() && locals.iter().all(|l| !routes.bindings.contains(l))
+            && last.state.as_ref().is_some_and(|s| s.init == "unassigned") { continue; }
         let unbound = last.at.is_some_and(|at| p.pending(at));
         // (Only where the path ends: a leg the place goes on from, on a
         // deeper arm such as a `?`'s continuing arm, isn't left here.)

@@ -4086,9 +4086,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "f is bound to a copyable value",
             "s's resource is moved",
-            "Move from s to f",
+            // (sbsO C035: s moves into the call f(s) and t gets its result;
+            // nothing moves into or out of f, which is copied.)
+            "Move from s to f()",
             "t acquires ownership of a resource",
-            "Move from f to t",
+            "Move from f() to t",
         ],
         must_not_contain: &[
             "f's value is moved",
@@ -24264,9 +24266,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // sits (and where none does) is pinned by
         // `approximation_notes_sit_on_their_constructs`.
         must_contain: &[
-            "(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)",
+            "(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column doesn't show that p points to x.)",
             "(p is a raw pointer; RustViz doesn't show this on what p points to.)",
-            "(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)",
+            "(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column doesn't show that q points to x.)",
             "(q is a raw pointer; RustViz doesn't show this on what q points to.)",
         ],
         must_not_contain: &[
@@ -27040,7 +27042,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "t holds a value that immutably borrows s's resource (t isn't a reference itself)"
             "If t holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             // D39/D57: migrated (template insert); was "t's immutable borrow ends"
-            "t's immutable borrow ends; this is the borrow of s",
+            // (sbsO C030: `t = if c { Some(&s) } else { None }`: t holds
+            // the borrow of s on the If path only; it was "t's immutable
+            // borrow ends; this is the borrow of s".)
+            "On the paths that gave t an immutable borrow of s, that borrow ends here",
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "t is bound to a value (in all branches above)"
             "Immutable borrow from s to a",
             "Immutable borrow from u to a",
@@ -27090,6 +27095,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "k's shared borrow of u ends when println! returns, if the loop ended with break Some(&u). This borrow no longer restricts access to u",
         ],
         must_not_contain: &[
+            "t's immutable borrow ends; this is the borrow of s",
             "t is initialized with a Some value",
             "m is initialized with a Some value",
             "e is initialized with a Some value",
@@ -32697,8 +32703,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "loop_break_value_local",
         // geo10: the move is now stated on the `break`'s own exit-path dot,
-        // conditioned by the break (D10) rather than by the `if` arm.
-        must_contain: &["If the loop ends through the `break` at L21: Move from j to the value being prepared for q."],
+        // conditioned by the break (D10); sbsO C077: and by the `if` arm
+        // the `break` is in (redundant here, but a conditional `break`
+        // operand needs it).
+        must_contain: &["On the If path, and if the loop ends through the `break` at L21: Move from j to the value being prepared for q."],
         must_not_contain: &["=Move from j to the value being prepared for q."],
     },
     TooltipExpect {
@@ -33209,6 +33217,116 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "fubatch4_cond_assign_ref_loop_slant",
         must_contain: &["This segment leads into the if branch. r holds an immutable reference; it can read the borrowed resource. r is a shared reference to s"],
         must_not_contain: &["r is a shared reference to s. r can refer to s or t"],
+    },
+    // sbsO (intR48 C001): `*b = *d` with d: `&mut &i32` copies the reference
+    // *d and reborrows **d (MIR `_20 = copy (*_6); _7 = &(*_20);`): what *d
+    // points to (y) is borrowed, never *d (c) itself.
+    TooltipExpect {
+        name: "advanced_deref3",
+        must_contain: &["The value *d points to is immutably borrowed by the reference stored in a through b"],
+        must_not_contain: &["The value d points to is immutably borrowed"],
+    },
+    // sbsO (intR48 C031/C081): `use_x(x)` for `x: &String` (a `for x in &v`
+    // element) passes `&*x` (MIR `_20 = &(*_17)`): the call borrowed the
+    // String behind x, not x. (The loop reassigns x, so the release has no
+    // lender of its own; the column's name alone named the wrong place.)
+    TooltipExpect {
+        name: "shapes/cr_n19_oneline_loop",
+        must_contain: &["The shared borrow of the data behind x that use_x took ends when use_x returns"],
+        must_not_contain: &["The shared borrow of x that use_x took"],
+    },
+    // sbsO (intR48 C035): `let t = f(s)` with `f: fn(String) -> String`: MIR
+    // `_4 = copy _2; _5 = move _1; _3 = move _4(move _5)`. s moves into the
+    // call and t gets its result; nothing moves into or out of f, which is
+    // copied (calling f again afterwards compiles). The call is named `f()`.
+    TooltipExpect {
+        name: "fn_pointer_local_call",
+        must_contain: &["Move from f() to t", "Move from s to f()", "No resource is dropped: its value was moved to f() at L10"],
+        must_not_contain: &["Move from f to t", "Move from s to f.", "its value was moved to f at L10"],
+    },
+    // sbsO (intR48 C050): `*h.a` is a written dereference (MIR
+    // `<ManuallyDrop<String> as Deref>::deref(move _36)` at the `*`), not a
+    // deref coercion: without the `*` the program doesn't compile (E0277).
+    TooltipExpect {
+        name: "manually_drop_local",
+        must_contain: &["The borrow goes through `Deref` to the String inside h.a"],
+        must_not_contain: &["Through a deref coercion, the reference passed on points to the data h.a dereferences to"],
+    },
+    // sbsO (intR48 C096): `&mut x as *mut i32` is drawn on x's column as the
+    // brief `&mut x` borrow it is made from (MIR `_3 = &mut _1; _2 = &raw mut
+    // (*_3)`), so the column doesn't "show nothing": what it doesn't show is
+    // that p points to x.
+    TooltipExpect {
+        name: "unsafe_raw_ptr",
+        must_contain: &["(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column doesn't show that p points to x.)"],
+        must_not_contain: &["so x's column shows nothing here"],
+    },
+    // sbsO (intR48 C038): p's L13-16 stroke runs past the L15 join that the
+    // `break 'blk` at L11 reaches with p.b still there (MIR: the drop flag of
+    // p.b is cleared only on the L13 path; at scope end `drop((_1.1))` runs
+    // under it). Over the stroke p.b *may* have been moved, and it is dropped
+    // at the end if it is still there: "nothing is left in p to drop" was false.
+    TooltipExpect {
+        name: "geometry_1907/rv3_1907_1127_07_line_starts_nowhere",
+        must_contain: &["p is partially moved: p.a was moved out and p.b may have been, so p can't be used as a whole, nor can any of its fields"],
+        must_not_contain: &["p.a and p.b were moved out, so neither p nor any of its fields can be used; nothing is left in p to drop"],
+    },
+    // sbsO (intR48 C065): `h = if c && d { drop(h); H(&a) } else { H(&a) };`
+    // assigns h on every path after the join (MIR `_5 = move _8`), so h is
+    // usable after the row (reading h right after the `;` compiles): it may
+    // have been moved out only until that assignment.
+    TooltipExpect {
+        name: "rv3_1916_drop_holder_short_circuit",
+        must_contain: &["h may have been moved out where the branches join, until it is assigned again on this row"],
+        must_not_contain: &["^h may have been moved out, so it can't be used here"],
+    },
+    // sbsO (intR48 C077): `return if c { b = Box::new(..); b } else { q };`:
+    // the `return` at L5 is reached with c false too (MIR `switchInt(move
+    // _10) -> [0: bb8, ..]`, bb8 returns q without assigning b). The move
+    // into b is on the If path of that return only.
+    TooltipExpect {
+        name: "rv3_issues/1787_box_emptied_return_if",
+        must_contain: &["On the If path, and if the function returns through the `return` at L5: Move from the value returned by Box::new to b"],
+        must_not_contain: &["^If the function returns through the `return` at L5: Move from the value returned by Box::new to b"],
+    },
+    // sbsO (intR48 C020): the closure writes `self.next` through `self:
+    // &mut Iter` (MIR `_4 = &mut ((*_1).0)`; capture analysis `self[Deref,
+    // (0, 0)] -> Mutable`): a mutable reborrow through self, as rtfix1 F11
+    // words `*r`. A unique immutable borrow is only a binding's own capture.
+    TooltipExpect {
+        name: "cursor_for_list_iter_2023",
+        must_contain: &["The closure passed to map captures self.next by mutable reference",
+            "self.next is mutably borrowed by the closure passed to map through self; self.next can't be used while the borrow is live"],
+        must_not_contain: &["captures self.next by unique immutable reference", "self.next is captured by a unique immutable borrow"],
+    },
+    // sbsO (intR48 C030): `let r = if left { a } else { b };` reborrows *b
+    // on the else arm only (MIR `_5 = copy _1` vs `_5 = &(*_7)`); last = r
+    // reaches L8 on the `left` path too, holding no borrow of b's data. The
+    // end names the lender only for the paths that made the loan.
+    TooltipExpect {
+        name: "edition2024/progen_1906_edge_holders",
+        must_contain: &["On the paths that gave last an immutable borrow of the data behind b, that borrow ends here"],
+        must_not_contain: &["last's immutable borrow ends; this is the borrow of the data behind b"],
+    },
+    // sbsO (intR48 C006): after `if c { break 'blk m; }` at L57 the rows down
+    // to the tail `String::new()` at L59 run only on the path that didn't
+    // break, where no block value exists yet (MIR: `drop(m)` then `_2 =
+    // String::new()`). The old wording ("The block's value owns a resource;
+    // r is initialized with it when the block ends") is true on r's L59-60
+    // stroke, so it can't be forbidden as text here; the new sentence
+    // appears only on the L57-59 strokes.
+    TooltipExpect {
+        name: "block_break_local_1288",
+        must_contain: &["On the path that didn't take the `break` above, the block's value isn't produced yet; when it is, it owns a resource, and r is initialized with it when the block ends"],
+        must_not_contain: &[],
+    },
+    // sbsO (intR48 C048): the `for` loop's iterator is dropped and its storage
+    // ends where the loop ends (MIR `drop(_7)`, `StorageDead(_7)` at the
+    // loop's `}`); the function's closing brace isn't where it ends.
+    TooltipExpect {
+        name: "loop_runs_on_1057",
+        must_contain: &["(temporary), the `for` loop's iterator (the temporary created by the for loop over v), is dropped here, when the `for` loop ends"],
+        must_not_contain: &["The temporary created by the for loop over v ends here"],
     },
 ];
 
@@ -49445,9 +49563,9 @@ fn approximation_notes_sit_on_their_constructs() {
             ("(The RwLock stays locked for writing until the guard that write returns is dropped; RustViz doesn't draw the lock.)", &["*l.write().unwrap() += r;"]),
         ]),
         ("approx_raw_pointer_194", &[
-            ("(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)", &["let p = &mut x as *mut i32;"]),
+            ("(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column doesn't show that p points to x.)", &["let p = &mut x as *mut i32;"]),
             ("(p is a raw pointer; RustViz doesn't show this on what p points to.)", &["*p = 2;"]),
-            ("(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)", &["let q = &x as *const i32;"]),
+            ("(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column doesn't show that q points to x.)", &["let q = &x as *const i32;"]),
             ("(q is a raw pointer; RustViz doesn't show this on what q points to.)", &["let y = unsafe { *q };"]),
         ]),
         ("approx_method_chain_687", &[
@@ -54452,15 +54570,18 @@ fn conditional_reborrow_reaches_outer_slot_1884() {
 }
 
 fn assert_alternative_end(svg: &str, holder: &str, fork: usize, overwrite: usize, lenders: &[&str]) {
-    let clause = format!("{holder}'s immutable borrow ends");
+    // (sbsO C030: the holder got each lender's loan on some paths only, so
+    // each end names its lender for those paths; "H's immutable borrow
+    // ends; this is the borrow of L" was false on the other lenders' paths.)
+    let clause = "that borrow ends here";
     let dots = |row| rv_elements(svg, &format!("{holder}@L{row}:dot:"));
     let at_fork = dots(fork);
-    assert_eq!(at_fork.iter().filter(|d| d.1.contains(&clause)).count(), 1,
+    assert_eq!(at_fork.iter().filter(|d| d.1.contains(clause)).count(), 1,
         "one dot for the previous reference at the fork");
-    assert_eq!(at_fork.iter().map(|d| d.1.matches(&clause).count()).sum::<usize>(), lenders.len());
+    assert_eq!(at_fork.iter().map(|d| d.1.matches(clause).count()).sum::<usize>(), lenders.len());
     for lender in lenders { check_review_tip(svg, &format!("{holder}@L{fork}:dot:"),
-        &[&format!("{clause}; this is the borrow of {lender}")], &[]); }
-    assert!(dots(fork).iter().all(|d| !d.1.contains("immutable borrow of ")));
+        &[&format!("On the paths that gave {holder} an immutable borrow of {lender}, {clause}")],
+        &[&format!("{holder}'s immutable borrow ends; this is the borrow of {lender}")]); }
     assert!(dots(overwrite).iter().all(|d| !d.1.contains("borrow ends") && !d.1.contains("borrow of ")));
     assert!(dots(overwrite).iter().any(|d| d.1.contains("immutably borrows a resource")));
 }
@@ -57725,7 +57846,9 @@ fn opaque_fork_result_names_each_possible_referent_1884() {
     // unqualified claim, which says wr did refer to v.
     let wr = tooltip_of_id(&svg, "wr@L15:dot:acquire").expect("wr@L15");
     assert!(wr.contains("The borrow checker keeps t and v borrowed while wr is in use"), "{wr}");
-    for (from, to, row) in [("inputs", "route", 14), ("route", "wr", 15)] {
+    // (sbsO C035: route is a fn-pointer parameter; inputs moves into the
+    // call route(..) and wr gets its result: the call is named route().)
+    for (from, to, row) in [("inputs", "route()", 14), ("route()", "wr", 15)] {
         assert_eq!(rv_elements(&svg, &format!("{from}>{to}@L{row}:arrow:move")).len(), 1, "{from}>{to}@L{row}");
     }
     for lender in ["v", "t"] {
@@ -66261,7 +66384,8 @@ fn tr1_indirect_call_has_receipt() {
     let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
     let facts = rv.facts().unwrap();
     let checked = common::contract::check("rv3_transfer_destinations_tr1", &rv.timeline_panel_string(), &facts["contract"]);
-    let arrows: Vec<_> = checked.iter().filter(|j| j.elem == "arrow" && j.var == "f").collect();
+    // (sbsO C035: f is a fn-pointer local; the arrows leave the call, f().)
+    let arrows: Vec<_> = checked.iter().filter(|j| j.elem == "arrow" && j.var == "f()").collect();
     assert!(!arrows.is_empty());
     assert!(arrows.iter().all(|j| j.missing.iter().all(|q| q.0 != "ARROW.R1")), "{arrows:?}");
 }
@@ -66421,8 +66545,9 @@ fn single_intu5_transport_on_an_exit_dot_keeps_its_path() {
     for (fixture, var, line, clause) in [
         // (vfix14a2 NC5: L47 holds `break s` and `break String::new()`; the
         // call's value is the second's, taken when d is false.)
-        ("loop_break_join_1296", "t", 47, "If d is false and the loop ends through the `break` at L47:C38: the value being prepared for t receives the value returned by String::new"),
-        ("edition2024/rv3_1969_00113", "s5", 33, "If the block ends through the `break` at L33: the value being prepared for s5 receives the value returned by String::from"),
+        // (sbsO C077: the arm qualifier, then the exit's condition.)
+        ("loop_break_join_1296", "t", 47, "On the If / Else path, and if d is false and the loop ends through the `break` at L47:C38: the value being prepared for t receives the value returned by String::new"),
+        ("edition2024/rv3_1969_00113", "s5", 33, "On the If path, and if the block ends through the `break` at L33: the value being prepared for s5 receives the value returned by String::from"),
     ] {
         let rv = run_with_local_backend(fixture);
         let svg = rv.timeline_panel_string();
@@ -68954,12 +69079,13 @@ fn single_fx4_question_mark_success_qualifier() {
 /// bare "(temporary), a temporary value, ends here".
 #[test]
 fn single_intt_temporary_end_dot_names_its_creator() {
-    for (fixture, id, must) in [
-        ("breakless_loop_return_1041", "(temporary)@L84:dot:owner_go_out_of_scope", "The temporary created by the for loop over v ends here"),
-    ] {
-        let svg = run_with_local_backend(fixture).timeline_panel_string();
-        check_review_tip(&svg, id, &[must], &["a temporary value, ends here", "goes out of scope"]);
-    }
+    // (sbsO C048: `infor`'s `for` iterator is dropped at the loop's `}`,
+    // L82 (MIR `drop(_7)`, `StorageDead(_7)` there); the function's end, L84,
+    // isn't where it ends: no end mark there. Its L82 drop names its creator.)
+    let svg = run_with_local_backend("breakless_loop_return_1041").timeline_panel_string();
+    assert!(rv_elements(&svg, "(temporary)@L84:dot:").is_empty(), "the `for` iterator ends at L82, not at the function's end");
+    check_review_tip(&svg, "(temporary)@L82:dot:", &["(temporary), the `for` loop's iterator (the temporary created by the for loop over v), is dropped here, when the `for` loop ends"],
+        &["a temporary value, ends here", "goes out of scope"]);
     // cxrt1 F3: rustc drops this String at L34's statement end, before
     // the next assertion. The old L35 pin required a second, false end.
     let svg = run_with_local_backend("rv3_review_copy_try").timeline_panel_string();
@@ -77225,8 +77351,10 @@ fn txfix11_r45_c058_1823_o9_shared_ref_relies_on_mut_borrow() {
         &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
         &["mutably borrows a9"]);
     cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9@L98:dot:",
-        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
-        &["o9's mutable borrow ends"]);
+        // (sbsO C030: `Some(if flag { downgrade(&mut a9) } else { &e9 })`:
+        // o9 relies on a9's loan on the If path only.)
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; on the paths that gave o9 a borrow of a9, this is that borrow."],
+        &["o9's mutable borrow ends", "; this is the borrow of a9"]);
     cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9>a9@L98:arrow:mutable_die",
         &["The mutable borrow of a9 that o9's shared reference relies on ends."],
         &["o9's mutable borrow of a9 ends"]);
@@ -77256,8 +77384,10 @@ fn txfix11_r45_c092_1665_o9_branch_downgrade_in_some() {
         &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
         &["mutably borrows a9"]);
     cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9@L6:dot:",
-        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
-        &["o9's mutable borrow ends"]);
+        // (sbsO C030: `Some(if flag { downgrade(&mut a9) } else { &e9 })`:
+        // o9 relies on a9's loan on the If path only.)
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; on the paths that gave o9 a borrow of a9, this is that borrow."],
+        &["o9's mutable borrow ends", "; this is the borrow of a9"]);
     cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9>a9@L6:arrow:mutable_die",
         &["The mutable borrow of a9 that o9's shared reference relies on ends."],
         &["o9's mutable borrow of a9 ends"]);
@@ -77899,12 +78029,14 @@ fn vfix14a2_tips(fixture: &str, mark: Option<&str>) -> Vec<String> {
 #[test]
 fn vfix14a2_nc5_break_value_names_its_break() {
     cn2_pin("loop_break_several_values", "r@L12:dot",
-        &["If c is false and the loop ends through the `break` at L12:C34: Move from b to the value being prepared for r",
-          "If c is true and the loop ends through the `break` at L12:C16: Move from a to the value being prepared for r"],
+        // (sbsO C077: the arm the `break` is in comes first, then its
+        // condition; redundant here, needed for a conditional operand.)
+        &["On the Else path, and if c is false and the loop ends through the `break` at L12:C34: Move from b to the value being prepared for r",
+          "On the If path, and if c is true and the loop ends through the `break` at L12:C16: Move from a to the value being prepared for r"],
         &["`break` at L12: ", "`break` at L12, "]);
     cn2_pin("arrow_heads_1316", "w@L34:dot",
-        &["If the loop ends through the `break` at L34:C24: Move from a to the value being prepared for w",
-          "If the loop ends through the `break` at L34:C38: the value being prepared for w receives the value returned by String::from"],
+        &["On the 0 path, and if the loop ends through the `break` at L34:C24: Move from a to the value being prepared for w",
+          "On the 1 path, and if the loop ends through the `break` at L34:C38: the value being prepared for w receives the value returned by String::from"],
         &["`break` at L34: ", "`break` at L34, "]);
     cn2_pin("loop_break_borrow_alt", "r@b3_p0@L13:dot",
         // (intR48: txfix17 puts the path first; vfix14a2 NC5's condition and column follow it.)
@@ -77912,7 +78044,7 @@ fn vfix14a2_nc5_break_value_names_its_break() {
           "On the If path, if c is true and the loop ends through the `break` at L13:C16, the loop's value is a mutable reference"],
         &["On the Else and If paths: If the loop ends through the `break` at L13"]);
     cn2_pin("vfix14a2_nc5_break_two_calls", "w@L8:dot",
-        &["If the loop ends through the `break` at L8:C24: Move from a to the value being prepared for w"],
+        &["On the 0 path, and if the loop ends through the `break` at L8:C24: Move from a to the value being prepared for w"],
         &["`break` at L8: ", "`break` at L8, "]);
     // (Arrows carry no mark id: read every tooltip.)
     for (fixture, row) in [("rv3_issues/1794_break_value_if_drops", 5), ("vfix14a2_nc5_break_if_value", 10)] {

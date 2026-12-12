@@ -892,6 +892,26 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
     }
 }
 
+/// sbsO C006: a staged binding's stroke on the rows a `break 'blk v`
+/// left the block before, on the path that goes on: the value isn't
+/// produced there yet. `what` says what it is once produced ("owns a
+/// resource"); G6: no later row named here, the value's own mark says
+/// where it is produced.
+pub(crate) fn staged_binding_pending(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let value = match init {
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    let when = staged_binding_when(dest, pattern, init);
+    match what {
+        Some(what) => format!("On the path that didn't take the `break` above, {value} isn't produced yet; when it is, it {what}, and {when}"),
+        None => format!("On the path that didn't take the `break` above, {value} isn't produced yet; {when}"),
+    }
+}
+
 /// lfF: the no-value stroke from a staged value's mark down to where its
 /// `let` finishes: the binding doesn't exist yet (E0425); the initializer's value is
 /// held until it gets it (`staged_binding_when`), at `row`.
@@ -4929,10 +4949,12 @@ pub fn approx_note_branch_extended_temp(name: &str, code: Option<&str>, line: us
 }
 
 // On p's first dot for `let p = &mut x as *mut T;` (#194): x's column
-// shows no borrow.
+// doesn't show p's pointer. (sbsO C096: it may still show the brief
+// borrow of the reference `&mut x` the cast is made from, so the note
+// doesn't say the column "shows nothing".)
 pub fn approx_note_raw_cast(name: &str, lender: &str) -> String {
     format!(
-        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows, so {1}'s column shows nothing here.)",
+        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows, so {1}'s column doesn't show that {0} points to {1}.)",
         styled_name_html(name), styled_name_html(lender)
     )
 }

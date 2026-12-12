@@ -459,6 +459,30 @@ impl<'a> Ctx<'a> {
                         _ => self.merge_title(cell, b, before),
                     }
                 } else { self.join_title(branch, b.row, before) };
+                // (sbsO C065: a join the row's own assignment follows, `h =
+                // if c { drop(h); H(&a) } else { H(&a) };`: h may have been
+                // moved out only until that assignment, and holds a value
+                // after the row on every path, so it isn't "can't be used
+                // here".)
+                // (The place's observations after the join, in run order,
+                // up to the first on another row: one must hold the value. A
+                // join where only one branch assigned, `'blk: { if c { break
+                // 'blk; } s = p.a; }`, is followed by no assignment.)
+                let assigned_here = || {
+                    let points = self.place.observations.get(&b.leg).map(Vec::as_slice).unwrap_or(&[]);
+                    let model = &self.body.model;
+                    let b_pos = model.boundary_pos(b);
+                    let mut after: Vec<_> = points.iter().filter(|o| o.state.is_some() && match (b_pos, model.observation_pos(o)) {
+                            (Some(bp), Some(op)) => op != bp && model.exec_order.acyclic_reaches(bp, op),
+                            _ => false,
+                        }).collect();
+                    after.sort_by_key(|o| model.observation_pos(o).map(|p| model.exec_order.key(p)));
+                    after.into_iter().take_while(|o| o.row == b.row)
+                        .any(|o| o.state.as_ref().is_some_and(|s| s.init == "own"))
+                };
+                let text = if text == hm::state_maybe(name, Some("moved")) && after_cell.is_some_and(|c| c.init == Init::Own) && assigned_here() {
+                    format!("{n} may have been moved out where the branches join, until it is assigned again on this row")
+                } else { text };
                 lines.push(text);
                 // (A loan that ended on an incoming path and is lent again
                 // here, because another incoming path still carries it.)
@@ -2388,6 +2412,11 @@ impl<'a> Ctx<'a> {
                     if !kept.contains(&w) { kept.push(w); }
                 }
             }
+            // (sbsO C020: a part reached through the reference this column
+            // holds, `self.next` of `self: &mut Iter`, is captured by the
+            // closure's mutable reborrow through it, as `*r` is (rtfix1
+            // F11): the unique immutable borrow is only a binding's own.)
+            let kind = if kind == LoanKind::Unique && self.rap.is_ref() { LoanKind::Mutable } else { kind };
             let line = if kind == LoanKind::Unique {
                 let p = part_phrase_ref.as_ref().map_or_else(|| styled_name_html(part), PlacePhrase::to_html);
                 format!("{p} is captured by a unique immutable borrow in {by} through {n}; other code cannot use {p} while this capture is live")
@@ -2850,9 +2879,17 @@ impl<'a> Ctx<'a> {
         if let Some(by) = stored_through {
             if self.rap.is_ref() {
                 // (Through the lender's own reference, `*b = *d`:
-                // what it points to is borrowed.)
+                // what it points to is borrowed.) The arrow record's
+                // borrowed place names the depth: `*b = *d` with d:
+                // `&mut &i32` copies the reference *d and borrows **d,
+                // what *d points to, never *d (c) itself.
                 let what = if value_type.is_none_or(|t| !t.resource) { "value" } else { "resource" };
-                lines.push(format!("The {what} {n} points to is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
+                let pointer = self.body.model.arrow_records.iter()
+                    .filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row)
+                    .filter_map(|r| r.place_label.as_deref()?.strip_prefix('*').map(str::to_owned))
+                    .find(|x| x.trim_start_matches('*') == name.as_str())
+                    .map_or_else(|| n.clone(), |x| styled_name_html(&x));
+                lines.push(format!("The {what} {pointer} points to is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
             } else {
                 let what = if self.rap.holds_value() { "value" } else { "resource" };
                 lines.push(if mutable { format!("{n}'s {what} is mutably borrowed by {by}; {n} can't be used while the borrow is live") }
@@ -3131,7 +3168,15 @@ impl<'a> Ctx<'a> {
             // (mf6, D13, G4: where no `Deref` call carries the loan,
             // a deref coercion the compiler inserts, `&s2` as a
             // `&str`, folds into this lend: what is passed on.)
-            let text = format!("Through a deref coercion, the reference passed on points to the data {n} dereferences to, not to {n} itself");
+            // (sbsO C050: unless the holder's `Deref` call is a written
+            // `*h.a`: no coercion there, the dereference is the student's.)
+            let written = holder.call_at().filter(|at| self.body.written_derefs.contains(at)).and_then(|at| self.body.deref_calls.get(&at));
+            let text = if let Some((mutable, target)) = written {
+                let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
+                format!("The borrow goes through `{}` to the {} inside {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target))
+            } else {
+                format!("Through a deref coercion, the reference passed on points to the data {n} dereferences to, not to {n} itself")
+            };
             if !lines.contains(&text) { lines.push(text); }
         }
         // (Where the new reference goes: a call that stores
@@ -4731,10 +4776,21 @@ impl<'a> Ctx<'a> {
                 _ if info.source == LoanSource::Temporary => argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_default(),
                 _ => String::new(),
             })).filter(|l| !l.is_empty()) {
+                // (sbsO C030: where some path to this end never made the
+                // loan, `r = if left { a } else { b }` then `last = r`, the
+                // lender is named for the paths that did.)
+                let some_paths = self.body.unissued_end_paths.contains(&index);
+                let (article, k) = if info.is_some_and(|i| i.kind.is_exclusive()) { ("a", "mutable") } else { ("an", "immutable") };
                 for (text, lmeta) in &mut end_lines {
                     if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        text.push_str(&format!("; this is the borrow of {lender}"));
+                        if !some_paths {
+                            text.push_str(&format!("; this is the borrow of {lender}"));
+                        } else if text.trim_end_matches('.') == format!("{n}'s {k} borrow ends") {
+                            *text = format!("On the paths that gave {n} {article} {k} borrow of {lender}, that borrow ends here");
+                        } else {
+                            text.push_str(&format!("; on the paths that gave {n} a borrow of {lender}, this is that borrow"));
+                        }
                         lmeta.kind = StmtKind::Plain;
                     }
                 }

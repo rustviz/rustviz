@@ -27,6 +27,10 @@ pub(crate) struct DropFacts {
     /// or the caller gets, never that value itself.
     into_aggregate: BTreeSet<(Local, String)>,
     named_columns: BTreeSet<(Local, String)>,
+    /// The display names of every column, whether or not it needs drop
+    /// (sbsO C035: a `fn` pointer binding `f`, whose call `f()` must keep
+    /// its parentheses, else "moved to f" reads as a move into f).
+    column_names: BTreeSet<String>,
     /// The bindings that share a display name (`same_name_bindings`).
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
     exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
@@ -264,6 +268,7 @@ impl DropFacts {
             moves: known_moves,
             into_aggregate,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
+            column_names: facts.columns.iter().map(|c| c.name.clone()).collect(),
             same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
             exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
                 let at = ev.occurrence.exit?;
@@ -355,7 +360,7 @@ impl DropFacts {
             // (bkfix2 10: a call by its name, as the move arrow names it,
             // "moved to `push` at L4", not `push()`; a closure called
             // through a binding of that name keeps its call, `f()`.)
-            let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)).unwrap_or(to);
+            let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.column_names.contains(*call)).unwrap_or(to);
             let part = to.ends_with("()") && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned())));
             match told {
                 _ if part => format!("its value became part of the value passed to {}{line}", styled_name_html(shown)),
