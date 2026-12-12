@@ -2539,7 +2539,15 @@ fn draw_column_entry_and_exit_slants(
                 // contents of its own yet.)
                 if rap.is_ref() {
                     let own = stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row);
-                    let at_fork = reference_lenders_over(body, &vd.state_table, place, rap, lane, *row..*row + 1, &body_cols).is_none()
+                    // (fubatch4 item 1, sibling: the arm "has no contents of
+                    // its own" only where `stroke_title` found no referent for
+                    // it either: its span cell's contents, `span_lenders`, then
+                    // its rows'. A condition that assigns `r = &s` before it
+                    // turns out true gives the arm's span cell `&s`; inside a
+                    // loop the fork row's own lane can refer to s or t, which
+                    // the arm, entered only after that store, never does.)
+                    let at_fork = span_lenders(body, &vd.state_table, place, rap, lane, *row, &entry)
+                        .or_else(|| reference_lenders_over(body, &vd.state_table, place, rap, lane, *row..*row + 1, &body_cols)).is_none()
                         .then(|| reference_lenders_over(body, &vd.state_table, place, rap, &parent, *row..*row + 1, &body_cols)).flatten();
                     return match at_fork {
                         Some(ls) => {
