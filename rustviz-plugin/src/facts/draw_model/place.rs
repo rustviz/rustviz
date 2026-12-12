@@ -1294,6 +1294,18 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
                     table.row_plan_cell(function, column, s.output)
                         .is_some_and(|c| c.reference_live() == Some(true)))) { continue; }
             if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
+            // (vfix14b NC8: the two observations straddle arms drawn on
+            // their own legs, `match o { Some(x) if x.len() > 1 => { let
+            // _r2 = r; } Some(_) => { … r … } None => {} }` observed at the
+            // guard's row and next at the join: where an arm's leg still
+            // has the reference live after r1, it is used on that path,
+            // so r1 is not its last use; the arms' own marks say where it
+            // ends. Not at a fork drawn on r1 itself: there the dot names
+            // the arm that doesn't use it, or says "some paths" (rtfix1 F7).)
+            if !boundaries.iter().any(|x: &ModelBoundary| x.structure == "fork" && x.row == *r1)
+                && per_leg.iter().any(|(other, obs)| other.0.len() > label.0.len() && other.0.starts_with(&label.0)
+                && obs.iter().any(|o| o.row > *r1 && o.row < *r2
+                    && o.state.as_ref().is_some_and(|s| s.reference_live == Some(true)))) { continue; }
             boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, attachment: Some(Attachment::LivenessEnd), sites: vec![pair[0].site, pair[1].site], ..Default::default() });
         }
     }

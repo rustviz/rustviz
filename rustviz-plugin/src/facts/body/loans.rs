@@ -205,9 +205,19 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             // match's own temporary borrowed `opt`. It joins the holders
             // where its own store gives it the reference.)
             // (The single renderer's facts only: the default output is 2.x's.)
+            // (vfix14b NC15: the issuing statement writes the new reference
+            // only into its assigned place. Another place whose origin holds
+            // this loan index there holds it from an earlier execution of
+            // the same borrow, a previous pass of a loop: `keys.push(key)`
+            // of `for line in &lines { … line.split_once('=') … }` keeps
+            // last pass's `*line` loan in `keys` while this pass's
+            // `line.split_once` borrows `*line` again. It is not who takes
+            // this borrow; it joins the holders where its own store gives
+            // it the reference.)
+            let assigned_local = bd.assigned_place().local;
             storage.seek_after_primary_effect(*loc);
             for h in holders_at(p, bi) {
-                if storage.get().contains(h.local) { holders.insert(h); }
+                if storage.get().contains(h.local) && h.local == assigned_local { holders.insert(h); }
             }
         }
         // Who holds it as it is taken (the Borrow event's holder); later
@@ -453,8 +463,10 @@ pub(super) fn collect_untracked_loans<'tcx>(
         let initial_holder = direct_place.map(|p| PlaceId::new(tcx, p));
         let mut holders: BTreeSet<PlaceId> = initial_holder.iter().cloned().collect();
         if let (Some(t), Some(loc)) = (table, u.at) {
+            // (vfix14b NC15: only the assigned place receives the reference
+            // as it is taken; see `collect_tracked_loans`.)
             for h in holders_at(t.mid_index(loc), bi) {
-                holders.insert(h);
+                if h.local == u.assigned.local { holders.insert(h); }
             }
         }
         let issued_holders = holders.clone();
