@@ -49,6 +49,7 @@
 # intR46 (cx-rv3-intR46): regenerated from the merged plugin (eight rounds; no carrying baseline was regenerated since vfix3/vfix4).
 # intR47 (cx-rv3-intR47: vfix14a2, fubatch4, geo9 merged): regenerated; new fixtures fubatch4_cond_assign_ref_loop_slant, vfix14a2_nc5_break_if_value, vfix14a2_nc5_break_two_calls, vfix14a2_nc7_else_branch_lenders.
 # intR48 (cx-rv3-intR48: geo10, txfix17, txfix15, txfix16, txfix19, bkcrop1 merged): regenerated; 2355 fixtures (new: geo10_after_loop_partly), marks 215613 -> 215877. 17 fixtures rose, 28 fell; each that fell is a program geo10 (trunk strokes under a `break` arm dropped) or txfix16 (K4: one stroke per segment after a one-line join) changes (cx-rv3-intR48.report.md). 83 change only `required`, 3 of them (crfix2_strlit_arm_ref, progen_1906_closure_branch, repoint_occurrences) from txfix16's contract lists alone (visible output identical in every build).
+# intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; 2356 fixtures (new: geo11_short_circuit_temporaries), none rose, 5 fell. geo11 item 3 (C100: a temporary made and dropped in a `&&`/`||` operand is no longer forked) takes 2 marks each from xml_operand_tooltip_1049, unbound_temporary, rv3_issues/1637_drop_holder_return and edition2024/temporary_let_chain_scrutinee; txfix20 class G (a last use found on runtime paths only owes no REL.C3 row) lowers assert_macro_args_817 required 211 -> 209 (cx-rv3-intR49.report.md).
 adapter_loops_on_mut_1066	157	387
 advanced_deref	45	114
 advanced_deref2	25	64
@@ -96,7 +97,7 @@ arrow_hops_over_dots	51	118
 arrow_tail_off_source_dot	33	98
 arrow_tracks_1300	177	402
 assert_call_dot	30	78
-assert_macro_args_817	61	211
+assert_macro_args_817	61	209
 assign_arm_ref_binding_1327	37	120
 assign_block_reborrow_1486	202	539
 assign_branch_holder_1455	176	320
@@ -771,7 +772,7 @@ edition2024/scrutinee_temp_taken_chain_1367	32	62
 edition2024/shared_name_in_chain_969	148	271
 edition2024/temporary_drop_if_let_no_else	37	43
 edition2024/temporary_let_chain_partly_moved	65	111
-edition2024/temporary_let_chain_scrutinee	41	50
+edition2024/temporary_let_chain_scrutinee	39	48
 edition2024/tuple_let_chain_971	123	248
 edition2024/two_ends_one_line_still_borrowed_1440	232	521
 edition2024/value_not_resource_chain_1163	25	65
@@ -951,6 +952,7 @@ generic_by_value_ref	30	87
 generic_fn	18	44
 generic_fn_param_call	20	46
 geo10_after_loop_partly	260	426
+geo11_short_circuit_temporaries	24	34
 geometry_1907/rv3_1907_1127_04_arrow_along_leg	83	111
 geometry_1907/rv3_1907_1127_05_line_through_fork	67	136
 geometry_1907/rv3_1907_1127_07_line_starts_nowhere	36	81
@@ -1899,7 +1901,7 @@ rv3_issues/1633_mut_ref_coerced_shared_array	39	88
 rv3_issues/1634_unwrap_or_else_closure_ref	32	75
 rv3_issues/1635_transitive_outlives	19	51
 rv3_issues/1636_struct_update_same_variable	18	43
-rv3_issues/1637_drop_holder_return	53	98
+rv3_issues/1637_drop_holder_return	51	96
 rv3_issues/1638_match_mut_ref_of_ref_var	24	63
 rv3_issues/1638_match_mut_ref_of_ref_var_b	24	62
 rv3_issues/1639_try_box_deref	8	20
@@ -2342,7 +2344,7 @@ typed_table_columns	34	82
 unary_operand_copies	89	192
 unassigned_or_moved_1902	84	113
 unbound_param_drop_1243	33	64
-unbound_temporary	94	177
+unbound_temporary	92	175
 union_basic	25	52
 union_manually_drop	15	38
 union_maybe_uninit_drops_1146	141	204
@@ -2403,6 +2405,6 @@ write_after_reborrow_1516	212	582
 write_through_element_ref	80	199
 write_through_mut_ref_to_ref_897	145	376
 wt1_destructuring_lets	307	486
-xml_operand_tooltip_1049	17	32
+xml_operand_tooltip_1049	15	30
 y2_owner_value	153	353
 zero_height_bracket_1611	42	119

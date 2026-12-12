@@ -78452,7 +78452,10 @@ fn txfix19_tips(fixture: &str) -> Vec<String> {
 #[test]
 fn txfix19_value_into_passed_or_returned_aggregate_is_part_of_it() {
     let tips = txfix19_tips("borrow_struct_moved_holder");
-    assert!(tips.iter().any(|t| t.contains("A copy of r becomes part of the value returned to the caller")), "{tips:#?}");
+    // (intR49: txfix20 class C names the part where the returned transport is known: the
+    // copy is H's field r (MIR `_0 = H::<'_> { r: copy _1 }`). Same claim, more exact;
+    // txfix19's "becomes part of the value returned" is the fallback.)
+    assert!(tips.iter().any(|t| t.contains("A copy of r is returned to field r of the return value for the caller")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("A copy of r is returned to the caller")), "{tips:#?}");
     let tips = txfix19_tips("copy_sources_and_returns");
     assert!(tips.iter().any(|t| t.contains("A copy of bound, converted with as, is put into an Ok value and becomes part of the value passed to payload")), "{tips:#?}");
@@ -78668,7 +78671,9 @@ fn txfix18_c087_call_borrow_named_by_its_place() {
 // used after this point" was false on that path.
 #[test]
 fn txfix18_c098_moved_reference_not_said_unused() {
-    cn2_pin("vfix14a2_nc5_break_if_value", "a.0@L11:dot",
+    // (intR49: geo10, on the line since intR48, states the `break`'s move on its own
+    // row, L10, where MIR moves a; the sentence moved there with it. Same claim.)
+    cn2_pin("vfix14a2_nc5_break_if_value", "a.0@L10:dot",
         &["On the paths where a.0 still holds its reference after this point, that reference is not used again"],
         &["The reference a.0 holds is not used after this point"]);
 }
