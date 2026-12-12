@@ -2447,7 +2447,9 @@ fn check_book_paths(id: &str, timeline: &str) {
                 assert_eq!(line.attribute("data-rv-var"), Some("s"));
                 assert_eq!(line.attribute("data-rv-line"), Some("4"));
             }
-            assert!(geo.main_segments("s", "full_privilege").any(|(from, _)| near(from, moved)),
+            // (bkcrop1: drawn as the payload-moved value it is, dashed, not
+            // in the owner's style: `owner-style-after-payload-moved`.)
+            assert!(geo.main_segments("s", "full_privilege_uninit").any(|(from, _)| near(from, moved)),
                 "{id}: the partial span starts at the payload move");
         }
         "c10_07_longest_inner_scope" => {
@@ -2641,6 +2643,38 @@ fn check(s: &Snippet, outcome: &Outcome, failures: &mut Vec<String>) {
         ));
     }
     check_book_paths(s.id, timeline);
+    failures.extend(owner_style_after_payload_moved(s.id, timeline));
+}
+
+/// bkcrop1: a stroke that says an enum's payload was moved out ("Part of x
+/// was moved out, so x can't be used as a whole", `state_unnamed_part`),
+/// on a column whose scope end then drops nothing (nothing with a
+/// destructor is left in it), is drawn as a value that holds no resource:
+/// not in the owner's style (`full_privilege` / `partial_privilege`), which
+/// says it still holds its resource. Base drew c6_04, c6_07, c6_08, c9_01,
+/// x16 and x17's arms and lines that way.
+fn owner_style_after_payload_moved(id: &str, timeline: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(timeline).expect("validated SVG");
+    let attr = |n: roxmltree::Node, a: &str| n.attribute(a).unwrap_or_default().to_owned();
+    let line_of = |n: roxmltree::Node| attr(n, "data-rv-line").parse::<u32>().unwrap_or(0);
+    let mut out = Vec::new();
+    for n in doc.descendants().filter(|n| matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line"))
+        && matches!(n.attribute("data-rv-state"), Some("full_privilege" | "partial_privilege"))) {
+        let var = attr(n, "data-rv-var");
+        let tip = clean_tooltip(n.attribute("data-tooltip-text").unwrap_or_default());
+        if !tip.contains(&format!("Part of {var} was moved out, so {var} can't be used as a whole")) { continue; }
+        let id_root = attr(n, "data-rv-id").split("@L").next().unwrap_or_default().to_owned();
+        let empty_end = doc.descendants().filter(|d| d.attribute("data-rv-kind") == Some("dot")
+            && attr(*d, "data-rv-id").split("@L").next() == Some(id_root.as_str()) && line_of(*d) > line_of(n)
+            && attr(*d, "data-rv-event").split_whitespace().any(|e| e == "owner_go_out_of_scope"))
+            .max_by_key(|d| line_of(*d))
+            .is_some_and(|d| clean_tooltip(d.attribute("data-tooltip-text").unwrap_or_default()).contains("No resource is dropped"));
+        if empty_end {
+            out.push(format!("{id}: {} is drawn in the owner's style, but its payload was moved out and nothing is left to drop: {tip}",
+                attr(n, "data-rv-id")));
+        }
+    }
+    out
 }
 
 /// The table itself must be consistent with the files on disk.

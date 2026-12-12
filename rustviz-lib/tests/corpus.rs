@@ -62029,7 +62029,10 @@ fn trunk_payload_move_reaches_cleanup_1966() {
     let (start, end) = (point(move_mark), point(end_mark));
     // The failure edge returns. On the success edge only the payload
     // moves, and the destructor runs through drop(payload).
-    let spans = geometry.main_segments("value", "full_privilege")
+    // (bkcrop1: value holds nothing with a destructor after the payload
+    // moves, so its line is drawn in the no-resource style,
+    // `full_privilege_uninit`, not the owner's; base pinned the owner's.)
+    let spans = geometry.main_segments("value", "full_privilege_uninit")
         .filter_map(|(a, b)| (a.0 == start.0 && b.0 == end.0 && a.1 < end.1 && start.1 < b.1)
             .then_some((a.1, b.1))).collect();
     assert!(strokes_cover(spans, (start.1, end.1)),
@@ -76569,9 +76572,14 @@ fn lv1_or_pattern_part_drawn_maybe_moved() {
     assert!(t1.contains("the Some payload of t.1 may have been moved to x"), "{t1}");
     assert!(!common::svg::has_id(&svg, "t.1@L3-5:branch_line:full_privilege", true), "t.1 in the owner style");
     // (Every alternative moves a part of r: `Ok(s) | Err(s)` moves r's
-    // payload whichever matches, so r keeps the partly-moved owner style.)
+    // payload whichever matches, so r was partly moved, not "may have
+    // been". bkcrop1: the payload was all r held, nothing with a
+    // destructor is left, so r is drawn as holding no resource (the
+    // dashed style), not in the owner's style; base pinned the owner's.)
     let svg = run_with_local_backend("or_pattern_if_let").timeline_panel_string();
-    assert!(common::svg::has_id(&svg, "r@L3-5:branch_line:full_privilege", true), "r's definite partial move");
+    let r = tooltip_of_id(&svg, "r@L3-5:branch_line:full_privilege_uninit").expect("r's definite partial move");
+    assert!(r.contains("Part of r was moved out, so r can't be used as a whole"), "{r}");
+    assert!(!common::svg::has_id(&svg, "r@L3-5:branch_line:full_privilege", true), "r in the owner style");
 }
 
 // lv2 item 2: an exit's stub leaves in the state its own path has, from the

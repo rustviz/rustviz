@@ -2383,9 +2383,18 @@ fn emit_lane_span_segments(
             // matches runs, so t.1 may have been moved, as its title says,
             // though the row's cell, the second alternative's, has it moved.)
             let maybe_part = !rap.is_ref() && !at.get(&(lane.clone(), q)).is_some_and(|e| e.drop) && stroke_cell(body, &vd.state_table, place, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value)
+                // (bkcrop1: so is an enum whose payload was moved out on
+                // every path with nothing left that has a destructor to run,
+                // an `if let Some(n) = name` arm or the line after a `let
+                // Some(x) = s else`: a part with no name, `Parts` lists none,
+                // and `Cell::partial_without_drop`, `state.rs`. It holds no
+                // resource; the owner's style said it did. A payload moved
+                // out of a variant with another field that owns one,
+                // `Both(a, b)`, keeps it, as does a struct or tuple with such
+                // an enum field: it still owns its other fields.)
                 .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Partly && c.unnamed_maybe
                     || c.init == crate::facts::table::Init::Partly && c.parts.as_ref().is_none_or(|parts| parts.moved.is_empty() && parts.maybe.is_empty())
-                        && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell)
+                        && (c.partial_without_drop || entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell))
                     || c.init == crate::facts::table::Init::Partly && alternative_part_moved(body, place, p));
             for (x1, y1, x2, y2, title, part_state) in parts {
                 let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };

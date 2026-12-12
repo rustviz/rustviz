@@ -1576,7 +1576,9 @@ pub struct State {
     /// counts a path that holds a value (a write only a dead path reaches).
     #[serde(skip)]
     pub borrowck_maybe: BTreeSet<String>,
-    /// A partial value whose remaining fields have no destructor to run.
+    /// A partial value whose remaining fields have no destructor to run: one
+    /// that may have been partly moved, or (bkcrop1) an enum whose payload
+    /// was moved out on every path (`state.rs`).
     #[serde(skip)]
     pub partial_without_drop: BTreeSet<String>,
     /// For a possibly empty place, a later assignment before scope exit on
