@@ -274,6 +274,22 @@ pub(crate) fn unused_args(body: &Body<'_>) -> BTreeSet<Local> {
 
 /// The statements that read a value out of a union's field (`unsafe {
 /// w.u.a }`), by location.
+/// txfix14: the statements that store into a union's field (`d.a = 3`):
+/// the fields share the union's storage, so the store overwrites what the
+/// union held in place; it drops nothing and gives it no new resource.
+pub(crate) fn union_writes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<Location> {
+    let mut out = BTreeSet::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (statement_index, stmt) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(assign) = &stmt.kind else { continue };
+            if assign.0.iter_projections().any(|(base, elem)| matches!(elem, ProjectionElem::Field(..)) && base.ty(body, tcx).ty.is_union()) {
+                out.insert(Location { block, statement_index });
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn union_reads<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<Location> {
     let through_union = |place: Place<'tcx>| place.iter_projections().any(|(base, elem)|
         matches!(elem, ProjectionElem::Field(..)) && base.ty(body, tcx).ty.is_union());

@@ -291,18 +291,26 @@ impl<'a> Ctx<'a> {
                 let end = &self.body.model.ends[index];
                 // A read before a fork can be the last use on only one
                 // successor. Name that route even on the undivided dot.
-                let route = if end.leg == b.leg { "this path".to_owned() } else {
-                    let labels = leg_arms(&end.leg).into_iter().filter_map(|(branch, arm)|
-                        self.body.arm_labels.get(&branch)?.get(arm).cloned()).collect::<Vec<_>>();
-                    if labels.is_empty() { "one control-flow path".to_owned() }
-                    else { hm::the_arm_path(&labels.join(" / "), hm::escape_tooltip_name) }
-                };
-                let kind = if route == "this path" {
-                    StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() }
-                } else { StmtKind::Plain };
-                push_meta(&mut lines, &mut metas,
-                    format!("This is the last use of this {} in {n} on {route}.", if self.rap.is_ref() { "reference" } else { "value" }),
-                    LineMeta::kind(kind));
+                // (txfix14: by the end's own path, as its other statements
+                // name it, `end_path_qualifier`: a leg through a `let …
+                // else` names that path too, "On the If path, if the
+                // pattern doesn't match"; never the arm labels with an
+                // unlabelled branch's arm left out.)
+                let what = if self.rap.is_ref() { "reference" } else { "value" };
+                // (Else the leg's own arms, where every one has a label:
+                // an unlabelled one left out would name a wider path.)
+                let labelled = || leg_arms(&end.leg).iter().all(|(branch, arm)| self.body.path_labels.get(branch).is_some_and(|l| l.get(*arm).is_some()));
+                let qualifier = (end.leg != b.leg).then(|| end_path_qualifier(self.body, end, b.row)
+                    .or_else(|| labelled().then(|| path_qualifier(self.body, &end.leg)).flatten())).flatten();
+                if end.leg == b.leg || qualifier.is_some() {
+                    let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
+                    meta.qualifiers.extend(qualifier);
+                    push_meta(&mut lines, &mut metas, format!("This is the last use of this {what} in {n} on this path."), meta);
+                } else {
+                    push_meta(&mut lines, &mut metas,
+                        format!("This is the last use of this {what} in {n} on one control-flow path."),
+                        LineMeta::kind(StmtKind::Plain));
+                }
             }
         }
 
@@ -1337,8 +1345,9 @@ impl<'a> Ctx<'a> {
                 });
                 // (A store into a part of the place, `grid[1][0] = 7` or
                 // `*p = 2`, gives that part a new value, not the place.)
+                let union_write = b.at.is_some_and(|at| self.body.model.union_writes.contains(&at));
                 if let Some(part) = b.assigned_part.as_deref().filter(|_| !b.reassigned_value && before.is_some_and(has_value)) {
-                    lines.push(part_assigned_title(name, part));
+                    lines.push(if union_write { union_field_assigned_title(name, part) } else { part_assigned_title(name, part) });
                 } else if reassigned_val && before.is_some_and(has_value) && (self.rap.is_copy_owner() || assigned_here || b.reassigned_value) {
                     lines.push(match from {
                         Some(f) if destination_copy && whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
@@ -1463,7 +1472,12 @@ impl<'a> Ctx<'a> {
                     lines.push(format!("The value being prepared for {n} takes {what}; {n} is assigned it when the assignment finishes"));
                     return;
                 }
-                if let Some((line, meta)) = constructed.clone() {
+                // (txfix14: a store into a union's field gives the union
+                // no new resource: it overwrites its contents in place.)
+                if let Some(part) = b.assigned_part.as_deref().filter(|_| !b.reassigned_value && before.is_some_and(has_value)
+                    && b.at.is_some_and(|at| self.body.model.union_writes.contains(&at))) {
+                    lines.push(union_field_assigned_title(name, part));
+                } else if let Some((line, meta)) = constructed.clone() {
                     push_meta(lines, metas, line, meta);
                 } else if let Some(source) = self.parent_receipt(b) {
                     lines.push(format!("{}, part of {source}", hm::event_dot_acquire(name)));
@@ -4435,9 +4449,19 @@ impl<'a> Ctx<'a> {
             // (REL.R2: whose borrow ended, where nothing else on the
             // mark names it: a closure's capture passed to a call,
             // `closure apply`, is that closure's, as its lend says.)
+            // (txfix14: a loan of what a reference column points to, a
+            // closure's capture of `*s`, RFC 2229: the closure borrows the
+            // referent, never s; said once, by the line above where it
+            // names the closure.)
             if let Some(call) = info.and_then(|i| i.to_call.as_deref()).and_then(|c| c.strip_prefix("closure "))
                 .filter(|_| matches!(end.endpoint, EndEndpoint::LenderOnly)) {
-                push_end_plain(&mut end_lines, format!("The closure passed to {} no longer borrows {lent}.", styled_name_html(call)));
+                let behind = self.rap.is_ref() && info.is_some_and(|i| i.lender.starts_with('*'));
+                let what = if info.and_then(|i| i.borrowed_type).is_none_or(|t| !t.resource) { "value" } else { "resource" };
+                let lent = if behind { format!("the {what} {n} points to") } else { lent.clone() };
+                let line = format!("The closure passed to {} no longer borrows {lent}.", styled_name_html(call));
+                if !end_lines.iter().any(|(l, _)| l.contains(line.trim_end_matches('.'))) {
+                    push_end_plain(&mut end_lines, line);
+                }
             }
             // REL.C3: why it ends here, one clause per reason
             // (D2's region on the end line itself; D12 when no

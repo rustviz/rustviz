@@ -1044,6 +1044,15 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
                             let s = flow.state(&at, false, mpi).word();
                             (s != "unassigned", s == "maybe" || s == "moved")
                         }
+                        // (txfix14: a place move paths don't track, a union's
+                        // field `d.a = 3`: a store into the place its parent
+                        // already holds when the parent is initialized; it
+                        // gives that place no value of its own, D's or a
+                        // resource.)
+                        LookupResult::Parent(Some(parent)) if !lhs.projection.is_empty() => {
+                            let s = flow.state(&[loc], false, parent).word();
+                            (matches!(s, "own" | "partly"), false)
+                        }
                         LookupResult::Parent(_) => (false, false),
                     };
                     if body.local_decls[lhs.local].ty.is_ref() && reassign && lhs.projection.is_empty() {

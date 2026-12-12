@@ -767,9 +767,12 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                 let digits: String = text[i + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
                 let Ok(n) = digits.parse::<usize>() else { continue };
                 let ctx = text[..i].to_lowercase();
-                // (an exit named as a path condition, or a past row)
+                // (an exit named as a path condition, or a past row;
+                // txfix14: a path named by the `?` it returns early at, "On
+                // the early-return `?` at L14 path: …", as G3 names it)
                 if n > last && !ctx.ends_with("through the `break` at ") && !ctx.ends_with("through the `return` at ")
-                    && !ctx.ends_with("through the `continue` at ") && !ctx.ends_with("used at ") {
+                    && !ctx.ends_with("through the `continue` at ") && !ctx.ends_with("used at ")
+                    && !ctx.ends_with("early-return `?` at ") {
                     found = Some(format!("L{n}"));
                 }
             }
@@ -1594,6 +1597,8 @@ fn d58_1_another_rows_statement_is_no_later_row_claim() {
     // (Control: the same words as the mark's own still claim L10.)
     assert!(claims("later_row", &last, "• x's resource is moved to take_ownership. | • The code on L10 never runs.").is_some());
     assert!(claims("later_row", &last, "At L10: the code never runs. | x is moved at L12").is_some());
+    // (txfix14: a path named by its later `?` exit is no claim about L14.)
+    assert!(claims("later_row", &last, "• On the early-return `?` at L14 path: This is the last use of this reference in r on this path.").is_none());
 }
 
 #[test]

@@ -402,6 +402,10 @@ pub(crate) struct SingleBody {
     /// with the row of the move (`moved_into`): `_1 = Some(move _2)` gives
     /// `_2` → (`_1`, its row).
     pub moved_into: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>>,
+    /// txfix14: the whole locals each local is moved into as an operand of
+    /// an aggregate MIR builds (`_18 = Team { names: move _19, .. }` gives
+    /// `_19` → `_18`): there the value becomes a part of another.
+    pub aggregated_into: BTreeMap<rustc_middle::mir::Local, Vec<rustc_middle::mir::Local>>,
     /// home1: each call's destination local, by the call's location
     /// (`_2 = make()` gives `_2`): where a call's result first lands.
     pub call_destinations: BTreeMap<rustc_middle::mir::Location, rustc_middle::mir::Local>,
@@ -2818,6 +2822,7 @@ pub(crate) fn single_body<'tcx>(
         static_references: BTreeSet::new(),
         temp_operands: temp_operands(body, facts),
         moved_into: moved_into(tcx, body),
+        aggregated_into: aggregated_into(body),
         call_destinations: body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| match &data.terminator().kind {
             rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.projection.is_empty() =>
                 Some((body.terminator_loc(bb), destination.local)),
@@ -6729,6 +6734,25 @@ fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &End
 /// it states is true of every row it stands for (`x` lent to `y`, then
 /// kept by `z = &mut y`, with no dot of `x`'s; `h.r = &t` storing into a
 /// field of `h`).
+/// True when MIR value-flow (the model's reference contents) proves the
+/// reference `holder_places` holds on `leg` at `row` points to something
+/// other than `place` (and not to the caller's value): `*w = &t` has
+/// repointed `o` away from `s`, though the borrow checker keeps `s`
+/// borrowed while `o` is in use (o's single lifetime).
+fn holder_points_away(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, holder_places: &[PlaceId], leg: &Leg, row: usize) -> bool {
+    let Some(hp) = body.model.places.get(holder_places) else { return false };
+    let Some(Some(targets)) = reference_contents_at(hp, leg, row)
+        .or_else(|| (!leg.is_empty()).then(|| reference_contents_at(hp, &Leg::default(), row)).flatten())
+    else { return false };
+    let to_place = |t: &crate::facts::draw_model::ReferenceTarget| !t.caller && place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local));
+    // (txfix14: and it pointed to the place before, on this path: a holder
+    // that keeps the place borrowed through another reference, `z = &mut y`
+    // with `y = &x`, never pointed to it and isn't "repointed away".)
+    let before = hp.contents.iter().any(|((l, r), c)| *r < row && (l == leg || l.is_empty() || leg.0.starts_with(&l.0))
+        && c.as_ref().is_some_and(|ts| ts.iter().any(to_place)));
+    before && !targets.is_empty() && targets.iter().all(|t| !t.caller && !to_place(t))
+}
+
 fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, place: &crate::facts::draw_model::PlaceModel,
     rap: &ResourceAccessPoint, lane: &Leg) -> Vec<usize> {
     let mut seams = Vec::new();
@@ -6774,9 +6798,14 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
         return seams;
     }
     let column = place_column(body, place);
-    let mut last: Option<(BTreeSet<String>, BTreeSet<usize>)> = None;
+    let mut last: Option<(BTreeSet<String>, BTreeSet<usize>, BTreeSet<usize>, BTreeSet<String>)> = None;
     for ((_, row), cref) in place.cell_after.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)) {
         let Some(cell) = resolve_cell(table, body.function, column, *cref).and_then(|o| o.cell.ok()) else { continue };
+        // (txfix14: and where a loan's holder stops pointing to the place,
+        // `*w = &t` repointing `o` from `s`: the borrow goes on, said
+        // otherwise, `titles::planned_segment`'s `holder_repointed_away`.)
+        let away: BTreeSet<usize> = cell.lent.iter().filter(|l| !l.current_places.is_empty()
+            && holder_points_away(body, place, &l.current_places.iter().cloned().collect::<Vec<_>>(), lane, *row)).map(|l| l.loan).collect();
         let keepers: BTreeSet<String> = cell.lent.iter().filter_map(|lent| match loan_keeper(body, table, columns, lent, *row, lane, *row)? {
             Keeper::Place(h, _) | Keeper::Staged(h, _) | Keeper::Call(h) => Some(h),
             Keeper::Iterator => Some(String::new()),
@@ -6784,7 +6813,10 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
         }).collect();
         let held: BTreeSet<usize> = cell.holds.iter().copied()
             .filter(|&l| table.loan(body.function, l).is_some() && !table.static_data(body.function, l)).collect();
-        let now = (keepers, held);
+        // (txfix14: and where data a stored reference refers to is moved
+        // out, `stored_moved_components`.)
+        let gone = stored_moved_components(body, table, place, lane, *row);
+        let now = (keepers, held, away, gone);
         if last.as_ref().is_some_and(|l| *l != now) { seams.push(*row); }
         last = Some(now);
     }
@@ -7792,7 +7824,31 @@ fn deref_store_words(body: &SingleBody, holders: &[PlaceId], row: usize) -> Opti
     Some(format!("the reference stored in {} through {}", labels.into_iter().collect::<Vec<_>>().join(" or "), styled_name_html(&base)))
 }
 
-fn stored_reference_title(place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize) -> Option<String> {
+/// txfix14: whether the data a stored reference refers to has been moved
+/// out of its place on every path to `row`, by the state table (`drop(z)`
+/// after `p = Pair { y: z.as_str(), .. }`): the loan the reference holds
+/// was live across that move, so any later use of it is E0505. A move on
+/// only some paths says nothing: the loan and the move can be on different
+/// paths, and rustc accepts the later use. A caller's value or a constant
+/// is never moved here.
+fn stored_target_moved(body: &SingleBody, table: &StateTable, target: &crate::facts::draw_model::ReferenceTarget, row: usize) -> bool {
+    if target.caller || target.constant { return false; }
+    let id = PlaceId { local: rustc_middle::mir::Local::from_usize(target.place.local), projection: target.place.projection.clone() };
+    table.cell(body.function, &id, row, 0).is_some_and(|c| matches!(c.init, crate::facts::table::Init::Moved))
+}
+
+/// txfix14: the components of `place` whose stored reference refers to data
+/// moved out on every path to `row` (`stored_target_moved`).
+fn stored_moved_components(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize) -> BTreeSet<String> {
+    let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
+    place.carried_contents.get(&(leg.to_owned(), row))
+        .or_else(|| carried.and_then(|from| place.carried_contents.get(&(leg.to_owned(), from))))
+        .into_iter().flatten()
+        .filter(|c| c.targets.iter().any(|t| stored_target_moved(body, table, t, row)))
+        .map(|c| c.component.name.clone()).collect()
+}
+
+fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize) -> Option<String> {
     let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
     let mut clauses = Vec::new();
     if let Some(targets) = place.iterator_contents.get(&(leg.to_owned(), row))
@@ -7805,6 +7861,21 @@ fn stored_reference_title(place: &crate::facts::draw_model::PlaceModel, leg: &Le
         .or_else(|| carried.and_then(|from| place.carried_contents.get(&(leg.to_owned(), from)))) {
         clauses.extend(stored.iter().map(|component| {
             let targets = titles::reference_target_labels(&component.targets);
+            // (txfix14: data moved out since the reference was stored,
+            // `drop(z)`: the reference no longer refers to it; using it
+            // would be an error, E0505.)
+            let moved: Vec<&crate::facts::draw_model::ReferenceTarget> = component.targets.iter()
+                .filter(|t| stored_target_moved(body, table, t, row)).collect();
+            if !moved.is_empty() {
+                let names: Vec<String> = moved.iter().map(|t| styled_name_html(&t.place.name)).collect::<BTreeSet<_>>().into_iter().collect();
+                let several = names.len() > 1;
+                return format!("{}reference stored in {} {} {}, but {} {} been moved out since, so this reference can't be used",
+                    if component.optional { "When present, the " } else { "The " }, component.component.to_html(),
+                    if targets.len() == 1 { "referred to" } else { "could refer to" },
+                    targets.into_iter().collect::<Vec<_>>().join(" or "),
+                    crate::svg_generator::hover_messages::place_list(&names.into_iter().map(Some).collect::<Vec<_>>(), "and"),
+                    if several { "have" } else { "has" });
+            }
             format!("{}reference stored in {} {} {}", if component.optional { "When present, the " } else { "The " }, component.component.to_html(),
                 if targets.len() == 1 { "refers to" } else { "can refer to" },
                 targets.into_iter().collect::<Vec<_>>().join(" or "))
@@ -8251,12 +8322,11 @@ fn stroke_title_inner(
         let call_result_holder = |loan: usize| loan_call_result(body, loan);
         side.call_result_holder = Some(&call_result_holder);
         let holder_repointed_away = |holder_places: &[PlaceId]| {
+            // (intR46: txfix14's `holder_points_away`, which also requires
+            // that the holder pointed to the place before on this path, then
+            // txfix11's check for an earlier arm that still points here.)
+            if !holder_points_away(body, place, holder_places, leg, row) { return false; }
             let Some(hp) = body.model.places.get(holder_places) else { return false };
-            let Some(Some(targets)) = reference_contents_at(hp, leg, row)
-                .or_else(|| (!leg.is_empty()).then(|| reference_contents_at(hp, &Leg::default(), row)).flatten())
-            else { return false };
-            let away = !targets.is_empty() && targets.iter().all(|t| !t.caller && !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local)));
-            if !away { return false; }
             // `reference_contents_at` traces only the runtime-reachable CFG (`runs`);
             // when an earlier branch arm (e.g. a constant-skipped `match` arm in
             // `dead_loan_write_796`) still ends with `holder` pointing to `place`,
@@ -8380,7 +8450,7 @@ fn stroke_title_inner(
         }
     }
     if !rap.is_ref() && state.init == "own" && !state.partial {
-        if let Some(contents) = stored_reference_title(place, leg, row) {
+        if let Some(contents) = stored_reference_title(body, table, place, leg, row) {
             // (bkfix 9: the contents named, the hedge that they aren't goes.)
             title = title.replace(titles::REFERENCES_UNKNOWN, "");
             title.push_str(". ");
@@ -8427,6 +8497,11 @@ fn join_reason_parts(name: &str, jc: &crate::facts::table::JoinCell, others_init
     let mut parts = Vec::new();
     if jc.change.replaces_moved {
         parts.push(format!("On paths that moved out of {n} and reach here, an assignment provides a replacement"));
+    } else if jc.change.writes_on_all_paths && jc.change.entry_own {
+        // (txfix14: a place already initialized where the branch starts,
+        // `n += 1` on every path: the assignment replaces its value; it
+        // doesn't initialize it.)
+        parts.push(format!("An assignment gives {n} a new value on every path that reaches this point"));
     } else if jc.change.writes_on_all_paths {
         parts.push(format!("An assignment initializes {n} on every path that reaches this point"));
     } else if jc.change.wrote && others_init {
@@ -9665,7 +9740,14 @@ impl<'a> Ctx<'a> {
     /// effect's HIR ancestry (nearest first), else by row.
     fn annotations(&self, row: usize, kind: AnnKind) -> Vec<&BodyAnnotation> {
         let name = self.rap.name();
-        let mine = |a: &&BodyAnnotation| a.place == *name && a.kind.same_effect(kind);
+        // (txfix14: a let chain's note for the path that skips an `if`
+        // with no `else` is recorded once per row of the condition: a mark
+        // on another row inside the `if`, its body, which runs only when the
+        // chain was true, doesn't take it.)
+        let chain_fail = |a: &BodyAnnotation| a.ingredients.iter().any(|i|
+            matches!(i, Ingredient::Note(BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::NoElse, .. } | BodyNote::ChainFailUse { path: crate::svg_generator::data::FailPath::NoElse, .. })));
+        let mine = |a: &&BodyAnnotation| a.place == *name && a.kind.same_effect(kind)
+            && (a.line == row || !chain_fail(a));
         if let Some(hirs) = self.body.boundary_hirs.get(&(name.clone(), row)) {
             for hir in hirs {
                 let found: Vec<_> = self.body.annotations.iter().filter(mine).filter(|a| a.hir == *hir).collect();
@@ -10779,6 +10861,15 @@ fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], writte
     }
 }
 
+/// txfix14: a store into a union's field, `d.a = 3`: the fields share the
+/// union's storage, so the store overwrites the union's contents in place.
+/// No drop runs (a union's fields have no drop glue, and the union's own
+/// `Drop` runs only when the whole union is dropped or reassigned).
+fn union_field_assigned_title(name: &str, part: &str) -> String {
+    let n = styled_name_html(name);
+    format!("{} is assigned a new value. A union's fields share one storage, so this overwrites what {n} holds in place; nothing is dropped", styled_name_html(part))
+}
+
 fn part_assigned_title(name: &str, part: &str) -> String {
     let n = styled_name_html(name);
     if part.starts_with('*') && !part[1..].contains(['[', '.', '(']) {
@@ -11501,6 +11592,24 @@ fn returned_parts<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle
         if t.reference && reads_static(t) { statics.insert(i); }
     }
     (elements, constants, statics)
+}
+
+/// txfix14: `SingleBody::aggregated_into`, by MIR.
+fn aggregated_into(body: &rustc_middle::mir::Body<'_>) -> BTreeMap<rustc_middle::mir::Local, Vec<rustc_middle::mir::Local>> {
+    use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+    let mut out: BTreeMap<rustc_middle::mir::Local, Vec<rustc_middle::mir::Local>> = BTreeMap::new();
+    for st in body.basic_blocks.iter().flat_map(|d| &d.statements) {
+        let StatementKind::Assign(a) = &st.kind else { continue };
+        let Rvalue::Aggregate(_, ops) = &a.1 else { continue };
+        let Some(dest) = a.0.as_local() else { continue };
+        for op in ops {
+            let Operand::Move(p) = op else { continue };
+            let Some(l) = p.as_local() else { continue };
+            let into = out.entry(l).or_default();
+            if !into.contains(&dest) { into.push(dest); }
+        }
+    }
+    out
 }
 
 /// home1: where each local's whole value is moved into another local

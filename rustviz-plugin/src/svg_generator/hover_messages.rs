@@ -3053,6 +3053,14 @@ pub fn state_repointed_away_lender(name: &str, holder: &str, value: bool) -> Str
     format!("{holder} no longer points to {me}, but the borrow checker still keeps {me}'s {} mutably borrowed while {holder} is in use, because {holder}'s single lifetime also covers the reference {holder} held before; {me} can't be used until the borrow ends", held(value))
 }
 
+/// txfix14: a shared loan whose holder points elsewhere now (`*w = &t`
+/// repointed `o` from `s`), kept live by the holder's single lifetime.
+pub fn state_repointed_away_shared_lender(name: &str, holder: &str, value: bool) -> String {
+    let me = styled_name_html(name);
+    let holder = styled_name_html(holder);
+    format!("{holder} no longer points to {me}, but the borrow checker still keeps {me}'s {} immutably borrowed while {holder} is in use, because {holder}'s single lifetime also covers the reference {holder} held before; {me} is read-only until the borrow ends", held(value))
+}
+
 /// What the exclusive loan on this segment restricts.
 pub enum LentPlace {
     Owned { holds_value: bool },

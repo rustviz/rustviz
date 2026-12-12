@@ -909,6 +909,16 @@ pub(crate) fn owner_loan_title(
             title.push_str(duration);
         }
     }
+    // (txfix14: the one holder of a shared loan of all of the place now
+    // points elsewhere, `*w = &t` repointing `o` from `s`: no variable
+    // shares s; the borrow checker keeps it borrowed for o's single
+    // lifetime, as the end's mark says.)
+    if !exclusive && whole && !imaginary && !reserved && !iterator && !cell.may_lend && drop_holder.is_none() {
+        if let Some(h) = shown_holder.as_deref().filter(|h| side.holder_repointed_away.is_some_and(|f|
+            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r))))) {
+            title = hover_messages::state_repointed_away_shared_lender(name, h, rap.holds_value());
+        }
+    }
     if let Some((h, sources)) = shown_holder
         .as_deref()
         .zip(possible_sources)

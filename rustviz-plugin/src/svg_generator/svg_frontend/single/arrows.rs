@@ -1007,8 +1007,19 @@ fn resolve_arrow_dots_and_types<'b>(
         let from_callee = endpoint_callee(&body.model, &from).unwrap_or("");
         let to_callee = endpoint_callee(&body.model, &to).unwrap_or("");
         let value = crate::facts::draw_model::result_noun_words("value", from_callee, &|n: &str| styled_name_html(n));
+        // (txfix14: a macro's value MIR moves into an aggregate built for
+        // the argument, `Team { names: vec![], .. }.print_all()`: it is
+        // a part of what the call gets, not the argument itself.)
+        let into_aggregate = recs.iter().any(|r| {
+            let (Some(consumer), Some(result)) = (r.consumer, r.call_result.as_ref().filter(|o| o.projection.is_empty() && o.borrow.is_none() && o.place.projection.is_empty())) else { return false };
+            let args = body.local_call_args.get(&consumer);
+            body.aggregated_into.get(&result.place.local).into_iter().flatten()
+                .any(|built| args.is_some_and(|args| args.contains(&Some(*built))))
+        });
+        let text = if into_aggregate { format!("The {value} becomes part of the value passed to {}", styled_name_html(to_callee)) }
+            else { format!("The {value} is passed to {}", styled_name_html(to_callee)) };
         bctx.folded.push((recs.iter().filter_map(|r| r.at.clone()).collect(), recs.iter().filter_map(|r| r.consumer.clone()).collect(),
-            format!("The {value} is passed to {}", styled_name_html(to_callee)), None, arrow.clone(), rv_attrs::MOVE));
+            text, None, arrow.clone(), rv_attrs::MOVE));
         return None;
     }
     if (endpoint_is_macro(&body.model, &from) || endpoint_is_macro(&body.model, &to)) && !lent_to_macro { bctx.skip(arrow, "macro"); return None; }
