@@ -740,9 +740,14 @@ fn qualify_and_record_boundary_dot<'a>(
     // two unconditional claims about the same execution.
     // (Or the row is one a sibling arm's code is written on too, `if
     // c { a } else { b }` on one line: G3.)
+    // (vfix14a2, NC6: or the arm's own pattern test acts on the place on
+    // its row, `[x2] =>`'s length test, which runs on the later arms'
+    // paths too: `BodyModel::arm_tests`.)
+    let arm_test = |other: &crate::facts::draw_model::ModelBoundary, a: &crate::facts::draw_model::ArmId|
+        other.at.is_some_and(|at| body.model.arm_tests.get(&at) == Some(&a.branch));
     let shared_path = !b.arms.is_empty() && (place.boundaries.iter().any(|other|
         other.row == b.row && cc.text_lane_at(&other.leg, other.row) == b.after_join.clone().unwrap_or_else(|| cc.text_lane_at(&b.leg, b.row))
-            && b.arms.iter().any(|a| other.arms.iter().any(|o| a.branch == o.branch && a.index != o.index)))
+            && b.arms.iter().any(|a| other.arms.iter().any(|o| a.branch == o.branch && a.index != o.index) || arm_test(other, a)))
         || b.arms.iter().any(|a| plan.get(&a.branch).is_some_and(|pb| {
             let on = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi);
             let sibling_code = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo == b.row && hi == b.row || lo < b.row && b.row < hi);

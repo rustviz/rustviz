@@ -55408,8 +55408,13 @@ fn loop_result_comes_from_selected_break_1884() {
         // (slot) dot, per path.
         check_review_tip(&svg, &format!("{slot}>r@L{exit}:arrow:mutable_borrow"), &[&format!("Mutable borrow from *{slot} to r")],
             &["the branch that breaks out"]);
+        // (vfix14a2 NC5: the row holds two breaks; the borrow is the else
+        // break's, at C35. The old "On the Else and If paths: … `break` at
+        // L13, … mutably borrows *rb" was false on the If path, where ra is
+        // moved instead.)
         check_review_tip(&svg, &format!("r@L{exit}:dot:"),
-            &[&format!("If the loop ends through the `break` at L{exit}, the loop's value mutably borrows *{slot}")], &["the branch that breaks out"]);
+            &[&format!("If c is false and the loop ends through the `break` at L{exit}:C35, the loop's value mutably borrows *{slot}")],
+            &["the branch that breaks out", "On the Else and If paths"]);
         check_review_tip(&svg, &format!("{slot}@L{exit}:dot:"),
             &[&format!("The resource {slot} points to is mutably borrowed by r through {slot}"), "can't be used while the borrow is live (on the Else path)"],
             &["the branch that breaks out"]);
@@ -66302,7 +66307,9 @@ fn single_intu5_resource_word_reads_the_held_loan() {
 #[test]
 fn single_intu5_transport_on_an_exit_dot_keeps_its_path() {
     for (fixture, var, line, clause) in [
-        ("loop_break_join_1296", "t", 47, "If the loop ends through the `break` at L47: the value being prepared for t receives the value returned by String::new"),
+        // (vfix14a2 NC5: L47 holds `break s` and `break String::new()`; the
+        // call's value is the second's, taken when d is false.)
+        ("loop_break_join_1296", "t", 47, "If d is false and the loop ends through the `break` at L47:C38: the value being prepared for t receives the value returned by String::new"),
         ("edition2024/rv3_1969_00113", "s5", 33, "If the block ends through the `break` at L33: the value being prepared for s5 receives the value returned by String::from"),
     ] {
         let rv = run_with_local_backend(fixture);
@@ -77714,4 +77721,93 @@ fn intr46_merge_keeps_each_rounds_sentence_once() {
         .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
     assert!(tips.iter().any(|t| t.contains("r2 goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r2")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("r2 goes out of scope here, which ends the borrow checker's loan of the data behind r2")), "{tips:#?}");
+}
+
+// vfix14a2: every tooltip of a fixture, cleaned as `cn2_pin` reads them,
+// and those of marks whose id starts with `mark`.
+fn vfix14a2_tips(fixture: &str, mark: Option<&str>) -> Vec<String> {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    doc.descendants().filter(|n| mark.is_none_or(|m| common::svg::id_starts_with(n, m)))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect()
+}
+
+// vfix14a2 NC5 (ver14 P132, P070, P131, P051): a row with several `break`s
+// names the one whose value a mark states by its column ("L12:C34"), and a
+// `break` whose value is an `if` names the test's outcome ("when d is true").
+// `if c { break a; } else { break b; }` moves only the one that ran; with
+// `let r = loop { if c { break ra; } else { break rb; } }` rustc moves ra
+// (E0382 on ra afterwards) and reborrows rb (vfix14a2.artifacts/probes/
+// let_moves.rs); the Drop-printing fixtures show which value the loop gets.
+#[test]
+fn vfix14a2_nc5_break_value_names_its_break() {
+    cn2_pin("loop_break_several_values", "r@L12:dot",
+        &["If c is false and the loop ends through the `break` at L12:C34: Move from b to the value being prepared for r",
+          "If c is true and the loop ends through the `break` at L12:C16: Move from a to the value being prepared for r"],
+        &["`break` at L12: ", "`break` at L12, "]);
+    cn2_pin("arrow_heads_1316", "w@L34:dot",
+        &["If the loop ends through the `break` at L34:C24: Move from a to the value being prepared for w",
+          "If the loop ends through the `break` at L34:C38: the value being prepared for w receives the value returned by String::from"],
+        &["`break` at L34: ", "`break` at L34, "]);
+    cn2_pin("loop_break_borrow_alt", "r@b3_p0@L13:dot",
+        &["If c is false and the loop ends through the `break` at L13:C35, the loop's value mutably borrows *rb",
+          "If c is true and the loop ends through the `break` at L13:C16, the loop's value is a mutable reference"],
+        &["On the Else and If paths: If the loop ends through the `break` at L13"]);
+    cn2_pin("vfix14a2_nc5_break_two_calls", "w@L8:dot",
+        &["If the loop ends through the `break` at L8:C24: Move from a to the value being prepared for w"],
+        &["`break` at L8: ", "`break` at L8, "]);
+    // (Arrows carry no mark id: read every tooltip.)
+    for (fixture, row) in [("rv3_issues/1794_break_value_if_drops", 5), ("vfix14a2_nc5_break_if_value", 10)] {
+        let all = vfix14a2_tips(fixture, None);
+        for want in [format!("If the loop ends through the `break` at L{row} when d is true, a is moved into the loop's value"),
+                     format!("If the loop ends through the `break` at L{row} when d is false, b is moved into the loop's value")] {
+            assert!(all.iter().any(|t| t.contains(&want)), "{fixture}: missing {want:?}");
+        }
+        for bad in [format!("`break` at L{row}, a is moved"), format!("`break` at L{row}, b is moved")] {
+            assert!(!all.iter().any(|t| t.contains(&bad)), "{fixture}: {bad:?} present");
+        }
+    }
+    // (`break c || consume(k)`: the loop's value is consume's result only
+    // when c is false.)
+    let all = vfix14a2_tips("vfix6_exit_drop_after_short_circuit", None);
+    assert!(all.iter().any(|t| t.contains("If the loop ends through the `break` at L40 when c is false, the result of the call to consume is the loop's value")));
+    assert!(!all.iter().any(|t| t.contains("`break` at L40, the result of the call to consume")));
+}
+
+// vfix14a2 NC6 (ver14 P062): `[only] =>`'s length test (MIR bb2,
+// `_7 = PtrMetadata(copy _1)`) runs when `[first, .., last]` fails, reached
+// from that arm only by its false edge (`falseEdge -> [real: bb8,
+// imaginary: bb2]`): it is not on the `[first, .., last]` path. Its copy of
+// v runs on the [only] and [] paths; the [only] arm's own lines keep their
+// label.
+#[test]
+fn vfix14a2_nc6_slice_length_test_is_not_the_first_arm() {
+    cn2_pin("shapes/v13_s27_slice_pattern_first_last", "v@b3_p0@L6:dot",
+        &["v's reference is copied (not the resource it points to).",
+          "(*v)[0] is immutably borrowed by only; the borrowed place is read-only while the borrow is live (on the [only] path)",
+          "v's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns (on the [only] path)"],
+        &["(on the [first, .., last] path)"]);
+}
+
+// vfix14a2 NC7 (ver14 P003): the trunk's stroke below `} else {` (L56) runs
+// into the else arm (L57), which the `if change` join (where r can refer to
+// a, b, c or t) never reaches first: it holds what L57's input holds, a, b or
+// c. In the else arm t can be moved (vfix14a2_nc7_else_branch_lenders, the
+// ver14 witness, compiles). Likewise c in borrow_end_two_loans_mut's else arm
+// still refers to a, and p in dead_loan_write_796's `_` arm to m (k is
+// borrowed only at L59).
+#[test]
+fn vfix14a2_nc7_stroke_into_else_arm_holds_the_arms_referents() {
+    let tips = vfix14a2_tips("edition2024/fork_edge_places_1884", Some("r@b14_p2@L56-57:line"));
+    assert!(!tips.is_empty() && tips.iter().all(|t| t.contains("r can refer to a or b or c") && !t.contains("or t")), "{tips:#?}");
+    // (After the join, L12-13, "c can refer to a or b" is true.)
+    let tips = vfix14a2_tips("borrow_end_two_loans_mut", Some("c@L10-11:line"));
+    assert!(!tips.is_empty() && tips.iter().all(|t| t.contains("c is a mutable reference to a") && !t.contains("or b")), "{tips:#?}");
+    let tips = vfix14a2_tips("dead_loan_write_796", Some("p@L56-57:line"));
+    assert!(!tips.is_empty() && tips.iter().all(|t| t.contains("p is a mutable reference to m")), "{tips:#?}");
+    // (The `_` arm's rows after its entry: p's old reference is not used
+    // again on that path, `m = 2` at L58 compiles.)
+    cn2_pin("dead_loan_write_796", "p@L57-59:line",
+        &["On the _ path, the mutable reference p holds here is not used again"], &[]);
+    cn2_pin("vfix14a2_nc7_else_branch_lenders", "r@L13-15:branch_line", &["r can refer to a or b or c"], &[]);
 }

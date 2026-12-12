@@ -2466,7 +2466,10 @@ fn build_arrow_override_title<'b>(
         let mut chars = value.chars();
         let value_cap = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
         let cond = match (sb.init, body.exits.get(&row).map(Vec::as_slice)) {
-            (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) => Some(body.exit_cond_text(*exit, row)),
+            // (vfix14a2, NC5: which `break` stores it, and the test inside its
+            // value that does, by the records' MIR locations.)
+            (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) =>
+                body.break_value_condition(*exit, row, recs.iter().filter_map(|r| r.at)),
             _ => None,
         };
         let shared_only_to = to_ty.extract_rap().is_some_and(|rap| {
