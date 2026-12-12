@@ -76152,7 +76152,11 @@ fn clos1_closure_bodies_are_drawn_inline() {
     // (v's own line ends at its move into consume; the body's move is the
     // closure's value's, not a second move of v.)
     check_review_tip(&svg, "v@L18:dot:move", &["v's resource is moved into closure consume"], &[]);
-    check_review_tip(&svg, "consume@L19-22:closure_frame", &["Body of consume: this code runs each time consume is called, not when consume is defined."], &[]);
+    // (vfix14c: consume moves v out (`drop(v)`), so it is FnOnce: its body
+    // runs at most once. This pin used to require "runs each time".)
+    check_review_tip(&svg, "consume@L19-22:closure_frame",
+        &["Body of consume: this code runs when consume is called, not when consume is defined. consume can be called at most once: calling it consumes consume."],
+        &["this code runs each time consume is called"]);
 
     let svg = run_with_local_backend("clos1_map_closure").timeline_panel_string();
     check_review_tip(&svg, "closure@L8-11:closure_frame",
@@ -77589,4 +77593,93 @@ fn vfix14b_no_dead_reference_claim_on_join_or_guard_rows() {
     let svg = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
     let guard = vfix14b_tips(&svg, "r@b9_p3@L67");
     assert!(!guard.iter().any(|t| t.contains("not used after this point")), "{guard:#?}");
+}
+
+// vfix14c NC11 (ver14 P176): an arm's binding gets the payload of the
+// variant its pattern names. `match Ok(make()) { …, Err(e) => … }`: MIR
+// `_16 = move ((_1 as Err).0: String)` reads the Err payload, never the
+// Ok value's operand (vfix14c.artifacts/witness/mir).
+#[test]
+fn vfix14c_nc11_err_binding_is_not_the_ok_operand() {
+    cn2_pin("rv3_m0_value_identity", "e@L43:dot",
+        &["e acquires ownership of a resource"],
+        &["e acquires ownership of the resource inside a new Ok value"]);
+}
+
+// vfix14c NC9 (ver14 P151): after `if let (x, _) | (_, x) = u`, u.1 may
+// have been moved by the alternative that didn't match (borrowck counts
+// it): `println!("{}", u.1)` in the body is E0382 "borrow of moved value:
+// `u.1`" (witness/p151.rs). u's line on L3-4 says what u.1's column says.
+#[test]
+fn vfix14c_nc9_or_pattern_other_field_is_not_usable() {
+    cn2_pin("or_pattern_if_let_different_places", "u@L3-4:line",
+        &["u.1 can't be used here"],
+        &["its other fields still can", "u still owns u.1"]);
+}
+
+// vfix14c NC12 (ver14 n24): `data.iter().sum()` in a closure body: the Iter
+// iter returns holds the borrow until sum consumes it (witness
+// n24_iter_borrow.rs: moving data between the two calls is E0505).
+#[test]
+fn vfix14c_nc12_closure_body_borrow_ends_when_sum_returns() {
+    cn2_pin("vfix14c_nc12_thread_spawn_move", "data@L7:dot",
+        &["iter immutably borrows the closure's captured data, until sum returns"],
+        &["until iter returns"]);
+}
+
+// vfix14c NC10 (ver14 P090): a closure frame names the line the code panel
+// prints: `// rustviz: hide` lines renumber it (the frame's own id is L10).
+#[test]
+fn vfix14c_nc10_closure_frame_line_is_the_panel_line() {
+    cn2_pin("cond_with_closure", "f@L10:closure_frame",
+        &["f captures its variables on L10, when it is defined"],
+        &["captures its variables on L12"]);
+    cn2_pin("cond_with_move_closure", "f@L9:closure_frame",
+        &["f captures its variables on L9, when it is defined"],
+        &["captures its variables on L11"]);
+    cn2_pin("match_with_closure_arms", "f@L12:closure_frame",
+        &["f captures its variables on L12, when it is defined"],
+        &["captures its variables on L14", "captures its variables on L18"]);
+}
+
+// vfix14c NC13 (ver14 P021): m's line is not divided at `if flag` (D9,
+// m167), but the If arm's rows run only on the If path, where m is not
+// used again: m used at L8 is E0503/E0502 (witness/p021_m_used_L8.rs), the
+// fixture as written compiles (p021_base.rs).
+#[test]
+fn vfix14c_nc13_undivided_reference_says_the_arm_path() {
+    let fixture = "geometry_1907/rv3_1907_2711_17_arrow_along_leg";
+    for rows in ["L3-4", "L5-6", "L8-9"] {
+        cn2_pin(fixture, &format!("m@{rows}:line"),
+            &["On the If path, the mutable reference m holds here is not used again", "m is a mutable reference to the Some payload of o"], &[]);
+    }
+    cn2_pin(fixture, "m@L9-10:line", &["m holds a mutable reference; it can read and write the borrowed resource"], &[]);
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for n in doc.descendants().filter(|n| ["m@L3-4", "m@L4-5", "m@L5-6", "m@L6-7", "m@L7-8", "m@L8-9"].iter().any(|p| common::svg::id_starts_with(n, p))) {
+        let tip = n.attribute("data-tooltip-text").map(common::contract::clean).unwrap_or_default();
+        assert!(!tip.contains("it can read and write the borrowed resource"), "the If arm's rows say m is usable: {tip}");
+    }
+    // (u is used only inside the `1` arm, L6 and L8; the `_` arm's
+    // `r.push('a')` at L12 compiles, so no other path uses u. An earlier
+    // version of this fix read the liveness before the switch and said u
+    // "is still used on another path" here.)
+    cn2_pin("rv3_issues/1648_match_reborrow_inner_if_reads", "u@L9-10:line", &["u is a shared reference"],
+        &["still used on another path"]);
+}
+
+// vfix14c NC14 (ver14 n16): `inner` is bound only in the `Expr::Neg` arm;
+// its drop at L18 (MIR `drop(_3)` at the inner match's end, in the Neg arm)
+// is said on that arm's lane of e (L17-18), not on the `Expr::Add` arm's
+// (L18-19, into its first row, L19), where e still owns the whole value.
+#[test]
+fn vfix14c_nc14_arm_drop_note_on_its_own_arm() {
+    let note = "At L18: on this path, any initialized value still held by *inner is dropped here";
+    cn2_pin("vfix14c_nc14_expr_tree_eval", "e@b15_p1@L17-18:branch_line", &[note], &[]);
+    let svg = run_with_local_backend("vfix14c_nc14_expr_tree_eval").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for n in doc.descendants().filter(|n| common::svg::id_starts_with(n, "e@b15_p1@L18-19")) {
+        let tip = n.attribute("data-tooltip-text").map(common::contract::clean).unwrap_or_default();
+        assert!(!tip.contains("*inner is dropped"), "the Add arm's lane states the Neg arm's drop: {tip}");
+    }
 }

@@ -27,12 +27,17 @@ use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 /// The frame drawn around an inline closure's rows.
+#[derive(Clone)]
 pub(crate) struct ClosureFrame {
     /// The first and last source rows the frame covers.
     pub first: usize,
     pub last: usize,
-    /// Its hover text.
+    /// Its hover text. A line number in it is written `L{ROW}` (see
+    /// `ROW`): the source row `def_row`, which `frames_svg` replaces with
+    /// the line the code panel prints (NC10: hidden lines renumber it).
     pub text: String,
+    /// The row the closure is written on (a model row).
+    pub def_row: usize,
     /// The closure's name for `data-rv-var`: its binding, or `closure`.
     pub label: String,
 }
@@ -134,26 +139,38 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     // (The row it is written on, where it captures, is inside the frame:
     // the captures drawn there are made when it is created.)
     let captures_inside = first == def_row && !tcx.closure_captures(closure).is_empty();
+    // (c13_02: a closure the type checker infers to be only `FnOnce` (its
+    // body moves a captured value out) is consumed by its call: its code
+    // runs at most once.)
+    let once = match tcx.typeck(closure).node_type(tcx.local_def_id_to_hir_id(closure)).kind() {
+        rustc_middle::ty::TyKind::Closure(_, args) => args.as_closure().kind() == rustc_middle::ty::ClosureKind::FnOnce,
+        _ => false,
+    };
+    let runs = if once { "runs when" } else { "runs each time" };
     let (text, label) = match closure_name(tcx, closure, bindings) {
         ClosureName::Bound(name) => {
             let n = styled_name_html(&name);
-            let mut text = format!("Body of {n}: this code runs each time {n} is called, not when {n} is defined.");
-            if captures_inside { text.push_str(&format!(" {n} captures its variables on L{def_row}, when it is defined.")); }
+            let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
+            if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
+            if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
             (text, name)
         }
-        ClosureName::Passed(callee) => {
-            let mut text = format!("Body of the closure passed to {}: this code runs each time the closure is called, not when it is created.", styled_name_html(&callee));
-            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{def_row}, when it is created.")); }
-            (text, "closure".to_owned())
-        }
-        ClosureName::Other => {
-            let mut text = "Body of the closure: this code runs each time the closure is called, not when it is created.".to_owned();
-            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{def_row}, when it is created.")); }
+        named => {
+            let what = match named {
+                ClosureName::Passed(callee) => format!("the closure passed to {}", styled_name_html(&callee)),
+                _ => "the closure".to_owned(),
+            };
+            let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
+            if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
+            if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
             (text, "closure".to_owned())
         }
     };
-    ClosureFrame { first, last, text, label }
+    ClosureFrame { first, last, text, label, def_row }
 }
+
+/// The placeholder for `ClosureFrame::def_row`'s line in its text.
+const ROW: &str = "{ROW}";
 
 /// The capture marks of the closures written directly in `parent` that
 /// are drawn inline (`facts::draws_inline`), from their facts (`bodies`):
@@ -278,7 +295,20 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                                     format!("; {call} never returns, so this borrow ends only if it unwinds"),
                                 [e] if temp_at(e.occurrence.at).is_some() => format!(", until the temporary created by {} is dropped at the end of this statement",
                                     crate::facts::draw_model::temporary_source_words(&temp_at(e.occurrence.at).unwrap_or_default())),
-                                ends if ends.iter().all(|e| is_call_return(e.occurrence.at)) => format!(", until {call} returns"),
+                                // (NC12: the call whose return ends the loan, which
+                                // is not the borrowing call when its result carries
+                                // the loan on: `data.iter().sum()` holds it until
+                                // `sum` returns.)
+                                ends if ends.iter().all(|e| is_call_return(e.occurrence.at)) => {
+                                    let enders: std::collections::BTreeSet<Option<String>> = ends.iter().map(|e| match &mir[e.occurrence.at.block].terminator().kind {
+                                        rustc_middle::mir::TerminatorKind::Call { func, fn_span, .. } => crate::facts::draw_model::callee_name(tcx, func, *fn_span),
+                                        _ => None,
+                                    }).collect();
+                                    match enders.into_iter().collect::<Vec<_>>().as_slice() {
+                                        [Some(ender)] => format!(", until {} returns", styled_name_html(ender.trim_end_matches("()"))),
+                                        _ => String::new(),
+                                    }
+                                }
                                 _ => String::new(),
                             };
                             occurrences.extend(ends.iter().map(|e| e.occurrence));
@@ -405,16 +435,20 @@ pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bod
     // (Frames that share a row, two closures written on one line, are
     // drawn as one, with both texts.)
     let mut frames: Vec<ClosureFrame> = Vec::new();
-    let mut own: Vec<&ClosureFrame> = bodies.iter().filter_map(|b| b.closure_frame.as_ref()).collect();
+    // (The row it is written on, as the code panel numbers it.)
+    let mut own: Vec<ClosureFrame> = bodies.iter().filter_map(|b| b.closure_frame.as_ref()).map(|f| {
+        let line = rows.panel_line_of(ModelRow(f.def_row)).map_or(f.def_row, |l| l.0);
+        ClosureFrame { text: f.text.replace(ROW, &line.to_string()), ..f.clone() }
+    }).collect();
     own.sort_by_key(|f| (f.first, f.last));
-    for f in own {
+    for f in &own {
         match frames.last_mut() {
             Some(prev) if f.first <= prev.last => {
                 prev.last = prev.last.max(f.last);
                 if !prev.text.split("&lt;br&gt;").any(|t| t == f.text) { prev.text = format!("{}&lt;br&gt;{}", prev.text, f.text); }
                 if prev.label != f.label { prev.label = "closure".to_owned(); }
             }
-            _ => frames.push(ClosureFrame { first: f.first, last: f.last, text: f.text.clone(), label: f.label.clone() }),
+            _ => frames.push(f.clone()),
         }
     }
     let mut out = String::new();
