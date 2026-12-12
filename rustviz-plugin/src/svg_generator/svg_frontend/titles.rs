@@ -46,6 +46,10 @@ pub(crate) struct SideFacts<'a> {
     /// no longer points to this lender on any path at this point (e.g.
     /// `*r2 = &mut b` unconditionally repointing `r1` away from `a`).
     pub holder_repointed_away: Option<&'a dyn Fn(&[crate::facts::PlaceId], &[usize]) -> bool>,
+    /// Trunk observations diverge, but do not prove a repoint on this arm.
+    pub uncertain_repoint: Option<&'a dyn Fn(&[crate::facts::PlaceId], &[usize]) -> bool>,
+    /// A reference can select another field instead of this one.
+    pub alternative_field: Option<&'a dyn Fn(&crate::facts::PlaceId) -> bool>,
     /// hfix1 C4: for a loan and the holder a title would name, the
     /// variables that keep the loan instead, where rustc's facts don't
     /// count that holder as used after the stroke's row (maybe none).
@@ -65,6 +69,8 @@ impl<'a> SideFacts<'a> {
             call_result_holder: None,
             holder_repointed_away: None,
             stale_holder: None,
+            alternative_field: None,
+            uncertain_repoint: None,
         }
     }
 }
@@ -655,6 +661,7 @@ pub(crate) fn owner_loan_title(
         let inherited = borrowed.first().is_some_and(|p| *p != name && rap.is_member());
         let sources = cell.holder_sources.get(place);
         borrowed.len() == 1
+            && !side.alternative_field.is_some_and(|alternative| alternative(place))
             && ls.iter().all(|l| {
                 !table.kept_through_drop(fn_line, l.loan, place)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {
@@ -684,6 +691,7 @@ pub(crate) fn owner_loan_title(
         && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, cell).is_none() && loans.len() > 1)
         .then(|| loans.iter().map(|l| {
             let p = l.current_places.first().filter(|_| l.current_places.len() == 1)?;
+            if side.stale_holder.is_some_and(|f| f(l.loan, p).is_some()) { return None; }
             let h = table.column_name(fn_line, p).or_else(|| table.loan(fn_line, l.loan)?.place_wording(p))?;
             Some((display_place(fn_line, h, Some(p), columns)?, exact_for(p, &[*l])))
         }).collect::<Option<Vec<(String, bool)>>>())
@@ -918,9 +926,16 @@ pub(crate) fn owner_loan_title(
     // shares s; the borrow checker keeps it borrowed for o's single
     // lifetime, as the end's mark says.)
     if !exclusive && whole && !imaginary && !reserved && !iterator && !cell.may_lend && drop_holder.is_none() {
-        if let Some(h) = shown_holder.as_deref().filter(|h| side.holder_repointed_away.is_some_and(|f|
-            holder_rap(h).is_some_and(|r| f(&columns.places(fn_line.body, r), &loans.iter().map(|l| l.loan).collect::<Vec<_>>())))) {
-            title = hover_messages::state_repointed_away_shared_lender(name, h, rap.holds_value());
+        if let Some((h, r)) = shown_holder.as_deref().and_then(|h| Some((h, holder_rap(h)?))) {
+            let places = columns.places(fn_line.body, r);
+            let ids = loans.iter().map(|l| l.loan).collect::<Vec<_>>();
+            if side.holder_repointed_away.is_some_and(|f| f(&places, &ids)) {
+                title = hover_messages::state_repointed_away_shared_lender(name, h, rap.holds_value());
+            } else if side.uncertain_repoint.is_some_and(|f| f(&places, &ids)) {
+                let me = styled_name_html(name);
+                let what = if rap.holds_value() { "value" } else { "resource" };
+                title = format!("The borrow checker keeps {me}'s {what} immutably borrowed while {} is in use; {me} is read-only until the borrow ends", styled_name_html(h));
+            }
         }
     }
     if let Some((h, sources)) = shown_holder

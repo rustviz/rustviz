@@ -136,8 +136,15 @@ pub(crate) struct SingleBody {
     /// tr3: each `Deref::deref` / `DerefMut::deref_mut` call in the MIR
     /// (a deref coercion, an implicit or written dereference), by its
     /// location (`bb3[4]`): whether it is `DerefMut`, and the type its
-    /// result points to (`str` for a `String`).
-    pub deref_calls: BTreeMap<Location, (bool, String)>,
+    /// result points to (`str` for a `String`), and whether the
+    /// receiver type establishes containment of that target.
+    pub deref_calls: BTreeMap<Location, (bool, String, bool)>,
+    /// Local calls returning a constant or selecting an input component.
+    /// These need not return every loan tied to the result's lifetime.
+    pub constant_ref_calls: BTreeSet<Location>,
+    pub component_returns: BTreeSet<Location>,
+    /// A variant without fields can carry no reference at all.
+    pub possibly_empty: BTreeSet<rustc_middle::mir::Local>,
     /// tr3 (sk1 follow-up 1, D23): the loans a `match` or `if let` makes
     /// for its scrutinee (`match v.as_slice()`), by loan id: the construct
     /// that holds the loan wherever an arm's binding doesn't yet, before the
@@ -374,10 +381,8 @@ pub(crate) struct SingleBody {
     /// fubatch2 item 3: each of those calls' arguments that is a whole
     /// local moved or copied in (`consume_once(move _2)`), by position.
     pub local_call_args: BTreeMap<Location, Vec<Option<rustc_middle::mir::Local>>>,
-    /// agg2 (D82.2): what the function's code does to each `static` it
-    /// uses, which has no column (`static_statements`): (source line,
-    /// static, sentence), in MIR order.
-    pub static_statements: Vec<(usize, String, String)>,
+    /// Operations on statics, in MIR order.
+    static_statements: Vec<StaticStatement>,
     /// agg3 (MD-DROP): each `ManuallyDrop::drop(&mut place)` call, from
     /// MIR: (source line, the place as written, sentence), homed on the
     /// place's own mark on that row (`manual_drops`).
@@ -2010,17 +2015,21 @@ fn guard_arm_info<'tcx>(
 
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
 /// resolved callee's trait and the call's result type.
-fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<Location, (bool, String)> {
+fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<Location, (bool, String, bool)> {
     use rustc_hir::LangItem;
     body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
-        let rustc_middle::mir::TerminatorKind::Call { func, destination, .. } = &data.terminator().kind else { return None };
+        let rustc_middle::mir::TerminatorKind::Call { func, destination, args, .. } = &data.terminator().kind else { return None };
         let (def_id, _) = func.const_fn_def()?;
         let trait_id = tcx.trait_of_assoc(tcx.trait_item_of(def_id).unwrap_or(def_id))?;
         let mutable = if tcx.is_lang_item(trait_id, LangItem::DerefMut) { true }
             else if tcx.is_lang_item(trait_id, LangItem::Deref) { false } else { return None };
         let target = destination.ty(body, tcx).ty.builtin_deref(true)?;
+        // Deref promises access, not containment (e.g. Ref and RefMut).
+        let self_ty = args.first()?.node.ty(body, tcx).builtin_deref(true)?;
+        let contains = self_ty.is_box() || self_ty.ty_adt_def().is_some_and(|d|
+            tcx.is_lang_item(d.did(), LangItem::String) || tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did()));
         let target = tcx.erase_and_anonymize_regions(target);
-        Some((body.terminator_loc(bb), (mutable, crate::expr_visitor_utils::without_closure_paths(tcx, target, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string())))))
+        Some((body.terminator_loc(bb), (mutable, crate::expr_visitor_utils::without_closure_paths(tcx, target, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string())), contains)))
     }).collect()
 }
 
@@ -2799,6 +2808,19 @@ pub(crate) fn single_body<'tcx>(
             }).collect(),
         try_payloads: try_payloads(tcx, body, facts),
         deref_calls: deref_calls(tcx, body),
+        constant_ref_calls: facts.call_relationships.calls.iter().filter_map(|c| {
+            use crate::facts::call_relationships::ReturnSource;
+            let sources = c.return_sources.as_ref()?;
+            (sources.len() == 1 && sources.contains(&ReturnSource::Constant)).then_some(c.location)
+        }).collect(),
+        component_returns: facts.call_relationships.calls.iter().filter_map(|c| {
+            use crate::facts::call_relationships::ReturnSource;
+            let sources = c.return_sources.as_ref()?;
+            (sources.len() == 1 && matches!(sources.first(), Some(ReturnSource::Input { projection, .. })
+                if projection.iter().any(|p| matches!(p, crate::facts::call_relationships::Projection::Field(_))))).then_some(c.location)
+        }).collect(),
+        possibly_empty: body.local_decls.iter_enumerated().filter_map(|(l, d)|
+            d.ty.ty_adt_def().is_some_and(|a| a.is_enum() && a.variants().iter().any(|v| v.fields.is_empty())).then_some(l)).collect(),
         scrutinee_loans: scrutinee_loans(tcx, body, facts),
         guard_loans: guard_loans(tcx, body, facts),
         branch_keywords: facts.switches.iter().filter_map(|s| s.branch).filter_map(|branch| match tcx.hir_node(branch) {
@@ -7042,7 +7064,10 @@ fn part_borrower(body: &SingleBody, table: &StateTable, row: usize, holder: &End
 fn holder_points_away(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, holder_places: &[PlaceId], loans: &[usize], leg: &Leg, row: usize) -> bool {
     let Some(hp) = body.model.places.get(holder_places) else { return false };
     let Some(Some(targets)) = reference_contents_at(hp, leg, row)
-        .or_else(|| (!leg.is_empty()).then(|| reference_contents_at(hp, &Leg::default(), row)).flatten())
+        // While the arms run the trunk may show a sibling's value.
+        // Do not infer a repoint from that, or from a later assignment.
+        .or_else(|| (!leg.is_empty()).then(|| hp.contents.range((leg.clone(), 0)..=(leg.clone(), row))
+            .next_back().map(|(_, c)| c.as_ref())).flatten())
     else { return false };
     let to_place = |t: &crate::facts::draw_model::ReferenceTarget| !t.caller && place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local));
     // (txfix14: and it pointed to the place before, on this path: a holder
@@ -7320,6 +7345,8 @@ pub(super) fn exit_departure(place: &crate::facts::draw_model::PlaceModel, lane:
 /// the facts end on the way from a parent lane's cell into `lane` (dead on
 /// this path: rustc no longer keeps them there).
 pub(super) struct StrokeCells<'t> {
+    /// A reference passed on exactly at the far boundary.
+    pub(super) handoff: Option<PlaceId>,
     pub(super) cells: Vec<(usize, &'t crate::facts::table::Cell)>,
     pub(super) carried_from: Option<usize>,
     pub(super) dead: BTreeSet<usize>,
@@ -7358,6 +7385,7 @@ pub(super) fn stroke_cells<'t>(
     // parent's lane, an arm's entry on the path where a `let … else`'s
     // pattern doesn't match, must not take the other path's holders.)
     let in_state = |(_, c): &(usize, &crate::facts::table::Cell)| permission_of(Ok(*c)) == *state;
+    let mut handoff = None;
     let end = rows.end;
     let start = rows.start;
     let mut cells: Vec<(usize, &crate::facts::table::Cell)> = rows.filter_map(cell_at).filter(in_state).collect();
@@ -7377,7 +7405,26 @@ pub(super) fn stroke_cells<'t>(
                 cells.push(c);
             }
         } else {
-            cells.extend(cell_at(end).filter(in_state));
+            // A move at the far boundary changes the keeper even
+            // though the lender's permission is unchanged.
+            let before = place.cell_before.get(&(lane.clone(), end))
+                .and_then(|pt| table.row_plan_cell(body.function, column, *pt)?.cell.ok());
+            let after = cell_at(end).filter(in_state);
+            let changing = |c: &crate::facts::table::Cell| {
+                let (_, a) = after?;
+                body.model.ends.iter().find(|e| e.row == end && e.leg == *lane && e.hold_end && !e.conditional
+                    && c.lent.iter().any(|old| old.loan == e.loan
+                        && e.holders.iter().any(|h| (h.proven || h.held_before) && old.current_places.iter().any(|p|
+                            p.local == h.place.id().local && h.place.projection.starts_with(&p.projection)))
+                        && a.lent.iter().any(|new| new.loan == old.loan
+                            && new.current_places.iter().any(|p| !old.current_places.contains(p)))))
+            };
+            if let Some((c, change)) = before.filter(|c| in_state(&(start, c))).and_then(|c| Some((c, changing(c)?))) {
+                if let crate::facts::draw_model::EndReason::ForwardedTo(to) = &change.reason {
+                    if let [to] = to.as_slice() { handoff = Some(to.id()); }
+                }
+                cells.push((start, c));
+            } else { cells.extend(after); }
         }
     }
     // (txfix7 D: an arm's stroke whose rows have no cell of its own, the
@@ -7456,9 +7503,9 @@ pub(super) fn stroke_cells<'t>(
     // (lv3: the arm's own entry observation, where there is one, decides
     // which loans are live on the way in: no inferred dead set.)
     if let Some(live) = own {
-        return StrokeCells { cells, carried_from, dead: BTreeSet::new(), live: Some(live) };
+        return StrokeCells { cells, handoff, carried_from, dead: BTreeSet::new(), live: Some(live) };
     }
-    StrokeCells { cells, carried_from, dead, live: None }
+    StrokeCells { cells, handoff, carried_from, dead, live: None }
 }
 
 /// lv1: the state an arm's entry slant draws, from the loans live on the
@@ -7613,7 +7660,7 @@ fn stroke_loan_lines(
     if rap.is_ref() { return Vec::new(); }
     let column = place_column(body, place);
     let (end, start) = (rows.end, rows.start);
-    let StrokeCells { cells, carried_from, dead, live } = stroke_cells(body, table, place, lane, rows, state, slant);
+    let StrokeCells { cells, handoff, carried_from, dead, live } = stroke_cells(body, table, place, lane, rows, state, slant);
     let gone = |loan: usize| dead.contains(&loan) || live.as_ref().is_some_and(|l| !l.contains(&loan));
     // (Used: a read, a move or copy of it, a borrow through it, or the
     // end of this loan where it is held, `*cursor = …` at the loan's end.)
@@ -7622,6 +7669,9 @@ fn stroke_loan_lines(
             || o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Copy | Fx::Borrow | Fx::HoldEnd | Fx::BorrowEnd)))));
     let me = rap.name();
     let mut lines = Vec::new();
+    if let Some(to) = handoff.as_ref().and_then(|p| table.column_name(body.function, p)) {
+        lines.push(format!("At L{end}, {} takes over the borrow of {}", styled_name_html(to), styled_name_html(me)));
+    }
     // (Each holder once, by its place: a field `h.r` and its struct `h`
     // are one holder, as the title's own naming of either is.)
     let (mut holders, mut calls, mut seen, mut named, mut some_paths) = (Vec::new(), Vec::new(), Vec::<String>::new(), false, false);
@@ -8176,7 +8226,9 @@ fn reference_targets_moved(body: &SingleBody, table: &StateTable, place: &crate:
         // (The latest row at or before `row` with a cell on this leg, an
         // enclosing one or an arm inside it (a trunk stroke spans arms that
         // run between its ends); every cell there must say moved.)
-        let related = |l: &Leg| l == leg || leg.0.starts_with(&l.0) || l.0.starts_with(&leg.0);
+        let related = |l: &Leg| leg.0.starts_with(&l.0) || l.0.starts_with(&leg.0)
+            && !l.0[leg.0.len()..].iter().any(|(id, arm)| tp.plan.branches.get(id)
+                .and_then(|b| b.arms.iter().find(|a| a.index == *arm)).is_some_and(|a| !a.leaves.is_empty()));
         let Some(at) = tp.cell_after.keys().filter(|(l, r)| *r <= row && related(l)).map(|(_, r)| *r).max() else { return false };
         let cells: Vec<_> = tp.cell_after.iter().filter(|((l, r), _)| *r == at && related(l))
             .map(|(_, cref)| resolve_cell(table, body.function, col, *cref).and_then(|o| o.cell.ok()).map(|c| c.init)).collect();
@@ -8858,7 +8910,26 @@ fn stroke_title_inner(
     let obs = match (&hedged, obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from(loan.kind) == LoanKind::Unique));
-    let mut title = if unique_capture {
+    // An uninterrupted exclusive stroke can span a move of the
+    // reference. The original holder's lifetime may still keep the
+    // loan live, even though another variable now has the reference.
+    let handoff = obs.and_then(|o| o.cell.ok()).and_then(|c| {
+        let [l] = c.lent.as_slice() else { return None };
+        if !l.kind.is_exclusive() || rap.is_ref() || c.may_lend { return None; }
+        let from = l.holder_place.as_ref()?;
+        let end = body.model.ends.iter().find(|e| e.loan == l.loan && e.leg == *leg && !e.conditional
+            && row < e.row && e.row < through && matches!(e.reason, crate::facts::draw_model::EndReason::ForwardedTo(_))
+            && e.holders.iter().any(|h| h.place.id() == *from && h.proven))?;
+        let crate::facts::draw_model::EndReason::ForwardedTo(to) = &end.reason else { return None };
+        let [to] = to.as_slice() else { return None };
+        body.model.arrow_records.iter().find(|r| r.at == Some(end.occurrence.at) &&
+            matches!(&r.arrow, Arrow::Move { from: Endpoint::Place(p), to: Endpoint::Place(q), .. } if p == from && *q == to.id()))?;
+        Some((styled_name_html(table.column_name(body.function, from)?), styled_name_html(&to.name)))
+    });
+    let mut title = if let Some((from, to)) = handoff {
+        let n = styled_name_html(rap.name());
+        format!("{n}'s {} is mutably borrowed first by {from}. The reference moves to {to}. {n} can't be used until the borrow ends", noun(rap))
+    } else if unique_capture {
         let n = styled_name_html(rap.name());
         // (clfix1 class 4: a unique capture of a `&mut` binding: the closure
         // writes through it to what it points to, never to the binding.)
@@ -8927,12 +8998,27 @@ fn stroke_title_inner(
             })
         };
         side.holder_repointed_away = Some(&holder_repointed_away);
+        let uncertain_repoint = |holders: &[PlaceId], loans: &[usize]| {
+            !leg.is_empty() && body.model.places.get(holders).is_some_and(|p| reference_contents_at(p, leg, row).is_none())
+                && holder_points_away(body, table, place, holders, loans, &Leg::default(), row)
+        };
+        side.uncertain_repoint = Some(&uncertain_repoint);
         // (A stroke entering an arm, or one within its row, `f(arg?)`'s
         // lanes: uses later on the row count.)
         // (txfix16 C049: nor a binding whose `let` isn't finished on this
         // row, `r` in `let mut r = if outer { … } else { &c };` on the else
         // arm: no variable holds the loan yet; the stroke's loan lines name
         // the value being prepared for r.)
+        let alternative_field = |holder: &PlaceId| body.model.place_at(holder)
+            .and_then(|p| reference_contents_at(p, leg, row).flatten()).is_some_and(|targets| {
+                // An or-pattern's selected reference can come from a
+                // different field even when borrowck restricts both.
+                let overlaps = |t: &crate::facts::draw_model::ReferenceTarget| place_column(body, place).places.iter().any(|id|
+                    !id.projection.is_empty() && id.local.index() == t.place.local && t.place.projection.starts_with(&id.projection));
+                targets.iter().any(overlaps) && targets.iter().any(|t| !overlaps(t))
+                    && targets.iter().all(|t| t.place.local == targets[0].place.local)
+            });
+        side.alternative_field = Some(&alternative_field);
         let stale_holder = |loan: usize, holder: &PlaceId| if body.model.place_at(holder).is_some_and(|p| staged_at(p, row)) { Some(Vec::new()) }
             else { nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
             .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>()) };
@@ -9321,9 +9407,17 @@ struct SingleDot {
 /// `check_static_ptr`) is read (copied), written (with the old value's
 /// drop, a `Drop` of it), or borrowed (into a binding, or passed to a
 /// call), and a static's address passed to a call is a shared borrow of
-/// it. Statics have no column; `SingleBody::static_statements` homes these
-/// on the row's mark, else the nearest one (D58.4).
-fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> Vec<(usize, String, String)> {
+/// it. Statics have no lifetime column.
+#[derive(Debug, Clone)]
+struct StaticStatement {
+    row: usize,
+    item: rustc_hir::def_id::DefId,
+    name: String,
+    text: String,
+    holder: Option<rustc_middle::mir::Local>,
+}
+
+fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> Vec<StaticStatement> {
     use rustc_middle::mir::{Local, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
     // (The static a local holds the address of: `_2 = const {alloc: &T}`.)
     let address = |local: Local| -> Option<rustc_hir::def_id::DefId> {
@@ -9355,16 +9449,16 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
     // (The binding a temporary reference goes on into, `r = &mut (*_3)`.)
     let holder_of = |local: Local| body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
         StatementKind::Assign(a) if user(a.0.local) && a.0.projection.is_empty() => match &a.1 {
-            Rvalue::Ref(_, _, p) if p.local == local && p.projection.as_slice() == [ProjectionElem::Deref] => label(a.0.local),
-            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.as_local() == Some(local) => label(a.0.local),
+            Rvalue::Ref(_, _, p) if p.local == local && p.projection.as_slice() == [ProjectionElem::Deref] => Some(a.0.local),
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.as_local() == Some(local) => Some(a.0.local),
             _ => None,
         },
         _ => None,
     });
     #[derive(Clone, Copy, PartialEq, Eq)]
-    enum StaticKind { Other, PlainAssign, Reassign }
-    let mut out: Vec<(usize, String, String, StaticKind)> = Vec::new();
-    let mut push = |row: usize, n: String, text: String, kind: StaticKind| {
+    enum StaticKind { Held(Local), Other, PlainAssign, Reassign }
+    let mut out: Vec<(usize, rustc_hir::def_id::DefId, String, StaticKind)> = Vec::new();
+    let mut push = |row: usize, n: rustc_hir::def_id::DefId, text: String, kind: StaticKind| {
         if !out.iter().any(|(r, s, t, _)| *r == row && *s == n && *t == text) { out.push((row, n, text, kind)); }
     };
     for data in body.basic_blocks.iter() {
@@ -9384,11 +9478,11 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     // (D34, STATIC.F1: no loan keeps a static borrowed; the
                     // reference to it is said, not a borrow.)
                     let kind = if mutable { "mutable" } else { "shared" };
-                    let held = if user(a.0.local) && a.0.projection.is_empty() { label(a.0.local) } else { holder_of(a.0.local) };
-                    if let Some(by) = held {
-                        push(row, name(def), format!("{} holds a {kind} reference to {}", styled(&by), styled(&name(def))), StaticKind::Other);
+                    let held = if user(a.0.local) && a.0.projection.is_empty() { Some(a.0.local) } else { holder_of(a.0.local) };
+                    if let Some((local, by)) = held.and_then(|l| Some((l, label(l)?))) {
+                        push(row, def, format!("{} holds a {kind} reference to {}", styled(&by), styled(&name(def))), StaticKind::Held(local));
                     } else if let Some(callee) = callee_of(a.0.local) {
-                        push(row, name(def), format!("A {kind} reference to {} is passed to {}", styled(&name(def)), styled(&callee)), StaticKind::Other);
+                        push(row, def, format!("A {kind} reference to {} is passed to {}", styled(&name(def)), styled(&callee)), StaticKind::Other);
                     }
                 },
                 _ => {}
@@ -9396,7 +9490,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
             // (A copy into a binding, `let n = COUNT;`, is its transfer's,
             // stated with the static.)
             for p in reads.into_iter().filter(|_| !(user(a.0.local) && a.0.projection.is_empty())) {
-                if let Some(def) = through(p) { push(row, name(def), format!("{}'s value is copied", styled(&name(def))), StaticKind::Other); }
+                if let Some(def) = through(p) { push(row, def, format!("{}'s value is copied", styled(&name(def))), StaticKind::Other); }
             }
             if let Some(def) = through(&a.0) {
                 let n = name(def);
@@ -9404,7 +9498,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
                     (format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign)
                 } else { (format!("{} is assigned a new {}", styled(&n), noun(a.0.ty(body, tcx).ty)), StaticKind::PlainAssign) };
-                push(row, n, text, kind);
+                push(row, def, text, kind);
             }
             dropped = None;
         }
@@ -9418,7 +9512,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     let Some(p) = arg.node.place().filter(|p| p.projection.is_empty()) else { continue };
                     let Some(def) = address(p.local).filter(|def| !tcx.is_mutable_static(*def)) else { continue };
                     let Some(callee) = crate::facts::draw_model::callee_name(tcx, func, *fn_span) else { continue };
-                    push(row, name(def), format!("A shared reference to {} is passed to {}", styled(&name(def)), styled(&callee)), StaticKind::Other);
+                    push(row, def, format!("A shared reference to {} is passed to {}", styled(&name(def)), styled(&callee)), StaticKind::Other);
                 }
             }
             _ => {}
@@ -9431,22 +9525,25 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
                     if through(&a.0) != Some(def) { continue; }
                     let n = name(def);
                     let note = crate::ty_notes::drop_note(tcx, a.0.ty(body, tcx).ty);
-                    push(line(st.source_info.span), n.clone(), format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign);
+                    push(line(st.source_info.span), def, format!("{} acquires ownership of a new resource; its previous resource{} is dropped{}", styled(&n), note.holds, note.after), StaticKind::Reassign);
                 }
             }
         }
     }
     // (Each static named once per function: what it is.)
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut with_clause: Vec<(usize, String, String, StaticKind)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut with_clause: Vec<(usize, rustc_hir::def_id::DefId, String, StaticKind)> = Vec::new();
     for (row, n, text, kind) in out {
-        let first = seen.insert(n.clone());
+        let first = seen.insert((n.krate.as_u32(), n.index.as_u32()));
         // (A write whose old value's drop gives it its own clause.)
         if kind == StaticKind::PlainAssign && with_clause.iter().any(|(r, m, _, k)| *r == row && *m == n && *k == StaticKind::Reassign) { continue; }
-        let text = if first { format!("{text}. {} is a static: it lives for the whole program and is never dropped", styled(&n)) } else { text };
+        let text = if first { format!("{text}. {} is a static: it lives for the whole program and is never dropped", styled(&name(n))) } else { text };
         with_clause.push((row, n, text, kind));
     }
-    with_clause.into_iter().map(|(r, n, t, _)| (r, n, t)).collect()
+    with_clause.into_iter().map(|(row, item, text, kind)| StaticStatement {
+        row, item, name: name(item), text,
+        holder: if let StaticKind::Held(l) = kind { Some(l) } else { None },
+    }).collect()
 }
 
 /// agg3 (OPCALL-INDEX): an overloaded compound assignment into an
@@ -9801,6 +9898,12 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    fn returned_by(&self, calls: &BTreeSet<Location>) -> bool {
+        !calls.is_empty() && self.body.model.transfers.iter().any(|t|
+            t.producer.is_some_and(|at| calls.contains(&at))
+                && t.proof.store.as_ref().is_some_and(|p| self.column_key().places.contains(p)))
+    }
+
     fn owns(&self, place: &crate::facts::EndPlace) -> bool {
         self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(&place.id())
     }
@@ -10825,7 +10928,7 @@ impl<'a> Ctx<'a> {
     /// holders (the facts' `a|b`) as "a or b".
     /// The places that keep the references of `loans`: the loans' direct
     /// holders that are places (not the calls a reference passes through).
-    fn keepers_phrase(&self, loans: &BTreeSet<usize>) -> Option<PlacePhrase> {
+    fn keepers_phrase(&self, row: usize, loans: &BTreeSet<usize>) -> Option<PlacePhrase> {
         let mut parts: Vec<PlacePhrase> = Vec::new();
         for l in loans {
             // (CR49: a loan whose keeper isn't known, or isn't shown, names
@@ -10833,7 +10936,12 @@ impl<'a> Ctx<'a> {
             let Some(info) = self.table.loan(self.body.function, *l) else { continue };
             // (The place the reference is first stored in: the places it is
             // copied on to hold it only later.)
-            if let Some(part) = info.first_direct_holder().into_iter().chain(&info.via_call).find_map(|h| info.place_phrase(h)).cloned() {
+            if let Some(part) = info.first_direct_holder().into_iter().chain(&info.via_call).find_map(|h| {
+                let phrase = info.place_phrase(h)?.clone();
+                Some(if !h.projection.is_empty() && self.body.model.place_at(h).is_some_and(|p| staged_at(p, row)) {
+                    PlacePhrase::lead("the value being prepared for ", phrase)
+                } else { phrase })
+            }) {
                 if !parts.contains(&part) { parts.push(part); }
             }
         }
@@ -12505,7 +12613,25 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
     };
     drops.into_iter().map(|at| {
         // (The arms the drop itself is in.)
-        let outer = one_branch(&arms_of(at.block));
+        let arms_at_drop = arms_of(at.block);
+        let mut outer = one_branch(&arms_at_drop);
+        // Several failing tests can enter the same else arm. Only
+        // qualify a destructor by the tests whose edges reach it.
+        if let Some((branch, arm)) = arms_at_drop.first().filter(|_| arms_at_drop.len() == 1) {
+            let hir = hirs[branch];
+            let tests = crate::facts::draw_model::release_ends::entry_tests(tcx, body, facts,
+                crate::facts::SourceArm { branch: hir, index: *arm });
+            if !tests.is_empty() {
+                let edges: Vec<_> = facts.switches.iter().filter(|s| s.branch == Some(hir) && s.arm == Some(*arm)).collect();
+                let reaching: Vec<_> = edges.iter().filter(|s| reach(&[s.edge.successor]).contains(&at.block)).collect();
+                if !reaching.is_empty() && reaching.len() < edges.len() {
+                    let words: Option<BTreeSet<_>> = reaching.iter().map(|s|
+                        tests.iter().find(|(switch, _)| *switch == s.edge.switch).map(|(_, w)| w.as_str())).collect();
+                    outer = Some(words.map(|tests| with_code_spans(&format!("If {}",
+                        tests.into_iter().collect::<Vec<_>>().join(" or ")))));
+                }
+            }
+        }
         let inputs = facts.temp_drop_inputs.get(&at).map(Vec::as_slice).unwrap_or_default();
         let (dropping, keeping): (Vec<_>, Vec<_>) = inputs.iter().partition(|(_, drops)| *drops);
         let named = if keeping.is_empty() || dropping.is_empty() {

@@ -4667,7 +4667,10 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                     vec![Clause::new(format!("{s1}. {s2}{tail_suffix}"))]
                 }
             };
-            if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
+            if let ImplicitRef::ArgumentParts(parts) = implicit {
+                let text = parts.iter().map(|(source, part)| format!("A {kind} reference to {source} goes into {part}")).collect::<Vec<_>>().join(". ");
+                two(format!("{text}{alt_suffix}"), format!("{fn_subject} may {access} through the reference"))
+            } else if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
                 vec![Clause::new(format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}{tail_suffix}"))]
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
                 // (rtfix1 F11: a unique capture of `*r` is the closure's

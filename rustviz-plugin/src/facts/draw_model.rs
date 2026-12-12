@@ -3534,7 +3534,9 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
             && facts.emptied_box_drops.contains(&(ev.occurrence, path.clone())) => Some(super::body::box_allocates(tcx, body.typing_env(tcx), ty)),
         _ => None,
     };
-    let before_else = temporary && ev.drop_route != DropRoute::Unwind && drop_before_else(tcx, body, ev.location);
+    let before_else = temporary && ev.drop_route != DropRoute::Unwind && drop_before_else(tcx, body, ev.location,
+        facts.temporary(typed.local).and_then(|t| t.extension.as_ref()).map(|e| e.initializer));
+    let extended = extended && !before_else;
     Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else })
 }
@@ -3545,7 +3547,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
 /// and the block diverges, so the statement never ends on that path). The
 /// first code its path reaches by MIR's normal successors, past code of the
 /// statement itself, is in that `else` block (HIR's `LetStmt::els`).
-fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> bool {
+fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, initializer: Option<rustc_hir::HirId>) -> bool {
     use rustc_hir::intravisit::{self, Visitor};
     struct LetElses(Vec<(rustc_span::Span, rustc_span::Span)>);
     impl<'tcx> Visitor<'tcx> for LetElses {
@@ -3558,7 +3560,10 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) ->
     if !tcx.is_mir_available(def) || tcx.hir_maybe_body_owned_by(def).is_none() { return false; }
     let mut lets = LetElses(Vec::new());
     lets.visit_body(tcx.hir_body_owned_by(def));
-    let span = body.source_info(at).span;
+    // An extended temporary's failure and success drops can both
+    // carry the enclosing block's closing span. Use the region scope's
+    // initializer to find its statement, then follow the drop's CFG edge.
+    let span = initializer.map_or_else(|| body.source_info(at).span, |id| tcx.hir_span(id));
     let Some(&(stmt, els)) = lets.0.iter().filter(|(stmt, _)| span.find_ancestor_inside(*stmt).is_some())
         .min_by_key(|(stmt, _)| stmt.hi() - stmt.lo()) else { return false };
     if span.find_ancestor_inside(els).is_some() { return false; }

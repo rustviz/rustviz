@@ -1010,6 +1010,9 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                         // to the field of the argument it fills.)
                         let field = match rest.iter().find(|p| !matches!(p, ProjectionElem::Downcast(..))) {
                             Some(ProjectionElem::Field(field, _)) => Some(field.index()),
+                            // An array literal stores the reference at a
+                            // constant index instead of a field projection.
+                            Some(ProjectionElem::ConstantIndex { offset, from_end: false, .. }) if borrow => Some(*offset as usize),
                             _ => None,
                         };
                         (Target::End(Destination::Argument(*at, *i, field)), None)

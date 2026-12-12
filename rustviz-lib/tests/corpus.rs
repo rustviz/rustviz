@@ -13206,10 +13206,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "take_array_ref_arg",
         must_contain: &[
             "s's resource is immutably borrowed by take; s is read-only while the borrow is live",
-            "s is passed to take by shared reference. take may read it",
+            "A shared reference to s goes into element 0 of the argument passed to take()",
+            "take may read through the reference",
             "s's resource is no longer immutably borrowed",
         ],
         must_not_contain: &[
+            "s is passed to take by shared reference",
             "s's resource is mutably borrowed by take",
         ],
     },
@@ -18697,13 +18699,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "ORIGIN.x is copied out of ORIGIN's value"
             "Copy from PRIMES[1] to p",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "PRIMES[1] is copied out of PRIMES's value"
-            // agg2 (D82.2): L26 has no mark; homed on the nearest one (p's, L25), "At L26:" (D58.4);
-            // migrated (D34, contract STATIC.F1: a static is never lent); was "HITS's value is immutably borrowed by fetch_add"
-            "At L26: a shared reference to HITS is passed to fetch_add",
-            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
-            "At L28: TOTAL's value is copied",
-            // agg2 (D82.2): L28 has no mark; homed on the nearest one, "At L28:" (D58.4)
-            "At L28: TOTAL is assigned a new value",
+            // Static operations now have marks of their own at L26 and L28.
+            "A shared reference to HITS is passed to fetch_add",
+            "TOTAL's value is copied",
+            "TOTAL is assigned a new value",
             "PRIMES is a static: it lives for the whole program and is never dropped",
         ],
         must_not_contain: &[
@@ -49896,13 +49895,14 @@ fn a_match_on_a_borrow_of_a_whole_gives_it_back_once() {
 #[test]
 fn a_closure_call_writes_the_static_it_names() {
     let rv = run_with_local_backend("closure_static_write_1203");
-    let ids: Vec<String> = common::svg::labelled_elements(&rv.timeline_panel_string()).into_iter().map(|e| e.id).collect();
-    // D39: retired; a closure's body isn't traced at its call (README Limitations: closures),
-    // and no mark kind of the contract requires a static's write inside one; the static is
-    // never said to be dropped (single renderer)
-    let _ = ids;
-    for (_, tip, ..) in rv_elements(&rv.timeline_panel_string(), "COUNT@") {
-        assert_review_title(&tip, &[], &["dropped"]);
+    // The write belongs to the static in the closure body. The
+    // lifetime note explains why the static is never dropped.
+    let svg = rv.timeline_panel_string();
+    for id in ["COUNT@L5:note", "COUNT@L7:note"] {
+        check_review_tip(&svg, id, &["COUNT is assigned a new value", "is never dropped"], &[]);
+    }
+    for (_, tip, ..) in rv_elements(&svg, "COUNT@") {
+        assert_review_title(&tip.replace("is never dropped", ""), &[], &["dropped"]);
     }
 }
 
@@ -67029,6 +67029,8 @@ fn single_n2_book_let_else_and_static_notes() {
     assert!(g.contains("GREETING is a static: it lives for the whole program and is never dropped"), "{g}");
     assert!(g.contains("the data it points to is not copied"), "{g}");
     let svg = run_with_local_backend("static_column").timeline_panel_string();
+    check_review_tip(&svg, "HITS@L26:note", &["A shared reference to HITS is passed to fetch_add"], &["At L26"]);
+    check_review_tip(&svg, "TOTAL@L28:note", &["TOTAL's value is copied", "TOTAL is assigned a new value"], &["At L28"]);
     let ox = tooltip_of_id(&svg, "ox@L24:dot:").expect("ox's dot");
     assert!(ox.contains("ORIGIN is a static: it lives for the whole program and is never dropped"), "{ox}");
     assert!(!ox.contains("ORIGIN.x is a static"), "{ox}");
@@ -79260,4 +79262,153 @@ fn d46r2_multiline_collect_shares_one_mark() {
     assert_eq!(rv_elements(&svg, "collect>@").len(), 1);
     check_review_tip(&svg, "collect>@L4:fn:", &["The Vec returned by collect is passed to the for loop",
         "At L7: the Copied returned by copied is passed to collect"], &[]);
+}
+
+// txfix22: check the affected mark. Other legs, columns or rows can
+// legitimately say the forbidden words (e.g. the successful let-else).
+#[test]
+fn txfix22_holder_transfer() {
+    let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
+    check_review_tip(&svg, "c@L41-45:line",
+        &["The reference moves to h2"], &["c's resource is mutably borrowed by o2"]);
+}
+
+#[test]
+fn txfix22_guard_projection() {
+    let svg = run_with_local_backend("crfix2_guard_payload_len").timeline_panel_string();
+    check_review_tip(&svg, "o@L8:dot",
+        &["s refers to the Some payload of o there"], &["s refers to o there"]);
+}
+
+#[test]
+fn txfix22_deref_storage() {
+    let svg = run_with_local_backend("crfix3_scope_end_refcell_arms").timeline_panel_string();
+    check_review_tip(&svg, "g@L9:dot",
+        &["String accessed through g"], &["String inside g"]);
+    check_review_tip(&svg, "g@L12:dot", &["String accessed through g"], &["String inside g"]);
+}
+
+#[test]
+fn txfix22_aggregate_argument() {
+    let svg = run_with_local_backend("ctor_literals_768").timeline_panel_string();
+    check_review_tip(&svg, "s@L33:call",
+        &["A shared reference to s goes into the Some payload of the argument passed to take"], &["s is passed to take by shared reference"]);
+}
+
+#[test]
+fn txfix22_chain_drop() {
+    let svg = run_with_local_backend("edition2024/scrutinee_temp_taken_chain_1367").timeline_panel_string();
+    check_review_tip(&svg, "z@L10:dot",
+        &["If (z, make()) doesn't match (Some(c), m), the temporary"], &["is false, the temporary created by (z, make())"]);
+}
+
+#[test]
+fn txfix22_staged_field() {
+    let svg = run_with_local_backend("field_arms_lenders_assign_1402").timeline_panel_string();
+    check_review_tip(&svg, "h2@L53:dot",
+        &["borrowed by the value being prepared for f.a"], &["borrowed by f.a"]);
+    check_review_tip(&svg, "t@L51:dot", &["the value being prepared for f.a"], &["borrowed by f.a"]);
+}
+
+#[test]
+fn txfix22_chain_binding() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_15_arrow_along_leg").timeline_panel_string();
+    check_review_tip(&svg, "y@L9:dot",
+        &["and v.last() matches Some(y)"], &["is true: y's immutable borrow ends"]);
+}
+
+#[test]
+fn txfix22_guard_bypass() {
+    let svg = run_with_local_backend("match_guard_assigns_call_ref_1068").timeline_panel_string();
+    check_review_tip(&svg, "t@L13-14:branch_line:partial_privilege#2",
+        &["t is read-only until the borrow ends"], &["r no longer points to t"]);
+}
+
+#[test]
+fn txfix22_alternative_holders() {
+    let svg = run_with_local_backend("or_pattern_let_else_ref_different_places").timeline_panel_string();
+    check_review_tip(&svg, "t.1@L3-4:line",
+        &["being shared"], &["x holds a shared borrow"]);
+}
+
+#[test]
+fn txfix22_return_arm() {
+    let svg = run_with_local_backend("pattern_columns_lenders_1201_1222").timeline_panel_string();
+    check_review_tip(&svg, "w@L20-21:line",
+        &["w is a shared reference to s"], &["s has been moved out since"]);
+}
+
+#[test]
+fn txfix22_unused_sibling() {
+    let svg = run_with_local_backend("rv3_1935_17").timeline_panel_string();
+    check_review_tip(&svg, "rest@L10:dot",
+        &["rest isn't used while it holds this borrow"], &["x31 isn't used while it holds this borrow"]);
+}
+
+#[test]
+fn txfix22_post_call() {
+    let svg = run_with_local_backend("rv3_issues/1598_else_if_let_implicit_else_b").timeline_panel_string();
+    check_review_tip(&svg, "s@L7-8:line",
+        &["s stays borrowed while r is in use"], &["r and r2 hold shared borrows"]);
+}
+
+#[test]
+fn txfix22_copied_field() {
+    let svg = run_with_local_backend("rv3_issues/1772_copied_out_of_old_holder").timeline_panel_string();
+    check_review_tip(&svg, "a@L8:dot",
+        &["x uses this borrow for the last time here"], &["h uses this borrow for the last time here"]);
+    forbid_on(&svg, "x@L8:dot", &["h uses this borrow for the last time here"]);
+}
+
+#[test]
+fn txfix22_opaque_return() {
+    let svg = run_with_local_backend("rv3_reference_lender_titles").timeline_panel_string();
+    check_review_tip(&svg, "redirected@L31:dot",
+        &["the borrow checker tracks a borrow of a here"], &["this is the borrow of a"]);
+}
+
+#[test]
+fn txfix22_index_receiver() {
+    let svg = run_with_local_backend("rv3_transfer_destinations_tr1").timeline_panel_string();
+    check_review_tip(&svg, "values@L48:dot",
+        &["assert_eq! receives a shared reference to values[1]"], &["assert_eq! receives a shared reference to values."]);
+}
+
+#[test]
+fn txfix22_component_return() {
+    let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
+    check_review_tip(&svg, "selected@L16:dot",
+        &["selected refers to b"], &["selected can refer to a or b"]);
+}
+
+#[test]
+fn txfix22_empty_variant() {
+    let svg = run_with_local_backend("shapes/v13b_f03_option_mut_juggle").timeline_panel_string();
+    check_review_tip(&svg, "old@L13:dot:borrow_end",
+        &["a stays borrowed"], &["A reference here is no longer used"]);
+}
+
+#[test]
+fn txfix22_static_home() {
+    let svg = run_with_local_backend("static_mut_ref_assign_1162").timeline_panel_string();
+    check_review_tip(&svg, "lit@L15:dot",
+        &["shared reference to a constant"], &["NAME is assigned a new value"]);
+    check_review_tip(&svg, "NAME@L14:note", &["NAME is assigned a new value"], &[]);
+}
+
+#[test]
+fn txfix22_failed_extension() {
+    let svg = run_with_local_backend("straight_display_windows_1966").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L114:dot:temporary_drop",
+        &["before the `else` block runs"], &["A let binding extended its lifetime"]);
+    check_review_tip(&svg, "(temporary)@L118:dot:temporary_drop", &["A let binding extended its lifetime"], &[]);
+}
+
+#[test]
+fn txfix22_future_keeper() {
+    let svg = run_with_local_backend("struct_update_after_return_1530").timeline_panel_string();
+    check_review_tip(&svg, "s@L88-89:line",
+        &["borrowed by p", "At L89, p2 takes over the borrow of s"], &["s stays borrowed while p2 is in use"]);
+    check_review_tip(&svg, "s@L64-65:line",
+        &["s stays borrowed while m is in use"], &["s stays borrowed while m2 is in use"]);
 }

@@ -5338,12 +5338,9 @@ fn home_unplaced_statements(
         };
         declare(&mut rctx.unplaced, rctx.contract.enabled(), &u, why);
     }
-    // agg2 (D82.2): what the code does to a `static`, which has no column:
-    // on its row's mark (the leftmost), else the nearest mark of its
-    // function, "At L<n>: …" (D58.4's home rule).
 }
 
-/// Stage 5: attaches static statements, manual drops, never-return drops, and
+/// Stage 5: attaches manual drops, never-return drops, and
 /// restricted-place/reborrow-kill notes onto existing column dots and strokes.
 fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
     let bodies = rs.bodies;
@@ -5355,18 +5352,6 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
     let pending_strokes = &mut rs.pending_strokes;
     let col_lanes = &rs.col_lanes;
     let bottom = rs.bottom;
-    for body in bodies {
-        let ix = body.function.body.index;
-        let line_of_row = |display_row: usize| svg_rows.panel_line(SvgRow(display_row)).0;
-        for (line, _, text) in &body.static_statements {
-            let line = &source_to_panel.get(line).copied().unwrap_or(*line);
-            let near = pending_dots.iter().enumerate().filter(|(_, d)| d.body == ix && !d.dead)
-                .map(|(i, d)| ((line_of_row(d.row).abs_diff(*line), line_of_row(d.row), d.x), i)).min_by_key(|(key, _)| *key);
-            let Some(((distance, _, _), i)) = near else { continue };
-            let text = if distance == 0 { text.clone() } else { format!("At L{line}: {}", lower_first(text)) };
-            append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);
-        }
-    }
     // agg3 (MD-DROP): on the wrapper's own mark on the call's row, else
     // the row's or the nearest one (D46, D58.4).
     for body in bodies {
@@ -5567,6 +5552,21 @@ fn finalize_dots_and_render_arrows(
         svg_rows, source_to_panel, rctx, bottom, mut painted,
         col_lanes: _, arrow_lanes, mut pending_dots, pending_strokes, strokes, own_marks, ..
     } = rs;
+    // A statement about the binding receiving a static reference
+    // belongs on its dot. Other static operations have no local home.
+    let mut marks = BTreeMap::<_, Vec<&str>>::new();
+    for body in bodies {
+        for s in &body.static_statements {
+            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(s.row)) else { continue };
+            if let Some(i) = s.holder.and_then(|l| pending_dots.iter().position(|d|
+                d.body == body.function.body.index && !d.dead && d.row == row && d.locals.contains(&l))) {
+                append_drop_note(&mut pending_dots, i, &s.text, &MarkIdentity::default(), None);
+            } else {
+                let item = (s.item.krate.as_u32(), s.item.index.as_u32());
+                marks.entry((item, &s.name, row)).or_default().push(&s.text);
+            }
+        }
+    }
     // Task C: scope ends of one column that land on one spot (each exit of
     // a row with two `?`s, drawn on lanes that share an x) are one painted
     // mark: each states every exit's clause, each with its own route. (Any
@@ -5738,5 +5738,25 @@ fn finalize_dots_and_render_arrows(
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, _, _, m, id)| crate::svg_generator::svg_frontend::statement::OwnMark { identity: id.attrs(b.as_u32()), ..m }).collect());
-    (bottom.max(painted.ceil() as i64), width)
+    // Statics have no local lifetime column. Give each static its
+    // own labelled marks at the MIR operations, beyond the painted
+    // lanes and call icons. Never attach a write to a nearby local.
+    let mut right = width;
+    let mut previous = None;
+    let mut x = width;
+    for ((item, name, row), lines) in marks {
+        if previous != Some(item) {
+            x = right + 8;
+            right = x + 12 * name.chars().count() as i32 + 12;
+            previous = Some(item);
+        }
+        let y = get_y_axis_pos(row) + 5;
+        let title = crate::svg_generator::svg_frontend::statement::serialize_plain(&lines.join(". "));
+        let rv = Rv::new("note").var(name).row(row).attrs();
+        let label = rv_attrs::escape(name);
+        ensure_owner_entry(output, -1);
+        output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
+            r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
+    }
+    (bottom.max(painted.ceil() as i64), right)
 }

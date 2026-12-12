@@ -2398,7 +2398,7 @@ impl<'a> Ctx<'a> {
                     if !w.is_empty() && !kept.contains(&w) { kept.push(w); }
                 }
                 // (The place the loan's reference is first stored in.)
-                if let Some(k) = self.keepers_phrase(&lend_loans) {
+                if let Some(k) = self.keepers_phrase(b.row, &lend_loans) {
                     let w = k.to_html();
                     if !kept.contains(&w) { kept.push(w); }
                 }
@@ -2772,7 +2772,7 @@ impl<'a> Ctx<'a> {
                 .flat_map(|r| &r.to_places).any(|p| self.table.column_value_type(self.body.function, p)
                     .is_some_and(|t| t.reference == Some(LoanKind::Shared)))));
         let by = if by_plain_init == "an implicit dereference" {
-            self.keepers_phrase(&lend_loans).unwrap_or(by)
+            self.keepers_phrase(b.row, &lend_loans).unwrap_or(by)
         } else if let Some(k) = stored_keeper.or(call_keeper) {
             PlacePhrase::code(k)
         // (A closure lent to its own call, `add_one(5)`: the
@@ -2824,6 +2824,12 @@ impl<'a> Ctx<'a> {
         let keeper_via = field_keeper(self.body, holder_word, &self.body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), b.row).filter(|_| by_plain_cur == holder_word || by_plain_cur == styled_name_html(holder_word))
             .map(|keeper| (keeper, holder_word.trim_start_matches("(*").split(['.', ')']).next().unwrap_or_default().to_owned()));
         let by = keeper_via.as_ref().map_or(by, |(keeper, _)| PlacePhrase::code(keeper.clone()));
+        // A field can receive a borrow in the branch result before
+        // the destination binding itself is initialized.
+        let by = if holder.place().filter(|id| !id.projection.is_empty()).and_then(|p| self.body.model.place_at(p)).is_some_and(|p| staged_at(p, b.row))
+            && by.to_plain() == holder_word {
+            PlacePhrase::lead("the value being prepared for ", by)
+        } else { by };
         let stored_through = (iterated.is_none() && copied.is_none()).then(|| deref_store_words(self.body, &self.body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), b.row)).flatten();
         Some(LendByOut { lend_anns, by, said_iterator, copied: copied.cloned(), guard, keeper_via, stored_through })
     }
@@ -2891,19 +2897,22 @@ impl<'a> Ctx<'a> {
             lines.push(text.clone());
         } else if let Some((binding, test)) = guard {
             let test = test.as_deref().map_or_else(|| "the guard".to_owned(), |t| format!("the guard `{t}`"));
+            let targets: BTreeSet<_> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l))
+                .filter(|i| i.guard.is_some()).filter_map(|i| i.reference_phrase.as_ref()).collect();
+            let target = targets.first().filter(|_| targets.len() == 1).map_or_else(|| n.clone(), |p| p.to_html());
             let same_name = crate::expr_visitor_utils::display_text(&binding) == crate::expr_visitor_utils::display_text(name);
             if self.rap.is_ref() {
                 if same_name {
                     lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live")));
                 } else {
-                    lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
+                    lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs: {x} refers to {target} there; {n} is read-only while the borrow is live",
                         x = styled_name_html(&binding))));
                 }
             } else if same_name {
                 lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live",
                     what = if self.rap.holds_value() { "value" } else { "resource" })));
             } else {
-                lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
+                lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {target} there; {n} is read-only while the borrow is live",
                     what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
             }
         } else if let Some((y, y_local, x_local)) = copied.filter(|_| self.rap.is_ref()) {
@@ -3152,13 +3161,15 @@ impl<'a> Ctx<'a> {
         // (tr3: a loan made for a `Deref` call, a deref coercion
         // `Two { a: &s1 }` into `&str`, `hello(&m)`: what the
         // reference goes to, from the call's result type.)
-        let derefs: BTreeSet<&(bool, String)> = self.arrows_at(b.row).filter(|a|
+        let derefs: BTreeSet<&(bool, String, bool)> = self.arrows_at(b.row).filter(|a|
             matches!(a, Arrow::Borrow { lender, holder: h, .. } if lends_here(lender) && protocol_of_endpoint(self.body, h) == Some(Protocol::Deref))
             && self.body.model.records_of(a).any(|r| r.loan.is_some_and(|l| lend_loans.contains(&l))))
             .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| r.at.as_ref().and_then(|at| self.body.deref_calls.get(at))).collect();
-        if let [(mutable, target)] = derefs.into_iter().collect::<Vec<_>>()[..] {
+        let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| !d.2);
+        if let [(mutable, target, contains)] = derefs.into_iter().collect::<Vec<_>>()[..] {
             let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
-            let line = format!("The borrow goes through `{}` to the {} inside {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
+            let how = if *contains { "inside" } else { "accessed through" };
+            let line = format!("The borrow goes through `{}` to the {} {how} {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
             if !lines.contains(&line) { lines.push(line); }
         } else if self.lend_protocol(b.row, &holder, &lend_loans, &lends_here) == Some(Protocol::Deref) {
             // The same MIR protocol also implements an explicit dereference.
@@ -3268,7 +3279,11 @@ impl<'a> Ctx<'a> {
                                 // reference to the column itself: as the default
                                 // says it, with the receiver adjustment rustc made.)
                                 let held = self.reference_held_inside(lend_loans.iter().copied());
-                                let (line, kind) = if self.rap.is_ref() && through || held.is_some() {
+                                let (line, kind) = if indirect {
+                                    let c = styled_name_html(c);
+                                    let access = if mutable { "read or write" } else { "read" };
+                                    (format!("A {how} reference to the dereference target is passed to {c} (as self, implicitly borrowed). {c} may {access} through it"), StmtKind::Plain)
+                                } else if self.rap.is_ref() && through || held.is_some() {
                                     let c_html = styled_name_html(c);
                                     let receiver = if *autoref { " (as self, implicitly borrowed)" } else { " (as self)" };
                                     let access = if mutable { "read or write" } else { "read" };
@@ -3851,11 +3866,15 @@ impl<'a> Ctx<'a> {
                         // reference doesn't point to: a lender worded as a
                         // dereference, "the data behind x", already names
                         // what it points to.)
-                        .filter(|t| t.len() == possible.len() && possible.iter().any(|p| !t.contains(p)
+                        .filter(|t| (t.len() == possible.len() || t.len() == 1 && self.returned_by(&self.body.component_returns)) && possible.iter().any(|p| !t.contains(p)
                             && !p.starts_with(&crate::facts::place_wording::data_behind(""))))
                         .unwrap_or_else(|| possible.clone());
-                    let text = format!("{} can refer to {}; {none} stays borrowed through {n} after this",
-                        if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, referents.join(" or "));
+                    let subject = if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") };
+                    let text = if referents.len() < possible.len() {
+                        format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], possible.join(" and "))
+                    } else {
+                        format!("{subject} can refer to {}; {none} stays borrowed through {n} after this", referents.join(" or "))
+                    };
                     if !end_lines.iter().any(|(l, _)| l == &text) && !has_rendered(lines, metas, &text) { push_end_plain(&mut end_lines, text); }
                 } else {
                     let (text, sk) = match kind {
@@ -4156,8 +4175,16 @@ impl<'a> Ctx<'a> {
                     // (lfO: in plain words, never "A holder stops keeping this
                     // loan live; the loan continues through another holder".)
                     push_end_kind(&mut end_lines,
-                        format!("A reference here is no longer used, but the borrow goes on through another reference{}",
-                            goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default()),
+                        {
+                            let subject = if !end.holders.iter().any(|h| self.owns(&h.place)
+                                && self.body.possibly_empty.contains(&h.place.id().local) && !h.proven && !h.live && !h.contained_reference) {
+                                "A reference here is no longer used".to_owned()
+                            } else {
+                                format!("{n} is no longer used on this path")
+                            };
+                            format!("{subject}, but the borrow goes on through another reference{}",
+                                goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default())
+                        },
                         StmtKind::HandoffContinues);
                 }
                 // (REL.H1: this column, one of the end's holders, by
@@ -4844,6 +4871,10 @@ impl<'a> Ctx<'a> {
                         // A single proven reaching loan wins over the
                         // combined sources of old and new references on
                         // a reassignment row.
+                        } else if self.rap.is_ref() && holder.is_some_and(|h| !h.proven && !h.reassigned_here)
+                            && self.returned_by(&self.body.constant_ref_calls)
+                            && reference_contents_at(self.place, &b.leg, b.row) == Some(None) {
+                            text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
                         } else if self.rap.is_ref() && holder.is_some_and(|h| !h.reassigned_here
                             && h.contents.as_ref().is_none_or(|c| c.len() > 1))
                             && reference_contents_at(self.place, &b.leg, b.row).flatten()
@@ -4870,6 +4901,12 @@ impl<'a> Ctx<'a> {
                 || l.contains(&format!("{n}'s last use"));
             let mut told = false;
             for why in end.why.iter().filter(|why| !matches!(why, EndWhy::CallReturns(..) | EndWhy::Named(..))) {
+                // The lender can explain several unused bindings. On
+                // each binding's own mark explain just its own end.
+                if matches!(why, EndWhy::Unused(h) if !self.owns(h))
+                    && end.why.iter().any(|w| matches!(w, EndWhy::Unused(h) if self.owns(h))) {
+                    continue;
+                }
                 if let EndWhy::LastUse(h, line) | EndWhy::LastUsedAt(h, line) = why {
                     if self.owns(h) && end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| own(l, *line)) {
                         told = true;

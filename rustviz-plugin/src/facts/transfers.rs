@@ -975,6 +975,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             // The borrowed-place path belongs to the reference's referent,
             // not to a component of an owned destination aggregate.
             if borrow && !matches!(dest, ResultDestination::Argument(..)) { continue; }
+            let mut argument_part = None;
             let (destination_phrase, returned, element_base) = match dest {
                 // Whole-variable returns already have the source and caller
                 // on their fact's dot. Keep that established explanation.
@@ -1016,6 +1017,11 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                             flow.flow.value(p, *built, stop).definite().is_some_and(|v| v.via.contains(&at)));
                         if !exact { continue; }
                         let Some(part) = labels.aggregate_part(kind, field) else { continue };
+                        // A static address has no lending local or borrow
+                        // arrow. Do not give its argument transfer to an
+                        // unrelated local on the same row.
+                        if borrow && matches!(body.local_decls[source.local].local_info(), rustc_middle::mir::LocalInfo::StaticRef { .. }) { continue; }
+                        argument_part = Some(part.clone());
                         (place_wording::component_phrase(PlacePhrase::lead("the argument passed to ", callee), &[part]), false, None)
                     }
                 }
@@ -1032,7 +1038,11 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             if let ResultDestination::Binding(_, path, _) | ResultDestination::Return(path, _) = dest { proof.destination_component = path.clone(); }
             let target_at = match dest {
                 ResultDestination::Binding(_, _, store) | ResultDestination::Return(_, store) => *store,
-                ResultDestination::Argument(call, arg, _) => { proof.argument = Some(*arg); *call },
+                ResultDestination::Argument(call, arg, _) => {
+                    proof.argument = Some(*arg);
+                    proof.destination_component.extend(argument_part);
+                    *call
+                },
             };
             proof.final_at = Some(target_at);
             proof.store = body[target_at.block].statements.get(target_at.statement_index).and_then(|st|
@@ -1509,6 +1519,20 @@ fn finalize_transfers<'a, 'tcx>(
         transfer.row = tcx.row_of(body.source_info(transfer.at).span.source_callsite()).0;
         if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
     }
+    // A macro operand can be reached both from the Index receiver
+    // and the reborrow of its result. The receiver went to Index.
+    // Keep the reborrow as the transfer to the consuming argument.
+    let receivers: BTreeSet<_> = out.iter().filter_map(|t| {
+        let call = t.producer?;
+        if !t.source_side || !matches!(t.how, "shared" | "mut") || occurrence_protocol(tcx, body, call) != Some("index") { return None; }
+        let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { return None };
+        let receiver = args.first()?.node.place()?;
+        let source = labels.flow.flow.value(receiver, call, crate::facts::flow::Stop::At(&labels.stop));
+        let sites = source.definite()?.via.clone();
+        Some((t.proof.final_at?, t.proof.argument?, sites))
+    }).collect();
+    out.retain(|t| !t.source_side || !matches!(t.how, "shared" | "mut") || !receivers.iter().any(|(call, arg, sites)|
+        t.proof.final_at == Some(*call) && t.proof.argument == Some(*arg) && sites.contains(&t.at)));
     // An aggregate is built after the operands it reads are evaluated: a
     // struct literal over several rows (`User {\n active: true,\n username,\n
     // email,\n }`) is built where its last operand is taken, so its

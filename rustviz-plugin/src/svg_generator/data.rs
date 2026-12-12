@@ -917,6 +917,8 @@ pub fn no_else_case(label: &str) -> Option<&str> {
 /// a note, `println!("{}", s)` or `s.len()` reads like it moves `s`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ImplicitRef {
+    /// Borrowed operand(s) inside a by-value aggregate argument.
+    ArgumentParts(Vec<(String, String)>),
     /// Written (`f(&s)`, `(&s).len()`), or the argument already is a
     /// reference (`r.len()` with `r: &String`).
     No,

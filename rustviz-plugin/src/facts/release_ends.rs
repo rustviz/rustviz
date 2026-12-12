@@ -1521,7 +1521,7 @@ fn resolve_end_why_and_path<'tcx>(
     }
     // (hfix1 C1/C2: a holder's last use named as the reason must be the
     // loan's last use by rustc's facts.)
-    let why = nll_last_uses(ctx, why);
+    let why = nll_last_uses(ctx, holders, why);
     // (hfix1 C3: a reborrow whose loan the borrow checker kills while its
     // holder still uses it.)
     let why = nll_killed(ctx, holders, why);
@@ -1537,6 +1537,30 @@ fn resolve_end_why_and_path<'tcx>(
             // (CR23: the arm's label would be false for an end in a part
             // of the condition, as for a let-chain's part.)
             .filter(|p| !qualify_path || in_let_chain(ctx.tcx, ctx.body, ctx.at, p) || in_condition(ctx.tcx, ctx.body, ctx.at, p)));
+    // A scrutinee is evaluated after the earlier tests, but a store
+    // into its binding (and the immediate unused end) also requires
+    // this pattern to match. Match the MIR destination to the
+    // binding's declaration, not to other uses in the scrutinee.
+    let mut path = path;
+    if let Some(p) = path.as_mut().filter(|p| p.kind == PathKind::Chain) {
+        let store = ctx.body[ctx.at.block].statements.get(ctx.at.statement_index).and_then(|s| match &s.kind {
+            StatementKind::Assign(a) if why.iter().any(|w| matches!(w, EndWhy::Unused(h) if h.matches(ctx.tcx, a.0))) => a.0.as_local(),
+            _ => None,
+        });
+        if let Some(local) = store {
+            for (id, node) in ctx.tcx.hir_parent_iter(ctx.body.location_to_hir_id(ctx.at)) {
+                if crate::facts::draw_model::branch_key(id) != p.branch { continue; }
+                let rustc_hir::Node::Expr(e) = node else { continue };
+                let rustc_hir::ExprKind::Binary(_, _, rhs) = e.kind else { continue };
+                let rustc_hir::ExprKind::Let(l) = rhs.kind else { continue };
+                let mut bound = false;
+                l.pat.each_binding(|_, hir, _, _| bound |= ctx.facts.bindings.declarations.get(&hir) == Some(&local));
+                if bound {
+                    p.words = let_chain_words(ctx.tcx, e).or_else(|| p.words.take().map(|w| format!("{w} and the pattern matches")));
+                }
+            }
+        }
+    }
     (why, qualify_path, path)
 }
 
@@ -1826,7 +1850,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
 /// where every path agrees on one, and otherwise dropped (say less). A
 /// field holder whose variable is used later through another part gets
 /// the reason why (`TupleWhole`): NLL tracks the variable as a whole.
-fn nll_last_uses<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, why: Vec<EndWhy>) -> Vec<EndWhy> {
+fn nll_last_uses<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, end_holders: &[EndHolder], why: Vec<EndWhy>) -> Vec<EndWhy> {
     let claims = |w: &EndWhy| matches!(w, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..));
     if !why.iter().any(claims) { return why; }
     let named = &ctx.facts.bindings.locals;
@@ -1836,7 +1860,21 @@ fn nll_last_uses<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, why: Vec<EndWhy>) -> Vec<EndW
         Some(nll) => {
             let holders: BTreeSet<Local> = nll.holders(ctx.loan).into_iter().filter(|l| named.contains_key(l)).collect();
             if holders.is_empty() { return why; }
-            let Some(first) = nll.nearest_uses(ctx.body, ctx.loan, ctx.at, &holders) else { return why };
+            // A later read of a replacement aggregate can be nearer
+            // than the last read of the reference copied out of it.
+            // A reaching definition on the end edge identifies the
+            // live copy even when the two reads share a statement.
+            let proven: BTreeSet<_> = end_holders.iter().filter(|h| h.proven && h.live && h.last_at.is_some())
+                .map(|h| Local::from_usize(h.place.local)).filter(|l| holders.contains(l)).collect();
+            let Some(mut first) = nll.nearest_uses(ctx.body, ctx.loan, ctx.at, &holders) else { return why };
+            if !proven.is_empty() && first.iter().any(|(local, at)| {
+                if proven.contains(local) { return false; }
+                let mut fields = ctx.info.direct_holders.iter().filter(|p| p.local == *local && !p.projection.is_empty()).peekable();
+                fields.peek().is_some() && fields.all(|p| ctx.info.issue.zip(mir_place(ctx.tcx, ctx.body, p))
+                    .is_some_and(|(issue, slot)| ctx.flow.flow.never_carries(slot, *at, issue, crate::facts::flow::Stop::Contents)))
+            }) {
+                if let Some(live) = nll.nearest_uses(ctx.body, ctx.loan, ctx.at, &proven) { first = live; }
+            }
             first.iter().map(|(l, at)| (*l, line(*at))).collect()
         }
         // (A loan borrowck doesn't track, a shared reborrow `&*r`, has no
