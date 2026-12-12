@@ -8159,14 +8159,19 @@ fn stroke_title(
     match dead_reference_arm(body, &vd.state_table, place, rap, leg, row, through, state) {
         // (NC13: what the reference permits is said for the paths that use
         // it, not on this arm's rows; what it refers to stays true.)
-        Some(arm_leg) => {
+        Some((arm_leg, direct)) => {
             let n = styled_name_html(rap.name());
             let name = rap.name().to_owned();
             // (REF.R1: the sentence it replaces said shared or mutable.)
             let permits = [(true, hm_ref_permits(&name, true)), (false, hm_ref_permits(&name, false))];
             let found = permits.iter().find_map(|(m, ps)| ps.iter().find(|p| title.starts_with(p.as_str())).map(|p| (*m, p)));
             let kind = match found { Some((true, _)) => "mutable reference", Some((false, _)) => "shared reference", None => "reference" };
-            let said = format!("On {}, the {kind} {n} holds here is not used again. Its line goes on because {n} is still used on another path", path_phrase(body, &arm_leg));
+            // (txfix18 C090: where no other path reads the slot itself, its
+            // line goes on for a reference reborrowed from it, `r2 = &*r`
+            // used on the else path: not "r is still used".)
+            let why = if direct { format!("{n} is still used on another path") }
+                else { format!("on another path {n}, or a reference reborrowed from it, is still in use") };
+            let said = format!("On {}, the {kind} {n} holds here is not used again. Its line goes on because {why}", path_phrase(body, &arm_leg));
             match found {
                 Some((_, p)) => format!("{said}{}", &title[p.len()..]),
                 None => format!("{said}. {title}"),
@@ -8189,7 +8194,10 @@ fn hm_ref_permits(name: &String, mutable: bool) -> Vec<String> {
 /// reference it holds is no longer used (NLL liveness: its value is dead
 /// there, whether or not the place gets another value later), which run
 /// only on that path, while another arm's path uses it: that arm's leg.
-fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint, leg: &Leg, row: usize, through: usize, state: &Permission) -> Option<Leg> {
+/// The arm, and whether another arm's path uses the slot itself (MIR
+/// liveness, `reference_used_later`) rather than only keeping a reference
+/// reborrowed from it in use (`reference_live`'s other evidence).
+fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint, leg: &Leg, row: usize, through: usize, state: &Permission) -> Option<(Leg, bool)> {
     if !rap.is_ref() || state.reference_live != Some(true) { return None; }
     let rows = row..through.max(row + 1);
     place.plan.branches.iter().filter(|(_, b)| !b.forks && b.parent == *leg).find_map(|(key, branch)| {
@@ -8207,19 +8215,26 @@ fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::fact
         // caller), that no leg outside the arm shares: a shared one, the
         // switch's, carries the liveness before the switch.)
         let column = place_column(body, place);
-        let used_elsewhere = branch.arms.iter().filter(|o| o.index != arm.index).any(|o| {
+        // (None: not live there; Some(read): live, and whether MIR reads
+        // the slot itself there, txfix18 C090: the liveness also counts a
+        // reference reborrowed from it, `r2 = &*r` used on the else path,
+        // where "r is still used" would be false.)
+        let use_elsewhere = branch.arms.iter().filter(|o| o.index != arm.index).filter_map(|o| {
             let o_leg = leg.child(*key, o.index);
             let entry = place.arm_real.get(&(*key, o.index)).and_then(|hir| table.row_plan_arm_real(body.function, column,
                 crate::facts::SourceArm { branch: *hir, index: o.index })).and_then(|c| c.cell.ok());
             if let Some(c) = entry {
-                return c.reference_used_later() == Some(true);
+                return (c.reference_used_later() == Some(true)).then(|| c.reference_read_later() == Some(true));
             }
             let shared: Vec<_> = place.cell_before.iter().filter(|((l, _), _)| !l.starts_with(&o_leg)).map(|(_, pt)| *pt).collect();
-            o.rows.is_some_and(|(lo, hi)| place.cell_before.iter()
+            let live: Vec<_> = o.rows.map(|(lo, hi)| place.cell_before.iter()
                 .filter(|((l, r), pt)| l.starts_with(&o_leg) && lo <= *r && *r < hi && !shared.contains(pt))
-                .any(|(_, pt)| table.row_plan_cell(body.function, column, *pt)
-                    .is_some_and(|c| permission_of(c.cell).reference_live == Some(true))))
-        });
+                .filter_map(|(_, pt)| table.row_plan_cell(body.function, column, *pt))
+                .filter(|c| permission_of(c.cell).reference_live == Some(true)).collect()).unwrap_or_default();
+            (!live.is_empty()).then(|| live.iter().any(|c| c.cell.ok().and_then(|c| c.reference_read_later()) == Some(true)))
+        }).reduce(|x, y| x || y);
+        let used_elsewhere = use_elsewhere.is_some();
+        let direct = use_elsewhere == Some(true);
         (used_elsewhere && rows.clone().all(|r| {
             // (vfix14a2: a row inside the stroke where one interval ends
             // and the next starts is the next one's: the stroke below it
@@ -8227,7 +8242,7 @@ fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::fact
             let mut on = ivs.iter().filter(|iv| iv.from <= r && r <= iv.to
                 && !(iv.to == r && r + 1 < rows.end && ivs.iter().any(|o| o.from == r))).peekable();
             on.peek().is_some() && on.all(|iv| iv.state.reference_live == Some(false))
-        })).then_some(arm_leg)
+        })).then_some((arm_leg, direct))
     })
 }
 
@@ -9959,13 +9974,32 @@ impl<'a> Ctx<'a> {
         Some(format!("The borrow checker kept {kept} while {n} was in use; {none} stays borrowed through {n} after this"))
     }
 
-    fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind)
+    fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind, ending: usize)
         -> (Option<crate::facts::schema::ReferenceType>, bool) {
         let cell = resolve_cell(self.table, self.body.function, self.column_key(), holder.before)
             .and_then(|o| o.cell.ok());
         let stored = cell.and_then(|c| c.reference_type);
+        // (txfix18 C080: a value that isn't itself a reference, `h = Holder
+        // { view: &*m }`, whose loans just before the end are all shared and
+        // don't include the ending mutable one: it holds shared references
+        // only, which rely on that mutable borrow, as `h.view`'s does on
+        // m's.)
+        // (The loans it holds directly, MIR's store of their reference into
+        // it or a part of it, `direct_holders`: the others reach it by its
+        // lifetime only.)
+        let places = self.column_key().places;
+        let mine = |p: &crate::facts::PlaceId| places.iter().any(|q| p.local == q.local && p.projection.starts_with(&q.projection));
+        let direct = |l: usize| self.table.loan(self.body.function, l).filter(|i| i.direct_holders.iter().any(mine));
+        // (Over the body: the holder's mark can be on the row that gives
+        // it its value, `let h = Holder { view: &*m }; println!("{}",
+        // h.view);`, where its cell before the end holds nothing yet.)
+        let aggregate_shared = stored.is_none() && !self.rap.is_ref() && direct(ending).is_none() && {
+            let held: Vec<_> = self.table.loans(self.body.function).filter_map(|(l, _)| direct(l)).collect();
+            !held.is_empty() && held.iter().all(|i| i.kind == FactBorrowKind::Shared)
+        };
         let shared_only = stored.is_some_and(|ty| !ty.mutable)
-            || cell.and_then(crate::facts::table::Cell::option_ref_copy) == Some(true);
+            || cell.and_then(crate::facts::table::Cell::option_ref_copy) == Some(true)
+            || aggregate_shared;
         (stored, shared_only && loan == LoanKind::Mutable)
     }
 
@@ -12132,7 +12166,18 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
 /// an end, `lender_ends`.)
 pub(super) fn call_borrow_end_text(body: &SingleBody, info: &crate::facts::schema::LoanInfo, end: &crate::facts::draw_model::EndOccurrence, column: Option<&str>) -> Option<String> {
     let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
-    let lender = info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html).or_else(|| match end.lender.as_ref() {
+    // (txfix18 C087/C099: a loan of what lies behind a place other than a
+    // column, `**a` for `a.speak()` with `a: &Box<dyn Speak>` (MIR `&(*_32)`
+    // through the Box's pointer) or `*self.0` for `self.0.is_empty()`: by
+    // the loan's own place, never the column `a` or the data behind `self`.)
+    let base = match end.lender.as_ref() {
+        Some(Lender::Column(c @ Endpoint::Place(_)) | Lender::Deref(c @ Endpoint::Place(_))) => Some(body.model.endpoint_wording(c)),
+        _ => column,
+    };
+    let deeper = info.lender.strip_prefix('*').filter(|rest| info.projected.is_none()
+        && base.is_some_and(|b| *rest != b) && (rest.starts_with('*') || rest.contains('.')) && !rest.contains([' ', '(', '[']))
+        .map(|rest| crate::facts::place_wording::data_behind(&styled_name_html(rest)));
+    let lender = deeper.or_else(|| info.projected.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)).or_else(|| match end.lender.as_ref() {
         Some(Lender::Column(c @ Endpoint::Place(_))) => Some(styled_name_html(body.model.endpoint_wording(c))),
         Some(Lender::Deref(c @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(body.model.endpoint_wording(c)))),
         _ => None,

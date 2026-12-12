@@ -1535,6 +1535,11 @@ pub struct State {
     /// Reference columns whose slot is still in use here (`liveness.rs`).
     #[serde(skip)]
     pub(crate) live_references: BTreeSet<String>,
+    /// txfix18 C090: of those, the ones MIR reads later (`read_later`,
+    /// `field_read_later`), not only kept live by a loan or a reborrow made
+    /// through them.
+    #[serde(skip)]
+    pub(crate) read_references: BTreeSet<String>,
     /// Reference projections use the origins of their own MIR place.
     #[serde(skip)]
     pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,

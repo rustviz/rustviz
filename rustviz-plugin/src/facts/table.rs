@@ -118,6 +118,8 @@ pub struct Cell {
     pub(crate) caller_reborrow: bool,
     /// The slot's reference is still in use (`liveness.rs`).
     live_reference: super::liveness::Live,
+    /// txfix18 C090: MIR reads the slot later (`State::read_references`).
+    read_reference: bool,
     pub holder_type: Option<HolderType>,
     pub manually_taken: Option<Extraction>,
     pub option_holds: Vec<usize>,
@@ -157,6 +159,13 @@ impl Cell {
     /// caller's reborrow).
     pub(crate) fn reference_used_later(&self) -> Option<bool> {
         self.reference_type.map(|_| self.live_reference.0)
+    }
+
+    /// txfix18 C090: whether MIR reads the slot itself later, as opposed to
+    /// [`Self::reference_used_later`], which also counts a reborrow made
+    /// through it or a loan it keeps.
+    pub(crate) fn reference_read_later(&self) -> Option<bool> {
+        self.reference_type.map(|_| self.read_reference)
     }
 }
 
@@ -1012,6 +1021,7 @@ impl StateTable {
             cell.reference_carriers = here.reference_carriers;
             cell.caller_reborrow = here.caller_reborrow;
             cell.live_reference = here.live_reference;
+            cell.read_reference = here.read_reference;
             cell.may_lend = here.may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.occupancy = here.occupancy;
@@ -1347,6 +1357,7 @@ fn cells_of(st: &State) -> Cells {
                 caller_reborrow: st.locals.get(col).copied().flatten()
                     .is_some_and(|local| st.caller_reborrow.contains(&local)),
                 live_reference: super::liveness::Live(st.live_references.contains(col)),
+                read_reference: st.read_references.contains(col),
                 holder_type: st.holder_types.get(col).copied(),
                 manually_taken: st.manually_taken.get(col).cloned(),
                 option_holds: st.option_holds.get(col).cloned().unwrap_or_default(),

@@ -22752,11 +22752,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `if let` binding (where main showed no lender at all and gave v
         // back on the borrow's own row), a struct field, a call returning
         // a struct, a copy of r, and `v.last_mut().unwrap()` coerced.
+        // (txfix18 C072: each holder here has a shared reference; the
+        // mutable borrow it relies on ends, not "ra's mutable borrow".)
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from a to ra: downgrade's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "The borrow checker keeps the mutable borrow of a live while ra, a shared reference, is in use. a can't be used while the borrow is live"
             "a's resource is mutably borrowed; a can't be used until the borrow ends. a stays borrowed while ra is in use",
-            "ra's mutable borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
+            "The mutable borrow of a that ra's shared reference relies on ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "ra is a shared reference made from a mutable borrow of a resource: ra only gives shared access to it, but the borrow stays mutable while ra is live"
             "ra holds an immutable reference; it can read the borrowed value",
             "b's resource is mutably borrowed; b can't be used until the borrow ends. b stays borrowed while rb is in use",
@@ -22767,25 +22769,34 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from c to rc: bump's signature gives the reference it returns the same lifetime as the reference passed as its receiver"
             "c's value is mutably borrowed; c can't be used until the borrow ends. c stays borrowed while rc is in use",
             // intR10 (bkfix 2): migrated from the hedge "If rc holds …": rc still holds the reference its drawn lend gave it where the loan ends, and nothing gave it another, so the end is stated; was "If rc holds a mutable borrow affecting c, that borrow ends here. It no longer restricts access to c"
-            "rc's mutable borrow of c ends. This borrow no longer restricts access to c",
+            "The mutable borrow of c that rc's shared reference relies on ends. This borrow no longer restricts access to c",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from d to rd: downgrade's signature gives the reference it returns the same lifetime as its argument"
-            "rd's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
+            "The mutable borrow of d that rd's shared reference relies on ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; LEND.R1,R2,R3): "Mutable borrow from v to x: x is a reference copied out of the value first returned"
             // D39/D57: retired; covered by the contract census (OWN.C1,R1,R2): "The borrow checker keeps the mutable borrow of v live while x, a shared reference, is in use. v can't be used while the borrow is live"
             // lfG1 (K10): migrated from the hedge "If x holds …": x's value can carry no loan but this one (the facts' holders), so the end is stated; was "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
-            "x's mutable borrow of v ends. This borrow no longer restricts access to v",
+            "The mutable borrow of v that x's shared reference relies on ends. This borrow no longer restricts access to v",
             "x holds an immutable reference; it can read the borrowed value",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from e to he.r: downgrade's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If he.r holds a mutable borrow affecting e, that borrow ends here. It no longer restricts access to e"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from f to hf.r: mk's signature gives the struct it returns the same lifetime as its argument"
             "If hf.r holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f",
             // lfG1 (K10): migrated from the hedge "If rg2 holds …": rg2's value can carry no loan but this one (the facts' holders), so the end is stated; was "If rg2 holds a mutable borrow affecting g, that borrow ends here. It no longer restricts access to g"
-            "rg2's mutable borrow of g ends. This borrow no longer restricts access to g",
+            "The mutable borrow of g that rg2's shared reference relies on ends. This borrow no longer restricts access to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from w to xw: last_mut's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on"
             // lfG1 (K10): migrated from the hedge "If xw holds …": xw's value can carry no loan but this one (the facts' holders), so the end is stated; was "If xw holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w"
-            "xw's mutable borrow of w ends. This borrow no longer restricts access to w",
+            "The mutable borrow of w that xw's shared reference relies on ends. This borrow no longer restricts access to w",
         ],
         must_not_contain: &[
+            // (txfix18 C072: the holders hold shared references.)
+            "ra's mutable borrow of a ends",
+            "rc's mutable borrow of c ends",
+            "rd's mutable borrow of d ends",
+            "x's mutable borrow of v ends",
+            "rg2's mutable borrow of g ends",
+            "xw's mutable borrow of w ends",
+            "rb's mutable borrow of b ends",
+            "he.r's mutable borrow of e ends",
             "a's resource is mutably borrowed by ra",
             "is immutably borrowed by ra",
             "Immutable borrow from a to ra",
@@ -24220,13 +24231,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // sits (and where none does) is pinned by
         // `approximation_notes_sit_on_their_constructs`.
         must_contain: &[
-            "(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)",
+            "(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows: the reference to x that the cast converts is used only by the cast, and nothing on x's column stands for p.)",
             "(p is a raw pointer; RustViz doesn't show this on what p points to.)",
-            "(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)",
+            "(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows: the reference to x that the cast converts is used only by the cast, and nothing on x's column stands for q.)",
             "(q is a raw pointer; RustViz doesn't show this on what q points to.)",
         ],
         must_not_contain: &[
             "r is a raw pointer",
+            // txfix18 C083: x's column does draw the `&mut x` / `&x` borrow the cast converts.
+            "x's column shows nothing here",
         ],
     },
     TooltipExpect {
@@ -26466,7 +26479,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template insert); was "h.r's mutable borrow ends"
             "h.r's mutable borrow ends; this is the borrow of s",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r2's mutable borrow ends"
-            "On this path, r2's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            // (txfix18 C072: r2 is `&String` from `downgrade(&mut s)`: it
+            // holds a shared reference, not the mutable borrow; was "On this
+            // path, r2's mutable borrow of s ends".)
+            "On this path, the mutable borrow of s that r2's shared reference relies on ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             // D39/D57: retired; covered by the contract census (INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Mutable borrow from s to t.0: downgrade's signature gives the reference it returns the same lifetime as its argument"
             // D39/D57: retired; covered by the contract census (REL.H1): "t.0's mutable borrow ends"
             // D39/D57: migrated (template insert); was "r's mutable borrow ends"
@@ -26479,6 +26495,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "h.r holds a shared reference that relies on a mutable borrow; the borrow checker keeps that mutable borrow live while h.r is in use",
         ],
         must_not_contain: &[
+            // (txfix18 C072)
+            "r2's mutable borrow of s ends",
             "Return mutably borrowed resource from r2 to s3",
             "=r2's immutable borrow ends",
             "=r's immutable borrow ends",
@@ -38241,7 +38259,9 @@ fn coerced_and_pattern_borrows_end_at_last_use() {
         ("b1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
         // lfG1 (K3, G5): s3 holds the one reference pick returns, a3's or
         // b3's, so its end names them as possible.
-        ("s3 can refer to a3 or b3; neither stays borrowed through s3 after this", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
+        // (txfix18 C077: s3 binds inside the `Some` that pick2's
+        // `&Option<String>` points to: the payload of a3 or of b3.)
+        ("s3 can refer to the Some payload of a3 or the Some payload of b3; neither stays borrowed through s3 after this", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a3's resource is no longer immutably borrowed", "println!(\"{}\", s3);", "Some(s3) if s3.len() > 1 => {"),
         ("a6's resource is no longer mutably borrowed", "s6.push('!');", "if let Some(s6) = pick_mut(&mut a6, &mut b6) {"),
     ]);
@@ -49376,9 +49396,9 @@ fn approximation_notes_sit_on_their_constructs() {
             ("(The RwLock stays locked for writing until the guard that write returns is dropped; RustViz doesn't draw the lock.)", &["*l.write().unwrap() += r;"]),
         ]),
         ("approx_raw_pointer_194", &[
-            ("(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)", &["let p = &mut x as *mut i32;"]),
+            ("(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows: the reference to x that the cast converts is used only by the cast, and nothing on x's column stands for p.)", &["let p = &mut x as *mut i32;"]),
             ("(p is a raw pointer; RustViz doesn't show this on what p points to.)", &["*p = 2;"]),
-            ("(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows, so x's column shows nothing here.)", &["let q = &x as *const i32;"]),
+            ("(q is a raw pointer to x; RustViz doesn't draw raw pointers as borrows: the reference to x that the cast converts is used only by the cast, and nothing on x's column stands for q.)", &["let q = &x as *const i32;"]),
             ("(q is a raw pointer; RustViz doesn't show this on what q points to.)", &["let y = unsafe { *q };"]),
         ]),
         ("approx_method_chain_687", &[
@@ -73968,8 +73988,9 @@ fn nrfix5_head_to_tail_arrows_stack_in_execution_order() {
 fn nrfix5_two_possible_lenders_are_neither() {
     let svg = run_with_local_backend("book/c10_07_longest_inner_scope").timeline_panel_string();
     check_review_tip(&svg, "result@L10:",
-        &["result can refer to string1 or string2; neither stays borrowed through result after this"],
-        &["none of them stays borrowed"]);
+        // (txfix18 C077: longest's `&str` points into the strings' data.)
+        &["result can refer to data within string1 or data within string2; neither stays borrowed through result after this"],
+        &["none of them stays borrowed", "result can refer to string1 or string2"]);
     let svg = run_with_local_backend("rv3_issues/1689_extend_mixed_tuple").timeline_panel_string();
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The borrow checker kept b mutably borrowed, and a immutably borrowed, while v was in use; neither stays borrowed through v after this")),
         "two kept lenders are neither");
@@ -74837,19 +74858,22 @@ fn cr62_typed_endpoints_eliminate_string_identity_bugs() {
 /// after this" clause rather than two unqualified "this is the borrow of ..." lines.
 #[test]
 fn str3f_c006_multi_lender_hedge_restored() {
-    for (fixture, holder, l1, l2) in [
-        ("field_arms_lenders_1402", "d.a", "s1", "s2"),
-        ("field_arms_lenders_assign_1402", "d.a", "r1", "r2"),
-        ("field_arms_lenders_assign_1402", "g.a", "k1", "k2"),
-        ("field_arms_lenders_assign_1402", "o.inner.a", "f1", "f2"),
-        ("field_arms_lenders_siblings_1402", "o.inner.a", "n1", "n2"),
-        ("field_two_lenders_siblings_1354", "o.a", "s1", "s2"),
-        ("outlives_bound_1125", "r1", "s1", "t1"),
-        ("outlives_bound_1125", "p4.text", "s4", "t4"),
+    // (txfix18 C077: a `&str` field set from `&String` (deref coercion)
+    // points to data within the String, `within`.)
+    for (fixture, holder, l1, l2, within) in [
+        ("field_arms_lenders_1402", "d.a", "s1", "s2", true),
+        ("field_arms_lenders_assign_1402", "d.a", "r1", "r2", true),
+        ("field_arms_lenders_assign_1402", "g.a", "k1", "k2", true),
+        ("field_arms_lenders_assign_1402", "o.inner.a", "f1", "f2", true),
+        ("field_arms_lenders_siblings_1402", "o.inner.a", "n1", "n2", true),
+        ("field_two_lenders_siblings_1354", "o.a", "s1", "s2", true),
+        ("outlives_bound_1125", "r1", "s1", "t1", false),
+        ("outlives_bound_1125", "p4.text", "s4", "t4", false),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
-        let hedge = format!("{holder} can refer to {l1} or {l2}; neither stays borrowed through {holder} after this");
+        let w = if within { "data within " } else { "" };
+        let hedge = format!("{holder} can refer to {w}{l1} or {w}{l2}; neither stays borrowed through {holder} after this");
         assert!(tips.iter().any(|t| t.contains(&hedge)),
             "{fixture}: missing hedged end `{hedge}` in {tips:#?}");
         for lender in [l1, l2] {
@@ -77857,4 +77881,115 @@ fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
         &["c no longer points to x"]);
     cn2_pin("match_guard_assigns_ref_603", "t@L9-10:branch_line:partial_privilege",
         &["r no longer points to t, but the borrow checker still keeps t's resource immutably borrowed while r is in use"], &[]);
+}
+
+// txfix18 C081: `r = r;` with `r: &mut String` is `r = &mut *r` (MIR `_3 = &mut (*_2); _2 = move _3`):
+// borrowck kills the new loan of `*r` when r is assigned, but r still points to s and s stays
+// mutably borrowed by L12's loan (probe A/probes/c081.rs: `s.push` after `r = r;` gives E0499).
+// So nothing "no longer borrows" s; the end's reason says the kill. Same for the field `p.r = p.r`.
+#[test]
+fn txfix18_c081_overwrite_kill_is_not_a_release() {
+    cn2_pin("self_assign_mut_ref_1556", "r@L13:dot",
+        &["Assigning r ends this borrow of *r"],
+        &["r no longer borrows s, which r pointed to at L13", "p.r no longer borrows the resource p.r points to"]);
+}
+
+// txfix18 C083: `let p = &mut x as *mut i32;` borrows x with a reference first (MIR `&mut _1`
+// before the cast), and x's column draws that borrow on L5: it doesn't "show nothing".
+#[test]
+fn txfix18_c083_raw_cast_note_doesnt_deny_the_drawn_borrow() {
+    cn2_pin("shapes/cr_p13_unsafe", "p@L5:dot",
+        &["(p is a raw pointer to x; RustViz doesn't draw raw pointers as borrows: the reference to x that the cast converts is used only by the cast"],
+        &["column shows nothing here"]);
+}
+
+// txfix18 C026: the z of `if let Some(z) = a` (L4) and the z of `let z = 3` (L9) are two
+// variables (one column); the L6 z's header must not call them one "z declared on lines 4 and 9".
+#[test]
+fn txfix18_c026_header_names_each_same_named_variable() {
+    cn2_pin("else_if_let_same_name_else_let", "hdr:z@b3_p0",
+        &["A different variable from each z declared on lines 4 and 9"],
+        &["A different variable from the z declared on lines 4 and 9"]);
+}
+
+// txfix18 C078: `Box::new(Token)` with a zero-sized `Token` allocates nothing, so `let t = *b;`
+// leaves no heap allocation to free at b's scope end (the line above it already hedges).
+#[test]
+fn txfix18_c078_zero_sized_box_scope_end_hedges_allocation() {
+    cn2_pin("rv3_owner_lines_1852", "b@b16_p2@L61:dot",
+        &["only its heap allocation, if it has one, is freed"],
+        &["so the Box doesn't drop them; only its heap allocation is freed"]);
+}
+
+// txfix18 C079: `move || value` with `value: T` unconstrained (called with a u32) captures a
+// value that need not be a resource, as value's own column says ("value's value").
+#[test]
+fn txfix18_c079_generic_capture_is_not_a_resource() {
+    cn2_pin("rv3_wrapped_call_resources", "generic@L9-10:line",
+        &["generic owns a closure"],
+        &["generic holds a closure value that owns 1 captured resource"]);
+}
+
+// txfix18 C090: `let r2 = &*r;` then `if b {} else { println!("{}", r2); }`: on the else path
+// r itself is never read (MIR: no use of `_1` after the reborrow); its line goes on for r2.
+#[test]
+fn txfix18_c090_line_goes_on_for_a_reborrow_not_a_use() {
+    cn2_pin("shared_reborrow_end_in_arm_then_fn_1532", "r@L3-4:line",
+        &["Its line goes on because on another path r, or a reference reborrowed from it, is still in use"],
+        &["Its line goes on because r is still used on another path"]);
+}
+
+// txfix18 C077: `if flag { &a } else { v.iter().next().unwrap() }` yields a or an element of v;
+// r2 never refers to the vector v (whose loan the iterator's `&v` made).
+#[test]
+fn txfix18_c077_alternatives_named_as_the_reference_targets() {
+    cn2_pin("rv3_m0_value_identity", "r2@L37:dot",
+        &["r2 can refer to a or an element of v; neither stays borrowed through r2 after this"],
+        &["r2 can refer to a or v;"]);
+}
+
+// txfix18 C072/C063/C080: a shared reference made from a mutable borrow (`let mut r: &String =
+// &mut a;` then `let k = r;`; `r2 = &mut s` with `r2: &String`; `Holder { view: &*m }` with m a
+// `&mut`) holds no mutable borrow of its own: MIR stores only the shared reborrow `&(*_tmp)` in
+// it; the mutable loan stays live because that reborrow relies on it.
+#[test]
+fn txfix18_c072_shared_reference_relies_on_mutable_borrow() {
+    cn2_pin("rv3_issues/1742_copy_chain_over_four_b", "k>a@L7:arrow",
+        &["The mutable borrow of a that k's shared reference relies on ends"],
+        &["k's mutable borrow of a ends"]);
+    cn2_pin("rv3_issues/1572_oneline_else_end_order", "r2@L4:dot",
+        &["r2's shared reference relies on a mutable borrow of a resource"],
+        &["r2 mutably borrows a resource", "r2's mutable borrow of s ends"]);
+    cn2_pin("same_dot_reborrow_1888", "h@L10:dot",
+        &["h's shared reference is no longer used, so the mutable borrow it relies on ends"],
+        &["h's mutable borrow ends"]);
+}
+
+// txfix18 C087/C099: a call's loan of what lies behind a place, `a.speak()` with
+// `a: &Box<dyn Speak>` (MIR `_22 = &(*_32)`, _32 the Box's pointer: the loan's place is `**a`)
+// and `self.0.is_empty()` with `self.0: &str` (MIR `_4 = copy ((*_1).0); _3 = &(*_4)`: `*self.0`):
+// neither borrows a, nor the field self.0, nor the data behind self.
+#[test]
+fn txfix18_c087_call_borrow_named_by_its_place() {
+    cn2_pin("shapes/v13_s34_box_dyn_vec", "a@L26:dot",
+        &["The shared borrow of the data behind *a that speak took ends when speak returns"],
+        &["The shared borrow of a that speak took"]);
+    cn2_pin("vfix5_chain_operand_conditions", "self@b16_p1@L17:dot",
+        &["The data behind self.0 is immutably borrowed by is_empty through self",
+          "The shared borrow of the data behind self.0 that is_empty took ends when is_empty returns"],
+        &["The shared borrow of the data behind self that is_empty took"]);
+    let svg = run_with_local_backend("vfix5_chain_operand_conditions").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "self@b16_p1@L17:dot") {
+        assert!(!tip.replace("The data behind self.0", "").contains("self.0 is immutably borrowed by is_empty"), "{id}: {tip}");
+    }
+}
+
+// txfix18 C098: `break 'outer if d { a } else { b }` moves a (with its `&'static str` field) into
+// n, drawn on L11; n.0 is printed at L12 and returned at L13, so "the reference a.0 holds is not
+// used after this point" was false on that path.
+#[test]
+fn txfix18_c098_moved_reference_not_said_unused() {
+    cn2_pin("vfix14a2_nc5_break_if_value", "a.0@L11:dot",
+        &["On the paths where a.0 still holds its reference after this point, that reference is not used again"],
+        &["The reference a.0 holds is not used after this point"]);
 }
