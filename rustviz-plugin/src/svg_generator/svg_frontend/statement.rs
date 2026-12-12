@@ -21,12 +21,46 @@ pub(crate) struct LogoNote {
     pub(crate) off_row: bool,
     /// S5: what the note states (`StmtTokens`), for the logo's `data-rv-stmt`.
     pub(crate) tokens: Vec<String>,
+    /// d46r1: a statement given its own mark (a call's result or argument,
+    /// a value returned), said as a sentence of its own after the mark's
+    /// title, never run on from it with ": ".
+    pub(crate) sentence: bool,
 }
 
 impl LogoNote {
-    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new() } }
-    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true, tokens: Vec::new() } }
+    pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new(), sentence: false } }
+    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true, tokens: Vec::new(), sentence: false } }
 }
+
+/// d46r1 (maintainer, 12-12): a mark of its own for statements whose
+/// subject has no column, where the drawing has none yet: the ƒ of the
+/// call that produces or receives the value, or the return mark of a value
+/// returned to the caller. Drawn in the gutter on `row` (a display row),
+/// like a call's result handed to the caller; its statements are
+/// `logo_notes[id]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OwnMark {
+    pub(crate) id: usize,
+    pub(crate) row: usize,
+    pub(crate) kind: OwnMarkKind,
+    /// The identity attributes of what its statements state (`data-rv-
+    /// effect`, …), as a dot they were appended to would carry them.
+    pub(crate) identity: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OwnMarkKind {
+    /// A call's ƒ: the callee as the student wrote it (`name`), the
+    /// logo's own title (`title`, styled) and its colour (`hash`, the
+    /// callee's, as its other logos have).
+    Call { name: String, title: String, hash: u64 },
+    /// A `return` (or tail) handing the caller a value no column holds.
+    Return,
+}
+
+/// d46r1: the first id of `OwnMark`s, above every given arrow's
+/// (`GIVEN_ARROW_IDS`, `1 << 40`).
+pub(crate) const OWN_MARK_BASE: usize = 1 << 50;
 
 /// D71.3: an implicit-else path ("the condition is false", "the pattern doesn't
 /// match", or "`cond` is false").

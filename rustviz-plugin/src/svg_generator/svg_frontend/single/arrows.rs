@@ -52,6 +52,8 @@ struct ArrowEmitState<'a> {
     call_store_notes: BTreeMap<usize, String>,
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
     logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>)>,
+    returns: BTreeSet<usize>,
+    caller_arrows: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>, String)>,
     unhomed: Vec<UnhomedResult>,
     handoffs: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<Location>, BTreeSet<Location>)>,
     census: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<Arrow>, BTreeMap<Arrow, &'static str>)>,
@@ -91,6 +93,8 @@ impl<'a> ArrowEmitState<'a> {
             call_store_notes: BTreeMap::new(),
             logo_notes: BTreeMap::new(),
             logos: Vec::new(),
+            returns: BTreeSet::new(),
+            caller_arrows: Vec::new(),
             unhomed: Vec::new(),
             handoffs: Vec::new(),
             census: Vec::new(),
@@ -115,6 +119,8 @@ impl<'a> ArrowEmitState<'a> {
             identities: self.identities,
             paths: self.paths,
             logos: self.logos,
+            returns: self.returns,
+            caller_arrows: self.caller_arrows,
             logo_notes: self.logo_notes,
             unhomed: self.unhomed,
             handoffs: self.handoffs,
@@ -132,7 +138,6 @@ struct BodyArrowCtx<'b> {
     folded: Vec<(BTreeSet<Location>, BTreeSet<Location>, String, Option<PathQualifier>, Arrow, &'static str)>,
     from_call: Vec<(usize, BTreeSet<Location>)>,
     into_call: Vec<(usize, BTreeSet<Location>)>,
-    call_inputs: Vec<(usize, BTreeSet<Location>, String)>,
     moved_into_call: BTreeSet<(usize, String, String, Option<Location>)>,
     named_parts: BTreeSet<(&'b Location, &'b String)>,
     place_reads: BTreeSet<(&'b Location, &'b String)>,
@@ -375,7 +380,6 @@ fn prepare_body_arrow_inputs<'b>(
     let from_call: Vec<(usize, BTreeSet<Location>)> = Vec::new();
     let into_call: Vec<(usize, BTreeSet<Location>)> = Vec::new();
     // (D46: the columns drawn going into each call, by row.)
-    let call_inputs: Vec<(usize, BTreeSet<Location>, String)> = Vec::new();
     // (One move, one arrow: the MIR places already drawn moving into a
     // call, by row. `drop(sl.a)` is `_3 = move (_1.0)` then `drop(move
     // _3)`, and the model files the statement and the call's operand as
@@ -481,7 +485,7 @@ fn prepare_body_arrow_inputs<'b>(
         (InstanceArrow::Derived(a.clone()), indices, false, exec)
     }));
     let bctx = BodyArrowCtx {
-        body, drawn, skipped, return_arms, folded, from_call, into_call, call_inputs,
+        body, drawn, skipped, return_arms, folded, from_call, into_call,
         moved_into_call, named_parts, place_reads, call_moves, synth, synth_parts, part_arrows,
     };
     (bctx, model_instances)
@@ -2732,6 +2736,8 @@ fn finalize_arrow_event_and_notes<'b>(
     let identities = &mut st.identities;
     let call_titles = &mut st.call_titles;
     let logos = &mut st.logos;
+    let returns = &mut st.returns;
+    let caller_arrows = &mut st.caller_arrows;
     let contract = &mut *st.contract;
     // K2 (lfG1, D23): a reference stored through another one, `*r =
     // &t` with `r = &mut x`: the borrower is the place that keeps
@@ -2980,34 +2986,23 @@ fn finalize_arrow_event_and_notes<'b>(
     instances.insert(id, InstanceKey { body: body.function.body.index, exec,
         records: indices.iter().copied().collect(),
         apart: indices.iter().filter_map(|&i| body.model.record_apart.get(i)).flatten().copied().collect() });
+    if to_ep.is_caller() && !from_fn {
+        // (d46r1: a column's arrow to the caller, by the MIR locations of
+        // its stores into the return place: that return's own mark.)
+        caller_arrows.push((body.function.body.index, row, id, ats.clone(), from_name.clone()));
+    }
     if from_fn {
         // (D58.1: and the call whose result it carries, by MIR
         // location, where the record's own is elsewhere.)
         let calls: BTreeSet<Location> = ats.iter().cloned().chain(recs.iter().filter_map(|r| r.producer_at().copied())).collect();
         logos.push((body.function.body.index, row, id, calls));
+        if to_ep.is_caller() { returns.insert(id); }
         bctx.from_call.push((id, ats));
     } else if to_fn {
         let into: BTreeSet<Location> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
         // (D46.4: a capture's logo is the call its closure goes to.)
         let call: BTreeSet<Location> = into.iter().cloned().chain(recs.iter().filter_map(|r| r.capture_call.clone())).collect();
         logos.push((body.function.body.index, row, id, call));
-        // (CR48: and the call the loan reaches through the
-        // implicit `deref` calls it goes into first, `s.trim()`
-        // on a `String`, by MIR location: each `deref` call's
-        // result goes on into the next call.)
-        let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
-        let mut reach = into.clone();
-        let mut at: BTreeSet<Location> = body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|l| loans.contains(&l)))
-            .filter_map(|r| r.consumer.clone()).filter(|c| body.deref_calls.contains_key(c)).collect();
-        for _ in 0..4 {
-            let next: BTreeSet<Location> = body.model.arrow_records.iter()
-                .filter(|r| matches!(r.arrow, Arrow::Move { .. }) && r.producer_at().is_some_and(|p| at.contains(p)))
-                .filter_map(|r| r.consumer.clone()).collect();
-            reach.extend(next.iter().cloned());
-            at = next.into_iter().filter(|c| body.deref_calls.contains_key(c)).collect();
-            if at.is_empty() { break; }
-        }
-        bctx.call_inputs.push((row, reach, from_name.clone()));
         bctx.into_call.push((id, into));
     }
     out.push((r, ev));
@@ -3023,7 +3018,6 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
     let folded = &mut bctx.folded;
     let from_call = &bctx.from_call;
     let into_call = &bctx.into_call;
-    let call_inputs = &bctx.call_inputs;
     let mut return_arms = bctx.return_arms.clone();
     let out = &st.out;
     let arm_tracks = &mut st.arm_tracks;
@@ -3094,9 +3088,8 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
         }
         if !homed {
             let row = arrow_row(arrow);
-            let columns = call_inputs.iter().filter(|(r, into, _)| *r == row && !into.is_disjoint(ats)).map(|(_, _, c)| c.clone()).collect();
             unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), qualifier: qual.clone(), arrow: arrow.clone(),
-                producers: ats.clone(), receivers: consumers.clone(), columns });
+                producers: ats.clone(), receivers: consumers.clone() });
         }
     }
     handoffs.extend(folded.iter().map(|(ats, consumers, _, _, _, _)| (body.function.body.index, ats.clone(), consumers.clone())));

@@ -5310,6 +5310,11 @@ pub(crate) struct BodyModel {
     /// keyed by MIR `Location`.
     #[serde(skip)]
     pub(crate) calls: BTreeMap<Location, CallInfo>,
+    /// d46r1: each MIR location inside a macro invocation, by the
+    /// invocation's canonical location (`calls`' key for the macro): the
+    /// calls of one `println!` are one call.
+    #[serde(skip)]
+    pub(crate) macro_sites: BTreeMap<Location, Location>,
     /// Task A: the body's site arena.
     pub sites: SiteArena,
     /// geo6a A1 (computed only, D54): the body's ways out of its scopes.

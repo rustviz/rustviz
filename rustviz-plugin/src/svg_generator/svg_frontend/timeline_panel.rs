@@ -1130,6 +1130,9 @@ pub(crate) struct ArrowPass {
     exec: BTreeMap<usize, InstanceKey>,
     /// nrfix5: the painter's dots by row, `(column hash, x)`, for `row_order`.
     row_dots: BTreeMap<usize, Vec<(u64, i64)>>,
+    /// d46r1: the marks of statements whose subject has no column and
+    /// whose call or return the drawing has no other mark of.
+    own_marks: Vec<super::statement::OwnMark>,
 }
 
 impl ArrowPass {
@@ -1160,7 +1163,17 @@ impl ArrowPass {
     /// D43/D46: a call's logo title with the statements it carries in the
     /// single renderer.
     fn with_logo_notes(&self, title: String, id: usize) -> String {
-        match self.logo_notes.get(&id) {
+        // (d46r1: the statements given this mark as their own, each a
+        // sentence after the rest.)
+        let (sentences, notes): (Vec<_>, Vec<_>) = self.logo_notes.get(&id).into_iter().flatten().cloned().partition(|n| n.sentence);
+        let title = self.with_notes(title, (!notes.is_empty()).then_some(&notes));
+        if sentences.is_empty() { return title; }
+        let joined: Vec<&str> = sentences.iter().map(|n| n.text.trim_end_matches('.')).collect();
+        format!("{}. {}.", title.trim_end_matches('.'), joined.join(". "))
+    }
+
+    fn with_notes(&self, title: String, notes: Option<&Vec<super::statement::LogoNote>>) -> String {
+        match notes {
             Some(notes) if notes.first().is_some_and(|n| n.off_row) => {
                 let joined: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
                 format!("{title}. {}", joined.join(". "))
@@ -1386,6 +1399,7 @@ pub(super) fn render_given_arrows(
     marks: PaintedMarks,
     width: i32,
     ctx: &mut RenderCtx,
+    own_marks: Vec<super::statement::OwnMark>,
 ) -> (f64, i32) {
     // (`RV3_OMIT_ARROW_LINES=28,46`: the figure without the arrows of those
     // lines, to check that the others are drawn as they were, D59.)
@@ -1436,6 +1450,7 @@ pub(super) fn render_given_arrows(
         paths,
         exec: instances.clone(),
         row_dots,
+        own_marks,
     };
     ctx.arrows.start_budget();
 
@@ -2091,18 +2106,24 @@ impl ArrowLanes {
         self.rows_back(&mut items, dots, arrows);
 
         // #1299: results to the caller on one row, one below the other.
-        let mut seen: HashMap<i64, i64> = HashMap::new();
-        for it in items.iter_mut().filter(|it| matches!(it.kind, LaneKind::FnResult)) {
-            let k = seen.entry(it.y).or_insert(0);
-            if *k > 0 {
-                self.slot.insert(it.key, *k);
-                it.y += *k * LANE_STEP;
-                it.hi += *k as f64 * FN_RESULT_SLOT_DX;
-                if *k % 2 == 1 {
+        // (d46r1: each in the first slot whose y no earlier row's has
+        // taken: a row's third mark lies on the next row's y.)
+        let mut taken: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+        let mut gutter: Vec<usize> = (0..items.len()).filter(|&i| matches!(items[i].kind, LaneKind::FnResult)).collect();
+        gutter.sort_by_key(|&i| (items[i].y, items[i].order));
+        for i in gutter {
+            let it = &mut items[i];
+            let mut k = 0;
+            while taken.contains(&(it.y + k * LANE_STEP)) { k += 1; }
+            taken.insert(it.y + k * LANE_STEP);
+            if k > 0 {
+                self.slot.insert(it.key, k);
+                it.y += k * LANE_STEP;
+                it.hi += k as f64 * FN_RESULT_SLOT_DX;
+                if k % 2 == 1 {
                     it.lo -= FN_RESULT_SLOT_LOGO_DX;
                 }
             }
-            *k += 1;
         }
         // #1309: the row's first result to the caller and a left arm's L
         // to the caller reaching into the gutter: both narrower.
@@ -4007,10 +4028,11 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             if let Some(alt) = alt { title.push_str(&hover_messages::break_alt_if_suffix(alt)); }
             title
         };
-        let title = ctx.arrows.titles.get(id).cloned().unwrap_or(title);
+        let title = ctx.arrows.with_logo_notes(ctx.arrows.titles.get(id).cloned().unwrap_or(title), *id);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = Rv::new(rv_attrs::ARROW).event(ev)
-            .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to("caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id)).attrs();
+            .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to("caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id))
+            .stmts(&ctx.arrows.logo_stmts(*id), ctx.contract.enabled()).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), effect: String::new(), event: ev, var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
@@ -4656,6 +4678,69 @@ fn render_all_arrows(
             // an arrow from the column to itself would read as a stub.
             GivenArrow::Move { from: ResourceTy::Value(f), to: ResourceTy::Value(t), .. } if f.hash() == t.hash() => {}
             _ => render_arrow(line_number, arrow, out, visualization_data, resource_owners_layout, dots, registry, ctx),
+        }
+    }
+    for mark in &ctx.arrows.own_marks {
+        render_own_mark(mark, out, dots, registry, ctx);
+    }
+}
+
+/// d46r1: a statement's own mark where the drawing has none (`OwnMark`),
+/// in the gutter on its row as a call's result handed to the caller is
+/// (`render_function_result_arrow`), sharing its slots: a call's ƒ, or a
+/// return mark, the L up to the caller with no column or ƒ at its start.
+fn render_own_mark(mark: &super::statement::OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, dots: &mut DotLayer, registry: &Handlebars, ctx: &RenderCtx) {
+    let row_y = get_y_axis_pos(mark.row) as f64;
+    let key = (mark.id, mark.row);
+    dots.lanes.record(key, row_y as i64, FN_RESULT_LOGO_X - 2.0, FN_RESULT_BEND_X + 6.0, LaneKind::FnResult);
+    let slot = dots.lanes.slot.get(&key).copied().unwrap_or(0);
+    let y = row_y + (slot * LANE_STEP) as f64;
+    let squeezed = dots.lanes.squeezed.contains(&key);
+    let logo_x = FN_RESULT_LOGO_X - if slot % 2 == 1 || squeezed { FN_RESULT_SLOT_LOGO_DX } else { 0.0 };
+    match &mark.kind {
+        super::statement::OwnMarkKind::Call { name, title, hash } => {
+            let logo = FunctionLogoData {
+                x: logo_x as i64,
+                y: y as i64 + 5,
+                hash: *hash,
+                title: super::statement::serialize_plain(&ctx.arrows.with_logo_notes(title.clone(), mark.id)),
+                rv: Rv::new(rv_attrs::FN).event("call").var(name).to("").row(mark.row).identity(&mark.identity)
+                    .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled()).attrs(),
+            };
+            dots.lanes.capture(Drawn {
+                key, tip: logo.title.clone(), event: "call", var: name.clone(), to: String::new(),
+                logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
+            }, &ctx.arrows);
+            if !dots.lanes.probing {
+                output.get_mut(&-1).unwrap().0.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
+            }
+        }
+        super::statement::OwnMarkKind::Return => {
+            let notes: Vec<&str> = ctx.arrows.logo_notes.get(&mark.id).into_iter().flatten().map(|n| n.text.as_str()).collect();
+            let title = notes.iter().map(|n| n.trim_end_matches('.')).collect::<Vec<_>>().join(". ") + ".";
+            let source_x = logo_x + 4.0;
+            let bend_x = if squeezed { GUTTER_SQUEEZED_BEND_X } else { FN_RESULT_BEND_X + slot as f64 * FN_RESULT_SLOT_DX };
+            let head_end_y = row_y - 5.0;
+            let tip: f64 = 12.75;
+            let rv = Rv::new(rv_attrs::ARROW).event("return").var("return").to("caller").row(mark.row).identity(&mark.identity)
+                .stmts(&ctx.arrows.logo_stmts(mark.id), ctx.contract.enabled()).attrs();
+            let rendered = format!(
+                "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
+                    \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
+                    \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
+                    \x20       </g>\n",
+                bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
+                title = super::statement::serialize_plain(&title),
+            );
+            dots.lanes.capture(Drawn {
+                key, tip: title.clone(), effect: String::new(), event: "return", var: "return".into(), to: "caller".into(),
+                columns: (None, None),
+                pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
+                tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), track_hops: 0,
+            }, &ctx.arrows);
+            if !dots.lanes.probing {
+                output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
+            }
         }
     }
 }

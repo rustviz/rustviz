@@ -720,6 +720,12 @@ pub fn findings<C: PartialEq>(scene: &Scene<'_, C>) -> Vec<Finding> {
         // A source function can have a header of its own elsewhere.
         let mut source_in_gutter = a.var == "caller" && a.event == "init_ref_param";
         let mut target_in_gutter = a.to == "caller" && matches!(a.event, "move" | "copy");
+        // (d46r1: a return mark, a value no column holds handed to the
+        // caller, `0` in `Some(0)`: both its ends are the gutter's.)
+        if a.var == "return" && a.to == "caller" && a.event == "return" {
+            source_in_gutter = true;
+            target_in_gutter = true;
+        }
         for &j in &logos {
             let l = &marks[j];
             let Some(at) = l.logo.filter(|_| l.var == a.var && l.to == a.to && l.line == a.line && l.event == a.event) else { continue };

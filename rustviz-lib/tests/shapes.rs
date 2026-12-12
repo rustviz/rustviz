@@ -121,7 +121,10 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     // compiler's match lowering; no call receives anything the student wrote.
     ShapeExpect {
         name: "cr_p01_strlit_arm",
-        must_contain: &["The string slice returned by s.as_str is compared with the string literal in the pattern"],
+        // (d46r1, maintainer 12-12: the slice as_str returns has no column;
+        // the sentence moved off s's L6 dot to as_str's own call icon on L5,
+        // s@L5:call, so it names its line.)
+        must_contain: &["At L6: the string slice returned by s.as_str is compared with the string literal in the pattern"],
         must_not_contain: &["eq receives a shared reference"],
     },
     // CR12 (crtri, ver13): a two-phase borrow only reserves v until the call
@@ -261,7 +264,9 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         name: "v13b_f07min_m1",
         must_contain: &[
             "x can refer to the caller's value (initially the Some payload of *a) or the caller's value (initially the Some payload of *b).",
-            "On the (Some(x), None) | (None, Some(x)) path: the value returned by x.clone is returned to the caller.",
+            // (d46r1, maintainer 12-12: clone's result is a new String, not x's: the
+            // sentence moved off x's L5 dot to clone's own return ƒ, clone>caller.)
+            "clone: On the (Some(x), None) | (None, Some(x)) path: the value returned by x.clone is returned to the caller",
             "a's reference is copied into a tuple (not the resource it points to).",
         ],
         must_not_contain: &[

@@ -5901,7 +5901,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         let_and_jumps: LetBindingsAndJumps { let_bindings, .. },
         scan: CallAndMacroScan {
             runs, typing_env, return_is_unit, return_is_copy, body_name: _, body_id,
-            calls, rc_calls, written_calls, chained_methods, result_types, statics, ..
+            calls, rc_calls, written_calls, chained_methods, result_types, statics, macro_site_at, ..
         },
         ..
     } = bctx;
@@ -6137,7 +6137,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             .map(|&l| (l, crate::ty_notes::drop_note(tcx, body.local_decls[l].ty)))
             .filter(|(_, note)| !note.is_empty())
             .collect(),
-        drop_records, calls, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
+        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
         first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
         last_line: rows.max().unwrap_or(function.line),
         ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),

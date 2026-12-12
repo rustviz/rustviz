@@ -1399,6 +1399,13 @@ mod unit {
         assert!(!invs(&format!("{col}{caller}")).contains(&"arrow-in-gutter"));
         let bad_column_end = arrow("r>s", "r", "s", "20 90 37 90", "37,84 49.75,90 37,96");
         assert!(invs(&format!("{col}{bad_column_end}{logo}")).contains(&"arrow-in-gutter"));
+        // (d46r1: a return mark lies in the gutter at both ends; the same
+        // L from a column's name, or with another event, doesn't.)
+        let mark = |var: &str, event: &str| arrow(&format!("{var}>caller"), var, "caller", "18 90 44 90 44 85", "38,85 44,72.25 50,85")
+            .replace("data-rv-kind=\"arrow\"", &format!("data-rv-kind=\"arrow\" data-rv-event=\"{event}\""));
+        assert!(!invs(&format!("{col}{}", mark("return", "return"))).contains(&"arrow-in-gutter"));
+        assert!(invs(&format!("{col}{}", mark("s", "return"))).contains(&"arrow-in-gutter"));
+        assert!(invs(&format!("{col}{}", mark("return", "move"))).contains(&"arrow-in-gutter"));
 
         // The logo identifies only the endpoint next to its glyph.
         let far_logo = logo.replace("x=\"8\"", "x=\"155\"");

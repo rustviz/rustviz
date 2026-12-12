@@ -4474,6 +4474,12 @@ struct ModelArrows {
     /// arrow into a column, the icon beside a column a call takes): body,
     /// source row, arrow id, and the call's MIR locations.
     logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>)>,
+    /// d46r1: the logos (by arrow id) of a call's result handed to the
+    /// caller: a return's own mark.
+    returns: BTreeSet<usize>,
+    /// d46r1: each column's arrow to the caller: body, row, arrow id, the
+    /// MIR locations of its records, and its column.
+    caller_arrows: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>, String)>,
     /// D43: what each call mark says about the calls whose results went
     /// into it, by arrow id (set for the arrow pass once D46 has added
     /// its statements).
@@ -4689,7 +4695,7 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
                 destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
                 how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
                 source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None,
+                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None,
             });
         }
         out.push((ai, tries));
@@ -4738,9 +4744,6 @@ struct UnhomedResult {
     /// The producing and the receiving calls' MIR locations.
     producers: BTreeSet<Location>,
     receivers: BTreeSet<Location>,
-    /// The columns drawn going into the producing call on that row
-    /// (`bytes` for `bytes.iter().enumerate()`): the statement's own.
-    columns: Vec<String>,
 }
 
 /// Task E: each painted dot's position under every site it stands for,
