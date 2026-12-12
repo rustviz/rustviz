@@ -767,7 +767,7 @@ fn qualify_and_record_boundary_dot<'a>(
         let chain: BTreeSet<&String> = b.occurrences.iter().filter_map(|o| body.chain_parts.get(&o.id.occurrence.at)).collect();
         let all_chain = !b.occurrences.is_empty() && b.occurrences.iter().all(|o| body.chain_parts.contains_key(&o.id.occurrence.at));
         let chain_phrase = chain.iter().next().filter(|_| all_chain && chain.len() == 1)
-            .map(|words| with_code_spans(&format!("if {words}")));
+            .map(|words| with_code_spans(&format!("If {words}")));
         let guard_only_arm: Option<((BranchId, usize), &BTreeSet<usize>)> = (!b.occurrences.is_empty()
             && b.occurrences.iter().all(|o| body.guard_arm.contains_key(&o.id.occurrence.at)))
             .then(|| {
@@ -843,7 +843,7 @@ fn qualify_and_record_boundary_dot<'a>(
                 }
                 if meta.qualifiers.is_empty() {
                     meta.qualifiers.push(q.clone());
-                    meta.suffix_qualifier = false;
+                    meta.leg_qualifier = false;
                 } else {
                     let base = rendered_line(line, meta);
                     meta.flatten_into(line, base);
@@ -851,27 +851,32 @@ fn qualify_and_record_boundary_dot<'a>(
                 }
             } else if let Some(phrase) = &chain_phrase {
                 let base = rendered_line(line, meta);
-                meta.flatten_into(line, format!("{} ({phrase})", base.trim_end_matches('.')));
+                meta.flatten_into(line, crate::svg_generator::svg_frontend::statement::prefix_path(phrase, &base));
             } else if meta.qualifiers.is_empty() {
                 if let Some(q) = leg_qual.as_ref().filter(|q| q.is_arm()) {
                     match q {
                         // (geo7b: the prefix form, `edge_stub_ends`.)
                         PathQualifier::Arm { plain, styled } if edge_stub_ends.contains(&(cc.lane_at(&b.leg, b.row), b.row)) => {
                             meta.qualifiers.push(PathQualifier::phrase(format!("On the {styled} path"), format!("On the {plain} path"), true));
-                            meta.suffix_qualifier = false;
+                            meta.leg_qualifier = false;
                         }
-                        _ => { meta.qualifiers.push(q.clone()); meta.suffix_qualifier = true; }
+                        // (txfix17: a line that already opens with this
+                        // path, "On the If path: …", isn't said on it twice.)
+                        PathQualifier::Arm { plain, .. } if crate::svg_generator::svg_frontend::statement::lead_in_names(&rendered_line(line, meta), &format!("On the {plain} path")) => {}
+                        _ => { meta.qualifiers.push(q.clone()); meta.leg_qualifier = true; }
                     }
                 } else if let Some(q) = leg_qual.as_ref().filter(|q| q.guard_false_test().is_some()) {
                     meta.qualifiers.push(q.clone());
-                    meta.suffix_qualifier = false;
+                    meta.leg_qualifier = false;
                 } else {
                     let base = rendered_line(line, meta);
-                    meta.flatten_into(line, format!("{} (on {})", base.trim_end_matches('.'), path_phrase(body, &b.leg)));
+                    meta.flatten_into(line, lead_with_path(body, &b.leg, &base));
+                    meta.path_led = Some(base);
                 }
             } else {
                 let base = rendered_line(line, meta);
-                meta.flatten_into(line, format!("{} (on {})", base.trim_end_matches('.'), path_phrase(body, &b.leg)));
+                meta.flatten_into(line, lead_with_path(body, &b.leg, &base));
+                meta.path_led = Some(base);
             }
         }
     }
@@ -951,8 +956,8 @@ fn qualify_and_record_boundary_dot<'a>(
                 metas.resize(lines.len(), LineMeta::default());
                 for (line, meta) in lines.iter_mut().zip(&mut metas) {
                     if meta.qualifiers.iter().any(|q| matches!(q, PathQualifier::Arm { plain, .. } if plain.contains("successful `?`"))) || line.contains("successful `?`") { continue; }
-                    if meta.qualifiers.is_empty() { meta.qualifiers.push(PathQualifier::arm(label_text.clone(), label_text.clone())); meta.suffix_qualifier = true; }
-                    else { let base = rendered_line(line, meta); meta.flatten_into(line, format!("{} (on {phrase}).", base.trim_end_matches('.'))); }
+                    if meta.qualifiers.is_empty() { meta.qualifiers.push(PathQualifier::arm(label_text.clone(), label_text.clone())); meta.leg_qualifier = true; }
+                    else { let base = rendered_line(line, meta); meta.flatten_into(line, crate::svg_generator::svg_frontend::statement::prefix_path(&format!("On {phrase}"), &base)); }
                 }
             }
         }
@@ -2615,17 +2620,27 @@ fn draw_column_entry_and_exit_slants(
             *exit = (*exit).min(row);
         }
     }
+    let mut restated_stops: Vec<((Leg, usize), String)> = Vec::new();
     for (lane, &row) in &exits_at {
-        if at.contains_key(&(lane.clone(), row)) { continue; }
+        // (txfix17: an arm the place's line divides at only because a
+        // `break` in it leaves the loop the place is declared in
+        // (`PlaceModel::left_arms`, geo10) ends on that `break`'s mark:
+        // the mark says what the stop bar would have.)
+        let left_arm = lane.0.last().is_some_and(|arm| place.left_arms.contains(arm));
+        if at.contains_key(&(lane.clone(), row)) && !left_arm { continue; }
         // (geo7d: not where the arm's line goes on from the exit, a
         // `break`'s path to the loop's end where the exits meet, geoM.)
         if drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p == row && q > row)) { continue; }
         if !bare_exits.contains(lane) && !drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
-        let Some((r, y)) = y_of(row) else { continue };
-        let y = anchors.on_lane(lane, y);
         // (An arm that leaves through a panic, `unreachable!()`: it panics.)
         let other = body.exits.get(&row).is_none_or(|e| e.is_empty()) && !(bare_exits.contains(lane) && body.panic_rows.contains(&row));
         let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
+        if at.contains_key(&(lane.clone(), row)) {
+            restated_stops.push(((lane.clone(), row), title));
+            continue;
+        }
+        let Some((r, y)) = y_of(row) else { continue };
+        let y = anchors.on_lane(lane, y);
         if !plan_only {
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
@@ -2688,6 +2703,9 @@ fn draw_column_entry_and_exit_slants(
     // them what it leaves the arm with (nothing, where the arm moved
     // the value out or never gave it one).
     cs.entry_slants = entry_slants;
+    for (key, title) in restated_stops {
+        if let Some(entry) = cs.at.get_mut(&key) { entry.add_line(title, None); }
+    }
     cs.exits_at = exits_at;
     rs.bottom = bottom;
 }
@@ -3311,13 +3329,15 @@ fn fold_floating_dots_and_emit_pending_dots(
                 if bound && label.is_none() { continue; }
                 for text in own {
                     let shared = scope_legs.iter().any(|(other, theirs, _)| other != leg && theirs.contains(text));
-                    if shared || text.starts_with("If ") || text.starts_with("On ") { continue; }
+                    let led = lines.iter().position(|l| l == text).and_then(|i| metas[i].path_led.clone());
+                    let said = led.as_deref().map_or(text.as_str(), |b| b.trim_end_matches('.'));
+                    if shared || said.starts_with("If ") || said.starts_with("On ") { continue; }
                     if let Some(i) = lines.iter().position(|l| l == text) {
-                        if !metas[i].qualifiers.is_empty() && !metas[i].suffix_qualifier { continue; }
+                        if !metas[i].qualifiers.is_empty() && !metas[i].leg_qualifier { continue; }
                         // (The prefix names the path: a shared dot's suffix
                         // qualifier would say it twice.)
                         metas[i].qualifiers.clear();
-                        metas[i].suffix_qualifier = false;
+                        metas[i].leg_qualifier = false;
                         if !bound {
                             let q = if let Some((words, is_guard)) = place_typed.iter().find_map(|p| body.binding_chain_condition.get(&p.local)) {
                                 if *is_guard { PathQualifier::guard_false(with_code_spans(words)) } else { cond_part_qual(words) }
@@ -3328,7 +3348,7 @@ fn fold_floating_dots_and_emit_pending_dots(
                             };
                             metas[i].qualifiers.push(q);
                         } else if let Some(label) = &label {
-                            let bare = text.rsplit_once(" (on ").filter(|(_, tail)| tail.ends_with(')')).map_or(text.as_str(), |(head, _)| head);
+                            let bare = said;
                             lines[i] = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(bare));
                             if !metas[i].clauses.is_empty() {
                                 metas[i].clauses[0].text = format!("{}, {}", crate::svg_generator::hover_messages::on_arm_path(label, crate::svg_generator::hover_messages::escape_tooltip_name), lower_first(&metas[i].clauses[0].text));

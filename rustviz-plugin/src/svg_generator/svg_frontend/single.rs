@@ -3370,7 +3370,11 @@ struct LineMeta {
     bare_temp_scope: bool,
     temp_dropped_by_creator: bool,
     qualifiers: Vec<PathQualifier>,
-    suffix_qualifier: bool,
+    leg_qualifier: bool,
+    /// txfix17: the line before its leg's path was put in front of it
+    /// (`lead_with_path`), so a later pass that knows the path more
+    /// exactly can say it instead.
+    path_led: Option<String>,
     depending_on_path: bool,
     kind: StmtKind,
     clauses: Vec<Clause>,
@@ -3390,7 +3394,8 @@ impl LineMeta {
     fn flatten_into(&mut self, line: &mut String, new_line: String) {
         *line = new_line;
         self.qualifiers.clear();
-        self.suffix_qualifier = false;
+        self.leg_qualifier = false;
+        self.path_led = None;
         self.clauses.clear();
         self.kind = StmtKind::Plain;
         self.acquire_kind = None;
@@ -3403,7 +3408,7 @@ fn line_to_statement(text: &str, meta: &LineMeta, bullet: bool) -> Statement {
     for c in clauses.iter_mut().filter(|c| c.tokens.0.is_empty()) { c.tokens.0 = meta.tokens.clone(); }
     let mut kind = meta.kind.clone();
     kind.normalize_display();
-    Statement { bullet, panic_leg: meta.panic_leg, qualifiers: meta.qualifiers.clone(), suffix_qualifier: meta.suffix_qualifier, depending_on_path: meta.depending_on_path, kind, clauses,
+    Statement { bullet, panic_leg: meta.panic_leg, qualifiers: meta.qualifiers.clone(), leg_qualifier: meta.leg_qualifier, depending_on_path: meta.depending_on_path, kind, clauses,
         tokens: crate::svg_generator::svg_frontend::statement::StmtTokens::default() }
 }
 
@@ -3487,7 +3492,7 @@ impl DotEntry {
     fn add_line_meta(&mut self, line: String, key: Option<LineKey>, meta: LineMeta) {
         let rendered = rendered_line(&line, &meta);
         if let Some(kind) = &meta.acquire_kind {
-            let same_q = |m: &LineMeta| m.qualifiers == meta.qualifiers && m.suffix_qualifier == meta.suffix_qualifier;
+            let same_q = |m: &LineMeta| m.qualifiers == meta.qualifiers && m.leg_qualifier == meta.leg_qualifier;
             if matches!(kind, AcquireKind::Plain { .. }) && self.metas.iter().any(|m| same_q(m) && m.acquire_kind.as_ref().is_some_and(|r| r.subsumes(kind))) { return; }
             if matches!(kind, AcquireKind::Reassign { .. }) {
                 if let Some(at) = self.metas.iter().position(|m| same_q(m) && m.acquire_kind.as_ref().is_some_and(|a| kind.subsumes(a))) {
@@ -4487,7 +4492,7 @@ impl MarginClause {
         if self.meta.exit_core.is_none() && other.meta.exit_core.is_some() { self.meta.exit_core = other.meta.exit_core; }
         if self.meta.qualifiers.is_empty() && !other.meta.qualifiers.is_empty() {
             self.meta.qualifiers = other.meta.qualifiers;
-            self.meta.suffix_qualifier = other.meta.suffix_qualifier;
+            self.meta.leg_qualifier = other.meta.leg_qualifier;
         }
         self.meta.depending_on_path |= other.meta.depending_on_path;
         if matches!(self.meta.kind, StmtKind::Plain) && !matches!(other.meta.kind, StmtKind::Plain) {
@@ -5088,16 +5093,34 @@ fn path_qualifier(body: &SingleBody, leg: &Leg) -> Option<PathQualifier> {
     else { Some(PathQualifier::from_arm_label(&labels.join(" / "), styled_name_html)) }
 }
 
-fn path_phrase(body: &SingleBody, leg: &Leg) -> String {
+fn leg_path_labels(body: &SingleBody, leg: &Leg) -> Vec<String> {
     // (A guarded arm's attempt reached through a sibling's failed test,
     // `k.0/k.1`, is on the later arm's path only: the earlier arm's code
     // never runs there.)
     let arms = leg_arms(leg);
-    let labels: Vec<_> = arms.iter().enumerate()
+    arms.iter().enumerate()
         .filter(|(i, (branch, _))| !arms[i + 1..].iter().any(|(b, _)| b == branch))
-        .filter_map(|(_, (branch, arm))| body.path_labels.get(branch)?.get(*arm).cloned()).collect();
+        .filter_map(|(_, (branch, arm))| body.path_labels.get(branch)?.get(*arm).cloned()).collect()
+}
+
+fn path_phrase(body: &SingleBody, leg: &Leg) -> String {
+    let labels = leg_path_labels(body, leg);
     if labels.is_empty() { "this control-flow path".to_owned() }
     else { crate::svg_generator::hover_messages::the_arm_path(&labels.join(" / "), styled_name_html) }
+}
+
+/// txfix17: `leg`'s path as a sentence's lead-in, "On the If let path, if
+/// `n == 0` is false" (the prefix form every path statement uses).
+fn path_lead(body: &SingleBody, leg: &Leg) -> String {
+    let labels = leg_path_labels(body, leg);
+    if labels.is_empty() { "On this control-flow path".to_owned() }
+    else { crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), styled_name_html) }
+}
+
+/// txfix17: `line` (already rendered) said on `leg`'s path, the path first
+/// (`statement::prefix_path`).
+fn lead_with_path(body: &SingleBody, leg: &Leg, line: &str) -> String {
+    crate::svg_generator::svg_frontend::statement::prefix_path(&path_lead(body, leg), line)
 }
 
 fn on_path(body: &SingleBody, leg: &Leg, text: String) -> String {

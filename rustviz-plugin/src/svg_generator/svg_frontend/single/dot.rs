@@ -5890,7 +5890,7 @@ impl<'a> Ctx<'a> {
                     .then(|| base[..1].to_ascii_lowercase() + &base[1..]);
                 *line = format!("{}, {}", cond.text, lower.unwrap_or(base));
                 metas[i].qualifiers.clear();
-                metas[i].suffix_qualifier = false;
+                metas[i].leg_qualifier = false;
                 metas[i].clauses.clear();
                 metas[i].kind = StmtKind::Plain;
                 if cond.loop_exit.is_some() {

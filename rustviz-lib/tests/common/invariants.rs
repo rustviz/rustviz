@@ -626,6 +626,9 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
             // (mf5, G3: an or-pattern alternative's move, "When t.0 is
             // true: Part of t's resource (t.1.0) is moved to x".)
             let clause = clause.strip_prefix("When ").and_then(|rest| rest.split_once(": ")).map_or(clause, |(_, c)| c);
+            // (txfix17: and a path the clause names first, "On this
+            // control-flow path: Part of p.0's resource (…) is moved to s".)
+            let clause = ["On ", "If "].iter().find_map(|w| clause.strip_prefix(w)).and_then(|rest| rest.split_once(": ")).map_or(clause, |(_, c)| c);
             clause.ends_with(" is moved")
                 || clause.starts_with("Part of ") && clause.contains(" is moved")
                 // (An element's or field's move the clause itself calls a

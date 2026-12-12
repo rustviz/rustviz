@@ -260,7 +260,10 @@ pub(crate) struct Statement {
     pub(crate) bullet: bool,
     pub(crate) panic_leg: bool,
     pub(crate) qualifiers: Vec<PathQualifier>,
-    pub(crate) suffix_qualifier: bool,
+    /// The qualifier is the label of the leg the statement's dot is on,
+    /// added by the boundary pass: a later pass that knows the path more
+    /// exactly may replace it, and merges keep it apart.
+    pub(crate) leg_qualifier: bool,
     pub(crate) depending_on_path: bool,
     pub(crate) kind: StmtKind,
     pub(crate) clauses: Vec<Clause>,
@@ -282,7 +285,7 @@ impl Statement {
     #[cfg(test)]
     pub(crate) fn with_qualifier(mut self, q: PathQualifier) -> Self { self.qualifiers.push(q); self }
     #[cfg(test)]
-    pub(crate) fn with_suffix_qualifier(mut self, q: PathQualifier) -> Self { self.qualifiers.push(q); self.suffix_qualifier = true; self }
+    pub(crate) fn with_leg_qualifier(mut self, q: PathQualifier) -> Self { self.qualifiers.push(q); self.leg_qualifier = true; self }
     #[cfg(test)]
     pub(crate) fn with_depending_on_path(mut self, dep: bool) -> Self { self.depending_on_path = dep; self }
 
@@ -300,7 +303,7 @@ impl Statement {
     }
 
     pub(crate) fn render_unbulleted(&self) -> String {
-        render_with_qualifiers(&self.qualifiers, self.suffix_qualifier, &self.render_body())
+        render_with_qualifiers(&self.qualifiers, self.leg_qualifier, &self.render_body())
     }
 
     pub(crate) fn render_line(&self) -> String {
@@ -398,19 +401,53 @@ pub(crate) fn render_qualifiers_head(qualifiers: &[PathQualifier]) -> String {
     }
 }
 
-pub(crate) fn render_with_qualifiers(qualifiers: &[PathQualifier], suffix: bool, body: &str) -> String {
+/// `leg`: the qualifier is the dot's own leg label (`Statement::leg_qualifier`);
+/// its sentence ends in a full stop, as every statement that names its path
+/// does. (txfix17: the path always comes first, "On the If path: …"; the
+/// suffix form "… (on the If path)." is gone.)
+pub(crate) fn render_with_qualifiers(qualifiers: &[PathQualifier], leg: bool, body: &str) -> String {
     if qualifiers.is_empty() { return body.to_owned(); }
-    if suffix {
-        match qualifiers {
-            [PathQualifier::Arm { styled, .. }] => return format!("{} (on the {styled} path).", no_period(body)),
-            [PathQualifier::NoElse(k)] => return format!("{} (on the path where {}).", no_period(body), k.case_text()),
-            _ => {}
-        }
+    if leg && matches!(qualifiers, [PathQualifier::Arm { .. } | PathQualifier::NoElse(_)]) {
+        return prefix_path(&render_qualifiers_head(qualifiers), body);
     }
     if let [PathQualifier::Phrase { text, comma: true, .. }] = qualifiers {
         return format!("{text}, {}", lower_first_plain(body));
     }
     format!("{}: {body}", render_qualifiers_head(qualifiers))
+}
+
+/// txfix17: `line` said on the path `lead` names ("On the Else path",
+/// "If `c` is false"), the path first: "On the Else path: X." Before a
+/// line that opens with its own path or condition ("If c is true: X."),
+/// "On the Else path, if c is true: X."; a condition lead then reads "On
+/// the path where `c` is false, if …", so the two conditions stay apart.
+/// A line that already opens with this very lead says it once.
+pub(crate) fn prefix_path(lead: &str, line: &str) -> String {
+    let line = line.trim_end();
+    let line = if line.ends_with(['.', '?', '!']) { line.to_owned() } else { format!("{line}.") };
+    if lead_in_names(&line, lead) { return line; }
+    if !opens_with_qualifier(&line) { return format!("{lead}: {line}"); }
+    let lead = match lead.strip_prefix("If ") {
+        Some(case) => format!("On the path where {case}"),
+        None => lead.to_owned(),
+    };
+    format!("{lead}, {}", lower_first_plain(&line))
+}
+
+/// `line`'s lead-in (what comes before its first ": ") already says
+/// `lead` ("If the loop ends through the `break` at L42, on the If path:
+/// …" names "On the If path").
+pub(crate) fn lead_in_names(line: &str, lead: &str) -> bool {
+    let plain = strip_html_spans(line).to_lowercase();
+    let lead = strip_html_spans(lead).to_lowercase();
+    plain.split_once(": ").is_some_and(|(head, _)| head == lead || head.starts_with(&format!("{lead}, ")) || head.ends_with(&format!(", {lead}")) || head.contains(&format!(", {lead}, ")))
+}
+
+/// A line that begins with its own path or condition lead-in ("If …, …",
+/// "On …: …", "When …, …").
+fn opens_with_qualifier(line: &str) -> bool {
+    let plain = strip_html_spans(line);
+    ["If ", "On ", "When ", "Unless ", "Depending on the path"].iter().any(|w| plain.starts_with(w))
 }
 
 /// Filter out macro panic-leg statements whenever any other statement exists
@@ -541,6 +578,17 @@ fn starts_entity(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prefix_path_says_the_path_first_and_once() {
+        use super::prefix_path;
+        assert_eq!(prefix_path("On the Else path", "g's resource is moved to v"), "On the Else path: g's resource is moved to v.");
+        assert_eq!(prefix_path("On the Else path", "If c is true: x is dropped."), "On the Else path, if c is true: x is dropped.");
+        assert_eq!(prefix_path("If `c` is false", "If d: x is dropped."), "On the path where `c` is false, if d: x is dropped.");
+        assert_eq!(prefix_path("On the If path", "If the loop ends through the `break` at L42, on the If path: k stops."),
+            "If the loop ends through the `break` at L42, on the If path: k stops.");
+        assert_eq!(prefix_path("On the If path", "On the If path: k stops."), "On the If path: k stops.");
+    }
+
     use super::*;
     use crate::svg_generator::hover_messages::styled_name_html;
 
