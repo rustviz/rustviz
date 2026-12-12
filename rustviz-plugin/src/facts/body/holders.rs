@@ -261,6 +261,20 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
     (direct, holders_data)
 }
 
+/// Whether a place that holds a loan after a call (`after`) got it from the
+/// call: it didn't hold it before (`before`), or what it held before was an
+/// earlier pass's. (vfix14b NC15: Polonius names a loan by its borrow
+/// expression, not by the pass that ran it. In a loop, `keys.push(key)` of
+/// `for line in &lines` finds `keys` already holding last pass's borrow of
+/// `*key`. Where this pass takes the borrow again on every path to the call
+/// (`issue` dominates it) and the place already held the loan before that
+/// borrow ran (`held_at`), it held the earlier pass's reference, and the
+/// call stores this pass's anew.)
+pub(super) fn newly_held_at_call(body: &Body<'_>, call: Location, issue: Option<Location>, before: bool, after: bool,
+    held_at: impl FnOnce(Location) -> bool) -> bool {
+    after && (!before || issue.is_some_and(|i| i != call && i.dominates(call, body.basic_blocks.dominators()) && held_at(i)))
+}
+
 /// Stage 4b: resolves `made_through` reborrow chains, scans calls that store references
 /// into writable arguments (`call_holders.stores`), and computes reaching issues for
 /// each write source (returning `writable_addresses` for Stage 4c).
@@ -495,7 +509,10 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 // A shared reborrow through a shared reference can outlive
                 // that binding. Follow the loan it actually points through.
                 let mut stack = vec![id];
-                let newly_held = !before.contains(&id) && after.contains(&id);
+                let issued = if id < base { bwf.borrow_set.location_map().get_index(id).map(|(l, _)| *l) }
+                    else { untracked.get(id - base).and_then(|u| u.at) };
+                let newly_held = newly_held_at_call(body, loc, issued, before.contains(&id), after.contains(&id),
+                    |i| held_by_place(dest, t.start_index(i)).contains(&id));
                 let signature_tied = tied.contains(&(index + 1));
                 if !newly_held && !signature_tied { continue; }
                 let mut visited = BTreeSet::new();
@@ -864,7 +881,8 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
                                 continue;
                             }
                             let u = target.local;
-                            if !held_by(u, t.start_index(loc)).contains(&l.loan) && held_by(u, t.start_index(after)).contains(&l.loan) {
+                            if newly_held_at_call(body, loc, l.issue, held_by(u, t.start_index(loc)).contains(&l.loan),
+                                held_by(u, t.start_index(after)).contains(&l.loan), |i| held_by(u, t.start_index(i)).contains(&l.loan)) {
                                 set(&mut how, u, 1, t.start_index(after));
                             }
                         }

@@ -33067,6 +33067,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["*first's value is copied into a tuple", "*second's value is copied into a tuple"],
         must_not_contain: &[],
     },
+    // vfix14b (NC15): the loop's `line.split_once` borrow is taken by the call, not by keys
+    // (which holds last pass's loan index there); keys receives its reference at the push.
+    // Base drew "Immutable borrow from *line to keys" on the split_once row with an
+    // empty-tooltip dot on keys. See `vfix14b_loop_borrow_is_taken_by_its_call_not_last_pass_holder`.
+    TooltipExpect {
+        name: "n30_let_else_continue",
+        must_contain: &["Immutable borrow from *key to keys (via push)"],
+        must_not_contain: &["Immutable borrow from *line to keys"],
+    },
+    TooltipExpect {
+        name: "e2_if_let_split_once",
+        must_contain: &["Immutable borrow from *key to keys (via push)"],
+        must_not_contain: &["Immutable borrow from *line to keys"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -39420,7 +39434,11 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // (txfix10b: borrow 44 -> 42, demoting `via`-only stored-place arrows when a
 // distinct direct call took the borrow fixes p/q's `pick` borrows on
 // `known_bugs/1732_stored_loan_kinds` L70.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 42), ("copy", 6), ("end", 19)];
+// (vfix14b: borrow 42 -> 38, a loop's borrow is held by the place this
+// pass stored it in, not by an earlier pass's holder (NC15), so the
+// next -> cur / cur -> next borrows on `cons_walks_2026` L21 and
+// `cursor_cons_ref_2023` L7, L9 are drawn. cx-rv3-vfix14b.report.md.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 38), ("copy", 6), ("end", 19)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -67987,9 +68005,12 @@ fn single_fx1_item1_box_element_moves_are_partial() {
 #[test]
 fn single_fx1_item2_holder_lists_name_only_holders_of_this_loan() {
     let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
-    check_review_tip(&svg, "n@L39:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+    // (vfix14b NC15: `again.0 = &n` is `((*again).0) = &n` with `again = &mut maker` (MIR
+    // `_16 = &mut _2`, `((*_16).0) = move _17` in p4): one holder, maker.0, written through
+    // again. "again.0 or maker" named it twice, `maker` from the previous pass's loan index.)
+    check_review_tip(&svg, "n@L39:dot:static_lend", &["n's value is immutably borrowed by maker.0 (stored through again);"], &["item", "or again", "again.0 or maker"]);
     let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
-    check_review_tip(&svg, "n@L117:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+    check_review_tip(&svg, "n@L117:dot:static_lend", &["n's value is immutably borrowed by maker.0 (stored through again);"], &["item", "or again", "again.0 or maker"]);
 }
 
 #[test]
@@ -74045,7 +74066,12 @@ fn identity_coercion_uses_written_place_and_keeps_holder_clause() {
         .map(common::contract::clean).collect();
     assert!(tips.iter().any(|t| t == "Mutable borrow from next to cur"), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("**next")), "{tips:#?}");
-    assert!(tips.iter().any(|t| t.contains("Field 1 of the Cons payload of *cur is immutably borrowed by next or cur or v; the borrowed place is read-only while the borrow is live")), "{tips:#?}");
+    // (vfix14b NC15: MIR `_8 = &(((*_3) as Cons).1)` at L21: the field borrow is taken by next;
+    // v holds field 0 (`_7`), and cur gets its own reborrow `_11 = &(*(*_8))`, drawn as the
+    // arrow from next. Base listed "next or cur or v" from the previous pass's loan index.)
+    assert!(tips.iter().any(|t| t.contains("Field 1 of the Cons payload of *cur is immutably borrowed by next; the borrowed place is read-only while the borrow is live")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from next to cur"), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("borrowed by next or cur or v")), "{tips:#?}");
 }
 
 /// S2: an end place's display can name its payload while the column names
@@ -75326,8 +75352,8 @@ fn str4b_structural_field_through_ref_lend_end_collapses() {
 /// monospace `<span>`s:
 /// - `crfix2_slice_from_end`: `"the second-to-last element of *v"` and
 ///   `"the last element of *v"` style only `*v`, never the whole English phrase;
-/// - `cursor_cons_ref_2023`: `"cur or next"` styles each binding separately
-///   (`<span>cur</span> or <span>next</span>`) instead of one `<span>cur or next</span>`.
+/// - `advanced_deref` (was `cursor_cons_ref_2023`'s `"cur or next"`, vfix14b): `"c or x"`
+///   styles each binding separately (`<span>c</span> or <span>x</span>`), not one `<span>c or x</span>`.
 #[test]
 fn str4b_place_phrase_styles_code_tokens_only() {
     let span = "&lt;span style=&quot;font-family: 'Source Code Pro', Consolas, 'Ubuntu Mono', Menlo, 'DejaVu Sans Mono', monospace, monospace !important;&quot;&gt;";
@@ -75343,14 +75369,17 @@ fn str4b_place_phrase_styles_code_tokens_only() {
         "missing structured PlacePhrase styling for `the second-to-last element of *v`"
     );
 
-    let cons_svg = run_with_local_backend("cursor_cons_ref_2023").timeline_panel_string();
+    // (vfix14b NC15: cursor_cons_ref_2023's "borrowed by cur or next" listed `cur`, which held
+    // the loan index only from the previous pass; the `while let` borrow is taken by next
+    // alone now. A two-name list of the same phrase kind: `y can refer to c or x`.)
+    let cons_svg = run_with_local_backend("advanced_deref").timeline_panel_string();
     assert!(
-        !cons_svg.contains(&format!("immutably borrowed by {span}cur or next{end}")),
-        "old phrase_html bug: `cur or next` wrapped in a single monospace span"
+        !cons_svg.contains(&format!("can refer to {span}c or x{end}")),
+        "old phrase_html bug: `c or x` wrapped in a single monospace span"
     );
     assert!(
-        cons_svg.contains(&format!("immutably borrowed by {span}cur{end} or {span}next{end}")),
-        "missing separate code spans for `cur` and `next`"
+        cons_svg.contains(&format!("can refer to {span}c{end} or {span}x{end}")),
+        "missing separate code spans for `c` and `x`"
     );
 }
 
@@ -77160,4 +77189,70 @@ fn txfix12_if_let_else_temp_drop_edition_2024() {
     cn2_pin("tuple_scrutinee_call_temp_942", "x@L7:dot:",
         &["At L9: on the Else path, the temporary created by (x, make()) is dropped."],
         &["At L11: on the Else path"]);
+}
+
+// vfix14b (ver14 class NC15): `for line in &lines { … line.split_once('=') … keys.push(key) }`.
+// Borrowck names a loan by its borrow expression, not by the loop pass that ran it, so at
+// `&(*line)` (NLL MIR bb18[6] of n30, `_31 = &'?15 (*_20)` passed to `Deref::deref`) keys's
+// origin already holds that loan index from the previous pass. The borrow is taken by
+// `deref`/`split_once`; keys first receives a reference at the push (`_35 = &'?31 (*_26)`,
+// `Vec::push(move _34, move _35)`, bb25). Base: an arrow "Immutable borrow from *line to keys"
+// and an empty-tooltip dot on keys at the split_once row, and the push's store drawn without
+// its call. Probes from cx-rv3-ver14 (probes/new/n30, probes/sib/e2).
+#[test]
+fn vfix14b_loop_borrow_is_taken_by_its_call_not_last_pass_holder() {
+    for (fixture, made, stored) in [("n30_let_else_continue", 6, 10), ("e2_if_let_split_once", 5, 6)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let empty = empty_tooltip_elements(&svg);
+        assert!(empty.is_empty(), "{fixture}: empty tooltips {empty:?}");
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let ids: Vec<&str> = doc.descendants().filter_map(|n| n.attribute("data-rv-id")).collect();
+        let arrow = format!("line>keys@L{made}:");
+        let dot = format!("keys@L{made}:dot");
+        assert!(!ids.iter().any(|id| id.starts_with(&arrow) || id.starts_with(&dot)),
+            "{fixture}: keys takes no borrow at L{made}: {:?}", ids.iter().filter(|id| id.contains("keys@")).collect::<Vec<_>>());
+        forbid_on(&svg, "", &["Immutable borrow from *line to keys"]);
+        // The push stores this pass's reborrow of `*key` in keys, as in straight-line code.
+        check_review_tip(&svg, &format!("key>keys@L{stored}:arrow"), &["Immutable borrow from *key to keys (via push)"], &[]);
+    }
+}
+
+/// vfix14b: the cleaned tooltips of the marks whose id (raw or labelled) starts with
+/// `prefix`; at least one must exist, so a forbidden text can't pass by matching nothing.
+fn vfix14b_tips(svg: &str, prefix: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let tips: Vec<String> = doc.descendants().filter(|n| common::svg::id_starts_with(n, prefix))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+    assert!(!tips.is_empty(), "no mark at {prefix}");
+    tips
+}
+
+
+// vfix14b (ver14 class NC8): no "nothing uses it any more" / "borrow ends here" on a join or
+// guard row where the reference goes on being used.
+// * `t = if c { let r = &mut a; (r, 2) } else { … };` (L96-102): the join's cell is sampled
+//   before `t = move _9` (NLL MIR of the reduced copy, vfix14b.artifacts/nc8/tuple.rs, bb7[1]),
+//   i.e. on the overwritten `&mut z`; the new
+//   t.0 is used at L103 (`p071_B2` in ver14: `a` used between L102 and L103 is E0499).
+// * `w = if c { let r = &mut a; W { o: Some(r) } } else { … };`: `StorageDead(r)` at L127
+//   (bb11[10] of nc8/field.rs) kills the reborrow `&mut (*r)`, but w.o holds the reference and
+//   `&mut b` keeps b borrowed (`p071_C1`: b used after L127 is E0499). r's own dot keeps its
+//   true sentence (txfix11 C003/C006).
+// * `match o { Some(x) if x.len() > 1 => { let mut _r2 = r; } Some(_) => { … r … } None => {} }`:
+//   r is read on both paths out of the guard (L68, L71).
+#[test]
+fn vfix14b_no_dead_reference_claim_on_join_or_guard_rows() {
+    let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    let join = vfix14b_tips(&svg, "t.0@L102:dot");
+    assert!(join.iter().any(|t| t.contains("On every path that reaches this point, t.0 holds a mutable reference")), "{join:#?}");
+    assert!(!join.iter().any(|t| t.contains("The reference is no longer used here")), "{join:#?}");
+    let wo = vfix14b_tips(&svg, "w@b11_p1.o@L127");
+    assert!(!wo.iter().any(|t| t.contains("This mutable borrow ends here")), "{wo:#?}");
+    // r's own scope end keeps its true sentence (txfix11 C003/C006).
+    let r = vfix14b_tips(&svg, "r@b11_p3@L127:dot");
+    assert!(r.iter().any(|t| t.contains("goes out of scope, so the borrow checker no longer tracks the mutable reborrow through")
+        && t.contains("The underlying borrow of b continues")), "{r:#?}");
+    let svg = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
+    let guard = vfix14b_tips(&svg, "r@b9_p3@L67");
+    assert!(!guard.iter().any(|t| t.contains("not used after this point")), "{guard:#?}");
 }

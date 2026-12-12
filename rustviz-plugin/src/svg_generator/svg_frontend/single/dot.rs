@@ -3714,16 +3714,7 @@ impl<'a> Ctx<'a> {
                     (tied_alternatives.into_iter().collect::<Vec<_>>(), earlier)
                 } else { (possible, false) };
                 let tied = self.column_key().places.iter().any(|p| self.body.model.tied_only.contains(&(end.loan, p.clone())));
-                let scope_reborrow_lender = (!end.reserved_only).then(|| match &end.lender {
-                    Some(Lender::Deref(l @ Endpoint::Place(p)))
-                        if self.body.scope_end_sites.get(&p.local).is_some_and(|sites| sites.contains(&end.occurrence.at))
-                            || self.body.model.place_at(p).is_some_and(|pm| pm.locals.iter().any(|loc|
-                                self.body.scope_end_sites.get(loc).is_some_and(|sites| sites.contains(&end.occurrence.at)))) =>
-                    {
-                        Some(l)
-                    }
-                    _ => None,
-                }).flatten();
+                let scope_reborrow_lender = self.scope_reborrow_lender(end);
                 if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
                     let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
                     let kind_word = if mutable { "mutable" } else { "shared" };
@@ -3938,16 +3929,7 @@ impl<'a> Ctx<'a> {
             if end.reason == EndReason::LoanEnds {
                 let (_, downgraded) = self.held_reference(holder, kind);
                 events.push(holder_end_event(kind));
-                let scope_reborrow_lender = (!end.reserved_only).then(|| match &end.lender {
-                    Some(Lender::Deref(l @ Endpoint::Place(p)))
-                        if self.body.scope_end_sites.get(&p.local).is_some_and(|sites| sites.contains(&end.occurrence.at))
-                            || self.body.model.place_at(p).is_some_and(|pm| pm.locals.iter().any(|loc|
-                                self.body.scope_end_sites.get(loc).is_some_and(|sites| sites.contains(&end.occurrence.at)))) =>
-                    {
-                        Some(l)
-                    }
-                    _ => None,
-                }).flatten();
+                let scope_reborrow_lender = self.scope_reborrow_lender(end);
                 if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
                     let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
                     let kind_word = if kind.exclusive() { "mutable" } else { "shared" };
@@ -4006,6 +3988,13 @@ impl<'a> Ctx<'a> {
                         if !end_lines.iter().any(|(l, _)| l == &text) { push_end_plain(&mut end_lines, text); }
                     }
                 }
+            } else if end.reason == EndReason::LoanEnds && self.scope_reborrow_lender(end).is_some() {
+                // (vfix14b NC8: the reborrow through `r` is killed where `r`
+                // goes out of scope, `W { o: Some(r) }` built in a block
+                // whose value is then stored in `w`: the reference it made
+                // goes on in this column and the loans `r` held still
+                // restrict their lenders, so nothing ends here. `r`'s own
+                // dot says what its scope end does.)
             } else if end.reason == EndReason::LoanEnds {
                 let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
                 events.push("loan_end");
@@ -5011,6 +5000,21 @@ impl<'a> Ctx<'a> {
     /// using it (its region is live here, or the loan would have ended at
     /// its last use), and so does the borrow r made (txfix12: never "the
     /// holder's reborrow ends").
+    /// The reference `r` an end's loan was reborrowed through (`&mut *r`)
+    /// where the end is `r`'s own scope end: MIR kills a reborrow through
+    /// `*r` when `r` goes away, while the reference it made can live on in
+    /// a holder and the loans `r` held continue (txfix11 C003 / C006).
+    fn scope_reborrow_lender<'e>(&self, end: &'e crate::facts::draw_model::EndOccurrence) -> Option<&'e Endpoint> {
+        if end.reserved_only { return None; }
+        match &end.lender {
+            Some(Lender::Deref(l @ Endpoint::Place(p)))
+                if self.body.scope_end_sites.get(&p.local).is_some_and(|sites| sites.contains(&end.occurrence.at))
+                    || self.body.model.place_at(p).is_some_and(|pm| pm.locals.iter().any(|loc|
+                        self.body.scope_end_sites.get(loc).is_some_and(|sites| sites.contains(&end.occurrence.at)))) => Some(l),
+            _ => None,
+        }
+    }
+
     fn scope_reborrow_holder_text(&self, end: &crate::facts::draw_model::EndOccurrence,
         info: Option<&crate::facts::LoanInfo>, n: &str, r_html: &str, kind_word: &str) -> String {
         let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()

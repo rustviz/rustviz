@@ -10333,7 +10333,18 @@ impl<'a> Ctx<'a> {
                 if jc.shared_ref_unchanged.is_some() {
                     text.push_str(". It still holds the same shared reference; no branch assigned it a replacement");
                 }
-                if self.rap.is_ref() && cell.reference_live() == Some(false) {
+                // (vfix14b NC8: the join's cell is the place's state where
+                // the paths meet. A store into the place later on the same
+                // row, `t = if c { (r, 2) } else { … };` writing the joined
+                // value into `t` after the join, replaces that reference:
+                // its being unused is about the value overwritten, not the
+                // one this dot shows.)
+                let join_at = branch.and_then(|b| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(b)).copied());
+                let overwritten_on_row = join_at.is_some_and(|j| self.place.boundaries.iter()
+                    .filter(|o| o.row == row && o.effects.contains(&Fx::Init))
+                    .filter_map(|o| self.body.model.boundary_pos(o))
+                    .any(|p| self.body.model.exec_order.acyclic_reaches(SegmentPoint::Before(j), p)));
+                if self.rap.is_ref() && cell.reference_live() == Some(false) && !overwritten_on_row {
                     text.push_str(". The reference is no longer used here; its slot is still initialized");
                 }
                 text

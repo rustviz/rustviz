@@ -1,4 +1,7 @@
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)
+# vfix14b (cx-rv3-vfix14b.report.md): rows lowered, none raised. A borrow's at-issue holder is the place it is stored in, not every
+# local whose region holds the loan (NC15): cons_walks_2026 L21 and cursor_cons_ref_2023 L7, L9 now draw next->cur / cur->next
+# (CENSUS.TRANSFER 4->2, 3->1); rv3_part_loan_titles L12 `pick` no longer lists b as a holder of the returned `&*a` (LEND.R2 1->0).
 # str5d (cx-rv3-str5d, S5 layer 4): per-mark records are built from the final SVG's marks (`data-rv-mark`), not renderer hooks.
 # Rows raised here (night2/codexfix-cx-rv3-str5d.md lists each): a stroke's bevel joint is judged as its first piece's mark, so a
 # piece's missing fact counts again on it (OWN.C2/C3/C5, REF.R2); three fork/release dots whose detail the hook recorded before
@@ -269,9 +272,9 @@ branch_destructure_lenders_1405	OWN.C1	1	0
 branch_extended_temp_1397	CENSUS.TRANSFER	1	0
 branch_holder_1435	G6.F1	0	1
 code_panel_colours_1189_1190	CENSUS.TRANSFER	1	0
-cons_walks_2026	CENSUS.TRANSFER	4	0
+cons_walks_2026	CENSUS.TRANSFER	2	0
 cons_walks_2026	REL.H1	2	0
-cursor_cons_ref_2023	CENSUS.TRANSFER	3	0
+cursor_cons_ref_2023	CENSUS.TRANSFER	1	0
 cursor_cons_ref_2023	REL.H1	1	0
 cursor_nested_option_box_2023	CENSUS.TRANSFER	2	0
 cursor_nested_option_box_2023	REL.H1	1	0
@@ -362,7 +365,6 @@ rv3_issues/1761_field_assign_then_whole_then_try	CENSUS.TRANSFER	1	0
 rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
 rv3_issues/1794_break_value_if_drops	MOVE.R3	2	0
 rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
-rv3_part_loan_titles	LEND.R2	1	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0
 rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
