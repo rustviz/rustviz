@@ -28462,7 +28462,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "e stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
             "e stops using its mutable reference; the borrow continues: v stays borrowed while the `for` loop's iterator is in use",
             // D57 (agg1): migrated; the fact is stated in current words; was "f stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
-            "f stops using its mutable reference; the borrow continues: w stays borrowed while the `for` loop's iterator is in use",
+            // txfix23 C005: `if c { break; }` follows take(f), and on that path
+            // the iterator is never used again (rustc accepts `w.push(..)`
+            // before the `break`), so the borrow goes on only on the path
+            // that goes on with the loop.
+            "f stops using its mutable reference; on a path that goes on with the loop, the borrow continues: w stays borrowed while the `for` loop's iterator is in use",
             // D57 (agg1): migrated; the fact is stated in current words; was "g stops holding its reference to the element. The `for` loop's iterator still holds the mutable borrow of the collection."
             "g stops using its mutable reference; the borrow continues: u stays borrowed while the `for` loop's iterator is in use",
             // D57 (agg1): migrated; the fact is stated in current words; was "h stops holding the yielded reference. The borrow checker still restricts access to a for the iterator's next call."
@@ -79411,4 +79415,116 @@ fn txfix22_future_keeper() {
         &["borrowed by p", "At L89, p2 takes over the borrow of s"], &["s stays borrowed while p2 is in use"]);
     check_review_tip(&svg, "s@L64-65:line",
         &["s stays borrowed while m is in use"], &["s stays borrowed while m2 is in use"]);
+}
+
+// txfix23: one pin per class Astra v4 flagged on txfix22 (seed 52), each on
+// the affected mark. The forbidden text is what the base said there.
+
+// C014, C058: a deref coercion through a reference (`holder(r3)` with
+// `r3: &Box<String>`, MIR `&**r3`; `line.split_once` with `line: &String`)
+// borrows the data behind the reference, never the reference itself: rustc
+// accepts `r3 = &other;` while h2.r is live.
+#[test]
+fn txfix23_coerced_reference_lender() {
+    let svg = run_with_local_backend("box_deref_call_lender_1505").timeline_panel_string();
+    check_review_tip(&svg, "h2.r@L31:dot",
+        &["The borrow checker keeps b and the data behind r3 borrowed while h2.r is in use"], &["keeps b and r3 borrowed"]);
+    let svg = run_with_local_backend("n30_let_else_continue").timeline_panel_string();
+    check_review_tip(&svg, "line@L6:dot",
+        &["the resource line points to stays borrowed while _value or key is in use"], &["line stays borrowed while _value or key"]);
+}
+
+// C018: on the `if let` path the second loan of v on L8 is the closure's
+// capture (MIR `_12 = &_1` into `{closure} { v: move _12 }`), not first's.
+#[test]
+fn txfix23_second_lend_borrower() {
+    let svg = run_with_local_backend("closure_in_one_line_arm_1420").timeline_panel_string();
+    check_review_tip(&svg, "v@L8:dot",
+        &["On the If let path: v's resource is immutably borrowed by _c"], &["On the If let path: v's resource is immutably borrowed by first"]);
+}
+
+// C023, C024: `fn downgrade(s: &mut String) -> &String { s }` returns a
+// shared reborrow, MIR `_0 = &(*_1)`; the `&mut` stays in s.
+#[test]
+fn txfix23_reborrow_returned() {
+    let svg = run_with_local_backend("downgraded_ref_into_holder_1570").timeline_panel_string();
+    check_review_tip(&svg, "s@L7:dot",
+        &["s keeps its own reference; the caller receives a reborrow through it"], &["s passes its reference to the caller"]);
+}
+
+// C026: t's loan ends on the If path at L6; the paths join at the `else`
+// entry and at L10, where t's join mark says "here". L6 is no join.
+#[test]
+fn txfix23_rejoin_row() {
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_after_603").timeline_panel_string();
+    check_review_tip(&svg, "t@L6:dot",
+        &["Where the paths join, t is borrowed again"], &["Where the paths join here"]);
+    check_review_tip(&svg, "t@L10:dot", &["Where the paths join here, t is borrowed again"], &[]);
+}
+
+// C030: a note on what happens where the L55 condition turns out false is
+// not said on that `if`'s own body path.
+#[test]
+fn txfix23_fail_note_not_on_body_path() {
+    let svg = run_with_local_backend("edition2024/let_chain_use_before_end_1424").timeline_panel_string();
+    check_review_tip(&svg, "v7@L55:dot",
+        &["v7 may have been immutably borrowed: when the condition lends v7 to _y7 and then turns out false"],
+        &["On the If path: v7 may have been immutably borrowed"]);
+}
+
+// C005: on the path to the `break` at L28 the iterator is never used again
+// after d.len() (rustc accepts `drop(v)` in the true arm); the borrow goes
+// on only on the path that goes on with the loop.
+#[test]
+fn txfix23_iterator_borrow_on_break_path() {
+    let svg = run_with_local_backend("arrow_tracks_1300").timeline_panel_string();
+    check_review_tip(&svg, "d@L26:dot",
+        &["on a path that goes on with the loop, the borrow continues: v stays borrowed while the `for` loop's iterator is in use"],
+        &["its shared reference; the borrow continues"]);
+}
+
+// C069: q is `r` on the If path and `&s` on the Else path (MIR `_5 = copy
+// _1` / `_5 = &(*_7)`): its reference may not be the caller's.
+#[test]
+fn txfix23_caller_borrow_alternative() {
+    let svg = run_with_local_backend("rv3_1935_field_alternatives").timeline_panel_string();
+    check_review_tip(&svg, "q@L8:dot",
+        &["q stops using its reference, which may be derived from the caller's borrow"],
+        &["q stops using its reference derived from the caller's borrow"]);
+}
+
+// C046: `write(r); r = &mut y; write(r);` — x's loan ends at the first
+// write(r), where r still refers to x (rustc accepts x.push before the
+// reassignment).
+#[test]
+fn txfix23_holder_still_refers_at_end() {
+    let svg = run_with_local_backend("fork_release_marks_1884").timeline_panel_string();
+    check_review_tip(&svg, "x@L19:dot",
+        &["r uses this borrow for the last time here"], &["its one lifetime also covers this borrow"]);
+}
+
+// C059: `(Some(ref x), _) | (_, Some(ref x))` borrows a's part or b's.
+#[test]
+fn txfix23_or_pattern_tuple_part() {
+    let svg = run_with_local_backend("or_pattern_ref_tuple_scrutinee").timeline_panel_string();
+    check_review_tip(&svg, "x@L5:dot",
+        &["that holds a's value or b's value"], &["that holds a's value;"]);
+}
+
+// C078: `else { &y }` is `_18 = &y; rx = &(*_18)`: rx borrows y and reaches
+// the reference y holds, as `&x` on the If path does.
+#[test]
+fn txfix23_borrowed_by_through_temporary() {
+    let svg = run_with_local_backend("rv3_issues/1732_ref_to_one_of_two_holders").timeline_panel_string();
+    check_review_tip(&svg, "y@L11:dot",
+        &["y still holds this reference; rx borrows y and can reach that reference through it"], &["y stops using this reference"]);
+}
+
+// C077: `let r2 = &*b;` with `b: Box<String>` borrows the String in the
+// Box (MIR `_3 = &(*_55)` through b's pointer), as the release arrow says.
+#[test]
+fn txfix23_box_contents_lender() {
+    let svg = run_with_local_backend("rv3_issues/1686_b_break_outer_box_deref_loan").timeline_panel_string();
+    check_review_tip(&svg, "r2@L10:dot",
+        &["this is the borrow of the contents of b"], &["this is the borrow of b."]);
 }

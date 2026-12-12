@@ -3490,6 +3490,10 @@ struct LineMeta {
     panic_leg: bool,
     acquire_kind: Option<AcquireKind>,
     trailing_note: bool,
+    /// txfix23 (C030): a `ChainFail*` note, on what happens where this row's
+    /// `if` condition turns out false: never qualified with that `if`'s own
+    /// body path ("On the If path: … turns out false, … the body is skipped").
+    fail_path_note: bool,
     unwind_note: bool,
     bare_temp_scope: bool,
     temp_dropped_by_creator: bool,
@@ -4343,6 +4347,11 @@ fn end_why_holder(why: &crate::facts::draw_model::EndWhy) -> Option<String> {
 /// unknown, or may be the lender, a caller's value or a constant.
 fn holder_points_elsewhere(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, holder: &crate::facts::PlaceId, row: usize) -> Option<Vec<String>> {
     let Some(Lender::Column(Endpoint::Place(lender))) = &end.lender else { return None };
+    // (txfix23 C046: a holder the facts prove reads this loan's reference
+    // at the end, `write(r); r = &mut y; write(r);`, refers to the lender
+    // there; the row's contents below are those after a later store on the
+    // same row.)
+    if end.holders.iter().any(|h| h.place.id() == *holder && h.proven && !h.repointed_away) { return None; }
     let place = body.model.place_at(holder)?;
     let at = place.contents.keys().filter(|(_, r)| *r <= row).map(|(_, r)| *r).max()?;
     let mut names = BTreeSet::new();
@@ -4485,12 +4494,15 @@ fn shown_holder(name: &str) -> String {
 
 /// Where a loan that ended on one path is lent again: the join where
 /// another path that still carries it reaches (`edge_truth::continuations`).
-fn rejoin_restriction(end: &crate::facts::draw_model::EndOccurrence, name: &str) -> Option<String> {
+/// `here`: the mark it is said on is that join's (txfix23 C026: a mark on
+/// the end's own row, where no join is drawn, says only "where the paths
+/// join").
+fn rejoin_restriction(end: &crate::facts::draw_model::EndOccurrence, name: &str, here: bool) -> Option<String> {
     let holders: Vec<String> = end.later_continuing.iter().filter(|h| h.name == "<iterator>" || shown(&h.name).is_some())
         .map(|h| shown_holder(&h.name)).collect();
     if holders.is_empty() { return None; }
-    Some(format!("Where the paths join here, {} is borrowed again: on another path that reaches the join, {} still carries this borrow.",
-        styled_name_html(name), holders.join(" or ")))
+    Some(format!("Where the paths join{}, {} is borrowed again: on another path that reaches the join, {} still carries this borrow.",
+        if here { " here" } else { "" }, styled_name_html(name), holders.join(" or ")))
 }
 
 /// Annotations on `body` for `(place, row, kind)` (nearest HIR ancestor first, else row).

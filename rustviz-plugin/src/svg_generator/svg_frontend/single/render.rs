@@ -837,6 +837,10 @@ fn qualify_and_record_boundary_dot<'a>(
             }
         });
         metas.resize(lines.len(), LineMeta::default());
+        // (txfix23 C030: this boundary is on the body of the `if` whose
+        // condition is on its row.)
+        let on_body_of_row_if = b.leg.0.last().is_some_and(|(branch, arm)| *arm == 0
+            && body.branches.get(branch).is_some_and(|(fork, _)| *fork == Some(b.row)));
         for (line, meta) in lines.iter_mut().zip(&mut metas) {
             if meta.qualifiers.iter().any(PathQualifier::is_arm)
                 || (all_chain && (line.starts_with("If ") || meta.qualifiers.iter().any(|q| matches!(q, PathQualifier::Phrase { plain_key, .. } if plain_key.starts_with("If ")))))
@@ -867,6 +871,10 @@ fn qualify_and_record_boundary_dot<'a>(
             } else if meta.qualifiers.is_empty() {
                 if let Some(q) = leg_qual.as_ref().filter(|q| q.is_arm()) {
                     match q {
+                        // (txfix23 C030: never the body path of the `if` whose
+                        // failure this note describes. A chain part's own
+                        // condition, above, still qualifies it.)
+                        _ if meta.fail_path_note && on_body_of_row_if => {}
                         // (geo7b: the prefix form, `edge_stub_ends`.)
                         PathQualifier::Arm { plain, styled } if edge_stub_ends.contains(&(cc.lane_at(&b.leg, b.row), b.row)) => {
                             meta.qualifiers.push(PathQualifier::phrase(format!("On the {styled} path"), format!("On the {plain} path"), true));
@@ -1355,7 +1363,8 @@ fn attach_column_returns_and_release_notes(
                 let (text, meta) = apply_cond(format!("This borrow stops restricting {target} only until the paths join."), StmtKind::Plain);
                 entry.add_line_meta(text, None, meta);
                 if end.rejoins.iter().any(|r| r.row == *row) {
-                    if let Some(text) = rejoin_restriction(end, rap.name()) { entry.add_line(text, None); }
+                    let here = end.rejoins.iter().any(|r| r.row == *row && r.branch.is_some());
+                    if let Some(text) = rejoin_restriction(end, rap.name(), here) { entry.add_line(text, None); }
                 }
             }
         }
