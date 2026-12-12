@@ -3848,6 +3848,13 @@ impl<'a> Ctx<'a> {
                 push_end_kind(&mut end_lines,
                     format!("{n} stops using {what}; the caller's value stays borrowed."),
                     StmtKind::HolderStopsCallerBorrow { holder: name.clone() }),
+            // (txfix15 C065: a shared loan a `&mut` holder's type carries,
+            // `el = &mut refs[0]` with `refs = vec![&a1]`: el's own mutable
+            // borrow ends; the borrow that goes on is that other one.)
+            EndReason::HolderStopsUsing if stored.is_some_and(|ty| ty.mutable) && !kind.exclusive() => push_end_kind(&mut end_lines,
+                format!("{n} stops using {what}; {}.", goes_on(end).map(|g| g.replacen("the borrow continues", "the shared borrow its type also carries continues", 1))
+                    .unwrap_or_else(|| "the shared borrow its type also carries continues".to_owned())),
+                StmtKind::HolderStopsRef { holder: name.clone() }),
             EndReason::HolderStopsUsing => push_end_kind(&mut end_lines,
                 format!("{n} stops using {what}; {}.", goes_on(end).unwrap_or_else(|| "the borrow continues".to_owned())),
                 StmtKind::HolderStopsRef { holder: name.clone() }),
@@ -3890,7 +3897,8 @@ impl<'a> Ctx<'a> {
                 // reference; the borrow continues: v stays
                 // borrowed while the `for` loop's iterator is in use".)
                 let continues = format!("the borrow continues: {}", lower_first(&stays));
-                if !end_lines.iter().any(|(l, _)| l.trim_end_matches('.').ends_with(&continues) || l.contains(&format!("{continues}."))) {
+                let carried = format!("the shared borrow its type also carries continues: {}", lower_first(&stays));
+                if !end_lines.iter().any(|(l, _)| l.trim_end_matches('.').ends_with(&continues) || l.contains(&format!("{continues}.")) || l.contains(&carried)) {
                     push_end_plain(&mut end_lines, format!("{stays}."));
                 }
             }
@@ -5574,12 +5582,32 @@ impl<'a> Ctx<'a> {
                 if let Some(end) = &row_end { self.stated_ends.borrow_mut().push(end.clone()); }
             } else if drop_how == Some(DropHow::NothingToDrop) && needs_drop {
                 let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
-                    self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel)
+                    let moved = self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel);
+                    // (txfix15 C083: moved out on some paths that run and never
+                    // assigned on others, `if c { s = ..; drop(s); }`: "its
+                    // value was moved out" alone is false where c is false.)
+                    if !moved_here && scope_end.as_ref().is_some_and(|e| e.moved && e.unassigned) {
+                        format!(": on some paths {}, and on the others {} was never assigned a value", moved.trim_start_matches(": "), styled_name_html(name))
+                    } else {
+                        moved
+                    }
                 } else if scope_end.as_ref().is_some_and(|e| e.unassigned) {
                     ": it is unassigned on this path".to_owned()
                 } else {
                     ": no initialized payload remains on this path".to_owned()
                 };
+                // (txfix15 C040: nothing remains on any path that runs (the
+                // scope end's runtime state, `rt_body`, prunes false edges and
+                // constant switches), but the compiled drop still tests a
+                // flag: MIR keeps the edge of `if true` that never runs, where
+                // the place would hold a value. Only a scope end whose input
+                // is its own drop, so the state covers every path into it; an
+                // exit's drop is shared with other exits, whose values can be
+                // why its flag is tested.)
+                let flag_note = scope_end.as_ref().filter(|e| e.flag && e.effect == crate::facts::ScopeDrop::Empty && !e.has_value
+                        && e.site.is_none() && !e.inputs.is_empty() && e.inputs.iter().all(|i| matches!(i, crate::facts::ScopeInput::Normal { .. })))
+                    .map(|_| format!(" Rust still tests a runtime drop flag here: the compiler also considers a path that never runs, on which {} would hold a value.", styled_name_html(name)))
+                    .unwrap_or_default();
                 if let Some(split) = local.and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| !p.drops_resource) {
                     let clauses = hm::event_dot_partial_scope_drop_clauses(name, &base, ClauseTag::Normal, split, self.rap.drops_nothing(), self.boxed_allocation());
                     let text = render_clauses(&clauses);
@@ -5594,9 +5622,9 @@ impl<'a> Ctx<'a> {
                     let tag = if reason.is_empty() { ClauseTag::NoResourceDropped } else { ClauseTag::Normal };
                     let clauses = vec![
                         Clause::new(base.clone()),
-                        Clause::tagged(format!("No resource is dropped{reason}."), tag),
+                        Clause::tagged(format!("No resource is dropped{reason}.{flag_note}"), tag),
                     ];
-                    let text = format!("{base}. No resource is dropped{reason}.");
+                    let text = format!("{base}. No resource is dropped{reason}.{flag_note}");
                     push_meta(lines, metas, text, LineMeta { clauses, ..Default::default() });
                 }
             } else if generic_drop && dropped_fact {

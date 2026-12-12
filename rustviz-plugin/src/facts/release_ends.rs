@@ -81,6 +81,13 @@ pub(crate) struct EndHolder {
     /// for the end (`let mut cur = list;` then `match cur`).
     #[serde(skip)]
     pub superseded: bool,
+    /// txfix15 C076: some assignment to the holder's slot in this body
+    /// leaves it carrying this loan, by MIR value flow (`x = &b;` before
+    /// `x = y;`): "x held this borrow" is true of it even where it refers
+    /// elsewhere by the end. False for a holder the loan only reaches by
+    /// its lifetime (`pair.left` of `swapped(&a, &b)`, which holds `&b`).
+    #[serde(skip)]
+    pub ever_carried: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -879,7 +886,10 @@ fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Lo
         let data = &body[at.block];
         let mut visit = Read { tcx, body, slot, skip_non_lifetime_subfields, read: false, defined: false };
         if let Some(statement) = data.statements.get(at.statement_index) {
-            if !matches!(&statement.kind, StatementKind::FakeRead(_) | StatementKind::PlaceMention(_)) {
+            // (txfix15 C001: a `PlaceMention`, `let _ = *a;`, is a use to
+            // the borrow checker (E0506 "borrow later used here" points at
+            // it), so it can be a holder's last read. A `FakeRead` isn't.)
+            if !matches!(&statement.kind, StatementKind::FakeRead(_)) {
                 visit.visit_statement(statement, at);
             }
         }
@@ -1240,9 +1250,15 @@ fn evaluate_end_holder<'tcx>(
         && mir_place(tcx, body, &PlaceId { local, projection: Vec::new() }).is_some_and(|slot|
             ctx.flow.flow.definitions_at(slot, SegmentPoint::Before(at)).is_ok_and(|defs|
                 defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through)));
+    let ever_carried = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() })).is_some_and(|(issue, slot)|
+        body.basic_blocks.iter_enumerated().any(|(block, data)| data.statements.iter().enumerate().any(|(i, st)|
+            matches!(&st.kind, StatementKind::Assign(a) if a.0.local == slot.local)
+                && { let after = Location { block, statement_index: i + 1 };
+                    ctx.flow.flow.carries(slot, after, issue, crate::facts::flow::Stop::Contents)
+                        || ctx.flow.flow.always_carries(slot, after, issue, crate::facts::flow::Stop::Contents) })));
     EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, contents, rewritten, superseded: false }
+        unused_store: false, contents, rewritten, superseded: false, ever_carried }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,

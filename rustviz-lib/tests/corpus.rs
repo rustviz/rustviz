@@ -31096,14 +31096,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &["may not run at all"],
     },
     // CR22: `1..=1` is `RangeInclusive::new(1, 1)`, non-empty; s is moved on
-    // every path, so nothing is left for its scope end.
+    // every path, so nothing is left for its scope end. txfix15 C040: rustc
+    // still tests s's drop flag there (`-Zmir-opt-level=0`: `switchInt(copy
+    // _15)` before `drop(_1)`; the loop's `None` exit, which never runs, keeps
+    // s), so the scope end says so; it used to forbid "runtime drop flag".
     TooltipExpect {
         name: "inclusive_range_loop_enters",
         must_contain: &[
             "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
-            "s goes out of scope. No resource is dropped: its value was moved out earlier.",
+            "s goes out of scope. No resource is dropped: its value was moved out earlier. Rust still tests a runtime drop flag here",
         ],
-        must_not_contain: &["may not run at all", "s may have been moved out", "runtime drop flag"],
+        must_not_contain: &["may not run at all", "s may have been moved out"],
     },
     // CR22 control: `0..n` may be empty.
     TooltipExpect {
@@ -37133,6 +37136,9 @@ fn is_end_qualifier(line: &str) -> bool {
         || line.starts_with("This borrow was last used at L")
         || line.contains(" doesn't use this borrow again on this path")
         || line.ends_with(" held this borrow.")
+        // (txfix15 C076: a holder that refers elsewhere, whose lifetime
+        // still covers the loan.)
+        || line.contains(", but its one lifetime also covers this borrow, so the borrow ends with ") && line.ends_with(" last use here.")
 }
 
 /// Like `dots_with_tooltip`, for a dot that may share its event with
@@ -77714,4 +77720,109 @@ fn intr46_merge_keeps_each_rounds_sentence_once() {
         .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
     assert!(tips.iter().any(|t| t.contains("r2 goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r2")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("r2 goes out of scope here, which ends the borrow checker's loan of the data behind r2")), "{tips:#?}");
+}
+
+/// txfix15: the tooltips of the elements whose `data-rv-id` starts with `mark`.
+fn txfix15_tips(fixture: &str, mark: &str) -> Vec<String> {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    doc.descendants().filter(|n| common::svg::id_starts_with(n, mark))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect()
+}
+
+// txfix15 C001: `let _ = *a;` (L20) is a use of a to the borrow checker: MIR
+// `PlaceMention((*_3))`, and with a conflicting write before it rustc reports
+// E0506 "borrow later used here" at the `let _` (txfix15 artifacts probes/c001.rs).
+// So a's last use is L20, not L19.
+#[test]
+fn txfix15_c001_place_mention_is_a_use() {
+    cn2_pin("aggregate_alias_1657", "a@L21:dot",
+        &["a was last used at L20 on this path"],
+        &["a was last used at L19 on this path"]);
+}
+
+// txfix15 C040: `if true { s5 = p.into_a(); }`: p is moved on the only path that
+// runs, but MIR keeps the `if true` false edge and p's drop at L18 tests a drop flag
+// (`switchInt(copy _9)` before `drop(_1)`, artifacts probes/c040.mir). The scope end
+// says nothing is dropped *and* why a flag is still tested.
+#[test]
+fn txfix15_c040_flag_guarded_drop_of_moved_value_is_said() {
+    let tips = txfix15_tips("rv3_1935_45", "p@L18:dot");
+    assert!(tips.iter().any(|t| t.contains("Rust still tests a runtime drop flag here: the compiler also considers a path that never runs, on which p would hold a value")), "{tips:#?}");
+    assert!(tips.iter().filter(|t| t.contains("No resource is dropped: its value was moved out earlier")).all(|t| t.contains("runtime drop flag")), "{tips:#?}");
+}
+
+// txfix15 C083: `let mut s: String; if c { s = ..; drop(s); }`: when c is false s
+// was never assigned (MIR: no store to s on that path), so "its value was moved out
+// earlier" alone is false there.
+#[test]
+fn txfix15_c083_moved_or_unassigned_scope_end() {
+    cn2_pin("rv3_issues/1804_imaginary_else_assigns", "s@L12:dot",
+        &["No resource is dropped: on some paths its value was moved out earlier, and on the others s was never assigned a value"],
+        &["s goes out of scope. No resource is dropped: its value was moved out earlier"]);
+}
+
+// txfix15 C067: `t = first(&y, &x)` (L32) after `t = &x` (L30, last used L31). The
+// L30 loan is dead after L31 (probe c067.rs: `x.push` between L31 and L32 compiles);
+// x is borrowed in L32-33 by the new `&x` passed to first (c067b.rs: `x.push` after
+// L32 is E0502), not by "the reference t held before".
+#[test]
+fn txfix15_c067_repoint_title_needs_an_old_live_loan() {
+    cn2_pin("ref_reassign_wording", "x@L32-33:line",
+        &["t could refer to more than one place"],
+        &["t no longer points to x"]);
+}
+
+// txfix15 C039: `o` doesn't fork at `if c { o.inner.r = &t; .. }` (L15-18); on the If
+// path its stored reference refers to t from L16, so the stroke over L15-18 can't say
+// it refers to s.
+#[test]
+fn txfix15_c039_trunk_stroke_names_what_arms_store() {
+    let tips = txfix15_tips("field_write_in_arm_end_659", "o@L15-18:line");
+    assert!(tips.iter().any(|t| t.contains("The reference stored in o.inner.r can refer to s or t")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("The reference stored in o.inner.r refers to s")), "{tips:#?}");
+}
+
+// txfix15 C043: in the `else` of `if let Some(x) = o`, `if let Some(x2) = o` moves
+// o's payload only when it matches; after its join (L19) part of o *may* have been
+// moved, as the join's own dot says.
+#[test]
+fn txfix15_c043_after_inner_join_partial_move_is_maybe() {
+    let tips = txfix15_tips("geometry_1907/rv3_1907_2711_06_arrow_along_leg", "o@L19-20:");
+    assert!(tips.iter().any(|t| t.contains("Part of o may have been moved out")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("Part of o was moved out")), "{tips:#?}");
+}
+
+// txfix15 C044: `s5 = s` (L17) moves s while r still holds `&s` (r last used at L10);
+// reading r after L17 is E0505. r's stroke is cut at L17 and says so.
+#[test]
+fn txfix15_c044_reference_to_moved_place_is_unusable() {
+    cn2_pin("geometry_1907/rv3_1907_2711_33_arrow_along_leg", "r@L17-18:line",
+        &["r still holds a shared reference to s, but s has been moved out since, so this reference can't be used"], &[]);
+    let tips = txfix15_tips("geometry_1907/rv3_1907_2711_33_arrow_along_leg", "r@L15-18:");
+    assert!(tips.is_empty(), "r's stroke must be cut where s is moved (L17): {tips:#?}");
+}
+
+// txfix15 C065: `let el = &mut refs[0]; *el = tr;` (L28-29): el's own mutable borrow of
+// refs ends at L29 (its dot says so); the borrow that goes on is the shared borrow of
+// a1 that el's type `&mut &'a String` also carries (refs keeps it until L30).
+#[test]
+fn txfix15_c065_shared_loan_carried_by_mut_holder() {
+    cn2_pin("ref_copy_into_holder_1384", "el@L29:dot",
+        &["el stops using its mutable reference; the shared borrow its type also carries continues: a1 stays borrowed"],
+        &["el stops using its mutable reference; the borrow continues"]);
+}
+
+// txfix15 C076/C012: `swapped(&a, &b)` returns `Pair { left: &b, right: &a }` (L7), one
+// lifetime for both fields; pair.left never referred to a, and after `q.inner = c`
+// q.inner.r refers to f, yet their lifetime keeps the other loan live.
+#[test]
+fn txfix15_c076_region_only_holder_is_not_said_to_hold() {
+    let tips = txfix15_tips("rv3_arrow_operand_provenance", "a@L28:dot");
+    assert!(!tips.iter().any(|t| t.contains("pair.left held this borrow")), "{tips:#?}");
+    cn2_pin("rv3_arrow_operand_provenance", "b@L28:dot",
+        &["pair.right refers to a, but its one lifetime also covers this borrow, so the borrow ends with pair.right's last use here"], &[]);
+    cn2_pin("borrow_struct_field_overwrite_var", "e@L57:dot",
+        &["q.inner.r refers to f, but its one lifetime also covers this borrow"],
+        &["q.inner.r uses this borrow for the last time here"]);
 }
