@@ -2598,8 +2598,25 @@ fn build_arrow_override_title<'b>(
         } else if copied_return.is_some() && !body.model.return_is_ref {
             // (txfix19: the function returns no reference, so the copy is
             // a part of what it returns, `H { r }`: the caller receives
-            // the H value, not the reference.)
-            format!("A copy of {through} becomes part of the value returned to the caller; it refers to the same data as {through}; the data it points to is not copied")
+            // the H value, not the reference. intR49: txfix20 names that
+            // part where it is known, else txfix19's wording.)
+            // (txfix20: the copy is a part of the returned value, `Holder {
+            // r: s, n: 0 }`'s field r, not the value: the part as the
+            // returned reference transport of this arrow's reborrow names
+            // it (the transport reads the reborrow's MIR holder, `_3 = &(*c)`
+            // for `Two { a: c, b: d }`), else the row's only one.)
+            let holders: BTreeSet<_> = recs.iter().filter_map(|r| r.loan)
+                .filter_map(|loan| vd.state_table.loan(body.function, loan)?.direct_holder.as_ref().map(|p| p.local)).collect();
+            let returned_refs = || body.model.transfers.iter()
+                .filter(|t| t.row == row && t.returned && t.reference && t.destination != "the caller");
+            let mut parts: BTreeSet<String> = returned_refs()
+                .filter(|t| t.proof.source.as_ref().is_some_and(|p| holders.contains(&p.local)))
+                .map(|t| t.destination_phrase.to_html()).collect();
+            if parts.is_empty() { parts = returned_refs().map(|t| t.destination_phrase.to_html()).collect(); }
+            match (parts.len(), parts.first()) {
+                (1, Some(part)) => format!("A copy of {through} is returned to {part}; it refers to the same data as {through}; the data it points to is not copied"),
+                _ => format!("A copy of {through} becomes part of the value returned to the caller; it refers to the same data as {through}; the data it points to is not copied"),
+            }
         } else if copied_return.is_some() {
             format!("A copy of {through} is returned to the caller; it refers to the same data as {through}; the data it points to is not copied")
         } else { match &via {

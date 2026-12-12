@@ -1216,7 +1216,9 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
         // (txfix6 item 1: not a holder whose borrow another place it
         // flowed into reads later on the path, `superseded`: its last read
         // is not the borrow's last use, and the later reader's is owed.)
-        if h.last_use.is_some() && (h.proven || h.live) && !h.superseded && end.region_holder.is_none() {
+        // (txfix20: nor one whose last use only the paths that run give,
+        // on an end only the borrow checker's paths reach: no row is owed.)
+        if h.last_use.is_some() && !h.last_use_runtime_only && (h.proven || h.live) && !h.superseded && end.region_holder.is_none() {
             let last = format!("last_use:{}", h.place.name);
             // (hfix1 C1/C2: or the last use the end states, checked against
             // rustc's facts: the whole local's (`copy`, for a loan held in

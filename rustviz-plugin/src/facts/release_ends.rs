@@ -31,6 +31,12 @@ pub(crate) struct EndHolder {
     #[serde(skip)]
     pub contained_reference: bool,
     pub last_use: Option<usize>,
+    /// txfix20: the end is on an edge that never runs, and the borrow
+    /// checker's paths into it (never-run edges included) don't agree on
+    /// `last_use`, which only the paths that run give: "was last used at
+    /// L<n>" isn't said (`EndWhy::Dead` instead).
+    #[serde(skip)]
+    pub last_use_runtime_only: bool,
     #[serde(skip)]
     pub last_at: Option<Location>,
     pub proven: bool,
@@ -726,6 +732,11 @@ pub(crate) struct EndOccurrence {
     /// on a path its activation (the call that takes it) never reaches:
     /// `out.push(a.parse()?)`'s early return. No borrow started there.
     pub reserved_only: bool,
+    /// txfix20: a path from the function's entry reaches the end without
+    /// passing the loan's issue (`issued_on_some_paths`): `let t = if c {
+    /// s.as_str() } else { "" };` ends s's loan where t is last used, on
+    /// the paths that made it only.
+    pub issued_on_some_paths: bool,
 }
 
 /// fubatch3 item 3: whether a two-phase loan's end at `at` is on a path that
@@ -750,6 +761,33 @@ pub(crate) fn reserved_only(body: &Body<'_>, info: &crate::facts::schema::LoanIn
         work.extend(body.basic_blocks[bb].terminator().successors());
     }
     true
+}
+
+/// txfix20: whether some path that runs, from the function's entry, reaches
+/// `at` without passing the loan's issue: the loan then reaches its end on
+/// some paths only. Like `last_read`, it follows only blocks that run and a
+/// `FalseEdge`'s real target, so a path only the borrow checker imagines
+/// (`(ref x, _) | (_, ref x)`'s second alternative of an irrefutable first)
+/// doesn't hedge a statement that is true of every path that runs. A loan
+/// with no issue in this body (a caller's, a constant's) is never so.
+pub(crate) fn issued_on_some_paths(body: &Body<'_>, info: &crate::facts::schema::LoanInfo, at: Location,
+    runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
+    let Some(issue) = info.issue else { return false };
+    if issue.block == at.block && issue.statement_index < at.statement_index { return false; }
+    let predecessors = body.basic_blocks.predecessors();
+    let mut seen = BTreeSet::new();
+    let mut work = vec![at.block];
+    while let Some(bb) = work.pop() {
+        if bb == rustc_middle::mir::START_BLOCK { return true; }
+        for &pred in &predecessors[bb] {
+            let real = match body[pred].terminator().kind {
+                TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == bb,
+                _ => true,
+            };
+            if real && runs.contains(&pred) && pred != issue.block && seen.insert(pred) { work.push(pred); }
+        }
+    }
+    false
 }
 
 /// R2 (lfD): the early `return` (its index in `exits`) `end` is on the
@@ -1208,6 +1246,16 @@ fn evaluate_end_holder<'tcx>(
             if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
             && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
     let last_at = last.filter(|_| !read_after && !repointed_away);
+    // (txfix20, Astra v3 C002: an end on an edge that never runs, the skip
+    // edge of `debug_assert_eq!`'s `if cfg!(debug_assertions)`, is on a
+    // path only the borrow checker considers; on that path the earlier
+    // constant tests are skipped too (`debug_assert!` at L9: its last use
+    // is then L8). Its last use is stated only where the borrow checker's
+    // own paths, never-run edges included, agree on it.)
+    let never_run_edge = ev.occurrence.successor.is_some_and(|s| !ctx.runs.contains(&s.block));
+    let every_block: BTreeSet<_> = if never_run_edge { body.basic_blocks.indices().collect() } else { BTreeSet::new() };
+    let last_use_runtime_only = never_run_edge && last_at.is_some()
+        && last_read(tcx, body, &place, at, &every_block, info.issue, false) != last_at;
     let last_use = last_at.map(|at| tcx.row_of(body.source_info(at).span.source_callsite()).0);
     let available = available && !repointed_away;
     // (Replacing: the holder's value before the store carries the loan,
@@ -1277,7 +1325,7 @@ fn evaluate_end_holder<'tcx>(
         && info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
             .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.never_carries(slot, at, issue, crate::facts::flow::Stop::Contents));
     let rewritten = rewritten || not_carried;
-    EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
+    EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
         unused_store: false, contents, rewritten, superseded: false, ever_carried }
 }
@@ -1615,7 +1663,8 @@ pub(super) fn resolve<'tcx>(
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
-        reserved_only: reserved_only(body, info, ev.occurrence.at) })
+        reserved_only: reserved_only(body, info, ev.occurrence.at),
+        issued_on_some_paths: issued_on_some_paths(body, info, ev.occurrence.at, ctx.runs) })
 }
 
 /// txfix6 item 1: the locals a traced value comes from: a place's, or a
@@ -1727,6 +1776,8 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
             Some(line) if has_region && line != row => if *reason == EndReason::LoanEnds { why.push(EndWhy::Held(h.place.clone())); },
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
+            Some(_) if h.last_use_runtime_only && h.proven && !h.live => why.push(EndWhy::Dead(h.place.clone())),
+            Some(_) if h.last_use_runtime_only => {}
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),
             // (The loan ends on the edge right after the store that gives
             // the holder its reference: nothing reads it there.)

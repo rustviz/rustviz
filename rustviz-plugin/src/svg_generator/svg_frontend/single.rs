@@ -5201,6 +5201,15 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     } else if hedge {
         meta.depending_on_path = true;
     }
+    // (txfix20: one alternative's transport of an or-pattern with no path
+    // label of its own, `let ((Some(x), _) | (_, Some(x))) = t else { … }`:
+    // it runs only where that alternative matches, as the source's own
+    // line says (`with_move_condition`).)
+    if meta.qualifiers.is_empty() && !meta.depending_on_path && alternative_move_at(body, transfer.at) {
+        let text = format!("{base_text}, depending on which alternative of the pattern matches");
+        if let Some(first) = meta.clauses.first_mut() { first.text.clone_from(&text); }
+        return (text, meta);
+    }
     (base_text, meta)
 }
 
