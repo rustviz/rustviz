@@ -697,6 +697,10 @@ pub struct LoopState {
     pub head: State,
     pub next_iteration: Option<State>,
     pub continuation: Option<State>,
+    /// The switch edge selecting None from this loop's Iterator::next.
+    /// Unlike the cleanup edge in `edges`, this precedes any shared break target.
+    #[serde(skip)]
+    pub(crate) iterator_none: Option<SwitchEdge>,
     pub edges: Vec<LoopEdge>,
     #[serde(skip)]
     pub(crate) exhaustion_releases: Vec<IteratorRelease>,

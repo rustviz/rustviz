@@ -43,6 +43,12 @@ pub(super) struct PlaceInput<'a> {
     pub emptied: &'a (BTreeSet<rustc_middle::mir::Location>, BTreeSet<rustc_middle::mir::Location>),
 }
 
+impl PlaceInput<'_> {
+    fn dropped_by_test(&self, branch: rustc_hir::HirId) -> bool {
+        self.column.synthetic.is_some_and(|p| self.routes.operand_drops.contains(&(branch_key(branch), p.local)))
+    }
+}
+
 /// Precomputed row-mapping helpers derived once from `PlaceInput` before
 /// sample iteration.
 struct PlaceCtx<'a> {
@@ -80,6 +86,9 @@ impl<'a> PlaceCtx<'a> {
         let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
             .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
         let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
+            // Keep the operand's own MIR rows for this temporary, including
+            // the edge into its drop. Only the continuation belongs below.
+            .filter(|arm| !input.dropped_by_test(arm.branch))
             .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
 
         let arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)> = samples.iter().filter_map(|s| match s.boundary {
@@ -252,7 +261,9 @@ struct PlaceState {
     merge_causes: BTreeMap<SiteId, &'static str>,
     dead_sites: BTreeSet<SiteId>,
     seam_tags: Vec<(Leg, usize, &'static str)>,
-    loop_heads_at: Vec<(Leg, usize, LoopSpan)>,
+    // A head merge and, if the body can send a moved value back,
+    // the iterator edge that carries that merge out of the loop.
+    loop_heads_at: Vec<(Leg, LoopSpan, Option<SegmentPoint>)>,
     parents: Vec<(rustc_hir::HirId, Leg)>,
     branches: Vec<(rustc_hir::HirId, Vec<SourceArm>)>,
 }
@@ -913,7 +924,9 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
             if departs { departures.insert((branch_key(arm.branch), arm.index)); }
             departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
         })).collect();
-        if forks(branch, on_entry, &boundary_legs, &fork_exits) {
+        // A while test's false edge continues on the parent leg. If both
+        // successors already drop this temporary there is no live fork.
+        if !i.dropped_by_test(*branch) && forks(branch, on_entry, &boundary_legs, &fork_exits) {
             forked_keys.insert(branch_key(*branch));
             let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
             joins.push(join);
@@ -1120,7 +1133,13 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         }
         points.insert(at, Observation { row: lp.head, state: Some(merged), at: Some(head), site });
         boundaries.push(ModelBoundary { row: lp.head, leg: label.clone(), structure: "join", changed: true, looped: Some(*lp), sites: vec![site], ..Default::default() });
-        loop_heads_at.push((label, lp.head, *lp));
+        let exhaustion = routes.iterator_none.get(&head).copied().filter(|&point| {
+            entered.iter().all(|c| c.init == "own")
+                && round.iter().any(|c| matches!(c.init, "moved" | "maybe"))
+                && table.row_plan_cell(function, column, point).and_then(|c| c.cell.ok())
+                    .is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("moved"))
+        });
+        loop_heads_at.push((label, *lp, exhaustion));
     }
     // A row that never runs, inside a leg's span: the checked path's
     // state there, on the deepest leg that spans it.
@@ -1929,7 +1948,13 @@ fn synthesize_lane_boundaries(
             // loop's exit, on its closing row, `Routes::after_loop`: a
             // loop every pass of which leaves by a `break` has no pass
             // drawn up to the brace.)
-            let exit_row = routes.loops.iter().any(|lp| lp.ends && lp.end == sp.from)
+            // The pass ends with a move, but the stroke past the loop
+            // belongs to the None edge. Its merged state needs a visible
+            // start even when the synthetic match doesn't split this lane.
+            let exhausted = loop_heads_at.iter().find_map(|(leg, lp, exit)| {
+                exit.filter(|_| *leg == sp.leg && lp.end == sp.from && sp.state.init == "maybe")
+            });
+            let exit_row = exhausted.is_some() || routes.loops.iter().any(|lp| lp.ends && lp.end == sp.from)
                 && (i > 0 && l.spans[i - 1].to == sp.from && !l.spans[i - 1].jump
                     || sp.sites.from.is_some_and(|s| after_loop_sites.contains(&s)));
             if sp.arrival != Arrival::Seam && !exit_row || !matches!(sp.state.init, "maybe" | "partly") && !sp.state.partial { continue; }
@@ -1938,7 +1963,8 @@ fn synthesize_lane_boundaries(
             // states the merge.)
             let prev = i.checked_sub(1).map(|j| &l.spans[j]).filter(|p| p.to == sp.from && !p.jump);
             if prev.is_some_and(|p| (p.state.init, p.state.partial) == (sp.state.init, sp.state.partial)) { continue; }
-            let marked = boundaries.iter().any(|b| b.row == sp.from && (b.selection.is_dot() || !b.effects.is_empty() || b.changed)
+            let marked = boundaries.iter().any(|b| b.row == sp.from && (exhausted.is_none() || painted(b, &plan_branches))
+                && (b.selection.is_dot() || !b.effects.is_empty() || b.changed)
                 && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
             if marked { continue; }
             // (The cell the merged state is read from: the row's last
@@ -1954,6 +1980,7 @@ fn synthesize_lane_boundaries(
             let merge_point = (sp.sites.rules.contains(&"merge") || exit_row).then(|| sp.sites.from.and_then(|s| arena.point(s))).flatten()
                 .filter(|p| table.row_plan_cell(function, column, *p).is_some_and(|c| same(&Drawn::of(c.cell).permission())));
             let (point, branch) = match cell_after.get(&(sp.leg.clone(), sp.from)) {
+                _ if exhausted.is_some() => (exhausted, None),
                 _ if merge_point.is_some() => (merge_point, None),
                 Some(CellRef::Join(b)) => (None, Some(branch_key(*b))),
                 Some(CellRef::Point(p)) if table.row_plan_cell(function, column, *p).is_some_and(|c| same(&Drawn::of(c.cell).permission())) => (Some(*p), None),
@@ -1962,7 +1989,7 @@ fn synthesize_lane_boundaries(
                     None => continue,
                 },
             };
-            let looped = loop_heads_at.iter().find(|(l, r, _)| *l == sp.leg && *r == sp.from).map(|(_, _, lp)| *lp);
+            let looped = loop_heads_at.iter().find(|(l, lp, _)| *l == sp.leg && lp.head == sp.from).map(|(_, lp, _)| *lp);
             let route = arena.route(leg_arm_list(&sp.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &sp.leg);
             let cref = point.map(CellRef::Point).or_else(|| cell_after.get(&(sp.leg.clone(), sp.from)).copied());
             let site = arena.site(place_ix, SiteOrigin::Control { branch: branch.clone(), role: "merge", point }, route, sp.from, cref, cref, Vec::new());

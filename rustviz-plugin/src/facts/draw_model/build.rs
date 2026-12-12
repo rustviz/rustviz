@@ -3457,6 +3457,26 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
     routes.while_tests = facts.switches.iter().filter_map(|sw| sw.branch).filter(|b| matches!(tcx.hir_node(*b),
         rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. })))
         .map(branch_key).collect();
+    for lp in facts.loops.values() {
+        if let Some(edge) = lp.iterator_none {
+            routes.iterator_none.insert(lp.at.block.start_location(),
+                SegmentPoint::Edge { from: edge.switch, to: edge.successor.start_location() });
+        }
+    }
+    // A short-circuit operand can drop the same temporary before either
+    // continuing the test or leaving the loop. Neither drop is loop cleanup.
+    for sw in &facts.switches {
+        let Some(key) = sw.branch.map(branch_key).filter(|k| routes.while_tests.contains(k)) else { continue };
+        let drop_on = |bb| match body[bb].terminator().kind {
+            TerminatorKind::Drop { place, .. } if body[bb].statements.iter()
+                .all(|s| matches!(s.kind, StatementKind::StorageDead(_) | StatementKind::Nop)) => place.as_local(),
+            _ => None,
+        };
+        let Some(local) = drop_on(sw.edge.successor) else { continue };
+        if body[sw.edge.switch.block].terminator().successors().all(|bb| drop_on(bb) == Some(local)) {
+            routes.operand_drops.insert((key, local));
+        }
+    }
     for (to, ..) in targets {
         let span = body.source_info(*to).span.source_callsite();
         routes.target_rows.insert(*to, tcx.end_row_of(span).0);

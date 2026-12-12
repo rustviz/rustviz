@@ -2140,6 +2140,10 @@ pub(crate) struct Routes {
     /// The `for` loops' heads (`MatchSource::ForLoopDesugar` branches), by
     /// key: one pass of the body is drawn, so no place forks there.
     pub loop_heads: BTreeSet<BranchId>,
+    /// The None edge of each iterator test, indexed by its MIR loop head.
+    pub iterator_none: BTreeMap<Location, SegmentPoint>,
+    /// Temporaries dropped on both successors of a while operand's switch.
+    pub operand_drops: BTreeSet<(BranchId, Local)>,
     /// The loop tests (`loop_branches`: a branch whose switch decides each
     /// pass of a loop, a `while`'s condition), by key.
     pub loop_tests: BTreeSet<BranchId>,

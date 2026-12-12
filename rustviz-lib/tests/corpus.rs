@@ -76389,7 +76389,8 @@ fn geo7e_while_exits_meet_at_their_own_brace_2021() {
 // geo8 item 3: `for _ in 0..k { u = …; drop(u); }`: with k = 0, u still
 // holds "a" after the loop (MIR: the loop's exit bb7 tests drop flag `_12`,
 // set at L82 and cleared by `_11 = move _2` at L85, then bb12 `drop(_2)`); u's line
-// runs from its L85 mark to that drop, may-have-been-moved.
+// runs from the None exit at L86 to that drop, may-have-been-moved.
+// L85 itself is only on the body path, where the move is definite.
 // geo8 item 5 (#2028): in 1360's `in_loop`, the `if let` arm's temporary
 // lane runs to the end of the matched block (L72), where it is dropped; the
 // arm was mistaken for the loop's continuation because a `break` nested in
@@ -76408,7 +76409,8 @@ fn geo8_loop_exits_fork_and_loop_lines_reach_their_drops() {
     let stub = doc.descendants().find(|e| e.attribute("data-rv-exit-stub").is_some() && e.attribute("data-rv-var") == Some("d"))
         .expect("d's stub at L53");
     assert_eq!(stub.attribute("data-rv-state"), Some("full_privilege"), "d's stub leaves the owner stroke arriving at L53");
-    cn2_pin("loop_back_edge_move_992", "u@L85-86:line", &["u may have been moved out"], &[]);
+    cn2_pin("loop_back_edge_move_992", "u@L85:dot:move", &["moved into drop"], &[]);
+    cn2_pin("loop_back_edge_move_992", "u@L86:dot:branch_join", &["u may have been moved out"], &[]);
     cn2_pin("loop_back_edge_move_992", "u@L86-87:line", &["u may have been moved out"], &[]);
     cn2_pin("if_let_temp_exit_fork_1360", "(temporary)@b9_p5@L70-72:branch_line", &["(temporary) is the owner of the resource"], &[]);
 }
@@ -77937,4 +77939,36 @@ fn geo11_loop_value_may_hold_references() {
     let held = tooltip_of_id(&svg, "held@b5_p1@L43:dot:staged_init").expect("held's staged init");
     assert!(held.contains("The loop's value may hold references to the data behind"), "{held}");
     assert!(!held.contains("The loop's value holds references"), "{held}");
+}
+
+// None on the first call to next leaves the original String initialized.
+// A pass clears its drop flag before returning to the test. The line must
+// start at the loop exit, even with unrelated code before the scope end.
+#[test]
+fn loop_leg_for_exhaustion_keeps_the_zero_pass_value() {
+    let svg = run_with_local_backend("for_exhaustion_after_move").timeline_panel_string();
+    for (place, exit, end) in [("s", 8, 10), ("p.left", 18, 20)] {
+        let dot = tooltip_of_id(&svg, &format!("{place}@L{exit}:dot:branch_join"))
+            .unwrap_or_else(|| panic!("missing exit mark for {place}"));
+        assert!(dot.contains("may have been moved"), "{dot}");
+        let line = tooltip_of_id(&svg, &format!("{place}@L{exit}-{end}:line:full_privilege_uninit"))
+            .unwrap_or_else(|| panic!("missing maybe stroke from the exit for {place}"));
+        assert!(line.contains("may have been moved out"), "{line}");
+        let drop = tooltip_of_id(&svg, &format!("{place}@L{end}:dot:owner_go_out_of_scope")).unwrap();
+        assert!(drop.contains("drop flag"), "{drop}");
+    }
+}
+
+// In check, both successors of the first switch drop the String returned
+// by label before either the second operand or the loop exit runs.
+#[test]
+fn loop_leg_while_operand_drops_on_both_outcomes() {
+    let svg = run_with_local_backend("while_operand_drop").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "(temporary)@L5:dot:acquire+temporary_drop")
+        .expect("one creation and drop mark on the operand");
+    assert!(tip.contains("label") && tip.contains("is dropped here"), "{tip}");
+    for (id, tip, ..) in rv_elements_by_id(&svg, "(temporary)@") {
+        assert!(id.starts_with("(temporary)@L5:dot:"), "temporary beyond the operand: {id}");
+        assert!(!tip.contains("hasn't been made yet") && !tip.contains("On every path that reaches this point"), "{tip}");
+    }
 }

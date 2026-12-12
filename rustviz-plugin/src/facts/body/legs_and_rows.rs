@@ -1218,8 +1218,23 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             }
             changes.insert(name.clone(), change);
         }
+        // A for head calls Iterator::next on the real edge of FalseUnwind.
+        // Only None is fieldless in its Option result. Keep the switch edge
+        // itself, even when a FalseEdge or cleanup separates it from the
+        // synthesized break, and even when no iterator loan ends here.
+        let iterator_none = eval.pol_data.for_loops.iter().find_map(|it| {
+            let TerminatorKind::FalseUnwind { real_target, .. } = body[at.block].terminator().kind else { return None };
+            if real_target != it.next.block { return None; }
+            let TerminatorKind::Call { target: Some(test), .. } = body[real_target].terminator().kind else { return None };
+            let switch = body.terminator_loc(test);
+            real_successor_blocks(body, test).into_iter().find_map(|successor| {
+                let input = eval.source_slots.fieldless_operand(switch, successor.start_location())?;
+                (input.as_local() == Some(it.result)).then_some(SwitchEdge { switch, successor })
+            })
+        });
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
+            iterator_none,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
             released_inside: released_inside.shift_remove(&id).unwrap_or_default(),
             constant_pruned_backedge, always_enters, changes,
