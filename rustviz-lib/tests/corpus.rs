@@ -30734,11 +30734,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // declared r2: on that path y surely holds it, and the borrow of s2 that r2 made goes on in y
         // (s2 stays borrowed until x's last use at L45).
         must_contain: &[
-            "r2 goes out of scope here, so y's mutable borrow through r2 ends. y still holds the borrow of s2 that r2 made, so s2 stays borrowed",
+            // txfix12: r2 goes out of scope, not y's reborrow: y keeps using it at L44.
+            "r2 goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r2; y still holds the reference it made. y still holds the borrow of s2 that r2 made, so s2 stays borrowed",
             // (ctor: two `r`s share the column, one per arm: which loan r made isn't named.)
-            "r goes out of scope here, so y's mutable borrow through r ends",
+            "r goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r; y still holds the reference it made",
         ],
         must_not_contain: &[
+            // txfix12: false; the reborrow lives on in y (read at L44 / L83).
+            "so y's mutable borrow through r2 ends",
+            "so y's mutable borrow through r ends",
             // D39/D57: R-required (left failing): If y holds … hedge on the None edge, where y holds nothing (D3; contract REL forbidden hedge)
             "If y holds a mutable borrow affecting",
             "y contains no reference payload on this branch.",
@@ -76615,8 +76619,10 @@ fn txfix10a_5_assign_branch_reborrow_scope_end_and_issue_stop() {
     let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
     for id in ["r@L79:dot:", "r@L99:dot:", "r@L124:dot:"] {
         check_review_tip(&svg, id,
-            &["On the If path, the mutable reborrow through r ends as r goes out of scope. The underlying borrow of a continues."],
-            &["borrow of the data behind r ends, so that loan no longer restricts access",
+            // txfix12: `StorageDead(r)` ends r, not the reborrow it made, which y / t.0 / w.o go on using.
+            &["On the If path, r goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r; the reference it made outlives r. The underlying borrow of a continues."],
+            &["reborrow through r ends as r goes out of scope",
+              "borrow of the data behind r ends, so that loan no longer restricts access",
               "last use at L73"]);
     }
     check_review_tip(&svg, "r@L82:dot:", &["r goes out of scope."], &["last use at L73"]);
@@ -76845,9 +76851,10 @@ fn txfix11_r45_c004_arm_binding_no_double_deref_reborrow() {
 #[test]
 fn txfix11_r45_c006_reborrow_arm_no_past_held() {
     cn2_pin("assign_branch_reborrow_arm_1431", "x@L19:dot:",
-        &["On the Some(x) path, the mutable reborrow through x ends as x goes out of scope.",
-          "The underlying borrow of s continues in n."],
-        &["n held this borrow"]);
+        // txfix12: x goes out of scope, but its reborrow lives on in n (used at L20).
+        &["On the Some(x) path, x goes out of scope, so the borrow checker no longer tracks the mutable reborrow through x; the reference it made lives on in n.",
+          "The underlying borrow of s continues."],
+        &["n held this borrow", "reborrow through x ends as x goes out of scope"]);
 }
 
 // txfix11 (judge-r45 C085): `rtfix1_rt06_match_or_pattern_move_and_ref` `s@L11`:
@@ -76948,16 +76955,17 @@ fn txfix11_hol2_c002_assign_branch_holder_dead_q_and_read_only_r() {
 #[test]
 fn txfix11_hol2_c003_reborrow_holder_scope_kill_and_tuple_field() {
     cn2_pin("assign_branch_reborrow_holder_1482", "r2@L43:dot:",
-        &["The mutable reborrow through r2 ends as r2 goes out of scope. The underlying borrow of s2 continues."],
-        &["its holder y doesn't use it again"]);
+        // txfix12: r2 goes out of scope; the reborrow `Some(r2)` stored in y lives on (y read at L44).
+        &["r2 goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r2; the reference it made lives on in y. The underlying borrow of s2 continues."],
+        &["its holder y doesn't use it again", "reborrow through r2 ends as r2 goes out of scope"]);
     cn2_pin("assign_branch_reborrow_holder_1482", "y@b4_p0@L43:dot:",
-        &["r2 goes out of scope here, so y's mutable reborrow through r2 ends; y still holds the underlying borrow of s2."],
+        &["r2 goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r2; y still holds the reference it made, so the underlying borrow of s2 continues."],
         &["y's mutable borrow ends; this is the borrow of the data behind r2"]);
     cn2_pin("assign_branch_reborrow_holder_1482", "r@b6_p1@L82:dot:",
-        &["The mutable reborrow through r ends as r goes out of scope. The underlying borrow of b continues."],
-        &["its holder y doesn't use it again"]);
+        &["r goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r; the reference it made lives on in y. The underlying borrow of b continues."],
+        &["its holder y doesn't use it again", "reborrow through r ends as r goes out of scope"]);
     cn2_pin("assign_branch_reborrow_holder_1482", "y@b6_p1@L82:dot:",
-        &["r goes out of scope here, so y's mutable reborrow through r ends; y still holds the underlying borrow of b."],
+        &["r goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r; y still holds the reference it made, so the underlying borrow of b continues."],
         &["y's mutable borrow ends; this is the borrow of the data behind r"]);
     cn2_pin("assign_branch_reborrow_holder_1482", "t@L95:dot:",
         &["push no longer borrows the resource t.0 points to."],
@@ -77075,4 +77083,81 @@ fn txfix11_hol2_c048_let_else_temp_drop_before_else_and_whole() {
     cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot:",
         &["is dropped before the `else` block runs (on this control-flow path)."],
         &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)."]);
+}
+
+// txfix12 (class 2, fj-tx11-0 C007 / fj-tx11-1 C061): `StorageDead(r)` ends r, not the
+// reborrow `&mut *r` it made: `M(r)` stored in m.0 (used at L119) and `&mut *alias`
+// returned by `field` go on being used after r / alias leave scope.
+#[test]
+fn txfix12_scope_end_kills_r_not_its_reborrow() {
+    cn2_pin("assign_branch_struct_fields_1483", "r@b26_p3@L117:dot:",
+        &["r goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r; the reference it made outlives r. The underlying borrow of b continues."],
+        &["reborrow through r ends as r goes out of scope"]);
+    cn2_pin("rv3_call_relationships", "alias@L7:dot:",
+        &["alias goes out of scope, so the borrow checker no longer tracks the mutable reborrow through alias; the reference it made outlives alias. The underlying borrow of pair.left continues."],
+        &["reborrow through alias ends as alias goes out of scope"]);
+}
+
+// txfix12 (class 3, fj-tx11-0 C021): `if outer { if inner { &a } else { &b } } else { &c }`:
+// on the If / Else path the value stored in r is `&b` only. The `Init` storing it (bb3[2])
+// has no loan of its own; the path's borrow on the row (`&b`, bb3[1]) is what it stores.
+#[test]
+fn txfix12_branch_value_per_path_lenders() {
+    cn2_pin("edition2024/fork_edge_places_1884", "r@b14_p2@L49:dot:",
+        &["This branch's value immutably borrows b; it is stored in r after the branches join (on the If / Else path).",
+          "This branch's value immutably borrows a; it is stored in r after the branches join (on the If / If path)."],
+        &["The selected branch's value immutably borrows a or b; it is stored in r after the branches join (on the If / Else path)"]);
+}
+
+// txfix12 (class 5a, fj-hol3-0 C046): `let t: &String = &gm;` with gm a `&mut String`
+// reborrows through a shared borrow of gm, which lasts as long as t is used (moving gm
+// before L29 is E0505, probe in txfix12.artifacts/probe939); `&mut gm` coerced to
+// `&mut String` (#926) borrows gm mutably the same way. `&gx` with gx a `&String` takes
+// gx's own lifetime, so gx's borrow is brief.
+#[test]
+fn txfix12_coerced_reborrow_of_mut_ref_keeps_it_borrowed() {
+    cn2_pin("shared_coerced_reborrow_939", "gm@L28:dot:",
+        &["gm itself is immutably borrowed to form the coerced reborrow, and stays borrowed while t is in use"],
+        &["The reference stored in gm is borrowed briefly"]);
+    cn2_pin("shared_coerced_reborrow_939", "gx@L11:dot:",
+        &["The reference stored in gx is borrowed briefly to form the coerced reborrow"], &[]);
+    cn2_pin("coerced_reborrow_arrow_926", "gm@L11:dot:",
+        &["gm itself is mutably borrowed to form the coerced reborrow, and stays borrowed while s is in use"],
+        &["The reference stored in gm is borrowed briefly"]);
+}
+
+// txfix12 (class 5b, fj-hol3-1 C034): `let rb2 = &mut rb;` passes rb nothing: rb2 borrows
+// the variable rb itself (rb2: &mut &mut String), and b stays borrowed through it.
+#[test]
+fn txfix12_borrow_of_reference_variable_is_not_a_hand_off() {
+    cn2_pin("reborrow_kinds", "rb@L16:dot:",
+        &["rb stops using its mutable reference here; rb2 borrows rb itself, so the borrow continues through rb2."],
+        &["rb stops using its mutable reference after passing it to rb2"]);
+    cn2_pin("reborrow_kinds", "rd@L26:dot:",
+        &["rd stops using its shared reference here; rd2 borrows rd itself, so the borrow continues through rd2."],
+        &["rd stops using its shared reference after passing it to rd2"]);
+}
+
+// txfix12 (class 1 guard, fj-tx11-* LOST flags): a value holder states its lenders while
+// the loan is live (NLL `origin_contains_loan_at`, `State.holds`), and not on the stroke
+// after its last use (L6-8: `*r = 3` at L7 writes b). Passes on txfix11 too: the flagged
+// removals were all on such strokes (txfix12 report, class 1).
+#[test]
+fn txfix12_value_holder_lenders_while_live_only() {
+    let svg = run_with_local_backend("aggregate_reborrow_1657").timeline_panel_string();
+    check_review_tip(&svg, "h@L5-6:line:full_privilege",
+        &["The borrow checker keeps a and b borrowed while h is in use"], &[]);
+    check_review_tip(&svg, "h@L6-8:line:full_privilege",
+        &["h holds a copyable value"],
+        &["The borrow checker keeps a and b borrowed while h is in use"]);
+}
+
+// txfix12 (class 4 guard, fj-tx11-2 C082): fixtures render as edition 2024, where an
+// `if let` scrutinee temporary is dropped before the `else` block runs (Drop-printing probe:
+// txfix12.artifacts/probe942/probe942.out). Passes on txfix11 too.
+#[test]
+fn txfix12_if_let_else_temp_drop_edition_2024() {
+    cn2_pin("tuple_scrutinee_call_temp_942", "x@L7:dot:",
+        &["At L9: on the Else path, the temporary created by (x, make()) is dropped."],
+        &["At L11: on the Else path"]);
 }

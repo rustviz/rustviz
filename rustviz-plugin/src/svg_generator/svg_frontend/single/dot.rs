@@ -2011,10 +2011,33 @@ impl<'a> Ctx<'a> {
                 || self.body.model.endpoint_is_deref_of(lender, self.place)
                 || matches!(lender, Endpoint::Static(_)) && endpoint_shown(&self.body.model, lender).as_deref() == Some(name.as_str()),
         };
-        if self.body.model.arrow_records.iter().any(|r| r.coercion_input
+        let coercion_inputs: Vec<&crate::facts::draw_model::ArrowRecord> = self.body.model.arrow_records.iter().filter(|r| r.coercion_input
             && r.at == b.at && b.at.is_some()
-            && self.body.model.source_is_part(r, self.column_key().places) == Some(false)) {
-            lines.push(format!("The reference stored in {n} is borrowed briefly to form the coerced reborrow"));
+            && self.body.model.source_is_part(r, self.column_key().places) == Some(false)).collect();
+        if !coercion_inputs.is_empty() {
+            // (txfix12: `&gx` with gx a `&String` is reborrowed as `&**tmp`
+            // with gx's own lifetime, and the borrow of gx ends on this row;
+            // `&gm` with gm a `&mut String` reborrows through a shared
+            // reference to gm, so gm stays borrowed as long as the result is
+            // used (moving gm before t's last use is E0505). The loan's ends
+            // decide.)
+            let later: BTreeSet<String> = coercion_inputs.iter()
+                .filter(|r| r.loan.is_some_and(|l| self.body.model.ends.iter().any(|e| e.loan == l && e.row != b.row)))
+                .filter_map(|r| match &r.arrow {
+                    Arrow::Borrow { holder: h @ Endpoint::Place(_), .. } => Some(styled_name_html(self.body.model.endpoint_wording(h))),
+                    _ => None,
+                }).collect();
+            let lasts = coercion_inputs.iter().any(|r| r.loan.is_some_and(|l| self.body.model.ends.iter().any(|e| e.loan == l && e.row != b.row)));
+            // (`&mut gm` coerced to `&mut String` borrows gm mutably.)
+            let how = if coercion_inputs.iter().any(|r| matches!(&r.arrow, Arrow::Borrow { kind, .. } if *kind != "shared")) { "mutably" } else { "immutably" };
+            if !lasts {
+                lines.push(format!("The reference stored in {n} is borrowed briefly to form the coerced reborrow"));
+            } else if later.is_empty() {
+                lines.push(format!("{n} itself is {how} borrowed to form the coerced reborrow, and stays borrowed as long as that reborrow is in use"));
+            } else {
+                lines.push(format!("{n} itself is {how} borrowed to form the coerced reborrow, and stays borrowed while {} is in use",
+                    later.into_iter().collect::<Vec<_>>().join(" or ")));
+            }
         }
         #[allow(clippy::type_complexity)]
         let mut lends: Vec<(Endpoint, LoanKind, BorrowTarget, Option<crate::facts::semantics::ValueType>, Option<LineKey>, BTreeSet<usize>)> = Vec::new();
@@ -3704,18 +3727,7 @@ impl<'a> Ctx<'a> {
                 if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
                     let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
                     let kind_word = if mutable { "mutable" } else { "shared" };
-                    let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
-                        .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
-                        .filter_map(|m| self.table.loan(self.body.function, m))
-                        .filter(|i| !i.lender.starts_with('*'))
-                        .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
-                        .collect();
-                    let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
-                        [] => format!("{n} still holds the underlying borrow."),
-                        [one] => format!("{n} still holds the underlying borrow of {one}."),
-                        many => format!("{n} still holds the underlying borrow of {}.", many.join(" or ")),
-                    };
-                    push_end_plain(&mut end_lines, format!("{r_html} goes out of scope here, so {n}'s {kind_word} reborrow through {r_html} ends; {cont}"));
+                    push_end_plain(&mut end_lines, self.scope_reborrow_holder_text(end, info, &n, &r_html, kind_word));
                 } else if tied && matches!(kind, LoanKind::Mutable | LoanKind::Shared) {
                     // (K2, D2: a signature's tie, no reference: the
                     // holder never refers to the lender.)
@@ -3805,7 +3817,21 @@ impl<'a> Ctx<'a> {
             }
             EndReason::ForwardedTo(destinations) => {
                 let to = destinations.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
-                push_end_plain(&mut end_lines, format!("{n} stops using {what} after passing it to {to}; the borrow continues."));
+                // (txfix12: `let rb2 = &mut rb;` passes rb nothing: rb2
+                // borrows the variable rb itself, and rb's borrow goes on
+                // because rb2 is still in use. A loan whose lender is this
+                // holder's whole place, held by every destination, decides.)
+                let holder_id = holder.place.id();
+                let borrowed_by_destination = !destinations.is_empty() && destinations.iter().all(|d| {
+                    let did = d.id();
+                    self.table.loans(self.body.function).any(|(_, i)| i.lender_place.as_ref() == Some(&holder_id)
+                        && i.direct_holder.as_ref() == Some(&did))
+                });
+                if borrowed_by_destination {
+                    push_end_plain(&mut end_lines, format!("{n} stops using {what} here; {to} borrows {n} itself, so the borrow continues through {to}."));
+                } else {
+                    push_end_plain(&mut end_lines, format!("{n} stops using {what} after passing it to {to}; the borrow continues."));
+                }
             }
             // (A caller's loan outlives the body: the holder stops,
             // the caller's value stays borrowed.)
@@ -3925,18 +3951,7 @@ impl<'a> Ctx<'a> {
                 if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
                     let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
                     let kind_word = if kind.exclusive() { "mutable" } else { "shared" };
-                    let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
-                        .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
-                        .filter_map(|m| self.table.loan(self.body.function, m))
-                        .filter(|i| !i.lender.starts_with('*'))
-                        .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
-                        .collect();
-                    let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
-                        [] => format!("{n} still holds the underlying borrow."),
-                        [one] => format!("{n} still holds the underlying borrow of {one}."),
-                        many => format!("{n} still holds the underlying borrow of {}.", many.join(" or ")),
-                    };
-                    push_end_plain(&mut end_lines, format!("{r_html} goes out of scope here, so {n}'s {kind_word} reborrow through {r_html} ends; {cont}"));
+                    push_end_plain(&mut end_lines, self.scope_reborrow_holder_text(end, info, &n, &r_html, kind_word));
                 } else {
                     let (text, sk) = match kind {
                         LoanKind::Mutable if downgraded => (format!("{n}'s shared reference relies on a mutable borrow; that borrow ends here"), StmtKind::Plain),
@@ -4118,7 +4133,18 @@ impl<'a> Ctx<'a> {
                 [one] => format!("The underlying borrow of {one} continues."),
                 many => format!("The underlying borrow of {} continues.", many.join(" or ")),
             };
-            push_end_plain(&mut end_lines, format!("The {kind_word} reborrow through {n} ends as {n} goes out of scope. {cont}"));
+            // (txfix12: what `StorageDead(r)` ends is r and the loan's
+            // restriction through it; the reference the reborrow made is
+            // in a holder whose region is still live here, `M(r)` stored
+            // in m.0 or `&mut *alias` returned, and goes on being used. Never
+            // "the reborrow ends".)
+            let live_in: Vec<String> = end.holders.iter().filter(|h| h.live && !self.owns(&h.place))
+                .map(|h| styled_name_html(&h.place.name)).collect::<BTreeSet<_>>().into_iter().collect();
+            push_end_plain(&mut end_lines, if live_in.is_empty() {
+                format!("{n} goes out of scope, so the borrow checker no longer tracks the {kind_word} reborrow through {n}; the reference it made outlives {n}. {cont}")
+            } else {
+                format!("{n} goes out of scope, so the borrow checker no longer tracks the {kind_word} reborrow through {n}; the reference it made lives on in {}. {cont}", live_in.join(" or "))
+            });
         } else if lender_side && end.reason == EndReason::LoanEnds {
             // (agg3, OR-PAT-UNREACHABLE-LEND: a loan made only on a
             // path that never runs but that the borrow checker
@@ -4976,6 +5002,29 @@ impl<'a> Ctx<'a> {
             events.push("borrow_end");
             lines.push("A borrow ends here".to_owned());
         }
+    }
+
+    /// The holder's end mark where MIR kills its reborrow through `*r` at
+    /// `StorageDead(r)` (`let r2 = &mut s2; Some(r2)` stored in y). What
+    /// ends is r, and with it the loan's restriction through r; the
+    /// reference the reborrow made stays in the holder, which goes on
+    /// using it (its region is live here, or the loan would have ended at
+    /// its last use), and so does the borrow r made (txfix12: never "the
+    /// holder's reborrow ends").
+    fn scope_reborrow_holder_text(&self, end: &crate::facts::draw_model::EndOccurrence,
+        info: Option<&crate::facts::LoanInfo>, n: &str, r_html: &str, kind_word: &str) -> String {
+        let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
+            .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
+            .filter_map(|m| self.table.loan(self.body.function, m))
+            .filter(|i| !i.lender.starts_with('*'))
+            .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
+            .collect();
+        let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
+            [] => "the underlying borrow continues.".to_owned(),
+            [one] => format!("the underlying borrow of {one} continues."),
+            many => format!("the underlying borrow of {} continues.", many.join(" or ")),
+        };
+        format!("{r_html} goes out of scope here, so the borrow checker no longer tracks {n}'s {kind_word} reborrow through {r_html}; {n} still holds the reference it made, so {cont}")
     }
 
     /// Helper for `dot_borrow_end_live_holder` and `dot_borrow_end_proven_or_column_holder`:
