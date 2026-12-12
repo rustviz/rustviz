@@ -33,6 +33,10 @@ pub(crate) struct Liveness<'mir, 'tcx> {
     loans: ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>,
     /// Base local of each loan's borrowed place, by loan index.
     lenders: Vec<Local>,
+    /// Per field slot, the locations from which `field_read_later`'s walk
+    /// reaches a read before a kill: computed once, as every boundary of
+    /// the body asks.
+    field_readable: std::collections::HashMap<Place<'tcx>, std::collections::BTreeSet<Location>>,
 }
 
 impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
@@ -43,6 +47,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             live: MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             loans: borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             lenders: bwf.borrow_set.location_map().values().map(|borrow| borrow.borrowed_place().local).collect(),
+            field_readable: Default::default(),
         }
     }
 
@@ -85,7 +90,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
     /// ends the local's storage. (Rustc's liveness is per local: a sibling
     /// field's later read keeps the local live, not this field.) A drop is
     /// no read: it uses no reference the slot holds.
-    pub(crate) fn field_read_later(&self, slot: Place<'tcx>, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {
+    pub(crate) fn field_read_later(&mut self, slot: Place<'tcx>, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {
         use rustc_middle::mir::visit::{PlaceContext, MutatingUseContext, NonUseContext, Visitor};
         let body = self.body;
         // (Projections compared without their types: the slot's and the
@@ -122,27 +127,45 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             else { v.visit_terminator(data.terminator(), loc); }
             (v.reads, v.kills)
         };
-        // (Points to search from: an edge's target, or before or after each
-        // of the row's exits.)
-        let mut work: Vec<Location> = Vec::new();
         let next = |loc: Location| -> Vec<Location> {
             let data = &body[loc.block];
             if loc.statement_index < data.statements.len() { vec![loc.successor_within_block()] }
             else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
         };
+        // (The locations from which a path reaches a read of the slot
+        // before a kill, following `next`: a read, or no kill and a
+        // successor in the set. One backward pass per slot.)
+        let readable = self.field_readable.entry(slot).or_insert_with(|| {
+            let mut uses = std::collections::BTreeMap::new();
+            for (block, data) in body.basic_blocks.iter_enumerated() {
+                for statement_index in 0..=data.statements.len() {
+                    let loc = Location { block, statement_index };
+                    uses.insert(loc, at(loc));
+                }
+            }
+            let mut set: std::collections::BTreeSet<Location> = uses.iter().filter(|(_, (reads, _))| *reads).map(|(l, _)| *l).collect();
+            let mut work: Vec<Location> = set.iter().copied().collect();
+            let preds = body.basic_blocks.predecessors();
+            while let Some(loc) = work.pop() {
+                let before: Vec<Location> = if loc.statement_index > 0 {
+                    vec![Location { block: loc.block, statement_index: loc.statement_index - 1 }]
+                } else if body.basic_blocks[loc.block].is_cleanup {
+                    Vec::new()
+                } else {
+                    preds[loc.block].iter().map(|&p| body.terminator_loc(p)).collect()
+                };
+                for p in before {
+                    if !uses.get(&p).is_some_and(|(_, kills)| *kills) && set.insert(p) { work.push(p); }
+                }
+            }
+            set
+        });
+        // (Points to search from: an edge's target, or before or after each
+        // of the row's exits.)
         match edge_to {
-            Some(to) => work.push(to),
-            None => for &e in exits { if after { work.extend(next(e)) } else { work.push(e) } },
+            Some(to) => readable.contains(&to),
+            None => exits.iter().any(|&e| if after { next(e).iter().any(|l| readable.contains(l)) } else { readable.contains(&e) }),
         }
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(loc) = work.pop() {
-            if !seen.insert(loc) { continue; }
-            let (reads, kills) = at(loc);
-            if reads { return true; }
-            if kills { continue; }
-            work.extend(next(loc));
-        }
-        false
     }
 
     /// Record the live reference columns of a boundary state. Field slots
@@ -154,9 +177,12 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         for (slot, name, _) in slots {
             if st.locals.get(*name) != Some(&Some(slot.local)) { continue; }
             if !matches!(st.state.get(*name), Some(&"own" | &"partly")) { continue; }
+            let read = if slot.projection.is_empty() { self.read_later(slot.local, exits, after, edge_to) }
+                else { self.field_read_later(*slot, exits, after, edge_to) };
+            if read { st.read_references.insert((*name).clone()); }
             let live = if slot.projection.is_empty() {
                 st.holds.get(*name).is_some_and(|loans| !loans.is_empty())
-                    || self.read_later(slot.local, exits, after, edge_to)
+                    || read
                     || self.lent_under(slot.local, exits, after, edge_to)
                     // Rustc records no loan for a reborrow through a shared
                     // reference (`&(*o).0`, `&v[0]` with `v: &Vec`). The
@@ -173,7 +199,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                     // (A field holding a reference no local loan backs, a
                     // `&'static str`: in use where MIR reads it later. The
                     // single model's.)
-                    || self.field_read_later(*slot, exits, after, edge_to)
+                    || read
             };
             if live { st.live_references.insert((*name).clone()); }
         }

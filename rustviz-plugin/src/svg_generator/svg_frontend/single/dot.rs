@@ -2393,7 +2393,14 @@ impl<'a> Ctx<'a> {
                 let p = part_phrase_ref.as_ref().map_or_else(|| styled_name_html(part), PlacePhrase::to_html);
                 format!("{p} is captured by a unique immutable borrow in {by} through {n}; other code cannot use {p} while this capture is live")
             } else {
-                let p_b = part_phrase_ref.as_ref().map_or(hm::Borrower::Code(part), hm::Borrower::Phrase);
+                // (txfix18 C099: a loan of what the part points to,
+                // `self.0.is_empty()` with `self.0: &str` borrowing `*self.0`
+                // (MIR `&(*_4)`, `_4 = copy (*_1).0`): the part itself, the
+                // field, isn't borrowed.)
+                let behind = PlacePhrase::lead("the data behind ", PlacePhrase::code(part));
+                let p_b = if !lend_loans.is_empty() && lend_loans.iter().all(|&l| self.table.loan(self.body.function, l)
+                    .is_some_and(|i| i.lender.strip_prefix('*') == Some(part))) { hm::Borrower::Phrase(&behind) }
+                    else { part_phrase_ref.as_ref().map_or(hm::Borrower::Code(part), hm::Borrower::Phrase) };
                 hm::event_dot_lend_unseen_part(p_b, name, &by, kind, self.rap.is_ref(), &kept)
             };
             if lines.contains(&line) { events.pop(); } else {
@@ -3380,11 +3387,17 @@ impl<'a> Ctx<'a> {
                     let (line, kind) = match (what, temporary) {
                         (Some(_), Some(t)) => (format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
                             StmtKind::RefBorrows { holder: name.clone(), mutable, target_plain: crate::expr_visitor_utils::display_text(&t), generic: false }),
+                        // (txfix18 C063: a shared reference column given a
+                        // reference made from a mutable borrow, `r2 = &mut
+                        // s` with `r2: &String`: it doesn't mutably borrow,
+                        // its shared reference relies on that borrow.)
+                        (Some(value), None) if mutable && self.rap.is_ref() && !self.rap.is_mutref() =>
+                            (format!("{n}'s shared reference relies on a mutable borrow of a {}", if value { "value" } else { "resource" }), StmtKind::Plain),
                         (Some(value), None) if mutable => (hm::event_dot_mut_borrow(name, value),
                             StmtKind::RefBorrows { holder: name.clone(), mutable: true, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
                         (Some(value), None) => (hm::event_dot_static_borrow(name, value),
                             StmtKind::RefBorrows { holder: name.clone(), mutable: false, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
-                        (None, _) => (format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }), StmtKind::Plain),
+                        (None, _) => (format!("{n} holds a {} reference", if mutable && !(self.rap.is_ref() && !self.rap.is_mutref()) { "mutable" } else { "shared" }), StmtKind::Plain),
                     };
                     push_meta(lines, metas, line, LineMeta::kind(kind));
                 }
@@ -3648,7 +3661,7 @@ impl<'a> Ctx<'a> {
         };
         // Task C: the reference this holder stops using, by
         // its own type in its own cell at this end.
-        let (stored, downgraded) = self.held_reference(holder, kind);
+        let (stored, downgraded) = self.held_reference(holder, kind, end.loan);
         events.push(match end.reason {
             // (A referent's loan isn't given back by this reference.)
             EndReason::LoanEnds if holder.through_referent => "hold_end",
@@ -3774,8 +3787,37 @@ impl<'a> Ctx<'a> {
                     // (nrfix5, Book c10_07: two possible lenders are
                     // "neither", more "none of them".)
                     let none = if possible.len() == 2 { "neither" } else { "none of them" };
+                    // (txfix18 C077: what the reference can refer to, as its
+                    // line names it from the model's typed targets, "a or an
+                    // element of v" for `v.iter().next().unwrap()`: the
+                    // loans' lenders, "a or v", name the vector, which the
+                    // reference doesn't refer to.)
+                    let referents = (!earlier).then(|| super::reference_contents_at(self.place, &b.leg, b.row)).flatten().flatten()
+                        .map(|t| {
+                            // (A bare caller target is named as the place it
+                            // is, "the data behind s" for `*s`, `self.items`
+                            // for `(*self).items`, as this sentence named it
+                            // before: "the caller's value (initially *s)"
+                            // says the same less plainly.)
+                            let (bare, typed): (Vec<_>, Vec<_>) = t.iter().cloned()
+                                .partition(|r| r.caller && !r.within && !r.element && r.reborrow.is_none());
+                            let mut labels = titles::reference_target_labels(&typed);
+                            labels.extend(bare.iter().map(|r| match r.place.name.strip_prefix('*') {
+                                Some(rest) if r.place.projection == [crate::facts::schema::EndProjection::Deref] =>
+                                    crate::facts::place_wording::data_behind(&styled_name_html(rest)),
+                                _ => r.place.to_html(),
+                            }));
+                            labels.into_iter().collect::<Vec<_>>()
+                        })
+                        // (Only where a lender it lists names a place the
+                        // reference doesn't point to: a lender worded as a
+                        // dereference, "the data behind x", already names
+                        // what it points to.)
+                        .filter(|t| t.len() == possible.len() && possible.iter().any(|p| !t.contains(p)
+                            && !p.starts_with(&crate::facts::place_wording::data_behind(""))))
+                        .unwrap_or_else(|| possible.clone());
                     let text = format!("{} can refer to {}; {none} stays borrowed through {n} after this",
-                        if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, possible.join(" or "));
+                        if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") }, referents.join(" or "));
                     if !end_lines.iter().any(|(l, _)| l == &text) && !has_rendered(lines, metas, &text) { push_end_plain(&mut end_lines, text); }
                 } else {
                     let (text, sk) = match kind {
@@ -3969,7 +4011,7 @@ impl<'a> Ctx<'a> {
             // the holder's last use has no line of it, and a dot
             // there would be on a dead holder.)
             if end.reason == EndReason::LoanEnds {
-                let (_, downgraded) = self.held_reference(holder, kind);
+                let (_, downgraded) = self.held_reference(holder, kind, end.loan);
                 events.push(holder_end_event(kind));
                 let scope_reborrow_lender = self.scope_reborrow_lender(end);
                 if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
@@ -4356,6 +4398,14 @@ impl<'a> Ctx<'a> {
                     // `made_through` loans: named when they lend one place
                     // and q's own value was that loan's reference (not one
                     // a call made from it, `for s in &v`: an element of v).)
+                    // (txfix18 C081: a loan of the data behind this
+                    // reference that borrowck kills because the reference
+                    // is assigned, `r = r;` (`r = &mut *r`): whoever took
+                    // it still points where it did, and what it pointed to
+                    // stays borrowed by the earlier loan. The end's reason,
+                    // "Assigning r ends this borrow of *r", says it; "no
+                    // longer borrows" would be false.)
+                    (BorrowTarget::Referent, ..) if end.why.iter().any(|w| matches!(w, EndWhy::Overwritten(_))) => {}
                     (BorrowTarget::Referent, ..) if !(mutable && !self.rap.is_mutref()) && info.is_some_and(|i| i.lender_reassigned_while_live) => {
                         let i = info.expect("checked");
                         let at = *self.source_to_panel.get(&i.line).unwrap_or(&i.line);
@@ -5551,7 +5601,10 @@ impl<'a> Ctx<'a> {
                 // (Its contents left, earlier or on this row, `return *b;`:
                 // the Box itself wasn't moved, and its allocation is freed
                 // here, F024.)
-                lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(&base, true));
+                // (txfix18 C078: a Box of a zero-sized value allocates
+                // nothing: its layout, as the scope end's own drop line.)
+                lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(&base,
+                    self.table.box_allocates(self.body.function, self.column_key().places)));
                 // (rtfix1 F12: this states the Box's scope end, all of it:
                 // nothing of its contents is left to drop. Its scope note,
                 // "the initialized parts remaining in b are dropped here",
@@ -6483,7 +6536,15 @@ impl<'a> Ctx<'a> {
             // fork's mark with the arms below, on some of which the reference
             // is still used, `if c { return format!("{r}") }`: it is said for
             // the arm that doesn't use it, or hedged to "some paths".)
-            let line = format!("The reference {n} holds is not used after this point");
+            // (txfix18 C098: where its value is moved on this row, or may
+            // have been on a path that reaches here, `break 'outer if d { a }
+            // else { b }` moving a into n, the reference goes on inside the
+            // moved value, `n.0`, and is used there: said only of a
+            // reference it still holds.)
+            let moved_here = self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Move));
+            let line = if before.is_some_and(|p| p.init == "maybe") || moved_here {
+                format!("On the paths where {n} still holds its reference after this point, that reference is not used again")
+            } else { format!("The reference {n} holds is not used after this point") };
             let used_on: Vec<(BranchId, BTreeSet<usize>)> = self.body.branches.iter()
                 .filter(|(_, (fork, _))| *fork == Some(b.row))
                 .map(|(branch, (_, join))| (*branch, self.place.boundaries.iter()

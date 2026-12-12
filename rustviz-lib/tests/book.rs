@@ -1263,7 +1263,8 @@ const BOOK: &[Snippet] = &[
             "L10 result's shared borrow of string2 ends. The borrow checker kept string2 borrowed because result could refer to it. This borrow no longer restricts access to string2",
             "L11 string2 goes out of scope. Its resource is dropped.",
             // (nrfix5 2)
-            "L10 result can refer to string1 or string2; neither stays borrowed through result after this",
+            // (txfix18 C077: longest returns a `&str` into the strings' data.)
+            "L10 result can refer to data within string1 or data within string2; neither stays borrowed through result after this",
             // Each branch of the tail `if` returns its reference (#674).
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from x is returned to the caller; the data it points to is not copied"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "a reference from y is returned to the caller; the data it points to is not copied"

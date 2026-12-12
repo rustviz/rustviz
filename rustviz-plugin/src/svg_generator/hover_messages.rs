@@ -3644,14 +3644,17 @@ pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::dat
         out += &format!(". Declared {mixed} (in different branches or blocks, so only one exists at a time)");
     }
     if let Some((last, init)) = note.apart_from.split_last() {
-        let lines = if init.is_empty() {
-            format!("line {}", last)
+        // (txfix18 C026: each line is a declaration of its own variable,
+        // `if let Some(z) = a` and `let z = 3`: "the z declared on lines 4
+        // and 9" would make them one.)
+        let (lines, which) = if init.is_empty() {
+            (format!("line {}", last), "the")
         } else {
             let init: Vec<String> = init.iter().map(|l| l.to_string()).collect();
-            format!("lines {} and {}", init.join(", "), last)
+            (format!("lines {} and {}", init.join(", "), last), "each")
         };
         out += &format!(
-            ". A different variable from the {0} declared on {1} (separate scopes, so only one exists at a time)",
+            ". A different variable from {which} {0} declared on {1} (separate scopes, so only one exists at a time)",
             styled_name_html(name), lines
         );
     }
@@ -4929,10 +4932,12 @@ pub fn approx_note_branch_extended_temp(name: &str, code: Option<&str>, line: us
 }
 
 // On p's first dot for `let p = &mut x as *mut T;` (#194): x's column
-// shows no borrow.
+// draws no borrow for p. (txfix18 C083: it does draw the reference borrow
+// `&mut x` that the cast converts, a loan the cast alone uses, so the
+// note doesn't say x's column "shows nothing here".)
 pub fn approx_note_raw_cast(name: &str, lender: &str) -> String {
     format!(
-        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows, so {1}'s column shows nothing here.)",
+        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows: the reference to {1} that the cast converts is used only by the cast, and nothing on {1}'s column stands for {0}.)",
         styled_name_html(name), styled_name_html(lender)
     )
 }

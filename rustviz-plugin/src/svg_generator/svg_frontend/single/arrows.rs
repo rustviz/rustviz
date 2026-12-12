@@ -2244,7 +2244,20 @@ fn build_release_event<'b>(
         } else if let Some(title) = possible_title {
             titles.insert(id, title);
         } else if info.runs && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p))) && (ends.len() == 1 || !definite) && !(definite && part_lend) {
-            named_ends.insert(id, definite);
+            // (txfix18 C072: a holder of a shared reference made from a
+            // mutable borrow, `let k = r;` with `r: &String = &mut a`, holds
+            // no mutable borrow of its own: "k's mutable borrow of a" would
+            // say it does.)
+            if downgraded_end && definite {
+                let column = styled_name_html(&to.name());
+                let val = if crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
+                // (The loan's path, as `arrow_end_title` words a named end.)
+                let path = if info.issued_on.is_some() || !info.issuance_path.is_empty() { "On this path, the" } else { "The" };
+                titles.insert(id, format!("{path} mutable borrow of {column} that {}'s shared reference relies on ends. This borrow no longer restricts access to {column}. Ending the borrow doesn't move the {val}",
+                    styled_name_html(&from_name)));
+            } else {
+                named_ends.insert(id, definite);
+            }
         } else if let (true, None, Some(kind)) = (definite && (ends.len() == 1 || same_borrowed), &info.projected,
             crate::svg_generator::hover_messages::loan_kind_word(info)) {
             let column = styled_name_html(&to.name());
