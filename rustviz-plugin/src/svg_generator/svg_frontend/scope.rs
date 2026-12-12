@@ -34,6 +34,11 @@ pub(crate) struct DropFacts {
     /// into, by location.
     assigned: BTreeMap<Location, Local>,
     temps: BTreeSet<Local>,
+    /// txfix20: the moves into a call's argument temporary (`_3 = move s`
+    /// for `take(s, bar()?)`) that a path drops whole on a normal route
+    /// (the `?`'s early return) instead of passing it to the call, by the
+    /// move's location: there the call never starts.
+    call_skipped: BTreeSet<Location>,
 }
 
 /// D49 (lfG2): a value moved into a staged temporary (a tuple, struct,
@@ -193,11 +198,22 @@ impl DropFacts {
                 _ => None,
             }).collect();
         let mut residuals = Vec::new();
+        let mut call_skipped = BTreeSet::new();
         for ev in facts.rows.iter().flat_map(|r| &r.facts) {
             let (Some(source), Fact::Move { path, .. }) = (ev.changed_local(), &ev.fact) else { continue };
             let at = ev.occurrence.at;
             let Some(rustc_middle::mir::StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { continue };
             let Some(first) = Some(assign.0.local).filter(|l| temps.contains(l)) else { continue };
+            // (txfix20: a call's argument, moved whole into it, that a
+            // normal route drops whole after the move: that route never
+            // starts the call.)
+            let argument = matches!(assign.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(_)))
+                && body.basic_blocks.iter().any(|data| matches!(&data.terminator().kind, rustc_middle::mir::TerminatorKind::Call { args, .. }
+                    if args.iter().any(|a| matches!(&a.node, rustc_middle::mir::Operand::Move(p) if p.as_local() == Some(first)))));
+            if argument && temp_drops.iter().any(|&(_, exit, temp)| temp == first
+                && dominators.is_reachable(exit.block) && dominators.dominates(at.block, exit.block)) {
+                call_skipped.insert(at);
+            }
             // (A value being built: the move is an aggregate's operand, or
             // its temporary is moved into one. A call's operand temporary,
             // which the call consumes, is `Staged`'s.)
@@ -213,6 +229,7 @@ impl DropFacts {
         }
         Self {
             residuals,
+            call_skipped,
             next,
             assigned,
             temps,
@@ -285,6 +302,12 @@ impl DropFacts {
     pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
         let (row, _, _) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         source_to_panel.get(row).copied()
+    }
+
+    /// txfix20: the move at `at` is into a call's argument that some
+    /// normal route drops before the call starts (`call_skipped`).
+    pub(super) fn call_may_not_start(&self, at: Location) -> bool {
+        self.call_skipped.contains(&at)
     }
 
     /// `moved`, when the place's one move site is known.

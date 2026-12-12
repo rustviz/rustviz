@@ -1810,6 +1810,13 @@ impl<'a> Ctx<'a> {
                         // that call as written, `shoes.into_iter()`.)
                         (_, None) if receiver_call(self.body, exact_transfer, name).is_some() =>
                             format!("{n}'s {res} is moved into {}", styled_name_html(&receiver_call(self.body, exact_transfer, name).unwrap_or_default())),
+                        // (txfix20: into a call's argument that a path drops
+                        // before the call starts, `take(s, bar()?)`'s early
+                        // return: the call gets it only if it starts.)
+                        (Some(t), None) if !to_caller && partial_move.is_none() && b.at.is_some_and(|at| self.body.drops.call_may_not_start(at)) => {
+                            let call = styled_name_html(exact_destination.as_deref().unwrap_or(t));
+                            format!("{n}'s {res} is moved out for the call {call}; on a path where {call} never starts, the value is dropped instead")
+                        }
                         (_, None) if exact_destination.is_some() => {
                             let to = exact_destination.as_ref().unwrap();
                             let to = if crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name) {
@@ -1950,9 +1957,15 @@ impl<'a> Ctx<'a> {
                         // (N1: the copy MIR makes is of what the reference
                         // points to, `copy (*r)`, not of the reference.)
                         let into = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| format!(" into {}", into.to_html())).unwrap_or_default();
-                        lines.push(if copied.iter().all(|p| p.projection.len() == 1) {
-                            format!("{}'s value is copied{into}", styled_name_html(&format!("*{name}")))
-                        } else { format!("A value {n} points to is copied{into}") });
+                        // (txfix20: through two references, `**x % 2` for
+                        // `x: &&mut i32`, the copy is of `**x`: what x
+                        // points to directly is a reference, not the value.)
+                        let derefs = copied.first().map(|p| p.projection.len()).filter(|&k| copied.iter().all(|p| p.projection.len() == k
+                            && p.projection.iter().all(|e| *e == crate::facts::schema::EndProjection::Deref)));
+                        lines.push(match derefs {
+                            Some(k) => format!("{}'s value is copied{into}", styled_name_html(&format!("{}{name}", "*".repeat(k)))),
+                            None => format!("A value {n} points to is copied{into}"),
+                        });
                     } else if let Some(into) = self.consumer_phrase(b, Fx::Copy).filter(|_| !to_caller).map(|into| into.to_html()) {
                         // (D53: into a static or an aggregate, by the MIR use
                         // of the temporary the fact layer names.)
@@ -3974,14 +3987,16 @@ impl<'a> Ctx<'a> {
                     push_end_kind(&mut end_lines, text, sk);
                     // (geo7d: once, where another end of the mark
                     // already says when it was last used.)
-                    if let Some(last) = holder.last_use {
+                    // (txfix20: not where only the paths that run give that
+                    // row, on an end only the borrow checker's paths reach.)
+                    if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only) {
                         let said = format!("{n} was last used at L{last} on this path");
                         if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&said)) {
                             push_end_plain(&mut end_lines, format!("{said}."));
                         }
                     }
                 }
-            } else if let Some(last) = holder.last_use {
+            } else if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only) {
                 // (The loan goes on: say only when this holder
                 // last used it.)
                 events.push("hold_end");
@@ -4072,7 +4087,7 @@ impl<'a> Ctx<'a> {
                 // caller's loan, whose end here says nothing else of
                 // when this column stopped: the end's mark moved to
                 // the fork, the read's own row, txfix5.)
-                if let Some(last) = end.holders.iter().filter(|h| self.owns(&h.place)).find_map(|h| h.last_use).filter(|&l| l != b.row || callers_only) {
+                if let Some(last) = end.holders.iter().filter(|h| self.owns(&h.place) && !h.last_use_runtime_only).find_map(|h| h.last_use).filter(|&l| l != b.row || callers_only) {
                     push_end_plain(&mut end_lines, format!("{n} was last used at L{last} on this path."));
                 }
             }
@@ -4720,10 +4735,26 @@ impl<'a> Ctx<'a> {
                 _ if info.source == LoanSource::Temporary => argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_default(),
                 _ => String::new(),
             })).filter(|l| !l.is_empty()) {
+                // (txfix20: a loan made on some of the paths into the end
+                // only, `let t = if c { s.as_str() } else { "" };`: on the
+                // other paths the holder never borrowed the lender, so
+                // which borrow ends is said for the paths that made it.)
+                // (Not where the end is said on a path of its own, "If the
+                // loop ended with break &e:", which names the path that
+                // made it.)
+                let some_paths = end.issued_on_some_paths && end.path.is_none() && !end.qualify_path;
+                let plain_end = [hm::event_dot_static_return(name), hm::event_dot_mut_return(name), format!("{n}'s borrow ends here")];
+                let kind_word = match end.kind { LoanKind::Shared => "an immutable ", LoanKind::Mutable => "a mutable ", _ => "a " };
                 for (text, lmeta) in &mut end_lines {
                     if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        text.push_str(&format!("; this is the borrow of {lender}"));
+                        if !some_paths {
+                            text.push_str(&format!("; this is the borrow of {lender}"));
+                        } else if plain_end.contains(text) {
+                            *text = format!("On the paths that gave {n} {kind_word}borrow of {lender}, that borrow ends here");
+                        } else {
+                            text.push_str(&format!("; on the paths that gave {n} a borrow of {lender}, this is that borrow"));
+                        }
                         lmeta.kind = StmtKind::Plain;
                     }
                 }
@@ -5040,7 +5071,7 @@ impl<'a> Ctx<'a> {
         // (This column's holder role: whether it acts here, and its last use.)
         let holds = |end: &crate::facts::draw_model::EndOccurrence| end.holders.iter()
             .find(|h| (h.live || h.proven) && self.owns(&h.place))
-            .filter(|_| !(end.folded && b.row == end.row)).map(|h| (h.live, h.last_use));
+            .filter(|_| !(end.folded && b.row == end.row)).map(|h| (h.live, h.last_use.filter(|_| !h.last_use_runtime_only)));
         let constant = |end: &crate::facts::draw_model::EndOccurrence| self.table.loan(self.body.function, end.loan)
             .is_some_and(|info| info.is_constant());
         let ends: Vec<_> = b.ends.iter().map(|&i| &self.body.model.ends[i]).collect();

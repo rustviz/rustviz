@@ -23180,14 +23180,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // (its second sentence is reworded by #1196).
     TooltipExpect {
         name: "call_arg_before_try_1195",
+        // (txfix20 class B: each value goes into the call's argument, which
+        // the `?`'s early return drops before the call starts (`_3 = move
+        // _1`, then `drop(_3)` on that path): not "moved to take".)
         must_contain: &[
-            "s's resource is moved",
-            "w's resource is moved",
-            "q's resource is moved",
+            "s's resource is moved out for the call take; on a path where take never starts, the value is dropped instead",
+            "w's resource is moved out for the call put; on a path where put never starts, the value is dropped instead",
+            "q's resource is moved out for the call eat; on a path where eat never starts, the value is dropped instead",
         ],
         // Main left the drop out rather than saying something false; the
         // test above fails on main.
-        must_not_contain: &[],
+        must_not_contain: &["s's resource is moved to take", "w's resource is moved to put", "q's resource is moved to eat"],
     },
     // #1185: `Some((s, 1))` / `Some(vec![s])` / `Some([s, t])` / `Ok((s, 1))`
     // returned: s goes to the caller inside the value, as for `Some(s)`.
@@ -26996,7 +26999,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "t holds a value that immutably borrows s's resource (t isn't a reference itself)"
             "If t holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             // D39/D57: migrated (template insert); was "t's immutable borrow ends"
-            "t's immutable borrow ends; this is the borrow of s",
+            // (txfix20 class A: `let t = if c { Some(&s) } else { None };`
+            // holds no borrow of s on the else path, so the end is said for
+            // the paths that made it; the old "t's immutable borrow ends;
+            // this is the borrow of s" is forbidden below.)
+            "On the paths that gave t an immutable borrow of s, that borrow ends here",
             // D39/D57: retired; covered by the contract census (INIT.R1; JOIN.R1): "t is bound to a value (in all branches above)"
             "Immutable borrow from s to a",
             "Immutable borrow from u to a",
@@ -27046,6 +27053,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "k's shared borrow of u ends when println! returns, if the loop ended with break Some(&u). This borrow no longer restricts access to u",
         ],
         must_not_contain: &[
+            "t's immutable borrow ends; this is the borrow of s",
             "t is initialized with a Some value",
             "m is initialized with a Some value",
             "e is initialized with a Some value",
@@ -63710,8 +63718,11 @@ fn single_returned_references_keep_the_callers_borrow() {
     // it never copies the String.
     let svg = run_with_local_backend("edition2024/progen_1968_6607_projected_copy_release").timeline_panel_string();
     // (bkfix 11, D36: the shared reference `s` returned is worded as a copy of it.)
+    // (txfix20 class C: the copy is field r of the returned Holder, not the
+    // returned value; "A copy of s is returned to the caller" was false.)
     check_review_tip(&svg, "s>caller@L7:arrow:",
-        &["A copy of s is returned to the caller; it refers to the same data as s", "data it points to is not copied"], &["Copy from *s"]);
+        &["A copy of s is returned to field r of the return value for the caller; it refers to the same data as s", "data it points to is not copied"],
+        &["Copy from *s", "A copy of s is returned to the caller;"]);
 }
 
 /// NLL keeps each loan live after its current holder's last use: through a
@@ -68832,10 +68843,12 @@ fn single_fx4_question_mark_success_qualifier() {
         // Before the `?`: the call's own borrow of s is not on the success path.
         ("book/c9_07_question_result_string", "s@L2:dot:static_lend", &["The value s points to is immutably borrowed by parse"], &[OK]),
         // Before the `?`: `take(s, bar()?)` moves s before `bar()?` runs.
-        ("call_arg_before_try_1195", "s@L14:dot:move", &["s's resource is moved to take"], &[OK]),
+        // (txfix20 class B: into take's argument, which the `?`'s early
+        // return drops before take starts: not "moved to take".)
+        ("call_arg_before_try_1195", "s@L14:dot:move", &["s's resource is moved out for the call take"], &[OK, "s's resource is moved to take"]),
         // After the first `?` but before the second: `q.put(w, bar()?)` moves w
         // only if the L14 `?` succeeded, not the L17 one (its own argument).
-        ("call_arg_before_try_1195", "w@L17:dot:move", &["w's resource is moved to put"], &[OK]),
+        ("call_arg_before_try_1195", "w@L17:dot:move", &["w's resource is moved out for the call put"], &[OK, "w's resource is moved to put"]),
         // D28: a later statement is not qualified; only the binding that
         // receives the `?`'s value and the `?`'s own statement are.
         ("book/c9_04_question_option", "x@L3:dot:", &["*x's value is copied"], &[OK, "successful"]),
@@ -77101,9 +77114,13 @@ fn txfix11_r45_c058_1823_o9_shared_ref_relies_on_mut_borrow() {
     cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "a9>o9@L97:arrow:mutable_borrow",
         &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
         &["mutably borrows a9"]);
+    // (txfix20 class A: `Some(if flag { downgrade(&mut a9) } else { &e9 })`
+    // borrows a9 only when flag is true, so which borrow ends is said for
+    // the paths that made it; "this is the borrow of a9" alone was false on
+    // the else path.)
     cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9@L98:dot:",
-        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
-        &["o9's mutable borrow ends"]);
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; on the paths that gave o9 a borrow of a9, this is that borrow."],
+        &["o9's mutable borrow ends", "relies on ends; this is the borrow of a9"]);
     cn2_pin("known_bugs/1823_shared_ref_of_mut_siblings", "o9>a9@L98:arrow:mutable_die",
         &["The mutable borrow of a9 that o9's shared reference relies on ends."],
         &["o9's mutable borrow of a9 ends"]);
@@ -77132,9 +77149,13 @@ fn txfix11_r45_c092_1665_o9_branch_downgrade_in_some() {
     cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "a9>o9@L5:arrow:mutable_borrow",
         &["This branch's value relies on a mutable borrow of a9; it is stored in o9 after the branches join"],
         &["mutably borrows a9"]);
+    // (txfix20 class A: `Some(if flag { downgrade(&mut a9) } else { &e9 })`
+    // borrows a9 only when flag is true, so which borrow ends is said for
+    // the paths that made it; "this is the borrow of a9" alone was false on
+    // the else path.)
     cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9@L6:dot:",
-        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; this is the borrow of a9."],
-        &["o9's mutable borrow ends"]);
+        &["o9's shared reference is no longer used, so the mutable borrow it relies on ends; on the paths that gave o9 a borrow of a9, this is that borrow."],
+        &["o9's mutable borrow ends", "relies on ends; this is the borrow of a9"]);
     cn2_pin("rv3_issues/1665_branch_downgrade_in_some", "o9>a9@L6:arrow:mutable_die",
         &["The mutable borrow of a9 that o9's shared reference relies on ends."],
         &["o9's mutable borrow of a9 ends"]);
@@ -77857,4 +77878,84 @@ fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
         &["c no longer points to x"]);
     cn2_pin("match_guard_assigns_ref_603", "t@L9-10:branch_line:partial_privilege",
         &["r no longer points to t, but the borrow checker still keeps t's resource immutably borrowed while r is in use"], &[]);
+}
+
+// txfix20 class A (Astra v3 i47 C009, C038; s5 C021): a loan made on some of
+// the paths into its end only. `let t: &str = if f > &1 { s.as_str() } else
+// { "" };` (MIR: `_24 = const ""; _15 = &(*_24)` on the else path) leaves t
+// with no borrow of s there, so "t's immutable borrow ends; this is the
+// borrow of s" is false on that path. Said for the paths that made it
+// (`EndOccurrence::issued_on_some_paths`, MIR predecessors from the end back
+// to the entry that avoid the issue). guard_stores_borrow_1769: guard_t is
+// lent to guard_refs only when k == 0 runs the guard (`switchInt(copy _1)`);
+// a stays "the borrow of a" (lent on every path, L11).
+#[test]
+fn txfix20_borrow_made_on_some_paths_is_hedged() {
+    cn2_pin("branch_call_ref_method", "t@L6:dot",
+        &["On the paths that gave t an immutable borrow of s, that borrow ends here"],
+        &["t's immutable borrow ends; this is the borrow of s", "f's immutable borrow ends; this is the borrow of v"]);
+    cn2_pin("guard_stores_borrow_1769", "guard_refs@L18:dot",
+        &["On the paths that gave guard_refs an immutable borrow of guard_t, that borrow ends here",
+          "guard_refs's immutable borrow ends; this is the borrow of a"],
+        &["guard_refs's immutable borrow ends; this is the borrow of guard_t"]);
+    cn2_pin("one_line_cond_events", "x@L12:dot",
+        &["On the paths that gave x an immutable borrow of t, that borrow ends here"],
+        &["x's immutable borrow ends; this is the borrow of t"]);
+}
+
+// txfix20 class B (Astra v3 i47 C010): `take(s, bar()?)` moves s into the
+// call's argument (`_3 = move _1`) before `bar()?` runs; its early return
+// drops `_3` (`drop(_3)` in a normal block) and take never starts. "s's
+// resource is moved to take" is false there.
+#[test]
+fn txfix20_argument_of_a_call_that_may_not_start() {
+    cn2_pin("call_arg_before_try_1195", "s@L14:dot",
+        &["s's resource is moved out for the call take; on a path where take never starts, the value is dropped instead",
+          "the temporary created by s is dropped here"],
+        &["s's resource is moved to take", "w's resource is moved to put"]);
+}
+
+// txfix20 class C (Astra v3 i47 C023): `Holder { r: s, n: 0 }` returns a
+// Holder, not s (`_0 = Holder::<'_> { r: move _2, n: const 0_i32 }`): the
+// copy of s is field r of the returned value.
+#[test]
+fn txfix20_reference_copied_into_a_part_of_the_returned_value() {
+    cn2_pin("edition2024/rv3_1969_00030", "s@b13_p1>caller@L23:arrow",
+        &["A copy of s is returned to field r of the return value for the caller; it refers to the same data as s"],
+        &["A copy of s is returned to the caller; it refers to the same data as s"]);
+}
+
+// txfix20 class D (Astra v3 i47 C088): `**x % 2` with `x: &&mut i32` copies
+// `**x` (built MIR `_4 = copy (*(*_2))`); what x points to directly is a
+// `&mut i32`, which isn't Copy (`let y = *x;` is E0507).
+#[test]
+fn txfix20_copy_through_two_references_names_the_place() {
+    cn2_pin("shapes/v13b_f12_iter_mut_find", "x@b4_p0@L4:dot", &["**x's value is copied"], &["A value x points to is copied"]);
+}
+
+// txfix20 class E (Astra v3 s5 C022): `let ((Some(x), _) | (_, Some(x))) = t
+// else { return };` moves t.0's payload in the first alternative (MIR
+// `_9 = move ((_1.0 as Some).0)`, then straight to the binding) and t.1's
+// only in the second: each move into x (and x.n) happens only where its
+// alternative matches, as t.0's and t.1's own lines already said.
+#[test]
+fn txfix20_or_pattern_alternative_moves_are_hedged_at_the_destination() {
+    cn2_pin("or_pattern_let_else_struct_different_places", "x.n@L4:dot",
+        &["Field n of the Some payload of t.1 travels with the moved value into x.n, depending on which alternative of the pattern matches"],
+        &["travels with the moved value into x.n.", "Move from the Some payload of t.1 to x."]);
+}
+
+// txfix20 class G (Astra v3 i47 C002, judged for a different reason): r1's
+// loan ends at L10 on the skip edge of `debug_assert_eq!`'s `if
+// cfg!(debug_assertions)` (`_56 = const true; switchInt(move _56) -> [0:
+// bb21, ..]`), an edge that never runs. Only the borrow checker's view has
+// that path, and there L9's `debug_assert!` can be skipped too (bb10 ->
+// bb12 -> bb16 -> bb21), leaving r1's last use at L8. "r1 was last used at
+// L9 on this path" took L9 from the runtime predecessors only; where the
+// two views disagree it says less.
+#[test]
+fn txfix20_last_use_on_a_never_run_edge_is_not_a_runtime_row() {
+    cn2_pin("assert_macro_args_817", "r1@L10:dot",
+        &["This is the last use of this reference in r1 on this path"],
+        &["r1 was last used at L9 on this path", "after r1's last use at L9 on this path"]);
 }
