@@ -3,6 +3,7 @@
 
 pub mod contract;
 pub mod geometry;
+pub mod holders;
 pub mod invariants;
 pub mod marks;
 pub mod oracle;

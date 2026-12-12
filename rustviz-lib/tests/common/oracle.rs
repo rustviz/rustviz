@@ -1181,14 +1181,14 @@ fn insert_lines(src: &str, ins: &[(u32, Option<usize>, String)]) -> (String, Has
 
 // ─── rustc ──────────────────────────────────────────────────────────
 
-fn toolchain() -> String {
+pub(crate) fn toolchain() -> String {
     let t = include_str!("../../../rust-toolchain.toml");
     t.lines()
         .find_map(|l| l.trim().strip_prefix("channel").map(|r| r.trim_start_matches([' ', '=']).trim().trim_matches('"').to_owned()))
         .expect("channel in rust-toolchain.toml")
 }
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     std::env::var_os("RV_ORACLE_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join("rv-oracle-cache"))
@@ -1200,7 +1200,7 @@ type Diag = (Option<String>, Option<u32>, String, Vec<u32>);
 
 /// `rustc -vV` of the pinned toolchain (version, commit, host): part of
 /// every cache key.
-fn rustc_version() -> &'static str {
+pub(crate) fn rustc_version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| {
         Command::new("rustc").arg("-vV").env("RUSTUP_TOOLCHAIN", toolchain()).output()
