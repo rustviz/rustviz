@@ -21,6 +21,11 @@ pub(crate) struct DropFacts {
     facts: Vec<(usize, Ev)>,
     generic: BTreeSet<Local>,
     moves: BTreeMap<(Local, String, Location), (usize, String, Option<Staged>)>,
+    /// txfix19: the moves (by place) whose MIR statement builds a struct,
+    /// tuple, array or enum value from the moved operand (`take(Some(m2))`,
+    /// `Tag { label: s }` returned): the value becomes part of what the call
+    /// or the caller gets, never that value itself.
+    into_aggregate: BTreeSet<(Local, String)>,
     named_columns: BTreeSet<(Local, String)>,
     /// The bindings that share a display name (`same_name_bindings`).
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
@@ -52,6 +57,36 @@ pub(super) struct Residual {
     pub resource: bool,
 }
 
+/// txfix19: whether the value moved at `at` goes into a struct, tuple, array
+/// or enum value MIR builds: the statement there builds it, or moves the
+/// value into a compiler temporary (`_2 = move _1`) that the one statement
+/// reading it (`_0 = Tag { label: move _2 }`) builds it from.
+fn moved_into_aggregate(body: &Body<'_>, at: Location) -> bool {
+    use rustc_middle::mir::{AggregateKind, Operand, Rvalue, StatementKind};
+    let builds = |rv: &Rvalue<'_>| matches!(rv, Rvalue::Aggregate(kind, _)
+        if matches!(**kind, AggregateKind::Adt(..) | AggregateKind::Tuple | AggregateKind::Array(_)));
+    let mut stmt = body[at.block].statements.get(at.statement_index);
+    let mut seen = BTreeSet::new();
+    while let Some(StatementKind::Assign(a)) = stmt.map(|s| &s.kind) {
+        if builds(&a.1) { return true; }
+        // (A compiler temporary holding the moved value, read by one
+        // statement only.)
+        let (Rvalue::Use(Operand::Move(_)), Some(temp)) = (&a.1, a.0.as_local()) else { return false };
+        if body.local_decls[temp].is_user_variable() || !seen.insert(temp) { return false; }
+        let mut readers = body.basic_blocks.iter().flat_map(|d| &d.statements).filter(|s| match &s.kind {
+            StatementKind::Assign(b) => match &b.1 {
+                Rvalue::Use(op) => matches!(op, Operand::Move(p) if p.as_local() == Some(temp)),
+                Rvalue::Aggregate(_, ops) => ops.iter().any(|op| matches!(op, Operand::Move(p) if p.as_local() == Some(temp))),
+                _ => false,
+            },
+            _ => false,
+        });
+        stmt = readers.next();
+        if readers.next().is_some() { return false; }
+    }
+    false
+}
+
 impl DropFacts {
     pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, never_returning: &crate::facts::draw_model::NeverReturning) -> Self {
         let mut moves: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -66,8 +101,10 @@ impl DropFacts {
         }
         let dominators = body.basic_blocks.dominators();
         let mut known_moves = BTreeMap::new();
+        let mut into_aggregate = BTreeSet::new();
         for ((local, name), sites) in moves {
             let [(moved_at, row, to)] = sites.as_slice() else { continue };
+            if moved_into_aggregate(body, *moved_at) { into_aggregate.insert((local, name.clone())); }
             // (D19: an operand an overloaded operator takes by value moves
             // into the expression as written, not into its trait method.)
             // (D17: moved in as a method call's receiver, into that call
@@ -225,6 +262,7 @@ impl DropFacts {
                 ty.has_non_region_param().then_some(l)
             }).collect(),
             moves: known_moves,
+            into_aggregate,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
             same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
             exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -302,6 +340,8 @@ impl DropFacts {
             let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
                 .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();
             format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
+        } else if to == "<return>" && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned()))) {
+            format!("its value became part of the value returned to the caller{line}")
         } else if to == "<return>" {
             format!("its value was moved to the caller{line}")
         } else if to == crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER {
@@ -316,7 +356,9 @@ impl DropFacts {
             // "moved to `push` at L4", not `push()`; a closure called
             // through a binding of that name keeps its call, `f()`.)
             let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)).unwrap_or(to);
+            let part = to.ends_with("()") && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned())));
             match told {
+                _ if part => format!("its value became part of the value passed to {}{line}", styled_name_html(shown)),
                 Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(shown)),
                 None => format!("its value was moved to {}{line}", styled_name_html(shown)),
             }

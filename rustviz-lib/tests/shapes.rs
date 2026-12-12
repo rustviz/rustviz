@@ -168,9 +168,10 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         name: "v13_s43_closure_q_returns_local",
         must_contain: &[
             "On the early-return `?` at L7 path, out goes out of scope here; out's resource is dropped here",
-            "out goes out of scope. No resource is dropped: its value was moved to the caller at L9.",
+            // txfix19: out is moved into the Ok the closure returns; was "…its value was moved to the caller at L9."
+            "out goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L9.",
         ],
-        must_not_contain: &["if the closure runs, out is dropped"],
+        must_not_contain: &["if the closure runs, out is dropped", "its value was moved to the caller at L9"],
     },
     // #2026 / #2025 (ver13): nothing borrows cur itself; `cur = next`
     // coerces next: &Box<List> to a reference to the List inside the Box.

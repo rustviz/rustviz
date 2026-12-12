@@ -283,6 +283,7 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
             Arrow::Release { loan, .. } => Some(*loan),
             _ => None,
         };
+        let mut converted = false;
         ArrowRecord {
             consumer_id: None,
             destination_place: at.and_then(|at| assigned_place(body, at)).map(|p| PlaceId::new(tcx, p)),
@@ -299,7 +300,8 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
             payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
                 .and_then(|(p, _)| payload_phrase(tcx, body, facts, p)),
             result_store: None, destination_stores: Vec::new(), source_stores: Vec::new(),
-            destination_label: at.and_then(|at| aggregate_destination_phrase(tcx, body, facts, &flow, at)),
+            destination_label: at.and_then(|at| aggregate_destination_phrase(tcx, body, facts, &flow, at, &mut converted)),
+            destination_converted: converted,
             projected: resolved.is_some_and(|(_, proj)| proj),
             from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
             transfer: kind, edge, call: at.and_then(|at| bctx.callee_at(at)), from_call: None, consumer: None, from_protocol: None,
