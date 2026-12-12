@@ -776,6 +776,25 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             };
             st.cause.insert(name.clone(), cause);
         }
+        // (bkcrop1: and an enum whose payload was moved out on every path,
+        // each moved part one of its own variant's fields, with nothing
+        // left that has a destructor to run: it holds no resource any more,
+        // and the renderer draws it so, `single/render.rs`. Not a struct or
+        // tuple one of whose fields is such an enum: it still owns its
+        // other fields.)
+        if w == "partly" && s.sub_maybe.is_empty() && !s.sub_moved.is_empty()
+            && place.ty(body, tcx).ty.ty_adt_def().is_some_and(|def| def.is_enum())
+            && s.sub_moved.iter().all(|m| {
+                // (through the variant's own move path, `(s as Some)`)
+                let parent = move_data.move_paths[*m].parent;
+                let parent = parent.filter(|p| matches!(move_data.move_paths[*p].place.projection.last(),
+                    Some(rustc_middle::mir::ProjectionElem::Downcast(..)))).map_or(parent, |p| move_data.move_paths[p].parent);
+                parent == Some(*mpi)
+            })
+            && rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
+                && rest_how(&mut rt, &rt_exits, after, rm) == DropHow::NothingToDrop) {
+            st.partial_without_drop.insert(name.clone());
+        }
         if (w == "partly" || w == "own") && (!s.sub_moved.is_empty() || !s.sub_maybe.is_empty()) {
             // A part borrowck counts as moved on some paths only is moved
             // for sure when only its imaginary edges skip the move (an
