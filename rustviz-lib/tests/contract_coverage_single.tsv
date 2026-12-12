@@ -266,6 +266,7 @@
 # copy dot (x in `x + 1`) named its operator expression only through the misplaced "The result of x + 1 is returned to the caller",
 # which now sits on the operator's own return ƒ (`+>caller`). Follow-up: the copy dot should name its operator destination itself.
 # intR51 (d46r1, d46r2, txfix21) Missing 175 -> 189, forbidden 1 -> 1. Each COPY.R3 rise is an operand whose copy dot lost the operator destination when the result moved to its own return mark.
+# intR53 (txfix23, txfix24) Missing and forbidden counts unchanged after regeneration.
 aggregate_operand_loans_1657	G3	1	0
 anonymous_fnparam	COPY.R3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0

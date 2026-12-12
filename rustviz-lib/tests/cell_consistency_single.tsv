@@ -3,6 +3,7 @@
 # intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as before, so the file keeps its order and comments.
 # intR50 (cx-rv3-intR50: forO, sbsA minus C083 frame): regenerated; one row fell and is removed with its note, none rose: geo10_after_loop_partly for_loop p.name cell-without-stroke (#2022, the maybe-moved line past the `for` loop that started at no dot). forO item 1 forks the head there: the None edge's exit lane runs to the loop-exit join at L40, and the line past the loop starts at that join.
 # intR51 (d46r1, d46r2, txfix21) The cell consistency rows are unchanged.
+# intR53 (txfix23, txfix24) Cell consistency rows unchanged after regeneration.
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	

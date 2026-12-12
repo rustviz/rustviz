@@ -418,11 +418,13 @@ pub fn moved_above(by_cond: bool) -> &'static str {
 // scrutinee's element (`a` in `(Some(ref a), _)` on `(x, y)`, #1363): it
 // borrows the part of the temporary tuple that holds x's value, not x,
 // whose value was moved into the tuple (#580); the tuple has no column.
-pub fn approx_note_tuple_elem_borrow(name: &str, var: &str, tuple: &str, mutable: bool) -> String {
+// `vars`: one per alternative of an or-pattern that binds it (txfix23 C059).
+pub fn approx_note_tuple_elem_borrow(name: &str, vars: &[String], tuple: &str, mutable: bool) -> String {
     let tuple = if tuple.is_empty() { "the temporary tuple".to_owned() } else { format!("the temporary tuple {}", styled_name_html(tuple)) };
+    let held = vars.iter().map(|v| format!("{}'s value", styled_name_html(v))).collect::<Vec<_>>().join(" or ");
     format!(
-        "({0} {1} borrows the part of {2} that holds {3}'s value; the tuple has no column, so no arrow shows this borrow.)",
-        styled_name_html(name), if mutable { "mutably" } else { "immutably" }, tuple, styled_name_html(var)
+        "({0} {1} borrows the part of {2} that holds {3}; the tuple has no column, so no arrow shows this borrow.)",
+        styled_name_html(name), if mutable { "mutably" } else { "immutably" }, tuple, held
     )
 }
 

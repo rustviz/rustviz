@@ -54,6 +54,7 @@
 # d46r1 (cx-rv3-d46r1): regenerated: marks 215613 -> 215561 (34 fixtures fewer, 0 more), required 462995 -> 461910. Statements
 # with no column of their own moved off column dots onto call ƒ marks and return marks (per-mark judging skips `fn` elements).
 # intR51 (d46r1, d46r2, txfix21) Carrying marks 215969 -> 215917, required 463758 -> 462671. Call and return statements leave column marks for their own marks.
+# intR53 (txfix23, txfix24) Carrying marks unchanged. Required checks 462671 -> 462673 across 2357 fixtures. See the intR53 report for each change since intR51.
 adapter_loops_on_mut_1066	157	381
 advanced_deref	45	114
 advanced_deref2	25	64
@@ -842,7 +843,7 @@ exit_return_in_let_if	68	104
 exit_temporary_drops	64	132
 exit_unreachable_else	52	88
 ext_temp_in_some_or_array_1357	192	443
-extend_stores_borrow	47	135
+extend_stores_borrow	47	136
 extended_temp_block_branch_1383	183	383
 extended_temp_projection_1165	75	186
 extended_temporary	48	138
@@ -1052,7 +1053,7 @@ holder_moved	32	89
 holder_moved_borrow_1198_1199	214	471
 holder_moved_into_call_1448	110	332
 holder_mut_moved_by_pattern	42	91
-holder_occupancy_q_occ	106	252
+holder_occupancy_q_occ	106	251
 holder_reassign	29	79
 holder_ref_ends_first	48	136
 holder_ref_param_iter	20	62
@@ -1205,7 +1206,7 @@ known_bugs/1625_repoint_live_reborrow	79	199
 known_bugs/1626_repoint_return_let_else	179	334
 known_bugs/1627_closure_captures_review	74	169
 known_bugs/1627_closure_unique_capture	42	101
-known_bugs/1632_extend_field_loan	199	434
+known_bugs/1632_extend_field_loan	199	437
 known_bugs/1636_self_struct_update	132	238
 known_bugs/1637_drop_holder_return	113	208
 known_bugs/1638_borrow_ref_scrutinee	116	305
@@ -1233,7 +1234,7 @@ known_bugs/1686_match_unused_ref	69	154
 known_bugs/1686_move_after_loop	63	106
 known_bugs/1686_nested_chain	84	153
 known_bugs/1686_pattern_else_lender	51	95
-known_bugs/1689_kept_field_loans	687	1598
+known_bugs/1689_kept_field_loans	687	1601
 known_bugs/1694_nested_overlapping_loans	377	707
 known_bugs/1699_try_projected_place	262	508
 known_bugs/1700_promoted_named_constant	48	96
@@ -1259,9 +1260,9 @@ known_bugs/1791_short_circuit_reassignment	71	134
 known_bugs/1796_dead_loan_maybe_repoint	193	341
 known_bugs/1823_shared_ref_of_mut_hedge	343	916
 known_bugs/1823_shared_ref_of_mut_kinds	227	688
-known_bugs/1823_shared_ref_of_mut_siblings	614	1605
+known_bugs/1823_shared_ref_of_mut_siblings	614	1606
 known_bugs/call_slot_transfers_1898	257	619
-known_bugs/projected_receiver_loans_1898	234	539
+known_bugs/projected_receiver_loans_1898	234	534
 labeled_block_move_in_arm_1531	93	167
 labeled_block_pattern_1226	82	158
 labeled_block_value_1134	235	423
@@ -1441,7 +1442,7 @@ method_chain_temporaries	47	128
 method_named_like_var	19	51
 method_through_struct_ref_1216	35	99
 mixed_init_review_1902	387	543
-mixed_stored_loans_exit_1884	80	173
+mixed_stored_loans_exit_1884	80	172
 move_closure_copy_capture	58	140
 move_evaluation_review	143	317
 move_in_diverging_arm_reborrow_1537	65	133
@@ -1607,7 +1608,7 @@ p4_direct_holders	476	1354
 p4_indexed_holders	175	400
 p4_indexed_review	516	1302
 p4_iterator_review	253	499
-p4_iterator_storage	128	243
+p4_iterator_storage	128	242
 p4_join_review	514	834
 p4_loop_continuation	190	320
 p4_loop_review	380	636
@@ -1771,7 +1772,7 @@ return_if_value	76	150
 return_in_arm_drops	45	78
 return_in_loop_1020	199	418
 return_in_match_arm	38	90
-return_nested_place	87	230
+return_nested_place	87	229
 return_reborrow_tail_784	159	355
 return_ref_param_explicit	22	64
 return_ref_param_reborrow	40	112
@@ -1901,7 +1902,7 @@ rv3_issues/1625_repoint_with_live_reborrow	38	94
 rv3_issues/1626_let_else_repoint_return	57	116
 rv3_issues/1627_closure_unique_capture_of_mut_ref	27	71
 rv3_issues/1630_promoted_ok_in_if_arm	14	29
-rv3_issues/1632_extend_array_of_field_ref	30	61
+rv3_issues/1632_extend_array_of_field_ref	30	62
 rv3_issues/1633_mut_ref_coerced_shared_array	39	88
 rv3_issues/1634_unwrap_or_else_closure_ref	32	75
 rv3_issues/1635_transitive_outlives	19	50
@@ -1965,10 +1966,10 @@ rv3_issues/1686_e_nested_let_chains_body	44	113
 rv3_issues/1686_f_labeled_block_in_iflet_else	48	87
 rv3_issues/1687_mut_elem_reborrowed_returned_tuple	8	50
 rv3_issues/1688_field_mut_ref_coerced_shared_array	46	102
-rv3_issues/1689_extend_field_receiver	31	64
+rv3_issues/1689_extend_field_receiver	31	65
 rv3_issues/1689_extend_mixed_fields	33	82
 rv3_issues/1689_extend_mixed_tuple	28	75
-rv3_issues/1689_extend_ref_field	40	96
+rv3_issues/1689_extend_ref_field	40	97
 rv3_issues/1690_by_value_receiver_lifetime	32	80
 rv3_issues/1691_move_and_named_closure	59	161
 rv3_issues/1692_for_collect_through_shared_ref	22	56
@@ -2082,7 +2083,7 @@ rv3_issues/1793_for_loop_iterator_temp	12	28
 rv3_issues/1794_break_value_if_drops	34	73
 rv3_issues/1795_two_failing_guards_assign	37	60
 rv3_issues/1796_dead_loan_maybe_reassign	98	167
-rv3_issues/1797_aggregate_arg	25	60
+rv3_issues/1797_aggregate_arg	25	62
 rv3_issues/1798_try_after_extended_cow_temp	21	47
 rv3_issues/1799_if_let_guard_scrutinee_temp	31	39
 rv3_issues/1801_else_if_no_final_else_join	81	156
@@ -2141,7 +2142,7 @@ rv3_stacked_owner_title_1875	57	165
 rv3_table_titles_1848	300	573
 rv3_temporary_places	210	441
 rv3_temporary_review	178	435
-rv3_transfer_destinations_tr1	190	431
+rv3_transfer_destinations_tr1	190	430
 rv3_v2_iterator_contents	186	450
 rv3_v2_reference_contents	276	638
 rv3_value_origins	165	367
@@ -2281,7 +2282,7 @@ struct_variant_enum_907	33	61
 sync_lock_resource	41	87
 t2_result_targets	83	188
 take_and_return	18	50
-take_array_ref_arg	21	57
+take_array_ref_arg	21	58
 temp_ref_ends_one_row_1364	35	95
 temporary_cow_drop_1780	27	72
 temporary_drop_early_exit	139	199
@@ -2369,7 +2370,7 @@ var_named_like_fn	24	47
 var_named_like_method	14	40
 variablesMutability	9	21
 vec_closure_cleanup_1779	39	65
-vec_element_evaluation_1682	32	73
+vec_element_evaluation_1682	32	71
 vec_for_mut_deref	14	39
 vec_macro	3	8
 vec_macro_moves	55	150

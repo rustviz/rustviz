@@ -109,7 +109,7 @@ pub fn collect<'tcx>(
   facts: &BodyFacts,
   cols: &ColumnLookup,
 ) -> (Vec<ApproxNote>, std::collections::HashSet<DefId>) {
-  let mut ctx = Collector { tcx, mir_body, facts, cols, notes: Vec::new(), async_explained: std::collections::HashSet::new() };
+  let mut ctx = Collector { tcx, mir_body, facts, cols, notes: Vec::new(), tuple_elem_parts: BTreeMap::new(), or_bindings: BTreeMap::new(), async_explained: std::collections::HashSet::new() };
   let mut sites = Sites { exprs: Vec::new(), lets: Vec::new() };
   sites.visit_expr(hir_body.value);
   ctx.async_fn_notes(hir_body);
@@ -139,6 +139,13 @@ struct Collector<'a, 'tcx> {
   facts: &'a BodyFacts,
   cols: &'a ColumnLookup,
   notes: Vec<ApproxNote>,
+  /// txfix23 (C059): each tuple-element borrow note's binding, kind and
+  /// moved variable, by its text, until `tuple_elem_borrow_notes` merges
+  /// an or-pattern's alternatives.
+  tuple_elem_parts: BTreeMap<String, (String, bool, String)>,
+  /// txfix23 (C059): the declared HIR id of each name an or-pattern's
+  /// first alternative binds, for the same name in a later alternative.
+  or_bindings: BTreeMap<String, HirId>,
   /// The async fns and async blocks whose omitted body a note explains.
   async_explained: std::collections::HashSet<DefId>,
 }
@@ -465,8 +472,27 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
     };
     let Some(_) = self.literal_elems(scrutinee) else { return };
     let tuple = self.tuple_scrutinee_text(scrutinee);
+    let from = self.notes.len();
+    self.or_bindings.clear();
     for pat in pats {
       self.walk_tuple_pat(scrutinee, pat, &tuple);
+    }
+    // (txfix23 C059: one binding of every alternative of an or-pattern,
+    // `(Some(ref x), _) | (_, Some(ref x))`, borrows a's part or b's: one
+    // note naming each, not the first alternative's alone.)
+    let pushed: Vec<ApproxNote> = self.notes.drain(from..).collect();
+    let mut merged: Vec<(u64, usize, String, bool, Vec<String>)> = Vec::new();
+    for note in pushed {
+      let ApproxNote::SourceRow { hash, line, event: NoteEvent::Borrow, text } = note else { self.notes.push(note); continue };
+      let Some((name, mutable, var)) = self.tuple_elem_parts.remove(&text) else { self.notes.push(ApproxNote::SourceRow { hash, line, event: NoteEvent::Borrow, text }); continue };
+      match merged.iter_mut().find(|m| m.0 == hash && m.1 == line && m.2 == name && m.3 == mutable) {
+        Some(m) => if !m.4.contains(&var) { m.4.push(var) },
+        None => merged.push((hash, line, name, mutable, vec![var])),
+      }
+    }
+    for (hash, line, name, mutable, vars) in merged {
+      let text = hover_messages::approx_note_tuple_elem_borrow(&name, &vars, &tuple, mutable);
+      self.notes.push(ApproxNote::SourceRow { hash, line, event: NoteEvent::Borrow, text });
     }
   }
 
@@ -592,9 +618,15 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
     }
     let Some(src_var) = self.moved_source_var(expr) else { return };
     pat.walk_always(|p| {
-      let PatKind::Binding(BindingMode(ByRef::Yes(_, mutbl), _), ..) = p.kind else { return };
-      let Some((hash, name)) = self.column_of_binding(p.hir_id) else { return };
-      let Some(&local) = self.facts.bindings.declarations.get(&p.hir_id) else { return };
+      let PatKind::Binding(BindingMode(ByRef::Yes(_, mutbl), _), _, ident, _) = p.kind else { return };
+      // (txfix23 C059: a later or-pattern alternative's binding of the
+      // same name is the first alternative's variable, whose HIR id is the
+      // declared one.)
+      let hir_id = if self.facts.bindings.declarations.contains_key(&p.hir_id) { p.hir_id }
+        else if let Some(&first) = self.or_bindings.get(ident.as_str()) { first } else { return };
+      self.or_bindings.entry(ident.as_str().to_owned()).or_insert(hir_id);
+      let Some((hash, name)) = self.column_of_binding(hir_id) else { return };
+      let Some(&local) = self.facts.bindings.declarations.get(&hir_id) else { return };
       // Confirm in MIR that this binding holds a borrow of a temporary local
       // (not a direct borrow of a user variable).
       let borrows_temp = self.facts.loans.iter().any(|loan| {
@@ -604,7 +636,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
       if !borrows_temp {
         return;
       }
-      let text = hover_messages::approx_note_tuple_elem_borrow(&name, &src_var, tuple, mutbl == Mutability::Mut);
+      let text = hover_messages::approx_note_tuple_elem_borrow(&name, std::slice::from_ref(&src_var), tuple, mutbl == Mutability::Mut);
+      self.tuple_elem_parts.insert(text.clone(), (name.clone(), mutbl == Mutability::Mut, src_var.clone()));
       let line = span_to_line(&self.mir_body.local_decls[local].source_info.span, &self.tcx);
       self.notes.push(ApproxNote::SourceRow { hash, line, event: NoteEvent::Borrow, text });
     });

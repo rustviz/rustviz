@@ -574,8 +574,14 @@ pub(crate) fn display_loan_sources(
                 .as_ref()
                 .map(hover_messages::projected_place_html)
                 .or_else(|| {
+                    // (txfix23 C014: a coercion through a reference the
+                    // student wrote, `holder(r3)` with `r3: &Box<String>`
+                    // (MIR `&**r3`), borrows the data behind it: rustc
+                    // accepts `r3 = &other;` while the loan is live.)
                     loan.reference_phrase.as_ref().filter(|_| loan.deref_coercion)
-                        .map(crate::facts::place_wording::PlacePhrase::to_html)
+                        .map(|written| if loan.through.as_deref() == Some(written.to_plain().as_str()) {
+                            crate::facts::place_wording::data_behind(&written.to_html())
+                        } else { written.to_html() })
                         .or_else(|| display_place(function, &loan.lender, loan.lender_place.as_ref(), columns)
                             .map(|p| styled_name_html(&p)))
                 })

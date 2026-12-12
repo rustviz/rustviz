@@ -665,6 +665,12 @@ pub(crate) struct Rejoin {
     pub row: usize,
     /// `draw_model::branch_key` of the branch it joins, when it is one.
     pub branch: Option<BranchId>,
+    /// txfix23 (C026): the MIR point where the loan is lent again, so a
+    /// join mark that isn't a written branch's (the entry of an `else`
+    /// two failed tests reach) is found by its location, not by `row`,
+    /// which is that point's span's row.
+    #[serde(skip)]
+    pub at: rustc_middle::mir::Location,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1373,11 +1379,21 @@ fn resolve_end_reason<'tcx>(ctx: &ResolveCtx<'_, 'tcx>) -> EndReason {
                 return None;
             }
             if !ctx.ev.end_places.iter().any(|p| p.matches(ctx.tcx, source)) { return None; }
-            let (name, _) = resolved_place_label(ctx.tcx, ctx.body, ctx.facts, a.0)?;
+            // (txfix23 C078: a borrow of the holder into a temporary that the
+            // block then reborrows into a named place, `_18 = &y; rx =
+            // &(*_18)` for `else { &y }`: that place borrows the holder.)
+            let dest = if matches!(&a.1, Rvalue::Ref(..)) && resolved_place_label(ctx.tcx, ctx.body, ctx.facts, a.0).is_none() && a.0.projection.is_empty() {
+                ctx.body[ctx.at.block].statements[ctx.at.statement_index + 1..].iter().find_map(|st| match &st.kind {
+                    StatementKind::Assign(b) if matches!(&b.1, Rvalue::Ref(_, _, p) if p.local == a.0.local && p.projection.as_slice() == [ProjectionElem::Deref])
+                        || matches!(&b.1, Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) if *p == a.0) => Some(b.0),
+                    _ => None,
+                }).unwrap_or(a.0)
+            } else { a.0 };
+            let (name, _) = resolved_place_label(ctx.tcx, ctx.body, ctx.facts, dest)?;
             // (txfix13 item 5: the source is the holder itself, so a borrow
             // of it, `&mut z`, makes a reference to the holder, not a copy
             // of its reference: the holder keeps its reference.)
-            if matches!(&a.1, Rvalue::Ref(..)) { return Some(EndReason::BorrowedBy(vec![EndPlace::new(ctx.tcx, a.0, name)])); }
+            if matches!(&a.1, Rvalue::Ref(..)) { return Some(EndReason::BorrowedBy(vec![EndPlace::new(ctx.tcx, dest, name)])); }
             Some(EndReason::ForwardedTo(vec![EndPlace::new(ctx.tcx, a.0, name)]))
         });
         forwarded.unwrap_or(EndReason::HolderStopsUsing)
@@ -1680,6 +1696,7 @@ pub(super) fn resolve<'tcx>(
                 row: join.and_then(|(_, j)| j.continuation_row).unwrap_or_else(||
                     tcx.row_of(body.source_info(point).span.source_callsite()).0),
                 branch: join.map(|(id, _)| crate::facts::draw_model::branch_key(*id)),
+                at: point,
             }
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
