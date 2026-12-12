@@ -1067,7 +1067,8 @@ impl<'a> Ctx<'a> {
                     let built = construction.filter(|c| c.parts.iter().all(crate::facts::draw_model::transfers::Part::named))
                         .map(|c| if resource { format!("owns a resource: {}", construction_value(resource, c)) }
                             else { format!("is {}", construction_value(resource, c)) });
-                    let holds = built.or_else(|| staged_holds(self.table, self.body.function, self.rap, after_cell))
+                    let holds = built.or_else(|| staged_holds(self.table, self.body.function, self.rap, after_cell,
+                        construction.is_none() && stored_only_when_present(self.place, &b.leg, b.row)))
                         .or_else(|| result.is_some().then(||
                             if self.binding_value(local).0 == Some("owns a resource") { format!("is the resource {call} returns") }
                             else { format!("is the value {call} returns") }));

@@ -8192,7 +8192,24 @@ fn binding_value(rap: &ResourceAccessPoint, copy: bool) -> (Option<&'static str>
 /// S2: what a staged value that holds references (not a reference itself)
 /// keeps borrowed, as "holds references to s": its cell's loans, each said
 /// by its lender (a reborrow through its own).
-fn staged_holds(table: &StateTable, function: FunctionStart, rap: &ResourceAccessPoint, cell: Option<&crate::facts::table::Cell>) -> Option<String> {
+/// geo11 item 5 (C070): whether every reference the place stores at `row`
+/// on `leg` is in an optional component (a `Some` payload): a value whose
+/// variant the facts don't give, `break choice` after `let choice = if flag
+/// { Some(child) } else { None }`, holds those references only when present.
+/// (Not a value built here, `Some(&s)`: its variant is the one written; the
+/// caller doesn't ask then.)
+pub(super) fn stored_only_when_present(place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize) -> bool {
+    let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
+    place.carried_contents.get(&(leg.to_owned(), row))
+        .or_else(|| carried.and_then(|from| place.carried_contents.get(&(leg.to_owned(), from))))
+        .is_some_and(|stored| !stored.is_empty() && stored.iter().all(|c| c.optional))
+}
+
+/// What a staged value holds, from its cell's loans ("holds references to
+/// the data behind r"). `when_present` (`stored_only_when_present`): the
+/// value isn't one built here and can be `None`, so it may hold them (geo11,
+/// C070). A stroke over an arm's own value doesn't hedge.
+fn staged_holds(table: &StateTable, function: FunctionStart, rap: &ResourceAccessPoint, cell: Option<&crate::facts::table::Cell>, when_present: bool) -> Option<String> {
     let cell = cell.filter(|c| !rap.is_ref() && !c.holds.is_empty())?;
     let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(function, l)).collect();
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
@@ -8212,7 +8229,43 @@ fn staged_holds(table: &StateTable, function: FunctionStart, rap: &ResourceAcces
     }
     // (A value that needs drop owns a resource besides, INIT.R1.)
     let owns = table.column_value_type(function, &cell.place).is_some_and(|t| t.resource);
-    (!names.is_empty()).then(|| format!("{}holds references to {}", if owns { "owns a resource and " } else { "" }, names.join(" and ")))
+    let holds = if when_present { "may hold references to" } else { "holds references to" };
+    (!names.is_empty()).then(|| format!("{}{holds} {}", if owns { "owns a resource and " } else { "" }, names.join(" and ")))
+}
+
+/// Whether a partly moved stroke at `row` on `leg` (in `state`) holds no
+/// resource, so is drawn as a value that may have been moved is, never in
+/// the owner's style, which says it holds its resource:
+/// - an enum whose payload may have been moved out (`opt` after a `match`
+///   that moves it on one arm, `Cell::unnamed_maybe`);
+/// - (bkcrop1) an enum whose payload was moved out on every path with
+///   nothing left that has a destructor to run, an `if let Some(n) = name`
+///   arm or the line after a `let Some(x) = s else`: a part with no name,
+///   `Parts` lists none, and `Cell::partial_without_drop`, `state.rs`. A
+///   payload moved out of a variant with another field that owns one,
+///   `Both(a, b)`, keeps the owner's style, as does a struct or tuple with
+///   such an enum field: it still owns its other fields;
+/// - a stroke after an entry join some way into which leaves the place
+///   whole (`entry_join_maybe`);
+/// - (lv1 item 3) one whose part an or-pattern's alternative moved
+///   (`alternative_part_moved`).
+///
+/// `ends_in_drop`: the stroke ends in a drop of what may be left (D5's drop
+/// flag). Only an enum whose gone parts are all payload
+/// (`Cell::enum_payload_part`, geo11 item 2) is then drawn so: a struct or
+/// tuple keeps the owner's style, it still owns its other fields.
+///
+/// The span strokes and (geo11) the jump strokes ask this of their cell
+/// (`stroke_cell`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn partly_holds_no_resource(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
+    leg: &Leg, row: usize, state: &Permission, lane_of: &dyn Fn(&Leg, usize) -> Leg, source: Option<&Leg>, entering: bool, gives_value: bool,
+    ends_in_drop: bool) -> bool {
+    stroke_cell(body, table, place, leg, row, state, lane_of, source, entering, gives_value)
+        .and_then(|o| o.cell.ok()).filter(|c| !ends_in_drop || c.enum_payload_part).is_some_and(|c| c.init == crate::facts::table::Init::Partly && c.unnamed_maybe
+            || c.init == crate::facts::table::Init::Partly && c.parts.as_ref().is_none_or(|parts| parts.moved.is_empty() && parts.maybe.is_empty())
+                && (c.partial_without_drop || entry_join_maybe(body, table, place, leg, row, lane_of))
+            || c.init == crate::facts::table::Init::Partly && alternative_part_moved(body, place, row))
 }
 
 /// intK (D36 follow-up): whether a stroke at `row` on `leg` follows an
@@ -8643,7 +8696,7 @@ fn stroke_title_inner(
                 Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
                 Some(lenders) => Some(format!("is a {kind} reference to {}", lenders.into_iter().collect::<Vec<_>>().join(" or "))),
                 None => staged_holds(table, body.function, rap,
-                        stroke_cell(body, table, place, leg, row, state, lane_of, source, entering, gives_value).and_then(|o| o.cell.ok()))
+                        stroke_cell(body, table, place, leg, row, state, lane_of, source, entering, gives_value).and_then(|o| o.cell.ok()), false)
                     .or_else(|| binding_value(rap, copy).0.map(str::to_owned)),
             };
             let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init);

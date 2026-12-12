@@ -782,15 +782,35 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         // and the renderer draws it so, `single/render.rs`. Not a struct or
         // tuple one of whose fields is such an enum: it still owns its
         // other fields.)
+        // (geo11: a moved part may lie deeper in the variant's payload,
+        // field 0 of a `Some((String, i32))`, `let Some((a, n)) = p`: up to
+        // the place through fields and variants only, never through a
+        // `Box`'s deref, whose allocation the place still owns. What is
+        // left having nothing to drop is `rest_how`'s, below.)
+        let in_payload = |m: &MovePathIndex| {
+            let mut at = *m;
+            loop {
+                let Some(parent) = move_data.move_paths[at].parent else { break false };
+                if !matches!(move_data.move_paths[at].place.projection.last(),
+                    Some(rustc_middle::mir::ProjectionElem::Field(..) | rustc_middle::mir::ProjectionElem::Downcast(..))) { break false; }
+                if parent == *mpi { break true; }
+                at = parent;
+            }
+        };
+        let is_enum = place.ty(body, tcx).ty.ty_adt_def().is_some_and(|def| def.is_enum());
+        // (geo11 item 2: an enum whose moved or maybe-moved parts all lie in
+        // its payloads, `opt` after `else if let Some(x) = opt { .. }`: the
+        // renderer draws it as a value that may have been moved is, up to a
+        // scope end whose drop flag drops what may be left; a struct or
+        // tuple keeps the owner's style there, it still owns its other
+        // fields.)
+        if is_enum && (w == "partly" || w == "own") && !(s.sub_moved.is_empty() && s.sub_maybe.is_empty())
+            && s.sub_moved.iter().chain(s.sub_maybe.iter()).all(&in_payload) {
+            st.enum_payload_part.insert(name.clone());
+        }
         if w == "partly" && s.sub_maybe.is_empty() && !s.sub_moved.is_empty()
-            && place.ty(body, tcx).ty.ty_adt_def().is_some_and(|def| def.is_enum())
-            && s.sub_moved.iter().all(|m| {
-                // (through the variant's own move path, `(s as Some)`)
-                let parent = move_data.move_paths[*m].parent;
-                let parent = parent.filter(|p| matches!(move_data.move_paths[*p].place.projection.last(),
-                    Some(rustc_middle::mir::ProjectionElem::Downcast(..)))).map_or(parent, |p| move_data.move_paths[p].parent);
-                parent == Some(*mpi)
-            })
+            && is_enum
+            && s.sub_moved.iter().all(&in_payload)
             && rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
                 && rest_how(&mut rt, &rt_exits, after, rm) == DropHow::NothingToDrop) {
             st.partial_without_drop.insert(name.clone());

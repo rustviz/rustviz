@@ -1581,6 +1581,12 @@ pub struct State {
     /// was moved out on every path (`state.rs`).
     #[serde(skip)]
     pub partial_without_drop: BTreeSet<String>,
+    /// geo11: an enum every moved or maybe-moved part of which lies inside
+    /// its own variants' payloads (`(o as Some).0`, at any depth through
+    /// fields and variants): a part of it gone is its payload, and nothing
+    /// outside the payload is left to own (`state.rs`).
+    #[serde(skip)]
+    pub enum_payload_part: BTreeSet<String>,
     /// For a possibly empty place, a later assignment before scope exit on
     /// every (true) or only some (false) continuing runtime paths.
     #[serde(skip)]
