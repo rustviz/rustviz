@@ -2165,6 +2165,15 @@ fn emit_lane_span_segments(
             } else if jumped.is_empty() { crate::svg_generator::hover_messages::jump_stroke_note(&[(from + 1, to - 1)], &unreachable) }
             else { crate::svg_generator::hover_messages::jump_stroke_note(&jumped, &unreachable) };
             let title = format!("{}. {}", base.trim_end_matches('.'), note);
+            // (geo11 item 2: a jump's stroke is drawn as the span's stroke
+            // would be, `partly_holds_no_resource`: an enum whose payload
+            // may have been moved out holds no resource for sure, never in
+            // the owner's style. Its title is the state's, as before.)
+            let shown_state = if state.partial && !rap.is_ref()
+                && partly_holds_no_resource(body, &vd.state_table, place, lane, from, state, &lane_of_cell, Some(&span.leg), false, false,
+                    at.get(&(lane.clone(), to)).is_some_and(|e| e.drop)) {
+                State::FullPrivilege { s: LineState::Uninit }
+            } else { shown_state };
             let pieces = [(x_in, y1, jx, y1 + SLANT, title.clone()), (jx, y1 + SLANT, jx, y2 - SLANT, title.clone()), (jx, y2 - SLANT, x_out, y2, title.clone())];
             // (geoM: a `break`'s path is one path of a conditional,
             // drawn beside the lane: a branch line, on the trunk too.)
@@ -2376,26 +2385,21 @@ fn emit_lane_span_segments(
             // that may have been moved is: never in the owner's style,
             // which says it holds its resource. A struct a field of
             // which may have been moved keeps the owner's: it still
-            // owns its other fields; so does one whose stroke ends in
-            // a drop of what may be left, D5's drop flag.)
+            // owns its other fields.)
+            // (geo11 item 2: so is such an enum whose stroke ends in a drop
+            // of what may be left, D5's drop flag, `o` at its scope end after
+            // `else if let Some(x) = o`: on the stroke it may hold nothing,
+            // as its title says, and a value that may have been moved whole
+            // is drawn so up to such a drop too, `state_of`. The end dot
+            // says what the drop flag drops. Not a struct, tuple or array
+            // there: `Cell::enum_payload_part`.)
             // (lv1 item 3: so is one whose part an or-pattern's alternative
             // moved, `(Some(x), _) | (_, Some(x))`: only the alternative that
             // matches runs, so t.1 may have been moved, as its title says,
             // though the row's cell, the second alternative's, has it moved.)
-            let maybe_part = !rap.is_ref() && !at.get(&(lane.clone(), q)).is_some_and(|e| e.drop) && stroke_cell(body, &vd.state_table, place, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value)
-                // (bkcrop1: so is an enum whose payload was moved out on
-                // every path with nothing left that has a destructor to run,
-                // an `if let Some(n) = name` arm or the line after a `let
-                // Some(x) = s else`: a part with no name, `Parts` lists none,
-                // and `Cell::partial_without_drop`, `state.rs`. It holds no
-                // resource; the owner's style said it did. A payload moved
-                // out of a variant with another field that owns one,
-                // `Both(a, b)`, keeps it, as does a struct or tuple with such
-                // an enum field: it still owns its other fields.)
-                .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Partly && c.unnamed_maybe
-                    || c.init == crate::facts::table::Init::Partly && c.parts.as_ref().is_none_or(|parts| parts.moved.is_empty() && parts.maybe.is_empty())
-                        && (c.partial_without_drop || entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell))
-                    || c.init == crate::facts::table::Init::Partly && alternative_part_moved(body, place, p));
+            let maybe_part = !rap.is_ref()
+                && partly_holds_no_resource(body, &vd.state_table, place, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value,
+                    at.get(&(lane.clone(), q)).is_some_and(|e| e.drop));
             for (x1, y1, x2, y2, title, part_state) in parts {
                 let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                 let mark = stroke_mark(recording, body_ix, hash, lane, p, q, Some(&part_state), None);

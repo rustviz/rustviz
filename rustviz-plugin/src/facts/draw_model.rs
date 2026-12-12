@@ -4492,9 +4492,36 @@ pub(crate) fn plan_branches(
         });
         let one_arm_runs = live_arm.is_some_and(|live| leaving(live) || written_leaving(live) || join_cells.get(&key).is_none_or(|cell|
             arm_cells.get(&(key.clone(), live)).and_then(|(_, exit)| exit.as_ref()) == Some(cell)));
+        // geo11 item 3 (C100): a place every arm of which ends on the
+        // branch's fork row, with nothing else of the place's inside, is
+        // not divided by it: a temporary made in the first operand of `&&`
+        // or `||` (`label().len() > 0 && n > 0`) is dropped on both edges
+        // out of that operand's test, before either arm's code runs. Each
+        // path ends it there, the same way, so it ends on the one lane;
+        // forked, each arm's stroke said the temporary hadn't been made
+        // yet, or might hold no value, on rows where it is already gone.
+        let ends_at_split = fork.is_some_and(|f| {
+            let dead = routes.dead_arms.get(&key);
+            let live: Vec<usize> = (0..all_count).filter(|i| dead.is_none_or(|d| !d.contains(i))).collect();
+            let inside: Vec<&ModelBoundary> = boundaries.iter().filter(|b| !structural(b) && through(&b.leg, &key)
+                && (!b.effects.is_empty() || part_moved_out(b) || attached(b) || moved_with_parent(b))).collect();
+            let ends = |b: &ModelBoundary| b.row == f && !b.effects.is_empty()
+                && b.effects.iter().all(|e| matches!(e, EffectKind::TempDrop | EffectKind::Drop | EffectKind::StorageDead | EffectKind::ScopeEnd));
+            live.len() >= 2 && !inside.is_empty() && inside.iter().all(|b| ends(b))
+                // (Each arm ends it, or is entered with it already ended: the
+                // `||` form's `else`, reached only after the first operand's
+                // false edge dropped it, `label().is_empty() || n > 0`. Not
+                // an arm with no leg of its own: it is drawn on the lane the
+                // branch leaves, which may still hold the value.)
+                && live.iter().all(|&i| inside.iter().any(|b| leg_arm_list(&b.leg).contains(&(key.clone(), i)))
+                    || legs.iter().any(|(l, _)| leg_arm_list(l).contains(&(key.clone(), i)))
+                        && legs.iter().filter(|(l, _)| leg_arm_list(l).contains(&(key.clone(), i))).all(|(_, ivs)| ivs.iter().all(|iv| !live_value(&iv.state))))
+                && legs.iter().filter(|(l, _)| through(l, &key)).all(|(_, ivs)| ivs.iter().filter(|iv| iv.from > f).all(|iv| !live_value(&iv.state)))
+        });
         let (forks, why) = if loop_heads.contains(&key) { (false, "a for loop's head") }
             else if one_arm_runs { (false, "only one arm runs") }
             else if one_path { (false, "one path goes on") }
+            else if ends_at_split { (false, "every arm ends it where it divides") }
             else if fork == join && !arms_after { (false, "no rows for its arms") }
             // (lfN: by the branch as well as by its join's row, which another
             // branch's join can share: a `?` inside a loop ends on the

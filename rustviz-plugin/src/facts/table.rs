@@ -127,6 +127,8 @@ pub struct Cell {
     /// Moved on every path that runs, yet borrow checking sees "maybe".
     pub borrowck_maybe: bool,
     pub partial_without_drop: bool,
+    /// geo11: `State::enum_payload_part`.
+    pub enum_payload_part: bool,
     pub reassigned: Option<bool>,
     pub unwind_before_write: bool,
     pub moved_in_arm: bool,
@@ -978,6 +980,7 @@ impl StateTable {
                         own.assigned_on_running_paths = n.assigned_on_running_paths;
                         own.borrowck_maybe = n.borrowck_maybe;
                         own.partial_without_drop = n.partial_without_drop;
+                        own.enum_payload_part = n.enum_payload_part;
                         own.reassigned = n.reassigned;
                         own.unwind_before_write = n.unwind_before_write;
                     }
@@ -1324,6 +1327,7 @@ fn cells_of(st: &State) -> Cells {
                 assigned_on_running_paths: st.assigned_on_running_paths.contains(col),
                 borrowck_maybe: st.borrowck_maybe.contains(col),
                 partial_without_drop: st.partial_without_drop.contains(col),
+                enum_payload_part: st.enum_payload_part.contains(col),
                 reassigned: st.reassigned.get(col).copied(),
                 unwind_before_write: st.unwind_before_write.contains(col),
                 moved_in_arm: st.moved_in_arm.contains(col),

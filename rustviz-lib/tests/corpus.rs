@@ -67043,7 +67043,10 @@ fn contract_audited_records_mf3() {
         ("known_bugs/1823_shared_ref_of_mut_siblings", "a12", 119, "dot"),
         ("call_while_shared", "v", 13, "line"),
         ("pattern_columns_lenders_1201_1222", "x", 27, "dot"),
-        ("unbound_temporary", "(temporary 6)", 30, "branch_line"),
+        // (geo11 item 3: `if make().len() > 5` drops its temporary on both
+        // edges out of the test, before either branch runs, so it no longer
+        // forks into the branches: its made-and-dropped dot is the mark.)
+        ("unbound_temporary", "(temporary 6)", 30, "dot"),
     ] {
         let rv = run_with_local_backend(fixture);
         let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
@@ -77865,4 +77868,73 @@ fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
         &["c no longer points to x"]);
     cn2_pin("match_guard_assigns_ref_603", "t@L9-10:branch_line:partial_privilege",
         &["r no longer points to t, but the borrow checker still keeps t's resource immutably borrowed while r is in use"], &[]);
+}
+
+// geo11 item 1: `let Some((a, n)) = p else { return }` on `p:
+// Option<(String, i32)>` moves the String out of field 0 of the payload; the
+// i32 has no destructor, so nothing with one is left (p's scope end: "No
+// resource is dropped"). p holds no resource, so its line is drawn in the
+// no-resource style, as bkcrop1 does for a payload moved whole; base drew it
+// in the owner's style. (The one-row slants into let-chain arms in the same
+// class are not changed: see the geo11 report.)
+#[test]
+fn geo11_nested_payload_move_holds_no_resource() {
+    let svg = run_with_local_backend("known_bugs/1594_let_else_one_line_binds_at_join").timeline_panel_string();
+    let p = tooltip_of_id(&svg, "p@L41-43:line:full_privilege_uninit").expect("p after its payload's String moved, no-resource style");
+    assert!(p.contains("Part of p was moved out"), "{p}");
+    assert!(!common::svg::has_id(&svg, "p@L41-43:line:full_privilege", true), "p in the owner's style");
+    let end = tooltip_of_id(&svg, "p@L43:dot:owner_go_out_of_scope").expect("p's scope end");
+    assert!(end.contains("No resource is dropped"), "{end}");
+}
+
+// geo11 item 2: an enum whose payload may have been moved out is drawn as a
+// value that may have been moved is, up to its scope end too, where a drop
+// flag drops what may be left (`o: Option<String>` after `else if let
+// Some(x) = o { .. }`; `opts` around dead code). Its own tooltip says "may
+// have been moved out"; base drew it in the owner's style.
+#[test]
+fn geo11_maybe_moved_payload_to_scope_end() {
+    let svg = run_with_local_backend("rv3_issues/1598_else_if_let_implicit_else").timeline_panel_string();
+    let o = tooltip_of_id(&svg, "o@L5-7:line:full_privilege_uninit").expect("o after the join in the maybe style");
+    assert!(o.contains("Part of o may have been moved out"), "{o}");
+    assert!(!common::svg::has_id(&svg, "o@L5-7:line:full_privilege", true), "o in the owner's style");
+    let svg = run_with_local_backend("edition2024/dead_else_review_1873").timeline_panel_string();
+    let opts = tooltip_of_id(&svg, "opts@L45-48:line:full_privilege_uninit").expect("opts's jump stroke in the maybe style");
+    assert!(opts.contains("Part of opts may have been moved out"), "{opts}");
+    assert!(!common::svg::has_id(&svg, "opts@L45-48:line:full_privilege", true), "opts's jump stroke in the owner's style");
+}
+
+// geo11 item 3 (C100): a temporary made in the first operand of `&&` / `||`
+// is dropped on both edges out of that operand's test (MIR of
+// xml_operand_tooltip_1049: `drop(_6)` in bb3 and bb9, the two targets of
+// `switchInt(move _3)`), before either branch runs. Its lane ends at L11;
+// base forked it into the branches, whose strokes said it "hasn't been made
+// yet" and that the borrow checker "can't prove that (temporary) holds a
+// value", both false there.
+#[test]
+fn geo11_short_circuit_temporary_ends_in_its_operand() {
+    for (fixture, ids) in [
+        ("xml_operand_tooltip_1049", &["(temporary)@L11:"][..]),
+        ("geo11_short_circuit_temporaries", &["(temporary)@b4_p0@L10:", "(temporary)@b5_p1@L16:"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for id in ids {
+            assert!(!common::svg::has_id(&svg, &format!("{id}branch_line"), false), "{fixture}: {id} forks into the branches");
+            assert!(common::svg::has_id(&svg, &format!("{id}dot:acquire+temporary_drop"), false), "{fixture}: {id} made and dropped on one dot");
+        }
+        for (id, tip, ..) in rv_elements_by_id(&svg, "(temporary)") {
+            assert!(!tip.contains("hasn't been made yet") && !tip.contains("can't prove that") && !tip.contains("may have no value"), "{fixture}: {id}: {tip}");
+        }
+    }
+}
+
+// geo11 item 5 (C070): `break choice` where `choice` is `Some(child)` on
+// one path and `None` on the other: the loop's value holds the reference
+// only when it is `Some`, so it "may hold" references to the data behind r.
+#[test]
+fn geo11_loop_value_may_hold_references() {
+    let svg = run_with_local_backend("reference_arm_privileges_1962").timeline_panel_string();
+    let held = tooltip_of_id(&svg, "held@b5_p1@L43:dot:staged_init").expect("held's staged init");
+    assert!(held.contains("The loop's value may hold references to the data behind"), "{held}");
+    assert!(!held.contains("The loop's value holds references"), "{held}");
 }
