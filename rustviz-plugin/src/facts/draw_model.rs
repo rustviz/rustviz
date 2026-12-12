@@ -5232,6 +5232,10 @@ pub(crate) struct InventoryTransfer {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    /// hfix1 C4: which variables rustc counts as used after each row, and
+    /// which hold each loan (`NllRows`).
+    #[serde(skip)]
+    pub(crate) nll_rows: crate::facts::nll_uses::NllRows,
     #[serde(skip)]
     pub(crate) place_words: BTreeMap<PlaceId, String>,
     #[serde(skip)]

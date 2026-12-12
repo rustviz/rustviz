@@ -1099,8 +1099,33 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                 }
             }
         }
+        // (hfix1 C4: a cell's holders are the variables rustc counts as
+        // using the loan after the cell's exits (`NllRows::used_from`, by
+        // location: before them, for a cell before its row), not one whose
+        // origin still has the loan there with no use left (`pair` after
+        // `let Some((x, y)) = pair` copied its references into x and y):
+        // the variables stored by then that use it later replace it.)
+        let nll_rows = &self.pol_data.nll_rows;
+        let nll_after = nll_rows.tracks(l.loan);
+        // (Only a variable that has a value there: an arm's binding not yet
+        // bound, `x2` of `Some(x2) => {}`, stays, for the renderer to say
+        // what keeps the loan until then, "o stays borrowed while the
+        // match uses it", `holder_never_uses`.)
+        let unused = |local: Local| nll_after && nll_rows.names.contains_key(&local)
+            && exits.iter().all(|e| nll_rows.stored_by(*e, local, !after) && !nll_rows.used_from(*e, local, !after));
+        let keepers: Vec<Local> = if nll_after {
+            exits.iter().flat_map(|e| nll_rows.keepers_at(l.loan, *e, !after, &|x| unused(x) || l.columns.iter().any(|c| c.local == x)))
+                .collect::<BTreeSet<_>>().into_iter().collect()
+        } else { Vec::new() };
+        let stale = unused;
+        if now.iter().any(|h| stale(h.local)) {
+            now.retain(|h| !stale(h.local));
+            for k in &keepers { if !now.iter().any(|h| h.local == *k) { now.push(PlaceId::local(*k)); } }
+        }
         let first = loan_holder(l);
         let primary = primary_holder(l);
+        let primary_stale = primary.as_ref().is_some_and(|h| stale(h.local));
+        let primary = primary.filter(|_| !primary_stale);
         // (fubatch1 item 1: the borrow checker's holders after a store
         // through a reference into a holder, `mem::swap(&mut r1, &mut
         // r2)`, `*r2 = &mut b`: both lifetimes keep both loans, but the
@@ -1131,7 +1156,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let holding = if rewritten {
             now.iter().find(|h| contains(h) == Some(true)).or_else(|| now.iter().find(|h| Some(*h) != primary.as_ref())).cloned()
         } else { None };
-        let use_primary = holding.is_none() && (now.is_empty() || primary.as_ref().is_some_and(|h| now.contains(h)));
+        let use_primary = holding.is_none() && !primary_stale && (now.is_empty() || primary.as_ref().is_some_and(|h| now.contains(h)));
         let shown = holding.or_else(|| now.first().cloned());
         let holder_place = if use_primary { primary } else { shown.clone() };
         let holder = if use_primary { first } else { shown.as_ref().and_then(|h| holder_label(h)).unwrap_or_default() };
@@ -1201,6 +1226,16 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                     current.insert(label);
                     current_places.insert(direct.clone());
                 }
+            }
+        }
+        if current_places.iter().any(|p| stale(p.local)) {
+            current_places.retain(|p| !stale(p.local));
+            current.retain(|n| st.locals.get(n.split(['.', '[']).next().unwrap_or(n)).copied().flatten().is_none_or(|local| !stale(local)));
+            for k in &keepers {
+                let Some(n) = cx.names.locals.get(k) else { continue };
+                if st.locals.get(n) != Some(&Some(*k)) || st.state.get(n) != Some(&"own") { continue; }
+                current.insert(n.clone());
+                current_places.insert(PlaceId::local(*k));
             }
         }
         // A two-phase `&mut` before its activation only reserves the

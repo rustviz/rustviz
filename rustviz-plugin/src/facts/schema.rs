@@ -353,6 +353,10 @@ impl DropHow {
 
 #[derive(Serialize)]
 pub struct BodyFacts {
+    /// hfix1: which variables rustc's facts count as used after each row,
+    /// and which hold each loan (`NllRows`).
+    #[serde(skip)]
+    pub(crate) nll_rows: crate::facts::nll_uses::NllRows,
     /// The MIR result can carry a non-static lifetime back to the caller.
     #[serde(skip)]
     pub(crate) borrowed_result: bool,

@@ -2853,8 +2853,16 @@ impl<'a> Ctx<'a> {
             // (The loan facts stay: what y refers to stays
             // borrowed while x is in use, D36.)
             let how = if mutable { "mutably" } else { "immutably" };
-            let text = format!("{}; what {} points to stays {how} borrowed while {} is in use",
-                copied_reference_text(self.body, y, *y_local, holder_word, *x_local, b.row), styled_name_html(y), styled_name_html(holder_word));
+            let copy = copied_reference_text(self.body, y, *y_local, holder_word, *x_local, b.row);
+            // (hfix1 C4: a copy rustc's facts never use again, `a = b;` as a
+            // function's last statement, keeps nothing borrowed after it:
+            // the loan lasts up to this read of y.)
+            let nr = &self.body.model.nll_rows;
+            let text = if nr.names.contains_key(x_local) && !nr.used_after(b.row, *x_local, true) {
+                format!("{copy}; {} isn't used again, so what {} points to stays {how} borrowed only up to here", styled_name_html(holder_word), styled_name_html(y))
+            } else {
+                format!("{copy}; what {} points to stays {how} borrowed while {} is in use", styled_name_html(y), styled_name_html(holder_word))
+            };
             if !lines.contains(&text) { lines.push(text); }
         } else if self.rap.is_ref() {
             // (lfN: a loan made through the reference, `&*p`
@@ -3045,7 +3053,8 @@ impl<'a> Ctx<'a> {
         let lines = &mut ds.lines;
         let metas = &mut ds.metas;
         let keepers: BTreeSet<String> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l))
-            .flat_map(|info| info.holders.iter().filter(|h| (info.direct_holders.contains(h) || info.via_call.contains(h)) && !holder_never_uses(self.body, info.loan, h)))
+            .flat_map(|info| info.holders.iter().filter(|h| (info.direct_holders.contains(h) || info.via_call.contains(h)) && !holder_never_uses(self.body, info.loan, h)
+                && !nll_unused_keeper(self.body, info.loan, h, b.row)))
             .filter(|h| !self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h)
                 && self.body.let_else_stores.iter().any(|s| PlaceId::local(s.local) == **h))
             .filter_map(|h| self.body.model.place_wording(h).map(str::to_owned)).filter(|h| !lines.iter().any(|l| l.contains(&styled_name_html(h)))).collect();
@@ -3064,7 +3073,7 @@ impl<'a> Ctx<'a> {
                 let keeper = info.first_direct_holder().into_iter().chain(info.direct_holders.iter()).chain(&info.via_call).find(|h| !self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h) && info.place_wording(h).is_some() && place_of(h).is_some())?;
                 // (lv1 item 2: not a binding that never reads the loan, `x`
                 // in `Some(x) => drop(o)`: the loan ends where x gets it.)
-                if holder_never_uses(self.body, l, keeper) { return None }
+                if holder_never_uses(self.body, l, keeper) || nll_unused_keeper(self.body, l, keeper, b.row) { return None }
                 let place = place_of(keeper)?;
                 let how = if place.locals.iter().any(|x| self.body.try_keepers.contains(x)) { "If the `?` succeeds" }
                     else if self.body.scrutinee_loans.contains_key(&l) && !self.body.let_else_stores.iter().any(|s| place.locals.contains(&s.local)) { "If the pattern matches" }
@@ -4710,7 +4719,9 @@ impl<'a> Ctx<'a> {
                     EndWhy::LastUse(h, line) if *line == b.row => Some(h.name.clone()),
                     _ => None,
                 };
-                told = true;
+                // (hfix1: "h held this borrow" says whose it was, not why it
+                // ends here: the call's return still does.)
+                told |= !matches!(why, EndWhy::Held(_));
                 reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
                 if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
             }

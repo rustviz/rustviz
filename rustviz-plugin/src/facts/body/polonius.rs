@@ -17,6 +17,8 @@ pub(super) struct PoloniusData<'tcx> {
     pub(super) spol: Option<Output<RustcFacts>>,
     pub(super) call_relationships: crate::facts::call_relationships::CallRelationships,
     pub(super) holders_any: BTreeMap<BorrowIndex, Vec<(usize, PlaceId)>>,
+    /// hfix1: which variables rustc counts as used after each row.
+    pub(super) nll_rows: crate::facts::nll_uses::NllRows,
 }
 
 impl<'tcx> PoloniusData<'tcx> {
@@ -477,7 +479,9 @@ pub(super) fn collect_loan_holders_any<'tcx>(
     }
 
     let _ = (out_for, holders_at, last_holders);
+    let nll_rows = crate::facts::nll_uses::NllRows::new(body, env.bwf, &cx.names.locals, &|l| cx.row_of(l));
     PoloniusData {
+        nll_rows,
         for_loops,
         origins_of,
         all_origins,

@@ -46,6 +46,10 @@ pub(crate) struct SideFacts<'a> {
     /// no longer points to this lender on any path at this point (e.g.
     /// `*r2 = &mut b` unconditionally repointing `r1` away from `a`).
     pub holder_repointed_away: Option<&'a dyn Fn(&[crate::facts::PlaceId]) -> bool>,
+    /// hfix1 C4: for a loan and the holder a title would name, the
+    /// variables that keep the loan instead, where rustc's facts don't
+    /// count that holder as used after the stroke's row (maybe none).
+    pub stale_holder: Option<&'a dyn Fn(usize, &crate::facts::PlaceId) -> Option<Vec<crate::facts::PlaceId>>>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -60,6 +64,7 @@ impl<'a> SideFacts<'a> {
             protocol_calls: None,
             call_result_holder: None,
             holder_repointed_away: None,
+            stale_holder: None,
         }
     }
 }
@@ -614,6 +619,16 @@ pub(crate) fn owner_loan_title(
         .filter(|p| by.contains(p)).collect();
     let candidate = if direct.len() == 1 { direct.first() } else { by.first().filter(|_| by.len() == 1) };
     let holder_id = candidate.copied().filter(|p| loans.iter().all(|l| l.current_places.contains(*p)));
+    // (hfix1 C4: a holder rustc doesn't count as used after this stroke's
+    // row keeps nothing there; the one variable keeping every loan
+    // instead is named, else none.)
+    let replacement: Option<Option<crate::facts::PlaceId>> = holder_id.and_then(|p| {
+        let f = side.stale_holder?;
+        let reps: Vec<Vec<crate::facts::PlaceId>> = loans.iter().map(|l| f(l.loan, p)).collect::<Option<_>>()?;
+        let first = reps.first()?.clone();
+        Some((first.len() == 1 && reps.iter().all(|r| *r == first)).then(|| first[0].clone()))
+    });
+    let holder_id = match &replacement { Some(r) => r.as_ref(), None => holder_id };
     let holder_phrase = holder_id.and_then(|p| {
         table.column_name(fn_line, p).map(crate::facts::place_wording::PlacePhrase::code)
             .or_else(|| loans.iter().find_map(|l| table.loan(fn_line, l.loan)?.place_phrase(p)).cloned())

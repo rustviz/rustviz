@@ -913,8 +913,12 @@ fn holders(&self, ctx: &Ctx<'_>, cell: &Cell, row: usize, leg: &Leg) -> BTreeSet
             // binding nobody uses: the loan ends where it gets it.)
             // (A scrutinee's loan stays the construct's, "the match", which
             // the text names instead, `single::unused_holder_construct`.)
-            if lent.holder_place.as_ref().is_some_and(|p| super::holder_never_uses(ctx.body, lent.loan, p))
-                && super::unused_holder_construct(ctx.body, lent, row).is_none() { continue }
+            let never = lent.holder_place.as_ref().is_some_and(|p| super::holder_never_uses(ctx.body, lent.loan, p));
+            if never && super::unused_holder_construct(ctx.body, lent, row).is_none() { continue }
+            // (hfix1 C4: nor one rustc doesn't count as using the loan after
+            // the row, which the stroke doesn't name, `single::nll_stale_keeper`;
+            // a construct named in its place, above, stays.)
+            if !never && super::nll_stale_keeper(ctx.body, ctx.table, lent, ctx.place, row, false).is_some() { continue }
             out.insert(h);
         }
     }
@@ -1191,7 +1195,7 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
     // (fubatch2 item 2: a loan in one field of a tuple lasts while another
     // part of it is used: that is why it ends here.)
     for why in &end.why {
-        if let crate::facts::draw_model::EndWhy::TupleWhole(_, tuple) = why {
+        if let crate::facts::draw_model::EndWhy::TupleWhole(_, tuple, _) = why {
             m.required.push(req("REL.C3", kind, "tuple_whole", &[tuple]));
         }
     }
@@ -1214,7 +1218,16 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
         // is not the borrow's last use, and the later reader's is owed.)
         if h.last_use.is_some() && (h.proven || h.live) && !h.superseded && end.region_holder.is_none() {
             let last = format!("last_use:{}", h.place.name);
+            // (hfix1 C1/C2: or the last use the end states, checked against
+            // rustc's facts: the whole local's (`copy`, for a loan held in
+            // `copy.0`), or a later holder's, `release_ends::nll_last_uses`.)
+            let stated: Vec<String> = end.why.iter().filter_map(|w| match w {
+                crate::facts::draw_model::EndWhy::LastUse(p, _) | crate::facts::draw_model::EndWhy::LastUsedAt(p, _) => Some(format!("last_use:{}", p.name)),
+                crate::facts::draw_model::EndWhy::Region(r) => Some(format!("last_use:{r}")),
+                _ => None,
+            }).collect();
             let mut alternatives = vec![last.as_str()];
+            alternatives.extend(stated.iter().map(String::as_str));
             alternatives.extend(call.as_deref());
             m.required.push(req("REL.C3", kind, "end_reason", &alternatives));
         } else if h.last_use.is_none() && (self.with_index(body.function.body, |ix|
@@ -1685,7 +1698,7 @@ fn dot_release_rules(
     // (fubatch2 item 2: the tuples whose unread field's loan ends on this
     // mark because another part of the tuple is used, `EndWhy::TupleWhole`.)
     let tuple_ends: Vec<usize> = members.iter().flat_map(|b| &b.ends).flat_map(|&i| &ctx.body.model.ends[i].why)
-        .filter_map(|w| match w { crate::facts::draw_model::EndWhy::TupleWhole(h, _) => Some(h.local), _ => None }).collect();
+        .filter_map(|w| match w { crate::facts::draw_model::EndWhy::TupleWhole(h, ..) => Some(h.local), _ => None }).collect();
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
@@ -2730,7 +2743,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
                 match why {
                     EndWhy::Region(h) => holder_names.extend(endpoint(h)),
                     EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
-                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) | EndWhy::TupleWhole(h, _) => holder_names.extend(endpoint(&h.name)),
+                        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Held(h) | EndWhy::Dropped(h, ..) | EndWhy::Exhausted(h) | EndWhy::TupleWhole(h, ..) | EndWhy::Killed(_, h, ..) => holder_names.extend(endpoint(&h.name)),
                     EndWhy::CallReturns(call, words) => { holder_names.extend(endpoint(call)); holder_names.extend(words.clone()); }
                 }
             }
