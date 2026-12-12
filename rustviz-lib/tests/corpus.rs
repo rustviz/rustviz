@@ -29726,6 +29726,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "aggregate_operand_loans_1657",
         must_contain: &[
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
+            // txfix13 item 1: was "...; the borrowed data can only be read
+            // through p while the borrow is live", false for a shared borrow.
             "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
@@ -29753,6 +29755,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If this operand reaches the returned value, a mutable reference to *r, reborrowed through r, is returned to the caller; the data it points to is not copied",
         ],
         must_not_contain: &[
+            // txfix13 item 1 (arb1 C002b): reading a directly while this borrow is live compiles.
+            "the borrowed data can only be read through",
             // rtfix1 F2: `Choice::M(p)` reborrows `*p` and builds the value at
             // once (no other operand runs in between), so nothing can read
             // during a reservation. agg7 had pinned this false sentence.
@@ -77172,7 +77176,8 @@ fn txfix11_hol2_c030_mut_ref_to_ref_write_end_no_q_holds_c_or_v() {
 #[test]
 fn txfix11_hol2_c033_ref_swap_previously_pointed_to() {
     cn2_pin("ref_swap_keeps_borrow", "q@L18:dot:",
-        &["p no longer borrows the resource q previously pointed to."],
+        // (intR46: txfix13 item 3 names that resource, b, from borrowck's made_through loan.)
+        &["p no longer borrows b, which q pointed to at L16"],
         &["p no longer borrows the resource q points to."]);
 }
 
@@ -77208,10 +77213,11 @@ fn txfix11_hol2_c044_str8_no_spurious_rejoin_after_arm_reborrow() {
 #[test]
 fn txfix11_hol2_c048_let_else_temp_drop_before_else_and_whole() {
     cn2_pin("temporary_let_else_update_matched_field", "(temporary)@L69:dot:",
-        &["is dropped before the `else` block runs (on this control-flow path)."],
+        // (intR46: txfix13 item 4's MIR `before_else` fact gives the timing; its words say "here, before".)
+        &["is dropped here, before the `else` block runs (on this control-flow path)."],
         &["is dropped at the end of this statement (on this control-flow path)."]);
     cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot:",
-        &["is dropped before the `else` block runs (on this control-flow path)."],
+        &["is dropped here, before the `else` block runs (on this control-flow path)."],
         &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)."]);
 }
 
@@ -77261,10 +77267,13 @@ fn txfix12_coerced_reborrow_of_mut_ref_keeps_it_borrowed() {
 #[test]
 fn txfix12_borrow_of_reference_variable_is_not_a_hand_off() {
     cn2_pin("reborrow_kinds", "rb@L16:dot:",
-        &["rb stops using its mutable reference here; rb2 borrows rb itself, so the borrow continues through rb2."],
+        // (intR46: txfix13 item 5's fact-level `EndReason::BorrowedBy` states this
+        // case; its wording replaces txfix12's renderer-level one. Same fact:
+        // rb2 borrows rb itself, nothing is passed on.)
+        &["rb still holds its mutable reference; rb2 borrows rb and can reach that reference through it; the borrow continues."],
         &["rb stops using its mutable reference after passing it to rb2"]);
     cn2_pin("reborrow_kinds", "rd@L26:dot:",
-        &["rd stops using its shared reference here; rd2 borrows rd itself, so the borrow continues through rd2."],
+        &["rd still holds its shared reference; rd2 borrows rd and can reach that reference through it; the borrow continues."],
         &["rd stops using its shared reference after passing it to rd2"]);
 }
 
@@ -77290,4 +77299,83 @@ fn txfix12_if_let_else_temp_drop_edition_2024() {
     cn2_pin("tuple_scrutinee_call_temp_942", "x@L7:dot:",
         &["At L9: on the Else path, the temporary created by (x, make()) is dropped."],
         &["At L11: on the Else path"]);
+}
+
+// txfix13 item 1 (arb1 C002b): a shared borrow of the data behind r
+// (`let r = &a; vec![r]`, MIR `&(*r)`) leaves that data readable by anyone,
+// not "only through r": arb1's probe c002b_read_a_not_via_r.rs compiles
+// with `a.len()`, a second `&a` and `println!("{}", a)` while the branch
+// value's borrow is live; writing a there is E0502 (c002b_ctl_write_a.rs).
+#[test]
+fn txfix13_shared_reborrow_does_not_make_r_the_only_reader() {
+    cn2_pin("assign_branch_holder_1455", "r@L26:dot",
+        &["The resource behind r is immutably borrowed by this branch's value, which is stored in v after the branches join; the borrowed data is read-only while the borrow is live"],
+        &["the borrowed data can only be read through"]);
+}
+
+// txfix13 item 2 (arb1 C003a): `let r2 = &mut s2; Some(r2)` stored in y
+// reborrows `*r2` (MIR `_9 = &mut (*_8)`); borrowck kills that loan at
+// `StorageDead(_8)` (L43), but y still holds the reference: `_12 = move
+// ((_4 as Some).0)` at L44, `x.push` at L45. arb1's probe
+// c003a_s2_after_L43.rs (s2 read between L43 and L44) is E0502. Neither
+// y's borrow ends at L43 nor is it unused after it; the same in ctor (L82).
+#[test]
+fn txfix13_reborrow_killed_with_its_reference_goes_on_in_its_holder() {
+    // (intR46: txfix11/txfix12 fixed this end first (`scope_reborrow_holder_text`,
+    // pinned by txfix11_hol2_c003_...); its sentence states the same fact, so it is
+    // the one required here. txfix13's false texts stay forbidden.)
+    cn2_pin("assign_branch_reborrow_holder_1482", "y@b4_p0@L43:dot",
+        &["r2 goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r2; y still holds the reference it made, so the underlying borrow of s2 continues."],
+        &["y's mutable borrow ends; this is the borrow of the data behind r2", "its holder y doesn't use it again",
+          "y's mutable borrow ends; this is the borrow of the data behind r"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "r2@L43:dot",
+        &["r2 goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r2; the reference it made lives on in y. The underlying borrow of s2 continues."],
+        &["its holder y doesn't use it again"]);
+    cn2_pin("assign_branch_reborrow_holder_1482", "y@b6_p1@L82:dot",
+        &["r goes out of scope here, so the borrow checker no longer tracks y's mutable reborrow through r; y still holds the reference it made, so the underlying borrow of b continues."],
+        &["y's mutable borrow ends; this is the borrow of the data behind r", "its holder y doesn't use it again"]);
+}
+
+// txfix13 item 3 (arb1 C033): `p = q` reborrows `*q` while q points to b
+// (MIR `_33 = &(*_31)`, L16); `q = t` (L17, `_31 = move _34`) points q
+// at a. arb1's run c033_run.rs prints "p -> b, q -> a". At L18 the
+// resource q points to is a, which p never borrowed.
+#[test]
+fn txfix13_reborrow_end_names_what_the_repointed_reference_pointed_to() {
+    cn2_pin("ref_swap_keeps_borrow", "q@L18:dot",
+        &["p no longer borrows b, which q pointed to at L16"],
+        &["p no longer borrows the resource q points to"]);
+}
+
+// txfix13 item 4 (arb1 C048): a let-else scrutinee's temporary on the path
+// whose pattern doesn't match is dropped before the else block runs (MIR
+// `bb4: drop(_3) -> bb5; bb5: _0 = const ()` (the `return`), and
+// `bb16: drop(_11) -> bb17` before L73's `return`); the statement never ends
+// on that path. The Drop probe (txfix13 artifacts probes/item4_drop.rs, and
+// arb1's c048_drop.rs) prints the drop before "else block runs" in editions
+// 2021 and 2024. The match path's drop at L73 (bb15) is at the statement's end.
+#[test]
+fn txfix13_let_else_temporary_dropped_before_the_else_block() {
+    cn2_pin("temporary_let_else_update_matched_field", "(temporary)@L69:dot",
+        &["(temporary), the temporary created by res(), is dropped here, before the `else` block runs"],
+        &["the temporary created by res(), is dropped at the end of this statement"]);
+    cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot",
+        // (intR46: on the else path nothing was moved out of make_o() (`opt` is None
+        // there); txfix11's `drop_event` fix drops the "what is left" clause on that
+        // path, so it is now forbidden here.)
+        &["(temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs (on this control-flow path)",
+          // (The match path's drop, bb15, after x is bound: at the end of the statement.)
+          "(temporary 3), the temporary created by make_o(), is dropped at the end of this statement, with what is left of its value (the parts not moved out)."],
+        &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)",
+          "before the `else` block runs, with what is left of its value"]);
+}
+
+// txfix13 item 5: `let q = &mut z` (L35) borrows z itself, MIR `_q = &mut
+// _z`: z keeps its reference to c and `**q` reads it (txfix13 artifacts
+// probes/item5_read_through_q.rs compiles). Nothing is passed to q.
+#[test]
+fn txfix13_borrowing_a_reference_holder_passes_nothing_on() {
+    cn2_pin("mut_ref_to_ref_write_end_904", "z@L35:dot",
+        &["z still holds its shared reference; q borrows z and can reach that reference through it; the borrow continues"],
+        &["z stops using its shared reference after passing it to q"]);
 }

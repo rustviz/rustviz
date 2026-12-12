@@ -687,6 +687,32 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
             false
         }).map(|(i, _)| BorrowIndex::from_usize(base + i)).collect()
     }).unwrap_or_default();
+    // (txfix13 item 3: `lender_reassigned_while_live` for an untracked
+    // reborrow, `p = &*q` of a shared q, which borrowck's in-scope set
+    // doesn't hold: its base local is given a whole new value, `q = t`,
+    // where the loan is in some origin (Polonius's liveness), as the
+    // tracked loans' flag says for borrowck's in-scope loans.)
+    if let Some(t) = table {
+        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, _)| runs.contains(bb)) {
+            let stores = data.statements.iter().enumerate().filter_map(|(i, st)| match &st.kind {
+                StatementKind::Assign(a) => Some((i, a.0)),
+                _ => None,
+            }).chain(match &data.terminator().kind {
+                TerminatorKind::Call { destination, .. } => Some((data.statements.len(), *destination)),
+                _ => None,
+            });
+            for (i, dest) in stores {
+                let Some(local) = dest.as_local() else { continue };
+                let at = Location { block: bb, statement_index: i };
+                for b in untracked_at(t.start_index(at)) {
+                    let Some(u) = untracked.get(b.index() - base) else { continue };
+                    if u.place.is_some_and(|p| p.local == local && p.is_indirect()) {
+                        if let Some(l) = loans.iter_mut().find(|l| l.loan == b.index()) { l.lender_reassigned_while_live = true; }
+                    }
+                }
+            }
+        }
+    }
     let mut terminal_ends = BTreeSet::new();
     // The CFG edges each loan ends on (for `HoldEnd`s below).
     let mut ended_edges: BTreeSet<(Location, Location, usize)> = BTreeSet::new();
