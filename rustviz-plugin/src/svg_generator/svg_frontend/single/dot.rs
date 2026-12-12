@@ -59,7 +59,7 @@ struct DotInput<'a> {
     never_path: bool,
     closure_mark: bool,
     // Populated by Stage 3 (`prepare_dot_effect_flags`):
-    proj_moves: Vec<(PlacePhrase, Option<String>, Option<crate::facts::semantics::ValueType>, bool)>,
+    proj_moves: Vec<(PlacePhrase, Option<String>, Option<crate::facts::semantics::ValueType>, bool, Option<PlacePhrase>)>,
     projected_move: bool,
     moved_in: bool,
     moved_here: bool,
@@ -1013,7 +1013,7 @@ impl<'a> Ctx<'a> {
                         if *effect == Fx::BorrowEnd {
                             for end in b.ends.iter().map(|&i| &self.body.model.ends[i]).filter(|e| e.loan == info.loan) {
                                 for why in &end.why {
-                                    if let Some((line, kind)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) {
+                                    if let Some((line, kind)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) {
                                         if !ds.lines.contains(&line) {
                                             push_meta(&mut ds.lines, &mut ds.metas, line, LineMeta::kind(kind));
                                         }
@@ -1536,7 +1536,10 @@ impl<'a> Ctx<'a> {
                     && to.call_at().and_then(|cat| self.body.model.calls.get(&cat))
                         .and_then(|c| c.callable_place.as_ref())
                         .is_some_and(|cp| from.place() == Some(cp));
-                lines.push(if called_as_fn {
+                let argument = self.body.model.records_of(moved[0]).find_map(|r| self.argument_part(r));
+                lines.push(if let Some(dest) = argument {
+                    format!("{what} is moved to {}", dest.to_html())
+                } else if called_as_fn {
                     format!("{what} is moved into the call {} and consumed", styled_name_html(&format!("{}()", part_phrase.to_plain())))
                 } else {
                     match endpoint_destination(&self.body.model, to).as_deref() {
@@ -1579,7 +1582,7 @@ impl<'a> Ctx<'a> {
                 } else if self.body.teaching.never_calls.contains(&(name.clone(), b.row)) {
                     lines.push(hm::event_dot_closure_call_once(name, None, crate::svg_generator::data::CallTiming::Never));
                 } else if !proj_moves.is_empty() && !moves_whole {
-                    for (field, dest, ty, called_as_fn) in proj_moves {
+                    for (field, dest, ty, called_as_fn, argument_part) in proj_moves {
                         let f_html = field.to_html();
                         let field_plain = field.to_plain();
                         // (The parent's noun names the whole; the moved
@@ -1592,6 +1595,8 @@ impl<'a> Ctx<'a> {
                         let element = !field.is_prose() && field_plain.contains('[') && !field_plain.contains("[_]");
                         let line = if *called_as_fn {
                             format!("{part} is moved into the call {} and consumed", styled_name_html(&format!("{field_plain}()")))
+                        } else if let Some(argument) = argument_part {
+                            format!("{part} is moved to {}", argument.to_html())
                         } else {
                             match dest.as_deref() {
                                 Some(to) if element && !matches!(to, "drop" | "std::mem::drop" | "<return>") => {
@@ -2849,10 +2854,12 @@ impl<'a> Ctx<'a> {
         let mut lend_through: Option<bool> = None;
         if let Some(by) = stored_through {
             if self.rap.is_ref() {
-                // (Through the lender's own reference, `*b = *d`:
-                // what it points to is borrowed.)
+                // A store through another reference can itself reborrow
+                // through several dereferences, just like a direct lend.
+                let pointer = self.deeper_through(lend_loans.iter().copied())
+                    .map(|p| styled_name_html(&p)).unwrap_or_else(|| n.clone());
                 let what = if value_type.is_none_or(|t| !t.resource) { "value" } else { "resource" };
-                lines.push(format!("The {what} {n} points to is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
+                lines.push(format!("The {what} {pointer} points to is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
             } else {
                 let what = if self.rap.holds_value() { "value" } else { "resource" };
                 lines.push(if mutable { format!("{n}'s {what} is mutably borrowed by {by}; {n} can't be used while the borrow is live") }
@@ -2961,7 +2968,12 @@ impl<'a> Ctx<'a> {
             lines.push(if mutable { format!("The {what} {held} points to is mutably borrowed by {by} through {n}; {n} can't be used while the borrow is live") }
                 else { format!("The {what} {held} points to is immutably borrowed by {by} through {n}") });
         } else {
-            lines.push(if mutable {
+            let shared_holder = mutable && holder.place().is_some_and(|p| !lend_loans.is_empty()
+                && lend_loans.iter().all(|&id| self.table.loan(self.body.function, id).is_some_and(|l|
+                    l.holder_stores.iter().any(|s| s.place.id() == *p && s.kind == FactBorrowKind::Shared))));
+            lines.push(if shared_holder {
+                format!("{} receives a shared reference that relies on a mutable borrow of {n}; {n} can't be used while the borrow is live", hm::borrower_html(&by))
+            } else if mutable {
                 hm::event_dot_mut_lend(name, &by, self.rap.holds_value())
             } else {
                 hm::event_dot_static_lend(name, &by, self.rap.may_have_interior_mut(), self.rap.holds_value())
@@ -3128,10 +3140,20 @@ impl<'a> Ctx<'a> {
             let line = format!("The borrow goes through `{}` to the {} inside {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
             if !lines.contains(&line) { lines.push(line); }
         } else if self.lend_protocol(b.row, &holder, &lend_loans, &lends_here) == Some(Protocol::Deref) {
-            // (mf6, D13, G4: where no `Deref` call carries the loan,
-            // a deref coercion the compiler inserts, `&s2` as a
-            // `&str`, folds into this lend: what is passed on.)
-            let text = format!("Through a deref coercion, the reference passed on points to the data {n} dereferences to, not to {n} itself");
+            // The same MIR protocol also implements an explicit dereference.
+            let how = if lend_loans.iter().any(|&id| self.table.loan(self.body.function, id).is_some_and(|l| l.deref_coercion)) {
+                "a deref coercion"
+            } else { "`Deref`" };
+            // A guard may display the containing enum while Deref runs
+            // on a payload. Name the receiver only for an exact place.
+            let receiver = !lend_loans.is_empty() && lend_loans.iter().all(|&id|
+                self.table.loan(self.body.function, id).and_then(|l| l.lender_place.as_ref())
+                    .is_some_and(|p| self.column_key().places.contains(p)));
+            let text = if receiver {
+                format!("Through {how}, the reference passed on points to the data {n} dereferences to, not to {n} itself")
+            } else {
+                format!("Through {how}, the reference passed on points to the dereference target, not to the receiver itself")
+            };
             if !lines.contains(&text) { lines.push(text); }
         }
         // (Where the new reference goes: a call that stores
@@ -3376,6 +3398,9 @@ impl<'a> Ctx<'a> {
                     // though the loan is of b, as the Init line says.)
                     let what = if self.rap.is_ref() { pointee_value.or(borrowed_type.map(|t| !t.resource)) }
                         else { borrowed_type.map(|t| !t.resource).or(pointee_value) };
+                    // A shared reborrow can keep an exclusive loan live
+                    // without giving its holder permission to write.
+                    let mutable = mutable && (!self.rap.is_ref() || self.rap.is_mutref());
                     let (line, kind) = match (what, temporary) {
                         (Some(_), Some(t)) => (format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
                             StmtKind::RefBorrows { holder: name.clone(), mutable, target_plain: crate::expr_visitor_utils::display_text(&t), generic: false }),
@@ -4465,7 +4490,7 @@ impl<'a> Ctx<'a> {
                 // where this end's lines already give it.)
                 if matches!(why, EndWhy::Killed(_, _, true))
                     && end_lines.iter().any(|(l, _)| l.contains("so the borrow checker no longer tracks")) { continue; }
-                let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
+                let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                 let lu_holder = match why {
                     EndWhy::LastUse(h, line) | EndWhy::Named(h, line) if *line == b.row && matches!(why, EndWhy::LastUse(..)) => Some(h.name.clone()),
                     _ => None,
@@ -4734,7 +4759,18 @@ impl<'a> Ctx<'a> {
                 for (text, lmeta) in &mut end_lines {
                     if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        text.push_str(&format!("; this is the borrow of {lender}"));
+                        // A single proven reaching loan wins over the
+                        // combined sources of old and new references on
+                        // a reassignment row.
+                        if self.rap.is_ref() && holder.is_some_and(|h| !h.reassigned_here
+                            && h.contents.as_ref().is_none_or(|c| c.len() > 1))
+                            && reference_contents_at(self.place, &b.leg, b.row).flatten()
+                            .is_some_and(|targets| targets.first().is_some_and(|first| targets.iter().any(|t|
+                                t.place != first.place || t.element != first.element || t.within != first.within))) {
+                            text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
+                        } else {
+                            text.push_str(&format!("; this is the borrow of {lender}"));
+                        }
                         lmeta.kind = StmtKind::Plain;
                     }
                 }
@@ -4785,7 +4821,7 @@ impl<'a> Ctx<'a> {
                         continue;
                     }
                 }
-                let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
+                let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                 let lu_holder = match why {
                     EndWhy::LastUse(h, line) if *line == b.row => Some(h.name.clone()),
                     _ => None,
@@ -4800,7 +4836,7 @@ impl<'a> Ctx<'a> {
             // `call_borrow_end_text`.)
             if !told && !(b.lender_ends.contains(&index) && end_lines.iter().any(|(l, _)| l.contains(" took ends "))) {
                 for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
-                    let Some((text, wk)) = end_why_stmt(self.body, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
+                    let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                     reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder: None, why_holder: None });
                     if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
                 }
@@ -5199,7 +5235,7 @@ impl<'a> Ctx<'a> {
                     && !b.effects.contains(&Fx::Init)
                     && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } if self.body.model.endpoint_is(to, self.place)))
                     && proj_moves.is_empty();
-                let moved_star_here = proj_moves.iter().any(|(f, _, _, _)| f.to_plain() == format!("*{name}"));
+                let moved_star_here = proj_moves.iter().any(|(f, _, _, _, _)| f.to_plain() == format!("*{name}"));
                 if box_deref_overwrite {
                     events.push("owner_drop_at_reassign");
                     // (lfJ, K15: only the initialized parts, where parts
@@ -5543,7 +5579,7 @@ impl<'a> Ctx<'a> {
                 push_meta(lines, metas, base, LineMeta { bare_temp_scope: is_temp, kind: bare_scope_kind, ..Default::default() });
             } else if self.table.is_box(self.body.function, self.column_key().places) && (projected_move
                 || before_cell.is_some_and(|c| c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}"))))
-                || proj_moves.iter().any(|(f, _, _, _)| f.to_plain() == format!("*{name}"))
+                || proj_moves.iter().any(|(f, _, _, _, _)| f.to_plain() == format!("*{name}"))
                 || self.body.model.arrow_records.iter().any(|r| arrow_row(&r.arrow) == b.row
                     && matches!(&r.arrow, Arrow::Move { from, .. } | Arrow::Return { from, .. } if self.body.model.endpoint_is(from, self.place) || self.body.model.endpoint_is_deref_of(from, self.place))
                     && self.body.model.source_is_part(r, self.column_key().places) == Some(true))) {

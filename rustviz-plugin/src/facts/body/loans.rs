@@ -164,7 +164,16 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             BorrowKind::Fake(_) => continue,
             BorrowKind::Shared => (FactBorrowKind::Shared, false),
             BorrowKind::Mut { kind: MutBorrowKind::TwoPhaseBorrow } => (FactBorrowKind::Mut, true),
-            BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => (FactBorrowKind::Unique, false),
+            // MIR also uses ClosureCapture for mutable captures through
+            // a dereference. Use the capture field fed by this very loan.
+            BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => {
+                // A capture through *r alone still uniquely borrows
+                // the reference binding. A subfield has its own place.
+                let mutable = matches!(bd.borrowed_place().projection.last(), Some(ProjectionElem::Field(..)))
+                    && pol_data.call_relationships.captures.iter().any(|c|
+                        c.issue == Some(*loc) && c.transfer == crate::facts::call_relationships::CaptureTransfer::Mutable);
+                (if mutable { FactBorrowKind::Mut } else { FactBorrowKind::Unique }, false)
+            },
             BorrowKind::Mut { .. } => (FactBorrowKind::Mut, false),
         };
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);

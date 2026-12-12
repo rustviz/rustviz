@@ -4928,11 +4928,10 @@ pub fn approx_note_branch_extended_temp(name: &str, code: Option<&str>, line: us
     )
 }
 
-// On p's first dot for `let p = &mut x as *mut T;` (#194): x's column
-// shows no borrow.
+// A borrow that forms a cast operand can still appear on x's column.
 pub fn approx_note_raw_cast(name: &str, lender: &str) -> String {
     format!(
-        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows, so {1}'s column shows nothing here.)",
+        "({0} is a raw pointer to {1}; RustViz doesn't draw raw pointers as borrows.)",
         styled_name_html(name), styled_name_html(lender)
     )
 }

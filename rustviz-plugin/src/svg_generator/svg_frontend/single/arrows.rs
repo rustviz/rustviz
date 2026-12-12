@@ -2322,6 +2322,21 @@ fn build_release_event<'b>(
     }
 }
 
+// A call may supply only one component of a staged result, e.g.
+// `break 'blk Some(c())`. Follow the producer even across the wrapper.
+fn callable_component(body: &SingleBody, res: &ResolvedArrow<'_>, ev: &GivenArrow) -> Option<String> {
+    let part = res.destination_part.as_ref().or_else(|| {
+        if res.to_ep.is_caller() { return None; }
+        let prod = res.recs.iter().find_map(|r| r.producer_at().or(r.at.as_ref()))?;
+        body.model.transfers.iter().find(|t| t.row == res.row && t.producer == Some(*prod)
+            && !t.proof.destination_component.is_empty()).map(|t| &t.destination_phrase)
+    })?;
+    let copy = matches!(ev, GivenArrow::Copy { .. }) || res.copied
+        || res.rec.is_some_and(|r| r.value_type.is_some_and(|t| t.copy));
+    let how = if copy { "copied" } else { "moved" };
+    Some(format!("is {how} into {}", part.to_html()))
+}
+
 /// Stage 3e: computes override arrow titles (array copies, wrapper/projected moves,
 /// call-result parts, deref coercions, and staged branch bindings) into `st.titles`.
 fn build_arrow_override_title<'b>(
@@ -2504,6 +2519,12 @@ fn build_arrow_override_title<'b>(
             GivenArrow::MutableBorrow { .. } if shared_only_to => format!("{value_cap} relies on a mutable borrow of {src}; {when}"),
             GivenArrow::MutableBorrow { .. } => format!("{value_cap} mutably borrows {src}; {when}"),
             GivenArrow::StaticBorrow { .. } => format!("{value_cap} immutably borrows {src}; {when}"),
+            _ if let Some(transfer) = res.callable.as_ref().and_then(|_| callable_component(body, res, ev)) =>
+                format!("The value returned by {src} {transfer}; {when}"),
+            _ if res.callable.is_some() => {
+                let noun = if rec.is_some_and(|r| r.value_type.is_some_and(|t| t.resource)) { "resource" } else { "value" };
+                format!("The {noun} returned by {src} is {value}; {when}")
+            }
             _ if from_fn => match &from_base {
                 ResourceTy::Value(ResourceAccessPoint::Function(f)) if f.operator || f.written.as_deref().and_then(crate::facts::draw_model::operator_written).is_some() =>
                     format!("{} is {value}; {when}", crate::svg_generator::hover_messages::sentence_start(&crate::svg_generator::hover_messages::function_result_words(f))),
@@ -2519,7 +2540,7 @@ fn build_arrow_override_title<'b>(
         let full = crate::svg_generator::hover_messages::arrow_full_title(&ev, &from_ty, &to_ty, false);
         let plain = format!("{} from {} to {}", crate::svg_generator::hover_messages::arrow_title(&ev),
             styled_name_html(&from_ty.name()), styled_name_html(&to_ty.name()));
-        let title = if full != plain && !(from_fn && !matches!(arrow, Arrow::Borrow { .. })) {
+        let title = if full != plain && res.callable.is_none() && !(from_fn && !matches!(arrow, Arrow::Borrow { .. })) {
             format!("{full}. {}", crate::svg_generator::hover_messages::staged_binding_gets(&to_place.clone().unwrap_or_else(|| to_ty.name()), staged_pattern(body, sb), sb.init))
         } else { title };
         titles.insert(id, title);
@@ -2540,7 +2561,9 @@ fn build_arrow_override_title<'b>(
                 format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
             GivenArrow::StaticBorrow { .. } =>
                 format!("This branch's {what} immutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
-            GivenArrow::Move { .. } | GivenArrow::Copy { .. } if from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
+            GivenArrow::Move { .. } | GivenArrow::Copy { .. } if let Some(transfer) = res.callable.as_ref().and_then(|_| callable_component(body, res, ev)) =>
+                format!("The value returned by {src_html} {transfer}. The assignment to {dst_html} takes place after the branches join."),
+            GivenArrow::Move { .. } | GivenArrow::Copy { .. } if res.callable.is_some() || from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
                 format!("The call to {src_html} supplies the branch result. The assignment to {dst_html} takes place after the branches join."),
             GivenArrow::Move { .. } =>
                 format!("{src_html} is moved into the branch result. The assignment to {dst_html} takes place after the branches join."),
@@ -2549,6 +2572,11 @@ fn build_arrow_override_title<'b>(
             _ => unreachable!(),
         };
         titles.insert(id, title);
+    } else if matches!(&ev, GivenArrow::MutableBorrow { .. })
+        && ev.endpoints().1.extract_rap().is_some_and(|r| r.is_ref() && !r.is_mutref())
+        && via.is_none() {
+        let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_name), PlacePhrase::to_html);
+        titles.insert(id, format!("{} receives a shared reference that relies on a mutable borrow of {src}", styled_name_html(to_name)));
     } else if let Some(origin) = rec.and_then(|r| r.call_result.as_ref())
         .filter(|o| !o.projection.is_empty() || o.borrow.is_some()) {
         let (_, to_ty) = ev.endpoints();
@@ -2874,7 +2902,9 @@ fn finalize_arrow_event_and_notes<'b>(
         let parent_word = body.model.place_wording(parent).unwrap_or("the value");
         titles.insert(id, format!("{how} from {} to {}, as part of {}", styled_name_html(&from_name), styled_name_html(&to_name), styled_name_html(parent_word)));
     }
-    if let Some(f) = &callable {
+    // The staged title already identifies the producer and says
+    // when the binding gets the result. A closure call is no exception.
+    if let Some(f) = callable.as_ref().filter(|_| staged_binding.is_none() && !staged) {
         let receiver = if to_ep.is_caller() { "The caller".to_owned() } else { styled_name_html(&to_name) };
         let owned = !to_ep.is_caller() && matches!(arrow, Arrow::Move { .. }) && !copied
             && recs.iter().all(|r| r.wrapped_in.is_none() && r.destination_part.is_none() && r.destination_label.is_none()
@@ -2885,16 +2915,8 @@ fn finalize_arrow_event_and_notes<'b>(
         let noun = if wrapped.is_some_and(|(_, resource)| *resource) { "resource" } else { "value" };
         let wrapped = wrapped.map(|(p, _)| p);
         let value = format!("the {noun} returned by {}", styled_name_html(f));
-        let dest_part = res.destination_part.as_ref().cloned().or_else(|| {
-            (!to_ep.is_caller()).then(|| {
-                let prod = recs.iter().find_map(|r| r.producer_at().or(r.at.as_ref()));
-                body.model.transfers.iter().find(|t| t.row == row && prod.is_some_and(|at| t.producer == Some(*at))
-                    && !t.proof.destination_component.is_empty()).map(|t| t.destination_phrase.clone())
-            }).flatten()
-        });
-        titles.insert(id, if let Some(part) = dest_part {
-            let how = if matches!(&ev, GivenArrow::Copy { .. }) || copied || rec.is_some_and(|r| r.value_type.is_some_and(|t| t.copy)) { "copied" } else { "moved" };
-            format!("{} is {how} into {}", upper_first(&value), part.to_html())
+        titles.insert(id, if let Some(transfer) = callable_component(body, res, &ev) {
+            format!("{} {transfer}", upper_first(&value))
         } else if owned { format!("{receiver} acquires ownership of the resource {} returns", styled_name_html(&format!("{f}()"))) }
             else if let Some(path) = wrapped { format!("{receiver} receives {}", crate::svg_generator::hover_messages::returned_value_containing(path, value)) }
             else { format!("{receiver} receives {value}") });
@@ -2970,6 +2992,14 @@ fn finalize_arrow_event_and_notes<'b>(
             let kind = if copied || matches!(arrow, Arrow::Copy { .. }) { "copies" } else { "moves" };
             titles.insert(id, format!("If {call} returns {variant}, {receiver} {verb} {value}. Otherwise the `?` exits early. This {kind} the payload, not the whole result."));
         }
+    }
+    // A call through a pointer has a call-site endpoint but no
+    // callee DefId. Distinguish the result from the pointer value.
+    if !titles.contains_key(&id) && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. })
+        && matches!(from_ep, Endpoint::CallSite(at) if body.model.calls.get(at).is_some_and(|c| c.callee.is_none() && !c.is_macro))
+        && matches!(to_ep, Endpoint::Place(_)) {
+        let how = if copied || matches!(arrow, Arrow::Copy { .. }) { "Copy" } else { "Move" };
+        titles.insert(id, format!("{how} from the value returned by {} to {}", styled_name_html(&from_name), styled_name_html(&to_name)));
     }
     // (vfix5: a transfer, borrow or call in the right side of a
     // `&&`/`||`, `c && consume(s)`, runs only if the left side

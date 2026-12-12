@@ -142,16 +142,22 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     // (c13_02: a closure the type checker infers to be only `FnOnce` (its
     // body moves a captured value out) is consumed by its call: its code
     // runs at most once.)
-    let once = match tcx.typeck(closure).node_type(tcx.local_def_id_to_hir_id(closure)).kind() {
+    let hir = tcx.local_def_id_to_hir_id(closure);
+    let ty = tcx.typeck(closure).node_type(hir);
+    let once = match ty.kind() {
         rustc_middle::ty::TyKind::Closure(_, args) => args.as_closure().kind() == rustc_middle::ty::ClosureKind::FnOnce,
         _ => false,
     };
-    let runs = if once { "runs when" } else { "runs each time" };
+    // An expected FnOnce bound can select a by-value receiver even
+    // for a Copy closure. Only that copy is consumed by the call.
+    let copied = once && tcx.type_is_copy_modulo_regions(crate::expr_visitor_utils::typing_env(tcx, hir.owner), ty);
+    let runs = if once && !copied { "runs when" } else { "runs each time" };
     let (text, label) = match closure_name(tcx, closure, bindings) {
         ClosureName::Bound(name) => {
             let n = styled_name_html(&name);
             let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
-            if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
+            if copied { text.push_str(&format!(" Each call consumes one copy of {n}. Other copies can still be called.")); }
+            else if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
             if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
             (text, name)
         }
@@ -161,7 +167,8 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
                 _ => "the closure".to_owned(),
             };
             let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
-            if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
+            if copied { text.push_str(" Each call consumes one copy of the closure. Other copies can still be called."); }
+            else if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
             if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
             (text, "closure".to_owned())
         }

@@ -26,6 +26,7 @@ pub(crate) struct DropFacts {
     /// `Tag { label: s }` returned): the value becomes part of what the call
     /// or the caller gets, never that value itself.
     into_aggregate: BTreeSet<(Local, String)>,
+    preparing: BTreeSet<(Local, String)>,
     named_columns: BTreeSet<(Local, String)>,
     /// The bindings that share a display name (`same_name_bindings`).
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
@@ -88,7 +89,8 @@ fn moved_into_aggregate(body: &Body<'_>, at: Location) -> bool {
 }
 
 impl DropFacts {
-    pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, never_returning: &crate::facts::draw_model::NeverReturning) -> Self {
+    pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, model: &crate::facts::draw_model::BodyModel) -> Self {
+        let never_returning = &model.never_returning;
         let mut moves: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in &facts.rows {
             for ev in &row.facts {
@@ -102,9 +104,19 @@ impl DropFacts {
         let dominators = body.basic_blocks.dominators();
         let mut known_moves = BTreeMap::new();
         let mut into_aggregate = BTreeSet::new();
+        let mut preparing = BTreeSet::new();
         for ((local, name), sites) in moves {
             let [(moved_at, row, to)] = sites.as_slice() else { continue };
-            if moved_into_aggregate(body, *moved_at) { into_aggregate.insert((local, name.clone())); }
+            // An operand can leave scope before its eventual destination
+            // is initialized. Reuse the source transfer's staging proof.
+            let aggregate = moved_into_aggregate(body, *moved_at);
+            if model.transfers.iter().any(|t| t.source_side && t.staged && t.at == *moved_at && t.local == local
+                && t.proof.destination_component.is_empty() && t.proof.argument.is_none()
+                && (aggregate || model.arrow_records.iter().any(|r| r.at == Some(*moved_at)
+                    && r.staged_binding.is_some()))) {
+                preparing.insert((local, name.clone()));
+            }
+            if aggregate { into_aggregate.insert((local, name.clone())); }
             // (D19: an operand an overloaded operator takes by value moves
             // into the expression as written, not into its trait method.)
             // (D17: moved in as a method call's receiver, into that call
@@ -262,6 +274,7 @@ impl DropFacts {
                 ty.has_non_region_param().then_some(l)
             }).collect(),
             moves: known_moves,
+            preparing,
             into_aggregate,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
             same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
@@ -358,6 +371,8 @@ impl DropFacts {
             let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)).unwrap_or(to);
             let part = to.ends_with("()") && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned())));
             match told {
+                None if !part && local.is_some_and(|l| self.preparing.contains(&(l, name.to_owned()))) =>
+                    format!("its value was moved into the value being prepared for {}{line}", styled_name_html(shown)),
                 _ if part => format!("its value became part of the value passed to {}{line}", styled_name_html(shown)),
                 Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(shown)),
                 None => format!("its value was moved to {}{line}", styled_name_html(shown)),

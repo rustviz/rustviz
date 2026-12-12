@@ -1315,7 +1315,7 @@ fn attach_column_returns_and_release_notes(
             use crate::facts::draw_model::EndWhy;
             let mut said_holder = named.is_some() || scope_reborrow_kill;
             for why in end.why.iter().filter(|why| !scope_reborrow_kill && matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..) | EndWhy::Killed(..))) {
-                let Some((text, wk)) = end_why_stmt(body, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
+                let Some((text, wk)) = end_why_stmt(body, &vd.state_table, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                 said_holder = true;
                 let (text, meta) = apply_cond(text, wk);
                 entry.add_line_meta(text, None, meta);
