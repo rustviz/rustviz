@@ -31626,7 +31626,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "vfix1_closure_break_in_loop",
         must_contain: &[
             "If the loop ends through the `break` at L8, item goes out of scope here; item's resource is dropped here",
-            "On normal completion of this scope: item goes out of scope at the end of each pass. No resource is dropped: its value was moved to push at L10.",
+            // geo10: only the path where `i == limit` is false reaches L12.
+            "On normal completion of this scope: item goes out of scope at the end of each pass. No resource is dropped: its value was moved to push at L10 (on the path where i == limit is false).",
         ],
         must_not_contain: &["if the closure runs, item is dropped"],
     },
@@ -32637,7 +32638,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // ends the loop.
     TooltipExpect {
         name: "loop_break_value_local",
-        must_contain: &["On the If path: Move from j to the value being prepared for q."],
+        // geo10: the move is now stated on the `break`'s own exit-path dot,
+        // conditioned by the break (D10) rather than by the `if` arm.
+        must_contain: &["If the loop ends through the `break` at L21: Move from j to the value being prepared for q."],
         must_not_contain: &["=Move from j to the value being prepared for q."],
     },
     TooltipExpect {
@@ -36527,11 +36530,13 @@ fn branch_columns_start_and_stop_at_their_marks() {
         // D39: migrated; the `break` value's moves are on the `break` rows (L14, L28; MIR's
         // `q = move j` on the break edge, D54.1), and the second loop's `continue` drop is stated
         // on the body's closing row, naming the `continue` at L29 (exit rows are D54 geometry).
-        ("loop_break_join_1296", &["j@L16:dot:owner_go_out_of_scope", "j@L14:dot:move",
-            "j@L28:stop_bar", "j@L31:dot:owner_go_out_of_scope", "j@L28:dot:move",
+        // (geo10: each `break j` moves j on its arm's exit-path dot, which
+        // also states that arm's scope end.)
+        ("loop_break_join_1296", &["j@L16:dot:owner_go_out_of_scope", "j@L14:dot:exit_path_move+exit_path_scope_end",
+            "j@L28:stop_bar", "j@L31:dot:owner_go_out_of_scope", "j@L28:dot:exit_path_move+exit_path_scope_end",
             // (Both one-line arms `break`, so a's paths meet at the loop's exit, L39.)
             "a@L39:dot:loop_exit_kept"]),
-        ("loop_break_value_local", &["j@L23:dot:owner_go_out_of_scope", "j@L21:dot:move"]),
+        ("loop_break_value_local", &["j@L23:dot:owner_go_out_of_scope", "j@L21:dot:exit_path_move+exit_path_scope_end"]),
         // D39: retired; both one-line arms `break` and reach the loop's exit in the same state
         // (owner, no longer borrowed), so a needs no join mark (contract: a join states why only
         // when the incoming paths differ); its arm ends are the two releases on L12 (single renderer)
@@ -61915,6 +61920,10 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // let` arm in the `loop`, whose `else` returns, is no longer taken for
     // the loop's continuation, so its paths keep `6.0` and the temporary's
     // arm lane runs to the end of the matched block.)
+    // geo10's item-B sibling fixture (pre-existing: the base plugin draws
+    // the same segment): after a `for` loop that moves p.name, its
+    // maybe-moved line past the loop starts at L41 with no dot.
+    ("geo10_after_loop_partly", "p.name@L41-42:line:full_privilege_uninit", 2022),
 ];
 
 /// #2029: a scrutinee temporary whose arm's pattern moves out everything in
@@ -68193,7 +68202,22 @@ fn value_flow_edges_keep_exit_and_guard_identity_geob() {
             Some(dot) => {
                 check(dot.tip.contains(clause), format!("{fixture}: {:?}", dot.tip));
                 let (x, y) = ((dot.xs.0 + dot.xs.1) / 2.0, (dot.ys.0 + dot.ys.1) / 2.0);
-                check(marks.iter().any(|s| s.var == dot.var && s.ends_at(x, y) == Some(false)),
+                // geo10 (geo9b's per-place forks): a binding declared in
+                // the loop body before the `if` forks there, so the path
+                // that goes round is the other arm's own lane, reaching the
+                // join below the `if`, not a line through the exit dot.
+                // (The arm bevels into the join diagonally, so: a vertical
+                // stroke of the column at another x spans the exit's row,
+                // and the column's line starts again at the join.)
+                let joined = |join: &str| marks.iter().find(|m| m.kind == "dot" && m.id.starts_with(join))
+                    .is_some_and(|d| { let (jx, jy) = ((d.xs.0 + d.xs.1) / 2.0, (d.ys.0 + d.ys.1) / 2.0);
+                        marks.iter().any(|s| s.var == dot.var && s.ends_at(jx, jy) == Some(false))
+                        // (The arm's own lead-in is drawn `_gray`, "This
+                        // segment is for the path where n == 3 is false".)
+                        && marks.iter().any(|s| s.var == dot.var && s.kind == "branch_line" && s.xs.1 - s.xs.0 <= 6.0
+                            && (s.xs.0 > x + 6.0 || s.xs.1 < x - 6.0) && s.ys.0 <= y && s.ys.1 >= y) });
+                let goes_round = match fixture { "loop_break_value_local" => joined("k@L15:dot:branch_join"), _ => false };
+                check(goes_round || marks.iter().any(|s| s.var == dot.var && s.ends_at(x, y) == Some(false)),
                     format!("{fixture}: the line goes on past the exit (the path that goes round still holds it)"));
             }
         }
@@ -69415,8 +69439,10 @@ fn single_intg2_merged_join_and_empty_drop_dont_say_resource_d37() {
 #[test]
 fn single_fx6_loop_body_local_scope_end_says_each_pass_d31b() {
     let svg = run_with_local_backend("fx6_pass_scope").timeline_panel_string();
+    // (geo10: w@L23 is reached only on the path where `w.len() > 0` is
+    // false, and now says so after "dropped", so no full stop here.)
     for id in ["s@L8:dot:", "t@L19:dot:", "u@L17:dot:", "w@L23:dot:"] {
-        check_review_tip(&svg, id, &["goes out of scope at the end of each pass. Its resource is dropped."], &["goes out of scope. Its resource"]);
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass. Its resource is dropped"], &["goes out of scope. Its resource"]);
     }
     // Copy locals: the storage ends each pass too; nothing is dropped.
     for id in ["n@L8:dot:", "i@L8:dot:", "q@L19:dot:", "_j@L17:dot:"] {
@@ -70155,7 +70181,8 @@ fn single_geoe_arrows_end_at_their_exact_sites() {
         // (intL: with geoX, the one-line `if true { break 'b s; }` doesn't
         // fork, so its join is drawn on the same dot as the move.)
         ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:move+branch_join", None),
-        ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
+        // (geo10: the `3` arm's exit-path dot carries the move.)
+        ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:exit_path_move+exit_path_scope_end", None),
         ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
         // (lfG1, K10: x21 holds only v's loan, so its end is stated.)
         // (txp2: the same dot also states the end of `x21.is_empty()`'s own
@@ -77253,4 +77280,109 @@ fn vfix14c_nc14_arm_drop_note_on_its_own_arm() {
         let tip = n.attribute("data-tooltip-text").map(common::contract::clean).unwrap_or_default();
         assert!(!tip.contains("*inner is dropped"), "the Add arm's lane states the Neg arm's drop: {tip}");
     }
+}
+
+// geo10 item A (geo9b's per-place continuation rule, loop_break_join_1296):
+// j is declared in the loop body, so the `break j` that leaves the loop
+// ends j's scope on the arm it is written in (MIR at -Zmir-opt-level=0,
+// break_or_continue: bb4 `_2 = move _5; StorageDead(_5)` with j = _5 and
+// q = _2, then `_0 = move _2; return`; the `continue` arm, bb5 `drop(_5)`,
+// `StorageDead(_5)`, `goto bb1`). The arm goes on after the loop for q, not
+// for j: j's line no longer runs on the trunk from the fork to a second dot
+// beside the arm's move dot (a stroke on a row no path holds j on: the cell
+// table's `stroke-without-cell` at L14). The move dot keeps the `break`'s
+// condition ("If the loop ends through the `break` at L14, …"); the `_` /
+// `else` arm's `continue` drop and the closing brace's note are kept.
+#[test]
+fn geo10_a_break_ends_a_body_local_on_its_own_arm() {
+    for (fixture, trunk, mv, brace, moved) in [
+        ("loop_break_join_1296", "j@b3_p0@L13-14:line", "j@b3_p0@L14:dot:", "j@b3_p0@L18:dot",
+            "If the loop ends through the `break` at L14, j's resource is moved into the loop's value; q is initialized with it when the loop ends"),
+        ("loop_break_join_1296", "j@b4_p1@L27-28:line", "j@b4_p1@L28:dot:", "j@b4_p1@L31:dot",
+            "If the loop ends through the `break` at L28, j's resource is moved to the caller"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(!doc.descendants().any(|n| common::svg::id_starts_with(&n, trunk)), "{fixture}: {trunk} drawn beside the arm");
+        cn2_pin(fixture, mv, &[moved, "goes out of scope here; no resource is dropped: its value was moved to"], &[]);
+        cn2_pin(fixture, brace, &["No path reaches this closing brace"], &[]);
+    }
+    cn2_pin("loop_break_join_1296", "j@b3_p0@L16:dot", &["If the loop goes on through the `continue` at L16, j goes out of scope here; j's resource is dropped here"], &[]);
+    cn2_pin("loop_break_join_1296", "j@b4_p1@L29:dot", &["If the loop goes on through the `continue` at L29, j goes out of scope here; j's resource is dropped here"], &[]);
+}
+
+/// geo10: `must` on the marks whose id starts with `mark`, `must_not` on
+/// those same marks only (a sentence true on another mark of the fixture
+/// stays allowed there).
+fn geo10_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<String> = doc.descendants().filter(|n| common::svg::id_starts_with(n, mark))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+    assert!(!tips.is_empty(), "{fixture}: no mark {mark}");
+    for m in must {
+        assert!(tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: missing {m:?} in {tips:#?}");
+    }
+    for m in must_not {
+        assert!(!tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: forbidden {m:?} in {tips:#?}");
+    }
+}
+
+// geo10 item A: what geo9b's rule must keep. A field a value `break`
+// carries out of a place declared in the loop is moved on the `break`'s
+// row, on that path only (MIR, break_field_out_1280 `field`: `_2 = move
+// (_4.0: String)` in the `if c` block, then `drop((_4.1: String))` on the
+// same path): the parent's "part of l's resource (l.name) is moved to r"
+// clause is stated there, with the `break`'s condition, never on the
+// closing brace, which only the path where c is false reaches (the base
+// stated it there unconditioned). The same for a Box's field (with the
+// note that moving the contents doesn't move the Box), a `break` in a match
+// arm, and a whole place moved by `break k` (break_out_after_move_1156,
+// whose move keeps "If the loop ends through the `break` at L13").
+// A binding the conditional itself binds (`if let Some(p) = it.next() {
+// break p; }`, wt1_destructuring_lets) is bound on its own row; a compiler
+// temporary (a `while let` scrutinee, scrutinee_temp_split_1386) keeps its
+// base drawing: the `break` path still holds it to the loop's closing
+// brace (MIR `while_let`: bb8 `drop(_5)` then the temporary's drop, both at
+// 134:5).
+#[test]
+fn geo10_a_break_carried_moves_stay_stated_on_their_marks() {
+    geo10_pin("break_field_out_1280", "l@L14:dot",
+        &["If the loop ends through the `break` at L14, part of l's resource (l.name) is moved to r"], &[]);
+    geo10_pin("break_field_out_1280", "l@L15:dot", &[], &["(l.name) is moved to r"]);
+    geo10_pin("break_field_out_1280", "l.name@L15:dot", &[], &["moved to r"]);
+    geo10_pin("break_field_out_1280", "t@L31:dot",
+        &["If the loop ends through the `break` at L31, part of t's resource (t.0) is moved to r"], &[]);
+    geo10_pin("break_field_out_1280", "m@L48:dot",
+        &["If the loop ends through the `break` at L48, part of m's resource (m.name) is moved to r"], &[]);
+    geo10_pin("break_field_out_1280", "b@b20_p1@L84:dot",
+        &["moving the contents does not move the Box; any allocation it still owns is freed when the Box is dropped",
+          "If the loop ends through the `break` at L84, part of b's resource (b.name) is moved to r"], &[]);
+    geo10_pin("break_out_after_move_1156", "k@L13:dot",
+        &["If the loop ends through the `break` at L13, k's resource is moved into the loop's value; found is initialized with it when the loop ends"], &[]);
+    geo10_pin("wt1_destructuring_lets", "p@b13_p1@L52:dot", &["p acquires ownership of a resource"], &[]);
+    geo10_pin("wt1_destructuring_lets", "p@b13_p1@L53:dot", &[], &["p acquires ownership"]);
+    geo10_pin("scrutinee_temp_split_1386", "(temporary)@b24_p11@L132:dot",
+        &["If the loop ends through the `break` at L132, (temporary) still holds what is left of its resource"], &[]);
+}
+
+// geo10 item B (loop_back_edge_move_992 `field`, sibling contexts in
+// geo10_after_loop_partly): a field moved at the end of a loop body after a
+// fresh value is stored in it. With k = 0 the loop is left before any pass
+// moves it, so below the loop p.name only may have been moved (MIR `field`:
+// p.name's drop flag `_29` is set at L97 and L103, cleared at L104's move,
+// and L108's drop is `switchInt(copy _29)`). The line below the loop read
+// its cell from the in-loop arm's last observation, the back edge after
+// `drop(p.name)`, a path that never reaches it. Also fubatch1's target,
+// which the `break` at L25 leaves holding `Some(&mut words[i])`: "It holds
+// no reference here" was the in-loop arm's state.
+#[test]
+fn geo10_b_line_below_a_loop_is_the_loops_exits_state() {
+    geo10_pin("loop_back_edge_move_992", "p@L107-108:line",
+        &["p may be partially moved: p.name may have been moved out"], &["p.name was moved out", "p is partially moved"]);
+    for mark in ["p@b6_p0@L21-22:line", "p@b7_p1@L32-33:line", "p@b8_p2@L41-42:line", "p@b9_p3@L55-56:line", "p@b10_p4@L70-71:line"] {
+        geo10_pin("geo10_after_loop_partly", mark,
+            &["p may be partially moved: p.name may have been moved out"], &["p.name was moved out", "p is partially moved"]);
+    }
+    geo10_pin("fubatch1_loop_exit_lines", "target@b4_p1@L29-30:line", &[], &["It holds no reference here"]);
 }

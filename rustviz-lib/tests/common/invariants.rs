@@ -87,6 +87,11 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // with no scope end of its own. The `Ok` path's lane past L111 is the
     // missing piece: cause C, #2029 (geo7's per-arm temporary lanes).
     ("scrutinee_temp_split_1386", "column-ends-without-scope-end", 2029),
+    // geo10's item-B sibling fixture: after `for _ in 0..k { p.name = ..;
+    // drop(p.name); }`, p.name's maybe-moved line past the loop starts at
+    // L41 with no dot (the `for`'s exit path has no row of its own). Not
+    // geo10's change: the base plugin draws the same segment. #2022.
+    ("geo10_after_loop_partly", "line-starts-nowhere", 2022),
 ];
 
 /// Former replay diagnostic cases. Run the table boundary invariant on
@@ -967,7 +972,15 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // no binding takes the value (#1367).
             let taken_temp = ds.len() == 1 && last.has("acquire")
                 && last.tip.contains("what the temporary holds is dropped with it");
-            if !last.has_any(END) && !last.has_any(PASS_END) && !last.has_any(ENDS_STATED)
+            // geo10: a column whose whole value was moved out on an earlier
+            // dot (its end, stated there) may still get an exit's scope-end
+            // mark on the exit's row ("If the loop ends through the `break`
+            // at L59, p.bio goes out of scope here; no resource is dropped:
+            // its value was moved to b at L58"): that mark states that
+            // nothing is dropped, so it doesn't end the column silently.
+            let moved_then_exit = last.events.iter().all(|e| e == "exit_path_scope_end")
+                && ds[..ds.len() - 1].iter().any(|d| d.has("move"));
+            if !last.has_any(END) && !last.has_any(PASS_END) && !last.has_any(ENDS_STATED) && !moved_then_exit
                 && !last.has_any(&["tuple_temp_drop", "temporary_drop", "dead_else_note"]) && !taken_temp {
                 out.push(("column-ends-without-scope-end", last.describe()));
             }
@@ -1499,6 +1512,21 @@ mod unit {
         let s = [header("s", 1), line("s", 1, 95, 155, "full_privilege"), dot("s", 1, 95, "acquire", false, "a"),
                  dot("s", 1, 155, "static_lend static_reacquire", false, "r")].concat();
         assert_eq!(invs(&s), vec!["column-ends-without-scope-end"]);
+    }
+
+    #[test]
+    fn a_moved_column_may_end_on_an_exits_scope_end_geo10() {
+        // geo10 (break_field_out_1280 L58-59): p.bio is moved to b, then the
+        // `break` on the next row states its scope end on that exit path,
+        // with nothing dropped. The move ended the column.
+        let tip = "If the loop ends through the break at L59, p.bio goes out of scope here; no resource is dropped";
+        let moved = [header("p.bio", 1), line("p.bio", 1, 95, 155, "full_privilege"), dot("p.bio", 1, 95, "acquire", false, "a"),
+                     dot("p.bio", 1, 155, "move", false, "moved to b"), dot("p.bio", 1, 215, "exit_path_scope_end", false, tip)].concat();
+        assert_eq!(invs(&moved), Vec::<&str>::new());
+        // Mutation control: without the earlier move, an exit's scope end
+        // that a normal path's (unstated) scope end follows still ends nowhere.
+        assert_eq!(invs(&moved.replace("dot:move", "dot:static_lend").replace("data-rv-event=\"move\"", "data-rv-event=\"static_lend\"")),
+                   vec!["column-ends-without-scope-end"]);
     }
 
     #[test]

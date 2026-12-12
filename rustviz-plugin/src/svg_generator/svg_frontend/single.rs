@@ -6299,6 +6299,21 @@ fn stroke_cell<'a>(
             .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
         if after_loop.is_some() { return after_loop; }
     }
+    // (geo10: nor a stroke below a loop's closing brace whose lane plan
+    // draws it from an arm inside the loop, last observed at or above that
+    // brace, the path going round, `drop(p.name)` before the back edge:
+    // that path never gets here. The paths that leave the loop come into
+    // the next row: the cell that row is entered with.)
+    if let Some(source) = source.filter(|s| *s != leg) {
+        let last = place.cell_after.keys().filter(|(l, r)| l == source && *r <= row).map(|(_, r)| *r).max();
+        let crossed = body.model.loop_ends.iter().copied().filter(|&end| end < row && last.is_some_and(|r| r <= end)).max();
+        if let Some(end) = crossed {
+            let after_loop = place.cell_before.range((leg.to_owned(), end + 1)..).next()
+                .filter(|((l, r), _)| l == leg && *r <= row)
+                .and_then(|(_, &point)| table.row_plan_cell(body.function, col, point)).filter(|&o| matches_state(o));
+            if after_loop.is_some() { return after_loop; }
+        }
+    }
     if let Some(source) = source {
         let own = place.cell_after.iter().filter(|((l, r), _)| l == source && *r <= row).max_by_key(|((_, r), _)| *r)
             .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
@@ -9879,8 +9894,16 @@ impl<'a> Ctx<'a> {
         let entered = b.leg.is_empty() && !divided && self.place.boundaries.iter().any(|o| o.structure == "fn_entry")
             && !self.place.boundaries.iter().any(|o| o.structure == "fn_entry" && o.row == b.row)
             && self.place.legs.values().flatten().all(|iv| iv.from >= b.row);
+        // (geo10: a loop's arm whose `break` leaves on the row it starts
+        // on, `if c { break l.name; }`, enters it in the state of the leg
+        // it forks from.)
+        let breaks_here = !b.leg.is_empty() && self.body.exits.get(&b.row).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakLoop)));
+        let forked_from = || breaks_here.then(|| self.place.legs.iter().filter(|(l, _)| **l != b.leg && b.leg.starts_with(l))).into_iter().flatten()
+            .max_by_key(|(l, _)| l.0.len())
+            .and_then(|(_, ivs)| ivs.iter().filter(|iv| iv.from < b.row && b.row <= iv.to).max_by_key(|iv| iv.from));
         let Some(before) = ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from)
-            .or_else(|| ivs.iter().find(|iv| entered && iv.from == b.row && iv.to == b.row && !iv.state.partial)) else { return Vec::new() };
+            .or_else(|| ivs.iter().find(|iv| entered && iv.from == b.row && iv.to == b.row && !iv.state.partial))
+            .or_else(forked_from) else { return Vec::new() };
         // (mf7: or a partly moved place that loses another part here, its
         // cells' moved parts growing with its permission unchanged: its
         // interval goes on over the row.)
@@ -9889,7 +9912,12 @@ impl<'a> Ctx<'a> {
             let (was, now) = (moved_parts(self.cell_before_at(&b.leg, b.row, self.body.model.boundary_pos(b))), moved_parts(self.cell_after_at(&b.leg, b.row)));
             now.len() > was.len() && was.iter().all(|p| now.contains(p))
         };
-        let Some(after) = ivs.iter().filter(|iv| iv.from == b.row).last().or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
+        // (geo10: on a loop's arm whose `break` leaves on this row, the
+        // place's leg goes on past the exit with the arm's own samples,
+        // its intervals at the row `own, partly, own`: the move's is the
+        // partly moved one, `break l.name`.)
+        let at_row = || ivs.iter().filter(|iv| iv.from == b.row);
+        let Some(after) = at_row().filter(|iv| breaks_here && iv.state.partial && has_value(&iv.state)).last().or_else(|| at_row().last()).or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
         if !(before.state.init == "own" && !before.state.partial || further) || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
         let at = b.at;
         // (PART.R3: the other parts the same statements move, `let (a, b) =

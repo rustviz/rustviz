@@ -314,7 +314,6 @@ let_else_temp_fork_1481	JOIN.R1	1	0
 loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
-loop_break_ref_lender	MOVE.R3	1	0
 loop_exhaustion_paths_1864	G3	1	0
 match_arm_call_no_blank_row	INIT.R2	1	0
 match_as_let_rhs	INIT.R2	1	0
@@ -360,7 +359,6 @@ rv3_issues/1705_copy_assign_twice	REASSIGN.R1	1	0
 rv3_issues/1760_try_in_push_str_arg	CENSUS.TRANSFER	4	0
 rv3_issues/1761_field_assign_then_whole_then_try	CENSUS.TRANSFER	1	0
 rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
-rv3_issues/1794_break_value_if_drops	MOVE.R3	2	0
 rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
 rv3_part_loan_titles	LEND.R2	1	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0

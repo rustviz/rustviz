@@ -2268,7 +2268,7 @@ fn trim_loop_exit_lanes_and_finalize(
     let plan = PlacePlan { branches: plan_branches, cover, lanes };
     PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,
         contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches, arm_real,
-        alternative_stores: BTreeSet::new(), cells }
+        alternative_stores: BTreeSet::new(), cells, left_arms: BTreeSet::new() }
 
 }
 

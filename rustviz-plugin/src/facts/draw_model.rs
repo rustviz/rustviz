@@ -2108,6 +2108,15 @@ pub(crate) struct Routes {
     pub never_on_shared_row: BTreeSet<rustc_middle::mir::Location>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
+    /// geo9b: each of the body's `continuations` (a loop's arm that goes
+    /// on after the loop to the function's end) with the span of each loop
+    /// a `break` written in that arm leaves, and the span of the arm's
+    /// conditional: for a place declared in that loop before the
+    /// conditional (live at its fork), the arm is no continuation (its
+    /// scope ends where the `break` leaves), `BodyModel::place`.
+    /// (geo10: one the conditional itself binds, `if let Some(p) = …
+    /// { break p; }`, lives on that arm only: it goes on with it.)
+    pub continuation_spans: Vec<(SourceArm, rustc_span::Span, rustc_span::Span)>,
     /// The locals that are the program's own bindings (not temporaries).
     pub bindings: BTreeSet<Local>,
     /// D31 (b): the program's bindings whose storage ends at the end of
@@ -3940,6 +3949,12 @@ impl Serialize for CellRef {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct PlaceModel {
     pub name: String,
+    /// geo10: the loop arms the body counts as going on after the loop
+    /// (`continuations`) that are arms for this place (geo9b): a `break`
+    /// written there leaves a loop the place is declared in, before the
+    /// arm's conditional, so its scope ends at that `break`.
+    #[serde(skip)]
+    pub left_arms: BTreeSet<(BranchId, usize)>,
     /// Task A: the place in its body's site arena.
     pub place_ix: PlaceIx,
     /// Task A: the typed observations per drawn leg, as the lanes read
@@ -7154,13 +7169,30 @@ impl BodyModel {
         let_bindings: &LetBindings,
         reinit_fields: &BTreeSet<(usize, String)>, routes: &Routes, emptied: &(BTreeSet<rustc_middle::mir::Location>, BTreeSet<rustc_middle::mir::Location>), arena: &mut SiteArena,
     ) -> PlaceModel {
-        place::build_place(place::PlaceInput {
+        // geo9b: a loop's arm that goes on after the loop is the leg the
+        // loop left going on only for a place that outlives the loop: for
+        // one declared in a loop a `break` written in the arm leaves, and
+        // live where the arm's conditional forks (declared before it), the
+        // place's scope ends at that `break`, so the arm is an arm.
+        // (geo10: a binding of the program's own, `routes.bindings`; a
+        // compiler temporary's scope is its expression's, a `while let`
+        // scrutinee's the whole pass, which the `break` path leaves at the
+        // loop's closing brace too.)
+        let declared_in = |span: rustc_span::Span| !locals.is_empty()
+            && locals.iter().all(|l| routes.bindings.contains(l) && routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
+        let own: Vec<SourceArm> = continuations.iter().copied().filter(|arm| !routes.continuation_spans.iter()
+            .any(|(a, left, branch)| a == arm && declared_in(*left) && !declared_in(*branch))).collect();
+        let left_arms = continuations.iter().filter(|arm| !own.contains(arm)).map(|arm| (branch_key(arm.branch), arm.index)).collect();
+        let continuations = &own[..];
+        let mut model = place::build_place(place::PlaceInput {
             name, column, locals, samples, by_sample, ctx, fork_rows, extra, terminals, table, function,
             joins_at, continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
             end_rows, nesting, returning_arms, regions, dominates, after_join, dead_points,
             exit_storage_ends, exit_paths, inherited_ends, arm_ends, arm_jumps, let_bindings,
             reinit_fields, routes, emptied,
-        }, arena)
+        }, arena);
+        model.left_arms = left_arms;
+        model
     }
 }
 

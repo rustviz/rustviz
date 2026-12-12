@@ -546,7 +546,16 @@ fn evaluate_boundary_dot<'a>(
     let wording = crate::facts::draw_model::cells::exit_wording(&place.cells, plan, &crate::facts::draw_model::cells::ExitMark {
         leg: &b.leg, row: b.row, after_join: b.after_join.as_ref(), path_ends: path_end.is_some(), written_exit,
         own_continues: continues, exit: exit_id });
-    let (leaves_undivided, exit_continues) = (wording.leaves_undivided, wording.continues);
+    // (geo10: on an arm the place's line divides at only because a
+    // `break` there leaves the loop it is declared in (geo9b,
+    // `PlaceModel::left_arms`), a mark where that `break` ends its path is
+    // still said with the exit's condition, as it was while the arm was
+    // drawn undivided: "If the loop ends through the `break` at L13, …".)
+    // (Its leg's samples past the row are that `break`'s own cleanup, at
+    // the loop body's closing brace, and the rows after the loop.)
+    let left_arm_exit = written_exit && path_end.is_some()
+        && b.leg.0.last().is_some_and(|arm| place.left_arms.contains(arm));
+    let (leaves_undivided, exit_continues) = (wording.leaves_undivided || left_arm_exit, wording.continues);
     let lane = mark_lane(plan, b);
     // A new value's arrival on the row (the wording of the value a
     // reassignment gives; whether a drop is the reassignment's is
