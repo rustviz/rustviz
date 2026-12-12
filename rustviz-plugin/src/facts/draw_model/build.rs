@@ -3624,30 +3624,23 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
             never_returns || endless_loop_arm(*arm, &a.entries, &a.exits)
         }))
         .map(|arm| (branch_key(arm.branch), arm.index)).collect();
-    // forO: a loop test's own code on its arm that goes on after the loop
-    // (`Routes::in_test`), and the temporaries it makes
-    // (`Routes::test_temporaries`).
-    let in_test = |at: rustc_middle::mir::Location, arm: &SourceArm| {
-        let span = body.source_info(at).span.source_callsite();
-        !span.is_dummy() && continuations.contains(arm) && loop_branches.contains(&arm.branch)
-            && loop_test_condition(tcx, arm.branch).is_some_and(|cond| cond.contains(span))
-    };
-    for (index, sample) in samples.iter().enumerate() {
-        let Some(at) = point_locations(sample.output).first().copied() else { continue };
-        if sample.leg.iter().any(|arm| in_test(at, arm)) { routes.in_test.insert(index); }
+    // A `while` test's operand can make a temporary and drop it on both
+    // edges out of its switch, before the test goes on or leaves the loop
+    // (`while label().len() > 0 && n > 0`, MIR `switchInt(..) -> [0: bbF,
+    // otherwise: bbT]` with `bbF` and `bbT` each a bare `drop(_5)`):
+    // neither drop is loop cleanup (`Routes::operand_drops`).
+    for sw in &facts.switches {
+        let Some(key) = sw.branch.map(branch_key).filter(|k| routes.while_tests.contains(k)) else { continue };
+        let drop_on = |bb: rustc_middle::mir::BasicBlock| match body[bb].terminator().kind {
+            TerminatorKind::Drop { place, .. } if body[bb].statements.iter()
+                .all(|s| matches!(s.kind, StatementKind::StorageDead(_) | StatementKind::Nop)) => place.as_local(),
+            _ => None,
+        };
+        let Some(local) = drop_on(sw.edge.successor) else { continue };
+        if body[sw.edge.switch.block].terminator().successors().all(|bb| drop_on(bb) == Some(local)) {
+            routes.operand_drops.insert((key, local));
+        }
     }
-    // (Made and ended there: every location that creates it and every
-    // drop of it on a normal path are in the test, as for a temporary of
-    // an operand of `&&`; not a `while let`'s scrutinee, which the body
-    // keeps.)
-    let tested = |at: rustc_middle::mir::Location| continuations.iter().any(|arm| in_test(at, arm));
-    let mut dropped_in_test: BTreeMap<Local, bool> = BTreeMap::new();
-    for ev in facts.rows.iter().flat_map(|row| &row.facts).filter(|ev| ev.drop_route == DropRoute::Normal) {
-        let Fact::TempDrop { place, .. } = &ev.fact else { continue };
-        *dropped_in_test.entry(place.local).or_insert(true) &= tested(ev.occurrence.at);
-    }
-    routes.test_temporaries = facts.temps.iter().filter(|t| dropped_in_test.get(&t.local) == Some(&true)
-        && !t.created_at.is_empty() && t.created_at.iter().all(|&at| tested(at))).map(|t| t.local).collect();
     let loop_heads = for_loop_heads(tcx, &decided);
     routes.loop_heads = decided.iter().filter(|&&branch| loop_heads.contains_key(&branch_key(branch)))
         .filter_map(|&branch| Some((branch_key(branch), for_loop_of(tcx, branch)?))).collect();

@@ -260,6 +260,7 @@
 # txfix16 (cx-rv3-txfix16.report.md): rows lowered, none raised. OWN.C5 progen_1906_closure_branch 3->0 and rv3_call_relationships 1->0 (both rows removed); their SVGs are byte-identical to intR47 or change only the C037 parameter arrow text.
 # intR48 (cx-rv3-intR48: geo10, txfix17, txfix15, txfix16, txfix19, bkcrop1 merged): regenerated; one row lowered and removed, none rose. vfix14a2_nc5_break_if_value MOVE.R3 6 -> 0: geo10 states a value `break`'s move on its own row, and intR47's per-break condition (vfix14a2 NC5) now names that row's `break` (geo10 lowered loop_break_ref_lender and 1794 the same way). The rows geo10, txfix15 and txfix16 removed or lowered stay as they left them.
 # intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as intR48, none rose or fell.
+# intR50 (cx-rv3-intR50: forO (item 2 on forA's pure-MIR mechanism), sbsA minus its C083 closure-frame rewording): regenerated; the writer gives the same rows as intR49, none rose or fell.
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0

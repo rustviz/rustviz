@@ -50,6 +50,7 @@
 # intR47 (cx-rv3-intR47: vfix14a2, fubatch4, geo9 merged): regenerated; new fixtures fubatch4_cond_assign_ref_loop_slant, vfix14a2_nc5_break_if_value, vfix14a2_nc5_break_two_calls, vfix14a2_nc7_else_branch_lenders.
 # intR48 (cx-rv3-intR48: geo10, txfix17, txfix15, txfix16, txfix19, bkcrop1 merged): regenerated; 2355 fixtures (new: geo10_after_loop_partly), marks 215613 -> 215877. 17 fixtures rose, 28 fell; each that fell is a program geo10 (trunk strokes under a `break` arm dropped) or txfix16 (K4: one stroke per segment after a one-line join) changes (cx-rv3-intR48.report.md). 83 change only `required`, 3 of them (crfix2_strlit_arm_ref, progen_1906_closure_branch, repoint_occurrences) from txfix16's contract lists alone (visible output identical in every build).
 # intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; 2356 fixtures (new: geo11_short_circuit_temporaries), none rose, 5 fell. geo11 item 3 (C100: a temporary made and dropped in a `&&`/`||` operand is no longer forked) takes 2 marks each from xml_operand_tooltip_1049, unbound_temporary, rv3_issues/1637_drop_holder_return and edition2024/temporary_let_chain_scrutinee; txfix20 class G (a last use found on runtime paths only owes no REL.C3 row) lowers assert_macro_args_817 required 211 -> 209 (cx-rv3-intR49.report.md).
+# intR50 (cx-rv3-intR50: forO, sbsA minus C083 frame): regenerated; 2357 fixtures (new: foro_loop_exit_legs), none fell, 2 rose, both forO item 1 (a `for` head whose None edge keeps the value every pass moves now forks: its exit lane, the loop-exit join and the line from that join are new marks): geo10_after_loop_partly 260/426 -> 264/431 (for_loop p.name), loop_back_edge_move_992 249/410 -> 252/413 (in_for u).
 adapter_loops_on_mut_1066	157	387
 advanced_deref	45	114
 advanced_deref2	25	64
@@ -927,6 +928,7 @@ for_var_range	15	23
 for_var_string_drop	13	29
 fork_release_marks_1884	542	1262
 fork_write_ends_1884	70	141
+foro_loop_exit_legs	69	122
 freefn_call_in_println	11	24
 fub3_break_return	83	162
 fub3_never_param	31	65
@@ -951,7 +953,7 @@ fx6_pass_scope	128	251
 generic_by_value_ref	30	87
 generic_fn	18	44
 generic_fn_param_call	20	46
-geo10_after_loop_partly	260	426
+geo10_after_loop_partly	264	431
 geo11_short_circuit_temporaries	24	34
 geometry_1907/rv3_1907_1127_04_arrow_along_leg	83	111
 geometry_1907/rv3_1907_1127_05_line_through_fork	67	136
@@ -1305,7 +1307,7 @@ literal_holds_refs_1433	122	273
 loan_returned_in_one_arm_1417	422	824
 long_ref_field_label	31	62
 long_ref_label_then_short	20	53
-loop_back_edge_move_992	249	410
+loop_back_edge_move_992	252	413
 loop_body	28	50
 loop_body_local_drop	30	55
 loop_break_after_move	166	231

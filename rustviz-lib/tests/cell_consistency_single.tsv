@@ -1,6 +1,7 @@
 # fixture	function	place	kind	cause	row	path	lane (corpus_cells_consistent_with_lanes: where the drawn strokes disagree with the cell table; geo7's drawing work)
 # intR48 (cx-rv3-intR48: six rounds merged): regenerated; the writer gives the same rows as before (intR47's plus geo10's five, judged in the geo10 report), so the file keeps its order and comments.
 # intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as before, so the file keeps its order and comments.
+# intR50 (cx-rv3-intR50: forO, sbsA minus C083 frame): regenerated; one row fell and is removed with its note, none rose: geo10_after_loop_partly for_loop p.name cell-without-stroke (#2022, the maybe-moved line past the `for` loop that started at no dot). forO item 1 forks the head there: the None edge's exit lane runs to the loop-exit join at L40, and the line past the loop starts at that join.
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
@@ -25,5 +26,3 @@ break_field_out_1280	in_match	m.bio	exit-end-off-lane	B	51	[26.0]x0
 exit_loop_body_all_exit	g	v	exit-end-off-lane	B	29	[32.0]x0	
 # geo10: the `break k` move is now stated on its own row (L42), where MIR moves k; k's L42-43 stroke (unchanged, true: the pass that goes round still holds the reference) no longer has the move's cell at L43.
 loop_break_ref_lender	in_loop	k	stroke-without-cell	B	43	[]	
-# geo10 fixture, pre-existing (identical on the base plugin): after a `for` loop that moves p.name, p.name's maybe-moved line past the loop's exit starts at no dot (#2022, the loop-exit row).
-geo10_after_loop_partly	for_loop	p.name	cell-without-stroke	B	40	[]	

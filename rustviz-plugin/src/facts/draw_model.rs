@@ -1787,21 +1787,6 @@ pub(crate) fn for_loop_heads(tcx: TyCtxt<'_>, decided: &[rustc_hir::HirId]) -> B
     }).collect()
 }
 
-/// forO: the condition a loop test evaluates each pass, for a branch that
-/// decides a loop's passes: a `while`'s (its loop expression, or the `if`
-/// it desugars to) and a written `if` (`loop { if c { break; } }`).
-pub(crate) fn loop_test_condition(tcx: TyCtxt<'_>, branch: rustc_hir::HirId) -> Option<rustc_span::Span> {
-    use rustc_hir::{ExprKind, LoopSource, Node};
-    let Node::Expr(expr) = tcx.hir_node(branch) else { return None };
-    let test = match expr.kind {
-        ExprKind::Loop(block, _, LoopSource::While, _) => block.expr?,
-        ExprKind::If(..) => expr,
-        _ => return None,
-    };
-    let ExprKind::If(cond, ..) = test.kind else { return None };
-    Some(cond.span.source_callsite())
-}
-
 /// The `for` loop (its `ExprKind::Loop`, `LoopSource::ForLoop`, the key of
 /// its `LoopState`) whose head the desugared `match` on `next()` is.
 pub(crate) fn for_loop_of(tcx: TyCtxt<'_>, head: rustc_hir::HirId) -> Option<rustc_hir::HirId> {
@@ -2258,21 +2243,10 @@ pub(crate) struct Routes {
     /// The samples of `for` loops' `None` edges, drawn on their loop's last
     /// line (`exit_rows`).
     pub exhaustion_samples: BTreeSet<usize>,
-    /// forO: the samples on a loop arm that goes on after the loop (a
-    /// `while` test's false arm) whose MIR location is the test's own code,
-    /// inside its condition (`loop_test_condition`): the false edge out of
-    /// an operand and the drop of a temporary the operand made (`while
-    /// label().len() > 0 && n > 0`).
-    pub in_test: BTreeSet<usize>,
-    /// forO: the temporaries such a test makes and ends: every MIR location
-    /// that creates one (`TempInfo::created_at`) and every drop of it on a
-    /// normal path (`Fact::TempDrop`) is inside a loop test's condition.
-    /// Made and dropped by the test, on its row, each one's
-    /// samples in the test (`in_test`) are drawn there on the path that
-    /// leaves the loop too, not after the loop's last pass, where the paths
-    /// that leave meet: its drop on that path runs before the path leaves,
-    /// and the pass that goes round dropped it on the same row.
-    pub test_temporaries: BTreeSet<Local>,
+    /// The temporaries a `while` test's operand drops on both edges out of
+    /// its switch (each successor block is just that `drop`), by the test's
+    /// key: made and dropped in the test, on its row, every time it runs.
+    pub operand_drops: BTreeSet<(BranchId, Local)>,
     /// #2020: the samples after a `for` loop's exit (in the block its
     /// `None` edge and its `break`s go to, or below it) that the
     /// desugaring spans at the loop's head, drawn on its last line
@@ -4591,23 +4565,9 @@ pub(crate) fn plan_branches(
                 // false edge dropped it, `label().is_empty() || n > 0`. Not
                 // an arm with no leg of its own: it is drawn on the lane the
                 // branch leaves, which may still hold the value.)
-                // (forO: unless the branch is a loop test and that lane ends
-                // it on the fork row too, holding no value of it from there:
-                // a `while` test's false arm, whose path drops the temporary
-                // of `label().len() > 0 && n > 0` in the test,
-                // `Routes::test_temporaries`, and goes on past the loop.)
                 && live.iter().all(|&i| inside.iter().any(|b| leg_arm_list(&b.leg).contains(&(key.clone(), i)))
                     || legs.iter().any(|(l, _)| leg_arm_list(l).contains(&(key.clone(), i)))
-                        && legs.iter().filter(|(l, _)| leg_arm_list(l).contains(&(key.clone(), i))).all(|(_, ivs)| ivs.iter().all(|iv| !live_value(&iv.state)))
-                    || routes.loop_tests.contains(&key) && !legs.keys().any(|l| leg_arm_list(l).contains(&(key.clone(), i))) && {
-                        let left = legs.keys().find_map(|l| {
-                            let arms = leg_arm_list(l);
-                            let at = arms.iter().position(|(b, _)| *b == key)?;
-                            Some(Leg(arms[..at].to_vec()))
-                        }).unwrap_or_default();
-                        boundaries.iter().any(|b| b.leg == left && ends(b))
-                            && legs.get(&left).is_some_and(|ivs| ivs.iter().filter(|iv| iv.to > f).all(|iv| !live_value(&iv.state)))
-                    })
+                        && legs.iter().filter(|(l, _)| leg_arm_list(l).contains(&(key.clone(), i))).all(|(_, ivs)| ivs.iter().all(|iv| !live_value(&iv.state))))
                 && legs.iter().filter(|(l, _)| through(l, &key)).all(|(_, ivs)| ivs.iter().filter(|iv| iv.from > f).all(|iv| !live_value(&iv.state)))
         });
         let (forks, why) = if loop_heads.contains(&key) { (false, "a for loop's head") }

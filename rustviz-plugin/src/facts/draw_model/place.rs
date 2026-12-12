@@ -43,6 +43,14 @@ pub(super) struct PlaceInput<'a> {
     pub emptied: &'a (BTreeSet<rustc_middle::mir::Location>, BTreeSet<rustc_middle::mir::Location>),
 }
 
+impl PlaceInput<'_> {
+    /// Whether this column is a temporary that the `while` test `branch`
+    /// drops on both edges out of its switch (`Routes::operand_drops`).
+    fn dropped_by_test(&self, branch: rustc_hir::HirId) -> bool {
+        self.column.synthetic.is_some_and(|p| self.routes.operand_drops.contains(&(branch_key(branch), p.local)))
+    }
+}
+
 /// Precomputed row-mapping helpers derived once from `PlaceInput` before
 /// sample iteration.
 struct PlaceCtx<'a> {
@@ -80,6 +88,10 @@ impl<'a> PlaceCtx<'a> {
         let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
             .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
         let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
+            // (Not a temporary the test drops on both of its edges,
+            // `Routes::operand_drops`: its samples in the test, including
+            // the drop on the edge that leaves, stay on the test's row.)
+            .filter(|arm| !input.dropped_by_test(arm.branch))
             .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
 
         let arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)> = samples.iter().filter_map(|s| match s.boundary {
@@ -214,11 +226,7 @@ impl<'a> PlaceCtx<'a> {
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
             || i.table.row_plan_cell(i.function, i.column, sample.input).is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
         exit_row.unwrap_or_else(|| self.ends.iter()
-            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head)
-                // (forO: not a temporary the test makes, in the test's own
-                // code, `Routes::test_temporaries`: it runs on the head's row.)
-                && !(i.routes.in_test.contains(&index) && !i.locals.is_empty()
-                    && i.locals.iter().all(|l| i.routes.test_temporaries.contains(l))))
+            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
             .map(|(_, end)| *end).fold(entry_row, usize::max).max(after_target).max(arm_exit_row)
             .max(pass_end_row).max(pattern_row).max(attempt_row))
     }
@@ -925,7 +933,10 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
             if departs { departures.insert((branch_key(arm.branch), arm.index)); }
             departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
         })).collect();
-        if forks(branch, on_entry, &boundary_legs, &fork_exits) {
+        // (A `while` test that drops this temporary on both of its edges
+        // doesn't divide it: neither edge carries it on,
+        // `Routes::operand_drops`.)
+        if !i.dropped_by_test(*branch) && forks(branch, on_entry, &boundary_legs, &fork_exits) {
             forked_keys.insert(branch_key(*branch));
             let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
             joins.push(join);
@@ -1454,7 +1465,7 @@ fn build_cells_and_plan_branches(
     }
     let cells = place_cells(p);
     cells::dump(name, &cells);
-    // (forO, D13: a `for` loop's head is drawn as one pass of its body,
+    // (D13: a `for` loop's head is drawn as one pass of its body,
     // except where the loop's `None` edge keeps the place's value and no
     // pass brings one round: the head's exit then divides the place.)
     let one_pass_heads: BTreeSet<BranchId> = routes.loop_heads.iter()

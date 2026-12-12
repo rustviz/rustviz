@@ -62204,10 +62204,9 @@ const KNOWN_ROW_PLAN_GAPS: &[(&str, &str, u32)] = &[
     // let` arm in the `loop`, whose `else` returns, is no longer taken for
     // the loop's continuation, so its paths keep `6.0` and the temporary's
     // arm lane runs to the end of the matched block.)
-    // geo10's item-B sibling fixture (pre-existing: the base plugin draws
-    // the same segment): after a `for` loop that moves p.name, its
-    // maybe-moved line past the loop starts at L41 with no dot.
-    ("geo10_after_loop_partly", "p.name@L41-42:line:full_privilege_uninit", 2022),
+    // (intR50: geo10_after_loop_partly's #2022 entry is gone: forO item 1
+    // forks the `for` head where its `None` edge keeps p.name, so the
+    // maybe-moved line past the loop starts at the loop-exit join at L40.)
 ];
 
 /// #2029: a scrutinee temporary whose arm's pattern moves out everything in
@@ -76545,7 +76544,7 @@ fn geo7e_while_exits_meet_at_their_own_brace_2021() {
 // geo8 item 3: `for _ in 0..k { u = …; drop(u); }`: with k = 0, u still
 // holds "a" after the loop (MIR: the loop's exit bb7 tests drop flag `_12`,
 // set at L82 and cleared by `_11 = move _2` at L85, then bb12 `drop(_2)`); u's line
-// reaches that drop, may-have-been-moved. (forO: from the loop's head, not
+// reaches that drop, may-have-been-moved. (From the loop's head, not
 // from the L85 mark: the path that keeps "a" leaves at the head when `next()`
 // returns `None`, before any pass; it is the head's exit lane, L83-86, which
 // meets the loop's other exits at L86. Base drew the line from the L85 move,
@@ -78649,9 +78648,17 @@ fn txfix18_c072_shared_reference_relies_on_mutable_borrow() {
     cn2_pin("rv3_issues/1742_copy_chain_over_four_b", "k>a@L7:arrow",
         &["The mutable borrow of a that k's shared reference relies on ends"],
         &["k's mutable borrow of a ends"]);
+    // (intR50: sbsA's C060 fixed the same false "r2 mutably borrows a
+    // resource" by stating the reborrow on s's lend and on the arrow, where
+    // it names s: "r2 receives a shared reference that relies on a mutable
+    // borrow of s" (MIR `_8 = &mut _2; _7 = &(*_8)`, the `else` arm). The
+    // merge keeps that form, so r2's dot no longer repeats it; r2's dot
+    // must still not say r2 holds a mutable borrow.)
     cn2_pin("rv3_issues/1572_oneline_else_end_order", "r2@L4:dot",
-        &["r2's shared reference relies on a mutable borrow of a resource"],
+        &["r2 immutably borrows a resource"],
         &["r2 mutably borrows a resource", "r2's mutable borrow of s ends"]);
+    cn2_pin("rv3_issues/1572_oneline_else_end_order", "s@L4:dot",
+        &["r2 receives a shared reference that relies on a mutable borrow of s"], &[]);
     cn2_pin("same_dot_reborrow_1888", "h@L10:dot",
         &["h's shared reference is no longer used, so the mutable borrow it relies on ends"],
         &["h's mutable borrow ends"]);
@@ -78855,10 +78862,20 @@ fn intr48_break_result() {
         &["s4 acquires ownership of the resource c() returns"]);
 }
 
+// intR50: sbsA (on intR48) and txfix20 (on the line since intR49) both
+// fixed this C030 end, two true ways. The loan of `*b` is made only on the
+// `else` path of `let r = if left { a } else { b };` (MIR bb2, the `left`
+// false arm: `_7 = copy _2; _5 = &(*_7)`; bb1 just copies `_1`),
+// so txfix20's end names the paths that made it, which is more
+// exact than sbsA's "the borrow checker tracks a borrow of the data behind
+// b here" (ref1 §5 rates this wording the more informative one). The merge
+// keeps txfix20's sentence wherever the loan is made on some paths only and
+// sbsA's elsewhere; this pin holds the composed text. Both forbid intR48's
+// definite "this is the borrow of the data behind b".
 #[test]
 fn intr48_alternative() {
     txfix16_pin("edition2024/progen_1906_edge_holders", "last@L8:dot",
-        &["the borrow checker tracks a borrow of the data behind b here"],
+        &["On the paths that gave last an immutable borrow of the data behind b, that borrow ends here"],
         &["this is the borrow of the data behind b"]);
 }
 
@@ -78953,11 +78970,18 @@ fn intr48_raw_cast() {
         &["x's column shows nothing here"]);
 }
 
+// intR50: sbsA's C083 rewording ("Each call consumes one copy of the
+// closure. Other copies can still be called.") is reverted per the referee
+// (ref1 §5: the flag was wrong and the replacement misleading). The closure
+// passed here is inferred `FnOnce` (MIR `fn main::{closure#0}(_1: {closure},
+// ..)` takes it by value), so the call consumes the closure value it is
+// given; the restored sentence says that. This pin now holds the restored
+// text and forbids sbsA's.
 #[test]
 fn intr48_copy_once() {
     txfix16_pin("shapes/cr_utf8_u24", "closure@L6-9:closure_frame",
-        &["Each call consumes one copy of the closure"],
-        &["The closure can be called at most once"]);
+        &["The closure can be called at most once: calling it consumes it."],
+        &["Each call consumes one copy of the closure", "Other copies can still be called"]);
 }
 
 #[test]

@@ -635,11 +635,11 @@ struct ArmBoundaryCells {
 struct LoopCells {
     exhaustion_releases: Vec<super::IteratorRelease>,
     released_inside: BTreeSet<usize>,
-    /// forO: the cells on each running `Exhaustion` edge of the loop (a
+    /// The cells on each running `Exhaustion` edge of the loop (a
     /// `for` loop's `None` edge, where its iterator runs out; a `while`
     /// condition's false edge), as MIR's switch takes it.
     exhaustion: Vec<(Cells, SyntheticCells)>,
-    /// forO: the cells on the loop's running back edges, merged
+    /// The cells on the loop's running back edges, merged
     /// (`LoopState::next_iteration`): what a pass brings round to the head.
     /// `None` where no back edge runs.
     next_iteration: Option<(Cells, SyntheticCells)>,
@@ -1101,7 +1101,7 @@ impl StateTable {
             .filter(|id| self.loan(function, *id).is_some_and(|info| info.direct_holders.is_empty())).collect()).unwrap_or_default()
     }
 
-    /// forO (D13): whether the loop's exit at its head, its `None` edge
+    /// D13: whether the loop's exit at its head, its `None` edge
     /// (`LoopEdgeKind::Exhaustion`), can carry the place's value past the
     /// loop while every pass comes back round without one: some running
     /// `None` edge's cell has a value (or may have, `Maybe`), and the

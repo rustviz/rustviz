@@ -91,11 +91,9 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // with no scope end of its own. The `Ok` path's lane past L111 is the
     // missing piece: cause C, #2029 (geo7's per-arm temporary lanes).
     ("scrutinee_temp_split_1386", "column-ends-without-scope-end", 2029),
-    // geo10's item-B sibling fixture: after `for _ in 0..k { p.name = ..;
-    // drop(p.name); }`, p.name's maybe-moved line past the loop starts at
-    // L41 with no dot (the `for`'s exit path has no row of its own). Not
-    // geo10's change: the base plugin draws the same segment. #2022.
-    ("geo10_after_loop_partly", "line-starts-nowhere", 2022),
+    // (intR50: geo10_after_loop_partly's #2022 entry is gone: forO item 1
+    // forks the `for` head where its `None` edge keeps p.name, so the
+    // maybe-moved line past the loop starts at the loop-exit join at L40.)
 ];
 
 /// Former replay diagnostic cases. Run the table boundary invariant on
