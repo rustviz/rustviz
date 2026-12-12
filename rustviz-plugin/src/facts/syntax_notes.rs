@@ -971,16 +971,21 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         // (`println!("{}", &s)`): the loan of `s` is that `&s`'s, and the
         // macro is handed the reference. Its place is the place `&s`
         // borrows; the written expression is kept to name the reference.
-        let (place, written) = match arg.kind {
+        let (place, written, borrowed) = match arg.kind {
             ExprKind::AddrOf(hir::BorrowKind::Ref, m, referent) => {
-                (snippet(referent), snippet(arg).map(|w| (w, m.is_mut())))
+                (snippet(referent), snippet(arg).map(|w| (w, m.is_mut())), referent)
             }
-            _ => (snippet(arg), None),
+            _ => (snippet(arg), None, arg),
         };
+        // txfix16: whether the borrowed operand's own type is Copy
+        // (`*y` with `y: &mut i32` is an `i32`), not the column's.
+        let copy = self
+            .tcx
+            .type_is_copy_modulo_regions(self.mir_body.typing_env(self.tcx), typeck.expr_ty(borrowed));
         let implicit = if formatting {
-            ImplicitRef::FormatArg { place, written }
+            ImplicitRef::FormatArg { place, written, copy }
         } else {
-            ImplicitRef::MacroArg { place, written }
+            ImplicitRef::MacroArg { place, written, copy }
         };
         let mut ings = vec![
             SyntaxIngredient::Macro(macro_name),
@@ -1130,6 +1135,10 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                                 let implicit = ImplicitRef::MacroArg {
                                     place: self.operand_label(expr, 0, recv),
                                     written: None,
+                                    copy: self.tcx.type_is_copy_modulo_regions(
+                                        self.mir_body.typing_env(self.tcx),
+                                        typeck.expr_ty(recv),
+                                    ),
                                 };
                                 self.emit(
                                     place,

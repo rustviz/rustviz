@@ -1392,10 +1392,15 @@ fn register_temp_column<'tcx>(
     let (is_union, union_drop) = ty_union_info(tcx, ty);
     // (clfix1: a `for` loop's iterator is advanced through `&mut` by each
     // `next` call, made on the desugaring's own `mut iter` binding.)
-    let is_mut = facts
-        .loans
-        .iter()
-        .any(|l| l.lender_local == Some(place.local) && l.kind == crate::facts::schema::FactBorrowKind::Mut)
+    // (txfix16 C038: any `&mut` of the temporary or a part of it in the
+    // MIR, `prefix.into_iter().next()`'s autoref, which the fact layer's
+    // loans don't list: a temporary is a mutable place. Not a reborrow
+    // through a reference the temporary holds, `&mut *tmp`: that writes
+    // what it points to, not the temporary.)
+    let is_mut = mir_body.basic_blocks.iter().flat_map(|data| data.statements.iter()).any(|st| matches!(&st.kind,
+            rustc_middle::mir::StatementKind::Assign(a) if matches!(&a.1,
+                rustc_middle::mir::Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, borrowed) if borrowed.local == place.local
+                    && !borrowed.projection.iter().any(|e| matches!(e, ProjectionElem::Deref)))))
         || ti.is_some_and(|t| t.iterator_binding.is_some());
     let is_struct_temp = extended && has_member_columns(tcx, ty);
     let rap = if is_struct_temp {

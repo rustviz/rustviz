@@ -3187,7 +3187,7 @@ impl<'a> Ctx<'a> {
             for ing in &ann.ingredients {
                 if let Ingredient::Implicit(imp) = ing {
                     match imp {
-                        crate::svg_generator::data::ImplicitRef::FormatArg { place, written } => {
+                        crate::svg_generator::data::ImplicitRef::FormatArg { place, written, copy } => {
                             if let Some(m) = &callee {
                                 // s4fix1 (Class 4): name the formatted operand's actual place
                                 // (`**b`, `saved[0]`, `bytes[0]`, `*p`, etc.) rather than the
@@ -3200,15 +3200,15 @@ impl<'a> Ctx<'a> {
                                 let operand_html = operand_phrase.to_html();
                                 // (txfix2: `println!("{}", &s)`: the student
                                 // wrote the borrow; the macro is handed it.)
+                                // (clfix1, maintainer 12-10; txfix16: a Copy value, a
+                                // shared reference or an `i32`, could never be moved:
+                                // "isn't moved" is said only of an operand whose own
+                                // type isn't Copy, `*y` being judged by `*y`'s type.)
+                                let kept = if *copy { String::new() } else { format!(", so {operand_html} isn't moved") };
                                 let text = match written.as_ref().filter(|_| place.is_some()) {
-                                    Some((w, mutable)) => format!("The {} reference {} is passed to {} for formatting, so {operand_html} isn't moved",
+                                    Some((w, mutable)) => format!("The {} reference {} is passed to {} for formatting{kept}",
                                         if *mutable { "mutable" } else { "shared" }, PlacePhrase::code(w.clone()).to_html(), styled_name_html(m)),
-                                    // (clfix1, maintainer 12-10: a Copy value, a shared
-                                    // reference or an `i32`, could never be moved: "isn't
-                                    // moved" is said only of a value that could be.)
-                                    None if (self.rap.is_copy_owner() || self.rap.is_ref() && !self.rap.is_mutref()) && plain_place == *name =>
-                                        format!("{} borrows {operand_html} for formatting through an implicit shared reference", styled_name_html(m)),
-                                    None => format!("{} borrows {operand_html} for formatting through an implicit shared reference, so {operand_html} isn't moved", styled_name_html(m)),
+                                    None => format!("{} borrows {operand_html} for formatting through an implicit shared reference{kept}", styled_name_html(m)),
                                 };
                                 push_meta(lines, metas, text,
                                     LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place, }));
@@ -4637,15 +4637,15 @@ impl<'a> Ctx<'a> {
             let original = info.is_some_and(|info| info.lender_local.is_some() && info.lender_local == local);
             if holder.is_some_and(|h| h.last_use == Some(b.row)) && original {
                 push_end_kind(&mut end_lines,
-                    format!("{n}'s last use of the caller's {kind_word}reference in this {}; the caller's borrow continues at least until the call returns",
-                        if self.body.closure_frame.is_some() { "closure" } else { "function" }),
+                    format!("{n}'s last use of the caller's {kind_word}reference in this {}; the caller's borrow continues {}",
+                        if self.body.closure_frame.is_some() { "closure" } else { "function" }, self.body.caller_borrow_lasts()),
                     StmtKind::CallerHoldEnd { holder: name.clone(), last_use: true });
             } else if holder.is_some_and(|h| h.live || h.proven) {
                 push_end_kind(&mut end_lines,
-                    format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns"),
+                    format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues {}", self.body.caller_borrow_lasts()),
                     StmtKind::CallerHoldEnd { holder: name.clone(), last_use: false });
             } else {
-                push_end_kind(&mut end_lines, "The caller's borrow continues at least until the call returns".to_owned(), StmtKind::CallerBorrowContinues);
+                push_end_kind(&mut end_lines, format!("The caller's borrow continues {}", self.body.caller_borrow_lasts()), StmtKind::CallerBorrowContinues);
             }
         }
         // (K2, lfL: a reborrow through a reference variable that
@@ -4826,7 +4826,8 @@ impl<'a> Ctx<'a> {
             || *l == format!("{n} doesn't use this borrow again on this path{stays}"))) {
             // (And "The loan continues through another holder",
             // which only that generic line's stop subsumed.)
-            let generic = format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns");
+            let lasts = self.body.caller_borrow_lasts();
+            let generic = format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues {lasts}");
             end_lines.retain(|(l, _)| *l != generic && l != "The loan continues through another holder.");
             // (The kept line says how long the caller's borrow
             // goes on, as the generic one did.)
@@ -4835,9 +4836,9 @@ impl<'a> Ctx<'a> {
             let dead = format!("{n} doesn't use this borrow again on this path{stays}");
             for (l, _) in end_lines.iter_mut().filter(|(l, _)| l.starts_with(n.as_str()) && l.ends_with(stays)) {
                 *l = if *l == dead {
-                    format!("{n} stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues at least until the call returns.")
+                    format!("{n} stops using its reference derived from the caller's borrow: it doesn't use this borrow again on this path; the caller's borrow continues {lasts}.")
                 } else {
-                    format!("{}; the caller's borrow continues at least until the call returns.", &l[..l.len() - stays.len()])
+                    format!("{}; the caller's borrow continues {lasts}.", &l[..l.len() - stays.len()])
                 };
             }
         }
@@ -4941,8 +4942,11 @@ impl<'a> Ctx<'a> {
             let mut holderless_texts: BTreeSet<&str> = BTreeSet::new();
             for r in &reason_log {
                 if !by_loan.contains_key(&r.loan) || !vague(&r.text) { continue; }
+                // (txfix16: by the holder's variable: "h.r uses this
+                // borrow" and D2's "kept it borrowed until h's last use"
+                // name one variable, and don't tell its two loans apart.)
                 if let Some(h) = r.why_holder.as_deref() {
-                    per_loan_holders.entry(r.loan).or_default().insert(h);
+                    per_loan_holders.entry(r.loan).or_default().insert(h.split(['.', '[']).next().unwrap_or(h));
                 } else {
                     holderless_texts.insert(r.text.as_str());
                 }

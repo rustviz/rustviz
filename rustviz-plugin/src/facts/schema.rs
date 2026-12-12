@@ -2488,6 +2488,13 @@ pub struct TempInfo {
     /// temporary scope is a statement): it is dropped where that ends.
     #[serde(skip)]
     pub(crate) statement_scope: bool,
+    /// txfix16 C011: that statement is the `let` a destructuring assignment
+    /// desugars to, `(m, _) = pair();` as `{ let (lhs, _) = pair(); m =
+    /// lhs; }`: it ends before the assignment stores its parts (and drops
+    /// what the assigned places held), not at the end of the statement as
+    /// written.
+    #[serde(skip)]
+    pub(crate) assign_desugar: bool,
 }
 
 /// The compiler's remainder scope identifies the very let that extends

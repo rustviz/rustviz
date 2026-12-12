@@ -1398,6 +1398,16 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             .all(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut Seen::default())))
     }
 
+    /// txfix16: whether no value `place` can hold at `at` carries the loan
+    /// issued at `issue`, following any call whose signature ties its
+    /// result to an argument that carries it: the place holds no reference
+    /// of that loan on any path. False where a value can't be traced.
+    pub(crate) fn never_carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
+        let provenance = self.value(place, at, stop);
+        provenance.complete().is_some_and(|values| !values.is_empty() && !values.iter()
+            .any(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut Seen::default())))
+    }
+
     /// `always_carries`, where each value is a borrow of a temporary that
     /// carries the loan: the reference holds it only through what it points
     /// to (`it = &mut v.iter()`).

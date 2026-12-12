@@ -923,11 +923,13 @@ pub enum ImplicitRef {
     /// A shared or mutable borrow supplied by a macro expansion. `written`:
     /// the operand the student wrote is itself a borrow expression
     /// (`assert_eq!(&a, &b)`), its source text and whether it is `&mut`;
-    /// `place` is then the place that expression borrows.
-    MacroArg { place: Option<String>, written: Option<(String, bool)> },
+    /// `place` is then the place that expression borrows. `copy`: the
+    /// borrowed operand's type is `Copy` (typeck), so a by-value use would
+    /// copy it and "isn't moved" would teach a move that can't happen.
+    MacroArg { place: Option<String>, written: Option<(String, bool)>, copy: bool },
     /// The compiler lowered this borrow as a formatting argument (`written`
     /// as for `MacroArg`: `println!("{}", &s)`).
-    FormatArg { place: Option<String>, written: Option<(String, bool)> },
+    FormatArg { place: Option<String>, written: Option<(String, bool)>, copy: bool },
     /// A closure argument captures this place by reference.
     Capture { place: String, unique: bool, interior_mut: bool },
     /// A method receiver, with or without an implicit borrow: `s.len()` is

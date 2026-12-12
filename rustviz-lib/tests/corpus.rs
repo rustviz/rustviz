@@ -2265,10 +2265,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "println! borrows n for formatting through an implicit shared reference",   // inline `{n}`
             "format! borrows s for formatting through an implicit shared reference, so s isn't moved",
             "eprintln! borrows t for formatting through an implicit shared reference, so t isn't moved",
-            "println! borrows r.w for formatting through an implicit shared reference, so r.w isn't moved",   // `r.w` through a reference
-            "println! borrows *p for formatting through an implicit shared reference, so *p isn't moved",   // `*p`
+            // (txfix16 K1: `r.w` is a `u32` and `*p` an `i32`, both `Copy`:
+            // a by-value use would copy them, so no "isn't moved".)
+            "println! borrows r.w for formatting through an implicit shared reference",   // `r.w` through a reference
+            "println! borrows *p for formatting through an implicit shared reference",   // `*p`
         ],
         must_not_contain: &[
+            "so r.w isn't moved",
+            "so *p isn't moved",
             "println! borrows r for formatting",
             // D39/D57: F (left failing): println! gets a copy of p (the reference to n); it never borrows p. True: println! reads *p (n) through p (witness: probes/mir/println_derefs.mir: `_5 = (copy _2,)`, no `&_2`)
             "println! borrows p for formatting",
@@ -2304,9 +2308,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // mutably by write_fmt, self.w is read.
             // D39/D57: migrated (template insert); was "write! borrows *f through an implicit mutable reference, so *f isn't moved"
             "write! borrows *f through an implicit mutable reference, so *f isn't moved (mutable reborrow — f can't be used until write! returns)",
-            "write! borrows self.w for formatting through an implicit shared reference, so self.w isn't moved",
+            // (txfix16 K1: `self.w` is a `u32`, `Copy`: no "isn't moved";
+            // `*f`, a `Formatter`, keeps it.)
+            "write! borrows self.w for formatting through an implicit shared reference",
         ],
         must_not_contain: &[
+            "so self.w isn't moved",
             "c goes out of scope. No resource is dropped.",
             "Return immutably borrowed resource from r to b",
             "r acquires ownership of a resource",
@@ -4051,11 +4058,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `f(1)` inside `apply` calls the closure parameter; it
         // doesn't initialize `f` (#179's "f is initialized by copy
         // from Anonymous resource").
+        // (txfix16 C037: `F` is generic, here a `Copy` closure capturing
+        // `&k`: f is bound to the caller's value; it owns no resource.)
         must_contain: &[
-            "f acquires ownership from the caller",
+            "f is bound to a value from the caller",
         ],
         must_not_contain: &[
             "f is initialized with a copy of Anonymous resource",
+            "f acquires ownership from the caller",
         ],
     },
     TooltipExpect {
@@ -55295,13 +55305,18 @@ fn one_line_arm_keeps_the_sharing_clause_1916() {
     // single draws b's stretches into and out of it as trunk strokes
     // (b@L7-8, b@L8-9), not per-arm lanes on L8 (single renderer).
     let elements = rv_elements(&svg, "b@L");
-    for id in ["b@L7-8:line:partial_privilege", "b@L8-9:line:partial_privilege"] {
-        let (_, tip, ..) = elements.iter().find(|(got, ..)| got == id).unwrap_or_else(|| panic!("missing {id}"));
-        assert_review_title(tip, &[
-            "b's resource is being shared by one or more variables",
-            "The borrow checker keeps b borrowed until the old value of h is dropped",
-        ], &["b stays borrowed while h.0 is in use"]);
-    }
+    let tip_of = |id: &str| elements.iter().find(|(got, ..)| got == id).unwrap_or_else(|| panic!("missing {id}")).1.clone();
+    assert_review_title(&tip_of("b@L7-8:line:partial_privilege"), &[
+        "b's resource is being shared by one or more variables",
+        "The borrow checker keeps b borrowed until the old value of h is dropped",
+    ], &["b stays borrowed while h.0 is in use"]);
+    // (txfix16 K4: b@L8-9 leaves the one-line join, as
+    // rv3_1916_drop_holder_merge's b@L11-12 leaves its join: the else arm
+    // dropped h, so b is borrowed on the if path only.)
+    assert_review_title(&tip_of("b@L8-9:line:partial_privilege"), &[
+        "The borrow checker counts a shared borrow of b here",
+        "On some paths, the borrow checker keeps b borrowed until the old value of h is dropped",
+    ], &["b stays borrowed while h.0 is in use", "b's resource is being shared by one or more variables"]);
 }
 
 #[test]
@@ -75364,7 +75379,9 @@ fn s6fix1_class3_let_chain_fail_keeps_pattern_bindings() {
 #[test]
 fn s6fix1_class5_formatting_borrows_name_field() {
     let tips = timeline_tooltips(&run_with_local_backend("for_copy_arrow").timeline_panel_string());
-    assert!(tips.iter().any(|t| t.contains("println! borrows p.0 for formatting through an implicit shared reference, so p.0 isn't moved")), "{tips:#?}");
+    // (txfix16 K1: `p.0` is an `i32`, `Copy`: no "so p.0 isn't moved".)
+    assert!(tips.iter().any(|t| t.contains("println! borrows p.0 for formatting through an implicit shared reference")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("so p.0 isn't moved")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("p is passed to println! by shared reference")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string());
@@ -75664,7 +75681,9 @@ fn s4fix1_class3_flattened_qualifiers_preserve_ref_param_and_return_notes() {
 fn s4fix1_class4_formatting_borrows_name_formatted_operand() {
     let alias_tips = timeline_tooltips(&run_with_local_backend("aliasing2").timeline_panel_string());
     assert!(
-        alias_tips.iter().any(|t| t.contains("println! borrows **b for formatting through an implicit shared reference, so **b isn't moved.")),
+        // (txfix16 K1: `**b` is an `i32`, `Copy`: no "so **b isn't moved".)
+        alias_tips.iter().any(|t| t.contains("println! borrows **b for formatting through an implicit shared reference."))
+            && !alias_tips.iter().any(|t| t.contains("so **b isn't moved")),
         "missing `**b` formatting borrow: {alias_tips:#?}"
     );
     assert!(
@@ -75674,7 +75693,9 @@ fn s4fix1_class4_formatting_borrows_name_formatted_operand() {
 
     let iter_tips = timeline_tooltips(&run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string());
     assert!(
-        iter_tips.iter().any(|t| t.contains("println! borrows saved[0] for formatting through an implicit shared reference, so saved[0] isn't moved.")),
+        // (txfix16 K1: `saved[0]` is an `i32`, `Copy`: no "so saved[0] isn't moved".)
+        iter_tips.iter().any(|t| t.contains("println! borrows saved[0] for formatting through an implicit shared reference."))
+            && !iter_tips.iter().any(|t| t.contains("so saved[0] isn't moved")),
         "missing `saved[0]` formatting borrow: {iter_tips:#?}"
     );
     assert!(
@@ -77857,4 +77878,117 @@ fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
         &["c no longer points to x"]);
     cn2_pin("match_guard_assigns_ref_603", "t@L9-10:branch_line:partial_privilege",
         &["r no longer points to t, but the borrow checker still keeps t's resource immutably borrowed while r is in use"], &[]);
+}
+
+// txfix16 (holistic sample 5 on intR47): one pin per confirmed class; each
+// `must_not` string is what intR47 printed on that mark.
+fn txfix16_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
+    let tips = vfix14a2_tips(fixture, Some(mark));
+    assert!(!tips.is_empty(), "{fixture} {mark}: no marks");
+    for m in must {
+        assert!(tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: missing {m:?} in {tips:#?}");
+    }
+    for m in must_not {
+        assert!(!tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: forbidden {m:?} in {tips:#?}");
+    }
+}
+
+// K1 (C001, C003): `println!("{}", *y)` with `*y: i32` borrows it, but an
+// `i32` would be copied, never moved, without that borrow: "so *y isn't
+// moved" is said only for a non-Copy operand (a `String` keeps it).
+#[test]
+fn txfix16_k1_isnt_moved_only_for_non_copy_operands() {
+    txfix16_pin("advanced_deref2", "y@L8", &["println! borrows *y for formatting through an implicit shared reference"],
+        &["so *y isn't moved"]);
+    txfix16_pin("basic_mutref3", "z@L6", &["println! borrows *z for formatting through an implicit shared reference"],
+        &["so *z isn't moved"]);
+    txfix16_pin("partial_move_one_arm_tuple", "first@L9:dot", &["println! borrows first for formatting through an implicit shared reference, so first isn't moved"], &[]);
+}
+
+// K2 (C007): `fn never(r: &String) -> ! { panic!(..) }` never returns, so the
+// caller's borrow does not continue "until the call returns".
+#[test]
+fn txfix16_k2_a_never_returning_callee_does_not_return() {
+    txfix16_pin("borrow_ends_from_facts_review", "r@b5_p0@L35:dot",
+        &["the caller's borrow continues for the whole call, which never returns"],
+        &["at least until the call returns"]);
+}
+
+// K3 (C012): `h.r = pick(&a, &b, flag)` at L9 is overwritten on both arms at
+// L11, so h.r last used the L9 loans at L10; only h's single lifetime keeps
+// them live to L12, where h.r does not use them.
+#[test]
+fn txfix16_k3_an_overwritten_field_does_not_use_the_old_loan() {
+    txfix16_pin("field_repoint_call_alternatives", "a@L12:dot",
+        &["For the shared borrow of a made at L9: the borrow checker kept it borrowed until h's last use"],
+        &["For the shared borrow of a made at L9: h.r uses this borrow for the last time here"]);
+    // (A loan stored into the field on the end's own mark, with h unused
+    // after it, still ends right away: `h.r = longest(&s2, &s)`.)
+    txfix16_pin("edition2024/progen_1968_6607_field_release_on_sibling_leg", "s@L15:dot",
+        &["h.r isn't used while it holds this borrow, so the borrow ends right away"], &["single lifetime"]);
+    // (Nor one that q's region keeps after h's last use: `h.r = &b; let q =
+    // h.r; h.r = &c; read(h.r); read(q);` ends a's loan at `read(q)`, L85.)
+    txfix16_pin("repoint_review", "a@b17_p8@L85:dot", &["a's resource is no longer immutably borrowed"], &["single lifetime"]);
+}
+
+// K4 (C012): after `if flag { h.r = pick(&b, &c, flag); } else { h.r = &a; }`
+// on one line, h.r can refer to a, b or c going into L12.
+#[test]
+fn txfix16_k4_a_one_line_join_lists_every_arms_referents() {
+    txfix16_pin("field_repoint_call_alternatives", "h@L11-12:line",
+        &["The reference stored in h.r can refer to a or b or c"],
+        &["The borrow checker also keeps c borrowed while h is in use"]);
+    // (A join dot now states the joined cell: after an irrefutable
+    // `if let (_,) = t { s = String::new(); }` every path that runs assigned
+    // s; only the borrow checker's unreachable path didn't.)
+    txfix16_pin("rv3_issues/1804_imaginary_path_only_unassigned", "s@L5:dot",
+        &["s is assigned on every path that runs"], &["hasn't been assigned on every path"]);
+}
+
+// C037: `fn ignore<T>(_: T)` called as `ignore(r)` with `r: &String` binds a
+// copied reference: a generic parameter is not said to acquire ownership.
+#[test]
+fn txfix16_c037_a_generic_parameter_does_not_claim_ownership() {
+    txfix16_pin("rv3_review_value_arguments", "caller>(parameter_1)@b10_p4",
+        &["(parameter 1) is bound to a value from the caller"], &["acquires ownership"]);
+}
+
+// C047: `while refill { s = String::new(); break; }`: every path reaching the
+// `break` has just assigned s.
+#[test]
+fn txfix16_c047_a_broken_out_of_body_holds_what_it_assigned() {
+    txfix16_pin("unassigned_or_moved_1902", "s@L14-15:branch_line", &["s is the owner of the resource"],
+        &["s may have no value here"]);
+}
+
+// C038: `.next()` takes `&mut self` on the `into_iter()` temporary.
+#[test]
+fn txfix16_c038_a_mutably_borrowed_temporary_is_mutable() {
+    txfix16_pin("shapes/cxrt1_p22_iter_by_ref", "hdr:(temporary_2)", &["(temporary 2), mutable"], &["immutable"]);
+}
+
+// C049: in `let mut r = if .. { .. } else { &c };` r is initialized at the
+// join (L9): on L8-9 the branch's value, not r, holds the borrow.
+#[test]
+fn txfix16_c049_the_branch_value_holds_the_borrow_before_the_let() {
+    txfix16_pin("vfix14a2_nc7_else_branch_lenders", "c@L8-9:branch_line",
+        &["c stays borrowed while the value being prepared for r is in use"], &["r holds a shared borrow"]);
+}
+
+// C011: in `(m, _) = pair();` the temporary's leftover drops at the end of the
+// desugared `let`, before the parts are stored (and the old m dropped).
+#[test]
+fn txfix16_c011_a_destructuring_assignments_temporary_drops_before_the_stores() {
+    txfix16_pin("destructure_assign_temporary_leftover", "(temporary)@L22:dot",
+        &["is dropped here, before the destructuring assignment stores its parts"], &["is dropped at the end of this statement"]);
+}
+
+// C026: `first` is bound only on the guarded arm; its `println!` borrow ends
+// on that arm's path, not "on an alternative path inside this macro"
+// (`println!` itself does not branch).
+#[test]
+fn txfix16_c026_an_arm_only_binding_ends_its_borrow_on_its_arm() {
+    txfix16_pin("partial_move_one_arm_tuple", "first@L9:dot",
+        &["On the (first, (n, second)) if n > 0 path, the shared borrow of first ends"],
+        &["On an alternative path inside this macro invocation"]);
 }
