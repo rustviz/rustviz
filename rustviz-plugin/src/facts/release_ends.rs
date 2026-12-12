@@ -71,7 +71,10 @@ pub(crate) struct EndHolder {
     /// (`mem::swap(&mut r1, &mut r2)`, `*r2 = &mut b` with `r2 = &mut
     /// r1`; `slot_writes`) gave it another value, which by MIR value flow
     /// (`contents`) isn't this loan's: the borrow checker keeps the loan by
-    /// the holder's lifetime alone (D2), not by its reference.
+    /// the holder's lifetime alone (D2), not by its reference. (txfix16:
+    /// also a field holder none of whose values at the end carries the
+    /// loan, by MIR value flow: it was given other references on every
+    /// path, `h.r = &c` in both arms.)
     #[serde(skip)]
     pub rewritten: bool,
     /// txfix6 item 1: another place this borrow flowed into (a copy of the
@@ -1256,6 +1259,24 @@ fn evaluate_end_holder<'tcx>(
                 && { let after = Location { block, statement_index: i + 1 };
                     ctx.flow.flow.carries(slot, after, issue, crate::facts::flow::Stop::Contents)
                         || ctx.flow.flow.always_carries(slot, after, issue, crate::facts::flow::Stop::Contents) })));
+    // (txfix16 C012: a field holder given other references on every path,
+    // `if flag { h.r = pick(&b, &c, flag) } else { h.r = &a }` after `h.r
+    // = pick(&a, &b, flag)`: by MIR value flow no value h.r can hold here
+    // carries this loan, through any call either. The borrow checker keeps
+    // the loan by h's one lifetime (D2), until h.r's use here; h.r doesn't
+    // use it. A whole local given another value is dead in between, so its
+    // loan ends at the store instead; so does a field stored to on this
+    // mark: `h.r = longest(&s2, &s)` with h unused after it, Unused. And
+    // only where the holder's own last read is on the end's row: after
+    // `let q = h.r; h.r = &c; read(h.r);`, `read(q)` ends the old loan
+    // through q's region, not at h's last use.)
+    let row_of = |l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0;
+    let not_carried = !proven && !reassigned_here && matches!(ev.fact, Fact::BorrowEnd { .. }) && info.source != LoanSource::Caller
+        && !place.projection.is_empty()
+        && last.is_some_and(|read| row_of(read) == row_of(at))
+        && info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
+            .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.never_carries(slot, at, issue, crate::facts::flow::Stop::Contents));
+    let rewritten = rewritten || not_carried;
     EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
         unused_store: false, contents, rewritten, superseded: false, ever_carried }

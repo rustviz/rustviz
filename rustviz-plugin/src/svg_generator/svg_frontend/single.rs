@@ -419,6 +419,14 @@ pub(crate) struct SingleBody {
 }
 
 impl SingleBody {
+    /// txfix16: how long a caller's loan lasts, as the clauses about a
+    /// borrow from the caller say it. A body no `Return` of which runs
+    /// (`fn never(r: &String) -> ! { panic!(..) }`) never returns to its
+    /// caller: "until the call returns" would say that it does.
+    pub fn caller_borrow_lasts(&self) -> &'static str {
+        if self.returns { "at least until the call returns" } else { "for the whole call, which never returns" }
+    }
+
     /// The `sites` a runtime path from `from` (after it) reaches before any
     /// of `stops`.
     fn sites_after(&self, from: rustc_middle::mir::Location, sites: &BTreeSet<rustc_middle::mir::Location>,
@@ -3090,7 +3098,7 @@ pub(crate) fn single_body<'tcx>(
     out.boundary_hirs = boundary_hirs(tcx, body, &out.model);
     (out.vec_elements, out.constant_returns, out.static_references) = returned_parts(tcx, body, &out.model.transfers);
     out.temp_drop_paths = temp_drop_paths(tcx, body, facts, &out.model, &out.arm_labels, &out.macro_branches);
-    out.wild_params = wild_params(tcx, body, def_id);
+    out.wild_params = wild_params(tcx, body, def_id, out.caller_borrow_lasts());
     out.protocol_calls = out.model.arrow_records.iter().filter(|r| r.protocol.is_some() || r.from_protocol.is_some())
         .flat_map(|r| [r.call.as_deref().filter(|_| r.protocol.is_some()), r.from_call.as_deref().filter(|_| r.from_protocol.is_some())])
         .flatten().map(|c| { let c = c.trim_end_matches("()"); c.rsplit("::").next().unwrap_or(c).to_owned() })
@@ -7145,7 +7153,7 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
             .is_some_and(|c| matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly | crate::facts::table::Init::Maybe)))
     };
     // (A `let` still being finished holds it in the value it's preparing.)
-    if place.is_some_and(|p| p.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= row && row < sb.row))) {
+    if place.is_some_and(|p| staged_at(p, row)) {
         return Some(Keeper::Staged(name, phrase));
     }
     // (A scrutinee's loan before its arm's binding has it, or on another
@@ -7507,6 +7515,14 @@ pub(super) fn nll_unused_keeper(body: &SingleBody, loan: usize, holder: &PlaceId
 /// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
 /// place its own value keeps borrowed (OWN.C4), each named once.
 #[allow(clippy::too_many_arguments)]
+/// A binding whose `let` is still being finished on `row`: MIR may already
+/// store into its slot (`let mut r = if c { &a } else { &b };` writes r in
+/// each arm), but the binding doesn't exist until the `let` finishes; the
+/// value being prepared for it holds what it will get.
+fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
+    place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= row && row < sb.row))
+}
+
 fn stroke_loan_lines(
     body: &SingleBody,
     table: &StateTable,
@@ -8738,8 +8754,13 @@ fn stroke_title_inner(
         side.holder_repointed_away = Some(&holder_repointed_away);
         // (A stroke entering an arm, or one within its row, `f(arg?)`'s
         // lanes: uses later on the row count.)
-        let stale_holder = |loan: usize, holder: &PlaceId| nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
-            .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>());
+        // (txfix16 C049: nor a binding whose `let` isn't finished on this
+        // row, `r` in `let mut r = if outer { … } else { &c };` on the else
+        // arm: no variable holds the loan yet; the stroke's loan lines name
+        // the value being prepared for r.)
+        let stale_holder = |loan: usize, holder: &PlaceId| if body.model.place_at(holder).is_some_and(|p| staged_at(p, row)) { Some(Vec::new()) }
+            else { nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
+            .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>()) };
         side.stale_holder = Some(&stale_holder);
         let arm = !leg.is_empty();
         titles::planned_segment(
@@ -9036,7 +9057,7 @@ fn exit_end_clause(body: &SingleBody, table: &StateTable, name: &str, ends: &BTr
         let info = table.loan(body.function, end.loan)?;
         let part = if info.source == LoanSource::Caller {
             let holder = if end.hold_end { name.to_owned() } else { shown(&end_holder_names(body, table, end).into_iter().next()?)? };
-            format!("{} no longer uses the reference it got from the caller; the caller's borrow continues at least until the call returns", styled_name_html(&holder))
+            format!("{} no longer uses the reference it got from the caller; the caller's borrow continues {}", styled_name_html(&holder), body.caller_borrow_lasts())
         } else {
             let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!("{k} "));
             let target = match end.lender.as_ref()? {
@@ -9958,6 +9979,10 @@ impl<'a> Ctx<'a> {
         let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, t.statement_scope && !d.extended) {
             _ if d.before_else => " here, before the `else` block runs",
             (true, true, _) => " here, when the `for` loop ends",
+            // (txfix16 C011: a destructuring assignment's temporary ends
+            // with the `let` it desugars to, before the assignment stores
+            // its parts and drops what the assigned places held.)
+            (true, false, true) if t.assign_desugar => " here, before the destructuring assignment stores its parts",
             (true, false, true) => " at the end of this statement",
             _ => " here",
         };
@@ -10964,6 +10989,14 @@ impl<'a> Ctx<'a> {
                     hm::event_dot_branch_merge_move_on_paths(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
                         change.moved, change.moves_on_all_paths)
                 }
+            } else if cell.init == Init::Maybe && cell.cause == Some("unassigned") && jc.runtime_init == Some(Init::Own)
+                && !self.rap.is_ref() && !titles::has_partial_move(cell) {
+                // (txfix16: as the strokes say it, lfM R2: every path that
+                // runs reaches the join assigned, only the borrow checker's
+                // path that never runs, an irrefutable `if let`'s else edge,
+                // leaves it unassigned: never "hasn't been assigned on every
+                // path".)
+                hm::state_imaginary_unassigned(name)
             } else if cell.init == Init::Maybe {
                 // `state_maybe_init` distinguishes moved, unassigned,
                 // and imaginary paths from the cell's cause.
@@ -11825,7 +11858,7 @@ fn render_with(
 /// at least until the call returns; a value the parameter owns is dropped
 /// when the function returns (a parameter, unlike `let _ = x`, takes the
 /// argument).
-fn wild_params<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, def_id: rustc_span::def_id::LocalDefId) -> Vec<(usize, String, &'static str)> {
+fn wild_params<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, def_id: rustc_span::def_id::LocalDefId, lasts: &str) -> Vec<(usize, String, &'static str)> {
     use rustc_hir::def::DefKind;
     use rustc_middle::ty::TypeVisitableExt;
     if !matches!(tcx.def_kind(def_id), DefKind::Fn | DefKind::AssocFn) { return Vec::new(); }
@@ -11836,7 +11869,7 @@ fn wild_params<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let local = rustc_middle::mir::Local::from_usize(i + 1);
         let ty = tcx.erase_and_anonymize_regions(body.local_decls.get(local)?.ty);
         let (text, event) = if ty.is_ref() {
-            (format!("The reference the caller passes for the `_` parameter binds no name: {f} never uses it, and the caller's borrow continues at least until the call returns"),
+            (format!("The reference the caller passes for the `_` parameter binds no name: {f} never uses it, and the caller's borrow continues {lasts}"),
                 if ty.is_mutable_ptr() { "pass_by_mutable_reference" } else { "pass_by_static_reference" })
         } else if ty.has_param() {
             (format!("The value the caller passes for the `_` parameter goes into a parameter that binds no name: {f} never uses it, and it is dropped when {f} returns"), rv_attrs::MOVE)
@@ -12305,7 +12338,7 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
         let unused = info.lender_local.is_some_and(|local| body.model.unused_args.contains(&local));
         let n = styled_name_html(&h);
         let here = if body.closure_frame.is_some() { "closure" } else { "function" };
-        return unused.then(|| (h, format!("{n} isn't used in this {here}; the caller's borrow continues at least until the call returns")));
+        return unused.then(|| (h, format!("{n} isn't used in this {here}; the caller's borrow continues {}", body.caller_borrow_lasts())));
     }
     let lender_column = match end.and_then(|e| e.lender.as_ref()) {
         Some(Lender::Column(c @ Endpoint::Place(_)) | Lender::Deref(c @ Endpoint::Place(_))) => Some(body.model.endpoint_wording(c).to_owned()),

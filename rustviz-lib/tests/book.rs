@@ -1358,13 +1358,16 @@ const BOOK: &[Snippet] = &[
         // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
             "The closure passed to apply captures k by reference",
-            "f acquires ownership from the caller",
+            // (txfix16 C037: `F` is generic, here a closure capturing `&k`:
+            // a `Copy` value that needs no drop, so f doesn't "acquire
+            // ownership" of a resource.)
+            "f is bound to a value from the caller",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.R1): "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "f goes out of scope. Rust drops the callable value if its concrete type needs drop."
             // D39/D57: migrated (template D17-returns); was "r receives the value apply() returns"
             "r receives the value returned by apply",
         ],
-        must_not_contain: &["f is initialized with a copy of Anonymous resource", "f is the owner of the resource", "f goes out of scope. Its resource is dropped.", "f is passed to f by shared reference"],
+        must_not_contain: &["f is initialized with a copy of Anonymous resource", "f is the owner of the resource", "f goes out of scope. Its resource is dropped.", "f is passed to f by shared reference", "f acquires ownership from the caller"],
         ..E
     },
     Snippet {

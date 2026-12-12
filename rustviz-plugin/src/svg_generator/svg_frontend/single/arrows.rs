@@ -333,9 +333,13 @@ fn prepare_body_arrow_inputs<'b>(
     for place in body.model.places.values() {
         let name = &place.name;
         let Some(b) = place.boundaries.iter().find(|b| b.structure == "fn_entry" && b.effects.contains(&Fx::Init)) else { continue };
+        // (txfix16 C037: the column as its dot words it, from the MIR
+        // type, `typed_rap`: a generic `T` parameter is "bound to a value
+        // from the caller", not said to take ownership of a resource its
+        // concrete type may not have, `ignore(r)` with `r: &String`.)
         let Some(param) = body.model.sites.places[place.place_ix.0 as usize].typed.iter()
             .find_map(|p| body_cols.column_for_place(body.function.body, p))
-            .cloned() else { continue };
+            .map(|rap| super::typed_rap(rap, &vd.state_table, body, Some(place))) else { continue };
         let Some((r, y)) = y_of(b.row) else { continue };
         let id = *next_id;
         *next_id += 1;

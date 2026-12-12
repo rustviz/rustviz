@@ -295,6 +295,8 @@ pub(super) fn collect<'tcx>(
             what: shorten_expression(&what), ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()), created_line, held_by,
             needs_drop: ty.needs_drop(tcx, env), returned_by: None, returned_by_call: None,
             statement_scope: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id), Node::Stmt(_))),
+            assign_desugar: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id),
+                Node::Stmt(rustc_hir::Stmt { kind: rustc_hir::StmtKind::Let(l), .. }) if matches!(l.source, rustc_hir::LocalSource::AssignDesugar))),
         });
     }
     // The callee whose result each local receives from a call's return.

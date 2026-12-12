@@ -5083,6 +5083,9 @@ pub(crate) struct TempPlaceModel {
     pub for_loop_inputs: Vec<rustc_middle::mir::Location>,
     /// Dropped where its enclosing statement ends (`TempInfo::statement_scope`).
     pub statement_scope: bool,
+    /// That statement is a destructuring assignment's desugared `let`
+    /// (`TempInfo::assign_desugar`).
+    pub assign_desugar: bool,
     /// Its type needs drop (G2: it owns a resource).
     pub needs_drop: bool,
     /// The model states its creation (`TempInfo::created_at`): its line
@@ -5910,7 +5913,12 @@ fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Lo
         }
         child = parent;
     }
-    if is_macro_expansion(body.source_info(at).span) {
+    // (txfix16 C026: the alternative is the macro's own only when the
+    // leg passes a branch the macro expanded to. An end inside
+    // `println!` on a user `match` arm's path is on that arm's path:
+    // `println!` itself does not branch.)
+    if is_macro_expansion(body.source_info(at).span)
+        && leg.iter().any(|arm| is_macro_expansion(tcx.hir_span(arm.branch))) {
         ReleaseCondition::MacroAlternative
     } else {
         ReleaseCondition::Alternative

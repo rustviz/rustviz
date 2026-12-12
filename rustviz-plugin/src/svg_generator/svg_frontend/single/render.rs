@@ -2794,7 +2794,14 @@ fn draw_column_fork_and_join_geometry(
             // (Where the table has no cell on the arm's edge into the
             // join, the model's run along that edge says what it holds,
             // task B2's `exit`.)
-            let exit = arm.exit.clone().filter(has_value).or_else(|| place.plan.lanes.get(&lane)
+            // (txfix16 C047: an arm whose written exits are all `break`s
+            // out of its loop, `rejoins`, reaches the loop's exit join by
+            // them: past its own rows its path is the break's, in the state
+            // its last stroke draws (`s = String::new(); break;` holds s),
+            // not the join's, which merges the path that skips the body.)
+            let broke = arm.rejoins.then(|| own.and_then(|(_, hi)| place.plan.lanes.get(&lane)
+                .and_then(|l| l.spans.iter().filter(|sp| sp.to == hi).max_by_key(|sp| sp.from)).map(|sp| sp.state.clone()))).flatten();
+            let exit = broke.or_else(|| arm.exit.clone().filter(has_value)).or_else(|| place.plan.lanes.get(&lane)
                 .and_then(|l| l.spans.iter().rfind(|sp| sp.sites.rules.contains(&"exit"))).map(|sp| sp.state.clone()).filter(has_value));
             let label = labels.get(arm.index).cloned().unwrap_or_default();
             // (A stretch around the arm's own rows, a one-row arm's:

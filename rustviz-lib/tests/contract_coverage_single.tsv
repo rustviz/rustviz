@@ -257,6 +257,7 @@
 # keeps text borrowed while w is in use": w's last use is the copy at L29 (q holds the reference after it), so the clause was false
 # there; the contract still owes text's name on that stroke. No single round drops it; the merged plugin does (cx-rv3-intR46.report.md).
 # intR47 (cx-rv3-intR47: vfix14a2, fubatch4, geo9 merged): regenerated, rows identical to intR46 plus vfix14a2's vfix14a2_nc5_break_if_value MOVE.R3 6 0 (its report). None rose.
+# txfix16 (cx-rv3-txfix16.report.md): rows lowered, none raised. OWN.C5 progen_1906_closure_branch 3->0 and rv3_call_relationships 1->0 (both rows removed); their SVGs are byte-identical to intR47 or change only the C037 parameter arrow text.
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0
@@ -295,7 +296,6 @@ edition2024/if_let_chain_else_try	DROP.R1	1	0
 edition2024/if_let_chain_else_try	DROP.R2	1	0
 edition2024/progen_1906_1127_01_copied_parameter	REF.R2	5	0
 edition2024/progen_1906_1127_remaining_04	OWN.C4	1	0
-edition2024/progen_1906_closure_branch	OWN.C5	3	0
 edition2024/progen_1906_edge_holders	REL.H1	4	0
 edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
 edition2024/rv3_1954_short_circuit	OWN.C5	2	0
@@ -360,7 +360,6 @@ rv3_1957_shared_payload_swap	OWN.C4	1	0
 rv3_1957_shared_payload_swap	REL.C2	5	0
 rv3_1969_review	REL.C2	4	0
 rv3_call_holder_review	CENSUS.TRANSFER	1	0
-rv3_call_relationships	OWN.C5	1	0
 rv3_closure_review	CENSUS.TRANSFER	2	0
 rv3_facts_review_1833	CENSUS.RESULT	1	0
 rv3_facts_review_1854	REL.C2	1	0

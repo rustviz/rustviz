@@ -5138,6 +5138,7 @@ fn build_temporary_models<'a, 'tcx>(
             for_loop_call,
             for_loop_inputs: for_loop_call.map(|call| call_operand_stores(body, call)).unwrap_or_default(),
             statement_scope: temp.statement_scope,
+            assign_desugar: temp.assign_desugar,
             needs_drop: temp.needs_drop,
             created: created_temps.contains(&temp.local),
             created_at: temp.created_at.clone(),
@@ -5164,7 +5165,7 @@ fn build_temporary_models<'a, 'tcx>(
             what: facts.rows.iter().flat_map(|r| &r.facts).find_map(|ev| match &ev.fact {
                 Fact::TempDrop { place: p, what, .. } if p.local == place.local => Some(what.clone()), _ => None,
             }).unwrap_or_default(),
-            returned_by: None, returned_by_call: None, iterator: false, for_loop_call: None, for_loop_inputs: Vec::new(), statement_scope: false, needs_drop: true, created: false, moves: Vec::new(),
+            returned_by: None, returned_by_call: None, iterator: false, for_loop_call: None, for_loop_inputs: Vec::new(), statement_scope: false, assign_desugar: false, needs_drop: true, created: false, moves: Vec::new(),
             created_at: Vec::new(),
         });
         let column = RowPlanColumn { places: std::slice::from_ref(place), synthetic: Some(place) };

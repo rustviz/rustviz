@@ -839,8 +839,16 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
                     .unwrap_or(points.len());
                 points.insert(at, Observation { row: join, state: joined.clone(), at: join_at, site });
                 join_sites.entry(branch_key(*branch)).or_default().insert(site);
+                // (txfix16 C012: the join is the leg's last point on its
+                // row, after an earlier one there, `if flag { h.r = … }
+                // else { h.r = &a; }` on one line after the condition's
+                // point: the row's cell after is the joined one, as the
+                // observation order above says, not the cell before the
+                // arms ran.)
+                let last_on_row = !points[at + 1..].iter().any(|o| o.row == join);
                 if let Some(cref) = join_ref {
-                    cell_after.entry((parent.clone(), join)).or_insert(cref);
+                    if last_on_row { cell_after.insert((parent.clone(), join), cref); }
+                    else { cell_after.entry((parent.clone(), join)).or_insert(cref); }
                 }
                 join_marks.push((join, parent.clone()));
                 seam_tags.push((parent.clone(), join, "join"));
