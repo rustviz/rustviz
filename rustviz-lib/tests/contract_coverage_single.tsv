@@ -381,4 +381,5 @@ temporary_drop_if_while_for	JOIN.R1	1	0
 try_block_drops_1656	INIT.R2	1	0
 try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
 tuple_scrutinee_nested	MOVE.R3	1	0
+vfix14a2_nc5_break_if_value	MOVE.R3	6	0
 vfix5_chain_operand_conditions	CENSUS.TRANSFER	1	0

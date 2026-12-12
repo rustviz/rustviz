@@ -49,6 +49,10 @@ use super::geometry::{branch_group_lines, is_branch_group, off_piece};
 pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The join says a Copy leaf of a moved field was moved (true), but its
     // column's line goes on (#1923).
+    // (vfix14a2: ver14's P051 probe, `break 'outer if d { a } else { b }`
+    // with a: D(&'static str); a.0 and b.0 at the L10 join. Base draws the
+    // same.)
+    ("vfix14a2_nc5_break_if_value", "owner-after-maybe-moved-join", 1923),
     // Geometric (`geometry.rs`), from here on.
     // Arrows fanned into one dot from below (#1312): one head still comes
     // in at 70-85 degrees along the column under the dot.

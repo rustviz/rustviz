@@ -4243,17 +4243,37 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             if arm.branch != *branch { continue; }
             if let Some(at) = point_locations(sample.output).last() { entries.push((arm, at.block)); }
         }
-        let reach = |from: rustc_middle::mir::BasicBlock| {
+        let reach = |from: rustc_middle::mir::BasicBlock, runs: bool| {
             let (mut seen, mut queue) = (BTreeSet::new(), vec![from]);
             while let Some(b) = queue.pop() {
                 // (Through the join too: a block every arm reaches, such
                 // as the `return` after it, runs on none of them alone.)
                 if body.basic_blocks[b].is_cleanup || !seen.insert(b) { continue; }
-                queue.extend(body.basic_blocks[b].terminator().successors());
+                if runs { queue.extend(crate::facts::rows::real_successor_blocks(body, b)); }
+                else { queue.extend(body.basic_blocks[b].terminator().successors()); }
             }
             seen
         };
-        let reached: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b))).collect();
+        let reached: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, false))).collect();
+        // (vfix14a2, NC6: a pattern test of the branch itself is on an
+        // arm's path only where the arm's own path runs to it. A `match`
+        // arm's false edge to the next candidate's test never runs: the
+        // length test of `[only]`, reached when `[first, .., last]` fails,
+        // is reached from `[first, .., last]`'s entry only by that edge,
+        // and is not on its path.)
+        // (Not a guard's test: a failed guard goes on to the later arms by
+        // an edge that runs.)
+        let guards: Vec<rustc_span::Span> = match tcx.hir_node(*branch) {
+            rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. }) =>
+                arms.iter().filter_map(|a| a.guard.map(|g| g.span)).collect(),
+            _ => Vec::new(),
+        };
+        let branch_tests: BTreeSet<rustc_middle::mir::BasicBlock> = facts.switches.iter()
+            .filter(|s| s.branch == Some(*branch) && !guards.iter().any(|g| g.contains(body.source_info(s.edge.switch).span)))
+            .map(|s| s.edge.switch.block).collect();
+        let runs_to: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, true))).collect();
+        let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock| !branch_tests.contains(block)
+            || runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
         // (An arm whose body runs no MIR of its own, `Err(_) =>
         // continue`, has no entry sample, and the switch edge into it
         // commits to no arm. When it is the branch's only arm with no
@@ -4307,7 +4327,11 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
                 }
             }
             if join.is_none() { continue; }
-            if let Some(arm) = only_reaching(&reached, &at.block) { exit_paths.insert(index, arm); }
+            match only_reaching(&reached, &at.block) {
+                Some(arm) if arm_runs_to(arm, &at.block) => { exit_paths.insert(index, arm); }
+                Some(_) => { routes.arm_tests.insert(at, branch_key(*branch)); }
+                None => {}
+            }
         }
     }
     // (A bare arm's path ends with its jump, `continue`, too.)
@@ -4990,6 +5014,32 @@ fn resolve_place_contents<'a, 'tcx>(
         for (key, points) in merged {
             if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
             if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
+        }
+        // (vfix14a2, NC7: a trunk row whose code leaves it only into a
+        // join, an arm's `} else {` going on past the `if`, is observed
+        // where the arms meet: the referents of every arm. The stroke
+        // below the row is on the paths that go on to the next row, the
+        // other arm's, and none of those passes the join first: it holds
+        // what that next row's input holds.)
+        let preds = body.basic_blocks.predecessors();
+        // (The next row's inputs, on any leg: the trunk may have none there,
+        // the arm's code alone runs on it.)
+        let into_join: Vec<((Leg, usize), Vec<rustc_middle::mir::Location>)> = contents.keys()
+            .filter(|(leg, _)| leg.is_empty())
+            .filter_map(|key| {
+                let points = observations.get(key)?;
+                let next_row = model.cell_before.keys().map(|(_, r)| *r).filter(|r| *r > key.1).min()?;
+                let next: Vec<_> = model.cell_before.iter().filter(|((_, r), _)| *r == next_row)
+                    .filter_map(|(_, p)| point_location(body, *p)).collect();
+                let joins = !points.is_empty() && !next.is_empty() && points.iter().all(|p| p.statement_index == 0
+                    && preds[p.block].iter().filter(|b| !body[**b].is_cleanup).count() > 1
+                    && next.iter().all(|n| p != n && !reaches_in_pass(body, *p, *n)));
+                joins.then(|| (key.clone(), next))
+            })
+            .collect();
+        for (key, next) in into_join {
+            if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
+            if let (Ok(targets), _, _) = resolve(&next) { contents.insert(key, Some(targets)); }
         }
         model.contents = contents;
     }
@@ -6089,7 +6139,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         drop_records, calls, rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
         first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
         last_line: rows.max().unwrap_or(function.line),
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(),
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(),
         return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
         transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
