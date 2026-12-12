@@ -33126,6 +33126,34 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["Immutable borrow from *key to keys (via push)"],
         must_not_contain: &["Immutable borrow from *line to keys"],
     },
+    // fubatch4 item 5 (chk1's class at the loop's exit join): `while let
+    // Some(_) = Some(make())` with a `break`. MIR: the `break` path drops the
+    // scrutinee before it jumps (`drop(_4)` in its own block); the pass end
+    // and the pattern-fails edge each drop it at the loop's `}` row; the
+    // merged state after all of them is unassigned. The join's mark also
+    // states that row's drop, so it never says "unassigned here" beside
+    // "is dropped here": it says which paths still hold it up to the drop.
+    TooltipExpect {
+        name: "temporary_drop_if_while_for",
+        must_contain: &["On the paths that drop it here, (temporary 4) holds its resource until this point; the paths that leave the loop through a `break` no longer hold it when they arrive",
+            "After this point the borrow checker considers (temporary 4) unassigned; it cannot be used"],
+        must_not_contain: &["The borrow checker considers (temporary 4) unassigned here"],
+    },
+    TooltipExpect {
+        name: "temporary_drop_early_exit",
+        must_contain: &["On the paths that drop it here, (temporary) holds its resource until this point; the paths that leave the loop through a `break` no longer hold it when they arrive"],
+        must_not_contain: &["The borrow checker considers (temporary) unassigned here"],
+    },
+    // fubatch4, a sibling of item 1 (#1068's lanes): in a loop, the `if`
+    // body of `n > 1 && { r = &s; n > 5 }` is entered only after the
+    // condition stored `&s` in r (MIR: the store is in the block the `&&`'s
+    // true edge reaches, before the switch on `n > 5`), so the slant into it
+    // says r refers to s, never also the fork row's "s or t".
+    TooltipExpect {
+        name: "fubatch4_cond_assign_ref_loop_slant",
+        must_contain: &["This segment leads into the if branch. r holds an immutable reference; it can read the borrowed resource. r is a shared reference to s"],
+        must_not_contain: &["r is a shared reference to s. r can refer to s or t"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on

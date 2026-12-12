@@ -10940,7 +10940,24 @@ impl<'a> Ctx<'a> {
                 .flat_map(|l| &l.spans).filter(|sp| !sp.jump && sp.from <= b.row && b.row < sp.to).min_by_key(|sp| b.row - sp.from).map(|sp| sp.state.clone()));
         // (The cell at the target, where it agrees with the merged state.)
         let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::draw_model::Drawn::of(Ok(c)).permission().init == m.init));
-        let mut text = match (cell, merged) {
+        // (fubatch4 item 5: a `while let` scrutinee's temporary is dropped
+        // on the test's false edge and at each pass's end before those edges
+        // meet the `break`s, which dropped it before they jumped. The merged
+        // cell is the state after every one of those drops, while this mark
+        // also states the drop this row runs: "unassigned here" beside "is
+        // dropped here" says both of one moment. Say which paths still hold
+        // it up to the drop here, then the state after it.)
+        let unassigned = cell.map(|c| c.init == Init::Unassigned).unwrap_or_else(|| merged.as_ref().is_some_and(|m| m.init == "unassigned"));
+        let drops_here = self.place.boundaries.iter().any(|o| o.row == b.row && (o.leg == b.leg || b.leg.starts_with(&o.leg) || o.leg.starts_with(&b.leg))
+            && o.effects.iter().any(|e| matches!(e, Fx::TempDrop | Fx::Drop)));
+        let breaks_arrive = b.looped_exit.is_some_and(|lp| lp.own_break)
+            || self.place.boundaries.iter().any(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row));
+        if unassigned && drops_here && breaks_arrive {
+            let text = self.merge_exits_suffix(b, format!(
+                "On the paths that drop it here, {n} holds its {res} until this point; the paths that leave the loop through a `break` no longer hold it when they arrive"));
+            return format!("{}. After this point the borrow checker considers {n} unassigned; it cannot be used", text.trim_end_matches('.'));
+        }
+        let text = match (cell, merged) {
             (Some(cell), _) => match cell.init {
                 Init::Maybe => hm::state_maybe_init(name, cell),
                 Init::Own if !titles::has_partial_move(cell) => format!("On every path that reaches this point, {n} holds its {res}"),
@@ -10967,6 +10984,13 @@ impl<'a> Ctx<'a> {
             // (Nothing goes on from it: no state to state, and no reason.)
             (None, None) => return hm::event_dot_branch_merge_conditional_ends(),
         };
+        self.merge_exits_suffix(b, text)
+    }
+
+    /// The part of a break target's join title that says where the paths
+    /// that meet there come from (`merge_title`).
+    fn merge_exits_suffix(&self, b: &ModelBoundary, mut text: String) -> String {
+        let n = styled_name_html(self.rap.name());
         if b.entry && !b.imaginary {
             text = format!("{}. This branch is entered from more than one place, and the paths leave {n} in different states", text.trim_end_matches('.'));
         }
