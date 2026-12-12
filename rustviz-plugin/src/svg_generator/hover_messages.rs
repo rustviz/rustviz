@@ -4162,6 +4162,13 @@ pub fn arrow_title(e: &crate::svg_generator::data::GivenArrow) -> String {
 /// operator's result (D19) is named by its expression, `a + b`, never by
 /// the operator's symbol or method.
 pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &Function) -> String {
+    // (txfix19: a result the function builds into what it returns,
+    // `Tag { label: s + "!" }`, `Some(String::from("x"))`: the value flow's
+    // `returned_paths` says where. The caller receives the enclosing value,
+    // never the result itself.)
+    if f.mir_result && !f.result_path.is_empty() {
+        return format!("{} becomes part of the value returned to the caller", crate::svg_generator::svg_frontend::statement::upper_first_plain(&function_result_in_path(f, &f.result_path)));
+    }
     if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) || w_is_method_call(f) {
         let result = function_result(f, "value");
         return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };

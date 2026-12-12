@@ -1908,7 +1908,10 @@ impl<'a> Ctx<'a> {
                         let recs: Vec<_> = self.body.model.records_of(a).collect();
                         (!recs.is_empty() && recs.iter().all(|r| r.call.is_none() && r.protocol.is_none() && r.from_protocol.is_none() && r.operand_of.is_empty())
                             && recs.iter().all(|r| r.destination_label.as_ref().is_none_or(|l| !l.to_plain().contains("returned to the caller"))))
-                            .then(|| (recs.iter().find_map(|r| r.destination_label.as_ref().map(PlacePhrase::to_plain)), endpoint_shown(&self.body.model, to).unwrap_or_default()))
+                            // (txfix19: through a conversion, `Ok(bound as i32)`,
+                            // what goes into the aggregate is the converted
+                            // copy: only that the copy ends up in the argument.)
+                            .then(|| (recs.iter().find_map(|r| r.destination_label.as_ref().filter(|_| !r.destination_converted).map(PlacePhrase::to_plain)), endpoint_shown(&self.body.model, to).unwrap_or_default()))
                     }
                     _ => None,
                 });

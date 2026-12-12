@@ -3678,15 +3678,22 @@ fn collect_body_scope_notes(
             main_clause.has_drop_flag = has_drop_flag;
             main_clause.meta = line_meta;
             main_clause.on_this_path_body = on_this_path_body;
-            let first_idx = push_scope_note(&mut scope_notes, end.row, name.clone(), main_clause, Some(&identity));
+            // (txfix19: homed by the column the place is drawn on, `b2` for
+            // the scope end of `*b2`, a Box's payload, which has a column of
+            // its own in the table but none drawn: by its own name the note
+            // found no mark and went to another column's stroke.)
+            let home = (0..=place.projection.len()).rev()
+                .find_map(|n| body_cols.column_for_place(body.function.body, &PlaceId { local: place.local, projection: place.projection[..n].to_vec() }))
+                .map(|r| r.name().clone()).unwrap_or_else(|| name.clone());
+            let first_idx = push_scope_note(&mut scope_notes, end.row, home.clone(), main_clause, Some(&identity));
             for (empty, emeta) in empties {
                 let mut ec = MarginClause::new(MarginKind::Drop, empty);
                 ec.meta = emeta;
-                push_scope_note(&mut scope_notes, end.row, name.clone(), ec, None);
+                push_scope_note(&mut scope_notes, end.row, home.clone(), ec, None);
             }
             // (The statement's own index: the drops it folds attach directly
             // to this MarginClause instead of a text-keyed map.)
-            scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(display_row)).0, Some((end.row, name.clone(), first_idx))));
+            scope_targets.push((*local, name.clone(), end.clone(), svg_rows.panel_line(SvgRow(display_row)).0, Some((end.row, home, first_idx))));
         }
     }
     // cx-rv3-lfL K5: a staged residual drop whose source column has no
@@ -3946,7 +3953,10 @@ fn collect_body_drop_record_notes(
         if let Some(index) = dot.filter(|_| normal) {
             append_drop_note_meta(&mut pending_dots, index, &text, &identity, drop_key, drop_meta);
         } else {
-            let name = drop.column.clone().unwrap_or_default();
+            // (txfix19: homed by the column it is drawn on, `b2` for a drop
+            // of `*b2`: an undrawn column's name finds no mark, and the
+            // statement went to another column's stroke across the row.)
+            let name = drop.drawn_column.clone().or_else(|| drop.column.clone()).unwrap_or_default();
             let mut clause = MarginClause::new(MarginKind::Drop, text);
             clause.drops.push(drop.id.clone());
             clause.has_drop_flag = drop_has_flag;

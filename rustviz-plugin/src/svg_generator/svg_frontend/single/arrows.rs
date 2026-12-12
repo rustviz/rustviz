@@ -2392,6 +2392,13 @@ fn build_arrow_override_title<'b>(
     let call_part = rec.and_then(|r| r.call_result.as_ref()).filter(|o| !o.projection.is_empty());
     let wrapped_in = recs.iter().find_map(|r| r.wrapped_in.clone());
     let alternative = to_fn && !staged && !unique && recs.iter().any(|r| r.alternative.is_some());
+    // (txfix19: a column's value MIR puts into an aggregate it builds for
+    // a call's argument, `aggregate_destination_phrase`: no record of
+    // this arrow is the call's own operand, and each names the aggregate.)
+    let into_argument_part = (to_fn && !from_fn && !staged && !unique && !recs.is_empty()
+        && recs.iter().all(|r| r.call.is_none() && r.protocol.is_none() && r.from_protocol.is_none() && r.operand_of.is_empty() && r.consumer.is_none()
+            && r.destination_label.as_ref().is_some_and(|l| !l.to_plain().contains("returned to the caller"))))
+        .then(|| recs.iter().find_map(|r| r.destination_label.clone().map(|l| (l, recs.iter().any(|r| r.destination_converted))))).flatten();
     let array_copy = matches!(ev, GivenArrow::Copy { .. }).then(|| recs.iter()
         .find_map(|r| body.array_copies.get(&(r.at.clone()?, to_name.clone())))).flatten();
     if let Some(title) = array_copy {
@@ -2404,6 +2411,18 @@ fn build_arrow_override_title<'b>(
         let verb = if matches!(ev, GivenArrow::Copy { .. }) { "copied" } else { "moved" };
         titles.insert(id, format!("{} is {verb} into {what}, which is passed to {}",
             result_of("The value"), styled_name_html(&to_ty.name())));
+    } else if let (Some((label, converted)), GivenArrow::Move { .. } | GivenArrow::Copy { .. }) = (into_argument_part, &ev) {
+        // (txfix19: the value goes into an aggregate MIR builds for the
+        // argument, `takeh(Tag { label: u })`, `payload(Ok(bound as i32))`:
+        // it becomes part of what the call gets, not the argument itself.)
+        let (from_ty, to_ty) = ev.endpoints();
+        let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
+        let callee = styled_name_html(&to_ty.name());
+        titles.insert(id, match (&ev, converted) {
+            (GivenArrow::Copy { .. }, false) => format!("A copy of {src} is put into {} and becomes part of the value passed to {callee}", label.to_html()),
+            (GivenArrow::Copy { .. }, true) => format!("A copy of {src}, converted with {}, is put into {} and becomes part of the value passed to {callee}", styled_name_html("as"), label.to_html()),
+            _ => format!("{src}'s value is moved into {} and becomes part of the value passed to {callee}", label.to_html()),
+        });
     } else if let (true, GivenArrow::Move { .. } | GivenArrow::Copy { .. }) = (alternative, &ev) {
         let (from_ty, to_ty) = ev.endpoints();
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
@@ -2563,6 +2582,11 @@ fn build_arrow_override_title<'b>(
         let copied_return = recs.iter().find_map(|r| r.copied_reference.as_ref()).filter(|(y, _, x)| *x == rustc_middle::mir::RETURN_PLACE && *y == from_ty.name());
         let title = if !return_reborrow {
             format!("The reference from {through} is returned to the caller; the data it points to is not copied")
+        } else if copied_return.is_some() && !body.model.return_is_ref {
+            // (txfix19: the function returns no reference, so the copy is
+            // a part of what it returns, `H { r }`: the caller receives
+            // the H value, not the reference.)
+            format!("A copy of {through} becomes part of the value returned to the caller; it refers to the same data as {through}; the data it points to is not copied")
         } else if copied_return.is_some() {
             format!("A copy of {through} is returned to the caller; it refers to the same data as {through}; the data it points to is not copied")
         } else { match &via {

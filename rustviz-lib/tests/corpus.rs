@@ -4891,7 +4891,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "s's resource is moved to the caller",
             "s goes out of scope. No resource is dropped.",
-            "Move from m to show",
+            // txfix19: the value is put into an aggregate first; was "Move from m to show"
+            "m's value is moved into a tuple and becomes part of the value passed to show",
             "m goes out of scope. No resource is dropped.",
             // D39/D57: migrated (template insert); was "Move from t.0 to u.0"
             "Move from t.0 to u.0, as part of t",
@@ -4900,6 +4901,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p.0 goes out of scope. Its resource is dropped as part of p.",
         ],
         must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from m to show",
             "s goes out of scope. Its resource is dropped.",
             "m goes out of scope. Its resource is dropped.",
         ],
@@ -8046,12 +8049,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t goes out of scope. No resource is dropped.",
             "Move from w to h",
             "w goes out of scope. No resource is dropped.",
-            "Move from m to keep",
+            // txfix19: the value is put into an aggregate first; was "Move from m to keep"
+            "m's value is moved into vec! and becomes part of the value passed to keep",
             "m goes out of scope. No resource is dropped.",
             "q's resource is moved to the caller",
             "q goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from m to keep",
             "s goes out of scope. Its resource is dropped.",
             "t goes out of scope. Its resource is dropped.",
             "w goes out of scope. Its resource is dropped.",
@@ -13575,7 +13581,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // the value: the variable it is bound to, or the call.
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVE.R1): "Move from m to moved"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVE.R1): "Move from w to c"
-            "Move from m2 to take",
+            // txfix19: the value is put into an aggregate first; was "Move from m2 to take"
+            "m2's value is moved into a Some value and becomes part of the value passed to take",
             // A call's result moved into a constructor goes to the
             // holder too.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE; INIT.R1): "Move from String::from to wrapped"
@@ -13952,12 +13959,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from String::from to the caller",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT): "Move from make to the caller. The caller receives a Some value holding the resource make() returns"
-            "Move from Box::new to the caller",
+            // txfix19: the value is put into an aggregate first; was "Move from Box::new to the caller"
+            "The resource returned by Box::new becomes part of the value returned to the caller",
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from make to (temporary)"
             "A temporary holds the value of Some(make())",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE): "This temporary takes the value that make returns, which is moved into it. Rust drops the temporary as soon as its statement (or enclosing expression) is done"
         ],
         must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from Box::new to the caller",
+            "Move from make to the caller",
             "Move from Some to",
             "Move from Err to",
             "Move from Ok to",
@@ -22923,27 +22934,36 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // false too (the String went into the call). `..base` in a call
         // moves base's other fields; `B { name: p8.name }` moves the field.
         must_contain: &[
-            "Move from a1 to consume",
+            // txfix19: the value is put into an aggregate first; was "Move from a1 to consume"
+            "a1's value is moved into a B value and becomes part of the value passed to consume",
             "a1's resource is moved",
-            "Move from a2 to push",
+            // txfix19: the value is put into an aggregate first; was "Move from a2 to push"
+            "a2's value is moved into a B value and becomes part of the value passed to push",
             "a2's resource is moved",
-            "Move from a3 to Box::new",
+            // txfix19: the value is put into an aggregate first; was "Move from a3 to Box::new"
+            "a3's value is moved into a B value and becomes part of the value passed to Box::new",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVE.R1): "Move from a4 to o4"
             "Move from a5 to v5",
-            "Move from name to consume",
-            "Move from a7 to take_p",
-            "Move from base.bio to take_p",
+            // txfix19: the value is put into an aggregate first; was "Move from name to consume"
+            "name's value is moved into a B value and becomes part of the value passed to consume",
+            // txfix19: the value is put into an aggregate first; was "Move from a7 to take_p"
+            "a7's value is moved into a P value and becomes part of the value passed to take_p",
+            // txfix19: the value is put into an aggregate first; was "Move from base.bio to take_p"
+            "base.bio's value is moved into a P value and becomes part of the value passed to take_p",
             "base.bio's resource is moved",
             "base goes out of scope. base.bio was moved out earlier, so only base.name is dropped.",
-            "Move from p8.name to consume",
+            // txfix19: the value is put into an aggregate first; was "Move from p8.name to consume"
+            "p8.name's value is moved into a B value and becomes part of the value passed to consume",
             "p8 goes out of scope. p8.name was moved out earlier, so no resource is dropped.",
             "a9's resource is immutably borrowed by look; a9 is read-only while the borrow is live",
             "a10's resource is moved",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "a10 goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag)."
             "a11's resource is moved",
             // D39/D57: retired; covered by the contract census (DROP.R1,R2; MOVE.R3): "a11 goes out of scope. No resource is dropped."
-            "Move from a12 to take_vec",
-            "Move from a13 to take_opt",
+            // txfix19: the value is put into an aggregate first; was "Move from a12 to take_vec"
+            "a12's value is moved into a B value and becomes part of the value passed to take_vec",
+            // txfix19: the value is put into an aggregate first; was "Move from a13 to take_opt"
+            "a13's value is moved into a B value and becomes part of the value passed to take_opt",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1): "Move from a14 to o14"
             // D57 (agg1): migrated; the fact is stated in current words; was "Move from a15 to t15.1"
             "Move from the value previously taken from a15 to field name of the Some payload of field 1 of t15",
@@ -22957,6 +22977,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R3): "a22's resource is immutably borrowed by o22; a22 is read-only while the borrow is live"
         ],
         must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from a1 to consume",
+            "Move from a3 to Box::new",
+            "Move from a13 to take_opt",
+            "its value was moved to consume at",
             // A constructor is never a borrower (#768).
             "borrowed by Some",
             "Some reads from",
@@ -22988,12 +23013,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from c to ps",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVE.R1): "Move from a2 to n"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1; MOVE.R1,R3): "Move from a3 to arr"
-            "Move from b4 to take",
-            "Move from e5 to take",
+            // txfix19: the value is put into an aggregate first; was "Move from b4 to take"
+            "b4's value is moved into a tuple and becomes part of the value passed to take",
+            // txfix19: the value is put into an aggregate first; was "Move from e5 to take"
+            "e5's value is moved into a Write value and becomes part of the value passed to take",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVE.R1): "Move from f6 to o6"
             "d's resource is moved to the caller",
         ],
-        must_not_contain: &[],
+        must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from b4 to take",
+            "Move from e5 to take",
+        ],
     },
     TooltipExpect {
         name: "struct_update_ref_field_1126",
@@ -23011,9 +23042,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from t1.r to t2.r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE; INIT.R1): "t2.r is initialized with a copy of t1.r"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; REL.C3,H1,R1,R2): "If t2.r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b. Ending the borrow doesn't move the resource"
-            "Move from u1.r to consume_s",
+            // txfix19: the value is put into an aggregate first; was "Move from u1.r to consume_s"
+            "u1.r's value is moved into a S value and becomes part of the value passed to consume_s",
         ],
         must_not_contain: &[
+            // txfix19: false; the value went into an aggregate
+            "Move from u1.r to consume_s",
             "(what it borrows from isn't shown)",
             "s1.r's mutable borrow of a ends",
         ],
@@ -31275,13 +31309,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // …") is joined to the scope end's sentence, not "at L5..".
     TooltipExpect {
         name: "box_rebox_contents_1423",
-        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new at L5. On this path, *b's value is dropped here."],
-        must_not_contain: &["at L5.."],
+        // txfix19 (C021 class): *b's drop is stated on b, its Box's column, not on s.
+        must_contain: &["s goes out of scope. No resource is dropped: its value was moved to Box::new at L5.", "On this path, *b's value is dropped here."],
+        must_not_contain: &["at L5..", "at L5. On this path, *b's value is dropped here."],
     },
     TooltipExpect {
         name: "tuple_scrutinee_var_field_977",
-        must_contain: &["x goes out of scope. No resource is dropped: its value was moved out at L13. On this path, the initialized parts remaining in *b are dropped here."],
-        must_not_contain: &["at L13.."],
+        // txfix19 (C021 class): *b's drop is stated on b, its Box's column, not on x.
+        must_contain: &["x goes out of scope. No resource is dropped: its value was moved out at L13.", "The Box's heap allocation is freed. On this path, the initialized parts remaining in *b are dropped here."],
+        must_not_contain: &["at L13..", "at L13. On this path, the initialized parts remaining in *b are dropped here."],
     },
     // crfix3 (CR30): `return S { a: s }` is one move of s, said once.
     // str4b: all four bullets on L7 share `If the function returns through the `return` at L7`,
@@ -31606,11 +31642,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "vfix1_closure_question_owned",
         must_contain: &[
             "On the early-return `?` at L6 path, out goes out of scope here; out's resource is dropped here.",
-            "out goes out of scope. No resource is dropped: its value was moved to the caller at L9.",
+            // txfix19: out is moved into the Ok the closure returns; was "…its value was moved to the caller at L9."
+            "out goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L9.",
             "On the early-return `?` at L6 path, item goes out of scope here; item's resource is dropped here.",
             "item goes out of scope at the end of each pass. Its resource is dropped.",
         ],
-        must_not_contain: &["if the closure runs, out is dropped", "If the closure runs, out is dropped", "At L3: if the"],
+        must_not_contain: &["if the closure runs, out is dropped", "If the closure runs, out is dropped", "At L3: if the", "its value was moved to the caller at L9"],
     },
     TooltipExpect {
         name: "vfix1_closure_branch_return",
@@ -31626,9 +31663,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "vfix1_closure_question_in_map",
         must_contain: &[
             "On the early-return `?` at L6:C23 path, nums goes out of scope here; nums's resource is dropped here.",
-            "nums goes out of scope. No resource is dropped: its value was moved to the caller at L8.",
+            // txfix19: nums is moved into the Ok the closure returns; was "…its value was moved to the caller at L8."
+            "nums goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L8.",
         ],
-        must_not_contain: &["if the closure runs, nums is dropped"],
+        must_not_contain: &["if the closure runs, nums is dropped", "its value was moved to the caller at L8"],
     },
     TooltipExpect {
         name: "vfix1_closure_early_return",
@@ -31662,10 +31700,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "On the early-return `?` at L4:C18 path, out goes out of scope here; out's resource is dropped here.",
             "On the early-return `?` at L5:C18 path, out goes out of scope here; out's resource is dropped here.",
-            "out goes out of scope. No resource is dropped: its value was moved to the caller at L6.",
+            // txfix19: out is moved into the Ok the closure returns; was "…its value was moved to the caller at L6."
+            "out goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L6.",
         ],
         // (Two exits drop out: no single "otherwise".)
-        must_not_contain: &["if the closure runs, out is dropped", "otherwise out is moved"],
+        must_not_contain: &["if the closure runs, out is dropped", "otherwise out is moved", "its value was moved to the caller at L6"],
     },
     // vfix2 (cx-rv3-ver13 NC3): a `while let` cursor, `slot = &mut
     // node.left`. Borrowck kills the loan of `(*node).left` when node goes
@@ -33025,8 +33064,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "return_explicit_last",
         must_contain: &["age goes out of scope here", "n goes out of scope here",
-            "name goes out of scope here; no resource is dropped: its value was moved to the caller at L20"],
-        must_not_contain: &["If the function returns through the `return`", "On the exit path from"],
+            // txfix19: name is moved into the returned User; was "…its value was moved to the caller at L20"
+            "name goes out of scope here; no resource is dropped: its value became part of the value returned to the caller at L20"],
+        must_not_contain: &["If the function returns through the `return`", "On the exit path from", "its value was moved to the caller at L20"],
     },
     TooltipExpect {
         name: "box_contents_returned_1191",
@@ -63750,7 +63790,8 @@ fn single_returned_references_keep_the_callers_borrow() {
     let svg = run_with_local_backend("edition2024/progen_1968_6607_projected_copy_release").timeline_panel_string();
     // (bkfix 11, D36: the shared reference `s` returned is worded as a copy of it.)
     check_review_tip(&svg, "s>caller@L7:arrow:",
-        &["A copy of s is returned to the caller; it refers to the same data as s", "data it points to is not copied"], &["Copy from *s"]);
+        // txfix19: the copy is the Holder's field r, not the whole returned value.
+        &["A copy of s becomes part of the value returned to the caller; it refers to the same data as s", "data it points to is not copied"], &["Copy from *s", "A copy of s is returned to the caller"]);
 }
 
 /// NLL keeps each loan live after its current holder's last use: through a
@@ -77779,11 +77820,13 @@ fn vfix14c_nc13_undivided_reference_says_the_arm_path() {
 // (L18-19, into its first row, L19), where e still owns the whole value.
 #[test]
 fn vfix14c_nc14_arm_drop_note_on_its_own_arm() {
-    let note = "At L18: on this path, any initialized value still held by *inner is dropped here";
-    cn2_pin("vfix14c_nc14_expr_tree_eval", "e@b15_p1@L17-18:branch_line", &[note], &[]);
+    // txfix19 (C021 class): *inner's drop is stated on inner's own exit dot (inner is
+    // bound only in the Neg arm), no longer on e's Neg-arm lane.
+    let note = "On this path, any initialized value still held by *inner is dropped here";
+    cn2_pin("vfix14c_nc14_expr_tree_eval", "inner@L18:dot", &[note], &[]);
     let svg = run_with_local_backend("vfix14c_nc14_expr_tree_eval").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    for n in doc.descendants().filter(|n| common::svg::id_starts_with(n, "e@b15_p1@L18-19")) {
+    for n in doc.descendants().filter(|n| common::svg::id_starts_with(n, "e@")) {
         let tip = n.attribute("data-tooltip-text").map(common::contract::clean).unwrap_or_default();
         assert!(!tip.contains("*inner is dropped"), "the Add arm's lane states the Neg arm's drop: {tip}");
     }
@@ -78315,4 +78358,65 @@ fn txfix16_c026_an_arm_only_binding_ends_its_borrow_on_its_arm() {
     txfix16_pin("partial_move_one_arm_tuple", "first@L9:dot",
         &["On the (first, (n, second)) if n > 0 path, the shared borrow of first ends"],
         &["On an alternative path inside this macro invocation"]);
+}
+
+// txfix19: every tooltip of a fixture, cleaned (arrows included).
+fn txfix19_tips(fixture: &str) -> Vec<String> {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    doc.descendants().filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect()
+}
+
+// txfix19 (holistic sample 4, flags C008, C012, C037; txfix14's C027 class): a value
+// that MIR puts into an aggregate which is then passed or returned is part of that
+// value, never the argument or the return value itself.
+// C008 `fn make<'a>(r: &'a String) -> H<'a> { H { r } }`: MIR `_0 = H::<'_> { r: copy _1 }`;
+//   the caller receives an H (non-Copy), not the reference.
+// C012 `payload(Ok(bound as i32))`: MIR `_42 = copy _9 as i32 (IntToInt);
+//   _41 = Result::<i32, ()>::Ok(move _42); _40 = payload(move _41)`.
+// C037 `fn via_field(s: String) -> Tag { Tag { label: s + "!" } }`: MIR
+//   `_2 = <String as Add<&str>>::add(..); _0 = Tag { label: move _2 }`. (`via_tail`'s
+//   `s + "!"` at L15 *is* the return value, so its "Move from … to the caller" stays.)
+#[test]
+fn txfix19_value_into_passed_or_returned_aggregate_is_part_of_it() {
+    let tips = txfix19_tips("borrow_struct_moved_holder");
+    assert!(tips.iter().any(|t| t.contains("A copy of r becomes part of the value returned to the caller")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("A copy of r is returned to the caller")), "{tips:#?}");
+    let tips = txfix19_tips("copy_sources_and_returns");
+    assert!(tips.iter().any(|t| t.contains("A copy of bound, converted with as, is put into an Ok value and becomes part of the value passed to payload")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("Copy from bound to payload")), "{tips:#?}");
+    let tips = txfix19_tips("operator_result_destination_1351");
+    assert!(tips.iter().any(|t| t.contains("The result of s + \"!\" becomes part of the value returned to the caller")), "{tips:#?}");
+    let whole: Vec<_> = tips.iter().filter(|t| t.contains("Move from the result of s + \"!\" to the caller")).collect();
+    assert_eq!(whole.len(), 1, "only via_tail (L15) returns s + \"!\" itself: {whole:#?}");
+}
+
+// txfix19 (C021): `*b2 = String::from("x")` (L34) drops the old String b2 points to:
+// MIR `_90 = copy ((_31.0 ..).0 ..) as *const String (Transmute); drop((*_90))`, b2 being
+// `_31` and b `_6`. A drop of `*b2` (a Box's payload: a column in the table, drawn on
+// b2's) is stated on b2's marks, never on b's stroke.
+#[test]
+fn txfix19_box_payload_drop_on_its_box_column() {
+    let f = "edition2024/rv3_1969_00272";
+    let svg = run_with_local_backend(f).timeline_panel_string();
+    let on_b: Vec<_> = rv_elements_by_id(&svg, "b@").into_iter().filter(|(_, tip, ..)| tip.contains("*b2")).collect();
+    assert!(on_b.is_empty(), "a drop of *b2 stated on b's column: {on_b:#?}");
+    cn2_pin(f, "b2@L34:dot", &["On this path, the value held in the previous value of *b2 is dropped here"], &[]);
+    cn2_pin(f, "b2@L32:dot", &["On this path, any initialized parts still held in the previous value of *b2 are dropped here"], &[]);
+}
+
+// txfix19 (scope-end class of C012/C037): a variable whose value MIR moves into a
+// struct, enum, tuple or array value (`_t = move a1; _5 = B { name: move _t }`) that is
+// then passed or returned didn't go to the callee or caller itself: its scope-end
+// note said "its value was moved to consume" / "…to the caller", as if a1 were the
+// argument or the return value.
+#[test]
+fn txfix19_scope_end_of_value_put_into_aggregate() {
+    let f = "struct_literal_moves_1143";
+    cn2_pin(f, "a1@L18:dot", &["a1 goes out of scope. No resource is dropped: its value became part of the value passed to consume at L17."],
+        &["its value was moved to consume at L17"]);
+    cn2_pin(f, "s18@L123:dot", &["s18 goes out of scope. No resource is dropped: its value became part of the value returned to the caller at L122."],
+        &["its value was moved to the caller at L122"]);
+    // A variable bound by `let` keeps the plain wording.
+    cn2_pin(f, "a5@L43:dot", &["a5 goes out of scope. No resource is dropped: its value was moved to v5 at L41."], &[]);
 }

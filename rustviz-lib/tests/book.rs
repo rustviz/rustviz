@@ -1067,8 +1067,10 @@ const BOOK: &[Snippet] = &[
             // (bkfix2 5: L3 is inside the `if` body: no path label.)
             "L3 String::from: The value returned by String::from is returned to the Err payload of the return value for the caller",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "x's value is copied to the caller"
-            // `return Err(String::from(..))`: the call's result goes to the caller (#783).
-            "Move from String::from to the caller",
+            // `return Err(String::from(..))`: the call's result goes to the caller (#783),
+            // inside the Err value (txfix19: MIR builds `Err(move _x)` into the return
+            // place; the caller receives the Result, not the String).
+            "The resource returned by String::from becomes part of the value returned to the caller",
             "Move from check to r",
             "r goes out of scope. Its resource is dropped (including the String it holds, if any).",
         ],
@@ -1081,6 +1083,8 @@ const BOOK: &[Snippet] = &[
             // (bkfix 4, 16)
             "the value previously taken from x",
             "At L3: on the If path: the value returned by String::from is returned",
+            // (txfix19: the String is a part of the returned Err value)
+            "Move from String::from to the caller",
         ],
         ..E
     },

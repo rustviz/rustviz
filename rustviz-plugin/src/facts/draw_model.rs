@@ -579,6 +579,9 @@ pub(crate) struct ArrowRecord {
     pub source_stores: Vec<Location>,
     /// A destination with no column, such as an aggregate literal.
     pub destination_label: Option<place_wording::PlacePhrase>,
+    /// txfix19: the value reaches `destination_label`'s aggregate through
+    /// a conversion (`bound as i32`), not as the copy itself.
+    pub destination_converted: bool,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element). It may still be an entire displayed column;
     /// `BodyModel::source_is_part` compares their canonical identities.
@@ -1086,10 +1089,19 @@ fn deref_projection_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &B
     place_wording::spell_phrase(tcx, root, pointee, &projection[1..], Style::Words)
 }
 
+fn numeric_cast(kind: &rustc_middle::mir::CastKind) -> bool {
+    use rustc_middle::mir::CastKind;
+    matches!(kind, CastKind::IntToInt | CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat)
+}
+
 /// A literal is a real destination even when MIR stages it in an unnamed
 /// local. Keep the aggregate's type and the caller destination when known.
+///
+/// txfix19: the walk also follows a numeric conversion the student wrote,
+/// `Ok(bound as i32)`: `converted` is set, since what goes into the
+/// aggregate is the converted copy.
 fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
-    at: rustc_middle::mir::Location) -> Option<place_wording::PlacePhrase> {
+    at: rustc_middle::mir::Location, converted: &mut bool) -> Option<place_wording::PlacePhrase> {
     if is_macro_expansion(body.source_info(at).span) { return None; }
     let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
     let mut store = at;
@@ -1108,6 +1120,8 @@ fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, fact
             .filter_map(|(there, stmt)| match &stmt.kind {
                 StatementKind::Assign(a) if match &a.1 {
                     Rvalue::Use(op) => op.place() == Some(Place::from(local)),
+                    // (Only a numeric cast: always an `as` the student wrote.)
+                    Rvalue::Cast(kind, op, _) if numeric_cast(kind) => op.place() == Some(Place::from(local)),
                     Rvalue::Aggregate(_, ops) => ops.iter().any(|op| op.place() == Some(Place::from(local))),
                     _ => false,
                 } && reads_this_store(there) => Some((there, a)),
@@ -1160,6 +1174,7 @@ fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, fact
             return transfer_census::written_macro(expansion).filter(|_| call.contains(diverging) && call.contains(operand)).map(place_wording::PlacePhrase::code);
         };
         if consumers.next().is_some() { return None; }
+        if matches!(next.1, Rvalue::Cast(..)) { *converted = true; }
         assign = next.clone();
         store = next_at;
     }
@@ -3407,6 +3422,10 @@ pub(crate) struct DropRecord {
     #[serde(skip)]
     pub label_phrase: Option<place_wording::PlacePhrase>,
     pub column: Option<String>,
+    /// txfix19: the drawn column `column` belongs to. A Box's payload
+    /// (`*b2`) has a state-table column of its own but is drawn on its
+    /// Box's (`b2`): a statement about it is homed there.
+    pub drawn_column: Option<String>,
     pub how: DropHow,
     pub at_reassign: bool,
     pub flag: bool,
@@ -3456,6 +3475,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let displayed = if facts.bindings.locals.contains_key(&typed.local) { Some(typed) }
         else { referent_place(tcx, body, flow, typed, ev.occurrence.exit.unwrap_or(ev.occurrence.at)) };
     let column = displayed.and_then(|p| column_of_place(tcx, facts, p));
+    let drawn_column = displayed.and_then(|p| facts.drawn_column(&PlaceId::new(tcx, p))).map(|c| c.name.clone());
     let (label, label_phrase) = if let Fact::TempDrop { what, .. } = &ev.fact {
         let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
         let p = place_wording::PlacePhrase::lead(format!("{part}the temporary created by "), temporary_source_phrase(what));
@@ -3501,7 +3521,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
         _ => None,
     };
     let before_else = temporary && ev.drop_route != DropRoute::Unwind && drop_before_else(tcx, body, ev.location);
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, how, at_reassign,
+    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else })
 }
 
