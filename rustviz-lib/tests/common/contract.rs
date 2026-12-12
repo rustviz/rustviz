@@ -826,7 +826,9 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             let allowed = args.iter().skip(1).map(|p| clean(&clean(p))).any(|qualifier| {
                 if let Some(lender) = qualifier.strip_prefix("loan:") {
                     // (A note ends with its sentence's period, D20.)
-                    clause.trim().trim_end_matches('.').ends_with(&format!("; this is the borrow of {lender}"))
+                    let end = clause.trim().trim_end_matches('.');
+                    end.ends_with(&format!("; this is the borrow of {lender}"))
+                        || end.ends_with(&format!("; the borrow checker tracks a borrow of {lender} here"))
                 } else { clause.trim_start().starts_with(qualifier.trim()) }
             });
             if allowed { return None; }
@@ -1640,6 +1642,8 @@ fn mixed_loan_end_claims_require_the_exact_qualifier() {
     let loan = vec!["r".to_owned(), "loan:a".to_owned()];
     assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; this is the borrow of a").is_none());
     assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; this is the borrow of another").is_some());
+    assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; the borrow checker tracks a borrow of a here").is_none());
+    assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; the borrow checker tracks a borrow of another here").is_some());
     let deref = vec!["r".to_owned(), "loan:the data behind v".to_owned()];
     assert!(claims("borrow_ends", &deref, "r's immutable borrow ends; this is the borrow of the data behind v").is_none());
     // (intU10: D20's sentence period.)
@@ -1852,7 +1856,7 @@ fn missing_convention(j: &Judged, m: &(String, String, String, Vec<String>)) -> 
                 .then_some("row_target")
         }
         "REL.R2" if fact == "name" && says(&["held this borrow", "isn't used while it holds", "uses this borrow", "end of the borrow"]) => Some("release_names_variable"),
-        "REL.H1" if fact == "name" && says(&["this is the borrow of", "'s immutable borrow of ", "'s mutable borrow of ", "'s shared borrow of "]) => Some("holder_end_names_owner"),
+        "REL.H1" if fact == "name" && says(&["this is the borrow of", "the borrow checker tracks a borrow of", "'s immutable borrow of ", "'s mutable borrow of ", "'s shared borrow of "]) => Some("holder_end_names_owner"),
         "REASSIGN.R1" if says(&["goes out of scope here"]) => Some("reassign_stated_on_trunk_dot"),
         "CENSUS.DROP" if j.info.iter().any(|i| i == "owed:no_body_model") => Some("drop_in_unmodelled_fn"),
         "MOVEIN.R2" if says(&["the value returned by"]) => Some("move_in_source_is_call_result"),

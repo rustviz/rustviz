@@ -1589,7 +1589,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "unsafe_raw_ptr",
         // Raw-pointer code through an `unsafe` block. The plugin
         // doesn't model raw pointers (#194): the `let p = &mut x as
-        // *mut i32` line shows no borrow of x, and p's lifeline isn't
+        // *mut i32` line briefly borrows x, and p's lifeline isn't
         // tied to x. The write `*p = 2` is described correctly, as a
         // modification through *p (it used to read "*p is bound to a
         // value", as if *p were a fresh binding; #167's wording fixed
@@ -4088,9 +4088,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is moved",
             "Move from s to f",
             "t acquires ownership of a resource",
-            "Move from f to t",
+            "Move from the value returned by f to t",
         ],
         must_not_contain: &[
+            "Move from f to t",
             "f's value is moved",
             // D39/D57: forbid removed, the text is true: calling a fn-pointer local copies the pointer as the callee operand (folded copy) (witness: probes/mir/fnptr_call.mir: `_3 = copy _2(copy _1)`): "f's value is copied"
             "f acquires ownership",
@@ -12931,7 +12932,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move of the Ok payload of the value returned by res to w",
             // D57 (agg1): migrated; the fact is stated in current words; was "The pattern moves a value from (temporary 3) into w. Nothing that needs dropping is left in (temporary 3)"
             // (rowplan2, #2029: the line past an emptying move is gone, its move dot states the fact again.)
-            "On this control-flow path: Part of (temporary 3)'s value is moved out into w; nothing that needs dropping is left in (temporary 3).",
+            "On this control-flow path, on the matching variant path, part of (temporary 3)'s value is moved out into w; nothing that needs dropping is left in (temporary 3).",
         ],
         must_not_contain: &[
             "at the end of this `&&` / `||` operand",
@@ -24274,7 +24275,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "approx_raw_pointer_194",
-        // #194: raw pointers aren't modelled: `&mut x as *mut i32` draws no borrow of x, and `*p` is drawn on p's column only. Main drew the same dots with no note. Where each note
+        // #194: the cast operand briefly borrows x. The raw pointer itself
+        // holds no loan, and `*p` is drawn on p's column only. Where each note
         // sits (and where none does) is pinned by
         // `approximation_notes_sit_on_their_constructs`.
         must_contain: &[
@@ -28768,8 +28770,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "c5 may have been moved out, so it can't be used here. On a path where it still holds the closure, c5 owns a closure which owns 1 resource via capture"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1,R2): "s4 acquires ownership of the resource c() returns, if the block ended with its last expression, c()"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; JOIN.R1): "t acquires ownership of the resource c2() returns"
-            // D39/D57: R-required (left failing): census records it as missing (INIT.R2:name)
-            "t3 acquires ownership of the resource c3() returns",
+            // c3 supplies the resource on the matching arm. The binding
+            // acquires it at the join, after the match finishes.
+            "The resource returned by c3 is this branch's value; it is stored in t3 after the branches join",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; JOIN.R1): "t4 acquires ownership of the resource c4() returns"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2; MOVEIN.R1,R2): "t5 acquires ownership of the resource c5() returns, if the loop ended with break c5()"
         ],
@@ -31498,12 +31501,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "field_value_borrow_find_closure_1100",
-        // lfT (R5): `find`'s closure captures `self.n` uniquely through
+        // lfT (R5): `find`'s closure captures `self.n` mutably through
         // `self` until find returns (`});`). self gets a mark there that
         // ends the capture, by the field it borrowed, so its stroke stops
         // saying self.n is exclusively borrowed.
         must_contain: &[
-            "The unique borrow of self.n ends; that loan no longer restricts access.",
+            "The mutable borrow of self.n that the closure passed to find took ends.",
             "The closure passed to find no longer borrows self.n.",
         ],
         must_not_contain: &["The unique borrow of self ends"],
@@ -45379,7 +45382,7 @@ fn reference_bracket_starts_when_the_call_result_is_initialized() {
     let receipt = dot("8", "result immutably borrows a value");
     let end = dot("9", // longest's signature keeps both inputs restricted; it does not
     // prove which input's reference the returned result contains.
-    "borrow ends; this is the borrow of string1");
+    "borrow ends; the borrow checker tracks a borrow of string1 here");
     assert_eq!(bracket_ranges(&svg, "result"), [(receipt, end)]);
     check_review_tip(&svg, "result@L8-9:line:", &["holds an immutable reference"], &["has no value yet"]);
 }
@@ -52857,9 +52860,9 @@ fn one_line_else_finishes_the_loan_after_it_begins_1572() {
     // fork / arm dots and their geometry are retired (single renderer).
     let tip = tooltip_of_id(&svg, "s@L4:dot:static_lend+static_reacquire+mutable_lend+mutable_reacquire").expect("s@L4");
     let at = |text: &str| tip.find(text).unwrap_or_else(|| panic!("{text:?} not in {tip}"));
-    assert!(at("s is passed to len by shared reference (as self, implicitly borrowed)") < at("s's resource is mutably borrowed by r2")
-        && at("s's resource is mutably borrowed by r2") < at("On the Else path: s's resource is no longer mutably borrowed"), "{tip}");
-    assert_eq!(tip.matches("mutably borrowed by r2").count(), 1, "{tip}");
+    assert!(at("s is passed to len by shared reference (as self, implicitly borrowed)") < at("r2 receives a shared reference that relies on a mutable borrow of s")
+        && at("r2 receives a shared reference that relies on a mutable borrow of s") < at("On the Else path: s's resource is no longer mutably borrowed"), "{tip}");
+    assert_eq!(tip.matches("relies on a mutable borrow of s").count(), 1, "{tip}");
     assert!(drawn_clauses(&svg, "r2", "3").iter().all(|(_, _, tip)| !tip.contains("r2's mutable borrow ends")));
 }
 
@@ -62228,7 +62231,7 @@ fn scrutinee_temporary_emptied_by_its_arm_ends_at_the_move_2029() {
         ("edition2024/scrutinee_temp_split_chain_1386", "(temporary)@L17:dot:move", "(temporary)@L17-19:branch_line:full_privilege", emptied("s", "(temporary)")),
         ("temporary_scrutinee_partly_moved", "(temporary_3)@L24:dot:move", "(temporary_3)@L24-26:branch_line:full_privilege", emptied("u", "(temporary 3)")),
         ("temporary_scrutinee_partly_moved", "(temporary_4)@L30:dot:move", "(temporary_4)@L30-32:branch_line:full_privilege", emptied("w", "(temporary 4)")),
-        ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25:dot:", "(temporary_3)@L25-28:line:full_privilege", emptied("w", "(temporary 3)")),
+        ("edition2024/temporary_let_chain_partly_moved", "(temporary_3)@L25:dot:", "(temporary_3)@L25-28:line:full_privilege", "On this control-flow path, on the matching variant path, part of (temporary 3)'s value is moved out into w; nothing that needs dropping is left in (temporary 3)".to_owned()),
     ];
     for (name, dot, stroke, clause) in &cases {
         let timeline = run_with_local_backend(name).timeline_panel_string();
@@ -67799,7 +67802,7 @@ fn single_intu9_constant_references_end_no_borrow() {
     // result can refer to string1's data or to "xyz": only string1's loan
     // ends at its last use; nothing is said about the literal.
     let svg = run_with_local_backend("book/c10_06_longest").timeline_panel_string();
-    check_review_tip(&svg, "result@L9:dot:", &["result's immutable borrow ends; this is the borrow of string1"],
+    check_review_tip(&svg, "result@L9:dot:", &["result's immutable borrow ends; the borrow checker tracks a borrow of string1 here"],
         &["This shared borrow ends here", "last used at L8 by its holder string2"]);
     check_review_tip(&svg, "string2@L8:dot:", &["This is the last use of this reference in string2"],
         &["the borrow continues", "The borrowed place stays borrowed"]);
@@ -68992,12 +68995,12 @@ fn single_fx4_question_mark_success_qualifier() {
 /// bare "(temporary), a temporary value, ends here".
 #[test]
 fn single_intt_temporary_end_dot_names_its_creator() {
-    for (fixture, id, must) in [
-        ("breakless_loop_return_1041", "(temporary)@L84:dot:owner_go_out_of_scope", "The temporary created by the for loop over v ends here"),
-    ] {
-        let svg = run_with_local_backend(fixture).timeline_panel_string();
-        check_review_tip(&svg, id, &[must], &["a temporary value, ends here", "goes out of scope"]);
-    }
+    // The iterator is dropped at the loop end, before f.len().
+    let svg = run_with_local_backend("breakless_loop_return_1041").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L82:dot:temporary_drop",
+        &["the temporary created by the for loop over v", "is dropped here"],
+        &["a temporary value, ends here", "goes out of scope"]);
+    assert!(!common::svg::has_id(&svg, "(temporary)@L84:dot:owner_go_out_of_scope", true));
     // cxrt1 F3: rustc drops this String at L34's statement end, before
     // the next assertion. The old L35 pin required a second, false end.
     let svg = run_with_local_backend("rv3_review_copy_try").timeline_panel_string();
@@ -78059,16 +78062,17 @@ fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
 // `else` arm's `continue` drop and the closing brace's note are kept.
 #[test]
 fn geo10_a_break_ends_a_body_local_on_its_own_arm() {
-    for (fixture, trunk, mv, brace, moved) in [
+    for (fixture, trunk, mv, brace, moved, destination) in [
         ("loop_break_join_1296", "j@b3_p0@L13-14:line", "j@b3_p0@L14:dot:", "j@b3_p0@L18:dot",
-            "If the loop ends through the `break` at L14, j's resource is moved into the loop's value; q is initialized with it when the loop ends"),
+            "If the loop ends through the `break` at L14, j's resource is moved into the loop's value; q is initialized with it when the loop ends",
+            "into the value being prepared for q"),
         ("loop_break_join_1296", "j@b4_p1@L27-28:line", "j@b4_p1@L28:dot:", "j@b4_p1@L31:dot",
-            "If the loop ends through the `break` at L28, j's resource is moved to the caller"),
+            "If the loop ends through the `break` at L28, j's resource is moved to the caller", "to the caller"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
         assert!(!doc.descendants().any(|n| common::svg::id_starts_with(&n, trunk)), "{fixture}: {trunk} drawn beside the arm");
-        cn2_pin(fixture, mv, &[moved, "goes out of scope here; no resource is dropped: its value was moved to"], &[]);
+        cn2_pin(fixture, mv, &[moved, &format!("goes out of scope here; no resource is dropped: its value was moved {destination}")], &[]);
         cn2_pin(fixture, brace, &["No path reaches this closing brace"], &[]);
     }
     cn2_pin("loop_break_join_1296", "j@b3_p0@L16:dot", &["If the loop goes on through the `continue` at L16, j goes out of scope here; j's resource is dropped here"], &[]);
@@ -78806,4 +78810,180 @@ fn foro_while_test_temporary_dropped_in_test() {
     for (id, tip, ..) in rv_elements_by_id(&svg, "(temporary)") {
         assert!(!tip.contains("holds its resource") && !tip.contains("hasn't been made yet") && !tip.contains("can't prove that"), "{id}: {tip}");
     }
+}
+
+// intR48 arbitration. The mark matters on a join or a multi-effect row.
+#[test]
+fn intr48_nested_reborrow() {
+    txfix16_pin("advanced_deref3", "d@L11:dot",
+        &["The value *d points to is immutably borrowed"],
+        &["The value d points to is immutably borrowed"]);
+}
+
+#[test]
+fn intr48_prepared_element() {
+    txfix16_pin("assign_branch_holder_1455", "v@L29:dot",
+        &["On the If path, element 0 of v receives the copy of a shared reference to *r made while building the branch result"],
+        &["Copy from a shared reference to *r to element 0 of v"]);
+}
+
+#[test]
+fn intr48_block_tail() {
+    txfix16_pin("block_break_local_1288", "r@b11_p4@L58-59:line",
+        &["Once computed, the block's value owns a resource"],
+        &["The block's value owns a resource"]);
+}
+
+#[test]
+fn intr48_constructor() {
+    txfix16_pin("ctor_scrutinee_807", "w@L58:dot",
+        &["moved into the value being prepared for v at L55"],
+        &["moved to v at L55"]);
+}
+
+#[test]
+fn intr48_capture() {
+    txfix16_pin("cursor_for_list_iter_2023", "self@L8:call",
+        &["self.next (through self) is passed to the closure passed to map by mutable reference, which may read or write it"],
+        &["captures self.next by unique immutable reference"]);
+}
+
+#[test]
+fn intr48_break_result() {
+    txfix16_pin("edition2024/progen_1906_2711_12_oracle_usable", "c>s4@L18:arrow",
+        &["returned by c is the block's value; s4 is initialized with it when the block ends"],
+        &["s4 acquires ownership of the resource c() returns"]);
+}
+
+#[test]
+fn intr48_alternative() {
+    txfix16_pin("edition2024/progen_1906_edge_holders", "last@L8:dot",
+        &["the borrow checker tracks a borrow of the data behind b here"],
+        &["this is the borrow of the data behind b"]);
+}
+
+#[test]
+fn intr48_through_iterator() {
+    txfix16_pin("edition2024/progen_1906_review_iterator_same_row", "x@L5:dot",
+        &["The shared borrow of the data behind x that show took ends"],
+        &["The shared borrow of x that show took ends"]);
+}
+
+#[test]
+fn intr48_variant() {
+    txfix16_pin("edition2024/temporary_let_chain_partly_moved", "(temporary)@L16:dot",
+        &["On the matching variant path, part of (temporary)'s value is moved out into u"],
+        &["Part of (temporary)'s value is moved out into u"]);
+}
+
+#[test]
+fn intr48_pointer_result() {
+    txfix16_pin("fn_pointer_local_call", "f>t@L10:arrow",
+        &["Move from the value returned by f to t"],
+        &["Move from f to t"]);
+}
+
+#[test]
+fn intr48_partial_break() {
+    txfix16_pin("geometry_1907/rv3_1907_1127_07_line_starts_nowhere", "p@L13-16:line",
+        &["On other paths, p.b may still need dropping"],
+        &["p is partially moved: p.a and p.b were moved out, so neither p nor any of its fields can be used; nothing is left in p to drop"]);
+}
+
+#[test]
+fn intr48_loop_result() {
+    txfix16_pin("loop_break_join_1296", "j@b3_p0@L14:dot",
+        &["moved into the value being prepared for q at L14"],
+        &["moved to q at L14"]);
+}
+
+#[test]
+fn intr48_iterator_end() {
+    txfix16_pin("loop_runs_on_1057", "",
+        &["is dropped here, when the `for` loop ends"],
+        &["The temporary created by the for loop over v ends here"]);
+}
+
+#[test]
+fn intr48_explicit_deref() {
+    txfix16_pin("manually_drop_local", "h.a@L22:dot",
+        &["the reference passed on points to the data h.a dereferences to"],
+        &["Through a deref coercion"]);
+}
+
+#[test]
+fn intr48_shared_holder() {
+    txfix16_pin("p4_direct_holders", "shared@b12_p1@L54:dot",
+        &["shared holds a shared reference that relies on a mutable borrow"],
+        &["shared mutably borrows a resource"]);
+}
+
+#[test]
+fn intr48_array_last_use() {
+    txfix16_pin("p4_direct_holders", "y@b22_p1@L117:dot",
+        &["keeps this borrow live through the last use of the current value of arr"],
+        &["arr uses this borrow for the last time here"]);
+}
+
+#[test]
+fn intr48_replacement() {
+    txfix16_pin("rv3_1916_drop_holder_short_circuit", "h@L14:dot",
+        &["The previous value of h may have been moved out before this assignment"],
+        &["h may have been moved out, so it can't be used here"]);
+}
+
+#[test]
+fn intr48_return_arm() {
+    txfix16_pin("rv3_issues/1787_box_emptied_return_if", "b@L5:dot",
+        &["On the If / If path, if the function returns through the `return` at L5, move from the value returned by Box::new to b"],
+        &["If the function returns through the `return` at L5: Move from the value returned by Box::new to b"]);
+}
+
+#[test]
+fn intr48_aggregate_arg() {
+    txfix16_pin("struct_update_ref_field_1126", "u1@L28:dot",
+        &["field r of the argument passed to consume_s"],
+        &["Part of u1's value (u1.r) is moved to consume_s"]);
+}
+
+#[test]
+fn intr48_raw_cast() {
+    txfix16_pin("unsafe_raw_ptr", "p@L11:dot",
+        &["RustViz doesn't draw raw pointers as borrows"],
+        &["x's column shows nothing here"]);
+}
+
+#[test]
+fn intr48_copy_once() {
+    txfix16_pin("shapes/cr_utf8_u24", "closure@L6-9:closure_frame",
+        &["Each call consumes one copy of the closure"],
+        &["The closure can be called at most once"]);
+}
+
+#[test]
+fn intr48_through_one_line_loop() {
+    txfix16_pin("shapes/cr_n19_oneline_loop", "x@b4_p1@L7:dot",
+        &["The shared borrow of the data behind x that use_x took ends"],
+        &["The shared borrow of x that use_x took ends"]);
+}
+
+#[test]
+fn intr48_reborrow_arrow() {
+    txfix16_pin("p4_direct_holders", "value@b12_p2>shared@b12_p1@L54:arrow",
+        &["shared receives a shared reference that relies on a mutable borrow of value"],
+        &["Mutable borrow from value to shared"]);
+}
+
+#[test]
+fn intr48_reborrow_lend() {
+    txfix16_pin("p4_direct_holders", "value@b12_p2@L54:dot",
+        &["shared receives a shared reference that relies on a mutable borrow of value"],
+        &["value's resource is mutably borrowed by shared"]);
+}
+
+#[test]
+fn intr48_deref_payload() {
+    txfix16_pin("match_guard_temporary_1167", "cmd@L8:dot",
+        &["the reference passed on points to the dereference target"],
+        &["the data cmd dereferences to"]);
 }

@@ -1243,6 +1243,12 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
             }).flat_map(|(_, points)| points.iter().filter(|o| o.row == next))
                 .any(|o| o.at.is_some_and(|at| chain.contains(&at.block)))));
         if returning && !breaks_out && rejoins { continue; }
+        // A temporary already destroyed on this leg has no scope
+        // left to end at a subsequent return.
+        if last.state.as_ref().is_some_and(|s| s.init == "unassigned")
+            && boundaries.iter().any(|b| b.leg == *label && b.row != row && b.effects.contains(&EffectKind::TempDrop)) {
+            continue;
+        }
         let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
             || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
         if !boundaries.iter().any(ends) {

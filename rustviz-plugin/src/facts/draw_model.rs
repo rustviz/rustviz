@@ -5207,6 +5207,8 @@ pub(crate) struct TempPlaceModel {
 /// A move out of a temporary, or out of a part of it (`TempMove`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TempMoveModel {
+    /// A downcast projects a payload only on the matching variant.
+    pub variant: bool,
     pub at: rustc_middle::mir::Location,
     /// The part moved, as a field suffix of the temporary (`.1`), when
     /// it is not the whole value.

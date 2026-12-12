@@ -5171,6 +5171,7 @@ fn build_temporary_models<'a, 'tcx>(
             created_at: temp.created_at.clone(),
             moves: temp.moves.iter().filter(|m| m.from.local == temp.local).map(|m| TempMoveModel {
                 at: m.at, whole: m.from.projection.is_empty(),
+                variant: m.from.projection.iter().any(|p| matches!(p, crate::facts::schema::EndProjection::Downcast(_))),
                 part: m.field.clone().filter(|_| !m.from.projection.is_empty()),
                 to: m.to.clone(), after: m.after, staged_in: staged_in(tcx, body, facts, m),
                 staged_takes: staged_takes(tcx, body, facts, m),
