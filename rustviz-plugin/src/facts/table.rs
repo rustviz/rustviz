@@ -626,6 +626,14 @@ struct ArmBoundaryCells {
 struct LoopCells {
     exhaustion_releases: Vec<super::IteratorRelease>,
     released_inside: BTreeSet<usize>,
+    /// forO: the cells on each running `Exhaustion` edge of the loop (a
+    /// `for` loop's `None` edge, where its iterator runs out; a `while`
+    /// condition's false edge), as MIR's switch takes it.
+    exhaustion: Vec<(Cells, SyntheticCells)>,
+    /// forO: the cells on the loop's running back edges, merged
+    /// (`LoopState::next_iteration`): what a pass brings round to the head.
+    /// `None` where no back edge runs.
+    next_iteration: Option<(Cells, SyntheticCells)>,
 }
 
 #[derive(Debug)]
@@ -1083,6 +1091,26 @@ impl StateTable {
             .filter(|id| self.loan(function, *id).is_some_and(|info| info.direct_holders.is_empty())).collect()).unwrap_or_default()
     }
 
+    /// forO (D13): whether the loop's exit at its head, its `None` edge
+    /// (`LoopEdgeKind::Exhaustion`), can carry the place's value past the
+    /// loop while every pass comes back round without one: some running
+    /// `None` edge's cell has a value (or may have, `Maybe`), and the
+    /// running back edges' cell has none (the body moved or dropped it on
+    /// every way round). The path that leaves when the iterator runs out
+    /// then holds what the pass drawn below the head no longer does: on
+    /// the first test, before any pass ran, the value is still there.
+    /// (Not a `break` in the body: that is no `Exhaustion` edge. Not a
+    /// loop no back edge of which runs: nothing comes round.)
+    pub(crate) fn exhaustion_keeps_what_pass_ends(&self, function: FunctionStart, column: RowPlanColumn<'_>,
+        loop_id: rustc_hir::HirId,
+    ) -> bool {
+        let Some(cells) = self.bodies.get(&function.body).and_then(|body| body.loops.get(&loop_id)) else { return false };
+        let has_value = |(named, synthetic): &(Cells, SyntheticCells)| RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
+            .map(|observed| match observed.cell { Ok(cell) => cell.init.has_value(), Err(cell) => cell.init.has_value() });
+        cells.next_iteration.as_ref().and_then(has_value) == Some(false)
+            && cells.exhaustion.iter().any(|edge| has_value(edge) == Some(true))
+    }
+
     /// The `loop_long_loans` the iterator keeps until its loop ends on
     /// every path, the ones a lend may say so of ("… until the loop ends").
     /// (#2020: not one a path ends inside the loop on its way to a
@@ -1454,7 +1482,10 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         })).collect())
     }).collect();
     let loops = b.loops.iter().map(|(&target, state)|
-        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), released_inside: state.released_inside.clone() })).collect();
+        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), released_inside: state.released_inside.clone(),
+            exhaustion: state.edges.iter().filter(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion)
+                .map(|e| (cells_of(&e.state), e.state.synthetic.clone())).collect(),
+            next_iteration: state.next_iteration.as_ref().map(|st| (cells_of(st), st.synthetic.clone())) })).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
             .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();

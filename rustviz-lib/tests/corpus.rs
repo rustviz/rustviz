@@ -76389,7 +76389,11 @@ fn geo7e_while_exits_meet_at_their_own_brace_2021() {
 // geo8 item 3: `for _ in 0..k { u = …; drop(u); }`: with k = 0, u still
 // holds "a" after the loop (MIR: the loop's exit bb7 tests drop flag `_12`,
 // set at L82 and cleared by `_11 = move _2` at L85, then bb12 `drop(_2)`); u's line
-// runs from its L85 mark to that drop, may-have-been-moved.
+// reaches that drop, may-have-been-moved. (forO: from the loop's head, not
+// from the L85 mark: the path that keeps "a" leaves at the head when `next()`
+// returns `None`, before any pass; it is the head's exit lane, L83-86, which
+// meets the loop's other exits at L86. Base drew the line from the L85 move,
+// where this pass has just moved u.)
 // geo8 item 5 (#2028): in 1360's `in_loop`, the `if let` arm's temporary
 // lane runs to the end of the matched block (L72), where it is dropped; the
 // arm was mistaken for the loop's continuation because a `break` nested in
@@ -76408,7 +76412,9 @@ fn geo8_loop_exits_fork_and_loop_lines_reach_their_drops() {
     let stub = doc.descendants().find(|e| e.attribute("data-rv-exit-stub").is_some() && e.attribute("data-rv-var") == Some("d"))
         .expect("d's stub at L53");
     assert_eq!(stub.attribute("data-rv-state"), Some("full_privilege"), "d's stub leaves the owner stroke arriving at L53");
-    cn2_pin("loop_back_edge_move_992", "u@L85-86:line", &["u may have been moved out"], &[]);
+    cn2_pin("loop_back_edge_move_992", "u@L83-86:branch_line", &["u may have been moved out"], &[]);
+    assert!(!common::svg::has_id(&run_with_local_backend("loop_back_edge_move_992").timeline_panel_string(), "u@L85-86:line", false),
+        "loop_back_edge_move_992: u's line past the loop starts at its L85 move");
     cn2_pin("loop_back_edge_move_992", "u@L86-87:line", &["u may have been moved out"], &[]);
     cn2_pin("if_let_temp_exit_fork_1360", "(temporary)@b9_p5@L70-72:branch_line", &["(temporary) is the owner of the resource"], &[]);
 }
@@ -77937,4 +77943,48 @@ fn geo11_loop_value_may_hold_references() {
     let held = tooltip_of_id(&svg, "held@b5_p1@L43:dot:staged_init").expect("held's staged init");
     assert!(held.contains("The loop's value may hold references to the data behind"), "{held}");
     assert!(!held.contains("The loop's value holds references"), "{held}");
+}
+
+// forO item 1: a `for` loop's head leaves when `next()` returns `None`;
+// with an empty range that is before any pass ran (rustc with a
+// `Drop`-printing type: `whole(0)` drops "a" at the end of `whole`,
+// `whole(2)` drops nothing there). The loop's `None` edge keeps the value
+// that every pass moves (`drop(s)`, `consume(p.name)`), so the head divides
+// the place: its exit lane runs from the head to the loop's end, where the
+// paths that leave meet, and the line after the loop starts at that join,
+// in the "may have been moved" style. Base drew no lane from the head and
+// started the line past the loop at no dot (`s@L16-17`, `p.name@L33-34`).
+#[test]
+fn foro_for_head_none_edge_keeps_value() {
+    let svg = run_with_local_backend("foro_loop_exit_legs").timeline_panel_string();
+    for (place, head, end, scope_end) in [("s", 12, 15, 17), ("p.name", 29, 32, 34)] {
+        assert!(common::svg::has_id(&svg, &format!("{place}@L{head}-{end}:branch_line:full_privilege_gray"), false),
+            "{place}: the head's exit lane from L{head} to the loop's end");
+        let join = tooltip_of_id(&svg, &format!("{place}@L{end}:dot:branch_join")).unwrap_or_else(|| panic!("{place}: join at L{end}"));
+        assert!(join.contains("may have been moved out") && join.contains("paths that leave the loop meet"), "{place}: {join}");
+        assert!(common::svg::has_id(&svg, &format!("{place}@L{end}-{scope_end}:line:full_privilege_uninit"), false),
+            "{place}: the line after the loop starts at the join");
+        assert!(!common::svg::has_id(&svg, &format!("{place}@L{}-{scope_end}:line", end + 1), false),
+            "{place}: a line past the loop that starts at no dot");
+    }
+}
+
+// forO item 2: `while label().len() > 0 && n > 0`: the temporary `label()`
+// makes is dropped at the end of the first operand on both of its edges
+// (MIR: `drop(_5)` on the true edge before `n > 0`, and on the false edge
+// before the loop is left), every time the test runs; rustc with a
+// `Drop`-printing type prints its drop before each pass and once more before
+// the code after the loop. So it is made and dropped on the test's row.
+// Base drew the false edge's drop on the loop's `}` row, on a join that said
+// "On every path that reaches this point, (temporary) holds its resource"
+// (false: the pass that came round had dropped it on the head's row).
+#[test]
+fn foro_while_test_temporary_dropped_in_test() {
+    let svg = run_with_local_backend("foro_loop_exit_legs").timeline_panel_string();
+    assert!(common::svg::has_id(&svg, "(temporary)@L46:dot:acquire+temporary_drop", false), "made and dropped on one dot");
+    assert!(!common::svg::has_id(&svg, "(temporary)@L46:branch_line", false), "forked into the test's arms");
+    assert!(!common::svg::has_id(&svg, "(temporary)@L48:", false), "drawn on the loop's closing row");
+    for (id, tip, ..) in rv_elements_by_id(&svg, "(temporary)") {
+        assert!(!tip.contains("holds its resource") && !tip.contains("hasn't been made yet") && !tip.contains("can't prove that"), "{id}: {tip}");
+    }
 }

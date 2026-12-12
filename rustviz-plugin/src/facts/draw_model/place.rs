@@ -214,7 +214,11 @@ impl<'a> PlaceCtx<'a> {
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
             || i.table.row_plan_cell(i.function, i.column, sample.input).is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
         exit_row.unwrap_or_else(|| self.ends.iter()
-            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
+            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head)
+                // (forO: not a temporary the test makes, in the test's own
+                // code, `Routes::test_temporaries`: it runs on the head's row.)
+                && !(i.routes.in_test.contains(&index) && !i.locals.is_empty()
+                    && i.locals.iter().all(|l| i.routes.test_temporaries.contains(l))))
             .map(|(_, end)| *end).fold(entry_row, usize::max).max(after_target).max(arm_exit_row)
             .max(pass_end_row).max(pattern_row).max(attempt_row))
     }
@@ -1436,7 +1440,12 @@ fn build_cells_and_plan_branches(
     }
     let cells = place_cells(p);
     cells::dump(name, &cells);
-    let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells,
+    // (forO, D13: a `for` loop's head is drawn as one pass of its body,
+    // except where the loop's `None` edge keeps the place's value and no
+    // pass brings one round: the head's exit then divides the place.)
+    let one_pass_heads: BTreeSet<BranchId> = routes.loop_heads.iter()
+        .filter(|(_, lp)| !table.exhaustion_keeps_what_pass_ends(function, column, **lp)).map(|(key, _)| key.clone()).collect();
+    let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &one_pass_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells,
         table.place_value_type(function, column.places).is_some_and(|t| t.copy || t.reference.is_some()), &p.exit_arms);
     // intG2 (D37.2): a loop test's own join on the loop's closing row
     // (a `while` whose test divides the place, joined at the compiler's
