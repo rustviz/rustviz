@@ -96,8 +96,10 @@ pub struct Cell {
     /// True on some paths only: the state is `Maybe`, or a field may have
     /// been moved.
     pub may: bool,
-    /// At least one path can skip or overwrite the active borrow.
+    /// At least one path can skip issuing the active borrow.
     pub may_lend: bool,
+    /// The shared loans were issued but have ended on some paths.
+    pub lend_ended: bool,
     /// A part of it with no name (an enum payload) was moved out on some
     /// paths only (`State.unnamed_maybe`).
     pub unnamed_maybe: bool,
@@ -590,7 +592,7 @@ impl BodyTable {
                 (Ok(a), Ok(b)) => a.local == b.local && a.holds == b.holds && a.lent == b.lent
                     && a.option_holds == b.option_holds && a.reference_live() == b.reference_live()
                     && a.reference_type == b.reference_type && a.reference_moved_with == b.reference_moved_with
-                    && a.may_lend == b.may_lend && a.borrowed_from == b.borrowed_from
+                    && a.may_lend == b.may_lend && a.lend_ended == b.lend_ended && a.borrowed_from == b.borrowed_from
                     && a.reference_carriers == b.reference_carriers && a.holder_sources == b.holder_sources
                     && a.replaced_references == b.replaced_references
                     && a.maybe_replaced_references == b.maybe_replaced_references
@@ -1026,6 +1028,7 @@ impl StateTable {
             cell.live_reference = here.live_reference;
             cell.read_reference = here.read_reference;
             cell.may_lend = here.may_lend;
+            cell.lend_ended = here.lend_ended;
             cell.borrowed_from = here.borrowed_from;
             cell.occupancy = here.occupancy;
             cell.value_type = here.value_type;
@@ -1343,6 +1346,7 @@ fn cells_of(st: &State) -> Cells {
                 moved_in_arm: st.moved_in_arm.contains(col),
                 may,
                 may_lend: st.may_lend.contains(col),
+                lend_ended: st.lend_ended.contains(col),
                 unnamed_maybe: st.unnamed_maybe.contains(col),
                 borrowed_from: st.holder_sources.get(col).cloned().unwrap_or_default(),
                 occupancy: st.occupancy.get(col).cloned().unwrap_or_default(),

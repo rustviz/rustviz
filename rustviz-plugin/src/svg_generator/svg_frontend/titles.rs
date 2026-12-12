@@ -867,6 +867,10 @@ pub(crate) fn owner_loan_title(
         )
     } else if checked_carrier {
         checker_shared("The borrow checker")
+    } else if cell.lend_ended {
+        // A path can end a loan after taking it. Keep the checker-only
+        // explanations and the duration clause, but don't assert sharing.
+        hover_messages::state_maybe_shared(name, exact_holder, rap.holds_value(), read_only, true)
     } else if let Some((holders, exact)) = &several_holders {
         hover_messages::state_shared_by_several(name, holders, *exact, rap.holds_value())
     } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {

@@ -2318,7 +2318,7 @@ fn emit_lane_span_segments(
                     // (OWN.C5: a closure's, what it captures, as its stroke does.)
                     if !plain { return crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()); }
                     with_slant_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
-                        crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, &slant_state)))
+                        crate::svg_generator::svg_frontend::statement::then_sentence(&path, &connector_title(body, &vd.state_table, place, rap, lane, p..q, &slant_state, true)))
                 });
                 top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
                 parts.push((parent_x, y1, x, top, title, slant_state));
@@ -2385,7 +2385,7 @@ fn emit_lane_span_segments(
                             // leaves the place whole, a part may have been moved.)
                             let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell) {
                                 crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), true)
-                            } else { fallback_permission_title(rap, &out) };
+                            } else { connector_title(body, &vd.state_table, place, rap, lane, p..q, &out, false) };
                             let held = explain_vague(body, &vd.state_table, place, rap, lane, p, q, &out, held);
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out, crate::svg_generator::svg_frontend::statement::then_sentence(&path, &held))
                         }
@@ -2591,9 +2591,9 @@ fn draw_column_entry_and_exit_slants(
                     };
                 }
                 let path = match arm_entry {
-                    Some(_) if lv1 => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &fallback_permission_title(rap, &slant_state)),
+                    Some(_) if lv1 => crate::svg_generator::svg_frontend::statement::then_sentence(&path, &connector_title(body, &vd.state_table, place, rap, lane, *row..*row, &slant_state, true)),
                     Some(state) => crate::svg_generator::svg_frontend::statement::then_sentence(&path,
-                        &explain_vague(body, &vd.state_table, place, rap, lane, *row, *row, state, fallback_permission_title(rap, state))),
+                        &explain_vague(body, &vd.state_table, place, rap, lane, *row, *row, state, connector_title(body, &vd.state_table, place, rap, lane, *row..*row, state, true))),
                     None => path,
                 };
                 // (The cell after the fork row alone, as the slant's own.)
@@ -5299,6 +5299,10 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
             // (Not a mark that gives it a value again: what it says is the
             // new value.)
             if !checked(mark_row) || d.events.contains(&"acquire") { continue; }
+            // A merged entry has its own evidence from all incoming edges.
+            // The row's incoming cell can describe just one of those paths.
+            if place.boundaries.iter().any(|b| b.entry && b.merge && b.sites.iter().any(|s| d.identity.sites.contains(s))
+                && entry_keeps_value(body, &vd.state_table, place, b)) { continue; }
             let me = styled_name_html(&place.name);
             let text = format!("{me} was moved out, so it can't be used here");
             append_drop_note(&mut pending_dots, i, &text, &MarkIdentity::default(), None);

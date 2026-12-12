@@ -91,7 +91,7 @@ impl<'a, 'tcx> StateLookups<'a, 'tcx> {
         after: bool,
         ids: &BTreeSet<usize>,
         imaginary: bool,
-        released: &dyn Fn(Location, bool) -> bool,
+        mut released: impl FnMut(Location, bool) -> bool,
     ) -> bool {
         let body = env.body;
         let issued = &self.issued;
@@ -1802,6 +1802,23 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }));
         if fieldless || may_skip(exits, after, &ids, imaginary, &|_, _| false) {
             st.may_lend.insert(name.clone());
+        } else if loans.iter().all(|l| l.kind == LentKind::Shared)
+            && ids.iter().all(|&id| id < bwf.borrow_set.location_map().len())
+        {
+            // Issuance dominates the observation, but an incoming path can
+            // have ended every shared loan (e.g. a holder repointed on one
+            // loop iteration). Walk back only to issuance, checking the same
+            // borrowck cursor as eval_live_loans. An overlapping loan that
+            // remains live still restricts the place on that path.
+            let inscope = &mut self.cursors.inscope;
+            let released = |loc, inclusive| {
+                if inclusive { inscope.seek_after_primary_effect(loc); }
+                else { inscope.seek_before_primary_effect(loc); }
+                ids.iter().all(|&id| !inscope.get().contains(BorrowIndex::from_usize(id)))
+            };
+            if self.lookups.may_skip(env, exits, after, &ids, imaginary, released) {
+                st.lend_ended.insert(name.clone());
+            }
         }
     }
     for (key, cell) in &mut st.synthetic {

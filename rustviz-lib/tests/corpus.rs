@@ -42090,6 +42090,54 @@ fn tooltip_of_id_by_prefix(timeline_svg: &str, id: &str) -> Option<String> {
     tooltip_lines(&timeline_svg[range]).into_iter().next().map(|l| l.join(" "))
 }
 
+// The failed Some test bypasses take(z), while its false return reaches
+// the same else after moving z. A use in the else is E0382 either way.
+#[test]
+fn txfix21_maybe_move_at_arm_entry() {
+    let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
+    for id in ["z@L10-12:branch_line:", "z@L10:dot:branch_join"] {
+        let tip = tooltip_of_id(&svg, id).expect(id);
+        assert!(tip.contains("z may have been moved") && tip.contains("can't be used here"), "{id}: {tip}");
+    }
+    assert!(!timeline_tooltips(&svg).iter().any(|tip| tip.contains("z was moved out, so it can't be used here")));
+}
+
+// Before the if joins, t.clear() is legal on the r = &s path. At the
+// join it is E0502 because the short-circuit path can still hold &t.
+#[test]
+fn txfix21_maybe_shared_after_repoint() {
+    let svg = run_with_local_backend("fubatch4_cond_assign_ref_loop_slant").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "t@L12-14:line:").unwrap();
+    assert!(!tip.contains("t's resource is being shared by one or more variables"), "{tip}");
+    assert!(tip.contains("may be immutably borrowed"), "{tip}");
+    assert!(tip.contains("t stays borrowed while r is in use"), "{tip}");
+    // At issue, before any iteration, the borrow is unconditional.
+    let initial = tooltip_of_id(&svg, "t@L8-9:line:").unwrap();
+    assert!(initial.contains("t's resource is being shared by one or more variables"), "{initial}");
+}
+
+// The break rejoins the successful pattern after the block. The same
+// stroke covers the way to the join and the merged state below it.
+#[test]
+fn txfix21_shared_stroke_crosses_block_join() {
+    let src = r#"fn demo(choice: Option<bool>) {
+    let a = String::new();
+    let b = String::new();
+    let mut r = &a;
+    'out: {
+        let Some(true) = choice else {
+            r = &b;
+            break 'out;
+        };
+    }
+    println!("{r}");
+}"#;
+    let svg = render_source(src).unwrap().timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "a@L9-11:line:").unwrap();
+    assert!(tip.contains("may be immutably borrowed"), "{tip}");
+    assert!(!tip.contains("is being shared"), "{tip}");
+}
+
 /// The corpus oracles and geometry checks exercise every minimized #1906
 /// program. Also pin the positive claims: removing a line (or a drop
 /// explanation) must not make a contradiction disappear.
@@ -58682,11 +58730,11 @@ fn direct_holder_none_connector_keeps_its_branch_context() {
     {
         let svg = run_with_local_backend("assign_arm_ref_binding_1327").timeline_panel_string();
         // D10: a folded None edge states its release on the lender dot;
-        // the continuing constraint still covers the Some result's loan.
+        // only Some carries o's loan through r to the next read.
         check_review_tip(&svg, "o@L8:dot:",
             &["On the None path", "shared borrow of o ends", "no longer restricts access"], &[]);
         check_review_tip(&svg, "o@L8-9:line:partial_privilege",
-            &["being shared", "stays borrowed while r is in use"], &[]);
+            &["may be immutably borrowed", "stays borrowed while r is in use"], &["is being shared"]);
         return;
     }
 }
@@ -70818,9 +70866,8 @@ fn mf7_join_causes_follow_the_joins_changes() {
 }
 
 /// cx-rv3-mf7 (OWN.C3): a maybe stroke's slant into or out of an arm says
-/// why, as its stroke does; where every path that runs moved the place and
-/// only borrow checking counts one that didn't (`take(z)` in a let-chain
-/// whose first test always matches), it says that.
+/// why, as its stroke does. The failed pattern and the false return of
+/// `take(z)` enter the same else with different initialization states.
 #[test]
 fn mf7_maybe_connectors_say_why() {
     let svg = run_with_local_backend("maybe_moved_returned_1037").timeline_panel_string();
@@ -70828,7 +70875,8 @@ fn mf7_maybe_connectors_say_why() {
         assert!(tip.contains("t may have been moved out") && !tip.contains("can't prove"), "{id}: {tip}");
     }
     let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
-    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out, so it can't be used here"], &["borrow checker also counts"]);
+    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z may have been moved out, so it can't be used here"],
+        &["z was moved out, so it can't be used here", "borrow checker also counts"]);
 }
 
 /// cx-rv3-mf7 (REL.R2/C3, D12): the end of a holder's loan at its drop says
