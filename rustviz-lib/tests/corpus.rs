@@ -79412,3 +79412,29 @@ fn txfix22_future_keeper() {
     check_review_tip(&svg, "s@L64-65:line",
         &["s stays borrowed while m is in use"], &["s stays borrowed while m2 is in use"]);
 }
+
+#[test]
+fn txfix24_projected_deref_receiver() {
+    // append's MIR reborrows &mut ((*_4).0) for String::push. DerefMut
+    // returns a reference to the tuple. Only its first field goes to push.
+    let svg = run_with_local_backend("shapes/cxrt1_f4_guard_reference").timeline_panel_string();
+    check_review_tip(&svg, "writable@L5:dot",
+        &["A mutable reference to field 0 of the dereference target is passed to push (as self, implicitly borrowed)",
+          "push may read or write through it"],
+        &["A mutable reference to the dereference target is passed to push"]);
+}
+
+#[test]
+fn txfix24_intermediate_deref_receiver() {
+    // The first Deref returns &Rc<_>. A second Deref and a field borrow
+    // supply len's &String. For text, len receives the Deref result directly.
+    let svg = render_source("use std::{cell::Ref, rc::Rc};
+pub fn lengths(pair: &Ref<'_, Rc<(String, String)>>, text: &Ref<'_, String>) -> usize {
+    let a = pair.1.len();
+    a + text.len()
+}
+").unwrap().timeline_panel_string();
+    let whole = "A shared reference to the dereference target is passed to len";
+    check_review_tip(&svg, "pair@L3:dot", &["A shared reference through pair is passed to len"], &[whole]);
+    check_review_tip(&svg, "text@L4:dot", &[whole], &[]);
+}

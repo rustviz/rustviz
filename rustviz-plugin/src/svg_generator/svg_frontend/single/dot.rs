@@ -3092,6 +3092,28 @@ impl<'a> Ctx<'a> {
         // it; the place the reference is stored in does.)
     }
 
+    /// A method can reborrow just a field of the Deref result. Follow the
+    /// producer occurrence to the call operand, as recorded by MIR value flow.
+    fn deref_receiver(&self, at: Location) -> Option<String> {
+        use crate::facts::draw_model::{EffectSlot, ResultProjection::{Deref, Field}};
+        let mut uses = self.body.model.arrow_records.iter()
+            .filter(|r| r.consumer.is_some() && r.call_result.as_ref().is_some_and(|o| o.at == at));
+        let r = uses.next()?;
+        // An intermediate adjustment (e.g. another Deref) can still
+        // change the receiver before the written method runs.
+        if uses.next().is_some() || r.protocol.is_some() || r.wrapped_in.is_some() { return None; }
+        let origin = r.call_result.as_ref()?;
+        // Whole references (including reborrows) travel on the producer's
+        // result record. A projected borrow has its own operand record.
+        match (&r.effect.as_ref()?.slot, origin.projection.as_slice(), origin.borrow) {
+            (EffectSlot::Result, [], None) | (EffectSlot::Result, [Deref], Some(_)) =>
+                Some("the dereference target".to_owned()),
+            (EffectSlot::Operand(0), [Deref, Field(field)], Some(_)) =>
+                Some(format!("field {} of the dereference target", styled_name_html(field))),
+            _ => None,
+        }
+    }
+
     /// Stage 4e5: appends keeper, result-keeper, deref-protocol, stored/passed-on
     /// receiver, and annotation notes for a single lend.
     #[allow(clippy::too_many_arguments)]
@@ -3161,10 +3183,11 @@ impl<'a> Ctx<'a> {
         // (tr3: a loan made for a `Deref` call, a deref coercion
         // `Two { a: &s1 }` into `&str`, `hello(&m)`: what the
         // reference goes to, from the call's result type.)
-        let derefs: BTreeSet<&(bool, String, bool)> = self.arrows_at(b.row).filter(|a|
+        let deref_calls: BTreeMap<_, _> = self.arrows_at(b.row).filter(|a|
             matches!(a, Arrow::Borrow { lender, holder: h, .. } if lends_here(lender) && protocol_of_endpoint(self.body, h) == Some(Protocol::Deref))
             && self.body.model.records_of(a).any(|r| r.loan.is_some_and(|l| lend_loans.contains(&l))))
-            .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| r.at.as_ref().and_then(|at| self.body.deref_calls.get(at))).collect();
+            .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| self.body.deref_calls.get_key_value(&r.at?)).collect();
+        let derefs: BTreeSet<_> = deref_calls.values().copied().collect();
         let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| !d.2);
         if let [(mutable, target, contains)] = derefs.into_iter().collect::<Vec<_>>()[..] {
             let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
@@ -3282,7 +3305,10 @@ impl<'a> Ctx<'a> {
                                 let (line, kind) = if indirect {
                                     let c = styled_name_html(c);
                                     let access = if mutable { "read or write" } else { "read" };
-                                    (format!("A {how} reference to the dereference target is passed to {c} (as self, implicitly borrowed). {c} may {access} through it"), StmtKind::Plain)
+                                    let via = deref_calls.keys().next().filter(|_| deref_calls.len() == 1)
+                                        .and_then(|&&at| self.deref_receiver(at))
+                                        .map_or_else(|| format!("through {n}"), |target| format!("to {target}"));
+                                    (format!("A {how} reference {via} is passed to {c} (as self, implicitly borrowed). {c} may {access} through it"), StmtKind::Plain)
                                 } else if self.rap.is_ref() && through || held.is_some() {
                                     let c_html = styled_name_html(c);
                                     let receiver = if *autoref { " (as self, implicitly borrowed)" } else { " (as self)" };
