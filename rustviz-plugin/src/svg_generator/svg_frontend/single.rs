@@ -4505,6 +4505,14 @@ fn ann_matches_callee(ann: &BodyAnnotation, callee_name: Option<&str>) -> bool {
     !has_callee
 }
 
+/// An arrow's records can refer to a different call from the one its
+/// logo depicts. A receiver borrow can go through Deref, a `?` can
+/// forward a payload, and a synthetic result arrow has no records.
+struct LogoSites {
+    records: BTreeSet<Location>,
+    endpoint: Option<Location>,
+}
+
 struct ModelArrows {
     events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
@@ -4531,7 +4539,13 @@ struct ModelArrows {
     /// D46: the calls drawn with a mark of their own (the logo on a call's
     /// arrow into a column, the icon beside a column a call takes): body,
     /// source row, arrow id, and the call's MIR locations.
-    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>)>,
+    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, LogoSites)>,
+    /// d46r1: the logos (by arrow id) of a call's result handed to the
+    /// caller: a return's own mark.
+    returns: BTreeSet<usize>,
+    /// d46r1: each column's arrow to the caller: body, row, arrow id, the
+    /// MIR locations of its records, and its column.
+    caller_arrows: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>, String)>,
     /// D43: what each call mark says about the calls whose results went
     /// into it, by arrow id (set for the arrow pass once D46 has added
     /// its statements).
@@ -4593,6 +4607,8 @@ struct MarginClause {
     ends: Vec<crate::facts::draw_model::EffectId>,
     results: Vec<Arrow>,
     tries: Vec<crate::facts::draw_model::transfers::Transfer>,
+    /// Calls receiving a successful `?` payload, even outside contract mode.
+    try_receivers: BTreeSet<Location>,
     wild: Option<(usize, &'static str)>,
     unhomed_indices: Vec<usize>,
     /// S4: true when this clause mentions a runtime drop flag (replaces `!text.contains("drop flag")`).
@@ -4608,7 +4624,7 @@ impl MarginClause {
     fn new(kind: MarginKind, text: String) -> Self {
         Self {
             text, kind, transfer: None, drops: Vec::new(), ends: Vec::new(),
-            results: Vec::new(), tries: Vec::new(), wild: None, unhomed_indices: Vec::new(),
+            results: Vec::new(), tries: Vec::new(), try_receivers: BTreeSet::new(), wild: None, unhomed_indices: Vec::new(),
             has_drop_flag: false, meta: LineMeta::default(), on_this_path_body: None,
         }
     }
@@ -4623,6 +4639,7 @@ impl MarginClause {
         for id in other.drops { if !self.drops.contains(&id) { self.drops.push(id); } }
         for id in other.ends { if !self.ends.contains(&id) { self.ends.push(id); } }
         self.results.extend(other.results);
+        self.try_receivers.extend(other.try_receivers);
         for t in other.tries {
             if !t.proof.effects.iter().all(|id| self.tries.iter().any(|e| e.proof.effects.contains(id))) {
                 self.tries.push(t);
@@ -4747,7 +4764,7 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
                 destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
                 how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
                 source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None,
+                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None,
             });
         }
         out.push((ai, tries));
@@ -4796,9 +4813,6 @@ struct UnhomedResult {
     /// The producing and the receiving calls' MIR locations.
     producers: BTreeSet<Location>,
     receivers: BTreeSet<Location>,
-    /// The columns drawn going into the producing call on that row
-    /// (`bytes` for `bytes.iter().enumerate()`): the statement's own.
-    columns: Vec<String>,
 }
 
 /// Task E: each painted dot's position under every site it stands for,
@@ -6669,6 +6683,29 @@ fn stroke_cell<'a>(
     any.map(|(_, obs)| obs)
 }
 
+// A connector uses a permission without an owner title. Use the same
+// loan evidence as its holder clauses, preferring the actual entry edge
+// on the way into an arm (the arm itself can end the loan).
+#[allow(clippy::too_many_arguments)]
+fn connector_title(
+    body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint, lane: &Leg, rows: std::ops::Range<usize>, state: &Permission, entering: bool,
+) -> String {
+    if state.shared && !state.mutable && state.init == "own" && !state.partial && !rap.is_ref() {
+        let entry = entering.then(|| arm_entry_cell(body, table, place, lane)).flatten();
+        let ended = entry.map_or_else(|| {
+            let StrokeCells { cells, dead, live, .. } = stroke_cells(body, table, place, lane, rows, state, entering);
+            cells.iter().any(|(_, c)| c.lend_ended && c.lent.iter().any(|l|
+                !dead.contains(&l.loan) && live.as_ref().is_none_or(|ids| ids.contains(&l.loan))))
+        }, |cell| cell.lend_ended);
+        if ended {
+            return crate::svg_generator::hover_messages::state_maybe_shared(
+                rap.name(), None, rap.holds_value(), !rap.may_have_interior_mut(), true);
+        }
+    }
+    fallback_permission_title(rap, state)
+}
+
 /// Fallback stroke sentence from `Permission` alone (no `had_value` cause guess).
 fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> String {
     use crate::svg_generator::hover_messages as hm;
@@ -8311,9 +8348,8 @@ pub(super) fn partly_holds_no_resource(body: &SingleBody, table: &StateTable, pl
 /// place's on the lane in between. A part the arm's cell says was moved out
 /// was moved on some ways in only: the arm's cell can't tell its incoming
 /// edges apart, the join's own do.
-fn entry_join_maybe(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
+pub(super) fn entry_join_maybe(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
     leg: &Leg, row: usize, lane_of: &dyn Fn(&Leg, usize) -> Leg) -> bool {
-    let column = place_column(body, place);
     place.boundaries.iter().filter(|b| b.entry && b.merge && !b.imaginary && b.row <= row && lane_of(&b.leg, b.row) == *leg)
         .max_by_key(|b| (body.model.boundary_pos(b).map(|p| body.model.exec_order.key(p)), b.row))
         .filter(|b| {
@@ -8324,8 +8360,14 @@ fn entry_join_maybe(body: &SingleBody, table: &StateTable, place: &crate::facts:
                     _ => o.row >= b.row && o.row <= row,
                 })
         })
-        .is_some_and(|b| b.entering.iter().any(|p| table.row_plan_cell(body.function, column, *p)
-            .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Own && !titles::has_partial_move(c))))
+        .is_some_and(|b| entry_keeps_value(body, table, place, b))
+}
+
+fn entry_keeps_value(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
+    b: &ModelBoundary) -> bool {
+    let column = place_column(body, place);
+    b.entering.iter().any(|p| table.row_plan_cell(body.function, column, *p)
+        .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Own && !titles::has_partial_move(c)))
 }
 
 /// cn2 F1 (`JoinWhy`, D18's follow-up): why the place may hold nothing on
@@ -8763,6 +8805,27 @@ fn stroke_title_inner(
         }
     }
     let obs = stroke_cell(body, table, place, leg, row, state, lane_of, source, entering, gives_value);
+    // A stroke with unchanged permission can cross a join. A break,
+    // for example, may join the fall-through only at the next instruction.
+    // Consider its input as well as the observations inside the stroke,
+    // never the next iteration's input or a different set of loans.
+    let obs = obs.map(|first| {
+        let Ok(c) = first.cell else { return first };
+        if entering || rap.is_ref() || !state.shared || c.may_lend || c.lend_ended { return first; }
+        let col = place_column(body, place);
+        let inside = rows.clone().filter_map(|r| {
+            let site = place.cell_after.get(&(leg.clone(), r))?;
+            resolve_cell(table, body.function, col, *site)
+        });
+        let end = (through > row && !body.model.loop_rows.contains(&through)).then(|| {
+            let pt = place.cell_before.get(&(leg.clone(), through))?;
+            table.row_plan_cell(body.function, col, *pt)
+        }).flatten();
+        inside.chain(end).find(|next| next.cell.is_ok_and(|other|
+            other.lend_ended && other.place == c.place && permission_of(next.cell) == *state
+                && other.lent.iter().map(|l| l.loan).eq(c.lent.iter().map(|l| l.loan))
+        )).unwrap_or(first)
+    });
     // (txfix15 C043: a stroke that goes on from an inner conditional's
     // join, read from one inner arm's cell (`source`), where the arms
     // disagree on a partial move: `if let Some(x2) = o {}` in an `else`
@@ -8934,8 +8997,9 @@ fn stroke_title_inner(
     if hedged.is_some() { title = crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), true); }
     // (OWN.C3, mf7: a maybe stroke over rows whose leg's cells say every
     // path that runs moved the place, only borrow checking counting one
-    // that didn't, says so.)
-    if state.init == "maybe" && !rap.is_ref() && !title.contains("borrow checker") {
+    // that didn't, says so. A merged entry's edges outrank a single
+    // pre-merge observation on the same row.)
+    if state.init == "maybe" && !rap.is_ref() && !entry_maybe && !title.contains("borrow checker") {
         let col = place_column(body, place);
         let checked = (row..=through.max(row)).find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|cref| resolve_cell(table, body.function, col, *cref)))

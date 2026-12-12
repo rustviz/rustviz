@@ -261,8 +261,15 @@
 # intR48 (cx-rv3-intR48: geo10, txfix17, txfix15, txfix16, txfix19, bkcrop1 merged): regenerated; one row lowered and removed, none rose. vfix14a2_nc5_break_if_value MOVE.R3 6 -> 0: geo10 states a value `break`'s move on its own row, and intR47's per-break condition (vfix14a2 NC5) now names that row's `break` (geo10 lowered loop_break_ref_lender and 1794 the same way). The rows geo10, txfix15 and txfix16 removed or lowered stay as they left them.
 # intR49 (cx-rv3-intR49: geo11, txfix18, txfix20 merged): regenerated; the writer gives the same rows as intR48, none rose or fell.
 # intR50 (cx-rv3-intR50: forO (item 2 on forA's pure-MIR mechanism), sbsA minus its C083 closure-frame rewording): regenerated; the writer gives the same rows as intR49, none rose or fell.
+# d46r1 (cx-rv3-d46r1, maintainer 12-12: a statement whose subject has no column goes on its own call's ƒ or the return's mark):
+# regenerated on intR47 + d46r1: missing 188 -> 202, forbidden 1 -> 1, no row fell. The 14 rises are COPY.R3 +1 each: an operand's
+# copy dot (x in `x + 1`) named its operator expression only through the misplaced "The result of x + 1 is returned to the caller",
+# which now sits on the operator's own return ƒ (`+>caller`). Follow-up: the copy dot should name its operator destination itself.
+# intR51 (d46r1, d46r2, txfix21) Missing 175 -> 189, forbidden 1 -> 1. Each COPY.R3 rise is an operand whose copy dot lost the operator destination when the result moved to its own return mark.
 aggregate_operand_loans_1657	G3	1	0
+anonymous_fnparam	COPY.R3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
+approx_method_chain_687	COPY.R3	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0
 arm_ref_binding_passed_on_1327	CENSUS.TRANSFER	1	0
 arm_ref_binding_passed_on_1327	G3	1	0
@@ -273,6 +280,7 @@ assign_branch_reborrow_holder_1482	OWN.C4	2	0
 basic_if12	JOIN.R1	1	0
 basic_if7	JOIN.R1	1	0
 block_break_local_1288	PART.R2	2	0
+book/c13_06_iter_map_collect	COPY.R3	1	0
 borrow_end_join_one_branch	JOIN.R1	1	0
 borrow_end_other_path	JOIN.R1	1	0
 borrow_through_aggregate_1340	CENSUS.TRANSFER	2	0
@@ -282,6 +290,7 @@ box_payload_whole_move_898	CENSUS.TRANSFER	1	0
 branch_destructure_lenders_1405	OWN.C1	1	0
 branch_extended_temp_1397	CENSUS.TRANSFER	1	0
 branch_holder_1435	G6.F1	0	1
+call_in_iter_loop	COPY.R3	1	0
 code_panel_colours_1189_1190	CENSUS.TRANSFER	1	0
 cons_walks_2026	CENSUS.TRANSFER	2	0
 cons_walks_2026	REL.H1	2	0
@@ -306,8 +315,10 @@ edition2024/rv3_1955_08	REL.C3	1	0
 fnonce_call_value_tail_1526	INIT.R2	1	0
 for_element_move_forms	CENSUS.TRANSFER	1	0
 for_head_moved_1129_1164	PART.R2	1	0
+for_iter_chain_borrow_end	COPY.R3	1	0
 fx5_try_in_heads	ARROW.R1	1	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
+holder_closure_ref	COPY.R3	1	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
 if_let_temp_exit_fork_1360	LANE.R1	1	0
@@ -328,13 +339,18 @@ loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_exhaustion_paths_1864	G3	1	0
+many_columns_palette	COPY.R3	1	0
 match_arm_call_no_blank_row	INIT.R2	1	0
 match_as_let_rhs	INIT.R2	1	0
 match_guard_borrow	CENSUS.TRANSFER	1	0
 match_guard_lends_mut_248	CENSUS.TRANSFER	1	0
 match_if_let_guard	CENSUS.TRANSFER	1	0
+method_chain_ref_copy_result	COPY.R3	1	0
+method_chain_temporaries	COPY.R3	1	0
 nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
+operator_result_destination_1351	COPY.R3	1	0
+operator_result_struct_fields	COPY.R3	1	0
 or_pattern_arms	CENSUS.TRANSFER	2	0
 or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
 or_pattern_join_review	MOVE.R3	2	0
@@ -377,6 +393,7 @@ rv3_review_value_results	CENSUS.RESULT	1	0
 rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0
 shadow_match_arm	CENSUS.TRANSFER	1	0
+shared_iter_loop_1081	COPY.R3	1	0
 skip_field_move_fresh_loop_1869	REASSIGN.R1	1	0
 stored_borrow_end_in_arms_997	CENSUS.TRANSFER	1	0
 stored_borrow_holder_moved_990	CENSUS.TRANSFER	1	0
@@ -386,8 +403,10 @@ straight_display_windows_1966	CENSUS.TRANSFER	2	0
 struct_refilled_partial_drop_1577	G3	1	0
 temporary_drop_early_exit	LANE.R1	1	0
 temporary_drop_if_while_for	JOIN.R1	1	0
+testBorrow	COPY.R3	1	0
 try_block_drops_1656	INIT.R2	1	0
 try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
 tuple_scrutinee_nested	MOVE.R3	1	0
+unary_operand_copies	COPY.R3	1	0
 unwind_paths_1884	OWN.C4	1	0
 vfix5_chain_operand_conditions	CENSUS.TRANSFER	1	0

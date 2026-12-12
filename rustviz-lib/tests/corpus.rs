@@ -30351,7 +30351,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: migrated (template D17-returns); was "The caller receives the value answer() returns"
             "The caller receives the value returned by answer",
             // agg2 (RESULT-WRAP): the fact is stated on answer's call mark (the transfer census's fold note), in current words; was "The caller receives a Some value holding a tuple whose second element is the value answer() returns"
-            "The value returned by answer is returned to field 1 of the Some payload of the return value for the caller",
+            // (d46r1: the statement moved off a column's dot onto answer's own
+            // return ƒ, answer>caller@L32:fn, where D43 notes read "answer: …".)
+            "answer: The value returned by answer is returned to field 1 of the Some payload of the return value for the caller",
             "right's resource is moved to the caller",
             "owned's resource is moved to the caller",
             // D39/D57: retired; covered by the contract census (INIT.R2): "pending's resource is moved into the `?`. If pending is `Ok`, the returned value can be an Ok value holding the value inside it if execution reaches that construction. If pending is `Err`, the `?` returns early."
@@ -31005,7 +31007,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "crfix2_strlit_arm",
         must_contain: &[
             "A shared reference through w is passed to the pattern comparison. The pattern comparison may read through it",
-            "The string slice returned by s.as_str is compared with the string literal in the pattern",
+            // (d46r1: the slice as_str returns has no column; the comparison
+            // is on L15's arm, and the statement moved off s's L15 move
+            // into t to as_str's ƒ on L14, s@L14:call, naming its line.
+            // d46r1_expected_tooltip_rehomes pins both marks.)
+            "At L15: the string slice returned by s.as_str is compared with the string literal in the pattern",
         ],
         must_not_contain: &["eq receives", "by eq", "passed to eq", "eq no longer borrows"],
     },
@@ -31972,11 +31978,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c is true: Move from s to consume",
             "If c is true: ok receives the value returned by consume",
             "ok is bound to a copyable value",
-            "If c is true: the value returned by consume is returned to the caller.",
+            // (d46r1: off c's dot, c only decides the path, onto consume's return ƒ.)
+            "consume: If c is true: the value returned by consume is returned to the caller",
             "If c is false: t's resource is moved to consume.",
             "If c is false: Move from t to consume",
-            "If c is false: the value returned by consume is returned to the caller.",
-            "If c is true: The bool returned by consume is passed to report.",
+            // (d46r1: off c's dot, c only decides the path, onto consume's return ƒ.)
+            "consume: If c is false: the value returned by consume is returned to the caller",
+            // (d46r1: consume's result has no column: the hand-off moved off
+            // s's L37 dot, s's move into consume, to consume's ƒ, still
+            // under its condition; d46r1_expected_tooltip_rehomes pins s's
+            // dot without it.)
+            "consume: If c is true: The bool returned by consume is passed to report",
             "If c is true: v is passed to check by shared reference. check may read it",
             "If n < 2 is true: v is passed to grow by mutable reference. grow may read or write it",
             "If n > 0 is true: v is passed to check by shared reference. check may read it",
@@ -33251,7 +33263,12 @@ fn nrfix4_call_result_said_on_its_own_column() {
     let s = tooltip_of_id(&svg, "s@L18:dot:").expect("s's lend on the call row");
     let trim = "len receives a shared reference to the string slice returned by s.trim";
     assert!(!w.contains(trim), "{w}");
-    assert!(s.contains(trim), "{s}");
+    // (d46r1, maintainer 12-12: the slice trim returns has no column, and
+    // the "columns the producing call takes" home is gone: the hand-off is
+    // no longer on s's dot, a column the slice only borrows from, but on a
+    // ƒ of its own for the len call that receives it.)
+    assert!(!s.contains(trim), "{s}");
+    check_review_tip(&svg, "len>@L18:fn:", &[trim], &[]);
     assert!(w.contains("w is passed to deref by shared reference"), "{w}");
 }
 
@@ -42091,6 +42108,54 @@ fn tooltip_of_id_by_prefix(timeline_svg: &str, id: &str) -> Option<String> {
         || common::svg::labelled_id(*n).starts_with(id))?;
     let range = n.range();
     tooltip_lines(&timeline_svg[range]).into_iter().next().map(|l| l.join(" "))
+}
+
+// The failed Some test bypasses take(z), while its false return reaches
+// the same else after moving z. A use in the else is E0382 either way.
+#[test]
+fn txfix21_maybe_move_at_arm_entry() {
+    let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
+    for id in ["z@L10-12:branch_line:", "z@L10:dot:branch_join"] {
+        let tip = tooltip_of_id(&svg, id).expect(id);
+        assert!(tip.contains("z may have been moved") && tip.contains("can't be used here"), "{id}: {tip}");
+    }
+    assert!(!timeline_tooltips(&svg).iter().any(|tip| tip.contains("z was moved out, so it can't be used here")));
+}
+
+// Before the if joins, t.clear() is legal on the r = &s path. At the
+// join it is E0502 because the short-circuit path can still hold &t.
+#[test]
+fn txfix21_maybe_shared_after_repoint() {
+    let svg = run_with_local_backend("fubatch4_cond_assign_ref_loop_slant").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "t@L12-14:line:").unwrap();
+    assert!(!tip.contains("t's resource is being shared by one or more variables"), "{tip}");
+    assert!(tip.contains("may be immutably borrowed"), "{tip}");
+    assert!(tip.contains("t stays borrowed while r is in use"), "{tip}");
+    // At issue, before any iteration, the borrow is unconditional.
+    let initial = tooltip_of_id(&svg, "t@L8-9:line:").unwrap();
+    assert!(initial.contains("t's resource is being shared by one or more variables"), "{initial}");
+}
+
+// The break rejoins the successful pattern after the block. The same
+// stroke covers the way to the join and the merged state below it.
+#[test]
+fn txfix21_shared_stroke_crosses_block_join() {
+    let src = r#"fn demo(choice: Option<bool>) {
+    let a = String::new();
+    let b = String::new();
+    let mut r = &a;
+    'out: {
+        let Some(true) = choice else {
+            r = &b;
+            break 'out;
+        };
+    }
+    println!("{r}");
+}"#;
+    let svg = render_source(src).unwrap().timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "a@L9-11:line:").unwrap();
+    assert!(tip.contains("may be immutably borrowed"), "{tip}");
+    assert!(!tip.contains("is being shared"), "{tip}");
 }
 
 /// The corpus oracles and geometry checks exercise every minimized #1906
@@ -58685,11 +58750,11 @@ fn direct_holder_none_connector_keeps_its_branch_context() {
     {
         let svg = run_with_local_backend("assign_arm_ref_binding_1327").timeline_panel_string();
         // D10: a folded None edge states its release on the lender dot;
-        // the continuing constraint still covers the Some result's loan.
+        // only Some carries o's loan through r to the next read.
         check_review_tip(&svg, "o@L8:dot:",
             &["On the None path", "shared borrow of o ends", "no longer restricts access"], &[]);
         check_review_tip(&svg, "o@L8-9:line:partial_privilege",
-            &["being shared", "stays borrowed while r is in use"], &[]);
+            &["may be immutably borrowed", "stays borrowed while r is in use"], &["is being shared"]);
         return;
     }
 }
@@ -63879,7 +63944,11 @@ fn single_other_loans_and_iterator_continuations_still_restrict_the_lender() {
     // v1_iter's dot, the call's receiver, and v1, which does nothing on the
     // path that goes on at L4, has no dot there: its one event is the
     // failure leg's loan end, unwind narration that adds no mark.)
-    check_review_tip(&svg, "v1_iter@L4:dot:", &["v1_iter.next"], &[]);
+    // (d46r1, maintainer 12-12: the Option next returns has no column; its
+    // hand-off moved off v1_iter's dot to next's own ƒ on L4, the call that
+    // produces it.)
+    check_review_tip(&svg, "v1_iter@L4:dot:", &["v1_iter's value is mutably borrowed by next"], &["v1_iter.next"]);
+    check_review_tip(&svg, "v1_iter@L4:call:", &["A shared reference to the Option returned by v1_iter.next is passed to assert_eq!"], &[]);
     assert!(tooltip_of_id(&svg, "v1@L4:dot:conditional_release").is_none());
     for (id, tip, ..) in rv_elements(&svg, "v1@L4") {
         assert!(!tip.contains("v1_iter.next") && !tip.contains("On an alternative path inside this macro invocation"), "{id}: {tip}");
@@ -65254,9 +65323,17 @@ fn single_projection_caller_gets_coerced_type() {
     // "lifetime constraints; its referent is not established" no longer
     // applies there.)
     // (D44: the receipt is on a mark of its row.)
-    let stating = d44_marks_stating(&svg, 63, "shared reference to the value pointed to by the value returned by Box::leak to &[i32] is returned to the caller");
-    assert!(stating.iter().any(|m| m.tip.contains("data it points to is not copied")), "{stating:?}");
-    assert!(stating.iter().all(|m| !m.tip.contains("is returned to the caller") || !m.tip.contains("mutable reference to the value pointed to by the value returned by Box::leak to &[i32]")), "{stating:?}");
+    // (d46r1, maintainer 12-12: the converted reference has no column, and
+    // deref's only column, self, is never used: the receipt moved off
+    // self's L63 dot to a return mark of its own on L63; L66's moved to the
+    // existing Box::leak>caller ƒ.)
+    let receipt = "shared reference to the value pointed to by the value returned by Box::leak to &[i32] is returned to the caller";
+    check_review_tip(&svg, "return>caller@L63:arrow:", &[receipt, "data it points to is not copied"],
+        &["mutable reference to the value pointed to by the value returned by Box::leak to &[i32]"]);
+    check_review_tip(&svg, "self@L63:dot:", &["self isn't used in this function"], &["Box::leak", "returned to the caller"]);
+    check_review_tip(&svg, "self@L66:dot:", &["self isn't used in this function"], &["Box::leak", "returned to the caller"]);
+    check_review_tip(&svg, "Box::leak>caller@L66:fn:",
+        &["A mutable reference to the value pointed to by the value returned by Box::leak is returned to the caller"], &[]);
     check_review_tip(&svg, "Box::leak>caller@L66:arrow:",
         &["caller receives a mutable reference", "data it points to is not copied"], &["caller receives a shared reference"]);
 }
@@ -68100,8 +68177,11 @@ fn single_intu10_d19_operator_results_are_named_by_their_expression() {
     check_review_tip(&svg, "wave@L55:dot:", &["wave's resource is moved into -wave"], &["moved to neg"]);
     // (A function's tail `s + "!"` is the value the caller receives.)
     // (D44: on a mark of its row.)
-    let notes = d44_marks_stating(&svg, 15, "\" is returned to the caller");
-    assert!(notes.iter().any(|m| m.tip.contains("result of s + ") && !m.tip.contains("result of `")), "{notes:?}");
+    // (d46r1, maintainer 12-12: the result has no column; it moved off s's
+    // L15 dot, s's move into the `+`, to the `+` operator's existing ƒ
+    // returning it to the caller, +>caller@L15:fn.)
+    check_review_tip(&svg, "+>caller@L15:fn:", &["The result of s + ", "is returned to the caller"], &["result of `"]);
+    check_review_tip(&svg, "s@L15:dot:", &["s's resource is moved into s + "], &["is returned to the caller"]);
     let svg = run_with_local_backend("comparison_operand_borrows").timeline_panel_string();
     check_review_tip(&svg, "same@L11:dot:", &["same receives the result of a == b"], &["eq()", "`a == b`"]);
     check_review_tip(&svg, "less@L12:dot:", &["less receives the result of a < b"], &["lt()", "`a < b`"]);
@@ -69204,13 +69284,20 @@ fn single_fx3_d25_effects_keep_their_own_diamonds() {
     let place = "field 1 of the Some payload of the return value for the caller";
     // (D44: no diamonds; both statements on marks of L92, each its own
     // clause, the Copy's mark carrying its effect.)
-    let copies = d44_marks_stating(&svg, 92, &format!("to {place}"));
-    assert!(copies.iter().any(|m| m.lines.iter().chain(std::iter::once(&m.tip)).any(|t| t.contains("Copy from")) && m.effects.iter().any(|e| e.starts_with("Copy@"))), "the Copy effect's clause: {copies:?}");
-    let returned = d44_marks_stating(&svg, 92, &format!("is returned to {place}"));
-    assert!(!returned.is_empty(), "the transport's clause");
-    for m in copies.iter().chain(&returned) {
-        for clause in m.tip.split('\u{2022}') { assert!(!(clause.contains("Copy from") && clause.contains("is returned to")), "one clause states both: {clause}"); }
-    }
+    // (d46r1, maintainer 12-12: the `?`'s payload, a copy of gate's, has
+    // no column: both statements moved off r's L92 dot to L92's return
+    // mark, which carries the Copy's effect as r's dot did; each is still a
+    // sentence of its own.)
+    let mark = rv_mark(&svg, "return>caller@L92:arrow:return").expect("L92's return mark");
+    let raw = common::contract::clean(mark.get("data-tooltip-text").map(String::as_str).unwrap_or(""));
+    let mut tip = String::new();
+    let mut tag = false;
+    for c in raw.chars() { match c { '<' => tag = true, '>' => tag = false, c if !tag => tip.push(c), _ => {} } }
+    assert!(tip.contains(&format!("to {place}")) && tip.contains("Copy from"), "the Copy effect's clause: {tip}");
+    assert!(rv_tokens(&mark, "effect").iter().any(|e| e.starts_with("Copy@")), "the Copy's effect: {mark:?}");
+    assert!(tip.contains(&format!("is returned to {place}")), "the transport's clause: {tip}");
+    for clause in tip.split(". ") { assert!(!(clause.contains("Copy from") && clause.contains("is returned to")), "one clause states both: {clause}"); }
+    for m in d44_marks_stating(&svg, 92, place) { assert!(!m.tip.contains("gate on the successful"), "r's dot: {}", m.tip); }
 }
 
 /// fx3 item 2: a loan end inside the right side of a `&&` or `||` says it
@@ -70220,12 +70307,17 @@ fn field_stores_end_on_their_container_tr3() {
 #[test]
 fn question_mark_payload_is_said_on_its_note_tr3() {
     let mut failed = Vec::new();
-    for (name, line, has) in [("call_arg_before_try_1195", 14, "If the `?` succeeds, the Ok value of bar() is moved into take"),
-        ("call_arg_before_try_1195", 18, "If the `?` succeeds, the Ok value of bar() is moved into eat"),
-        ("rv3_closure_call_results", 95, "If the `?` succeeds, the Ok value of c() is moved to the caller")] {
+    for (name, line, receiver, has) in [
+        ("call_arg_before_try_1195", 14, Some("s"), "If the `?` succeeds, the Ok value of bar() is moved into take"),
+        ("call_arg_before_try_1195", 18, Some("q"), "If the `?` succeeds, the Ok value of bar() is moved into eat"),
+        ("rv3_closure_call_results", 95, None, "If the `?` succeeds, the Ok value of c() is moved to the caller"),
+    ] {
         let marks = tr3_marks(name);
-        // (D44: said on a mark of its row, not a margin glyph.)
-        let texts: Vec<String> = ["dot", "call", "line", "branch_line"].iter().flat_map(|k| tr3_texts(&marks, k, "", line)).collect();
+        // The receiving call's ƒ is on its argument arrow (s>take or q>eat).
+        let texts = match receiver {
+            Some(from) => tr3_texts(&marks, "fn", from, line),
+            None => ["dot", "call", "line", "branch_line"].iter().flat_map(|k| tr3_texts(&marks, k, "", line)).collect(),
+        };
         // (D46.1: on a stroke spanning more rows than its own, the statement
         // names its line: "At L95: if the `?` succeeds, …".)
         let on_stroke = format!("At L{line}: {}{}", has[..1].to_lowercase(), &has[1..]);
@@ -70820,9 +70912,8 @@ fn mf7_join_causes_follow_the_joins_changes() {
 }
 
 /// cx-rv3-mf7 (OWN.C3): a maybe stroke's slant into or out of an arm says
-/// why, as its stroke does; where every path that runs moved the place and
-/// only borrow checking counts one that didn't (`take(z)` in a let-chain
-/// whose first test always matches), it says that.
+/// why, as its stroke does. The failed pattern and the false return of
+/// `take(z)` enter the same else with different initialization states.
 #[test]
 fn mf7_maybe_connectors_say_why() {
     let svg = run_with_local_backend("maybe_moved_returned_1037").timeline_panel_string();
@@ -70830,7 +70921,8 @@ fn mf7_maybe_connectors_say_why() {
         assert!(tip.contains("t may have been moved out") && !tip.contains("can't prove"), "{id}: {tip}");
     }
     let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
-    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out, so it can't be used here"], &["borrow checker also counts"]);
+    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z may have been moved out, so it can't be used here"],
+        &["z was moved out, so it can't be used here", "borrow checker also counts"]);
 }
 
 /// cx-rv3-mf7 (REL.R2/C3, D12): the end of a holder's loan at its drop says
@@ -71171,7 +71263,11 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
     check_review_tip(&svg, "n@L11:dot:", &["n is a copy of the caller's value"], &["At L8", "returned by String::from"]);
     // (Step 1: len's result goes straight into show, on v's dot on its row;
     // D46.4 names it by callee and type.)
-    check_review_tip(&svg, "v@L27:dot:", &["The usize returned by v.len is passed to show"], &["The value returned by v.len"]);
+    // (d46r1, maintainer 12-12: len's result has no column and isn't v; it
+    // moved off v's dot to len's own call icon on L27, the call that
+    // produces it.)
+    check_review_tip(&svg, "v@L27:dot:", &["v's resource is immutably borrowed by len"], &["returned by v.len"]);
+    check_review_tip(&svg, "v@L27:call:", &["The usize returned by v.len is passed to show"], &["The value returned by v.len"]);
     // (lfG1, the D46.4 correction: no column and no call's logo on L21,
     // and rv3 draws no ƒ there: no new ƒ is drawn for it; the statement has
     // no home and the census lists it, `no_home`.)
@@ -71664,13 +71760,18 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     let svg = run_with_local_backend("book/c13_06_iter_map_collect").timeline_panel_string();
     // (bkfix 16: c13_06's temporary is lent beside v2 to `assert_eq!`, so
     // its drop is now homed on v2's mark of L4, never on v1's stroke.)
-    check_review_tip(&svg, "v2@L4:dot:", &["On this path, the temporary created by vec![2, 3, 4] is dropped here"], &[]);
+    // (d46r1, maintainer 12-12: a temporary a call created is dropped on
+    // that call's ƒ: the drop moved off v2's L4 dot to vec!'s ƒ on L4.)
+    check_review_tip(&svg, "v2@L4:dot:", &["v2's resource is immutably borrowed by assert_eq!"], &["the temporary created by vec![2, 3, 4]"]);
+    check_review_tip(&svg, "vec!>@L4:fn:", &["On this path, the temporary created by vec![2, 3, 4] is dropped here"], &["At L4"]);
     check_review_tip(&svg, "v1@L4-5:line:", &["v1 is the owner of the resource"], &["the temporary"]);
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
     // (rgap, D58.4/D75.2: the `?`'s early-return drop of w's argument
     // temporary is homed on its operand's mark, w@L17, not on q's stroke.)
-    check_review_tip(&svg, "q@L17-18:line:", &["At L17: if the `?` succeeds"],
-        &["At L17: on the early-return path", "created by w"]);
+    // The success payload is the other argument of put, on put's logo.
+    check_review_tip(&svg, "w>put@L17:fn:", &["If the `?` succeeds, the Ok value of bar() is moved into put"], &[]);
+    check_review_tip(&svg, "q@L17-18:line:", &["q is the owner of the resource"],
+        &["if the `?` succeeds", "At L17: on the early-return path", "created by w"]);
     check_review_tip(&svg, "w@L17:dot:", &["On the early-return `?` at L17:C14 path, the temporary created by w is dropped here"], &[]);
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
     let tips: Vec<String> = rv_elements_by_id(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect();
@@ -72034,7 +72135,8 @@ fn cn2w2_producer_batch_b_states_its_facts() {
     check_review_tip(&svg, "m@L78-79:branch_line:full_privilege", &["m is a mutable reference to the caller's value"], &[]);
     // (tr3, D51: a `?`'s value passed into a call is stated where it goes, a
     // copy as a copy; the transfer census is met by that statement.)
-    check_review_tip(&svg, "o@L51-52:line:", &["if the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    check_review_tip(&svg, "consume_copy>@L51:fn:", &["If the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    check_review_tip(&svg, "o@L51-52:line:", &["o holds a copyable value"], &["consume_copy"]);
     let contract = rv.facts().unwrap()["contract"].clone();
     let owed: Vec<String> = common::contract::check(fixture, &svg, &contract).iter()
         .filter(|j| j.missing.iter().any(|m| matches!(m.0.as_str(), "MOVE.R3" | "INIT.R2" | "REASSIGN.R2" | "CENSUS.TRANSFER")))
@@ -72066,7 +72168,11 @@ fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
     // (bkfix 15: take's ƒ is drawn once, where its two-phase borrow is
     // issued at L33; the L35 row, where the call runs, has no second one,
     // and its dot states the hand-off.)
-    check_review_tip(&svg, "r@L35:dot:", &["The usize returned by r.len is passed to take"], &["The value returned by r.len"]);
+    // (d46r1, maintainer 12-12: len's result has no column; the hand-off
+    // moved off r's L35 dot, r's loan end, to len's ƒ on L34, the call that
+    // produces it, naming the row take runs on.)
+    check_review_tip(&svg, "r@L35:dot:", &["r is no longer mutably borrowed"], &["returned by r.len"]);
+    check_review_tip(&svg, "r@L34:call:", &["At L35: the usize returned by r.len is passed to take"], &["The value returned by r.len"]);
     // (intR10, lfS's D72.4: that ƒ says the reference is made at L33 for
     // the call that runs at L35, never that r is passed at L33.)
     check_review_tip(&svg, "r@L33:call:pass_by_mutable_reference",
@@ -72805,8 +72911,12 @@ fn lfb_a_struct_literal_is_built_after_its_operands() {
     }
     // (bkfix 4: each field's hand-off once, on its own mark, as the Move it
     // is: never again as "the value previously taken from …".)
-    check_review_tip(&svg, "email@L11:dot:", &["true is returned to field active of the return value for the caller",
-        "Move from email to field email of the return value for the caller"], &["At L8", "previously taken"]);
+    // (d46r1, maintainer 12-12: `true` has no column; its return moved off
+    // email's L11 dot to a return mark of its own on L11, still where the
+    // literal is built, after its last operand.)
+    check_review_tip(&svg, "email@L11:dot:", &["Move from email to field email of the return value for the caller"],
+        &["At L8", "previously taken", "true is returned"]);
+    check_review_tip(&svg, "return>caller@L11:arrow:", &["true is returned to field active of the return value for the caller"], &["At L8", "At L11"]);
     check_review_tip(&svg, "username@L10:dot:", &["Move from username to field username of the return value for the caller"], &["previously taken"]);
 }
 
@@ -73742,12 +73852,14 @@ fn nh2_temporary_drops_name_their_path_on_an_operand_column() {
     assert_eq!(stated_off_row("tuple_scrutinee_drops", "At L28:", &["the temporary created by (x, y) is dropped."]),
         vec!["x@L26:dot:move".to_owned()]);
     forbid_on(&run_with_local_backend("tuple_scrutinee_drops").timeline_panel_string(), "", &["At L28: on this path", "dropped here. • At L28"]);
-    // (A temporary built from no variable, `for _ in vec![1]`: no operand
-    // column; listed, with why.)
+    // (A temporary built from no variable, `param_ref(&mut vec![1])` at L51:
+    // no operand column. It was listed as no_home; d46r1 (maintainer 12-12)
+    // states it on the ƒ of the call that created it, vec!'s on L51.)
     let rv = run_with_local_backend("for_head_moved_1129_1164");
     let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
-    assert!(contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"].as_str().is_some_and(|t| t.contains("temporary created by vec![1]"))
-        && n["why"].as_str().is_some_and(|w| w.contains("none of whose operands is a variable"))), "{:?}", contract["no_homes"]);
+    assert!(!contract["no_homes"].as_array().into_iter().flatten().any(|n| n["text"].as_str().is_some_and(|t| t.contains("temporary created by vec![1]"))),
+        "{:?}", contract["no_homes"]);
+    check_review_tip(&rv.timeline_panel_string(), "vec!>@L51:fn:", &["On this path, the temporary created by vec![1] is dropped here"], &[]);
 }
 
 /// cx-rv3-nh2 (D58.4): a value moved into a returned `vec!`'s element is
@@ -73832,7 +73944,12 @@ fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
     // so its return is stated on that mark of its own function, not on its
     // callers' ƒs, "Inside opaque:".)
     let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
-    check_review_tip(&svg, "(parameter_1)@L7:dot:", &["A shared reference to GLOBAL is returned to the caller"], &[]);
+    // (d46r1, maintainer 12-12: &GLOBAL has no column, and opaque never
+    // uses (parameter 1): the return moved off that column's dot to a
+    // return mark of its own on L7.)
+    check_review_tip(&svg, "(parameter_1)@L7:dot:", &["(parameter 1) isn't used in this function"], &["GLOBAL"]);
+    check_review_tip(&svg, "return>caller@L7:arrow:", &["A shared reference to GLOBAL is returned to the caller",
+        "GLOBAL is a static: it lives for the whole program and is never dropped"], &[]);
     forbid_on(&svg, "", &["Inside opaque:"]);
 }
 
@@ -76102,8 +76219,16 @@ fn bkfix3_items2_3_interior_clause_only_for_callees_that_change() {
         "lock borrows m immutably (a shared borrow); m has interior mutability, so its contents can change even through a shared borrow",
         "borrow_mut borrows r immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
     ] {
-        assert!(tips.iter().any(|t| t == want), "missing {want:?}: {tips:#?}");
+        // (d46r1: a mark may go on with other sentences after this one.)
+        assert!(tips.iter().any(|t| t == want || t.starts_with(&format!("{want}. "))), "missing {want:?}: {tips:#?}");
     }
+    // (d46r1, maintainer 12-12: a temporary a call created is dropped on
+    // that call's ƒ: the Ref r.borrow() returns is dropped on borrow's call
+    // icon on L37, no longer on r's dot, r's own loan.)
+    let svg = run_with_local_backend("bkfix3_review").timeline_panel_string();
+    check_review_tip(&svg, "r@L37:call:", &["borrow takes a shared borrow through r",
+        "the temporary created by r.borrow() is dropped here"], &[]);
+    check_review_tip(&svg, "r@L37:dot:", &["borrow no longer borrows the value r points to"], &["temporary created by r.borrow()"]);
     for wrong in [
         "get borrows c immutably (a shared borrow); c has interior mutability",
         "len borrows cells immutably (a shared borrow); cells has interior mutability",
@@ -76849,11 +76974,16 @@ fn txfix9_projected_call_result_into_staging_temporary() {
     cn2_pin("tuple_scrutinee_field_bind_976", "make_q>n@L12:fn:move",
         &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (z, make_q().name)"],
         &["When this operand is evaluated, the value returned by make_q is moved into"]);
+    // (d46r1, maintainer 12-12: make_q's result has no column; L14's
+    // sentence moved off w's L14 dot, w's move into the tuple, to a ƒ of
+    // the make_q call, so it may start "At L14: when …".)
     cn2_pin("tuple_scrutinee_call_field_1350", "",
         &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (z, make_q().name)",
-          "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (w, make_q().name)",
           "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (1, make_q().name)"],
-        &["When this operand is evaluated, the value returned by make_q is moved into"]);
+        &["When this operand is evaluated, the value returned by make_q is moved into", "when this operand is evaluated, the value returned by make_q is moved into"]);
+    cn2_pin("tuple_scrutinee_call_field_1350", "make_q>",
+        &["this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (w, make_q().name)"], &[]);
+    forbid_on(&run_with_local_backend("tuple_scrutinee_call_field_1350").timeline_panel_string(), "w@L14:dot", &["field name of the value returned by make_q is moved into"]);
     cn2_pin("scrutinee_literal_temps_954", "",
         &["When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (y, make_q().name)",
           "When this operand is evaluated, field name of the value returned by make_q is moved into the temporary created by (w, make_q().name)"],
@@ -77689,9 +77819,13 @@ fn txfix14_c017_chain_fail_note_not_inside_body() {
 // of the argument, not the argument.
 #[test]
 fn txfix14_c027_macro_value_into_aggregate_argument() {
-    cn2_pin("for_head_moved_1129_1164", "w@L54-57:line",
-        &["the value created by vec! becomes part of the value passed to print_all"],
-        &["the value created by vec! is passed to print_all"]);
+    // (d46r1, maintainer 12-12: vec!'s value has no column; the sentence
+    // moved off w's L54-57 stroke, which has nothing to do with L56, to a
+    // ƒ of its own for print_all on L56, the call that receives it.)
+    cn2_pin("for_head_moved_1129_1164", "print_all>@L56:fn",
+        &["The value created by vec! becomes part of the value passed to print_all"],
+        &["the value created by vec! is passed to print_all", "The value created by vec! is passed to print_all"]);
+    forbid_on(&run_with_local_backend("for_head_moved_1129_1164").timeline_panel_string(), "w@L54-57:line", &["passed to print_all"]);
 }
 
 // txfix14 C047: `g2 = Holder { n: 2, ..g }` (L79): MIR `_25 = Holder { r: copy (_4.0), n: 2 };
@@ -77899,6 +78033,7 @@ fn vfix14c_nc14_arm_drop_note_on_its_own_arm() {
     let note = "On this path, any initialized value still held by *inner is dropped here";
     cn2_pin("vfix14c_nc14_expr_tree_eval", "inner@L18:dot", &[note], &[]);
     let svg = run_with_local_backend("vfix14c_nc14_expr_tree_eval").timeline_panel_string();
+    forbid_on(&svg, "e@b15_p1@L17-18", &["*inner is dropped"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     for n in doc.descendants().filter(|n| common::svg::id_starts_with(n, "e@")) {
         let tip = n.attribute("data-tooltip-text").map(common::contract::clean).unwrap_or_default();
@@ -79010,4 +79145,119 @@ fn intr48_deref_payload() {
     txfix16_pin("match_guard_temporary_1167", "cmd@L8:dot",
         &["the reference passed on points to the dereference target"],
         &["the data cmd dereferences to"]);
+}
+
+// d46r1 (maintainer, 12-12): a statement whose subject has no column of its
+// own never sits on another variable's mark. A call's result or argument
+// goes on the ƒ of the call that produces or receives the value; a value
+// returned to the caller goes on that return's ƒ, else on a return mark of
+// its own. (On the base, intR47, D46's "any mark on the row" fallback put
+// each sentence below on another variable's mark.)
+// (1) C031 for_copy_elems_1372 L25 `println!("{} {} {}", total(vec![4]), a, b)`:
+// MIR moves the `vec![4]` value into `total` (`total(move _)`); `a` is only
+// borrowed by println!. The sentence sat on a's L25 dot, as if a went into
+// total. It is on total's ƒ now.
+// (2) C055 process_exit_no_drops_1172 L9 `return Err(String::from("empty"))`:
+// a new String goes to the caller, not name's. The sentence sat on name's
+// exit-path drop dot; it is on the ƒ of String::from's result handed to the
+// caller.
+// (3) C020 progen_1906_1127_49_oracle_moved L9 `Some(0)`: a literal returned.
+// "At L9: 0 is returned …" sat on flag's L8-10 stroke; flag is read only in
+// L5's test. It is on L9's return mark now, with no "At L9:" prefix.
+#[test]
+fn d46r1_column_less_statements_sit_on_their_own_marks() {
+    let svg = run_with_local_backend("for_copy_elems_1372").timeline_panel_string();
+    check_review_tip(&svg, "a@L25:dot", &["a's resource is immutably borrowed by println!"], &["The value created by vec! is passed to total"]);
+    check_review_tip(&svg, "total>@L25:fn", &["The value created by vec! is passed to total"], &[]);
+    let svg = run_with_local_backend("process_exit_no_drops_1172").timeline_panel_string();
+    check_review_tip(&svg, "name@L9:dot", &["name's resource is dropped here"], &["The value returned by String::from is returned"]);
+    check_review_tip(&svg, "String::from>caller@L9:fn",
+        &["The value returned by String::from is returned to the Err payload of the return value for the caller"], &[]);
+    let svg = run_with_local_backend("edition2024/progen_1906_1127_49_oracle_moved").timeline_panel_string();
+    check_review_tip(&svg, "flag@L8-10:line", &["flag holds a copyable value"], &["0 is returned"]);
+    check_review_tip(&svg, "return>caller@L9:arrow",
+        &["0 is returned to the Some payload of the return value for the caller"], &["At L9"]);
+}
+
+// d46r1: the marks behind three EXPECTED_TOOLTIPS sentences whose subject
+// has no column. crfix2_strlit_arm L14-15 `match s.as_str() { "a\"b" => {
+// let t = s; .. } }`: the slice as_str returns is compared at L15's arm; the
+// sentence sat on s's L15 move into t and is on as_str's ƒ (L14) now.
+// vfix5_chain_operand_conditions L37 `report(c && consume(s))`: consume's
+// result sat on s's dot, s's move into consume, and is on consume's ƒ now.
+// rv3_review_value_results L23 `(answer(), false)`: both fields' returns
+// stay on answer's return ƒ.
+#[test]
+fn d46r1_expected_tooltip_rehomes() {
+    let svg = run_with_local_backend("crfix2_strlit_arm").timeline_panel_string();
+    check_review_tip(&svg, "s@L14:call:", &["At L15: the string slice returned by s.as_str is compared with the string literal in the pattern"], &[]);
+    for (id, tip, ..) in rv_elements(&svg, "s@L15:dot:") { assert!(!tip.contains("compared with the string literal"), "{id}: {tip}"); }
+    let svg = run_with_local_backend("vfix5_chain_operand_conditions").timeline_panel_string();
+    check_review_tip(&svg, "s>consume@L37:fn:", &["If c is true: The bool returned by consume is passed to report"], &[]);
+    check_review_tip(&svg, "s@L37:dot:", &["If c is true: s's resource is moved to consume"], &["passed to report"]);
+    let svg = run_with_local_backend("rv3_review_value_results").timeline_panel_string();
+    check_review_tip(&svg, "answer>caller@L23:fn:", &["The value returned by answer is returned to field 0 of the return value for the caller",
+        "false is returned to field 1 of the return value for the caller"], &[]);
+}
+
+// D46r2. MIR feeds the String's Deref result into str::chars, then moves
+// that one Chars into IntoIterator. The borrow icon represents that same
+// call. Likewise parse produces the Result whose Continue payload goes
+// into n. Neither hand-off needs another ƒ.
+#[test]
+fn d46r2_handoff_on_the_existing_call_mark() {
+    for (fixture, existing, extra, clauses) in [
+        ("book/c8_11_string_chars", "s@L3:call:", "chars>@L3:fn:",
+         &["chars takes a shared reference", "The Chars returned by s.chars is passed to the for loop"][..]),
+        ("book/c13_08_iter_mut", "v@L3:call:", "iter_mut>@L3:fn:",
+         &["iter_mut takes a mutable reference", "The IterMut returned by v.iter_mut is passed to the for loop"]),
+        ("book/c9_04_question_option", "first>x@L2:fn:", "first>@L2:fn:",
+         &["The Option returned by v.first is passed to the ? operator"]),
+        ("book/x10_existing_question_mark", "parse>n@L2:fn:", "parse>@L2:fn:",
+         &["The Result returned by &quot;5&quot;.parse is passed to the ? operator"]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(rv_elements(&svg, extra).is_empty(), "{fixture}: redundant {extra}");
+        assert_eq!(rv_elements(&svg, existing).len(), 1, "{fixture}");
+        check_review_tip(&svg, existing, clauses, &[]);
+    }
+}
+
+// The success arm extracts an i32 and copies it into Vec::push. The
+// unrelated parameter b is not involved in the first push.
+#[test]
+fn d46r2_success_value_on_the_receiving_call() {
+    let svg = run_with_local_backend("fub3_reserved_end").timeline_panel_string();
+    check_review_tip(&svg, "out@L7:call:", &["If the `?` succeeds, push receives a copy of the Ok value of a.parse::<i32>()"], &[]);
+    check_review_tip(&svg, "b@L7-8:line:", &["b holds an immutable reference"], &["push receives a copy"]);
+}
+
+// wrap's result is held by a formatting temporary. The two vec!
+// invocations, in contrast, initialize different MIR locals for moved.
+#[test]
+fn d46r2_temporary_results_keep_their_call_identity() {
+    let svg = run_with_local_backend("arrow_heads_1316").timeline_panel_string();
+    assert!(rv_elements(&svg, "wrap>@L40:fn:").is_empty());
+    check_review_tip(&svg, "wrap>(temporary)@L40:fn:", &["The String returned by String::from is passed to wrap"], &[]);
+    let svg = run_with_local_backend("chain_writes_1082").timeline_panel_string();
+    assert_eq!(rv_elements(&svg, "vec!>@L24:fn:call").len(), 2);
+}
+
+// FnMut::call_mut receives a tuple containing a copy of the Continue
+// payload. The call description and the argument both belong on f.
+#[test]
+fn d46r2_closure_call_keeps_the_success_argument() {
+    let svg = run_with_local_backend("rv3_closure_review").timeline_panel_string();
+    check_review_tip(&svg, "f@L19:call:", &["f is called here", "The call may read or write f through a mutable reference",
+        "If the `?` succeeds, f receives a copy of the Some value of arg"], &[]);
+}
+
+// copied -> collect -> into_iter is a single collect in MIR. Its
+// argument and its hand-off to the loop have different source rows.
+#[test]
+fn d46r2_multiline_collect_shares_one_mark() {
+    let svg = run_with_local_backend("rv3_issues/1692_for_collect_through_shared_ref_b").timeline_panel_string();
+    assert_eq!(rv_elements(&svg, "collect>@").len(), 1);
+    check_review_tip(&svg, "collect>@L4:fn:", &["The Vec returned by collect is passed to the for loop",
+        "At L7: the Copied returned by copied is passed to collect"], &[]);
 }

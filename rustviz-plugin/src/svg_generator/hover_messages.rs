@@ -2490,11 +2490,12 @@ fn some_paths_why(overwritten: bool) -> &'static str {
 
 /// RustViz 3: a column immutably borrowed on some paths only: the borrow
 /// checker treats it as borrowed on every path.
-pub fn state_maybe_shared(name: &str, holder: Option<&str>, value: bool, read_only: bool, overwritten: bool) -> String {
+pub fn state_maybe_shared(name: &str, holder: Option<&str>, value: bool, read_only: bool, ended: bool) -> String {
     let me = styled_name_html(name);
     let by = holder.map_or(String::new(), |h| format!(" by {}", styled_name_html(h)));
     let restriction = if read_only { "is read-only" } else { "can't be changed or moved as a whole" };
-    format!("{me}'s {} may be immutably borrowed{by} here ({}), so {me} {restriction} until that borrow ends", held(value), some_paths_why(overwritten))
+    let why = if ended { "the borrow ended on some paths" } else { some_paths_why(false) };
+    format!("{me}'s {} may be immutably borrowed{by} here ({why}), so {me} {restriction} until that borrow ends", held(value))
 }
 
 /// RustViz 3: `state_maybe_lent_out` for a borrow that is a closure's

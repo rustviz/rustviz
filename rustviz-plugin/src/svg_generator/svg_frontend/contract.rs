@@ -1099,6 +1099,8 @@ fn stroke(
         m.kinds.push(kind);
         let u = if usable(state) == "maybe"
             && cell.is_some_and(|c| c.borrowck_maybe && c.cause != Some("unassigned"))
+            && !super::entry_join_maybe(ctx.body, ctx.table, ctx.place, leg, row,
+                &|l, r| crate::facts::draw_model::lane_of(&ctx.place.plan.branches, l, r, true))
         {
             "moved"
         } else {

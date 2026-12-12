@@ -1607,6 +1607,9 @@ pub struct State {
     /// of the strongest kind restricting the column.
     #[serde(skip)]
     pub may_lend: BTreeSet<String>,
+    /// The loan was issued but is no longer live on some incoming paths.
+    #[serde(skip)]
+    pub lend_ended: BTreeSet<String>,
     /// Columns a part of which, with no name of its own (an enum payload),
     /// was moved out on some paths only (`parts` can't list it).
     #[serde(skip)]
