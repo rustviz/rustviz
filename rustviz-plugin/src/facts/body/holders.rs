@@ -304,6 +304,47 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
         let last_deref = bp.projection.iter().rposition(|e| e == ProjectionElem::Deref).unwrap_or(0);
         let refp = Place { local: bp.local, projection: tcx.mk_place_elems(&bp.projection[..last_deref]) };
         let mut v: Vec<usize> = held_by_place(refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
+        // When `u.place` already resolved a temporary reborrow (`_9 = copy _2;
+        // _6 = &(*_9)`) back to `*_2`, `_2` may already be dead at `loc` while
+        // the statement's actual `Rvalue::Ref` local `_9` (or `_2` at its copy
+        // site) still carries the underlying loan in Polonius (txfix11: C004).
+        if v.is_empty() {
+            let actual_refp = body[loc.block].statements.get(loc.statement_index).and_then(|st| {
+                let StatementKind::Assign(assign) = &st.kind else { return None };
+                let Rvalue::Ref(_, _, actual_bp) = assign.1 else { return None };
+                let ld = actual_bp.projection.iter().rposition(|e| e == ProjectionElem::Deref)?;
+                Some(Place { local: actual_bp.local, projection: tcx.mk_place_elems(&actual_bp.projection[..ld]) })
+            }).unwrap_or(refp);
+            if actual_refp != refp {
+                v = held_by_place(actual_refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
+                if v.is_empty() && actual_refp.projection.is_empty() {
+                    let mut cur = actual_refp.local;
+                    let mut cur_si = loc.statement_index;
+                    let mut depth = 0;
+                    while v.is_empty() && depth < 4 {
+                        depth += 1;
+                        let prev = body[loc.block].statements[..cur_si].iter().enumerate().rev().find_map(|(si, st)| {
+                            let StatementKind::Assign(assign) = &st.kind else { return None };
+                            let (lhs, rhs) = &**assign;
+                            if *lhs != Place::from(cur) { return None; }
+                            match rhs {
+                                Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) | Rvalue::CopyForDeref(src) => Some((si, *src)),
+                                _ => None,
+                            }
+                        });
+                        let Some((si, src)) = prev else { break };
+                        let def_loc = Location { block: loc.block, statement_index: si };
+                        v = held_by_place(src, t.start_index(def_loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
+                        if src.projection.is_empty() {
+                            cur = src.local;
+                            cur_si = si;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         v.sort();
         l.made_through = v;
     }
@@ -461,7 +502,7 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                 while let Some(source) = stack.pop() {
                     if !visited.insert(source) { continue; }
                     let Some(l) = loans.iter().find(|l| l.loan == source) else { continue };
-                    if l.source == LoanSource::Untracked && l.through.is_some() && !l.made_through.is_empty() {
+                    if l.source == LoanSource::Untracked && l.implicit && l.through.is_some() && !l.made_through.is_empty() {
                         stack.extend(l.made_through.iter().copied());
                     } else if matches!(l.source, LoanSource::Borrow | LoanSource::Caller | LoanSource::Untracked) {
                         let operand = if shared && l.kind == FactBorrowKind::Mut { StoredOperand::SharedReference } else { operand };
@@ -1053,9 +1094,20 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
             let held = held_by_place(p, t.start_index(loc));
             children.iter().any(|c| held.contains(c))
         };
+        // A reference to a reference slot (`q: &mut &String` borrowing `z`) carries
+        // the inner reference's loans only in its nested referent region, not in its
+        // own outer region: `q` itself borrows `z` and never refers to `z`'s referent.
+        let inner_ref_loan_only = |p: Place<'tcx>, start: bool| {
+            let TyKind::Ref(outer, inner, _) = decl_place_ty(tcx, body, p).kind() else { return false };
+            if !inner.is_ref() { return false; }
+            let Some(vid) = region_vid(*outer) else { return false };
+            let pt = if start { t.start_index(loc) } else { t.mid_index(loc) };
+            !held_in(&[Origin::from(vid)], pt).contains(&bi.index())
+        };
         let held: Vec<_> = if fallback {
             all.iter().filter(|(p, ..)| p.projection.is_empty() || !regions_of(decl_place_ty(tcx, body, *p)).is_empty())
                 .filter(|(p, ..)| !reborrows(*p))
+                .filter(|(p, start, _)| !inner_ref_loan_only(*p, *start))
                 .map(|&(p, start, _)| (p, start)).collect()
         } else { named_holders };
         for &(place, start) in &held {

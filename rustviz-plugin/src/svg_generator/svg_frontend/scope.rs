@@ -101,13 +101,43 @@ impl DropFacts {
             } else { to };
             let dominates = |from: Location, at: Location| dominators.is_reachable(from.block) && dominators.is_reachable(at.block) && dominators.dominates(from.block, at.block)
                 && (from.block != at.block || from.statement_index <= at.statement_index);
+            let normal_reaches_call = |from: rustc_middle::mir::BasicBlock, call: rustc_middle::mir::BasicBlock, temp: Local| -> bool {
+                if from == call { return true; }
+                let mut stack = vec![from];
+                let mut visited = BTreeSet::new();
+                while let Some(bb) = stack.pop() {
+                    if !visited.insert(bb) { continue; }
+                    let data = &body.basic_blocks[bb];
+                    if data.is_cleanup { continue; }
+                    if bb == call { return true; }
+                    if matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::Drop { place, .. } if place.local == temp) {
+                        continue;
+                    }
+                    match data.terminator().kind {
+                        rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } | rustc_middle::mir::TerminatorKind::FalseUnwind { real_target, .. } => {
+                            stack.push(real_target);
+                        }
+                        _ => {
+                            for succ in data.terminator().successors() {
+                                if !body.basic_blocks[succ].is_cleanup {
+                                    stack.push(succ);
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            };
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
                 [Some(e.occurrence.at), e.occurrence.exit, e.occurrence.successor].into_iter().flatten()) {
                 if dominates(*moved_at, at) {
                     // (Where the call doesn't run on the way here, its
                     // temporary is dropped instead: the elaborated drop of
-                    // it that this path runs.)
-                    let staged = staged_into.filter(|&(_, call)| !dominators.dominates(call, at.block)).map(|(temp, call)| Staged {
+                    // it that this path runs. If `call` is still reachable on
+                    // normal edges without dropping `temp` — e.g. `z` going out
+                    // of scope on `break z` inside `take(loop { break z; })` —
+                    // the call DOES run on this path.)
+                    let staged = staged_into.filter(|&(temp, call)| !dominators.dominates(call, at.block) && !normal_reaches_call(at.block, call, temp)).map(|(temp, call)| Staged {
                         dropped: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
                             && ev.changed_local() == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
                             && dominates(*moved_at, ev.occurrence.at) && !dominators.dominates(call, ev.occurrence.at.block)

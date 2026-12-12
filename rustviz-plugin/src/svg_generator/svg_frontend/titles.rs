@@ -431,8 +431,16 @@ pub(crate) fn model_holder_title(
     // (The lenders a "keeps … borrowed" clause has named: the optional
     // reference's usability clause below names only the others.)
     let mut kept: BTreeSet<String> = BTreeSet::new();
+    let live_restrictions: BTreeSet<usize> = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
     if let Some(ids) = ids {
-        let sources = display_loan_sources(table, function, name, ids, columns);
+        let active: BTreeSet<usize> = if matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_))
+            || !cell.place.projection.is_empty()
+        {
+            ids.clone()
+        } else {
+            ids.iter().copied().filter(|id| live_restrictions.contains(id)).collect()
+        };
+        let sources = display_loan_sources(table, function, name, &active, columns);
         // An unresolved member must not turn a subset into the whole value.
         if sources.iter().all(Option::is_some) && !sources.is_empty() {
             let names: Vec<_> = sources.into_iter().flatten().collect();
@@ -516,8 +524,33 @@ pub(crate) fn display_loan_sources(
     // (A constant's "static" loan is the fact layer's record of a reference
     // to a constant, `"b"`: the borrow checker lends no place there, so it
     // names no lender.)
+    // Drop whole-deref reborrows (`*d2`) whose underlying non-caller, non-static
+    // borrow (`s2`) is already in `ids`, so `*d2` and `s2` are not double-named.
+    let redundant_reborrow = |id: usize| -> bool {
+        let Some(loan) = table.loan(function, id) else { return false };
+        if loan.payload.is_some() { return false; }
+        let Some(through) = loan.through.as_deref() else { return false };
+        loan.lender == format!("*{through}")
+            && !loan.made_through.is_empty()
+            && loan.made_through.iter().all(|&p| {
+                table.loan(function, p).is_some_and(|pi| {
+                    pi.source == crate::facts::schema::LoanSource::Borrow
+                        && !table.static_data(function, p)
+                        && (ids.contains(&p)
+                            || pi.lender_place.is_some()
+                                && ids.iter().any(|&other| {
+                                    other != id
+                                        && table.loan(function, other).is_some_and(|oi| {
+                                            oi.source == crate::facts::schema::LoanSource::Borrow
+                                                && oi.lender_place == pi.lender_place
+                                        })
+                                }))
+                })
+            })
+    };
     ids.iter()
         .filter(|&&id| table.loan(function, id).is_none_or(|loan| !loan.is_constant()))
+        .filter(|&&id| !redundant_reborrow(id))
         .map(|&id| {
             let loan = table.loan(function, id)?;
             if loan.source == crate::facts::schema::LoanSource::Temporary {

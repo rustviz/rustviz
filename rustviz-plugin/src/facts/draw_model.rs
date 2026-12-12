@@ -2973,7 +2973,21 @@ pub(crate) fn place_columns<'tcx>(
 
 /// What a store through the reference `local` changes: the places its
 /// loans borrow, on their drawn columns (the deepest one and its variable).
-pub(crate) fn written_through(facts: &BodyFacts, local: Local) -> Vec<String> {
+/// Uses flow-sensitive reference targets at `at` when known so lifetime
+/// unification with unrelated references (e.g. `*slot = next` after
+/// `let kept = &mut **slot`) does not attribute writes to disjoint targets.
+pub(crate) fn written_through<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    facts: &BodyFacts,
+    flow: &ModelFlow<'_, 'tcx>,
+    local: Local,
+    at: rustc_middle::mir::Location,
+) -> Vec<String> {
+    let ref_targets = flow.at(at).reference_targets(Place::from(local), at, &facts.call_relationships);
+    if ref_targets.unknown.is_empty() && !ref_targets.targets.is_empty() {
+        let places: Vec<PlaceId> = ref_targets.targets.iter().map(|t| PlaceId::new(tcx, t.place)).collect();
+        return lender_columns(facts, places.iter());
+    }
     let lenders = facts.loans.iter().filter(|l| l.kind == FactBorrowKind::Mut && (l.holders.contains(&PlaceId::local(local)) || l.direct_holder.as_ref() == Some(&PlaceId::local(local))))
         .filter_map(|l| l.lender_place.as_ref());
     lender_columns(facts, lenders)

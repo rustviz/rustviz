@@ -7013,7 +7013,21 @@ pub(super) fn stroke_cells<'t>(
     // (A stroke whose rows have no cell on its lane, an arm's rows drawn on
     // the trunk, stands for the next cell in its state: its end row's.)
     if cells.is_empty() {
-        cells.extend(cell_at(end).filter(in_state));
+        // When `end` assigns/repoints this place, prefer the cell arriving at
+        // `end` rather than pulling post-assignment holds onto the preceding
+        // stroke (txfix11: C002 q@L17-19).
+        let assigned_at_end = end > start && place.boundaries.iter().any(|b| b.leg == *lane && b.row == end
+            && (b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint)));
+        if assigned_at_end {
+            if let Some(c) = place.cell_before.get(&(lane.to_owned(), end))
+                .and_then(|pt| Some((end, table.row_plan_cell(body.function, column, *pt)?.cell.ok()?)))
+                .filter(in_state)
+            {
+                cells.push(c);
+            }
+        } else {
+            cells.extend(cell_at(end).filter(in_state));
+        }
     }
     // (txfix7 D: an arm's stroke whose rows have no cell of its own, the
     // slant from the arm to the join below its last row, stands for the
@@ -8185,7 +8199,31 @@ fn stroke_title_inner(
             let Some(Some(targets)) = reference_contents_at(hp, leg, row)
                 .or_else(|| (!leg.is_empty()).then(|| reference_contents_at(hp, &Leg::default(), row)).flatten())
             else { return false };
-            !targets.is_empty() && targets.iter().all(|t| !t.caller && !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local)))
+            let away = !targets.is_empty() && targets.iter().all(|t| !t.caller && !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local)));
+            if !away { return false; }
+            // `reference_contents_at` traces only the runtime-reachable CFG (`runs`);
+            // when an earlier branch arm (e.g. a constant-skipped `match` arm in
+            // `dead_loan_write_796`) still ends with `holder` pointing to `place`,
+            // borrowck keeps the loan because of that arm — not because `holder`
+            // was unconditionally repointed away.
+            let mut arm_last: BTreeMap<&Leg, (usize, Option<&Vec<crate::facts::draw_model::ReferenceTarget>>)> = BTreeMap::new();
+            for ((l, r), ts) in &hp.contents {
+                if !l.is_empty() && *r < row {
+                    arm_last.entry(l).and_modify(|e| {
+                        if *r > e.0 { *e = (*r, ts.as_ref()); }
+                    }).or_insert((*r, ts.as_ref()));
+                }
+            }
+            let arm_still_points_here = leg.is_empty() && arm_last.values().any(|(_, ts)| {
+                ts.is_some_and(|ts| ts.iter().any(|t| !t.caller && place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local))))
+            });
+            !arm_still_points_here || cell_opt.is_none_or(|c| {
+                let exc: Vec<usize> = c.lent.iter().filter(|l| l.kind.is_exclusive()).map(|l| l.loan).collect();
+                !exc.is_empty() && exc.iter().all(|&l| {
+                    table.loan(body.function, l).is_some_and(|i| i.region_holder.is_some())
+                        || body.model.ends.iter().any(|e| e.loan == l && e.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_))))
+                })
+            })
         };
         side.holder_repointed_away = Some(&holder_repointed_away);
         let arm = !leg.is_empty();
@@ -9117,15 +9155,21 @@ impl<'a> Ctx<'a> {
         })
     }
 
-    fn staged_ref_line(&self, row: usize, sb: crate::facts::draw_model::StagedBinding) -> Option<String> {
+    fn staged_ref_line(&self, b: &ModelBoundary, sb: crate::facts::draw_model::StagedBinding) -> Option<String> {
         use crate::svg_generator::hover_messages as hm;
         let name = self.rap.name();
+        let row = b.row;
         let mut lenders: Vec<String> = Vec::new();
         let mut mutable = false;
+        let has_holder_loan = b.loans.iter().any(|&l| self.table.loan(self.body.function, l)
+            .is_some_and(|i| !i.lender_local.is_some_and(|loc| self.place.locals.contains(&loc))));
         for a in self.arrows_at(row) {
             let Arrow::Borrow { holder, lender, kind, .. } = a else { continue };
             if !self.body.model.endpoint_is(holder, self.place) { continue; }
             let rec = self.body.model.arrow_records.iter().find(|r| r.arrow == *a);
+            if has_holder_loan && rec.and_then(|r| r.loan).is_some_and(|l| !b.loans.contains(&l)) {
+                continue;
+            }
             let label = styled_name_html(&rec.and_then(|r| r.place_label.clone().filter(|_| r.projected))
                 .unwrap_or_else(|| self.body.model.endpoint_wording(lender).to_owned()));
             // (A borrow of a temporary, `&String::from("x")`, says so.)
@@ -9135,15 +9179,27 @@ impl<'a> Ctx<'a> {
             if !lenders.contains(&label) { lenders.push(label); }
         }
         if lenders.is_empty() { return None; }
-        let how = if mutable { "mutably" } else { "immutably" };
+        let downgraded = mutable && (
+            (self.rap.is_ref() && !self.rap.is_mutref())
+            || self.cell_after_at(&b.leg, row).and_then(|o| o.cell.ok())
+                .is_some_and(|c| c.reference_type.is_some_and(|ty| !ty.mutable) || c.option_ref_copy() == Some(true))
+            || self.column_key().places.iter().any(|p| self.table.option_ref_copy(self.body.function, p, Some(row)) == Some(true))
+        );
+        let verb = if downgraded {
+            "relies on a mutable borrow of"
+        } else if mutable {
+            "mutably borrows"
+        } else {
+            "immutably borrows"
+        };
         // (D1's arm wording, `event_dot_branch_value_borrows`, for a branch.)
         let pattern = staged_pattern(self.body, sb);
         Some(match (sb.init, lenders.as_slice()) {
             (crate::facts::draw_model::LetInit::Branch, [one]) =>
-                format!("This branch's value {how} borrows {one}; {}.", hm::staged_binding_when(name, pattern, sb.init)),
+                format!("This branch's value {verb} {one}; {}.", hm::staged_binding_when(name, pattern, sb.init)),
             (crate::facts::draw_model::LetInit::Branch, _) =>
-                format!("The selected branch's value {how} borrows {}; {}.", lenders.join(" or "), hm::staged_binding_when(name, pattern, sb.init)),
-            _ => hm::staged_binding_value(name, pattern, Some(&format!("{how} borrows {}", lenders.join(" or "))), sb.init),
+                format!("The selected branch's value {verb} {}; {}.", lenders.join(" or "), hm::staged_binding_when(name, pattern, sb.init)),
+            _ => hm::staged_binding_value(name, pattern, Some(&format!("{verb} {}", lenders.join(" or "))), sb.init),
         })
     }
 
@@ -9329,11 +9385,17 @@ impl<'a> Ctx<'a> {
                 .unwrap_or_else(|| self.body.exit_cond_text(*exit, *self.source_to_panel.get(&d.row).unwrap_or(&d.row))))),
             _ => None,
         });
-        // (Where: the loop's end for its iterator, the end of the statement
-        // the region scope tree gives it, when no exit leaves early.)
-        let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, t.statement_scope && !d.extended) {
-            (true, true, _) => " here, when the `for` loop ends",
-            (true, false, true) => " at the end of this statement",
+        // (Where: the loop's end for its iterator, before `else` on a failing
+        // `let ... else` path, or the end of the statement the region scope
+        // tree gives it, when no exit leaves early.)
+        let let_else_fail = exit.is_none() && d.id.occurrence.exit.is_none()
+            && self.body.let_else_stores.iter().any(|s| s.row == d.row)
+            && !self.body.let_else_stores.iter().any(|s| s.row == d.row
+                && self.body.model.exec_order.strictly_acyclic_reaches(s.at, d.id.occurrence.at));
+        let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, let_else_fail, t.statement_scope && !d.extended) {
+            (true, true, _, _) => " here, when the `for` loop ends",
+            (true, false, true, _) => " before the `else` block runs",
+            (true, false, false, true) => " at the end of this statement",
             _ => " here",
         };
         let mut text = match d.how {
@@ -9515,9 +9577,12 @@ impl<'a> Ctx<'a> {
 
     fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind)
         -> (Option<crate::facts::schema::ReferenceType>, bool) {
-        let stored = resolve_cell(self.table, self.body.function, self.column_key(), holder.before)
-            .and_then(|o| o.cell.ok()).and_then(|c| c.reference_type);
-        (stored, stored.is_some_and(|ty| !ty.mutable) && loan == LoanKind::Mutable)
+        let cell = resolve_cell(self.table, self.body.function, self.column_key(), holder.before)
+            .and_then(|o| o.cell.ok());
+        let stored = cell.and_then(|c| c.reference_type);
+        let shared_only = stored.is_some_and(|ty| !ty.mutable)
+            || cell.and_then(crate::facts::table::Cell::option_ref_copy) == Some(true);
+        (stored, shared_only && loan == LoanKind::Mutable)
     }
 
     fn cell_after_at(&self, leg: &Leg, row: usize) -> Option<ObservedCell<'a>> {

@@ -504,7 +504,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             let p = arg(0);
             match p {
                 "<payload>" => any(&lc, &["payload", "inside", "contents", "some(", "ok(", "err(", "field", "value in", "variant"]),
-                _ if p.starts_with('*') => names(text, p) || any(&lc, &["points to", "pointed to by", "referent", "pointee", "contents", "through"]),
+                _ if p.starts_with('*') => names(text, p) || any(&lc, &["points to", "pointed to by", "referent", "pointee", "contents", "through", "behind"]),
                 _ => names(text, p) || p.rsplit_once('.').is_some_and(|(_, f)| names(text, f)) || p.split('[').next().is_some_and(|b| b != p && text.contains(&format!("{b}["))),
             }
         }

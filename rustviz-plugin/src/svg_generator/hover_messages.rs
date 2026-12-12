@@ -788,7 +788,7 @@ pub(crate) fn event_dot_lend_typed<'a>(
         (BorrowTarget::BindingSlot, false) => format!("{n} cannot be replaced while the borrow is live"),
         (BorrowTarget::BindingSlot, true) => format!("{n} cannot be used or replaced while the borrow is live"),
         (BorrowTarget::Referent, true) => format!("the original reference held in {n} can't be used to access that data while the borrow is live"),
-        (BorrowTarget::Referent, false) => format!("the borrowed data can only be read through {n} while the borrow is live"),
+        (BorrowTarget::Referent, false) => "the borrowed data is read-only while the borrow is live".to_owned(),
         (BorrowTarget::Projected, true) => "the borrowed place cannot be used while the borrow is live".to_owned(),
         (BorrowTarget::Projected, false) => "the borrowed place is read-only while the borrow is live".to_owned(),
         (BorrowTarget::Unknown, _) => "the borrow checker restricts conflicting access while this loan is live".to_owned(),
@@ -1169,6 +1169,9 @@ pub(crate) fn event_dot_lend_deep<'a>(ref_name: &String, pointer: &str, via: &st
     let t = borrower_html(target_name);
     let noun = held(holds_value);
     match (mutable, ref_is_mut) {
+        (true, _) if pointer.starts_with('*') => format!(
+            "the {3} {0} points to is mutably borrowed by {1} through {4}; the original referent can't be accessed through {2} while the borrow is live",
+            place, t, r, noun, via),
         (true, _) => format!(
             "the {3} {0} points to is mutably borrowed by {1} through {4}; {2} can't be used while the borrow is live",
             place, t, r, noun, via),

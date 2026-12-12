@@ -1054,7 +1054,7 @@ impl<'a> Ctx<'a> {
                     // (A reference with no borrow here, a literal's: what it refers to.)
                     let refers = reference_lenders_at(self.body, self.table, self.place, self.rap, &b.leg, b.row, self.cols).filter(|_| self.rap.is_ref())
                         .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
-                    ds.lines.push(self.staged_ref_line(b.row, staged).filter(|_| self.rap.is_ref())
+                    ds.lines.push(self.staged_ref_line(b, staged).filter(|_| self.rap.is_ref())
                         .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0), staged.init)));
                 }
                 // D13: a value the desugaring hands over (the loop's next
@@ -2196,7 +2196,13 @@ impl<'a> Ctx<'a> {
         // borrow of its own loans.)
         let own_loan = |a: &Arrow| self.body.model.arrow_records.iter()
             .any(|r| r.arrow == *a && r.loan.is_some_and(|l| b.loans.contains(&l)));
-        let held_here: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a)).filter(|a| matches!(a, Arrow::Borrow { holder, lender, .. }
+        let has_holder_loan = b.loans.iter().any(|&l| self.table.loan(self.body.function, l)
+            .is_some_and(|i| !i.lender_local.is_some_and(|loc| self.place.locals.contains(&loc))));
+        let other_loan = |a: &Arrow| has_holder_loan && {
+            let mut loans = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.loan).peekable();
+            loans.peek().is_some() && !loans.any(|l| b.loans.contains(&l))
+        };
+        let held_here: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| !elsewhere(a) && !other_loan(a)).filter(|a| matches!(a, Arrow::Borrow { holder, lender, .. }
             if self.body.model.endpoint_is(holder, self.place) && (receives || !(self.body.model.endpoint_is(lender, self.place) || self.body.model.endpoint_is_deref_of(lender, self.place))))).collect();
         let own: Vec<&Arrow> = held_here.iter().copied().filter(|a| own_loan(a)).collect();
         let (mut holds, mut kinds) = (Vec::new(), Vec::new());
@@ -2425,7 +2431,7 @@ impl<'a> Ctx<'a> {
             };
             let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
                 else { format!("{n}'s {res}") };
-            let repointed_while_live = mutable && self.rap.is_mutref() && through
+            let repointed_while_live = mutable && self.rap.is_mutref() && self.rap.is_mut() && through
                 && lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live));
             let text = if repointed_while_live {
                 format!("{borrowed} is {how} borrowed by {what}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference")
@@ -2805,13 +2811,17 @@ impl<'a> Ctx<'a> {
             lines.push(text.clone());
         } else if let Some((binding, test)) = guard {
             let test = test.as_deref().map_or_else(|| "the guard".to_owned(), |t| format!("the guard `{t}`"));
+            let same_name = crate::expr_visitor_utils::display_text(&binding) == crate::expr_visitor_utils::display_text(name);
             if self.rap.is_ref() {
-                if binding == name {
+                if same_name {
                     lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live")));
                 } else {
                     lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
                         x = styled_name_html(&binding))));
                 }
+            } else if same_name {
+                lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live",
+                    what = if self.rap.holds_value() { "value" } else { "resource" })));
             } else {
                 lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
                     what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
@@ -2844,12 +2854,14 @@ impl<'a> Ctx<'a> {
                 // itself receives, `r = &mut *r;`: it goes on
                 // being used through the new reference.)
                 lines.push(hm::event_dot_self_reborrow_lend(name, mutable, value_type.is_none_or(|t| !t.resource)));
-            } else if through && mutable && self.rap.is_mutref() && (
+            } else if through && mutable && self.rap.is_mutref() && self.rap.is_mut() && (
                 lend_loans.iter().any(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.lender_reassigned_while_live))
                 || {
                     let pass_local = self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l));
+                    let b_locals = self.boundary_locals(b);
                     self.place.boundaries.iter().any(|o| match (self.body.model.boundary_pos(b), self.body.model.boundary_pos(o)) {
-                        (Some(bp), Some(op)) if o.row != b.row =>
+                        (Some(bp), Some(op)) if o.row != b.row
+                            && (b_locals.is_empty() || self.boundary_locals(o).iter().any(|l| b_locals.contains(l))) =>
                             (o.effects.contains(&Fx::Repoint) && if pass_local {
                                 self.body.model.exec_order.strictly_acyclic_reaches(bp, op)
                             } else {
@@ -3268,7 +3280,7 @@ impl<'a> Ctx<'a> {
                     }
                     continue;
                 }
-                if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b.row, sb)) {
+                if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b, sb)) {
                     lines.push(line);
                 } else if let Some(lenders) = staged {
                     lines.push(hm::event_dot_branch_value_borrows(name, &lenders, mutable));
@@ -3679,7 +3691,32 @@ impl<'a> Ctx<'a> {
                     (tied_alternatives.into_iter().collect::<Vec<_>>(), earlier)
                 } else { (possible, false) };
                 let tied = self.column_key().places.iter().any(|p| self.body.model.tied_only.contains(&(end.loan, p.clone())));
-                if tied && matches!(kind, LoanKind::Mutable | LoanKind::Shared) {
+                let scope_reborrow_lender = (!end.reserved_only).then(|| match &end.lender {
+                    Some(Lender::Deref(l @ Endpoint::Place(p)))
+                        if self.body.scope_end_sites.get(&p.local).is_some_and(|sites| sites.contains(&end.occurrence.at))
+                            || self.body.model.place_at(p).is_some_and(|pm| pm.locals.iter().any(|loc|
+                                self.body.scope_end_sites.get(loc).is_some_and(|sites| sites.contains(&end.occurrence.at)))) =>
+                    {
+                        Some(l)
+                    }
+                    _ => None,
+                }).flatten();
+                if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
+                    let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
+                    let kind_word = if mutable { "mutable" } else { "shared" };
+                    let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
+                        .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
+                        .filter_map(|m| self.table.loan(self.body.function, m))
+                        .filter(|i| !i.lender.starts_with('*'))
+                        .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
+                        .collect();
+                    let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
+                        [] => format!("{n} still holds the underlying borrow."),
+                        [one] => format!("{n} still holds the underlying borrow of {one}."),
+                        many => format!("{n} still holds the underlying borrow of {}.", many.join(" or ")),
+                    };
+                    push_end_plain(&mut end_lines, format!("{r_html} goes out of scope here, so {n}'s {kind_word} reborrow through {r_html} ends; {cont}"));
+                } else if tied && matches!(kind, LoanKind::Mutable | LoanKind::Shared) {
                     // (K2, D2: a signature's tie, no reference: the
                     // holder never refers to the lender.)
                     let lender = match &end.lender {
@@ -3875,19 +3912,46 @@ impl<'a> Ctx<'a> {
             if end.reason == EndReason::LoanEnds {
                 let (_, downgraded) = self.held_reference(holder, kind);
                 events.push(holder_end_event(kind));
-                let (text, sk) = match kind {
-                    LoanKind::Mutable if downgraded => (format!("{n}'s shared reference relies on a mutable borrow; that borrow ends here"), StmtKind::Plain),
-                    LoanKind::Mutable => (hm::event_dot_mut_return(name), StmtKind::HolderBorrowEnds { holder: name.clone() }),
-                    LoanKind::Shared => (hm::event_dot_static_return(name), StmtKind::HolderBorrowEnds { holder: name.clone() }),
-                    _ => (format!("{n}'s borrow ends here"), StmtKind::Plain),
-                };
-                push_end_kind(&mut end_lines, text, sk);
-                // (geo7d: once, where another end of the mark
-                // already says when it was last used.)
-                if let Some(last) = holder.last_use {
-                    let said = format!("{n} was last used at L{last} on this path");
-                    if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&said)) {
-                        push_end_plain(&mut end_lines, format!("{said}."));
+                let scope_reborrow_lender = (!end.reserved_only).then(|| match &end.lender {
+                    Some(Lender::Deref(l @ Endpoint::Place(p)))
+                        if self.body.scope_end_sites.get(&p.local).is_some_and(|sites| sites.contains(&end.occurrence.at))
+                            || self.body.model.place_at(p).is_some_and(|pm| pm.locals.iter().any(|loc|
+                                self.body.scope_end_sites.get(loc).is_some_and(|sites| sites.contains(&end.occurrence.at)))) =>
+                    {
+                        Some(l)
+                    }
+                    _ => None,
+                }).flatten();
+                if let Some(lender_ep) = scope_reborrow_lender.filter(|_| matches!(kind, LoanKind::Mutable | LoanKind::Shared)) {
+                    let r_html = styled_name_html(self.body.model.endpoint_wording(lender_ep));
+                    let kind_word = if kind.exclusive() { "mutable" } else { "shared" };
+                    let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
+                        .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
+                        .filter_map(|m| self.table.loan(self.body.function, m))
+                        .filter(|i| !i.lender.starts_with('*'))
+                        .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
+                        .collect();
+                    let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
+                        [] => format!("{n} still holds the underlying borrow."),
+                        [one] => format!("{n} still holds the underlying borrow of {one}."),
+                        many => format!("{n} still holds the underlying borrow of {}.", many.join(" or ")),
+                    };
+                    push_end_plain(&mut end_lines, format!("{r_html} goes out of scope here, so {n}'s {kind_word} reborrow through {r_html} ends; {cont}"));
+                } else {
+                    let (text, sk) = match kind {
+                        LoanKind::Mutable if downgraded => (format!("{n}'s shared reference relies on a mutable borrow; that borrow ends here"), StmtKind::Plain),
+                        LoanKind::Mutable => (hm::event_dot_mut_return(name), StmtKind::HolderBorrowEnds { holder: name.clone() }),
+                        LoanKind::Shared => (hm::event_dot_static_return(name), StmtKind::HolderBorrowEnds { holder: name.clone() }),
+                        _ => (format!("{n}'s borrow ends here"), StmtKind::Plain),
+                    };
+                    push_end_kind(&mut end_lines, text, sk);
+                    // (geo7d: once, where another end of the mark
+                    // already says when it was last used.)
+                    if let Some(last) = holder.last_use {
+                        let said = format!("{n} was last used at L{last} on this path");
+                        if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&said)) {
+                            push_end_plain(&mut end_lines, format!("{said}."));
+                        }
                     }
                 }
             } else if let Some(last) = holder.last_use {
@@ -4034,6 +4098,27 @@ impl<'a> Ctx<'a> {
             let kind_word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
             let [first, second] = hm::reservation_ends(&n, by.as_deref(), &kind_word);
             push_end_plain(&mut end_lines, format!("{first} {second}"));
+        } else if lender_side && end.reason == EndReason::LoanEnds && !end.reserved_only
+            && matches!(&end.lender, Some(Lender::Deref(_)))
+            && self.place.locals.iter().any(|local| self.body.scope_end_sites.get(local).is_some_and(|sites| sites.contains(&end.occurrence.at)))
+        {
+            // (txfix11: C003 / C006 — MIR kills a reborrow through `*r` when `r`
+            // goes out of scope while the underlying borrow continues in the
+            // holder. Never say the holder stopped using it here.)
+            events.push(if mutable { "mutable_reacquire" } else if kind == LoanKind::Shared { "static_reacquire" } else { "borrow_reacquire" });
+            let kind_word = if mutable { "mutable" } else { "shared" };
+            let continuing: BTreeSet<String> = info.iter().flat_map(|i| &i.made_through).copied()
+                .filter(|&m| !self.body.model.ends.iter().any(|e| e.loan == m && e.occurrence.at == end.occurrence.at && e.reason == EndReason::LoanEnds))
+                .filter_map(|m| self.table.loan(self.body.function, m))
+                .filter(|i| !i.lender.starts_with('*'))
+                .map(|i| i.reference_phrase.as_ref().map_or_else(|| styled_name_html(&i.lender), PlacePhrase::to_html))
+                .collect();
+            let cont = match continuing.iter().cloned().collect::<Vec<_>>().as_slice() {
+                [] => "The underlying borrow continues.".to_owned(),
+                [one] => format!("The underlying borrow of {one} continues."),
+                many => format!("The underlying borrow of {} continues.", many.join(" or ")),
+            };
+            push_end_plain(&mut end_lines, format!("The {kind_word} reborrow through {n} ends as {n} goes out of scope. {cont}"));
         } else if lender_side && end.reason == EndReason::LoanEnds {
             // (agg3, OR-PAT-UNREACHABLE-LEND: a loan made only on a
             // path that never runs but that the borrow checker
@@ -4205,6 +4290,17 @@ impl<'a> Ctx<'a> {
                     // points to", never the value c itself points to.)
                     (BorrowTarget::Referent, Some(deep), None) if !(mutable && !self.rap.is_mutref()) && b.lender_ends.contains(&index) => push_end_plain(&mut end_lines,
                         format!("The {} {} points to is no longer borrowed through {n}", if value { "value" } else { "resource" }, styled_name_html(&deep))),
+                    (BorrowTarget::Referent, ..) if before_cell.is_some_and(|c| c.replaced_references.contains(&end.loan) || c.maybe_replaced_references.contains(&end.loan))
+                        || info.and_then(|i| i.issue).is_some_and(|issue| self.place.boundaries.iter().any(|o|
+                            o.effects.contains(&Fx::Repoint) && self.body.model.boundary_pos(o).is_some_and(|op|
+                                self.body.model.exec_order.strictly_acyclic_reaches(issue, op)
+                                    && self.body.model.exec_order.strictly_acyclic_reaches(op, end.occurrence.at)))) => {
+                        let what = if value { "value" } else { "resource" };
+                        push_end_plain(&mut end_lines, match borrower.as_ref() {
+                            Some(b) => format!("{} no longer borrows the {what} {n} previously pointed to", hm::sentence_start(&hm::borrower_html(b))),
+                            None => format!("The {what} {n} previously pointed to is no longer borrowed"),
+                        });
+                    }
                     (BorrowTarget::Referent, ..) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_through_ref(name, borrower.as_ref().map(hm::Borrower::Phrase), mutable, self.rap.is_mutref(),
                         value)),
                     (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true, call: end.call_return.clone() }),
@@ -4228,6 +4324,22 @@ impl<'a> Ctx<'a> {
                 push_end_plain(&mut end_lines, match borrower {
                     Some(b) => format!("{} no longer borrows the {what} {held} points to", hm::sentence_start(&hm::borrower_html(&b))),
                     None => format!("The {what} {held} points to is no longer borrowed through {n}"),
+                });
+            } else if let Some(field_ref) = info
+                .filter(|i| i.lender.starts_with('*'))
+                .and_then(|i| i.through.as_deref())
+                .filter(|t| t.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('.')))
+                .filter(|t| end_borrower().as_ref().is_none_or(|b| b.to_plain() != *t))
+            {
+                // (txfix11: C003 t.0 / C004 hold.0 — reborrow through a field
+                // reference of a tuple/struct column borrows what that field
+                // points to, not the column's own value.)
+                let what = if info.and_then(|i| i.borrowed_type).is_none_or(|t| !t.resource) { "value" } else { "resource" };
+                let field_html = styled_name_html(field_ref);
+                let borrower = end_borrower();
+                push_end_plain(&mut end_lines, match borrower {
+                    Some(b) => format!("{} no longer borrows the {what} {field_html} points to", hm::sentence_start(&hm::borrower_html(&b))),
+                    None => format!("The {what} {field_html} points to is no longer borrowed through {field_html}"),
                 });
             } else if let Some(part) = self.lent_part_of_column(end).filter(|_| b.lender_ends.contains(&index)) {
                 // (txp2: a call's own borrow of a part of this column, `b.age`
@@ -5401,7 +5513,7 @@ impl<'a> Ctx<'a> {
                 } else {
                     push_meta(lines, metas, base, LineMeta { bare_temp_scope: is_temp, kind: bare_scope_kind, ..Default::default() });
                 }
-            } else if let Some(split) = local.and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)) {
+            } else if let Some(split) = local.filter(|_| drop_how != Some(DropHow::Drops)).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)) {
                 let clauses = hm::event_dot_partial_scope_drop_clauses(
                     name, &base, ClauseTag::Normal, split, self.rap.drops_nothing(), self.boxed_allocation(),
                 );

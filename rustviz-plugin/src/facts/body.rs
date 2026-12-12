@@ -1858,6 +1858,15 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                                 let fact_dest = if dest.is_none() && name == "<temp>" { FactDest::Operand(at) } else { fact_dest };
                                 (name, true, dest, fact_dest, false)
                             }
+                        } else if depth > 0
+                            && fn_span.desugaring_kind().is_none()
+                            && args.first().is_some_and(|a| a.node.place().is_some_and(|p| p.local == tmp))
+                            && matches!(matched_arg.node.ty(self.body, self.tcx).kind(), TyKind::Array(..))
+                            && func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_lang_item(d, rustc_hir::LangItem::IntoIterIntoIter))
+                        {
+                            // A temporary array holding this reference (e.g. `[&a.0[0].0].into_iter()`)
+                            // is consumed by value as `self`; `into_iter` does not borrow the referent.
+                            ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)), false)
                         } else {
                             let call_at = self.resolve_autoderef_call(at, func, *destination);
                             (format!("{}()", self.call_name(*fn_span, func, at)), false, None, FactDest::Call(call_at), arg_is_raw)
@@ -2945,7 +2954,9 @@ fn resolve_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
             return place;
         }
         let mut src: Option<Place<'tcx>> = None;
+        let mut all_same = true;
         let mut n = 0;
+        let guard_ref = !for_write && body.local_decls[place.local].is_ref_for_guard();
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for (statement_index, st) in data.statements.iter().enumerate() {
                 if let StatementKind::Assign(asg) = &st.kind {
@@ -2963,7 +2974,7 @@ fn resolve_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
                         if !asg.0.projection.is_empty() {
                             return place;
                         }
-                        src = match &asg.1 {
+                        let this = match &asg.1 {
                             // `*_t` of `_t = &P` is P.
                             Rvalue::Ref(_, _, p) => Some(*p),
                             Rvalue::RawPtr(_, p) if for_write => Some(*p),
@@ -2971,6 +2982,11 @@ fn resolve_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
                             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => Some(tcx.mk_place_deref(*p)),
                             _ => None,
                         };
+                        if n == 1 {
+                            src = this;
+                        } else if src != this {
+                            all_same = false;
+                        }
                     }
                 }
             }
@@ -2980,7 +2996,7 @@ fn resolve_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>,
                 }
             }
         }
-        let (Some(base), 1) = (src, n) else { return place };
+        let Some(base) = src.filter(|_| n == 1 || (guard_ref && n > 1 && all_same)) else { return place };
         let mut proj: Vec<_> = base.projection.iter().collect();
         proj.extend(place.projection.iter().skip(1));
         place = Place { local: base.local, projection: tcx.mk_place_elems(&proj) };

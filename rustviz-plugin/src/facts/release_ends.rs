@@ -1644,6 +1644,7 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
     let rewritten = holders.iter().find(|h| h.rewritten)
         .map(|h| h.place.name.split(['.', '[']).next().unwrap_or(&h.place.name).to_owned());
     let mut why: Vec<EndWhy> = region.map(str::to_owned).or(rewritten).map(EndWhy::Region).into_iter().collect();
+    let has_region = !why.is_empty();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
     // (On a `for` loop's `None` edge, the iterator that holds the loan has
     // run out: that is why its use ends, after its last read.)
@@ -1660,6 +1661,10 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
         match h.last_use {
             None if h.unused_store && *reason == EndReason::LoanEnds => why.push(EndWhy::Unused(h.place.clone())),
             Some(line) if line != row && h.superseded => if *reason == EndReason::LoanEnds { why.push(EndWhy::Held(h.place.clone())); },
+            // When NLL kept the loan alive via a region holder's single lifetime
+            // (`EndWhy::Region`), the borrow did not end after an earlier holder's
+            // last use on an earlier line; still name who originally held it.
+            Some(line) if has_region && line != row => if *reason == EndReason::LoanEnds { why.push(EndWhy::Held(h.place.clone())); },
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
             Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
             Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),

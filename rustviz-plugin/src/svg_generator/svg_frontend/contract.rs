@@ -1001,8 +1001,15 @@ fn stroke(
     // reads what it refers to at; a bracket spans several strokes.)
     let spanned = state.filter(|_| elem != rv_attrs::BRACKET && synthetic.is_none() && k.reference)
         .and_then(|st| super::span_cell(ctx.body, ctx.table, ctx.place, ctx.column_key(), leg, row, st));
-    let observed_row = (row..=source_end).find(|&r| observation(r).is_some());
-    let observed = observed_row.and_then(observation);
+    let assigned_at_end = source_end > row && ctx.place.boundaries.iter().any(|b| b.leg == *leg && b.row == source_end
+        && (b.effects.contains(&Fx::Init) || b.effects.contains(&Fx::Repoint)));
+    let observed_row = (row..if assigned_at_end { source_end } else { source_end + 1 })
+        .find(|&r| observation(r).is_some());
+    let observed = observed_row.and_then(observation).or_else(|| {
+        assigned_at_end.then(|| ctx.place.cell_before.get(&(leg.to_owned(), source_end))
+            .and_then(|&pt| ctx.table.row_plan_cell(ctx.body.function, ctx.column_key(), pt)))
+            .flatten()
+    });
     let cell = observed.and_then(|o| o.cell.ok());
     // A temporary can leave a routing diagonal after its destructor. The
     // exact synthetic cell has no value then; the diagonal owes path
