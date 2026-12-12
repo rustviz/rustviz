@@ -673,6 +673,11 @@ fn run_local(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     // ("could not compile `user-code`"), so use a name that reads as
     // "this is the user's code" rather than a leaked internal
     // placeholder.
+    // `cargo new` runs under rustup too: with the toolchain file in the
+    // tempdir it uses the pinned nightly, so a rustup with no default
+    // toolchain (a `RUSTUP_HOME` that only has the pinned one) still works
+    // when the tempdir is outside any checkout (geo9b).
+    fs::write(root.join("rust-toolchain.toml"), TOOLCHAIN)?;
     let status = Command::new("cargo")
         .args(["new", "--lib", "user-code"])
         .current_dir(root)
