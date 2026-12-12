@@ -8454,14 +8454,33 @@ fn stroke_title_inner(
             // borrowck keeps the loan because of that arm — not because `holder`
             // was unconditionally repointed away.
             let mut arm_last: BTreeMap<&Leg, (usize, Option<&Vec<crate::facts::draw_model::ReferenceTarget>>)> = BTreeMap::new();
+            // (intR46: only an arm that has ended before this row, not one
+            // still running beside the stroke's own, `_ => {}` of a guarded
+            // match while the guard's swap has repointed the holder,
+            // rv3_1957_shared_payload_swap L87-88.)
+            let arm_ended = |l: &Leg| hp.contents.keys().filter(|(k, _)| k == l).all(|(_, r)| *r < row);
             for ((l, r), ts) in &hp.contents {
-                if !l.is_empty() && *r < row {
+                if !l.is_empty() && *r < row && arm_ended(l) {
                     arm_last.entry(l).and_modify(|e| {
                         if *r > e.0 { *e = (*r, ts.as_ref()); }
                     }).or_insert((*r, ts.as_ref()));
                 }
             }
-            let arm_still_points_here = leg.is_empty() && arm_last.values().any(|(_, ts)| {
+            // (intR46: not an arm the holder was repointed after, on the
+            // trunk, before this row: `let borrow = if flag { &mut slot }
+            // else { return }; *borrow = &b;` (y2_owner_value L22-23), where
+            // txfix14's "no longer points to" sentence is the true one.)
+            // (A store on the trunk after the arm that leaves the holder
+            // pointing elsewhere: its contents there don't point here, and
+            // the boundary is the holder's own repoint or a MIR write
+            // through a reference, `*borrow = &b`. A join (dead_loan_write_796
+            // L61) stores nothing.)
+            let repointed_after = |arm_row: usize| hp.boundaries.iter().any(|o| o.leg.is_empty()
+                && arm_row < o.row && o.row <= row && o.at.is_some()
+                && (o.effects.contains(&Fx::Repoint) || body.writes.iter().any(|(w, _)| Some(w.site.at) == o.at))
+                && hp.contents.get(&(Leg::default(), o.row)).is_some_and(|ts| ts.as_ref().is_some_and(|ts| !ts.is_empty()
+                    && ts.iter().all(|t| t.caller || !place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local))))));
+            let arm_still_points_here = leg.is_empty() && arm_last.values().any(|(r, ts)| !repointed_after(*r) && {
                 ts.is_some_and(|ts| ts.iter().any(|t| !t.caller && place.locals.contains(&rustc_middle::mir::Local::from_usize(t.place.local))))
             });
             !arm_still_points_here || cell_opt.is_none_or(|c| {

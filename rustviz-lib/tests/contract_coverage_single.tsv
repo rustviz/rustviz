@@ -252,6 +252,10 @@
 # longer owes a holder name rustc doesn't count as using the loan after the row (`single::nll_stale_keeper`), the false "A stays
 # borrowed while X is in use" the orc2 holder oracle flagged (assign_block_reborrow_1486 1, assign_branch_reborrow_holder_1482 8,
 # rtfix1_rt18_iter_mut_break_keep_ref 1).
+# intR46 (cx-rv3-intR46: txfix11, txfix12, orc2, hfix1, txfix13, txfix14, vfix14b, vfix14c merged): one row raised, none lowered.
+# unwind_paths_1884 OWN.C4 0 -> 1: w@L29-30 (inside `if let Some(q) = w { panic!("{}", q) }`) no longer says "The borrow checker
+# keeps text borrowed while w is in use": w's last use is the copy at L29 (q holds the reference after it), so the clause was false
+# there; the contract still owes text's name on that stroke. No single round drops it; the merged plugin does (cx-rv3-intR46.report.md).
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0
@@ -384,4 +388,5 @@ temporary_drop_if_while_for	JOIN.R1	1	0
 try_block_drops_1656	INIT.R2	1	0
 try_no_drop_glue_1137	CENSUS.TRANSFER	1	0
 tuple_scrutinee_nested	MOVE.R3	1	0
+unwind_paths_1884	OWN.C4	1	0
 vfix5_chain_operand_conditions	CENSUS.TRANSFER	1	0

@@ -77683,3 +77683,35 @@ fn vfix14c_nc14_arm_drop_note_on_its_own_arm() {
         assert!(!tip.contains("*inner is dropped"), "the Add arm's lane states the Neg arm's drop: {tip}");
     }
 }
+
+// intR46 (merge of txfix11..vfix14c): two compositions the merge got wrong.
+// (1) txfix11's earlier-arm check in `holder_repointed_away` (dead_loan_write_796)
+// also fired for an arm still running beside the stroke and for an arm the holder
+// was repointed after on the trunk, hiding txfix14's C006 sentence where it is true:
+// `*borrow = &b` (y2_owner_value L23) and `std::mem::swap(&mut left, &mut right)`
+// in a match guard (rv3_1957 L86) leave slot / right / other pointing elsewhere,
+// while their single lifetime keeps a / b borrowed (txfix14 probes c006_*). The
+// plain "right holds a shared borrow" there was false: right points to a after L86.
+// (2) hfix1's `EndWhy::Killed` scope-end sentence restated txfix12's sentence for the
+// same `StorageDead(r2)` kill on r2's own dot (assign_branch_reborrow_holder_1482 L43).
+#[test]
+fn intr46_merge_keeps_each_rounds_sentence_once() {
+    cn2_pin("y2_owner_value", "a@L23-24:line",
+        &["slot no longer points to a, but the borrow checker still keeps a's resource immutably borrowed while slot is in use"], &[]);
+    cn2_pin("rv3_1957_shared_payload_swap", "b@b16_p5@L87-88:line",
+        &["right no longer points to b, but the borrow checker still keeps b's resource immutably borrowed while right is in use"], &[]);
+    cn2_pin("rv3_1957_shared_payload_swap", "b@b24_p6@L107-108:line",
+        &["other no longer points to b, but the borrow checker still keeps b's resource immutably borrowed while other is in use"], &[]);
+    let svg = run_with_local_backend("rv3_1957_shared_payload_swap").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<String> = doc.descendants().filter(|n| common::svg::id_starts_with(n, "b@b16_p5@L87-88:line"))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+    assert!(!tips.is_empty() && !tips.iter().any(|t| t.contains("right holds a shared borrow")), "{tips:#?}");
+    // dead_loan_write_796 keeps txfix11's C021 text (its pin), so the check is narrowed, not removed.
+    let svg = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<String> = doc.descendants().filter(|n| common::svg::id_starts_with(n, "r2@L43:dot"))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+    assert!(tips.iter().any(|t| t.contains("r2 goes out of scope, so the borrow checker no longer tracks the mutable reborrow through r2")), "{tips:#?}");
+    assert!(!tips.iter().any(|t| t.contains("r2 goes out of scope here, which ends the borrow checker's loan of the data behind r2")), "{tips:#?}");
+}
