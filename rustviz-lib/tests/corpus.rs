@@ -70114,12 +70114,17 @@ fn field_stores_end_on_their_container_tr3() {
 #[test]
 fn question_mark_payload_is_said_on_its_note_tr3() {
     let mut failed = Vec::new();
-    for (name, line, has) in [("call_arg_before_try_1195", 14, "If the `?` succeeds, the Ok value of bar() is moved into take"),
-        ("call_arg_before_try_1195", 18, "If the `?` succeeds, the Ok value of bar() is moved into eat"),
-        ("rv3_closure_call_results", 95, "If the `?` succeeds, the Ok value of c() is moved to the caller")] {
+    for (name, line, receiver, has) in [
+        ("call_arg_before_try_1195", 14, Some("s"), "If the `?` succeeds, the Ok value of bar() is moved into take"),
+        ("call_arg_before_try_1195", 18, Some("q"), "If the `?` succeeds, the Ok value of bar() is moved into eat"),
+        ("rv3_closure_call_results", 95, None, "If the `?` succeeds, the Ok value of c() is moved to the caller"),
+    ] {
         let marks = tr3_marks(name);
-        // (D44: said on a mark of its row, not a margin glyph.)
-        let texts: Vec<String> = ["dot", "call", "line", "branch_line"].iter().flat_map(|k| tr3_texts(&marks, k, "", line)).collect();
+        // The receiving call's ƒ is on its argument arrow (s>take or q>eat).
+        let texts = match receiver {
+            Some(from) => tr3_texts(&marks, "fn", from, line),
+            None => ["dot", "call", "line", "branch_line"].iter().flat_map(|k| tr3_texts(&marks, k, "", line)).collect(),
+        };
         // (D46.1: on a stroke spanning more rows than its own, the statement
         // names its line: "At L95: if the `?` succeeds, …".)
         let on_stroke = format!("At L{line}: {}{}", has[..1].to_lowercase(), &has[1..]);
@@ -71569,8 +71574,10 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
     // (rgap, D58.4/D75.2: the `?`'s early-return drop of w's argument
     // temporary is homed on its operand's mark, w@L17, not on q's stroke.)
-    check_review_tip(&svg, "q@L17-18:line:", &["At L17: if the `?` succeeds"],
-        &["At L17: on the early-return path", "created by w"]);
+    // The success payload is the other argument of put, on put's logo.
+    check_review_tip(&svg, "w>put@L17:fn:", &["If the `?` succeeds, the Ok value of bar() is moved into put"], &[]);
+    check_review_tip(&svg, "q@L17-18:line:", &["q is the owner of the resource"],
+        &["if the `?` succeeds", "At L17: on the early-return path", "created by w"]);
     check_review_tip(&svg, "w@L17:dot:", &["On the early-return `?` at L17:C14 path, the temporary created by w is dropped here"], &[]);
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
     let tips: Vec<String> = rv_elements_by_id(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect();
@@ -71934,7 +71941,8 @@ fn cn2w2_producer_batch_b_states_its_facts() {
     check_review_tip(&svg, "m@L78-79:branch_line:full_privilege", &["m is a mutable reference to the caller's value"], &[]);
     // (tr3, D51: a `?`'s value passed into a call is stated where it goes, a
     // copy as a copy; the transfer census is met by that statement.)
-    check_review_tip(&svg, "o@L51-52:line:", &["if the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    check_review_tip(&svg, "consume_copy>@L51:fn:", &["If the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    check_review_tip(&svg, "o@L51-52:line:", &["o holds a copyable value"], &["consume_copy"]);
     let contract = rv.facts().unwrap()["contract"].clone();
     let owed: Vec<String> = common::contract::check(fixture, &svg, &contract).iter()
         .filter(|j| j.missing.iter().any(|m| matches!(m.0.as_str(), "MOVE.R3" | "INIT.R2" | "REASSIGN.R2" | "CENSUS.TRANSFER")))
@@ -77992,4 +78000,66 @@ fn d46r1_expected_tooltip_rehomes() {
     let svg = run_with_local_backend("rv3_review_value_results").timeline_panel_string();
     check_review_tip(&svg, "answer>caller@L23:fn:", &["The value returned by answer is returned to field 0 of the return value for the caller",
         "false is returned to field 1 of the return value for the caller"], &[]);
+}
+
+// D46r2. MIR feeds the String's Deref result into str::chars, then moves
+// that one Chars into IntoIterator. The borrow icon represents that same
+// call. Likewise parse produces the Result whose Continue payload goes
+// into n. Neither hand-off needs another ƒ.
+#[test]
+fn d46r2_handoff_on_the_existing_call_mark() {
+    for (fixture, existing, extra, clauses) in [
+        ("book/c8_11_string_chars", "s@L3:call:", "chars>@L3:fn:",
+         &["chars takes a shared reference", "The Chars returned by s.chars is passed to the for loop"][..]),
+        ("book/c13_08_iter_mut", "v@L3:call:", "iter_mut>@L3:fn:",
+         &["iter_mut takes a mutable reference", "The IterMut returned by v.iter_mut is passed to the for loop"]),
+        ("book/c9_04_question_option", "first>x@L2:fn:", "first>@L2:fn:",
+         &["The Option returned by v.first is passed to the ? operator"]),
+        ("book/x10_existing_question_mark", "parse>n@L2:fn:", "parse>@L2:fn:",
+         &["The Result returned by &quot;5&quot;.parse is passed to the ? operator"]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(rv_elements(&svg, extra).is_empty(), "{fixture}: redundant {extra}");
+        assert_eq!(rv_elements(&svg, existing).len(), 1, "{fixture}");
+        check_review_tip(&svg, existing, clauses, &[]);
+    }
+}
+
+// The success arm extracts an i32 and copies it into Vec::push. The
+// unrelated parameter b is not involved in the first push.
+#[test]
+fn d46r2_success_value_on_the_receiving_call() {
+    let svg = run_with_local_backend("fub3_reserved_end").timeline_panel_string();
+    check_review_tip(&svg, "out@L7:call:", &["If the `?` succeeds, push receives a copy of the Ok value of a.parse::<i32>()"], &[]);
+    check_review_tip(&svg, "b@L7-8:line:", &["b holds an immutable reference"], &["push receives a copy"]);
+}
+
+// wrap's result is held by a formatting temporary. The two vec!
+// invocations, in contrast, initialize different MIR locals for moved.
+#[test]
+fn d46r2_temporary_results_keep_their_call_identity() {
+    let svg = run_with_local_backend("arrow_heads_1316").timeline_panel_string();
+    assert!(rv_elements(&svg, "wrap>@L40:fn:").is_empty());
+    check_review_tip(&svg, "wrap>(temporary)@L40:fn:", &["The String returned by String::from is passed to wrap"], &[]);
+    let svg = run_with_local_backend("chain_writes_1082").timeline_panel_string();
+    assert_eq!(rv_elements(&svg, "vec!>@L24:fn:call").len(), 2);
+}
+
+// FnMut::call_mut receives a tuple containing a copy of the Continue
+// payload. The call description and the argument both belong on f.
+#[test]
+fn d46r2_closure_call_keeps_the_success_argument() {
+    let svg = run_with_local_backend("rv3_closure_review").timeline_panel_string();
+    check_review_tip(&svg, "f@L19:call:", &["f is called here", "The call may read or write f through a mutable reference",
+        "If the `?` succeeds, f receives a copy of the Some value of arg"], &[]);
+}
+
+// copied -> collect -> into_iter is a single collect in MIR. Its
+// argument and its hand-off to the loop have different source rows.
+#[test]
+fn d46r2_multiline_collect_shares_one_mark() {
+    let svg = run_with_local_backend("rv3_issues/1692_for_collect_through_shared_ref_b").timeline_panel_string();
+    assert_eq!(rv_elements(&svg, "collect>@").len(), 1);
+    check_review_tip(&svg, "collect>@L4:fn:", &["The Vec returned by collect is passed to the for loop",
+        "At L7: the Copied returned by copied is passed to collect"], &[]);
 }

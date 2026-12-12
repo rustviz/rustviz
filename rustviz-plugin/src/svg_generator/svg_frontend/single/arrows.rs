@@ -51,7 +51,7 @@ struct ArrowEmitState<'a> {
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
     call_store_notes: BTreeMap<usize, String>,
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
-    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>)>,
+    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, LogoSites)>,
     returns: BTreeSet<usize>,
     caller_arrows: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>, String)>,
     unhomed: Vec<UnhomedResult>,
@@ -2995,14 +2995,14 @@ fn finalize_arrow_event_and_notes<'b>(
         // (D58.1: and the call whose result it carries, by MIR
         // location, where the record's own is elsewhere.)
         let calls: BTreeSet<Location> = ats.iter().cloned().chain(recs.iter().filter_map(|r| r.producer_at().copied())).collect();
-        logos.push((body.function.body.index, row, id, calls));
+        logos.push((body.function.body.index, row, id, LogoSites { records: calls, endpoint: from_ep.call_at() }));
         if to_ep.is_caller() { returns.insert(id); }
         bctx.from_call.push((id, ats));
     } else if to_fn {
         let into: BTreeSet<Location> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
         // (D46.4: a capture's logo is the call its closure goes to.)
         let call: BTreeSet<Location> = into.iter().cloned().chain(recs.iter().filter_map(|r| r.capture_call.clone())).collect();
-        logos.push((body.function.body.index, row, id, call));
+        logos.push((body.function.body.index, row, id, LogoSites { records: call, endpoint: to_ep.call_at() }));
         bctx.into_call.push((id, into));
     }
     out.push((r, ev));

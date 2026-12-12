@@ -3668,6 +3668,17 @@ fn render_generic_arrow(
                 }
                 clauses.push(super::statement::Clause::new(part));
             }
+            // Choose the closure's call description before appending
+            // its statements, including a successful `?` argument.
+            if function.name == from_variable.name().as_str() {
+                let mutable = matches!(arrow, GivenArrow::PassByMutableReference { .. });
+                clauses = vec![super::statement::Clause::new(format!(
+                    "{n} is called here. The call {} {n} through a {} reference",
+                    if mutable { "may read or write" } else { "may read" },
+                    if mutable { "mutable" } else { "shared" },
+                    n = styled_name_html(&function.name),
+                ))];
+            }
             if let Some(notes) = ctx.arrows.logo_notes.get(&id).cloned() {
                 for note in notes {
                     let mut clause = super::statement::Clause::new(note.text);
@@ -3683,15 +3694,6 @@ fn render_generic_arrow(
                 return;
             }
 
-            if function.name == from_variable.name().as_str() {
-                let mutable = matches!(arrow, GivenArrow::PassByMutableReference { .. });
-                clauses = vec![super::statement::Clause::new(format!(
-                    "{n} is called here. The call {} {n} through a {} reference",
-                    if mutable { "may read or write" } else { "may read" },
-                    if mutable { "mutable" } else { "shared" },
-                    n = styled_name_html(&function.name),
-                ))];
-            }
             let mut stmt = super::statement::Statement::from_clauses(clauses, super::statement::StmtKind::Plain);
             if let Some(words) = ctx.arrows.paths.get(&id).cloned()
                 .filter(|w| w.starts_with("If ") && !stmt.clauses.first().is_some_and(|c| c.text.starts_with("If "))) {

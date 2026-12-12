@@ -4447,6 +4447,14 @@ fn ann_matches_callee(ann: &BodyAnnotation, callee_name: Option<&str>) -> bool {
     !has_callee
 }
 
+/// An arrow's records can refer to a different call from the one its
+/// logo depicts. A receiver borrow can go through Deref, a `?` can
+/// forward a payload, and a synthetic result arrow has no records.
+struct LogoSites {
+    records: BTreeSet<Location>,
+    endpoint: Option<Location>,
+}
+
 struct ModelArrows {
     events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
@@ -4473,7 +4481,7 @@ struct ModelArrows {
     /// D46: the calls drawn with a mark of their own (the logo on a call's
     /// arrow into a column, the icon beside a column a call takes): body,
     /// source row, arrow id, and the call's MIR locations.
-    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, BTreeSet<Location>)>,
+    logos: Vec<(rustc_hir::def_id::DefIndex, usize, usize, LogoSites)>,
     /// d46r1: the logos (by arrow id) of a call's result handed to the
     /// caller: a return's own mark.
     returns: BTreeSet<usize>,
@@ -4541,6 +4549,8 @@ struct MarginClause {
     ends: Vec<crate::facts::draw_model::EffectId>,
     results: Vec<Arrow>,
     tries: Vec<crate::facts::draw_model::transfers::Transfer>,
+    /// Calls receiving a successful `?` payload, even outside contract mode.
+    try_receivers: BTreeSet<Location>,
     wild: Option<(usize, &'static str)>,
     unhomed_indices: Vec<usize>,
     /// S4: true when this clause mentions a runtime drop flag (replaces `!text.contains("drop flag")`).
@@ -4556,7 +4566,7 @@ impl MarginClause {
     fn new(kind: MarginKind, text: String) -> Self {
         Self {
             text, kind, transfer: None, drops: Vec::new(), ends: Vec::new(),
-            results: Vec::new(), tries: Vec::new(), wild: None, unhomed_indices: Vec::new(),
+            results: Vec::new(), tries: Vec::new(), try_receivers: BTreeSet::new(), wild: None, unhomed_indices: Vec::new(),
             has_drop_flag: false, meta: LineMeta::default(), on_this_path_body: None,
         }
     }
@@ -4571,6 +4581,7 @@ impl MarginClause {
         for id in other.drops { if !self.drops.contains(&id) { self.drops.push(id); } }
         for id in other.ends { if !self.ends.contains(&id) { self.ends.push(id); } }
         self.results.extend(other.results);
+        self.try_receivers.extend(other.try_receivers);
         for t in other.tries {
             if !t.proof.effects.iter().all(|id| self.tries.iter().any(|e| e.proof.effects.contains(id))) {
                 self.tries.push(t);
