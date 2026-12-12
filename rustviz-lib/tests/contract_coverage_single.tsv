@@ -256,6 +256,7 @@
 # unwind_paths_1884 OWN.C4 0 -> 1: w@L29-30 (inside `if let Some(q) = w { panic!("{}", q) }`) no longer says "The borrow checker
 # keeps text borrowed while w is in use": w's last use is the copy at L29 (q holds the reference after it), so the clause was false
 # there; the contract still owes text's name on that stroke. No single round drops it; the merged plugin does (cx-rv3-intR46.report.md).
+# intR47 (cx-rv3-intR47: vfix14a2, fubatch4, geo9 merged): regenerated, rows identical to intR46 plus vfix14a2's vfix14a2_nc5_break_if_value MOVE.R3 6 0 (its report). None rose.
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
 arm_join_boundaries_1966	CENSUS.TRANSFER	1	0

@@ -77839,3 +77839,22 @@ fn vfix14a2_nc7_stroke_into_else_arm_holds_the_arms_referents() {
         &["On the _ path, the mutable reference p holds here is not used again"], &[]);
     cn2_pin("vfix14a2_nc7_else_branch_lenders", "r@L13-15:branch_line", &["r can refer to a or b or c"], &[]);
 }
+
+// intR47 (merge of vfix14a2, fubatch4, geo9 onto intR46): vfix14a2's NC6/NC7
+// stroke resolution composes with intR46's (txfix14) C006 sentence.
+// (1) repoint_match_arms_806 `let mut c = &x; match n { 0 => c = &y, 1 => c = &z,
+// 2 => c = &w, _ => println!("{}", c) }`: on the `_` path no arm repointed c, so
+// c still points to x. intR46 said "c no longer points to x" on x@L11-12 (false);
+// the merge says "c holds a shared borrow", as vfix14a2 and vfix14c do.
+// (2) match_guard_assigns_ref_603 `Some(_) if { r = &s; .. } => .., Some(_) => println!(r)`:
+// the second arm is reached only after the guard ran `r = &s`, so on the stroke into
+// it (t@L9-10) r no longer points to t, while r's one lifetime (used at L11) keeps
+// t's loan live: the C006 sentence intR46 gave only on L10-11 is now on L9-10 too.
+#[test]
+fn intr47_arm_strokes_state_c006_on_the_path_that_repoints() {
+    cn2_pin("repoint_match_arms_806", "x@L11-12:branch_line:partial_privilege",
+        &["On the _ path: x's value is being shared by one or more variables. c holds a shared borrow"],
+        &["c no longer points to x"]);
+    cn2_pin("match_guard_assigns_ref_603", "t@L9-10:branch_line:partial_privilege",
+        &["r no longer points to t, but the borrow checker still keeps t's resource immutably borrowed while r is in use"], &[]);
+}
