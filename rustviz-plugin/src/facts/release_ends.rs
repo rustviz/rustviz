@@ -1426,6 +1426,11 @@ fn evaluate_end_holder<'tcx>(
         && last.is_some_and(|read| row_of(read) == row_of(at))
         && info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
             .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.never_carries(slot, at, issue, crate::facts::flow::Stop::Contents));
+    // (sp4, C2033: "the reference h held before" needs one: a holder whose
+    // local only one store ever writes, outside any cycle, `let r2 =
+    // g(&w.0)`, never held another value; its field not carrying the loan
+    // is a reborrow's, not a replacement.)
+    let not_carried = not_carried && !stored_once(body, local);
     let rewritten = rewritten || not_carried;
     let read_on_other_paths = last.is_some_and(|read| read != at && if place.projection.is_empty() {
         live.read_later(local, &[read], true, None)
@@ -1909,6 +1914,33 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
         // ('static or an unnamed region: as before, kept.)
         _ => true,
     })
+}
+
+/// sp4 (C2033): `local` is written by exactly one store (a statement
+/// assigning it or a part of it, or a call returning into it), which no
+/// path reaches twice (its block is in no cycle), and it isn't a
+/// parameter: it never holds an earlier value.
+fn stored_once(body: &Body<'_>, local: rustc_middle::mir::Local) -> bool {
+    use rustc_middle::mir::{StatementKind, TerminatorKind};
+    if local.index() <= body.arg_count { return false; }
+    let mut sites = Vec::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        for st in &data.statements {
+            if let StatementKind::Assign(a) = &st.kind { if a.0.local == local { sites.push(bb); } }
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind { if destination.local == local { sites.push(bb); } }
+    }
+    let [site] = sites[..] else { return false };
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<_> = body.basic_blocks[site].terminator().successors().collect();
+    while let Some(b) = work.pop() {
+        if b == site { return false; }
+        if seen.insert(b) { work.extend(body.basic_blocks[b].terminator().successors()); }
+    }
+    // (Nor one written through a reference: a `&mut` borrow of it.)
+    !body.basic_blocks.iter().flat_map(|d| &d.statements).any(|st| matches!(&st.kind,
+        StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, p)
+            | rustc_middle::mir::Rvalue::RawPtr(_, p) if p.local == local)))
 }
 
 /// txfix25 C083: D2's region holder of this end. Its single lifetime is

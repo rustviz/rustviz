@@ -11970,7 +11970,17 @@ impl<'a> Ctx<'a> {
                     K::NoElse => "the body is skipped",
                     K::While => "the while loop ends",
                 };
-                out.push(format!("{n} was assigned a new reference: {reached} only after {cond} {assigned} and turns out false, so {here} {n} points {list}"));
+                // (sp4, C1222/C1224: a guard's later arm is also reached, for
+                // the borrow checker, by MIR's `falseEdge` past the guard (its
+                // imaginary target): on that path the place keeps the reference
+                // it held before, which it holds a value of here.)
+                let held_before = kind == K::Guard && self.place.observations.values().flatten().filter(|o| o.row < cw.guard_row)
+                    .max_by_key(|o| o.row).and_then(|o| o.state.as_ref()).is_some_and(|s| s.has_value());
+                if held_before {
+                    out.push(format!("{n} was assigned a new reference: {reached} at runtime only after {cond} {assigned} and turns out false, so {here} {n} points {list}. The borrow checker also checks this arm on a path that skips the guard, on which {n} still holds the reference it held before"));
+                } else {
+                    out.push(format!("{n} was assigned a new reference: {reached} only after {cond} {assigned} and turns out false, so {here} {n} points {list}"));
+                }
             } else if !new.is_empty() {
                 let list = list(new.iter().chain(&old).collect());
                 let lead = format!("{n} may have been assigned a new reference: when {cond} {assigned} and then turns out false");

@@ -2853,13 +2853,31 @@ fn draw_column_fork_and_join_geometry(
             // (An arm that leaves never reaches the join: nothing is
             // drawn for it past its own last stroke; its line ends at
             // its last dot or at its exit's stop bar.)
-            if exits_at.contains_key(&lane) {
-                if let Some(done) = drawn.iter().map(|&(_, q)| q).filter(|&q| q > fork).max() {
+            // (sp4, D3a: or, with no stroke of its own, past its exit's row:
+            // a `?` in a `try` block, whose path drops the place at the
+            // exit, has no "owner" line from the `?` down to where MIR's
+            // cleanup for it sits, the block's end.)
+            if let Some(&exit_row) = exits_at.get(&lane) {
+                if let Some(done) = drawn.iter().map(|&(_, q)| q).filter(|&q| q > fork).max().or(Some(exit_row)) {
                     gaps.retain(|&(from, _)| from < done);
                 }
             }
             // Where the arm's own rows are: HIR's, else its strokes'.
-            let own = rows.or_else(|| Some((drawn.iter().map(|&(p, _)| p).min()?, drawn.iter().map(|&(_, q)| q).max()?)));
+            // (sp4, D3a: an arm with no HIR rows, a `while` body's, runs the
+            // rows its own legs are observed on between the fork and the
+            // join, drawn or not: `drop(w)` there leaves w with no stroke,
+            // and padding those rows in the entry state said "w is the
+            // owner" over the move. Only a loop test's arms: an `if`'s
+            // implicit `else` has no rows of its own, though its legs may be
+            // observed inside the `if` body's rows (`if false { for x in v
+            // { .. } }`'s skipping path).)
+            let observed = || {
+                if !branch.loop_test { return None; }
+                let rows: Vec<usize> = arm.legs.iter().filter_map(|l| place.observations.get(l)).flatten()
+                    .map(|o| o.row).filter(|&r| r > fork && r < join).collect();
+                Some((*rows.iter().min()?, *rows.iter().max()?))
+            };
+            let own = rows.or_else(observed).or_else(|| Some((drawn.iter().map(|&(p, _)| p).min()?, drawn.iter().map(|&(_, q)| q).max()?)));
             let entry = inactive_entry(place, branch, arm);
             // (Where the table has no cell on the arm's edge into the
             // join, the model's run along that edge says what it holds,
@@ -2876,8 +2894,21 @@ fn draw_column_fork_and_join_geometry(
             let label = labels.get(arm.index).cloned().unwrap_or_default();
             // (A stretch around the arm's own rows, a one-row arm's:
             // before them, and after.)
+            // (sp4, D3a: an arm that acts on the place before its own rows,
+            // on the fork row, `let Some(x) = o else { continue; }` moving
+            // o's payload: the stretch up to them is in the state the arm
+            // leaves that effect in, not the entry state; or, where that
+            // holds nothing, it stops at the effect.)
+            let entry_before = |lo: usize| -> (usize, Option<Permission>) {
+                let acted = place.boundaries.iter().filter(|b| arm.legs.contains(&b.leg) && b.row >= fork && b.row < lo && !b.effects.is_empty())
+                    .map(|b| b.row).min();
+                let Some(acted) = acted else { return (lo, entry.clone()) };
+                let after = arm.legs.iter().filter_map(|l| place.observations.get(l))
+                    .filter_map(|ps| ps.iter().rfind(|o| o.row < lo)).max_by_key(|o| o.row).and_then(|o| o.state.clone());
+                match after.filter(has_value) { Some(st) => (lo, Some(st)), None => (acted, entry.clone()) }
+            };
             let stretches: Vec<(usize, usize, Option<Permission>)> = gaps.into_iter().flat_map(|(p, q)| match own {
-                Some((lo, hi)) => vec![(p, q.min(lo), entry.clone()), (p.max(hi), q, exit.clone())],
+                Some((lo, hi)) => { let (to, st) = entry_before(lo); vec![(p, q.min(to), st), (p.max(hi), q, exit.clone())] }
                 // (An arm with no rows of its own, an implicit `else`:
                 // past its edge's effects, at its top.)
                 None => vec![(p, q, arm.entry.clone().filter(has_value).or_else(|| entry.clone()))],

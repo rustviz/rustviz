@@ -1939,7 +1939,14 @@ fn synthesize_lane_boundaries(
             // edge carries past it: a loop exit of its own.)
             let starts = sp.arrival == Arrival::Seam && !(i > 0 && l.spans[i - 1].to == sp.from);
             let broken = |lp: &&LoopSpan| sp.sites.rules == ["break"] && lp.head <= sp.from && sp.from < lp.end && lp.end <= sp.to;
-            let exit = routes.loops.iter().filter(|lp| lp.ends && (lp.end == sp.from && starts || broken(lp))).last();
+            // (sp4, C1189: only a line whose path runs the loop: one of its
+            // leg's points, or of a leg its path goes on from or into, is
+            // inside it. The `_` arm's line beside `0 => loop { break d; }`
+            // starts on that loop's last row without having been in it.)
+            let mine = leg_arm_list(&sp.leg);
+            let related = |l: &Leg| { let theirs = leg_arm_list(l); theirs.iter().all(|a| mine.contains(a)) || mine.iter().all(|a| theirs.contains(a)) };
+            let ran = |lp: &LoopSpan| lane_points.iter().filter(|(l, _)| related(l)).flat_map(|(_, ps)| ps).any(|o| lp.head <= o.row && o.row < lp.end);
+            let exit = routes.loops.iter().filter(|lp| lp.ends && (lp.end == sp.from && starts || broken(lp)) && ran(lp)).last();
             if let Some(lp) = exit.filter(|_| sp.state.init == "own" && !sp.state.partial) {
                 let at = if broken(&lp) { lp.end } else { sp.from };
                 let marked = boundaries.iter().any(|b| b.row == at && (b.selection.is_dot() || !b.effects.is_empty() || b.changed)
@@ -2311,6 +2318,11 @@ fn trim_loop_exit_lanes_and_finalize(
     // cn2 F6: each span row's cell, from its run's first site.
     let mut lanes = lanes;
     span_cells(arena, &mut lanes);
+    if debug().lane {
+        for (lane, pl) in &lanes { for sp in &pl.spans {
+            eprintln!("RV3_SPAN {name} lane [{lane}] {}..{} {} leg [{}] jump {} rules {:?}", sp.from, sp.to, sp.state.init, sp.leg, sp.jump, sp.sites.rules);
+        } }
+    }
     let plan = PlacePlan { branches: plan_branches, cover, lanes };
     PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, live_within, plan,
         contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches, arm_real,

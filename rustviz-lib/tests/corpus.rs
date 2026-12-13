@@ -20730,7 +20730,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             // agg2 (D82.3, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/guard_arm2.rs: arm 2 is entered only after the guard ran, so r points to s there; the None arm sees t): migrated; was "r may have been assigned a new reference: when the guard on line 7 assigns &s to r and then turns out false, matching goes on with the later arms after that assignment, so here r points to s or to t (the borrow checker counts every later arm as one that may run after a failed guard)"
-            "r was assigned a new reference: this arm is reached only after the guard on line 7 assigns &s to r and turns out false, so here r points to s",
+            // sp4 (C1222/C1224): the runtime fact is scoped "at runtime"; the static
+            // view (MIR's imaginary edge past the guard, r still &t) follows.
+            "r was assigned a new reference: this arm is reached at runtime only after the guard on line 7 assigns &s to r and turns out false, so here r points to s. The borrow checker also checks this arm on a path that skips the guard, on which r still holds the reference it held before",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 assigned &s to r before turning out false, s's resource is immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats s as borrowed either way: s is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points to s or to t here. If the guard on line 7 turned out false before assigning &s to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 7 had assigned &s to r)"
@@ -21019,7 +21021,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
             // agg2 (D82.3, witness ~/rv/cx/cx-rv3-agg2.artifacts/witness/guard_arm2.rs: arm 2 is entered only after the guard ran, so r points to s there; the None arm sees t): migrated; was "r may have been assigned a new reference: when the guard on line 11 assigns first(&v) to r and then turns out false, matching goes on with the later arms after that assignment, so here r points into v or to t (the borrow checker counts every later arm as one that may run after a failed guard)"
-            "r was assigned a new reference: this arm is reached only after the guard on line 11 assigns first(&v) to r and turns out false, so here r points to an element of v",
+            // sp4 (C1222/C1224): the runtime fact is scoped "at runtime"; the static
+            // view (MIR's imaginary edge past the guard, r still &t) follows.
+            "r was assigned a new reference: this arm is reached at runtime only after the guard on line 11 assigns first(&v) to r and turns out false, so here r points to an element of v. The borrow checker also checks this arm on a path that skips the guard, on which r still holds the reference it held before",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "r points into v or to t here. If the guard on line 11 turned out false before assigning first(&v) to r, or didn't run (its arm's pattern didn't match), t's resource is still immutably borrowed by r here. Which one r points to is decided at run time, so the borrow checker treats t as borrowed either way: t is read-only while r's borrow is live."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends here, so v's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 11 had assigned first(&v) to r)"
         ],
@@ -80942,4 +80946,80 @@ fn sp1_columnless_statements_are_on_their_own_mark() {
     let svg = run_with_local_backend("let_literal_call_temp_1376").timeline_panel_string();
     forbid_on(&svg, "a@", &["the temporary created by if c { (1, mk()) } else { (2, mk()) } is dropped"]);
     check_review_tip(&svg, "b@L17:dot", &["the temporary created by if c { (1, mk()) } else { (2, mk()) } is dropped here"], &[]);
+}
+
+// sp4 class A (C2033): `let r2 = W(&w.0);` (a constructor call, MIR `_5 =
+// W::<'_>(move _6)`) is r2's only store, outside any cycle, so r2 never held
+// an earlier reference for its lifetime to cover: the borrow of w.0 ends at
+// r2.0's last use. The false text said r2 held a reference before.
+#[test]
+fn sp4_a_holder_stored_once_held_no_earlier_reference() {
+    let svg = run_with_local_backend("shapes/cr_n11_ctor_call").timeline_panel_string();
+    check_review_tip(&svg, "w.0@L13:dot", &["r2.0 uses this borrow for the last time here"],
+        &["r2's single lifetime also covered the reference r2 held before"]);
+    let svg = run_with_local_backend("known_bugs/1689_kept_field_loans").timeline_panel_string();
+    forbid_on(&svg, "element@L140:dot", &["tuple's single lifetime also covered the reference tuple held before"]);
+}
+
+// sp4 class B (C1184, C1114, C2284): an arm's inactive padding stops where
+// the arm's own path stops holding the place.
+// C1184: `while` body arm moves w by `drop(w)` at L64; no "w is the owner"
+// padding past it (L63-68). C1114: `let Some(x) = o else { continue; }`
+// moves o's payload on the fork row; the padding up to the arm's rows says
+// so. C2284: a `?` in a `try` block drops in_loop / element at the exit row;
+// no owner padding from the `?` to the block's end.
+#[test]
+fn sp4_b_inactive_padding_stops_where_the_arm_stops_holding() {
+    let svg = run_with_local_backend("loop_move_before_break_980").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "w@L63-68:branch_line").is_empty(), "w padded as owner across the L64 move");
+    check_review_tip(&svg, "w@L63-64:branch_line", &["w is the owner of the resource"], &[]);
+    let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
+    check_review_tip(&svg, "o@L52-53:branch_line", &["Part of o was moved out, so o can't be used as a whole"],
+        &["o is the owner of the resource"]);
+    assert!(rv_elements_by_id(&svg, "o@L52-54:branch_line").is_empty() && rv_elements_by_id(&svg, "w@L52-54:branch_line").is_empty(),
+        "the `continue` arm padded past its exit");
+    let svg = run_with_local_backend("try_block_drops_1656").timeline_panel_string();
+    for id in ["in_loop@L39-41:branch_line", "element@L48-50:branch_line"] {
+        assert!(rv_elements_by_id(&svg, id).is_empty(), "{id}: owner padding past the `?` exit");
+    }
+}
+
+// sp4 class C (C494): a `break`'s run lands where the loop ends; the rows
+// it skips are the other path's. `let t; loop { m += 1; if m > 2 { t = ..;
+// break; } }`: t is unassigned on the path that goes round, so no t owner
+// line at L27-29 besides the break's own jump.
+#[test]
+fn sp4_c_break_path_lands_past_the_loop() {
+    let svg = run_with_local_backend("deferred_init_loop_break").timeline_panel_string();
+    for id in ["t@L27-28:line", "t@L28-29:line"] {
+        assert!(rv_elements_by_id(&svg, id).is_empty(), "{id}: t owns on the path that skips its assignment");
+    }
+    check_review_tip(&svg, "t@L27-29:branch_line", &["This path leaves through the `break` at L27 and goes on where the loop ends"], &[]);
+    // (Dead code the break goes around is still the break's path.)
+    let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
+    check_review_tip(&svg, "old@L30-33:line", &["This path goes around L31–L32, code that never runs"], &[]);
+}
+
+// sp4 class D (C1189): `match n { 0 => loop { break d; }, _ => e }`: the `_`
+// arm runs no loop, so it gets no loop-exit mark for d or e.
+#[test]
+fn sp4_d_loop_exit_mark_only_on_paths_through_the_loop() {
+    let svg = run_with_local_backend("loop_value_returned_1171").timeline_panel_string();
+    forbid_on(&svg, "d@L43:dot", &["d owns a resource here: the code after the loop is reached only through a break, and d owns one at every break"]);
+    forbid_on(&svg, "e@L43:dot", &["e owns a resource here: the code after the loop is reached only through a break, and e owns one at every break"]);
+}
+
+// sp4 class E (C1222, C1224): `Some(_) if { r = &s; r.len() > 3 } => ..,
+// Some(_) => println!("short {}", r)`: at runtime the second arm runs only
+// after the guard assigned &s; the borrow checker also checks it on MIR's
+// imaginary edge that skips the guard, where r still holds &t. The old
+// sentence stated only the runtime fact, unqualified.
+#[test]
+fn sp4_e_guard_assignment_runtime_and_static_views() {
+    for (name, id) in [("match_guard_assigns_ref_603", "r@L10:dot"), ("match_guard_assigns_call_ref_1068", "r@L14:dot")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, id, &["this arm is reached at runtime only after the guard",
+            "The borrow checker also checks this arm on a path that skips the guard, on which r still holds the reference it held before"],
+            &["this arm is reached only after the guard"]);
+    }
 }

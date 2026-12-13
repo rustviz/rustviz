@@ -450,7 +450,13 @@ fn collect_leg_edge_runs<'a>(
                 break_jumps.push((lane, last.row, join_row, state, leg.clone(),
                     RowSites { from: Some(last.site), to: Some(join_site), rule: "break_port" }));
             } else if let Some(state) = last.state.as_ref().filter(|s| next.state.as_ref() == Some(*s)) {
-                runs.push(Run { leg, kind: RunKind::Break, from: last.row, to: next.row, state: state.clone(),
+                // (sp4, D3a: from where the `break` lands, its target's row:
+                // the rows between are the other paths', `let t; loop { if
+                // c { t = ..; break; } }` leaving t unassigned on the row
+                // after the `break`. Not a `break` on the row just above that:
+                // no row is between, and its run is its path.)
+                let from = if last.row + 1 < end && end < next.row { end } else { last.row };
+                runs.push(Run { leg, kind: RunKind::Break, from, to: next.row, state: state.clone(),
                     sites: RowSites { from: Some(last.site), to: Some(next.site), rule: "break" } });
             }
         }
