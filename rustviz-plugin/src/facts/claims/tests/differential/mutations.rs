@@ -87,3 +87,87 @@ fn union_last_only() {
         }
     })
 }
+#[test]
+#[should_panic(expected = "infeasible atom")]
+fn lost_copy_class() {
+    case("copied", View::Runtime, |f, _, g, paths| {
+        let cfg = std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap();
+        cfg.tracked.remove(&Local::from_usize(2));
+        let s = solve(f, &point_at(f, loc(5, 0)), &Hit(loc(1, 0), Phase::Before), Budget::default());
+        let mut seen = vec![0; s.atoms.len()];
+        for p in paths {
+            if let Some(i) = p.steps.iter().position(|x| x.0 == loc(5, 0)) {
+                seen[verify(g, p, i, 0, &s, false)] = 2;
+            }
+        }
+        complete(&s, &seen, &mut Stats::default());
+    })
+}
+
+#[test]
+#[should_panic(expected = "gap at")]
+fn invented_skip() {
+    case("nested", View::Runtime, |f, _, g, paths| {
+        let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(2, 0), Phase::After), Budget::default());
+        let mut broken = s;
+        for a in &mut broken.atoms {
+            for guard in &mut a.guards {
+                if *guard == edge(0, 2, Case(0)) {
+                    *guard = Guard::Skipped { epoch: Epoch::Outside, at: loc(0, 2) }
+                }
+            }
+        }
+        for p in paths {
+            verify(g, p, 0, 0, &broken, p.steps.iter().any(|s| s.0 == loc(2, 0)));
+        }
+    })
+}
+#[test]
+#[should_panic(expected = "false prefix")]
+fn equated_latches() {
+    case("latch_name", View::Runtime, |_, _, g, paths| {
+        let b =
+            Guard::LatchExit { lp: LoopId(loc(1, 0).block), visit: Visit::Current, at: loc(3, 3), value: Otherwise };
+        for p in paths {
+            let hit = p.steps.iter().any(|s| s.0 == loc(4, 2));
+            operations::check_name(g, p, 1, hit, &[b], true, false);
+        }
+    })
+}
+#[test]
+#[should_panic(expected = "gap at")]
+fn missing_second_unknown() {
+    case("returns", View::Runtime, |f, _, g, paths| {
+        let d = Domain {
+            witness: MarkWitness::Union(vec![
+                MarkWitness::Point(Cut::At(loc(0, 0))),
+                MarkWitness::Point(Cut::At(loc(0, 1))),
+            ]),
+            ..point_at(f, loc(0, 0))
+        };
+        marks::check(g, paths, &d, &Support::default(), &mut Stats::default(), 5)
+    })
+}
+#[test]
+#[should_panic(expected = "arrow edge")]
+fn result_at_call() {
+    round3::model("results", |_, m| {
+        let r = m.arrow_records.iter().find(|r| r.from_call.is_some()).unwrap();
+        marks::arrow(r, &MarkWitness::Point(Cut::At(r.at.unwrap())));
+    })
+}
+#[test]
+#[should_panic(expected = "permission at shared cut")]
+fn isolated_permission() {
+    case("checker", View::Borrowck, |f, _, _, _| {
+        let j = loc(3, 0);
+        let d = Domain {
+            view: View::Borrowck,
+            witness: MarkWitness::Union(vec![MarkWitness::Edge(loc(2, 4), j), MarkWitness::Edge(loc(1, 1), j)]),
+            ..point_at(f, j)
+        };
+        let s = solve(f, &d, &Hit(loc(2, 1), Phase::Before), Budget::default());
+        let isolated = s.atoms.iter().enumerate().filter(|(_, a)| a.obs == 0).all(|(i, _)| s.yes.contains(&i));
+        operations::shared_cut(isolated, false);
+    })
+}

@@ -17,18 +17,35 @@ fn verdict(b: bool) -> u8 {
     }
 }
 
-/// Typed MIR locals are the keys. A pending link to a discriminant is
-/// invalidated by writes to either side. No facts flow through aliases.
+/// Value numbers are canonical equivalence classes. Store the same class
+/// at each member so killing a representative never kills its copies.
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
-struct KnownConsts {
-    values: BTreeMap<Local, u128>,
-    origins: BTreeMap<Local, Local>,
+struct Value {
+    members: BTreeSet<Local>,
+    equals: Option<u128>,
+    excludes: BTreeSet<u128>,
 }
+#[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
+struct KnownConsts(BTreeMap<Local, Value>);
 impl KnownConsts {
-    fn read(&self, v: Input) -> Option<u128> {
-        match v {
-            Input::Scalar(l) | Input::Tag(l) => self.values.get(&l).copied(),
-            Input::Literal(i) => Some(i),
+    fn retain(&mut self, keep: impl Fn(Local) -> bool) {
+        self.0.retain(|k, v| {
+            v.members.retain(|l| keep(*l));
+            keep(*k) && (v.members.len() > 1 || v.equals.is_some() || !v.excludes.is_empty())
+        })
+    }
+    fn read(&self, src: Input, g: &Graph) -> Value {
+        match src {
+            Input::Scalar(k) | Input::Tag(k) if g.tracked.contains(&k) => {
+                self.0.get(&k).cloned().unwrap_or_else(|| Value { members: BTreeSet::from([k]), ..Value::default() })
+            }
+            Input::Literal(i) => Value { equals: Some(i), ..Value::default() },
+            _ => Value::default(),
+        }
+    }
+    fn record(&mut self, v: Value) {
+        for k in &v.members {
+            self.0.insert(*k, v.clone());
         }
     }
     fn advance(&self, g: &Graph, l: Location, v: BranchValue) -> Option<Self> {
@@ -38,46 +55,38 @@ impl KnownConsts {
         let b = g.block(l);
         let e = &b.steps[l.statement_index];
         let mut next = self.clone();
-        if l.statement_index + 1 == b.steps.len() {
-            if let Some(op) = b.switch {
-                if let Some(i) = self.read(op) {
-                    let expected = if b.cases.contains(&i) { Case(i) } else { Otherwise };
-                    if v != expected {
-                        return None;
-                    }
+        if let Some(op) = b.switch.filter(|_| l.statement_index + 1 == b.steps.len()) {
+            let mut value = self.read(op, g);
+            if let Some(i) = value.equals {
+                if v != if b.cases.contains(&i) { Case(i) } else { Otherwise } {
+                    return None;
                 }
-                let learned = match (op, v) {
-                    (Input::Scalar(k), Otherwise)
-                        if g.booleans.contains(&k) && b.cases.len() == 1 && b.cases[0] <= 1 =>
-                    {
-                        Case(1 - b.cases[0])
-                    }
-                    _ => v,
-                };
-                if let (Input::Scalar(k), Case(i)) = (op, learned) {
-                    if g.tracked.contains(&k) {
-                        next.values.insert(k, i);
-                        if let Some(&src) = self.origins.get(&k) {
-                            next.values.insert(src, i);
+            } else {
+                match v {
+                    Case(i) if value.excludes.contains(&i) => return None,
+                    Case(i) => value.equals = Some(i),
+                    Otherwise => {
+                        value.excludes.extend(&b.cases);
+                        if matches!(op,Input::Scalar(k) if g.booleans.contains(&k)) {
+                            value.equals = Some((0..=1).find(|i| !value.excludes.contains(i))?);
                         }
                     }
+                    _ => {}
                 }
+                if value.equals.is_some() {
+                    value.excludes.clear()
+                }
+                next.record(value);
             }
         }
-        for k in &e.kill {
-            next.values.remove(k);
-            next.origins.retain(|d, s| d != k && s != k);
+        if !e.kill.is_empty() {
+            next.retain(|k| !e.kill.contains(&k));
         }
-        if let Some((dst, src)) = e.assign {
-            if g.tracked.contains(&dst) {
-                if let Some(n) = self.read(src) {
-                    next.values.insert(dst, n);
-                } else if let Input::Tag(k) | Input::Scalar(k) = src {
-                    if g.tracked.contains(&k) && !e.kill.contains(&k) {
-                        next.origins.insert(dst, k);
-                    }
-                }
-            }
+        if let Some((dst, src)) = e.assign.filter(|(d, _)| g.tracked.contains(d)) {
+            let mut value = self.read(src, g);
+            value.members.retain(|k| !e.kill.contains(k));
+            value.members.insert(dst);
+            next.record(value);
         }
         Some(next)
     }
@@ -87,28 +96,43 @@ impl KnownConsts {
 pub(super) struct Obs {
     pub start: Cut,
     pub incoming: Option<Location>,
+    pub route: Option<(SegmentPoint, BTreeSet<Location>)>,
     pub stops: Vec<Cut>,
+    span: bool,
+    unresolved: bool,
 }
 impl Obs {
     pub(super) fn valid(&self, g: &Graph) -> bool {
         let at = self.start.at();
-        g.valid(at)
+        !self.unresolved
+            && g.valid(at)
             && self.stops.iter().all(|c| g.valid(c.at()))
             && self.incoming.is_none_or(|p| g.valid(p) && g.edges(p).any(|(_, to)| to == at))
     }
     fn matches(&self, l: Location, via: Option<(Location, BranchValue)>) -> bool {
         l == self.start.at() && self.incoming.is_none_or(|p| via.is_some_and(|(x, _)| p == x))
     }
+    fn advance(&self, on: bool, at: Location, v: BranchValue, to: Location) -> bool {
+        let Some((p, avoid)) = &self.route else { return false };
+        let enter = match *p {
+            SegmentPoint::Edge { from, to: t } => from == at && t == to,
+            SegmentPoint::Before(l) => l == at,
+            SegmentPoint::After(l) => l == at && v.normal(),
+        };
+        enter || on && !avoid.contains(&at) && at != self.start.at()
+    }
 }
 pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
+    let point = |start| Obs { start, incoming: None, route: None, stops: vec![], span: false, unresolved: false };
     match w {
-        MarkWitness::Point(c) => vec![Obs { start: *c, incoming: None, stops: vec![] }],
-        MarkWitness::Edge(p, l) => vec![Obs { start: Cut::Before(*l), incoming: Some(*p), stops: vec![] }],
-        MarkWitness::Span { from, to } if !to.is_empty() => {
-            from.iter().map(|c| Obs { start: *c, incoming: None, stops: to.clone() }).collect()
+        MarkWitness::Point(c) => vec![point(*c)],
+        MarkWitness::Edge(p, l) => vec![Obs { incoming: Some(*p), ..point(Cut::Before(*l)) }],
+        MarkWitness::Route { from, avoid, at } => vec![Obs { route: Some((*from, avoid.clone())), ..point(*at) }],
+        MarkWitness::Span { from, to } if !from.is_empty() => {
+            from.iter().map(|c| Obs { stops: to.clone(), span: true, ..point(*c) }).collect()
         }
-        MarkWitness::Span { .. } => vec![],
-        MarkWitness::Union(ws) => ws.iter().flat_map(observations).collect(),
+        MarkWitness::Union(ws) if !ws.is_empty() => ws.iter().flat_map(observations).collect(),
+        _ => vec![Obs { unresolved: true, ..point(Cut::Before(rustc_middle::mir::START_BLOCK.start_location())) }],
     }
 }
 #[derive(Clone, Hash, Eq, PartialEq)]
@@ -123,6 +147,7 @@ struct Key<S> {
     ph: Phase,
     state: State<S>,
     known: KnownConsts,
+    route: bool,
 }
 #[derive(Default)]
 struct Node {
@@ -142,10 +167,29 @@ struct Product<S> {
     keys: Vec<Key<S>>,
     nodes: Vec<Node>,
     postorder: Vec<usize>,
+    pred: Vec<Vec<usize>>,
+    component: Vec<usize>,
+    cutoff: bool,
 }
 
 fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Product<M::S>> {
+    // A prefix outside this reverse closure cannot select the cut.
+    let mut pred = vec![vec![]; g.blocks.len()];
+    for (i, b) in g.blocks.iter().enumerate() {
+        for &(_, to) in &b.exits {
+            pred[to.index()].push(i)
+        }
+    }
+    let mut reachable = vec![false; pred.len()];
+    let mut stack = vec![obs.start.at().block.index()];
+    while let Some(i) = stack.pop() {
+        if !std::mem::replace(&mut reachable[i], true) {
+            stack.extend_from_slice(&pred[i])
+        }
+    }
+    let mut cutoff = false;
     let start = Key {
+        route: false,
         at: rustc_middle::mir::START_BLOCK.start_location(),
         via: None,
         ph: Phase::Before,
@@ -154,10 +198,12 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
     };
     let mut ids = HashMap::from([(start.clone(), 0)]);
     let mut keys = vec![start];
-    let mut nodes = vec![];
+    let mut nodes: Vec<Node> = vec![];
     while nodes.len() < keys.len() {
-        if keys.len() > budget.nodes {
-            return None;
+        if nodes.len() >= budget.nodes {
+            cutoff = true;
+            nodes.push(Node { end: UNKNOWN, ..Node::default() });
+            continue;
         }
         let k = keys[nodes.len()].clone();
         let at = k.at;
@@ -168,13 +214,13 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 State::Done(v) => *v,
             };
         }
-        let can_select = k.ph == Phase::Before && obs.matches(at, k.via);
+        let can_select = k.ph == Phase::Before && obs.matches(at, k.via) && (obs.route.is_none() || k.route);
         for select in [false, true].into_iter().filter(|s| !*s || can_select) {
             if can_select && !select && g.inner(at.block).is_none() {
                 continue; // the cut cannot recur
             }
             let active = select || k.ph != Phase::Before;
-            let span = !obs.stops.is_empty();
+            let span = obs.span;
             let after = select && matches!(obs.start, Cut::AfterNormal(_));
             let before = select && matches!(obs.start, Cut::Before(_));
             let step = |state: &State<M::S>, cut, via, ph| match state {
@@ -203,10 +249,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 k.ph
             };
             state = step(&state, Cut::At(at), k.via, ph);
-            // A hidden loop choice may decide early, while an equally
-            // labelled path still needs a later test. Retain both suffixes
-            // there. In a DAG every earlier choice can itself be labelled.
-            if active && !after && g.loops.is_empty() {
+            if active && !after {
                 if let State::Done(answer) = state {
                     n.end |= answer;
                     continue;
@@ -215,7 +258,10 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             let mut terminal = true;
             for (value, to) in g.edges(at) {
                 terminal = false;
-                let normal = !matches!(value, Unwind | Imaginary | CoroutineDrop);
+                if !active && !reachable[to.block.index()] {
+                    continue;
+                }
+                let normal = value.normal();
                 if after && !normal {
                     continue;
                 }
@@ -224,11 +270,14 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 };
                 if to.statement_index == 0 {
                     let live = &g.block(to).live;
-                    known.values.retain(|k, _| live.contains(k));
-                    known.origins.retain(|d, s| live.contains(d) && live.contains(s));
+                    known.retain(|k| live.contains(&k));
                 }
                 let via = Some((at, value));
-                let state = if after { step(&state, Cut::AfterNormal(at), via, Phase::Inside) } else { state.clone() };
+                let state = if after || ph == Phase::Inside && normal && obs.stops.contains(&Cut::AfterNormal(at)) {
+                    step(&state, Cut::AfterNormal(at), via, Phase::Inside)
+                } else {
+                    state.clone()
+                };
                 let stopped = ph == Phase::After
                     || (!after && obs.stops.contains(&Cut::At(at)))
                     || (normal && obs.stops.contains(&Cut::AfterNormal(at)));
@@ -239,14 +288,20 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 } else {
                     Phase::After
                 };
-                let next = Key { at: to, via, ph: next_ph, state, known };
+                let needs =
+                    obs.incoming.is_some() && to == obs.start.at() || matches!(&state,State::Live(s) if m.needs_via(s));
+                let route = !active && obs.advance(k.route, at, value, to);
+                let next = Key { at: to, via: via.filter(|_| needs), ph: next_ph, state, known, route };
                 let id = *ids.entry(next.clone()).or_insert_with(|| {
                     keys.push(next);
                     keys.len() - 1
                 });
                 n.edges.push(ArcStep { to: id, value, select });
             }
-            if active && terminal && !after {
+            if active && terminal && (!after || g.block(at).returns) {
+                if after || ph == Phase::Inside && g.block(at).returns && obs.stops.contains(&Cut::AfterNormal(at)) {
+                    state = step(&state, Cut::AfterNormal(at), None, Phase::Inside)
+                }
                 n.end |= match state {
                     State::Done(b) => b,
                     State::Live(s) => verdict(m.at_end(&s)),
@@ -278,6 +333,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
     // Kosaraju's reverse pass. An order-dependent fallback is unknown,
     // never evidence of two different concrete outcomes.
     seen.fill(0);
+    let mut components = vec![0; nodes.len()];
     for &root in postorder.iter().rev() {
         if seen[root] != 0 {
             continue;
@@ -290,6 +346,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 continue;
             }
             seen[i] = 1;
+            components[i] = root;
             component.push(i);
             mask |= nodes[i].fallback;
             todo.extend(pred[i].iter().copied());
@@ -300,6 +357,10 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             }
         }
     }
+    propagate(&mut nodes, &pred);
+    Some(Product { keys, nodes, pred, postorder, component: components, cutoff })
+}
+fn propagate(nodes: &mut [Node], pred: &[Vec<usize>]) {
     let mut queue = VecDeque::new();
     for (i, n) in nodes.iter_mut().enumerate() {
         n.mask = n.end | n.cycle;
@@ -316,23 +377,28 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             }
         }
     }
-    Some(Product { keys, nodes, postorder })
 }
-
 impl<S> Product<S> {
     /// Intern equivalent decision subtrees in postorder. Unfinished
     /// backedges are distinct anchors. We only suppress a guard, never
     /// jump over a selection, visit boundary or event. Retain a test in
     /// every history if any context needs it (including replay inputs).
-    fn decisions(&self, events: &[Obs], inputs: &[&Support]) -> BTreeSet<Location> {
+    fn decisions(&self, events: &[Obs], inputs: &[&Support]) -> (BTreeSet<Location>, BTreeSet<usize>) {
+        let mut fold = BTreeSet::new();
+        let mut heads = vec![None; self.nodes.len()];
         let mut keep = BTreeSet::new();
         for g in inputs.iter().flat_map(|s| &s.atoms).flat_map(|a| &a.guards) {
-            if let Guard::Edge { at, .. } | Guard::LatchExit { at, .. } | Guard::Skipped { at, .. } = g {
+            if let Guard::Edge { at, .. }
+            | Guard::LatchAgain { at, .. }
+            | Guard::LatchExit { at, .. }
+            | Guard::Skipped { at, .. } = g
+            {
                 keep.insert(*at);
             }
         }
         let mut classes: Vec<usize> = (8..self.nodes.len() + 8).collect();
         let mut intern = HashMap::new();
+        let mut exceptional = HashMap::new();
         for &i in &self.postorder {
             let k = &self.keys[i];
             let n = &self.nodes[i];
@@ -353,113 +419,69 @@ impl<S> Product<S> {
             }
             if event || keep.contains(&k.at) || n.cycle != 0 && next.is_empty() {
                 let id = intern.len() + self.nodes.len() + 8;
-                classes[i] = *intern.entry((k.at, event, n.end, n.cycle, next)).or_insert(id);
+                heads[i] = Some(k.at);
+                let identity = (!events.is_empty() || !inputs.is_empty()).then_some(k.at);
+                // Two consecutive fallible operations with the same
+                // exceptional continuation have the verdict tree of one:
+                // either both return, or the common unwind arm wins.
+                let call = match next.as_slice() {
+                    [(Normal, false, ok), (Unwind, false, err)] if identity.is_none() && n.cycle == 0 && n.end == 0 => {
+                        Some((*ok, *err))
+                    }
+                    _ => None,
+                };
+                if let Some((ok, err)) = call {
+                    if exceptional.get(&ok) == Some(&err) {
+                        classes[i] = ok;
+                        continue;
+                    }
+                }
+                classes[i] = *intern.entry((identity, event, n.end, n.cycle, next)).or_insert(id);
+                if let Some((_, err)) = call {
+                    exceptional.insert(classes[i], err);
+                }
             } else if let Some(e) = next.first() {
+                let mut sites = n.edges.iter().filter(|a| self.nodes[a.to].mask != 0).map(|a| heads[a.to]);
+                let head = sites.next().flatten();
+                // Equal verdict trees at different calls have no common
+                // MIR test to name. Keep their witnessed aggregate.
+                if inputs.is_empty() && events.is_empty() && sites.any(|h| h != head) {
+                    fold.insert(i);
+                }
+                heads[i] = head;
                 classes[i] = e.2
             } else {
                 classes[i] = n.mask as usize
             }
         }
-        keep
+        (keep, fold)
     }
 }
 
-/// Labels never participate in product-state equality. Keep only the
-/// innermost enclosing loop. Leave its guards behind on outer re-entry.
-#[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
-struct History {
-    guards: Vec<Guard>,
-    back: bool,
-    ahead: u8,
-    events: BTreeSet<u32>,
-}
-impl History {
-    fn edge(
-        &mut self,
-        g: &Graph,
-        lp: Option<LoopId>,
-        at: Location,
-        to: Location,
-        v: BranchValue,
-        before: bool,
-        keep: bool,
-    ) {
-        if at.block == to.block && at.statement_index < to.statement_index {
-            return;
-        }
-        let b = g.block(at);
-        let inner = g.inner(at.block);
-        if let Some(l) = lp {
-            let members = &g.loops[&l];
-            if before && !members.contains(&at.block) && members.contains(&to.block) {
-                self.back = false;
-                self.events.clear();
-                self.guards.retain(|x| matches!(x, Guard::Edge { epoch: Epoch::Outside, .. }));
-            }
-            // Reaching an inner loop again via an outer backedge starts an
-            // unrelated invocation, even if its header number is the same.
-            if !before && !members.contains(&at.block) {
-                self.ahead = 2;
-            }
-            if members.contains(&at.block) && to.block == l.0 {
-                if keep && b.exits.iter().filter(|(_, t)| members.contains(t)).count() > 1 && self.ahead < 2 {
-                    let visit = if self.ahead == 0 { Visit::Current } else { Visit::Next };
-                    self.guards.push(Guard::Edge { at, value: v, epoch: Epoch::In(l, visit) });
-                }
-                if before {
-                    self.back = true;
-                    self.events.clear();
-                    self.guards.retain_mut(|guard| match guard {
-                        Guard::Edge { epoch: Epoch::Outside, .. } => true,
-                        Guard::Edge { epoch, .. } if *epoch == Epoch::In(l, Visit::Current) => {
-                            *epoch = Epoch::In(l, Visit::Prev);
-                            true
-                        }
-                        _ => false,
-                    });
-                    self.guards.push(Guard::LatchAgain { lp: l, visit: Visit::Prev });
-                } else {
-                    if self.ahead < 2 {
-                        self.guards.push(Guard::LatchAgain {
-                            lp: l,
-                            visit: if self.ahead == 0 { Visit::Current } else { Visit::Next },
-                        })
-                    }
-                    self.ahead = (self.ahead + 1).min(2);
-                }
-                return;
-            }
-        }
-        if b.exits.len() < 2 {
-            return;
-        }
-        let epoch = match inner {
-            None => Epoch::Outside,
-            Some(l) if Some(l) == lp && self.ahead < 2 => {
-                let visit = if self.ahead == 0 { Visit::Current } else { Visit::Next };
-                if !g.loops[&l].contains(&to.block) {
-                    self.guards.push(Guard::LatchExit { lp: l, visit, at, value: v });
-                    return;
-                }
-                if b.exits.iter().filter(|(_, t)| g.loops[&l].contains(t)).count() == 1 {
-                    return;
-                }
-                Epoch::In(l, visit)
-            }
-            _ => return,
-        };
-        if keep {
-            self.guards.push(Guard::Edge { at, value: v, epoch })
-        }
-    }
-}
+/// A suffix contains only visible decisions. Before the selection, `back`
+/// counts header crossings going backwards (older visits saturate at 2).
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
 pub(super) struct Row {
     pub guards: Vec<Guard>,
     pub mask: u8,
     pub events: BTreeSet<u32>,
+    pub back: u8,
+    /// An unfinished trace is never evidence that a test was skipped.
+    pub open: bool,
 }
-/// A full replay (used by refine and event rebase) retains decisions even
-/// beyond a uniform answer. A query needs only its mixed subtrees.
+impl Row {
+    fn leaf(mask: u8, open: bool) -> Self {
+        Self { guards: vec![], mask, events: BTreeSet::new(), back: 0, open }
+    }
+}
+#[derive(Default)]
+struct Work {
+    labels: usize,
+    cutoff: bool,
+}
+/// Build the reverse graph of product nodes, lifting only the post-cut
+/// visit (current, next, later). Propagate distinct suffixes to predecessors
+/// to a fixed point. In particular, a reconverging prefix is never cloned.
 fn labels<S>(
     p: &Product<S>,
     g: &Graph,
@@ -467,91 +489,186 @@ fn labels<S>(
     events: Option<&[Obs]>,
     inputs: &[&Support],
     limit: usize,
-) -> Option<Vec<Row>> {
-    let keep = p.decisions(events.unwrap_or_default(), inputs);
-    let mut rows = vec![];
+    work: &mut Work,
+) -> Vec<Row> {
     let lp = g.inner(obs.start.at().block);
-    let mut stack = vec![(0, History::default(), false)];
-    let mut seen = HashSet::new();
-    let mut active = HashSet::new();
-    while let Some((i, mut h, leave)) = stack.pop() {
-        let n = &p.nodes[i];
-        let k = &p.keys[i];
-        if leave {
-            active.remove(&(i, h));
+    let replay = events.is_some();
+    let events = events.unwrap_or_default();
+    let (keep, fold) = p.decisions(events, inputs);
+    let stride = if lp.is_some() { 3 } else { 1 };
+    let size = p.nodes.len() * stride;
+    let mut pred = vec![vec![]; size];
+    let mut queue = VecDeque::new();
+    let mut seen = vec![false; size];
+    let mut stack = vec![0];
+    let mut charged = 0;
+    while let Some(id) = stack.pop() {
+        let (i, ahead) = (id / stride, id % stride);
+        let (n, k) = (&p.nodes[i], &p.keys[i]);
+        if n.mask == 0 || std::mem::replace(&mut seen[id], true) {
             continue;
         }
-        if n.mask == 0 {
-            continue;
-        }
-        if !seen.insert((i, h.clone())) {
-            if k.ph != Phase::Before && active.contains(&(i, h.clone())) {
-                // An infinite walk in the labeled product: the cycle can repeat
-                // without changing any label. The SCC supplied its end verdict.
-                rows.push(Row { guards: h.guards, events: h.events, mask: n.cycle });
-            }
-            continue;
-        }
-        if seen.len() > limit {
-            return None;
-        }
-        active.insert((i, h.clone()));
-        stack.push((i, h.clone(), true));
-        if let Some(events) = events {
-            for (j, event) in events.iter().enumerate() {
-                if h.ahead == 0 && event.matches(k.at, k.via) && !matches!(event.start, Cut::AfterNormal(_)) {
-                    h.events.insert(j as u32);
-                }
-            }
-        }
-        let complete = events.is_none() && g.loops.is_empty() && n.mask.count_ones() == 1;
-        if n.end != 0 || complete {
-            let mut gs = h.guards.clone();
-            if k.ph == Phase::Before && !complete {
+        let complete = !replay && g.loops.is_empty() && (fold.contains(&i) || n.mask.count_ones() == 1);
+        if complete || n.end != 0 {
+            let mut row = Row::leaf(
+                if complete { n.mask } else { n.end },
+                complete || !g.edges(k.at).next().is_none() || n.end == UNKNOWN,
+            );
+            if k.ph == Phase::Before {
                 if let Some(l) = lp {
-                    gs.insert(0, if h.back { Guard::EnteredBackedge(l) } else { Guard::EnteredInitial(l) })
+                    row.guards.push(Guard::EnteredInitial(l))
                 }
             }
-            rows.push(Row { guards: gs, events: h.events.clone(), mask: if complete { n.mask } else { n.end } });
+            queue.push_back((id, row));
             if complete {
                 continue;
             }
         }
-        for e in n.edges.iter().rev() {
+        if charged >= limit && n.mask.count_ones() > 1 {
+            work.cutoff = true;
+            queue.push_back((id, Row::leaf(UNKNOWN, true)));
+            continue;
+        }
+        charged += 1;
+        for &e in &n.edges {
             if p.nodes[e.to].mask == 0 {
                 continue;
             }
-            let mut next = h.clone();
-            if e.select {
-                if let Some(l) = lp {
-                    next.guards.insert(0, if h.back { Guard::EnteredBackedge(l) } else { Guard::EnteredInitial(l) })
-                }
-            }
-            if let Some(events) = events {
-                for (j, event) in events.iter().enumerate() {
-                    if h.ahead == 0
-                        && event.start == Cut::AfterNormal(k.at)
-                        && !matches!(e.value, Imaginary | Unwind | CoroutineDrop)
-                    {
-                        next.events.insert(j as u32);
+            let to = p.keys[e.to].at;
+            let mut next = ahead;
+            if let Some(l) = lp {
+                if k.ph != Phase::Before || e.select {
+                    if !g.loops[&l].contains(&to.block) {
+                        next = 2
+                    } else if to == l.0.start_location() {
+                        next = (ahead + 1).min(2)
                     }
                 }
             }
-            if keep.contains(&k.at) || lp.is_some() {
-                next.edge(
-                    g,
-                    lp,
-                    k.at,
-                    p.keys[e.to].at,
-                    e.value,
-                    k.ph == Phase::Before && !e.select,
-                    keep.contains(&k.at),
-                );
+            let child = e.to * stride + next;
+            pred[child].push((id, e));
+            stack.push(child);
+            // Only a cycle that can repeat with the visit unchanged
+            // supplies a terminal suffix. Seed at its actual backedge.
+            if n.cycle != 0
+                && next == ahead
+                && p.nodes[e.to].cycle != 0
+                && to.statement_index == 0
+                && g.loops.get(&LoopId(to.block)).is_some_and(|bs| bs.contains(&k.at.block))
+                && p.component[i] == p.component[e.to]
+            {
+                queue.push_back((id, Row::leaf(n.cycle, false)));
             }
-            stack.push((e.to, next, false))
         }
     }
-    Some(rows)
+    let mut memo = HashSet::new();
+    let mut out = vec![];
+    let mut overflow = vec![false; size];
+    while let Some((mut id, mut row)) = queue.pop_front() {
+        // Linear stretches have no label of their own. Forward their
+        // suffix unchanged to the closest decision, event or merge.
+        if g.loops.is_empty() {
+            while id != 0 && pred[id].len() == 1 {
+                let at = p.keys[id].at;
+                if events.iter().any(|o| o.start.at() == at) {
+                    break;
+                }
+                let parent = pred[id][0].0;
+                let prev = p.keys[parent].at;
+                if keep.contains(&prev) || events.iter().any(|o| o.start.at() == prev) {
+                    break;
+                }
+                id = parent;
+            }
+        }
+        let (i, ahead) = (id / stride, id % stride);
+        let k = &p.keys[i];
+        if ahead == 0 && row.back == 0 {
+            for (j, o) in events.iter().enumerate() {
+                if o.matches(k.at, k.via) && (!matches!(o.start, Cut::AfterNormal(_)) || g.block(k.at).returns) {
+                    row.events.insert(j as u32);
+                }
+            }
+        }
+        if !memo.insert((id, row.clone())) {
+            continue;
+        }
+        if work.labels >= limit && id != 0 {
+            work.cutoff = true;
+            if std::mem::replace(&mut overflow[id], true) {
+                continue;
+            }
+            row = Row::leaf(UNKNOWN, true);
+        }
+        if work.labels < limit {
+            work.labels += 1;
+        }
+        if id == 0 {
+            out.push(row);
+            continue;
+        }
+        for &(parent, e) in &pred[id] {
+            let (j, lap) = (parent / stride, parent % stride);
+            let prev = &p.keys[j];
+            let at = prev.at;
+            let mut r = row.clone();
+            let before = prev.ph == Phase::Before && !e.select;
+            let mut guard = None;
+            let branch = g.block(at).steps.len() == at.statement_index + 1 && g.block(at).exits.len() > 1;
+            let retain = branch && keep.contains(&at);
+            if let Some(l) = lp {
+                let members = &g.loops[&l];
+                if before && !members.contains(&at.block) && members.contains(&k.at.block) {
+                    r.back = 2
+                }
+                let again = k.at == l.0.start_location() && members.contains(&at.block);
+                if before && again && r.back < 2 {
+                    r.back = (r.back + 1).min(2);
+                    for x in &mut r.guards {
+                        if *x == Guard::EnteredInitial(l) {
+                            *x = Guard::EnteredBackedge(l)
+                        }
+                    }
+                }
+                let visit = if before {
+                    [Some(Visit::Current), Some(Visit::Prev), None][r.back as usize]
+                } else {
+                    [Some(Visit::Current), Some(Visit::Next), None][lap]
+                };
+                if let Some(visit) = visit {
+                    if again {
+                        guard = Some(Guard::LatchAgain { lp: l, visit, at, value: e.value });
+                    } else if branch && g.inner(at.block) == lp {
+                        if !members.contains(&k.at.block) {
+                            guard = Some(Guard::LatchExit { lp: l, visit, at, value: e.value });
+                        } else if retain {
+                            guard = Some(Guard::Edge { epoch: Epoch::In(l, visit), at, value: e.value });
+                        }
+                    }
+                }
+            }
+            if retain && g.inner(at.block).is_none() {
+                guard = Some(Guard::Edge { epoch: Epoch::Outside, at, value: e.value })
+            }
+            if let Some(guard) = guard {
+                r.guards.insert(0, guard)
+            }
+            if e.select {
+                if let Some(l) = lp {
+                    r.guards.insert(0, Guard::EnteredInitial(l))
+                }
+            }
+            if lap == 0 && r.back == 0 && e.value.normal() {
+                for (j, o) in events.iter().enumerate() {
+                    if o.start == Cut::AfterNormal(at) {
+                        r.events.insert(j as u32);
+                    }
+                }
+            }
+            queue.push_back((parent, r));
+        }
+    }
+    out
 }
 
 struct Trace;
@@ -565,51 +682,102 @@ impl Monitor for Trace {
         true
     }
 }
-pub(super) fn replay(cfg: &Cfg, o: &Obs, events: &[Obs], inputs: &[&Support]) -> Option<Vec<Row>> {
-    let b = Budget::default();
-    if !o.valid(&cfg.0) || !cfg.0.reducible() {
+pub(super) fn replay(cfg: &Cfg, o: &Obs, events: &[Obs], inputs: &[&Support], out: &mut Support) -> Option<Vec<Row>> {
+    if !o.valid(&cfg.0) || events.iter().any(|s| s.route.is_some() || !s.valid(&cfg.0)) {
+        out.invalid += 1;
         return None;
     }
-    labels(&product(&cfg.0, o, &Trace, b)?, &cfg.0, o, Some(events), inputs, b.labels)
+    if !cfg.0.reducible() {
+        out.irreducible += 1;
+        return None;
+    }
+    let b = out.budget;
+    let p = product(&cfg.0, o, &Trace, b)?;
+    let mut work = Work::default();
+    let rows = labels(&p, &cfg.0, o, Some(events), inputs, b.labels, &mut work);
+    out.nodes += p.nodes.len().min(b.nodes);
+    out.labels += work.labels;
+    out.cutoffs += usize::from(work.cutoff || p.cutoff);
+    Some(rows)
 }
 /// A missing graph or unresolved mark is unknown. A valid unreachable
 /// observation has empty support. A cutoff cannot become a universal.
 pub fn solve<M: Monitor>(facts: &BodyFacts, dom: &Domain, m: &M, budget: Budget) -> Support {
     let Some(cfg) = facts.cfgs[dom.view as usize].as_ref() else {
-        return Support::unresolved();
+        return Support::missing(dom);
     };
     if dom.body != BodyId::new(facts.def_id, facts.func.clone()) {
-        return Support::unresolved();
-    }
-    let obs = observations(&dom.witness);
-    if obs.is_empty() {
-        return Support::unresolved();
+        return Support::missing(dom);
     }
     let mut out = Support::new(cfg, dom);
-    for (i, o) in obs.iter().enumerate() {
+    out.budget = budget;
+    for (i, o) in observations(&dom.witness).iter().enumerate() {
         let id = i as u32;
-        if !o.valid(&cfg.0) {
+        if !o.valid(&cfg.0) || o.span != (dom.window == Window::Throughout) {
+            out.invalid += 1;
             out.push(id, vec![], UNKNOWN);
             continue;
         }
-        let Some(p) = product(&cfg.0, o, m, budget) else {
-            out.cutoffs += 1;
-            out.push(id, vec![], UNKNOWN);
-            continue;
-        };
-        match p.nodes[0].mask {
-            0 => {}
-            YES | NO => out.push(id, vec![], p.nodes[0].mask),
-            mixed if !cfg.0.reducible() => out.push(id, vec![], mixed),
-            _ => {
-                if let Some(rows) = labels(&p, &cfg.0, o, None, &[], budget.labels) {
-                    out.partition(id, &rows)
-                } else {
-                    out.cutoffs += 1;
-                    out.push(id, vec![], UNKNOWN)
-                }
-            }
-        }
+        let p = product(&cfg.0, o, m, budget).unwrap();
+        emit(&p, cfg, o, id, &mut out);
     }
     out
+}
+fn emit<S>(p: &Product<S>, cfg: &Cfg, o: &Obs, id: u32, out: &mut Support) {
+    let budget = out.budget;
+    out.nodes += p.nodes.len().min(budget.nodes);
+    let mut work = Work::default();
+    let old = out.cutoffs;
+    match p.nodes[0].mask {
+        0 => {}
+        YES | NO | UNKNOWN => out.push(id, vec![], p.nodes[0].mask),
+        mixed if !cfg.0.reducible() => {
+            out.irreducible += 1;
+            out.push(id, vec![], mixed)
+        }
+        _ => {
+            let rows = labels(&p, &cfg.0, o, None, &[], budget.labels, &mut work);
+            out.labels += work.labels;
+            out.partition(id, &rows)
+        }
+    }
+    if p.cutoff || work.cutoff {
+        out.cutoffs = old + 1
+    }
+}
+/// Test-only batch of point queries that all decide on selection.
+/// The monitor carries the reaching seed bits. The prefix graph and SCC
+/// decomposition are shared, verdict propagation and partitioning are per bit.
+#[cfg(test)]
+pub(super) fn batch<M: Monitor>(
+    cfg: &Cfg,
+    d: &Domain,
+    m: &M,
+    n: usize,
+    bits: impl Fn(&M::S, Option<(Location, BranchValue)>) -> u64,
+) -> Vec<Support> {
+    let o = &observations(&d.witness)[0];
+    let mut p = product(&cfg.0, o, m, Budget::default()).unwrap();
+    let answers: Vec<_> = p
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.end == YES)
+        .map(|(i, _)| {
+            let k = &p.keys[i];
+            let State::Live(s) = &k.state else { unreachable!() };
+            (i, bits(s, k.via))
+        })
+        .collect();
+    (0..n)
+        .map(|bit| {
+            for &(i, b) in &answers {
+                p.nodes[i].end = verdict(b & (1 << bit) != 0);
+            }
+            propagate(&mut p.nodes, &p.pred);
+            let mut out = Support::new(cfg, d);
+            emit(&p, cfg, o, 0, &mut out);
+            out
+        })
+        .collect()
 }

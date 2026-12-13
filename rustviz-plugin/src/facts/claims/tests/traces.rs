@@ -8,6 +8,7 @@ use mir::{
 
 #[derive(Default)]
 pub(super) struct Action {
+    pub fields: BTreeSet<(Local, Vec<usize>)>,
     pub reads: BTreeSet<Local>,
     pub write: Option<Local>,
     pub dead: Option<Local>,
@@ -32,6 +33,17 @@ impl<'tcx> Visitor<'tcx> for Action {
         {
             self.reads.insert(p.local);
         }
+        if c.is_use() && !matches!(c, MutatingUse(M::Store | M::Call | M::AsmOutput | M::Drop)) {
+            let mut path = Vec::new();
+            for proj in p.projection {
+                if let mir::ProjectionElem::Field(i, _) = proj {
+                    path.push(i.index())
+                }
+            }
+            if path.len() == p.projection.len() {
+                self.fields.insert((p.local, path));
+            }
+        }
         for proj in p.projection {
             if let mir::ProjectionElem::Index(index) = proj {
                 self.reads.insert(index);
@@ -55,6 +67,8 @@ fn operand(op: &Operand<'_>) -> Option<Value> {
 }
 pub(super) struct Block {
     pub len: usize,
+    pub returns: bool,
+    pub cleanup: bool,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     test: Option<Value>,
     cases: Vec<u128>,
@@ -64,28 +78,37 @@ pub(super) struct Graph {
     pub loops: BTreeMap<LoopId, BTreeSet<BasicBlock>>,
     pub actions: BTreeMap<Location, Action>,
     excluded: BTreeSet<Local>,
+    relevant: BTreeSet<Local>,
     bools: BTreeSet<Local>,
     pub view: View,
 }
-fn dead(body: &mir::Body<'_>, mut bb: BasicBlock) -> bool {
-    for _ in 0..=8 {
-        if body[bb].statements.iter().any(|s| {
-            !matches!(
-                s.kind,
-                St::Nop | St::StorageLive(_) | St::StorageDead(_) | St::FakeRead(..) | St::PlaceMention(..)
-            )
-        }) {
-            return false;
+// Least fixed point of quiet predecessors of Unreachable. Unlike the
+// renderer this does not follow a bounded chain separately for each edge.
+fn dead(body: &mir::Body<'_>) -> BTreeSet<BasicBlock> {
+    let mut set = BTreeSet::new();
+    loop {
+        let n = set.len();
+        for (bb, b) in body.basic_blocks.iter_enumerated() {
+            if b.statements.iter().all(|s| {
+                matches!(
+                    s.kind,
+                    St::StorageLive(_) | St::StorageDead(_) | St::FakeRead(..) | St::PlaceMention(..) | St::Nop
+                )
+            }) && match b.terminator().kind {
+                Term::Unreachable => true,
+                Term::Goto { target } | Term::FalseEdge { real_target: target, .. } => set.contains(&target),
+                _ => false,
+            } {
+                set.insert(bb);
+            }
         }
-        match body[bb].terminator().kind {
-            Term::Unreachable => return true,
-            Term::Goto { target } | Term::FalseEdge { real_target: target, .. } => bb = target,
-            _ => return false,
+        if n == set.len() {
+            return set;
         }
     }
-    false
 }
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) -> Graph {
+    let dead = dead(body);
     let mut actions = BTreeMap::new();
     let mut excluded = BTreeSet::new();
     let mut blocks = vec![];
@@ -140,7 +163,14 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             a.write = destination.as_local();
         }
         actions.insert(at, a);
-        let mut block = Block { len: at.statement_index + 1, exits: vec![], cases: vec![], test: None };
+        let mut block = Block {
+            returns: matches!(term.kind, Term::Return),
+            cleanup: b.is_cleanup,
+            len: at.statement_index + 1,
+            exits: vec![],
+            cases: vec![],
+            test: None,
+        };
         if let Term::SwitchInt { discr, targets } = &term.kind {
             block.test = operand(discr);
             block.cases = targets.iter().map(|(i, _)| i).collect();
@@ -162,9 +192,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                     CoroutineDrop
                 }
                 _ if body[to].is_cleanup && !b.is_cleanup => Unwind,
+                Term::InlineAsm { targets, .. } if targets.len() > 1 => Asm(i as u32),
                 _ => Normal,
             };
-            if view == View::Borrowck || !(v == Imaginary || body[to].is_cleanup || dead(body, to)) {
+            if view == View::Borrowck || !(v == Imaginary || body[to].is_cleanup || dead.contains(&to)) {
                 block.exits.push((v, to));
             }
         }
@@ -199,59 +230,94 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         }
     }
     let bools = body.local_decls.iter_enumerated().filter_map(|(l, d)| d.ty.is_bool().then_some(l)).collect();
-    Graph { blocks, loops, actions, excluded, bools, view }
+    // An unrelated shifting register (e.g. six Option stores in
+    // rv3_facts_review_1854) cannot prevent repetition of a control path.
+    let mut relevant = BTreeSet::new();
+    let mut pending: Vec<_> = blocks.iter().filter_map(|b| b.test).collect();
+    while let Some(v) = pending.pop() {
+        if let Value::Source(k) = v {
+            if relevant.insert(k) {
+                pending.extend(actions.values().filter(|a| a.write == Some(k)).filter_map(|a| a.set))
+            }
+        }
+    }
+    Graph { blocks, loops, actions, excluded, relevant, bools, view }
 }
 
-// Interpret the whole path, retaining even locals with no future tests.
+// A path-local store of symbolic expressions. Each fresh input gets
+// a symbol. A branch adds a constraint to that symbol, even after the
+// originating local dies. Renumber only for equality at cycle headers.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct Env(BTreeMap<Local, Value>);
+pub(super) struct Env {
+    slots: BTreeMap<Local, usize>,
+    symbols: Vec<Constraint>,
+}
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Constraint {
+    exact: Option<u128>,
+    forbidden: BTreeSet<u128>,
+}
 impl Env {
+    fn symbol(&mut self, g: &Graph, v: Value) -> usize {
+        let fresh = self.symbols.len();
+        if let Value::Source(l) = v {
+            if !g.excluded.contains(&l) {
+                if let Some(i) = self.slots.get(&l) {
+                    return *i;
+                }
+                self.slots.insert(l, fresh);
+            }
+        }
+        self.symbols
+            .push(Constraint { exact: if let Value::Bits(n) = v { Some(n) } else { None }, ..Constraint::default() });
+        fresh
+    }
     pub fn block(&self, g: &Graph, bb: BasicBlock, branch: BranchValue) -> Option<Self> {
         if g.view == View::Borrowck {
             return Some(Self::default());
         }
-        let mut env = self.0.clone();
+        let mut env = self.clone();
         let b = &g.blocks[bb.index()];
         for i in 0..b.len {
             let a = &g.actions[&loc(bb.index(), i)];
-            let resolve = |v| match v {
-                Value::Source(k) if g.excluded.contains(&k) => None,
-                Value::Source(k) if matches!(env.get(&k), Some(Value::Bits(_))) => Some(env[&k]),
-                _ => Some(v),
-            };
-            let set = a.set.and_then(resolve);
-            if i + 1 == b.len {
-                match b.test.and_then(resolve) {
-                    Some(Value::Bits(n)) => {
-                        if branch != if b.cases.contains(&n) { Case(n) } else { Otherwise } {
-                            return None;
-                        }
-                    }
-                    Some(Value::Source(k)) => {
-                        let value = match branch {
-                            Case(n) => Some(n),
-                            Otherwise if g.bools.contains(&k) && b.cases.len() == 1 => Some(1 - b.cases[0]),
-                            _ => None,
-                        };
-                        if let Some(n) = value {
-                            if let Some(Value::Source(src)) = env.insert(k, Value::Bits(n)) {
-                                env.insert(src, Value::Bits(n));
-                            }
-                        }
-                    }
+            let rhs = a.set.map(|v| env.symbol(g, v));
+            if let Some(test) = b.test.filter(|_| i + 1 == b.len) {
+                let id = env.symbol(g, test);
+                let c = &mut env.symbols[id];
+                match branch {
+                    Case(n) if c.exact.is_some_and(|k| k != n) => return None,
+                    Case(n) => c.exact = Some(n),
+                    Otherwise => c.forbidden.extend(&b.cases),
                     _ => {}
                 }
+                if c.exact.is_some_and(|n| c.forbidden.contains(&n))
+                    || matches!(test,Value::Source(k) if g.bools.contains(&k))
+                        && (0..2).all(|n| c.forbidden.contains(&n))
+                {
+                    return None;
+                }
             }
-            for dead in a.kills.iter().copied().chain(a.dead) {
-                env.remove(&dead);
-                env.retain(|_, v| *v != Value::Source(dead));
+            for l in a.kills.iter().copied().chain(a.dead) {
+                env.slots.remove(&l);
             }
-            if let (Some(k), Some(v)) = (a.write, set) {
-                if !g.excluded.contains(&k) && !matches!(v,Value::Source(src) if a.kills.contains(&src)) {
-                    env.insert(k, v);
+            if let (Some(k), Some(id)) = (a.write, rhs) {
+                if !g.excluded.contains(&k) {
+                    env.slots.insert(k, id);
                 }
             }
         }
-        Some(Self(env))
+        let mut canonical = Self::default();
+        let mut ids = BTreeMap::new();
+        for (k, id) in env.slots {
+            if !g.relevant.contains(&k) {
+                continue;
+            }
+            let new = *ids.entry(id).or_insert_with(|| {
+                canonical.symbols.push(env.symbols[id].clone());
+                canonical.symbols.len() - 1
+            });
+            canonical.slots.insert(k, new);
+        }
+        Some(canonical)
     }
 }

@@ -115,7 +115,7 @@ fn indirect_latch() {
         let lp = LoopId(loc(1, 0).block);
         expect(
             &s,
-            vec![vec![Guard::LatchAgain { lp, visit: Visit::Current }]],
+            vec![vec![Guard::Edge { epoch: Epoch::In(lp, Visit::Current), at: loc(7, 0), value: Case(0) }]],
             vec![vec![Guard::LatchExit { lp, visit: Visit::Current, at: loc(7, 0), value: Otherwise }]],
         );
     })
@@ -308,6 +308,14 @@ fn direct_three_arm_latch() {
         let s = solve(f, &point_at(f, loc(3, 2)), &Hit(loc(7, 0), Phase::After), Budget::default());
         let one = Guard::Edge { epoch: Epoch::In(LoopId(head), Visit::Current), at: loc(3, 2), value: Case(1) };
         assert!(s.yes.iter().any(|&i| s.atoms[i].guards.contains(&one)), "{:?}", s.atoms);
+        let guards: Vec<_> = s.atoms.iter().flat_map(|a| &a.guards).copied().collect();
+        assert!(guards.contains(&Guard::LatchAgain {
+            lp: LoopId(head),
+            visit: Visit::Current,
+            at: loc(3, 2),
+            value: Case(0)
+        }));
+        assert!(!guards.iter().any(|g| matches!(g,Guard::Edge{at,value:Case(0),..} if *at==loc(3,2))));
         assert!(!s.no.is_empty());
     });
     assert!(found);

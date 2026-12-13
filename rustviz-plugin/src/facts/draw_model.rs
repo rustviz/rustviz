@@ -5506,7 +5506,7 @@ pub(crate) struct BodyModel {
     pub body_id: BodyId,
     /// Shared MIR topology for mapping per-place arrivals to join edges.
     #[serde(skip)]
-    pub(crate) arrival_cfg: Option<super::claims::Cfg>,
+    pub(crate) arrival_cfgs: [Option<super::claims::Cfg>; 4],
     /// hfix1 C4: which variables rustc counts as used after each row, and
     /// which hold each loan (`NllRows`).
     #[serde(skip)]

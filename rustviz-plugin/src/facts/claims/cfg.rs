@@ -26,6 +26,7 @@ pub(super) struct Graph {
 pub(super) struct Block {
     pub steps: Arc<[Effect]>,
     pub exits: Vec<(BranchValue, BasicBlock)>,
+    pub returns: bool,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
     /// Switch dependencies still observable at entry, before a kill.
@@ -119,10 +120,12 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             }
             _ => term
                 .successors()
-                .map(|b| {
+                .enumerate()
+                .map(|(i, b)| {
                     let value = match term.kind {
                         Term::Drop { drop: Some(d), .. } | Term::Yield { drop: Some(d), .. } if d == b => CoroutineDrop,
                         _ if body[b].is_cleanup && !data.is_cleanup => Unwind,
+                        Term::InlineAsm { ref targets, .. } if targets.len() > 1 => Asm(i as u32),
                         _ => Normal,
                     };
                     (value, b)
@@ -138,7 +141,14 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                 })
                 .collect();
             let cases = edges.iter().filter_map(|(v, _)| if let Case(x) = v { Some(*x) } else { None }).collect();
-            graph.push(Block { steps: steps.clone(), exits, switch, cases, live: BTreeSet::new() });
+            graph.push(Block {
+                returns: matches!(term.kind, Term::Return),
+                steps: steps.clone(),
+                exits,
+                switch,
+                cases,
+                live: BTreeSet::new(),
+            });
         }
     }
     loop {

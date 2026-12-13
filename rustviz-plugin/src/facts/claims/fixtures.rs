@@ -224,3 +224,81 @@ fn diamonds(f: fn() -> bool, c: bool) {
         }
     }
 }
+fn copied(c: bool) {
+    let t = c;
+    if c {
+        touch(1)
+    } else {
+        touch(2)
+    }
+    if t {
+        touch(3)
+    } else {
+        touch(4)
+    }
+}
+fn excluded(c: u8) {
+    if let 7 = c {
+        touch(1)
+    } else {
+        touch(2)
+    }
+    if let 7 = c {
+        touch(3)
+    } else {
+        touch(4)
+    }
+}
+fn skip_arm(c: bool) -> i32 {
+    let mut x = 1;
+    if c {
+        x = 2;
+    }
+    x
+}
+fn latch_name(a: bool, b: bool, c: bool, s: String) {
+    while a {
+        if b {
+            drop(s);
+            break;
+        }
+        if c {
+            continue;
+        }
+        break;
+    }
+}
+fn multi(f: fn() -> u8, h: fn() -> bool) {
+    loop {
+        match f() {
+            0 => while h() {},
+            1 => touch(1),
+            _ => break,
+        }
+    }
+}
+fn returns() {
+    return;
+}
+fn results(s: String, make: fn() -> String) {
+    let t = make();
+    drop(t);
+    drop(s);
+}
+fn checker(c: bool, mut x: String, y: String) {
+    let r = if c { &x } else { &y };
+    println!("{r}");
+}
+fn fields(p: (u32, u32)) {
+    let x = p.0;
+    let y = p.1;
+}
+fn old(mut x: i32, c: bool, f: fn() -> i32, s: String) {
+    if c {
+        x = f()
+    } else {
+        x = f()
+    };
+    touch(x);
+    drop(s)
+}

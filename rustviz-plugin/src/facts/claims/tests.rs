@@ -42,7 +42,12 @@ fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &mut BodyFacts) + Send) 
                 let b = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
                 let mut facts = crate::facts::table::tests::body(&tcx.def_path_str(id), 1, &[], vec![]);
                 facts.def_id = id.to_def_id();
+                let start = differential::cpu();
                 facts.cfgs = freeze(tcx, b);
+                let elapsed = differential::cpu() - start;
+                if std::env::var_os("RV3_CLAIMS_SHARD").is_some() {
+                    eprintln!("freeze_ns {}", elapsed.as_nanos())
+                }
                 self.0(tcx, &mut facts)
             }
             rustc_driver::Compilation::Stop
@@ -87,6 +92,7 @@ fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) 
 }
 #[derive(Default)]
 struct Access {
+    fields: BTreeSet<(Local, Vec<usize>)>,
     call: bool,
     reads: BTreeSet<Local>,
     write: Option<Local>,
@@ -95,6 +101,22 @@ struct Access {
 }
 type Accesses = BTreeMap<Location, Access>;
 impl<'tcx> Visitor<'tcx> for Access {
+    fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
+        if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
+            let fields: Option<Vec<_>> = p
+                .projection
+                .iter()
+                .map(|e| match e {
+                    mir::ProjectionElem::Field(f, _) => Some(f.index()),
+                    _ => None,
+                })
+                .collect();
+            if let Some(path) = fields {
+                self.fields.insert((p.local, path));
+            }
+        }
+        self.super_place(p, cx, at)
+    }
     fn visit_local(&mut self, l: Local, cx: PlaceContext, _: Location) {
         if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
             self.reads.insert(l);
@@ -137,6 +159,9 @@ fn accesses(body: &mir::Body<'_>) -> Accesses {
 struct Used<'a>(&'a Accesses, Local);
 impl Monitor for Used<'_> {
     type S = (BTreeSet<Local>, Option<(Local, bool)>);
+    fn needs_via(&self, s: &Self::S) -> bool {
+        s.1.is_some()
+    }
     fn init(&self) -> Self::S {
         (BTreeSet::new(), None)
     }
@@ -176,12 +201,40 @@ impl Monitor for Used<'_> {
         false
     }
 }
+/// Direct field reads additionally distinguish p.0 from p.1. The
+/// independent oracle checks prefix overlap, including a whole-place read.
+struct FieldUse<'a>(&'a Accesses, Local, &'a [usize]);
+impl Monitor for FieldUse<'_> {
+    type S = ();
+    fn init(&self) {}
+    fn needs_via(&self, _: &()) -> bool {
+        false
+    }
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, _: &()) -> Step<()> {
+        if let (Cut::At(at), Phase::After) = (cut, ph) {
+            let a = &self.0[&at];
+            if a.fields.iter().any(|(l, p)| *l == self.1 && (p.starts_with(self.2) || self.2.starts_with(p))) {
+                return Step::Yes;
+            }
+            if a.dead == Some(self.1) || !a.call && a.write == Some(self.1) {
+                return Step::No;
+            }
+        }
+        Step::Continue(())
+    }
+    fn at_end(&self, _: &()) -> bool {
+        false
+    }
+}
 /// Last whole-local assignment at join entry. Multiple equivalent seeds
 /// are allowed (the two moves of field 2 in three).
 struct Assigned<'a>(&'a Accesses, Local, Vec<Location>);
 impl Monitor for Assigned<'_> {
     // A pending call carries the answer on successful return.
     type S = (bool, Option<bool>);
+    fn needs_via(&self, s: &Self::S) -> bool {
+        s.1.is_some()
+    }
     fn init(&self) -> Self::S {
         (false, None)
     }
@@ -498,10 +551,10 @@ fn model_witnesses() {
             let stroke = MarkRef::Stroke { lane: LaneId(0), from: first, to: second };
             assert_eq!(
                 domain(&real, &model, stroke, View::Runtime, Window::Throughout).witness,
-                MarkWitness::Span { from: vec![Cut::AfterNormal(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
+                MarkWitness::Span { from: vec![Cut::Before(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
             );
             let (i, at) = model.arrow_records.iter().enumerate().find_map(|(i, r)| Some((i, r.at?))).unwrap();
-            assert_eq!(witness(&model, MarkRef::Arrow(ArrowId(i as u32))).1, MarkWitness::Point(Cut::At(at)));
+            assert_eq!(witness(&model, MarkRef::Arrow(ArrowId(i as u32))).1, MarkWitness::Edge(loc(0, 1), loc(1, 0)));
             let edge = model
                 .sites
                 .edges
@@ -538,4 +591,5 @@ fn holder_use_survives_the_call() {
     })
 }
 mod review;
+mod round3;
 mod traces;

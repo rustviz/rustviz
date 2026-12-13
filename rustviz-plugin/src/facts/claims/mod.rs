@@ -66,8 +66,18 @@ impl Cut {
 pub enum MarkWitness {
     Point(Cut),
     Edge(Location, Location),
-    Span { from: Vec<Cut>, to: Vec<Cut> },
+    Span {
+        from: Vec<Cut>,
+        to: Vec<Cut>,
+    },
     Union(Vec<MarkWitness>),
+    /// First arrival at a cut after a source with no intervening effect
+    /// on the place. Needed when paths merge before the target.
+    Route {
+        from: SegmentPoint,
+        avoid: BTreeSet<Location>,
+        at: Cut,
+    },
 }
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary
 /// edges and MIR unwind successors into cleanup, including paths ending
@@ -120,99 +130,146 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
 fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
     use SegmentPoint::*;
     let p = point(model, id)?;
-    let at = match p {
-        Before(l) | After(l) => l,
+    let effect = matches!(model.sites.get(id).origin, SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. });
+    Some(match p {
+        After(l) => Cut::AfterNormal(l),
+        Before(l) if effect && out => Cut::AfterNormal(l),
+        Before(l) => Cut::Before(l),
+        Edge { from, .. } if effect && !out => Cut::Before(from),
         Edge { .. } => return None,
-    };
-    // An effect has an input and an output. A control/terminal or
-    // stand-alone point already names a particular side.
-    let after = match model.sites.get(id).origin {
-        SiteOrigin::Control { .. } | SiteOrigin::Point { .. } | SiteOrigin::Terminal { .. } => {
-            matches!(p, After(_))
-        }
-        _ => out,
-    };
-    Some(if after { Cut::AfterNormal(at) } else { Cut::Before(at) })
+    })
 }
-/// Follow real paths from the source to the first entry of the destination
-/// block. A join can have several incoming terminators from the same arm.
-/// Never turn a draw-model adjacency into a fictitious single MIR step.
-fn arrival(cfg: &Cfg, from: SegmentPoint, target: Location) -> Option<MarkWitness> {
+/// Follow the source until the next effect on this place or the target.
+/// Propagate both possibilities, including paths bypassing the source.
+/// An incoming edge shared after a merge needs the extra path condition.
+fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<MarkWitness> {
     use SegmentPoint::*;
-    let start = match from {
-        Edge { from, to } if to == target || to.block == target.block => return Some(MarkWitness::Edge(from, to)),
-        Edge { to, .. } => to,
+    let start = point(model, source)?;
+    let dst = target.at();
+    let src = match start {
         Before(l) | After(l) => l,
+        Edge { to, .. } => to,
     };
-    if start.block == target.block && start.statement_index < target.statement_index {
-        return Some(MarkWitness::Edge(Location { statement_index: target.statement_index - 1, ..target }, target));
+    if !cfg.0.valid(src) || !cfg.0.valid(dst) {
+        return None;
     }
+    if src == dst {
+        return Some(match start {
+            Edge { from, to } => MarkWitness::Edge(from, to),
+            _ => MarkWitness::Point(target),
+        });
+    }
+    let stops: BTreeSet<_> = model
+        .sites
+        .of_place(model.sites.get(source).place)
+        .filter_map(|s| {
+            if let SiteOrigin::Effect { effect, .. } = s.origin {
+                let at = model.effect_ids[effect.0 as usize].0.occurrence.at;
+                if at != src && at != dst {
+                    return Some(at);
+                }
+            }
+            None
+        })
+        .collect();
+    let mut todo = vec![(rustc_middle::mir::START_BLOCK.start_location(), false)];
     let mut seen = BTreeSet::new();
-    let mut stack = vec![start.block];
-    let mut edges = vec![];
-    while let Some(bb) = stack.pop() {
-        if !seen.insert(bb) {
+    let mut reaches = [BTreeSet::new(), BTreeSet::new()];
+    while let Some((at, on)) = todo.pop() {
+        if !seen.insert((at, on)) {
             continue;
         }
-        let block = &cfg.0.blocks[bb.index()];
-        let at = Location { block: bb, statement_index: block.steps.len() - 1 };
-        for (_, to) in cfg.successors(at) {
-            if to.block == target.block {
-                if !edges.contains(&MarkWitness::Edge(at, to)) {
-                    edges.push(MarkWitness::Edge(at, to))
-                }
-            } else {
-                stack.push(to.block)
+        for (value, to) in cfg.successors(at) {
+            let selected = match start {
+                Edge { from, to: next } => at == from && to == next,
+                Before(l) => at == l,
+                After(l) => at == l && value.normal(),
+            };
+            let live = selected || on && at != dst && !stops.contains(&at);
+            if to == dst {
+                reaches[live as usize].insert(at);
             }
+            todo.push((to, live));
         }
     }
-    match edges.len() {
-        0 => None,
-        1 => edges.pop(),
-        _ => Some(MarkWitness::Union(edges)),
+    if reaches[1].is_empty() {
+        return None;
+    }
+    if !reaches[0].is_disjoint(&reaches[1]) || !matches!(target, Cut::Before(_)) {
+        return Some(MarkWitness::Route { from: start, avoid: stops, at: target });
+    }
+    let mut edges: Vec<_> = reaches[1].iter().map(|&a| MarkWitness::Edge(a, dst)).collect();
+    if edges.len() == 1 {
+        edges.pop()
+    } else {
+        Some(MarkWitness::Union(edges))
     }
 }
-fn locate(model: &BodyModel, mark: MarkRef) -> Option<MarkWitness> {
+fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
+    use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
     use MarkRef::*;
     use SegmentPoint::*;
     Some(match mark {
         DotInput(s) | DotEffect(s) | DotOutput(s) => match point(model, s)? {
-            Edge { from, to } => MarkWitness::Edge(from, to),
-            Before(l) | After(l) => MarkWitness::Point(match mark {
+            Edge { from, to } => match (&model.sites.get(s).origin, mark) {
+                (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotInput(_)) => {
+                    MarkWitness::Point(Cut::Before(from))
+                }
+                (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotEffect(_)) => {
+                    MarkWitness::Point(Cut::At(from))
+                }
+                _ => MarkWitness::Edge(from, to),
+            },
+            After(l) => MarkWitness::Point(Cut::AfterNormal(l)),
+            Before(l) => MarkWitness::Point(match mark {
                 DotInput(_) => Cut::Before(l),
                 DotOutput(_) => Cut::AfterNormal(l),
                 _ => Cut::At(l),
             }),
         },
         Arrival { site, incoming } => {
-            let edge = model.sites.edges.get(incoming.0 as usize)?;
-            if edge.to != site {
+            let e = model.sites.edges.get(incoming.0 as usize)?;
+            if e.to != site || e.role == FlowRole::Derived {
                 return None;
             }
             match point(model, site)? {
                 Edge { from, to } => MarkWitness::Edge(from, to),
-                Before(to) | After(to) => arrival(model.arrival_cfg.as_ref()?, point(model, edge.from)?, to)?,
+                _ if e.role == FlowRole::Within => {
+                    let mut cut = boundary(model, site, false)?;
+                    if matches!(model.sites.get(site).origin, SiteOrigin::Effect { .. }) {
+                        cut = Cut::At(cut.at())
+                    }
+                    MarkWitness::Point(cut)
+                }
+                _ => {
+                    arrival(model, model.arrival_cfgs[view as usize].as_ref()?, e.from, boundary(model, site, false)?)?
+                }
             }
         }
         Stroke { from, to, .. } => {
             MarkWitness::Span { from: vec![boundary(model, from, true)?], to: vec![boundary(model, to, false)?] }
         }
-        Arrow(id) => MarkWitness::Point(Cut::At(model.arrow_records.get(id.0 as usize)?.at?)),
+        Arrow(id) => {
+            let r = model.arrow_records.get(id.0 as usize)?;
+            let result = matches!(r.arrow, DrawArrow::Release { .. })
+                || r.from_call.is_some()
+                || r.call_result.is_some()
+                || r.effect.as_ref().is_some_and(|e| matches!(e.slot, EffectSlot::Result));
+            match r.edge {
+                Some(e) if result => MarkWitness::Edge(e.from, e.to),
+                _ => MarkWitness::Point(Cut::At(r.at?)),
+            }
+        }
         _ => return None,
     })
 }
-/// Marks never fall back to the row, name, or nearest event.
+/// The view-free convenience API uses Runtime. Use domain for checker paths.
 pub fn witness(model: &BodyModel, mark: MarkRef) -> (BodyId, MarkWitness) {
-    (model.body_id.clone(), locate(model, mark).unwrap_or(MarkWitness::Union(vec![])))
+    (model.body_id.clone(), locate(model, mark, View::Runtime).unwrap_or(MarkWitness::Union(vec![])))
 }
-pub fn domain(facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, window: Window) -> Domain {
-    let (body, mut witness) = witness(model, mark);
-    if body != BodyId::new(facts.def_id, facts.func.clone())
-        || (window == Window::Throughout) != matches!(mark, MarkRef::Stroke { .. })
-    {
-        witness = MarkWitness::Union(vec![])
-    }
-    Domain { body, mark, view, window, witness }
+pub fn domain(_facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, window: Window) -> Domain {
+    let witness = locate(model, mark, view).unwrap_or(MarkWitness::Union(vec![]));
+    Domain { body: model.body_id.clone(), mark, view, window, witness }
 }
 
 /// Natural loop identified by its dominating header.
@@ -238,7 +295,14 @@ pub enum BranchValue {
     Normal,
     /// Cancellation successor of a coroutine suspension or async drop.
     CoroutineDrop,
+    /// Distinct successful targets of multi-exit inline assembly.
+    Asm(u32),
     Unwind,
+}
+impl BranchValue {
+    fn normal(self) -> bool {
+        !matches!(self, Self::Unwind | Self::Imaginary | Self::CoroutineDrop)
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Guard {
@@ -256,6 +320,8 @@ pub enum Guard {
     EnteredInitial(LoopId),
     EnteredBackedge(LoopId),
     LatchAgain {
+        at: Location,
+        value: BranchValue,
         lp: LoopId,
         visit: Visit,
     },
@@ -273,7 +339,7 @@ pub struct Atom {
 }
 /// Sparse set of indices into Support::atoms.
 pub type BitSet = BTreeSet<usize>;
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Support {
     pub atoms: Vec<Atom>,
     pub yes: BitSet,
@@ -282,6 +348,13 @@ pub struct Support {
     pub unknown: BitSet,
     /// Observations on which the product or labeling budget ran out.
     pub cutoffs: usize,
+    /// Invalid and irreducible replay attempts, separate from resource limits.
+    pub invalid: usize,
+    pub irreducible: usize,
+    /// Actual work, summed over observations.
+    pub nodes: usize,
+    pub labels: usize,
+    budget: Budget,
     // Preserve the graph for feasibility of intersections in refine.
     origin: Option<(Cfg, Domain)>,
 }
@@ -321,6 +394,10 @@ pub enum Step<S> {
 pub trait Monitor {
     type S: Eq + std::hash::Hash + Clone;
     fn init(&self) -> Self::S;
+    /// Opt out when the incoming edge cannot influence the next step.
+    fn needs_via(&self, _: &Self::S) -> bool {
+        true
+    }
     fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S>;
     fn at_end(&self, s: &Self::S) -> bool;
 }
@@ -469,15 +546,16 @@ impl Predicate {
 pub struct ClaimProviders {
     pub transfer_support: fn(&BodyFacts, &BodyModel, TransferId, MarkRef, View) -> Support,
     pub transfer_provenance: fn(&BodyFacts, &BodyModel, TransferId) -> (Subject, Subject, Vec<Evidence>),
-    pub binding_visible: fn(&BodyFacts, BodyId, Local, MarkRef, View) -> Support,
+    /// The model supplies the body id and the number of incoming observations.
+    pub binding_visible: fn(&BodyFacts, &BodyModel, Local, MarkRef, View) -> Support,
     pub slot_referents: fn(&BodyFacts, &BodyModel, PlaceId, MarkRef, View) -> Vec<(PlaceId, Support)>,
 }
 impl Default for ClaimProviders {
     fn default() -> Self {
         Self {
-            transfer_support: |_, _, _, _, _| Support::unresolved(),
+            transfer_support: |f, m, _, mark, v| Support::missing(&domain(f, m, mark, v, Window::At)),
             transfer_provenance: |_, _, _| (Subject::Unknown, Subject::Unknown, vec![]),
-            binding_visible: |_, _, _, _, _| Support::unresolved(),
+            binding_visible: |f, m, _, mark, v| Support::missing(&domain(f, m, mark, v, Window::At)),
             slot_referents: |_, _, _, _, _| vec![],
         }
     }

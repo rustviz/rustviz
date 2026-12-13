@@ -6,26 +6,57 @@ use std::collections::BTreeMap;
 use Guard::*;
 
 impl Guard {
+    fn decision(self) -> Option<(Epoch, Location)> {
+        match self {
+            Edge { epoch, at, .. } => Some((epoch, at)),
+            LatchAgain { lp, visit, at, .. } | LatchExit { lp, visit, at, .. } => Some((Epoch::In(lp, visit), at)),
+            _ => None,
+        }
+    }
     fn same_test(self, other: Self) -> bool {
         match (self, other) {
-            (Edge { epoch: a, at: x, .. }, Edge { epoch: b, at: y, .. }) => a == b && x == y,
             (EnteredInitial(a) | EnteredBackedge(a), EnteredInitial(b) | EnteredBackedge(b)) => a == b,
-            (
-                LatchAgain { lp: a, visit: x } | LatchExit { lp: a, visit: x, .. },
-                LatchAgain { lp: b, visit: y } | LatchExit { lp: b, visit: y, .. },
-            ) => a == b && x == y,
-            _ => false,
+            _ => self.decision().is_some() && self.decision() == other.decision(),
         }
     }
 }
+impl Default for Support {
+    fn default() -> Self {
+        Self::unresolved()
+    }
+}
 impl Support {
+    fn blank() -> Self {
+        Self {
+            origin: None,
+            atoms: vec![],
+            yes: BitSet::new(),
+            no: BitSet::new(),
+            maybe: BitSet::new(),
+            unknown: BitSet::new(),
+            budget: Budget::default(),
+            invalid: 0,
+            irreducible: 0,
+            cutoffs: 0,
+            nodes: 0,
+            labels: 0,
+        }
+    }
     pub(super) fn unresolved() -> Self {
-        let mut out = Self::default();
-        out.push(0, vec![], UNKNOWN);
+        Self::unknowns(1)
+    }
+    fn unknowns(n: usize) -> Self {
+        let mut out = Self::blank();
+        for id in 0..n.max(1) {
+            out.push(id as u32, vec![], UNKNOWN)
+        }
         out
     }
+    pub(super) fn missing(d: &Domain) -> Self {
+        Self::unknowns(observations(&d.witness).len())
+    }
     pub(super) fn new(cfg: &Cfg, d: &Domain) -> Self {
-        Self { origin: Some((cfg.clone(), d.clone())), ..Self::default() }
+        Self { origin: Some((cfg.clone(), d.clone())), ..Self::blank() }
     }
     pub(super) fn push(&mut self, obs: u32, guards: Vec<Guard>, mask: u8) {
         let i = self.atoms.len();
@@ -52,9 +83,13 @@ impl Support {
     /// Split on a complete test when possible, otherwise keep bypasses
     /// separate. Equal children need no test.
     pub(super) fn partition(&mut self, obs: u32, rows: &[Row]) {
-        fn tree(rows: Vec<&Row>, depth: usize) -> Vec<(Vec<Guard>, u8)> {
+        fn tree(rows: Vec<&Row>, depth: usize, cutoff: &mut bool, cfg: Option<&Cfg>) -> Vec<(Vec<Guard>, u8)> {
             let mask = rows.iter().fold(0, |b, r| b | r.mask);
-            if mask.count_ones() > 1 && depth < 128 {
+            if mask.count_ones() > 1 && depth >= 128 {
+                *cutoff = true;
+                return vec![(vec![], UNKNOWN)];
+            }
+            if mask.count_ones() > 1 {
                 // Prefer a common test. If the only distinction is a
                 // bypassed decision, represent absence explicitly.
                 for partial in [false, true] {
@@ -68,12 +103,16 @@ impl Support {
                             continue;
                         }
 
+                        let mut omitted = 0;
                         let mut groups = BTreeMap::<Guard, Vec<&Row>>::new();
                         for r in &rows {
                             let g = if let Some(&g) = r.guards.iter().find(|g| test.same_test(**g)) {
                                 g
-                            } else if let (true, Edge { at, epoch, .. }) = (partial, test) {
+                            } else if let (true, Edge { at, epoch, .. }) = (partial && !r.open, test) {
                                 Skipped { at, epoch }
+                            } else if partial && r.open {
+                                omitted |= r.mask;
+                                continue;
                             } else {
                                 groups.clear();
                                 break;
@@ -83,7 +122,40 @@ impl Support {
                         if groups.len() < 2 {
                             continue;
                         }
-                        let mut children: Vec<_> = groups.into_iter().map(|(g, rs)| (g, tree(rs, depth + 1))).collect();
+                        // A completed answer with an unobserved suffix
+                        // can overlap any outcome. Only split when every
+                        // outcome AND a bypass have independent witnesses.
+                        if omitted != 0 {
+                            let Edge { epoch: Epoch::Outside, at, .. } = test else { continue };
+                            let Some(graph) = cfg else { continue };
+                            if !groups.contains_key(&Skipped { epoch: Epoch::Outside, at })
+                                || !graph
+                                    .successors(at)
+                                    .all(|(value, _)| groups.contains_key(&Edge { epoch: Epoch::Outside, at, value }))
+                            {
+                                continue;
+                            }
+                        }
+                        let mut children: Vec<_> = groups
+                            .into_iter()
+                            .map(|(g, rs)| {
+                                // The unobserved suffix has no proof for a
+                                // deeper split. Keep the witnessed child only.
+                                let subtree = if omitted == 0 {
+                                    tree(rs, depth + 1, cutoff, cfg)
+                                } else {
+                                    vec![(vec![], rs.iter().fold(0, |m, r| m | r.mask))]
+                                };
+                                (g, subtree)
+                            })
+                            .collect();
+                        for (_, rows) in &mut children {
+                            for (_, m) in rows {
+                                if omitted & !*m != 0 {
+                                    *m = UNKNOWN
+                                }
+                            }
+                        }
                         if children.iter().all(|(_, t)| t == &children[0].1) {
                             return children.remove(0).1;
                         }
@@ -102,9 +174,11 @@ impl Support {
             vec![(vec![], mask)]
         }
         if !rows.is_empty() {
-            for (gs, mask) in tree(rows.iter().collect(), 0) {
+            let mut cutoff = false;
+            for (gs, mask) in tree(rows.iter().collect(), 0, &mut cutoff, self.origin.as_ref().map(|p| &p.0)) {
                 self.push(obs, gs, mask)
             }
+            self.cutoffs += usize::from(cutoff);
         }
     }
     /// A prefix needs a positive instance, and must hold even on atoms
@@ -131,16 +205,46 @@ impl Support {
     /// Borrowck conclusions join all histories at a cut. Only their reasons
     /// can use the path labels. Empty observations authorize no assertion.
     pub fn checker_asserts(&self, obs: u32, pred: &Predicate) -> bool {
-        if !matches!(&self.origin, Some((_,d)) if d.view==View::Borrowck) {
+        let Some((cfg, d)) = &self.origin else { return false };
+        if d.view != View::Borrowck || !self.atoms.iter().any(|a| a.obs == obs) {
             return false;
         }
-        let mut ids = self.atoms.iter().enumerate().filter_map(|(i, a)| (a.obs == obs).then_some(i)).peekable();
-        if ids.peek().is_none() {
+        let os = observations(&d.witness);
+        let Some(o) = os.get(obs as usize) else { return false };
+        if !o.valid(&cfg.0) {
             return false;
         }
+        let members: Vec<_> = os.iter().enumerate().filter(|(_, q)| q.start == o.start && q.valid(&cfg.0)).collect();
+        let mut ids = self
+            .atoms
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| members.iter().any(|(j, _)| *j == a.obs as usize).then_some(i));
         match pred.kind() {
             PredKind::Restriction => ids.any(|i| self.yes.contains(&i) || self.maybe.contains(&i)),
-            PredKind::Permission => ids.all(|i| self.yes.contains(&i)),
+            PredKind::Permission => {
+                if !ids.all(|i| self.yes.contains(&i)) {
+                    return false;
+                }
+                if members.iter().any(|(j, q)| {
+                    q.incoming.is_none() && q.route.is_none() && self.atoms.iter().any(|a| a.obs == *j as u32)
+                }) {
+                    return true;
+                }
+                let target = o.start.at();
+                if target == rustc_middle::mir::START_BLOCK.start_location() {
+                    return false;
+                }
+                let covered = |l| {
+                    members.iter().any(|(j, q)| q.incoming == Some(l) && self.atoms.iter().any(|a| a.obs == *j as u32))
+                };
+                if target.statement_index > 0 {
+                    return covered(Location { statement_index: target.statement_index - 1, ..target });
+                }
+                cfg.0.blocks.iter().enumerate().filter(|(_, b)| b.exits.iter().any(|(_, t)| *t == target.block)).all(
+                    |(i, b)| covered(Location { block: BasicBlock::from_usize(i), statement_index: b.steps.len() - 1 }),
+                )
+            }
             _ => false,
         }
     }
@@ -148,9 +252,7 @@ impl Support {
         self.atoms.iter().position(|a| {
             a.obs == obs
                 && a.guards.iter().all(|g| match *g {
-                    Skipped { at, epoch } => {
-                        !row.guards.iter().any(|h| matches!(h,Edge{at:l,epoch:e,..} if *l==at && *e==epoch))
-                    }
+                    Skipped { at, epoch } => !row.open && !row.guards.iter().any(|h| h.decision() == Some((epoch, at))),
                     _ => row.guards.contains(g),
                 })
         })
@@ -162,37 +264,92 @@ impl Support {
             origin: s.origin.clone(),
             atoms: s.atoms.clone(),
             unknown: (0..s.atoms.len()).collect(),
-            ..Self::default()
+            ..Self::blank()
         };
         let (Some((cfg, dom)), Some((_, d))) = (&self.origin, &other.origin) else {
             return match (&self.origin, &other.origin) {
                 (Some(_), None) => (self.clone(), unknown_like(self)),
                 (None, Some(_)) => (unknown_like(other), other.clone()),
-                _ => (Self::unresolved(), Self::unresolved()),
+                _ => {
+                    let n = self.atoms.len().max(other.atoms.len());
+                    (Self::unknowns(n), Self::unknowns(n))
+                }
             };
         };
         if dom != d {
-            return (Self::unresolved(), Self::unresolved());
+            return (Self::missing(dom), Self::missing(d));
         }
         if self.atoms == other.atoms {
             return (self.clone(), other.clone());
         }
         let mut left = Self::new(cfg, dom);
+        left.budget = Budget {
+            nodes: self.budget.nodes.min(other.budget.nodes),
+            labels: self.budget.labels.min(other.budget.labels),
+        };
         let mut right = left.clone();
         for (obs, o) in observations(&dom.witness).iter().enumerate() {
             let id = obs as u32;
-            let Some(rows) = replay(cfg, o, &[], &[self, other]) else {
+            let Some(rows) = replay(cfg, o, &[], &[self, other], &mut left) else {
                 for out in [&mut left, &mut right] {
                     out.push(id, vec![], UNKNOWN);
-                    out.cutoffs += 1
                 }
                 continue;
             };
             let pairs: BTreeSet<_> = rows.iter().map(|r| (self.matching(id, r), other.matching(id, r))).collect();
+            if pairs.iter().any(|(i, j)| i.is_none() || j.is_none()) || rows.iter().any(|r| r.mask == UNKNOWN) {
+                // Keep a separate complement for each missing intersection.
+                // A replay truncated at a prefix is compatible with both
+                // children. Do not use that prefix to manufacture a split.
+                let mut todo = vec![(Vec::new(), rows.iter().collect::<Vec<_>>())];
+                while let Some((guards, rs)) = todo.pop() {
+                    let values: BTreeSet<_> =
+                        rs.iter().map(|r| (self.matching(id, r), other.matching(id, r))).collect();
+                    if values.len() > 1 {
+                        let mut split = false;
+                        for test in [self, other]
+                            .into_iter()
+                            .flat_map(|s| &s.atoms)
+                            .filter(|a| a.obs == id)
+                            .flat_map(|a| &a.guards)
+                        {
+                            let mut groups = BTreeMap::<Guard, Vec<&Row>>::new();
+                            for &r in &rs {
+                                let label = r.guards.iter().copied().find(|g| test.same_test(*g)).or_else(|| {
+                                    let (epoch, at) = test.decision()?;
+                                    (!r.open).then_some(Skipped { epoch, at })
+                                });
+                                let Some(label) = label else {
+                                    groups.clear();
+                                    break;
+                                };
+                                groups.entry(label).or_default().push(r);
+                            }
+                            if groups.len() > 1 {
+                                for (g, sub) in groups {
+                                    let mut path = guards.clone();
+                                    path.push(g);
+                                    todo.push((path, sub))
+                                }
+                                split = true;
+                                break;
+                            }
+                        }
+                        if split {
+                            continue;
+                        }
+                    }
+                    for (s, out) in [(self, &mut left), (other, &mut right)] {
+                        let mut masks = rs.iter().map(|r| s.matching(id, r).map_or(UNKNOWN, |i| s.mask(i)));
+                        let first = masks.next().unwrap_or(UNKNOWN);
+                        let known = matches!(first, YES | NO) && masks.all(|m| m == first);
+                        out.push(id, guards.clone(), if known { first } else { UNKNOWN });
+                    }
+                }
+                continue;
+            }
             for &(i, j) in &pairs {
-                let (Some(i), Some(j)) = (i, j) else {
-                    return (Self::unresolved(), Self::unresolved());
-                };
+                let (i, j) = (i.unwrap(), j.unwrap());
                 let mut gs = self.atoms[i].guards.clone();
                 for &g in &other.atoms[j].guards {
                     if !gs.contains(&g) {
@@ -210,6 +367,9 @@ impl Support {
                 right.push(id, gs, mask(other, j, pairs.iter().any(|p| p.1 == Some(j) && p.0 != Some(i))));
             }
         }
+        right.cutoffs = left.cutoffs;
+        right.invalid = left.invalid;
+        right.irreducible = left.irreducible;
         (left, right)
     }
     /// State stays at its exact cut and window. Events on the same visit
@@ -217,13 +377,14 @@ impl Support {
     /// epochs lack an identity mapping, so they are unresolved.
     pub fn rebase(&self, facts: &BodyFacts, from: &Domain, onto: &Domain, kind: PredKind) -> Support {
         let Some(cfg) = &facts.cfgs[onto.view as usize] else {
-            return Self::unresolved();
+            return Self::missing(onto);
         };
         let mut out = Self::new(cfg, onto);
+        out.budget = self.budget;
         let src = observations(&from.witness);
         let dst = observations(&onto.witness);
         if dst.is_empty() {
-            return Self::unresolved();
+            return Self::missing(onto);
         }
         for (i, o) in dst.iter().enumerate() {
             let id = i as u32;
@@ -256,12 +417,15 @@ impl Support {
                 out.push(id, vec![], UNKNOWN);
                 continue;
             }
-            let Some(mut rows) = replay(cfg, o, &src, &[self]) else {
+            let Some(mut rows) = replay(cfg, o, &src, &[self], &mut out) else {
                 out.push(id, vec![], UNKNOWN);
-                out.cutoffs += 1;
+
                 continue;
             };
             for r in &mut rows {
+                if r.mask == UNKNOWN {
+                    continue;
+                }
                 r.mask = NO;
                 for &event in &r.events {
                     match self.matching(event, r).map(|j| self.mask(j)) {
