@@ -3500,6 +3500,52 @@ pub(crate) struct DropRecord {
     /// txfix13 item 4: a temporary's drop that runs before a `let`-`else`'s
     /// `else` block (`drop_before_else`): its statement doesn't end there.
     pub before_else: bool,
+    /// r57k4 C2a: a temporary's drop whose code goes on where a path that
+    /// never created the temporary also arrives (`temp_drop_bypassed`):
+    /// the drop runs only where it was created.
+    pub bypassed: bool,
+}
+
+/// r57k4 C2a: whether a path from the body's entry reaches the block the
+/// temporary `local`'s drop at `at` goes on to without ever assigning
+/// `local`: an earlier test of a let chain that fails skips the call that
+/// creates it (`k && let Ok(s) = make()`), so the code after the drop is
+/// also reached with no temporary to drop. A loop's back edge (the block
+/// goes on to its head, which dominates it) is not that: the next pass's
+/// head. Only paths that run: a `FalseEdge`'s imaginary target, and
+/// cleanup, are not followed.
+fn temp_drop_bypassed(body: &Body<'_>, at: Location, local: Local) -> bool {
+    use rustc_middle::mir::START_BLOCK;
+    let data = &body[at.block];
+    if at.statement_index != data.statements.len() || data.is_cleanup { return false; }
+    let TerminatorKind::Drop { target, .. } = data.terminator().kind else { return false };
+    // (Where the drop's code goes on: its target, and the blocks that only
+    // end storage and jump on from there, up to the first that does more.)
+    let quiet = |b: rustc_middle::mir::BasicBlock| body[b].statements.iter().all(|s| matches!(s.kind,
+        StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::Nop | StatementKind::FakeRead(_)));
+    let mut goes_on = vec![target];
+    while let Some(&b) = goes_on.last() {
+        match body[b].terminator().kind {
+            TerminatorKind::Goto { target: next } if quiet(b) && !goes_on.contains(&next) => goes_on.push(next),
+            _ => break,
+        }
+    }
+    if goes_on.iter().any(|&b| body.basic_blocks.dominators().dominates(b, at.block)) { return false; }
+    let assigns = |b: rustc_middle::mir::BasicBlock| body[b].statements.iter()
+            .any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == local))
+        || matches!(&body[b].terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == local);
+    let mut seen = BTreeSet::new();
+    let mut work = vec![START_BLOCK];
+    while let Some(b) = work.pop() {
+        if !seen.insert(b) || body[b].is_cleanup || b == at.block { continue; }
+        if goes_on.contains(&b) { return true; }
+        if assigns(b) { continue; }
+        match &body[b].terminator().kind {
+            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
+            _ => work.extend(body[b].terminator().successors()),
+        }
+    }
+    false
 }
 
 fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
@@ -3574,8 +3620,10 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let before_else = temporary && ev.drop_route != DropRoute::Unwind && drop_before_else(tcx, body, ev.location,
         facts.temporary(typed.local).and_then(|t| t.extension.as_ref()).map(|e| e.initializer));
     let extended = extended && !before_else;
+    let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
+        && temp_drop_bypassed(body, ev.location, typed.local);
     Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
-        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else })
+        flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else, bypassed })
 }
 
 /// txfix13 item 4: whether the drop at `at` runs before the `else` block of

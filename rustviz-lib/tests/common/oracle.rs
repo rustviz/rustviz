@@ -802,11 +802,11 @@ const VALUE_EVENTS: &[&str] = &[
 /// What a reference's line says (a deferred `let r;` has no bracket).
 const HOLDS_REF: &[&str] = &["holds an immutable reference", "holds a mutable reference"];
 /// What a struct's line says once a field was moved out of it.
-const PARTLY_MOVED: &[&str] = &["is partially moved", "can't be used as a whole", "part of it may have been moved out", "a move of part of it on an unreachable path"];
+const PARTLY_MOVED: &[&str] = &["is partially moved", "can't be used as a whole", "part of it may have been moved out", "a path that never runs, on which part of it has no value"];
 /// A moved column's last dot saying every field was moved out (bk1 W6).
 const ALL_FIELDS_MOVED: &[&str] = &["nor any of its fields can be used", "nothing is left in"];
 const MAYBE_MOVED: &[&str] = &["moved in at least one branch", "may have been moved", "moved out in at least one branch"];
-const IMAGINARY_MOVE: &str = "considers a move on an unreachable path";
+const IMAGINARY_MOVE: &str = "considers a path that never runs";
 
 pub type Skips = BTreeMap<&'static str, usize>;
 
@@ -1738,7 +1738,7 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
                 // even when the drawing claims there is no value on
                 // any path. E0382 only confirms the possible move.
                 let maybe = !c.tip.contains(" has no value here") &&
-                    MAYBE_MOVED.iter().chain(["may have no value", IMAGINARY_MOVE, "a move of part of it on an unreachable path"].iter())
+                    MAYBE_MOVED.iter().chain(["may have no value", IMAGINARY_MOVE, "a path that never runs, on which part of it has no value"].iter())
                         .any(|m| c.tip.contains(m));
                 let partly = c.drawn == Drawn::PartlyMoved;
                 match (&e0382, &e0381) {

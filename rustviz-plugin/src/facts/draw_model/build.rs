@@ -3942,7 +3942,12 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
                     else if body.basic_blocks[next].is_cleanup || !seen.insert(next) { continue; }
                     else { stack.push(next); }
                 }
-                let ends_pass = ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e)));
+                // (r57k4 C1983: the back edge reached is of a loop this
+                // storage end is in, its head dominating it: not a loop
+                // the code after a block runs into, `{ let _bomb = Bomb; }
+                // loop {}`.)
+                let ends_pass = ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e)))
+                    && ends.iter().all(|(_, head)| doms.dominates(*head, dead_bb));
                 deads.insert(Location { block: dead_bb, statement_index: at }, (l, ends_pass));
                 if ends_pass {
                     // (Each local's pass is judged once, at its first
