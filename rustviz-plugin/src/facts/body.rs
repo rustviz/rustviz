@@ -3223,7 +3223,17 @@ fn reserved_uses<'tcx>(body: &Body<'tcx>, activation: &BTreeMap<usize, Location>
         let during: Vec<usize> = loans.iter().filter(|o| o.loan != id && o.lender_local == Some(local) && o.source != LoanSource::Caller)
             .filter(|o| o.issue.is_some_and(|at| within(issue, act, at) && before(at))).map(|o| o.loan).collect();
         let read = in_window(&|_, rv| reads_local(rv, local)).into_iter().any(before);
-        if !during.is_empty() || read || repoint.is_some() {
+        // (r57k3 B4: the arguments run code while the borrow is only
+        // reserved, a call, a branch or another borrow, `v.push(r.len())`,
+        // `v.push(k())`, `v.push(match o { .. })`: code there may still
+        // read the place, as the borrow checker allows, so the lend is a
+        // reservation, never "can't be used". A window that only moves
+        // operands, `v.push(1)`, `v.push(x)`, has no such code.)
+        let runs_code = body.basic_blocks.iter_enumerated().any(|(bb, data)| {
+            let at = Location { block: bb, statement_index: data.statements.len() };
+            !matches!(data.terminator().kind, TerminatorKind::Goto { .. }) && within(issue, act, at)
+        }) || loans.iter().any(|o| o.loan != id && o.issue.is_some_and(|at| within(issue, act, at)));
+        if !during.is_empty() || read || repoint.is_some() || runs_code {
             if let Some(l) = loans.iter_mut().find(|l| l.loan == id) {
                 l.reserved_uses = Some(during);
                 l.reserved_repoint = repoint;

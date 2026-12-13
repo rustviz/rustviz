@@ -2293,6 +2293,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // "dropped" at the end of main and `let r = dbg!(&b)` made r an
     // owner of a resource instead of a borrow of b.
     TooltipExpect {
+        // (r57k3 B4: a two-phase borrow whose argument runs code while it is only reserved: a read of the place written there compiles, a write is E0499; probes/u_*.rs, s_blocks.rs.)
         name: "macro_dbg",
         must_contain: &[
             "a is passed to dbg! by shared reference. dbg! may read it",
@@ -2307,12 +2308,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // `write!(f, …)` inside the Debug impl: f is borrowed
             // mutably by write_fmt, self.w is read.
             // D39/D57: migrated (template insert); was "write! borrows *f through an implicit mutable reference, so *f isn't moved"
-            "write! borrows *f through an implicit mutable reference, so *f isn't moved (mutable reborrow — f can't be used until write! returns)",
+            "write! borrows *f through an implicit mutable reference, so *f isn't moved (mutable reborrow — until write! is called, f can still be read; after that, f can't be used until write! returns)",
             // (txfix16 K1: `self.w` is a `u32`, `Copy`: no "isn't moved";
             // `*f`, a `Formatter`, keeps it.)
             "write! borrows self.w for formatting through an implicit shared reference",
         ],
         must_not_contain: &[
+            "write! borrows *f through an implicit mutable reference, so *f isn't moved (mutable reborrow — f can't be used until write! returns)",
             "so self.w isn't moved",
             "c goes out of scope. No resource is dropped.",
             "Return immutably borrowed resource from r to b",
@@ -14454,16 +14456,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
     },
     TooltipExpect {
+        // (r57k3 B4: a two-phase borrow whose argument runs code while it is only reserved: a read of the place written there compiles, a write is E0499; probes/u_*.rs, s_blocks.rs.)
         name: "anonymous_call",
         must_contain: &[
             "Move from String::from to z",
             "z acquires ownership of a resource",
             "z is the owner of the resource",
             "z is passed to push_str by mutable reference (as self, implicitly borrowed). push_str may read or write it",
-            "z's resource is mutably borrowed by push_str; z can't be used while the borrow is live",
+            "z's resource is reserved for a mutable borrow by push_str: until that call starts, z can still be read, but not changed or moved; once it starts, z can't be used while the borrow is live",
             "z goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
+            "z's resource is mutably borrowed by push_str; z can't be used while the borrow is live",
             "(moved from",
             "(copied from",
         ],
@@ -15112,6 +15116,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
     },
     TooltipExpect {
+        // (r57k3 B4: a two-phase borrow whose argument runs code while it is only reserved: a read of the place written there compiles, a write is E0499; probes/u_*.rs, s_blocks.rs.)
         name: "blocks_basic",
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1; LEND.R1,R3; REF.R1,R2): "inner is bound to an immutable reference"
@@ -15120,7 +15125,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "z is the owner of the resource",
             "z is passed to push_str by mutable reference (as self, implicitly borrowed). push_str may read or write it",
             "the value inner points to is immutably borrowed by push_str",
-            "z's resource is mutably borrowed by push_str; z can't be used while the borrow is live",
+            "z's resource is reserved for a mutable borrow by push_str: until that call starts, z can still be read, but not changed or moved; once it starts, z can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "Move from z to outer"
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1; MOVEIN.R1,R2): "outer acquires ownership of a resource"
             "z's resource is moved",
@@ -15128,6 +15133,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "outer's resource is immutably borrowed by println!; outer is read-only while the borrow is live",
         ],
         must_not_contain: &[
+            "z's resource is mutably borrowed by push_str; z can't be used while the borrow is live",
             "(moved from",
             "(copied from",
             "Copy from z to outer",
@@ -22093,6 +22099,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
     },
     TooltipExpect {
+        // (r57k3 B4: a two-phase borrow whose argument runs code while it is only reserved: a read of the place written there compiles, a write is E0499; probes/u_*.rs, s_blocks.rs.)
         name: "try_reassign_1151",
         // #1151: `s = bar()?;` said "If the `?` succeeds, nothing happens
         // to s here" next to "s acquires ownership of a new resource; its
@@ -22111,11 +22118,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "If the `?` here returns early, v's resource (including every String it holds) is dropped. If the `?` succeeds, the assignment runs: the old value at v[0] is dropped and the replacement is stored there. This effect occurs only if indexing succeeds. An out-of-bounds index panics first."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R2): "If the `?` here returns early, u's resource is dropped. If the `?` succeeds, the assignment runs: u acquires ownership of a new resource; its previous resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; INIT.R2): "If the `?` here returns early, x's resource is dropped. If the `?` succeeds, x's resource isn't dropped here."
-            "x's resource is mutably borrowed by push_str; x can't be used while the borrow is live",
+            "x's resource is reserved for a mutable borrow by push_str: until that call starts, x can still be read, but not changed or moved; once it starts, x can't be used while the borrow is live",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "If the `?` here returns early, it drops the resource moved from y into the temporary. If the `?` succeeds, that resource isn't dropped by the `?`."
             "y's resource is moved",
         ],
         must_not_contain: &[
+            "x's resource is mutably borrowed by push_str; x can't be used while the borrow is live",
             "nothing happens to s here",
             "nothing happens to t here",
             "nothing happens to p here",
@@ -33255,6 +33263,63 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "fubatch4_cond_assign_ref_loop_slant",
         must_contain: &["This segment leads into the if branch. r holds an immutable reference; it can read the borrowed resource. r is a shared reference to s"],
         must_not_contain: &["r is a shared reference to s. r can refer to s or t"],
+    },
+    // r57k3 B4 (C1839): `v.push(r.len())` with `r = &v`: the borrow push
+    // takes is two-phase, only reserved while `r.len()` runs (MIR `_6 = &mut
+    // _1` before the `len` call, activated at `push`), and `v.len()` written
+    // there compiles; `v.clear()` there is E0499. Base said v "can't be used".
+    TooltipExpect {
+        name: "rv3_issues/1717_two_phase_alias_read",
+        must_contain: &["v's resource is reserved for a mutable borrow by push: until that call starts, v can still be read, but not changed or moved; once it starts, v can't be used while the borrow is live"],
+        must_not_contain: &["v's resource is mutably borrowed by push; v can't be used while the borrow is live"],
+    },
+    // r57k3 B4 (C1348): the same for a reborrow's arrow: `a.push_str(&b.len()
+    // .to_string())` reserves `&mut *a`; `a.len()` in the argument compiles.
+    TooltipExpect {
+        name: "nfix1_neon_p36_element_receiver",
+        must_contain: &[],
+        must_not_contain: &["(mutable reborrow — a can't be used until push_str returns)"],
+    },
+    // r57k3 B2 (C2170): on s at L11 of `let s: &String = &gx;` the loan that
+    // ends is the temporary borrow of gx (MIR `_4 = &_2`); s's own reborrow of
+    // c goes on (drop(c) there is E0505, cited at s's L12 use). "This shared
+    // borrow" read as s's.
+    TooltipExpect {
+        name: "shared_coerced_reborrow_939",
+        must_contain: &["The shared borrow of gx ends here; that loan no longer restricts access."],
+        must_not_contain: &["This shared borrow ends here"],
+    },
+    // r57k3 B2 (C1146): `names.first().copied()`: first takes the borrow of
+    // `*names` (MIR `_5 = &(*_6)`, `first(move _5)`); copied only consumes the
+    // Option it returned. Its return ends the loan, but it didn't take it.
+    TooltipExpect {
+        name: "lifetime_inside_arg_1084",
+        must_contain: &["The shared borrow of the data behind names that first took ends when copied returns."],
+        must_not_contain: &["that copied took ends when copied returns"],
+    },
+    // r57k3 B2 (C1447): `assert_eq!((different.as_str(), ..), ..)`: the borrow
+    // of `*different` goes to as_str (`_23 = &(*_12)`, a call the student
+    // wrote); the macro borrows the tuple of results (`_20 = &_21`).
+    TooltipExpect {
+        name: "p4_indexed_holders",
+        must_contain: &[],
+        must_not_contain: &["as_str no longer borrows the resource different points to. This was the borrow assert_eq! took."],
+    },
+    // r57k3 A3 (C447): in `r.push(r.len())` the loan still live after len's
+    // ends is push's reservation of `*r` (`_10 = &mut (*_8)`); r itself can be
+    // given a new reference in the argument (compiles), so it isn't r's.
+    TooltipExpect {
+        name: "crfix2_twophase_push_len",
+        must_contain: &["This borrow ends, but another loan of the data behind r is still live."],
+        must_not_contain: &["another loan of r is still live"],
+    },
+    // r57k3 F8 (C1248): the guard `n > 2` never reads s; NLL gives the guard's
+    // borrow of s (`_7 = &_6`, bw1) the region `{bb5[3]}`, its own statement,
+    // ending before `Gt` at bb5[8]: nothing is borrowed while the guard runs.
+    TooltipExpect {
+        name: "match_ref_guard_unused",
+        must_contain: &[],
+        must_not_contain: &["s is immutably borrowed while the guard"],
     },
 ];
 
@@ -54097,8 +54162,10 @@ fn one_dot_reference_intervals_1888() {
         let (id, holder, end) = {
             let who = holder.split(' ').next().unwrap();
             let start = if id.contains("static_borrow") || id.contains(":copy") { format!("{who} immutably borrows a resource") } else { String::new() };
-            (id.split(":dot:").next().unwrap().to_string() + ":dot:", start, if end.starts_with("r4") { "This shared borrow ends here" } else { end })
+            (id.split(":dot:").next().unwrap().to_string() + ":dot:", start, if end.starts_with("r4") { "The shared borrow of v4 ends here" } else { end })
         };
+        // (r57k3 B2: r4's end names its lender, v4: r4 copies x4, which
+        // holds what `first` returned, not the loan of v4 itself.)
         let tip = tooltip_of_id(&svg, &id).unwrap();
         assert!(tip.split_once(holder.as_str()).is_some_and(|(_, rest)| rest.contains(end)), "{case} {id}: {tip}");
     }
