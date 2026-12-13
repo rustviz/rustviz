@@ -171,3 +171,134 @@ fn isolated_permission() {
         operations::shared_cut(isolated, false);
     })
 }
+
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn span_through_reentry() {
+    case("reentry", View::Runtime, |f, _, g, paths| {
+        let start = loc(2, 0);
+        let mut d = point_at(f, start);
+        d.window = Window::Throughout;
+        d.witness = MarkWitness::Span { from: vec![Cut::AfterNormal(start)], to: vec![Cut::Before(loc(4, 3))] };
+        let mut s = solve(f, &d, &Hit(loc(6, 5), Phase::Inside), Budget::default());
+        // Contaminate the direct A->B answer with the previous A->C->A.
+        s.yes.append(&mut s.no);
+        for p in paths {
+            if let Some(i) = p.steps.iter().rposition(|x| x.0 == start) {
+                if p.steps[i..].iter().any(|x| x.0 == loc(4, 3)) {
+                    verify(g, p, i, 0, &s, false);
+                }
+            }
+        }
+    })
+}
+
+#[test]
+#[should_panic(expected = "false prefix")]
+fn unfinished_initial_visit() {
+    case("truncated", View::Borrowck, |_, _, g, paths| {
+        let guard =
+            Guard::Edge { epoch: Epoch::In(LoopId(loc(1, 0).block), Visit::Current), at: loc(2, 2), value: Case(0) };
+        for p in paths {
+            if let Some(i) = p.steps.iter().position(|x| x.0 == loc(4, 0)) {
+                let clean = !p.steps[..i].iter().any(|x| x.0 == loc(3, 0));
+                operations::check_name(g, p, i, clean, &[guard], true, false);
+            }
+        }
+    })
+}
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn unqualified_release() {
+    case("join", View::Runtime, |f, _, g, paths| {
+        let at = loc(0, 6);
+        let wrong = point_at(f, at);
+        let target = point_at(f, loc(2, 0));
+        let s = solve(f, &wrong, &Hit(at, Phase::Inside), Budget::default()).rebase(
+            f,
+            &wrong,
+            &target,
+            PredKind::EventAtMark,
+        );
+        for p in paths {
+            if let Some(i) = p.steps.iter().position(|x| x.0 == loc(2, 0)) {
+                verify(g, p, i, 0, &s, false);
+            }
+        }
+    })
+}
+#[test]
+#[should_panic(expected = "missing mixed witnesses")]
+fn repeat_inner_backedge() {
+    case("resets", View::Runtime, |f, _, g, paths| {
+        let at = loc(6, 5);
+        let src = point_at(f, at);
+        let dst = point_at(f, loc(1, 0));
+        let mut s =
+            solve(f, &src, &Hit(at, Phase::Inside), Budget::default()).rebase(f, &src, &dst, PredKind::EventAtMark);
+        s.maybe.append(&mut s.yes);
+        let mut seen = vec![0; s.atoms.len()];
+        for p in paths {
+            let i = p.steps.iter().position(|x| x.0 == loc(1, 0)).unwrap();
+            let yes = p.steps[i..].iter().any(|x| x.0 == at);
+            seen[verify(g, p, i, 0, &s, yes)] |= if yes { 1 } else { 2 };
+        }
+        complete(&s, &seen, &mut Stats::default());
+    })
+}
+#[test]
+#[should_panic(expected = "infeasible atom")]
+fn fourth_tag() {
+    case("tag_tests", View::Runtime, |f, a, g, paths| {
+        std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap().tags.clear();
+        let s =
+            solve(f, &point_at(f, loc(10, 0)), &Assigned(a, Local::from_usize(0), vec![loc(7, 2)]), Budget::default());
+        let mut seen = vec![0; s.atoms.len()];
+        for p in paths {
+            seen[verify(g, p, p.steps.len() - 1, 0, &s, false)] |= 2;
+        }
+        complete(&s, &seen, &mut Stats::default());
+    })
+}
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn dropped_via() {
+    case("join", View::Runtime, |f, _, g, paths| {
+        let j = loc(3, 0);
+        let d = Domain { witness: MarkWitness::Point(Cut::Before(j)), ..point_at(f, j) };
+        let mut s = solve(f, &d, &round4::Armed, Budget::default());
+        s.no.append(&mut s.yes);
+        for p in paths {
+            let i = p.steps.iter().position(|x| x.0 == j).unwrap();
+            verify(g, p, i, 0, &s, p.steps[i - 1].0 == loc(1, 2));
+        }
+    })
+}
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn lost_assignment() {
+    case("join", View::Borrowck, |f, a, g, paths| {
+        // Remove one store only from the monitor's input. Run the same
+        // solve-and-compare code used for every join in the corpus.
+        let mut broken = Accesses::new();
+        for (&at, e) in a {
+            broken.insert(
+                at,
+                Access { write: e.write.filter(|_| at != loc(1, 0)), dead: e.dead, call: e.call, ..Access::default() },
+            );
+        }
+        let d = Domain { view: g.view, ..point_at(f, loc(3, 0)) };
+        let mut q = Query {
+            local: Local::from_usize(2),
+            seed: Some(loc(1, 0)),
+            support: solve(f, &d, &Assigned(&broken, Local::from_usize(2), vec![loc(1, 0)]), Budget::default()),
+            seen: vec![],
+        };
+        q.seen.resize(q.support.atoms.len(), 0);
+        for p in paths {
+            let i = p.steps.iter().position(|x| x.0 == loc(3, 0)).unwrap();
+            let last = p.steps[..i].iter().rev().find(|x| g.actions[&x.0].write == Some(q.local));
+            q.check(g, p, i, last.map(|x| x.0) == q.seed, &mut Stats::default());
+        }
+    })
+}

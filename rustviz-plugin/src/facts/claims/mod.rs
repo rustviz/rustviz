@@ -51,16 +51,33 @@ pub enum Cut {
     Before(Location),
     At(Location),
     AfterNormal(Location),
+    /// Before the second location, only when reached from the first.
+    /// The monitor sees Before with the corresponding incoming edge.
+    OnEdge(Location, Location),
 }
 impl Cut {
     pub fn at(self) -> Location {
         match self {
-            Self::Before(l) | Self::At(l) | Self::AfterNormal(l) => l,
+            Self::Before(l) | Self::At(l) | Self::AfterNormal(l) | Self::OnEdge(_, l) => l,
+        }
+    }
+    fn incoming(self) -> Option<Location> {
+        if let Self::OnEdge(l, _) = self {
+            Some(l)
+        } else {
+            None
+        }
+    }
+    fn notification(self) -> Self {
+        match self {
+            Self::OnEdge(_, l) => Self::Before(l),
+            c => c,
         }
     }
 }
 /// Edge observes arrival along that exact MIR edge. Span starts one observation
-/// per start cut, ending at the first stop or path end. Union indexes its
+/// per start cut, ending at the first stop or path end. A return to
+/// the source first disqualifies that traversal. Union indexes its
 /// children depth-first. Empty Union denotes an unresolved mark.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MarkWitness {
@@ -69,6 +86,13 @@ pub enum MarkWitness {
     Span {
         from: Vec<Cut>,
         to: Vec<Cut>,
+    },
+    /// Same as a Span, excluding routes that reach a different
+    /// lane boundary before the requested destination.
+    LaneSpan {
+        from: Cut,
+        to: Cut,
+        avoid: Vec<Cut>,
     },
     Union(Vec<MarkWitness>),
     /// First arrival at a cut after a source with no intervening effect
@@ -136,7 +160,7 @@ fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
         Before(l) if effect && out => Cut::AfterNormal(l),
         Before(l) => Cut::Before(l),
         Edge { from, .. } if effect && !out => Cut::Before(from),
-        Edge { .. } => return None,
+        Edge { from, to } => Cut::OnEdge(from, to),
     })
 }
 /// Follow the source until the next effect on this place or the target.
@@ -153,7 +177,7 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
     if !cfg.0.valid(src) || !cfg.0.valid(dst) {
         return None;
     }
-    if src == dst {
+    if src == dst && !matches!(start, After(_)) && target.incoming().is_none() {
         return Some(match start {
             Edge { from, to } => MarkWitness::Edge(from, to),
             _ => MarkWitness::Point(target),
@@ -186,7 +210,7 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
                 After(l) => at == l && value.normal(),
             };
             let live = selected || on && at != dst && !stops.contains(&at);
-            if to == dst {
+            if to == dst && target.incoming().is_none_or(|l| l == at) {
                 reaches[live as usize].insert(at);
             }
             todo.push((to, live));
@@ -206,6 +230,7 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
     }
 }
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
+    use super::draw_model::EffectKind;
     use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
     use MarkRef::*;
     use SegmentPoint::*;
@@ -214,6 +239,16 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             Edge { from, to } => match (&model.sites.get(s).origin, mark) {
                 (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotInput(_)) => {
                     MarkWitness::Point(Cut::Before(from))
+                }
+                (
+                    SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. },
+                    DotEffect(_),
+                ) if matches!(
+                    model.effect_ids[effect.0 as usize].0.role,
+                    EffectKind::BorrowEnd | EffectKind::HoldEnd
+                ) =>
+                {
+                    MarkWitness::Edge(from, to)
                 }
                 (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotEffect(_)) => {
                     MarkWitness::Point(Cut::At(from))
@@ -232,22 +267,47 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             if e.to != site || e.role == FlowRole::Derived {
                 return None;
             }
-            match point(model, site)? {
-                Edge { from, to } => MarkWitness::Edge(from, to),
-                _ if e.role == FlowRole::Within => {
-                    let mut cut = boundary(model, site, false)?;
-                    if matches!(model.sites.get(site).origin, SiteOrigin::Effect { .. }) {
-                        cut = Cut::At(cut.at())
-                    }
-                    MarkWitness::Point(cut)
+            let target = boundary(model, site, false)?;
+            if e.role == FlowRole::Within {
+                if matches!(model.sites.get(site).origin, SiteOrigin::Effect { .. }) {
+                    MarkWitness::Point(Cut::At(target.at()))
+                } else if let Cut::OnEdge(a, b) = target {
+                    MarkWitness::Edge(a, b)
+                } else {
+                    MarkWitness::Point(target)
                 }
-                _ => {
-                    arrival(model, model.arrival_cfgs[view as usize].as_ref()?, e.from, boundary(model, site, false)?)?
-                }
+            } else {
+                arrival(model, model.arrival_cfgs[view as usize].as_ref()?, e.from, target)?
             }
         }
-        Stroke { from, to, .. } => {
-            MarkWitness::Span { from: vec![boundary(model, from, true)?], to: vec![boundary(model, to, false)?] }
+        Stroke { lane, from, to } => {
+            let start = boundary(model, from, true)?;
+            let stop = boundary(model, to, false)?;
+            // Only use endpoints of other runs on this lane. Through
+            // sites are observations coalesced into the requested run.
+            let mut avoid = vec![];
+            if let Some(l) = model
+                .places
+                .values()
+                .flat_map(|p| p.plan.lanes.values())
+                .nth(lane.0 as usize)
+                .filter(|l| l.spans.iter().any(|s| s.sites.from == Some(from) && s.sites.to == Some(to)))
+            {
+                for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
+                    if site != from && site != to {
+                        if let Some(c) = boundary(model, site, false) {
+                            if c != start && c != stop && !avoid.contains(&c) {
+                                avoid.push(c)
+                            }
+                        }
+                    }
+                }
+            }
+            if avoid.is_empty() {
+                MarkWitness::Span { from: vec![start], to: vec![stop] }
+            } else {
+                MarkWitness::LaneSpan { from: start, to: stop, avoid }
+            }
         }
         Arrow(id) => {
             let r = model.arrow_records.get(id.0 as usize)?;
@@ -394,7 +454,8 @@ pub enum Step<S> {
 pub trait Monitor {
     type S: Eq + std::hash::Hash + Clone;
     fn init(&self) -> Self::S;
-    /// Opt out when the incoming edge cannot influence the next step.
+    /// Opt out on ordinary steps. The selected location always retains
+    /// its incoming edge through both Before and At callbacks.
     fn needs_via(&self, _: &Self::S) -> bool {
         true
     }

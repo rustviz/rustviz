@@ -33,7 +33,13 @@ fn stop_requires_normal() {
             d.window = Window::Throughout;
             d.witness = MarkWitness::Span { from: vec![Cut::Before(at)], to: vec![Cut::AfterNormal(at)] };
             let s = solve(f, &d, &Hit(other, Phase::Inside), Budget::default());
-            assert!(!s.yes.is_empty(), "{name} {:?}", s.atoms);
+            // Imaginary control is still checked. Unwinding abandons
+            // the normal interval and enters cleanup outside the span.
+            if name == "carbon" {
+                expect(&s, vec![], vec![vec![]]);
+            } else {
+                assert!(!s.yes.is_empty(), "{name} {:?}", s.atoms);
+            }
         })
     }
 }

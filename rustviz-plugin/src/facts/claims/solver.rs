@@ -24,6 +24,7 @@ struct Value {
     members: BTreeSet<Local>,
     equals: Option<u128>,
     excludes: BTreeSet<u128>,
+    tags: Option<std::sync::Arc<[u128]>>,
 }
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
 struct KnownConsts(BTreeMap<Local, Value>);
@@ -31,13 +32,17 @@ impl KnownConsts {
     fn retain(&mut self, keep: impl Fn(Local) -> bool) {
         self.0.retain(|k, v| {
             v.members.retain(|l| keep(*l));
-            keep(*k) && (v.members.len() > 1 || v.equals.is_some() || !v.excludes.is_empty())
+            keep(*k) && (v.members.len() > 1 || v.equals.is_some() || v.tags.is_some() || !v.excludes.is_empty())
         })
     }
     fn read(&self, src: Input, g: &Graph) -> Value {
         match src {
             Input::Scalar(k) | Input::Tag(k) if g.tracked.contains(&k) => {
-                self.0.get(&k).cloned().unwrap_or_else(|| Value { members: BTreeSet::from([k]), ..Value::default() })
+                self.0.get(&k).cloned().unwrap_or_else(|| Value {
+                    members: BTreeSet::from([k]),
+                    tags: g.tags.get(&k).cloned(),
+                    ..Value::default()
+                })
             }
             Input::Literal(i) => Value { equals: Some(i), ..Value::default() },
             _ => Value::default(),
@@ -63,11 +68,21 @@ impl KnownConsts {
                 }
             } else {
                 match v {
-                    Case(i) if value.excludes.contains(&i) => return None,
+                    Case(i)
+                        if value.excludes.contains(&i) || value.tags.as_ref().is_some_and(|ts| !ts.contains(&i)) =>
+                    {
+                        return None
+                    }
                     Case(i) => value.equals = Some(i),
                     Otherwise => {
                         value.excludes.extend(&b.cases);
-                        if matches!(op,Input::Scalar(k) if g.booleans.contains(&k)) {
+                        if let Some(tags) = &value.tags {
+                            let mut rest = tags.iter().filter(|n| !value.excludes.contains(n));
+                            let first = *rest.next()?;
+                            if rest.next().is_none() {
+                                value.equals = Some(first)
+                            }
+                        } else if matches!(op,Input::Scalar(k) if g.booleans.contains(&k)) {
                             value.equals = Some((0..=1).find(|i| !value.excludes.contains(i))?);
                         }
                     }
@@ -98,7 +113,8 @@ pub(super) struct Obs {
     pub incoming: Option<Location>,
     pub route: Option<(SegmentPoint, BTreeSet<Location>)>,
     pub stops: Vec<Cut>,
-    span: bool,
+    pub span: bool,
+    avoid: Vec<Cut>,
     unresolved: bool,
 }
 impl Obs {
@@ -106,7 +122,7 @@ impl Obs {
         let at = self.start.at();
         !self.unresolved
             && g.valid(at)
-            && self.stops.iter().all(|c| g.valid(c.at()))
+            && self.stops.iter().chain(&self.avoid).all(|c| g.valid(c.at()))
             && self.incoming.is_none_or(|p| g.valid(p) && g.edges(p).any(|(_, to)| to == at))
     }
     fn matches(&self, l: Location, via: Option<(Location, BranchValue)>) -> bool {
@@ -123,11 +139,22 @@ impl Obs {
     }
 }
 pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
-    let point = |start| Obs { start, incoming: None, route: None, stops: vec![], span: false, unresolved: false };
+    let point = |start: Cut| Obs {
+        start: start.notification(),
+        incoming: start.incoming(),
+        route: None,
+        stops: vec![],
+        avoid: vec![],
+        span: false,
+        unresolved: false,
+    };
     match w {
         MarkWitness::Point(c) => vec![point(*c)],
         MarkWitness::Edge(p, l) => vec![Obs { incoming: Some(*p), ..point(Cut::Before(*l)) }],
         MarkWitness::Route { from, avoid, at } => vec![Obs { route: Some((*from, avoid.clone())), ..point(*at) }],
+        MarkWitness::LaneSpan { from, to, avoid } => {
+            vec![Obs { stops: vec![*to], avoid: avoid.clone(), span: true, ..point(*from) }]
+        }
         MarkWitness::Span { from, to } if !from.is_empty() => {
             from.iter().map(|c| Obs { stops: to.clone(), span: true, ..point(*c) }).collect()
         }
@@ -167,7 +194,7 @@ struct Product<S> {
     keys: Vec<Key<S>>,
     nodes: Vec<Node>,
     postorder: Vec<usize>,
-    pred: Vec<Vec<usize>>,
+
     component: Vec<usize>,
     cutoff: bool,
 }
@@ -214,6 +241,17 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 State::Done(v) => *v,
             };
         }
+        // A competing lane boundary invalidates this particular selection.
+        // Even a sticky verdict must wait until the segment is established.
+        let boundary = |c: Cut| c.at() == at && c.incoming().is_none_or(|p| k.via.is_some_and(|(l, _)| l == p));
+        let stops_before = obs.stops.iter().any(|&c| boundary(c) && matches!(c.notification(), Cut::Before(_)));
+        if k.ph == Phase::Inside
+            && !stops_before
+            && (obs.matches(at, k.via) || obs.avoid.iter().any(|&c| boundary(c) && !matches!(c, Cut::AfterNormal(_))))
+        {
+            nodes.push(n);
+            continue;
+        }
         let can_select = k.ph == Phase::Before && obs.matches(at, k.via) && (obs.route.is_none() || k.route);
         for select in [false, true].into_iter().filter(|s| !*s || can_select) {
             if can_select && !select && g.inner(at.block).is_none() {
@@ -238,18 +276,21 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             let ph = if after {
                 Phase::Before
             } else if select {
-                if before && (!span || obs.stops.contains(&Cut::Before(at))) {
+                if before && (!span || stops_before) {
                     Phase::After
                 } else {
                     Phase::Inside
                 }
-            } else if k.ph == Phase::Inside && obs.stops.contains(&Cut::Before(at)) {
+            } else if k.ph == Phase::Inside && stops_before {
                 Phase::After
             } else {
                 k.ph
             };
             state = step(&state, Cut::At(at), k.via, ph);
-            if active && !after {
+            let at_stop = !after && obs.stops.contains(&Cut::At(at));
+            let after_stop = obs.stops.contains(&Cut::AfterNormal(at));
+            let pending = span && ph == Phase::Inside && !at_stop;
+            if active && !after && !pending {
                 if let State::Done(answer) = state {
                     n.end |= answer;
                     continue;
@@ -273,14 +314,15 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                     known.retain(|k| live.contains(&k));
                 }
                 let via = Some((at, value));
-                let state = if after || ph == Phase::Inside && normal && obs.stops.contains(&Cut::AfterNormal(at)) {
+                if pending && !after_stop && normal && obs.avoid.contains(&Cut::AfterNormal(at)) {
+                    continue;
+                }
+                let state = if after || pending && normal && after_stop {
                     step(&state, Cut::AfterNormal(at), via, Phase::Inside)
                 } else {
                     state.clone()
                 };
-                let stopped = ph == Phase::After
-                    || (!after && obs.stops.contains(&Cut::At(at)))
-                    || (normal && obs.stops.contains(&Cut::AfterNormal(at)));
+                let stopped = ph == Phase::After || at_stop || ((normal || value == Unwind) && after_stop);
                 let next_ph = if !active {
                     Phase::Before
                 } else if span && !stopped {
@@ -288,18 +330,29 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 } else {
                     Phase::After
                 };
-                let needs =
-                    obs.incoming.is_some() && to == obs.start.at() || matches!(&state,State::Live(s) if m.needs_via(s));
+                let needs = (to == obs.start.at() && (next_ph == Phase::Before || obs.incoming.is_some()))
+                    || obs.stops.iter().chain(&obs.avoid).any(|c| c.at() == to && c.incoming().is_some())
+                    || matches!(&state,State::Live(s) if m.needs_via(s));
                 let route = !active && obs.advance(k.route, at, value, to);
                 let next = Key { at: to, via: via.filter(|_| needs), ph: next_ph, state, known, route };
-                let id = *ids.entry(next.clone()).or_insert_with(|| {
+                // Keep the unexpanded remainder on its parent. No allocation
+                // per child once the last permitted key was interned.
+                let id = if let Some(&id) = ids.get(&next) {
+                    id
+                } else if keys.len() < budget.nodes {
+                    let id = keys.len();
+                    ids.insert(next.clone(), id);
                     keys.push(next);
-                    keys.len() - 1
-                });
+                    id
+                } else {
+                    cutoff = true;
+                    n.end |= UNKNOWN;
+                    continue;
+                };
                 n.edges.push(ArcStep { to: id, value, select });
             }
             if active && terminal && (!after || g.block(at).returns) {
-                if after || ph == Phase::Inside && g.block(at).returns && obs.stops.contains(&Cut::AfterNormal(at)) {
+                if after || pending && g.block(at).returns && after_stop {
                     state = step(&state, Cut::AfterNormal(at), None, Phase::Inside)
                 }
                 n.end |= match state {
@@ -358,7 +411,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
         }
     }
     propagate(&mut nodes, &pred);
-    Some(Product { keys, nodes, pred, postorder, component: components, cutoff })
+    Some(Product { keys, nodes, postorder, component: components, cutoff })
 }
 fn propagate(nodes: &mut [Node], pred: &[Vec<usize>]) {
     let mut queue = VecDeque::new();
@@ -470,6 +523,9 @@ pub(super) struct Row {
     pub open: bool,
 }
 impl Row {
+    fn unfinished() -> Self {
+        Self { back: 2, ..Self::leaf(UNKNOWN, true) }
+    }
     fn leaf(mask: u8, open: bool) -> Self {
         Self { guards: vec![], mask, events: BTreeSet::new(), back: 0, open }
     }
@@ -502,13 +558,14 @@ fn labels<S>(
     let mut seen = vec![false; size];
     let mut stack = vec![0];
     let mut charged = 0;
+    let mut cycles = vec![];
     while let Some(id) = stack.pop() {
         let (i, ahead) = (id / stride, id % stride);
         let (n, k) = (&p.nodes[i], &p.keys[i]);
         if n.mask == 0 || std::mem::replace(&mut seen[id], true) {
             continue;
         }
-        let complete = !replay && g.loops.is_empty() && (fold.contains(&i) || n.mask.count_ones() == 1);
+        let complete = !replay && lp.is_none() && (fold.contains(&i) || n.mask.count_ones() == 1);
         if complete || n.end != 0 {
             let mut row = Row::leaf(
                 if complete { n.mask } else { n.end },
@@ -516,7 +573,13 @@ fn labels<S>(
             );
             if k.ph == Phase::Before {
                 if let Some(l) = lp {
-                    row.guards.push(Guard::EnteredInitial(l))
+                    // An unfinished prefix can precede *any* subsequent
+                    // visit. No loop test or entry label has an epoch yet.
+                    if row.mask & UNKNOWN != 0 {
+                        row.back = 2
+                    } else {
+                        row.guards.push(Guard::EnteredInitial(l))
+                    }
                 }
             }
             queue.push_back((id, row));
@@ -526,7 +589,7 @@ fn labels<S>(
         }
         if charged >= limit && n.mask.count_ones() > 1 {
             work.cutoff = true;
-            queue.push_back((id, Row::leaf(UNKNOWN, true)));
+            queue.push_back((id, Row::unfinished()));
             continue;
         }
         charged += 1;
@@ -557,8 +620,28 @@ fn labels<S>(
                 && g.loops.get(&LoopId(to.block)).is_some_and(|bs| bs.contains(&k.at.block))
                 && p.component[i] == p.component[e.to]
             {
-                queue.push_back((id, Row::leaf(n.cycle, false)));
+                cycles.push((id, child, n.cycle));
             }
+        }
+    }
+    // The return path must also stay in this expanded visit. An
+    // inner backedge can recur in the original SCC only because an
+    // outer iteration resets its condition. Walk actual retained arcs.
+    let mut reached = vec![0; size];
+    for (index, (tail, head, mask)) in cycles.into_iter().enumerate() {
+        let mut worklist = vec![tail];
+        while let Some(j) = worklist.pop() {
+            if j == head {
+                queue.push_back((tail, Row::leaf(mask, false)));
+                break;
+            }
+            if reached[j] == index + 1 {
+                continue;
+            }
+            reached[j] = index + 1;
+            worklist.extend(pred[j].iter().filter_map(|&(k, _)| {
+                (k % stride == tail % stride && p.component[k / stride] == p.component[tail / stride]).then_some(k)
+            }));
         }
     }
     let mut memo = HashSet::new();
@@ -567,7 +650,7 @@ fn labels<S>(
     while let Some((mut id, mut row)) = queue.pop_front() {
         // Linear stretches have no label of their own. Forward their
         // suffix unchanged to the closest decision, event or merge.
-        if g.loops.is_empty() {
+        if lp.is_none() {
             while id != 0 && pred[id].len() == 1 {
                 let at = p.keys[id].at;
                 if events.iter().any(|o| o.start.at() == at) {
@@ -598,7 +681,7 @@ fn labels<S>(
             if std::mem::replace(&mut overflow[id], true) {
                 continue;
             }
-            row = Row::leaf(UNKNOWN, true);
+            row = Row::unfinished();
         }
         if work.labels < limit {
             work.labels += 1;
@@ -745,39 +828,73 @@ fn emit<S>(p: &Product<S>, cfg: &Cfg, o: &Obs, id: u32, out: &mut Support) {
         out.cutoffs = old + 1
     }
 }
-/// Test-only batch of point queries that all decide on selection.
-/// The monitor carries the reaching seed bits. The prefix graph and SCC
-/// decomposition are shared, verdict propagation and partitioning are per bit.
 #[cfg(test)]
-pub(super) fn batch<M: Monitor>(
-    cfg: &Cfg,
-    d: &Domain,
-    m: &M,
-    n: usize,
-    bits: impl Fn(&M::S, Option<(Location, BranchValue)>) -> u64,
-) -> Vec<Support> {
-    let o = &observations(&d.witness)[0];
-    let mut p = product(&cfg.0, o, m, Budget::default()).unwrap();
-    let answers: Vec<_> = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.end == YES)
-        .map(|(i, _)| {
-            let k = &p.keys[i];
-            let State::Live(s) = &k.state else { unreachable!() };
-            (i, bits(s, k.via))
-        })
-        .collect();
-    (0..n)
-        .map(|bit| {
-            for &(i, b) in &answers {
-                p.nodes[i].end = verdict(b & (1 << bit) != 0);
+mod cost {
+    use super::*;
+    use std::sync::Arc;
+    fn block(exits: Vec<(BranchValue, usize)>) -> cfg::Block {
+        cfg::Block {
+            steps: Arc::from([cfg::Effect::default()]),
+            exits: exits.into_iter().map(|(v, b)| (v, BasicBlock::from_usize(b))).collect(),
+            returns: false,
+            switch: None,
+            cases: vec![],
+            live: BTreeSet::new(),
+        }
+    }
+    fn graph(blocks: Vec<cfg::Block>) -> Graph {
+        Graph {
+            blocks,
+            loops: Default::default(),
+            tracked: Default::default(),
+            runtime: false,
+            tags: Default::default(),
+            booleans: Default::default(),
+        }
+    }
+    fn entry() -> Obs {
+        observations(&MarkWitness::Point(Cut::At(BasicBlock::from_usize(0).start_location()))).remove(0)
+    }
+    #[test]
+    fn wide_frontier() {
+        let mut blocks = vec![block((1..=256).map(|i| (Case(i as u128), i)).collect())];
+        blocks.extend((0..256).map(|_| block(vec![])));
+        let p = product(&graph(blocks), &entry(), &Trace, Budget { nodes: 1, labels: 100 }).unwrap();
+        assert!(p.cutoff && p.keys.len() <= 2 && p.nodes.len() <= 2);
+    }
+    #[test]
+    fn irrelevant_loop() {
+        struct Last;
+        impl Monitor for Last {
+            type S = ();
+            fn init(&self) {}
+            fn step(&self, c: Cut, _: Option<(Location, BranchValue)>, _: Phase, _: &()) -> Step<()> {
+                if c.at().block.index() == 48 {
+                    Step::Yes
+                } else {
+                    Step::Continue(())
+                }
             }
-            propagate(&mut p.nodes, &p.pred);
-            let mut out = Support::new(cfg, d);
-            emit(&p, cfg, o, 0, &mut out);
-            out
-        })
-        .collect()
+            fn at_end(&self, _: &()) -> bool {
+                false
+            }
+        }
+        let mut blocks = vec![];
+        for i in (0..48).step_by(3) {
+            blocks.push(block(vec![(Case(0), i + 1), (Otherwise, i + 2)]));
+            for _ in 0..2 {
+                blocks.push(block(vec![(Normal, i + 3), (Unwind, 49)]))
+            }
+        }
+        blocks.push(block(vec![(Normal, 48)]));
+        blocks.push(block(vec![]));
+        let mut g = graph(blocks);
+        let h = BasicBlock::from_usize(48);
+        g.loops.insert(LoopId(h), BTreeSet::from([h]));
+        let p = product(&g, &entry(), &Last, Budget::default()).unwrap();
+        let mut w = Work::default();
+        let r = labels(&p, &g, &entry(), None, &[], 20000, &mut w);
+        eprintln!("diamonds nodes={} labels={}", p.nodes.len(), w.labels);
+        assert!(!w.cutoff && w.labels == 1 && r[0].mask == YES | NO);
+    }
 }

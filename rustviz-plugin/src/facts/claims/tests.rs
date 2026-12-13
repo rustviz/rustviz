@@ -92,6 +92,7 @@ fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) 
 }
 #[derive(Default)]
 struct Access {
+    stores: BTreeSet<(Local, Vec<usize>)>,
     fields: BTreeSet<(Local, Vec<usize>)>,
     call: bool,
     reads: BTreeSet<Local>,
@@ -102,7 +103,7 @@ struct Access {
 type Accesses = BTreeMap<Location, Access>;
 impl<'tcx> Visitor<'tcx> for Access {
     fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
-        if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
+        if cx.is_use() && !cx.is_drop() {
             let fields: Option<Vec<_>> = p
                 .projection
                 .iter()
@@ -112,7 +113,8 @@ impl<'tcx> Visitor<'tcx> for Access {
                 })
                 .collect();
             if let Some(path) = fields {
-                self.fields.insert((p.local, path));
+                let set = if cx.is_place_assignment() { &mut self.stores } else { &mut self.fields };
+                set.insert((p.local, path));
             }
         }
         self.super_place(p, cx, at)
@@ -205,24 +207,31 @@ impl Monitor for Used<'_> {
 /// independent oracle checks prefix overlap, including a whole-place read.
 struct FieldUse<'a>(&'a Accesses, Local, &'a [usize]);
 impl Monitor for FieldUse<'_> {
-    type S = ();
-    fn init(&self) {}
-    fn needs_via(&self, _: &()) -> bool {
+    type S = bool;
+    fn init(&self) -> bool {
         false
     }
-    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, _: &()) -> Step<()> {
-        if let (Cut::At(at), Phase::After) = (cut, ph) {
+    fn needs_via(&self, pending: &bool) -> bool {
+        *pending
+    }
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, pending: &bool) -> Step<bool> {
+        if *pending && matches!(via, Some((_, Normal))) {
+            return Step::No;
+        }
+        if let (Cut::At(at), Phase::Inside | Phase::After) = (cut, ph) {
             let a = &self.0[&at];
-            if a.fields.iter().any(|(l, p)| *l == self.1 && (p.starts_with(self.2) || self.2.starts_with(p))) {
+            let overlaps =
+                |(l, p): &(Local, Vec<usize>)| *l == self.1 && (p.starts_with(self.2) || self.2.starts_with(p));
+            if ph == Phase::After && a.fields.iter().any(overlaps) {
                 return Step::Yes;
             }
-            if a.dead == Some(self.1) || !a.call && a.write == Some(self.1) {
-                return Step::No;
+            if a.dead == Some(self.1) || a.stores.iter().any(overlaps) {
+                return if a.call { Step::Continue(true) } else { Step::No };
             }
         }
-        Step::Continue(())
+        Step::Continue(false)
     }
-    fn at_end(&self, _: &()) -> bool {
+    fn at_end(&self, _: &bool) -> bool {
         false
     }
 }
@@ -592,4 +601,5 @@ fn holder_use_survives_the_call() {
 }
 mod review;
 mod round3;
+mod round4;
 mod traces;

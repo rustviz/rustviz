@@ -68,7 +68,7 @@ fn joins(f: &BodyFacts, g: &Graph, paths: &[Path], d: &Domain, stats: &mut Stats
             }
         }
     }
-    if let Some((to, edges)) = arrivals.into_iter().find(|(_, x)| x.len() > 1) {
+    for (to, edges) in arrivals.into_iter().filter(|(_, x)| x.len() > 1) {
         let from = *edges.first().unwrap();
         let w = MarkWitness::Union(edges.iter().map(|&e| MarkWitness::Edge(e, to)).collect());
         let dom = Domain { witness: w, ..d.clone() };
@@ -155,12 +155,39 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
     let state = s.rebase(f, &src, &d, PredKind::State);
     let supports = [&x, &y, &u, &v, &event, &state];
     let mut seen = supports.map(|s| vec![0; s.atoms.len()]);
-    let mut names = BTreeSet::from([vec![]]);
-    for atom in &x.atoms {
-        names.insert(atom.guards.clone());
-        names.extend(atom.guards.iter().map(|&x| vec![x]));
+    // Include a condition taken directly from the independent CFG,
+    // even when the candidate has folded that switch into an aggregate.
+    let mut candidates = BTreeSet::new();
+    for (bb, block) in g.blocks.iter().enumerate().filter(|(_, b)| b.exits.len() > 1) {
+        let l = loc(bb, block.len - 1);
+        let epoch = if let Some(h) = head.filter(|h| g.loops[h].contains(&l.block)) {
+            Epoch::In(h, Visit::Current)
+        } else if !g.loops.values().any(|bs| bs.contains(&l.block)) {
+            Epoch::Outside
+        } else {
+            continue;
+        };
+        candidates.insert(vec![Guard::Edge { epoch, at: l, value: block.exits[0].0 }]);
+        break;
     }
-    let names: Vec<_> = names.into_iter().map(|gs| (x.can_name(&gs, false), x.can_name(&gs, true), gs)).collect();
+    let names = [&x, &y].map(|s| {
+        let mut names = candidates.clone();
+        names.insert(vec![]);
+        for atom in &s.atoms {
+            names.insert(atom.guards.clone());
+            names.extend(atom.guards.iter().map(|&x| vec![x]));
+        }
+        names.into_iter().map(|gs| (s.can_name(&gs, false), s.can_name(&gs, true), gs)).collect::<Vec<_>>()
+    });
+    stats.name_cuts += 1;
+    if at != loc(0, 0) && a != loc(0, 0) && head.is_none() {
+        let entry_hit = solve(f, entry, &Hit(a, Phase::After), Budget::default());
+        for gs in &candidates {
+            naming(&entry_hit, g, paths, &[a], gs, entry_hit.can_name(gs, false), entry_hit.can_name(gs, true));
+            stats.names += paths.len();
+        }
+        stats.name_cuts += usize::from(!candidates.is_empty());
+    }
     for p in paths {
         for i in 0..p.cycle.unwrap_or(p.steps.len()) {
             if p.steps[i].0 != at {
@@ -181,9 +208,11 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
                 let j = verify(g, p, i, 0, supports[k], answer);
                 seen[k][j] |= if answer { 1 } else { 2 };
             }
-            for (prefix, complement, gs) in &names {
-                check_name(g, p, i, hit, gs, *prefix, *complement);
-                stats.names += 1;
+            for (answer, gs) in [hit, alt].into_iter().zip(&names) {
+                for (prefix, complement, guards) in gs {
+                    check_name(g, p, i, answer, guards, *prefix, *complement);
+                    stats.names += 1;
+                }
             }
             stats.operation_paths += 1;
         }

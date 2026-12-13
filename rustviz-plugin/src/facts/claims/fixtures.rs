@@ -302,3 +302,59 @@ fn old(mut x: i32, c: bool, f: fn() -> i32, s: String) {
     touch(x);
     drop(s)
 }
+fn reentry(c: fn() -> bool) {
+    let mut x = 0;
+    loop {
+        x = 1;
+        if c() {
+            touch(x);
+            break;
+        }
+        let r = &mut x;
+        *r = 2;
+    }
+}
+fn truncated(mut c: bool) {
+    loop {
+        if c {
+            c = false;
+        }
+    }
+}
+fn resets() {
+    let mut x;
+    loop {
+        let mut b = true;
+        while b {
+            b = false;
+        }
+        x = 1;
+    }
+}
+enum Tags {
+    A = 1,
+    B = 7,
+    C = 19,
+}
+fn tag_tests(e: Tags) -> i32 {
+    if let Tags::A = e {
+        return 1;
+    }
+    if let Tags::B = e {
+        return 2;
+    }
+    if let Tags::C = e {
+        return 3;
+    }
+    4
+}
+fn replaced(mut p: (i32, i32)) {
+    touch(p.0);
+    p.0 = 7;
+    touch(p.0);
+}
+fn calls() {
+    let s = String::from("a");
+    touch(1);
+    drop(s);
+}

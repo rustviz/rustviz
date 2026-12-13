@@ -8,6 +8,7 @@ use mir::{
 
 #[derive(Default)]
 pub(super) struct Action {
+    pub replaced: Option<(Local, Vec<usize>)>,
     pub fields: BTreeSet<(Local, Vec<usize>)>,
     pub reads: BTreeSet<Local>,
     pub write: Option<Local>,
@@ -33,7 +34,7 @@ impl<'tcx> Visitor<'tcx> for Action {
         {
             self.reads.insert(p.local);
         }
-        if c.is_use() && !matches!(c, MutatingUse(M::Store | M::Call | M::AsmOutput | M::Drop)) {
+        if c.is_use() && !matches!(c, MutatingUse(M::AsmOutput | M::Drop)) {
             let mut path = Vec::new();
             for proj in p.projection {
                 if let mir::ProjectionElem::Field(i, _) = proj {
@@ -41,7 +42,11 @@ impl<'tcx> Visitor<'tcx> for Action {
                 }
             }
             if path.len() == p.projection.len() {
-                self.fields.insert((p.local, path));
+                if matches!(c, MutatingUse(M::Store | M::Call)) {
+                    self.replaced = Some((p.local, path))
+                } else {
+                    self.fields.insert((p.local, path));
+                }
             }
         }
         for proj in p.projection {
@@ -79,7 +84,7 @@ pub(super) struct Graph {
     pub actions: BTreeMap<Location, Action>,
     excluded: BTreeSet<Local>,
     relevant: BTreeSet<Local>,
-    bools: BTreeSet<Local>,
+    finite: BTreeMap<Local, BTreeSet<u128>>,
     pub view: View,
 }
 // Least fixed point of quiet predecessors of Unreachable. Unlike the
@@ -201,35 +206,59 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         }
         blocks.push(block);
     }
-    // DFS ancestry identifies headers. Find members using reverse reachability.
-    let mut loops = BTreeMap::new();
+    // Independent loop oracle: an edge enters a header if the target
+    // dominates its source. Intersect predecessor dominators to convergence.
+    let mut reachable = BTreeSet::new();
+    let mut todo = vec![mir::START_BLOCK];
     let mut prev = vec![vec![]; blocks.len()];
-    let mut seen = BTreeSet::new();
-    let mut stack = vec![(mir::START_BLOCK, vec![])];
-    while let Some((bb, mut ancestors)) = stack.pop() {
-        if !seen.insert(bb) {
+    while let Some(b) = todo.pop() {
+        if reachable.insert(b) {
+            for &(_, t) in &blocks[b.index()].exits {
+                prev[t.index()].push(b);
+                todo.push(t)
+            }
+        }
+    }
+    let mut dom = vec![reachable.clone(); blocks.len()];
+    dom[0] = BTreeSet::from([mir::START_BLOCK]);
+    loop {
+        let mut changed = false;
+        for &bb in reachable.iter().skip(1) {
+            let i = bb.index();
+            let mut ds = dom[prev[i][0].index()].clone();
+            ds.retain(|b| prev[i].iter().skip(1).all(|p| dom[p.index()].contains(b)));
+            ds.insert(bb);
+            if dom[i] != ds {
+                dom[i] = ds;
+                changed = true
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut loops = BTreeMap::new();
+    for &h in &reachable {
+        if !prev[h.index()].iter().any(|b| dom[b.index()].contains(&h)) {
             continue;
         }
-        ancestors.push(bb);
-        for &(_, to) in &blocks[bb.index()].exits {
-            prev[to.index()].push(bb);
-            if ancestors.contains(&to) {
-                loops.entry(LoopId(to)).or_insert_with(BTreeSet::new).insert(bb);
-            } else {
-                stack.push((to, ancestors.clone()));
-            }
-        }
-    }
-    for (h, m) in &mut loops {
-        let mut todo: Vec<_> = m.iter().copied().collect();
-        *m = BTreeSet::from([h.0]);
+        let mut members = BTreeSet::new();
+        todo.push(h);
         while let Some(b) = todo.pop() {
-            if m.insert(b) {
-                todo.extend(&prev[b.index()]);
+            if dom[b.index()].contains(&h) && members.insert(b) {
+                todo.extend(&prev[b.index()])
             }
         }
+        loops.insert(LoopId(h), members);
     }
-    let bools = body.local_decls.iter_enumerated().filter_map(|(l, d)| d.ty.is_bool().then_some(l)).collect();
+    let mut finite = BTreeMap::new();
+    for (l, d) in body.local_decls.iter_enumerated() {
+        if d.ty.is_bool() {
+            finite.insert(l, BTreeSet::from([0, 1]));
+        } else if let Some(adt) = d.ty.ty_adt_def().filter(|a| a.is_enum()) {
+            finite.insert(l, adt.variants().indices().map(|v| adt.discriminant_for_variant(tcx, v).val).collect());
+        }
+    }
     // An unrelated shifting register (e.g. six Option stores in
     // rv3_facts_review_1854) cannot prevent repetition of a control path.
     let mut relevant = BTreeSet::new();
@@ -241,7 +270,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             }
         }
     }
-    Graph { blocks, loops, actions, excluded, relevant, bools, view }
+    Graph { blocks, loops, actions, excluded, relevant, finite, view }
 }
 
 // A path-local store of symbolic expressions. Each fresh input gets
@@ -254,6 +283,7 @@ pub(super) struct Env {
 }
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Constraint {
+    possible: Option<BTreeSet<u128>>,
     exact: Option<u128>,
     forbidden: BTreeSet<u128>,
 }
@@ -268,8 +298,14 @@ impl Env {
                 self.slots.insert(l, fresh);
             }
         }
-        self.symbols
-            .push(Constraint { exact: if let Value::Bits(n) = v { Some(n) } else { None }, ..Constraint::default() });
+        self.symbols.push(Constraint {
+            possible: match v {
+                Value::Source(l) if !g.excluded.contains(&l) => g.finite.get(&l).cloned(),
+                _ => None,
+            },
+            exact: if let Value::Bits(n) = v { Some(n) } else { None },
+            ..Constraint::default()
+        });
         fresh
     }
     pub fn block(&self, g: &Graph, bb: BasicBlock, branch: BranchValue) -> Option<Self> {
@@ -290,10 +326,13 @@ impl Env {
                     Otherwise => c.forbidden.extend(&b.cases),
                     _ => {}
                 }
-                if c.exact.is_some_and(|n| c.forbidden.contains(&n))
-                    || matches!(test,Value::Source(k) if g.bools.contains(&k))
-                        && (0..2).all(|n| c.forbidden.contains(&n))
-                {
+                if let Some(options) = &mut c.possible {
+                    options.retain(|n| !c.forbidden.contains(n) && c.exact.is_none_or(|x| x == *n));
+                    if options.is_empty() {
+                        return None;
+                    }
+                }
+                if c.exact.is_some_and(|n| c.forbidden.contains(&n)) {
                     return None;
                 }
             }

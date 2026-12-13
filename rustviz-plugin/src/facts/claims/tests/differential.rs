@@ -12,7 +12,23 @@ struct Stats {
     joins: usize,
     cleanup_joins: usize,
     cleanup_seeds: usize,
-    batches: usize,
+    visit_drops: usize,
+    sampled: usize,
+    stroke_candidates: usize,
+    unresolved_strokes: usize,
+    dot_candidates: usize,
+    arrival_candidates: usize,
+    arrow_candidates: usize,
+    unresolved_dots: usize,
+    unresolved_arrivals: usize,
+    unresolved_arrows: usize,
+    name_cuts: usize,
+    used_unknown: usize,
+    assigned_unknown: usize,
+    used_cutoffs: usize,
+    assigned_cutoffs: usize,
+    used_time: Duration,
+    assigned_time: Duration,
     losses: usize,
     cycle_checks: usize,
     loop_ops: usize,
@@ -54,6 +70,9 @@ struct Path {
     headers: BTreeMap<LoopId, Vec<(usize, Env)>>,
 }
 fn enumerate(g: &Graph) -> Option<Vec<Path>> {
+    enumerate_counted(g, &mut 0)
+}
+fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
     let mut out = vec![];
     let mut stack = vec![(mir::START_BLOCK, Path::default(), Env::default())];
     while let Some((bb, mut p, known)) = stack.pop() {
@@ -72,6 +91,7 @@ fn enumerate(g: &Graph) -> Option<Vec<Path>> {
                 out.push(Path { steps: infinite, cycle: Some(start), ..Path::default() });
             }
             if h.len() >= 4 {
+                *drops += 1;
                 continue;
             }
             h.push((p.steps.len(), known.clone()));
@@ -232,47 +252,6 @@ fn candidates(g: &Graph, a: &BTreeMap<Location, traces::Action>) -> BTreeMap<Loc
     }
     out
 }
-struct Seeds<'a>(&'a Accesses, &'a [(Local, Location)]);
-type SeedState = (u64, Option<u64>);
-fn bits(s: &SeedState, via: Option<(Location, BranchValue)>) -> u64 {
-    if matches!(via, Some((_, Normal))) {
-        s.1.unwrap_or(s.0)
-    } else {
-        s.0
-    }
-}
-impl Monitor for Seeds<'_> {
-    type S = SeedState;
-    fn init(&self) -> SeedState {
-        (0, None)
-    }
-    fn needs_via(&self, s: &SeedState) -> bool {
-        s.1.is_some()
-    }
-    fn step(&self, c: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &SeedState) -> Step<SeedState> {
-        if ph == Phase::Inside {
-            return Step::Yes;
-        }
-        let e = &self.0[&c.at()];
-        let prev = bits(s, via);
-        let mut next = prev;
-        if let Some(k) = e.write.or(e.dead) {
-            for (i, &(l, seed)) in self.1.iter().enumerate() {
-                if k == l {
-                    if c.at() == seed {
-                        next |= 1 << i
-                    } else {
-                        next &= !(1 << i)
-                    }
-                }
-            }
-        }
-        Step::Continue(if e.call && next != prev { (prev, Some(next)) } else { (next, None) })
-    }
-    fn at_end(&self, _: &SeedState) -> bool {
-        false
-    }
-}
 #[cfg(target_os = "linux")]
 pub(super) fn cpu() -> Duration {
     use std::ffi::c_long;
@@ -297,7 +276,7 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
     let s = solve(f, &entry, &Hit(loc(0, 0), Phase::Inside), Budget::default());
     stats.entry_time += start.elapsed();
     assert_eq!(s.yes.len(), 1);
-    let paths = enumerate(g);
+    let paths = enumerate_counted(g, &mut stats.visit_drops);
     stats.bodies += 1;
     stats.skipped += usize::from(paths.is_none());
     let joins = candidates(g, a);
@@ -308,6 +287,13 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
         let d = Domain { view: g.view, ..point_at(f, at) };
         let cleanup = g.blocks[at.block.index()].cleanup;
         let mut record = |local, seed: Option<Location>, support: Support| {
+            if seed.is_some() {
+                stats.assigned_unknown += usize::from(!support.unknown.is_empty());
+                stats.assigned_cutoffs += support.cutoffs;
+            } else {
+                stats.used_unknown += usize::from(!support.unknown.is_empty());
+                stats.used_cutoffs += support.cutoffs;
+            }
             stats.unknown += usize::from(!support.unknown.is_empty());
             stats.cutoffs += support.cutoffs;
             stats.maybe += support.maybe.len();
@@ -336,6 +322,7 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                     s.labels
                 );
             }
+            stats.used_time += elapsed;
             stats.time += elapsed;
             stats.nodes += s.nodes;
             stats.uses += 1;
@@ -344,43 +331,23 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
         if let Some(seeds) = joins.get(&at) {
             stats.cleanup_joins += usize::from(cleanup);
             stats.cleanup_seeds += if cleanup { seeds.len() } else { 0 };
-            for chunk in seeds.chunks(8) {
+            for &(l, seed) in seeds {
                 let start = cpu();
-                let ss = solver::batch(
-                    f.cfgs[g.view as usize].as_ref().unwrap(),
-                    &d,
-                    &Seeds(monitor, chunk),
-                    chunk.len(),
-                    bits,
-                );
+                let s = solve(f, &d, &Assigned(monitor, l, vec![seed]), Budget::default());
                 let elapsed = cpu() - start;
-                if detailed {
-                    eprintln!(
-                        "batch {:?} {at:?} cleanup={cleanup} ns={} nodes={} labels={} seeds={chunk:?}",
-                        g.view,
-                        elapsed.as_nanos(),
-                        ss[0].nodes,
-                        ss.iter().map(|s| s.labels).sum::<usize>()
-                    );
-                }
                 stats.time += elapsed;
-                stats.nodes += ss[0].nodes;
-                stats.batches += 1;
-                stats.assigned += chunk.len();
-                for (&(l, seed), s) in chunk.iter().zip(ss) {
-                    if detailed {
-                        // Measure isolated cost separately. Do not charge
-                        // a share of a batch to each individual seed.
-                        let start = cpu();
-                        let single = solve(f, &d, &Assigned(monitor, l, vec![seed]), Budget::default());
-                        let ns = (cpu() - start).as_nanos();
-                        eprintln!(
-                            "single {:?} {at:?} {l:?} {seed:?} cleanup={cleanup} ns={ns} nodes={} labels={} cutoff={}",
-                            g.view, single.nodes, single.labels, single.cutoffs
-                        );
+                stats.assigned_time += elapsed;
+                stats.nodes += s.nodes;
+                stats.assigned += 1;
+                if paths.is_none() && g.view == View::Borrowck && stats.sampled < 512 {
+                    for &j in &s.maybe {
+                        if mixed_prefixes(g, at, l, seed, &s.atoms[j].guards) {
+                            stats.sampled += 1;
+                            break;
+                        }
                     }
-                    record(l, Some(seed), s)
                 }
+                record(l, Some(seed), s);
             }
         }
     }
@@ -403,19 +370,7 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                     if p.steps[i].0 != at {
                         continue;
                     }
-                    let mut answer = false;
-                    for (next, _) in &p.steps[i + 1..] {
-                        let b = &g.actions[next];
-                        if b.fields.iter().any(|(k, ps)| k == l && ps.iter().zip(field).all(|(a, b)| a == b)) {
-                            answer = true;
-                            break;
-                        }
-                        if b.dead == Some(*l)
-                            || b.write == Some(*l) && next.statement_index + 1 < g.blocks[next.block.index()].len
-                        {
-                            break;
-                        }
-                    }
+                    let answer = field_read(g, p, i, *l, field);
                     let j = verify(g, p, i, 0, &s, answer);
                     seen[j] |= if answer { 1 } else { 2 };
                     stats.field_checks += 1;
@@ -513,6 +468,7 @@ fn corpus() {
         files = files.into_iter().skip(i).step_by(n).collect();
     }
     let mut failures = vec![];
+    let mut counts = [(0, 0); 2];
     for path in files {
         eprintln!("input {}", path.display());
         compile(path.clone(), |tcx, f| {
@@ -526,6 +482,15 @@ fn corpus() {
                     let mut stats = Stats::default();
                     audit(f, &monitor, &g, &model, &mut stats);
                     eprintln!("{view:?} {stats:?}");
+                    if stats.skipped == 0 {
+                        let (unknown, queries) = &mut counts[view as usize];
+                        *unknown += stats.unknown + stats.mark_unknown + stats.field_unknown;
+                        *queries += stats.uses
+                            + stats.assigned
+                            + stats.field_queries
+                            + stats.marks.iter().sum::<usize>()
+                            + stats.stores;
+                    }
                 }
             }))
             .is_err()
@@ -533,6 +498,10 @@ fn corpus() {
                 failures.push((path.clone(), f.func.clone()));
             }
         });
+    }
+    for (view, (unknown, queries)) in [View::Runtime, View::Borrowck].into_iter().zip(counts) {
+        eprintln!("checked {view:?} unknown={unknown} queries={queries}");
+        ceiling(unknown, queries)
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
@@ -601,5 +570,148 @@ fn unwind_preserves_seed() {
         let seeds = &candidates(&g, &g.actions)[&loc(10, 0)];
         assert!(seeds.contains(&(x, loc(1, 1))) && seeds.contains(&(x, loc(0, 0))));
         assert!(!seeds.contains(&(x, loc(1, 3))));
+    })
+}
+
+fn ceiling(unknown: usize, queries: usize) {
+    assert!(unknown * 100 <= queries, "unknown ceiling exceeded: {unknown}/{queries}");
+}
+
+/// Replay each read until the first overlapping write (including a
+/// successful call destination). Inputs precede the write at that step.
+fn field_read(g: &Graph, p: &Path, i: usize, l: Local, field: &[usize]) -> bool {
+    let overlaps = |(k, ps): &(Local, Vec<usize>)| *k == l && ps.iter().zip(field).all(|(a, b)| a == b);
+    for (offset, &(next, exit)) in p.steps[i..].iter().enumerate() {
+        let a = &g.actions[&next];
+        if offset > 0 && a.fields.iter().any(overlaps) {
+            return true;
+        }
+        if a.dead == Some(l) || exit != Unwind && a.replaced.as_ref().is_some_and(overlaps) {
+            break;
+        }
+    }
+    false
+}
+
+/// Check a mixed Assigned atom even when full path enumeration is
+/// infeasible. Brute-force the entry-to-join slice in Borrowck. Two
+/// prefixes with identical guard progress and last-writer answer have
+/// exactly the same continuations. Keep a representative of each.
+/// Only positive, outside-loop edge guards can be discharged entirely
+/// by a prefix. Other atoms remain outside this sample.
+fn mixed_prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard]) -> bool {
+    assert_eq!(join.statement_index, 0);
+    assert_eq!(g.view, View::Borrowck);
+    let mut tests = BTreeMap::new();
+    for &guard in guards {
+        let Guard::Edge { epoch: Epoch::Outside, at, value } = guard else { return false };
+        tests.insert(at, value);
+    }
+    // Keep just the blocks that can feed the observation.
+    let mut pred = vec![vec![]; g.blocks.len()];
+    for (i, b) in g.blocks.iter().enumerate() {
+        for &(_, to) in &b.exits {
+            pred[to.index()].push(i)
+        }
+    }
+    let mut reaches = vec![false; g.blocks.len()];
+    let mut todo = vec![join.block.index()];
+    while let Some(i) = todo.pop() {
+        if !std::mem::replace(&mut reaches[i], true) {
+            todo.extend_from_slice(&pred[i])
+        }
+    }
+    let mut pending = vec![(0, 0, None)];
+    let mut seen = BTreeSet::new();
+    let mut outcomes = [None, None];
+    while let Some((i, matched, mut last)) = pending.pop() {
+        let yes = last == Some(seed);
+        if !seen.insert((i, matched, yes)) {
+            continue;
+        }
+        if i == join.block.index() && matched == tests.len() {
+            outcomes[yes as usize] = Some(last);
+            if let [Some(no), Some(_)] = outcomes {
+                eprintln!("sample {join:?} {l:?} yes={seed:?} no={no:?} guards={guards:?}");
+                return true;
+            }
+        }
+        let b = &g.blocks[i];
+        for n in 0..b.len - 1 {
+            let at = loc(i, n);
+            let a = &g.actions[&at];
+            if a.write == Some(l) {
+                last = Some(at)
+            } else if a.dead == Some(l) {
+                last = None
+            }
+        }
+        let term = loc(i, b.len - 1);
+        let required = tests.get(&term);
+        for &(v, to) in &b.exits {
+            if !reaches[to.index()] || required.is_some_and(|&r| r != v) {
+                continue;
+            }
+            let next = if v != Unwind && g.actions[&term].write == Some(l) { Some(term) } else { last };
+            pending.push((to.index(), matched + usize::from(required.is_some()), next));
+        }
+    }
+    panic!("missing sliced witness {join:?} {l:?} {seed:?} {guards:?} {outcomes:?}");
+}
+#[test]
+#[should_panic(expected = "unknown ceiling")]
+fn unknown_substitution() {
+    ceiling(1, 100);
+    ceiling(2, 100)
+}
+
+#[test]
+fn checker_probes() {
+    let mut checked = 0;
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
+        let b = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+        match f.func.as_str() {
+            "replaced" => {
+                let g = traces::read(tcx, b, View::Runtime);
+                let paths = enumerate(&g).unwrap();
+                assert_eq!(paths.len(), 1);
+                assert!(!field_read(&g, &paths[0], 2, Local::from_usize(1), &[0]));
+            }
+            "tag_tests" => {
+                let g = traces::read(tcx, b, View::Runtime);
+                let paths = enumerate(&g).unwrap();
+                assert_eq!(paths.len(), 3);
+                assert!(paths.iter().all(|p| !p.steps.iter().any(|x| x.0 == loc(7, 2))));
+            }
+            "forever" => {
+                let mut drops = 0;
+                let g = traces::read(tcx, b, View::Runtime);
+                enumerate_counted(&g, &mut drops).unwrap();
+                assert_eq!(drops, 1);
+            }
+            "join" => {
+                let g = traces::read(tcx, b, View::Borrowck);
+                assert!(mixed_prefixes(&g, loc(3, 0), Local::from_usize(2), loc(1, 0), &[]));
+                let mut stats = Stats::default();
+                audit(f, &accesses(b), &g, &review::model(tcx, f), &mut stats);
+                assert!(stats.assigned >= 2 && stats.checked > 0);
+            }
+            _ => return,
+        }
+        checked += 1;
+    });
+    assert_eq!(checked, 4);
+}
+
+#[test]
+#[should_panic(expected = "missing sliced witness")]
+fn wrong_guarded_sample() {
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
+        if f.func == "join" {
+            let b = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+            let g = traces::read(tcx, b, View::Borrowck);
+            // bb0 case 0 forces bb2. An unqualified search would find both stores.
+            mixed_prefixes(&g, loc(3, 0), Local::from_usize(2), loc(1, 0), &[edge(0, 6, Case(0))]);
+        }
     })
 }

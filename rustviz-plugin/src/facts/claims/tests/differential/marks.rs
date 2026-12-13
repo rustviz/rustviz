@@ -6,10 +6,11 @@ use MarkWitness::*;
 
 fn starts(w: &MarkWitness, out: &mut Vec<(Cut, Option<Location>, Vec<Cut>)>) {
     match w {
-        Route { at, .. } => out.push((*at, None, vec![])),
+        Route { at, .. } => out.push((at.notification(), at.incoming(), vec![])),
         Point(c) => out.push((*c, None, vec![])),
         Edge(a, b) => out.push((Cut::Before(*b), Some(*a), vec![])),
-        Span { from, to } => out.extend(from.iter().map(|c| (*c, None, to.clone()))),
+        Span { from, to } => out.extend(from.iter().map(|c| (c.notification(), c.incoming(), to.clone()))),
+        LaneSpan { from, to, .. } => out.push((from.notification(), from.incoming(), vec![*to])),
         Union(ws) => {
             for w in ws {
                 starts(w, out)
@@ -48,21 +49,49 @@ fn normal(g: &Graph, p: &Path, i: usize) -> bool {
     }
     i + 1 < p.steps.len() && !matches!(p.steps[i].1, Imaginary | Unwind | CoroutineDrop)
 }
-fn writes(g: &Graph, p: &Path, i: usize, start: Cut, stops: &[Cut]) -> bool {
+// Find the end of the actual trace slice first. A different run
+// reached before the destination disqualifies even an earlier write.
+fn writes(
+    g: &Graph,
+    p: &Path,
+    i: usize,
+    start: Cut,
+    via: Option<Location>,
+    stops: &[Cut],
+    avoid: &[Cut],
+) -> Option<bool> {
     let first = i + usize::from(matches!(start, Cut::AfterNormal(_)));
+    let mut end = p.steps.len();
     for j in first..p.steps.len() {
-        let at = p.steps[j].0;
-        if stops.contains(&Cut::Before(at)) && (j != i || matches!(start, Cut::Before(_))) {
+        let (at, exit) = p.steps[j];
+        let incoming = j.checked_sub(1).map(|k| p.steps[k].0);
+        let here = |c: &Cut| c.at() == at && c.incoming().is_none_or(|l| Some(l) == incoming);
+        if (j != i || matches!(start, Cut::Before(_)))
+            && stops.iter().any(|c| here(c) && matches!(c.notification(), Cut::Before(_)))
+        {
+            end = j;
             break;
         }
-        if at.statement_index + 1 < g.blocks[at.block.index()].len && g.actions[&at].write.is_some() {
-            return true;
+        if j != i
+            && ((start.at() == at && via.is_none_or(|l| Some(l) == incoming))
+                || avoid.iter().any(|c| here(c) && !matches!(c, Cut::AfterNormal(_))))
+        {
+            return None;
         }
-        if stops.contains(&Cut::At(at)) || normal(g, p, j) && stops.contains(&Cut::AfterNormal(at)) {
+        if stops.contains(&Cut::At(at)) || (normal(g, p, j) || exit == Unwind) && stops.contains(&Cut::AfterNormal(at))
+        {
+            end = j + 1;
             break;
+        }
+        if normal(g, p, j) && avoid.contains(&Cut::AfterNormal(at)) {
+            return None;
         }
     }
-    false
+    Some(
+        p.steps[first..end]
+            .iter()
+            .any(|(at, _)| at.statement_index + 1 < g.blocks[at.block.index()].len && g.actions[at].write.is_some()),
+    )
 }
 pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &mut Stats, kind: usize) {
     let mut obs = vec![];
@@ -82,7 +111,16 @@ pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &
                         continue;
                     }
                 }
-                let truth = stops.is_empty() || writes(g, p, i, *cut, stops);
+                let avoid = match &d.witness {
+                    LaneSpan { avoid, .. } => avoid.as_slice(),
+                    _ => &[],
+                };
+                let truth = if stops.is_empty() {
+                    true
+                } else {
+                    let Some(truth) = writes(g, p, i, *cut, *via, stops, avoid) else { continue };
+                    truth
+                };
                 let j = verify(g, p, i, id as u32, s, truth);
 
                 seen[j] |= if truth { 1 } else { 2 };
@@ -100,11 +138,17 @@ fn site(m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]> {
     let instruction = |l, output| [Point(Cut::Before(l)), Point(Cut::At(l)), output];
     let p = match *origin {
         SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
-            let o = &m.effect_ids[effect.0 as usize].0.occurrence;
+            let effect = &m.effect_ids[effect.0 as usize].0;
+            let o = &effect.occurrence;
             if o.exit.is_some() {
                 return None;
             }
-            return Some(instruction(o.at, o.successor.map_or(Point(Cut::AfterNormal(o.at)), |to| Edge(o.at, to))));
+            let mut cuts = instruction(o.at, o.successor.map_or(Point(Cut::AfterNormal(o.at)), |to| Edge(o.at, to)));
+            use crate::facts::draw_model::EffectKind;
+            if o.successor.is_some() && matches!(effect.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) {
+                cuts[1] = cuts[2].clone()
+            }
+            return Some(cuts);
         }
         SiteOrigin::Mir { point, .. }
         | SiteOrigin::Point { point, .. }
@@ -159,11 +203,17 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         }
         d
     };
+    stats.dot_candidates += 3 * m.sites.sites.len();
+    stats.arrival_candidates += m.sites.edges.len();
+    stats.arrow_candidates += m.arrow_records.len();
     let mut queries = vec![];
     let mut after = false;
     let mut call = false;
     for s in &m.sites.sites {
-        let Some([a, b, c]) = site(m, s.id) else { continue };
+        let Some([a, b, c]) = site(m, s.id) else {
+            stats.unresolved_dots += 3;
+            continue;
+        };
         let ds = [get(DotInput(s.id)), get(DotEffect(s.id)), get(DotOutput(s.id))];
         assert_eq!(ds.each_ref().map(|d| d.witness.clone()), [a, b, c], "site {:?}", s.origin);
         let extra = match (&ds[0].witness, &ds[2].witness) {
@@ -202,14 +252,13 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         if e.role != crate::facts::draw_model::sites::FlowRole::Within {
             continue;
         }
-        let Some([input, effect, output]) = site(m, e.to) else { continue };
+        let Some([input, _, _]) = site(m, e.to) else {
+            stats.unresolved_arrivals += 1;
+            continue;
+        };
         let d = get(Arrival { site: e.to, incoming: e.id });
-        let expected = if matches!(m.sites.get(e.to).origin, SiteOrigin::Effect { .. }) {
-            if matches!(output, Edge(..)) {
-                output
-            } else {
-                effect
-            }
+        let expected = if let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin {
+            Point(Cut::At(m.effect_ids[effect.0 as usize].0.occurrence.at))
         } else {
             input
         };
@@ -220,26 +269,30 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         }
     }
     let mut arrival = None;
+    let mut sampled = false;
     for e in &m.sites.edges {
         if e.role == crate::facts::draw_model::sites::FlowRole::Within {
             continue;
         }
         let d = get(Arrival { site: e.to, incoming: e.id });
-        match &d.witness {
-            Route { .. } => {
-                arrival = Some(d);
-                break;
+        if matches!(&d.witness, Union(ws) if ws.is_empty()) {
+            stats.unresolved_arrivals += 1;
+        } else if !sampled {
+            match &d.witness {
+                Route { .. } => {
+                    arrival = Some(d);
+                    sampled = true
+                }
+                Edge(a, b) => {
+                    sampled = a.block != b.block;
+                    arrival = Some(d)
+                }
+                Union(_) => {
+                    queries.push((5, d));
+                    sampled = true
+                }
+                _ => {}
             }
-            Edge(a, b) if a.block != b.block => {
-                arrival = Some(d);
-                break;
-            }
-            Edge(..) => arrival = Some(d),
-            Union(ws) if !ws.is_empty() => {
-                queries.push((5, d));
-                break;
-            }
-            _ => {}
         }
     }
     if let Some(d) = arrival {
@@ -290,30 +343,48 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         }
         queries.push((3, d))
     }
-    let mut lanes = m.places.values().flat_map(|p| p.plan.lanes.values()).enumerate();
-    if let Some(d) = lanes.find_map(|(i, l)| {
-        l.spans.iter().find_map(|s| {
-            let d = get(Stroke { lane: LaneId(i as u32), from: s.sites.from?, to: s.sites.to? });
-            if let Span { from, to } = &d.witness {
-                let left = s.sites.from?;
-                let idx = usize::from(matches!(
-                    m.sites.get(left).origin,
-                    SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }
-                )) * 2;
-                assert_eq!(site(m, left)?[idx], Point(from[0]));
-                assert_eq!(site(m, s.sites.to?)?[0], Point(to[0]));
-                Some(d)
-            } else {
-                None
+    let mut stroke = None;
+    for (i, l) in m.places.values().flat_map(|p| p.plan.lanes.values()).enumerate() {
+        for run in &l.spans {
+            stats.stroke_candidates += 1;
+            let (Some(left), Some(right)) = (run.sites.from, run.sites.to) else {
+                stats.unresolved_strokes += 1;
+                continue;
+            };
+            let d = get(Stroke { lane: LaneId(i as u32), from: left, to: right });
+            let (start, stop) = match &d.witness {
+                Span { from, to } => (from[0], to[0]),
+                LaneSpan { from, to, .. } => (*from, *to),
+                _ => {
+                    stats.unresolved_strokes += 1;
+                    continue;
+                }
+            };
+            let idx = usize::from(matches!(
+                m.sites.get(left).origin,
+                SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }
+            )) * 2;
+            let expected = |cut| match cut {
+                Cut::OnEdge(a, b) => Edge(a, b),
+                c => Point(c),
+            };
+            assert_eq!(site(m, left).unwrap()[idx], expected(start));
+            assert_eq!(site(m, right).unwrap()[0], expected(stop));
+            if stroke.is_none() || matches!(start, Cut::OnEdge(..)) {
+                stroke = Some(d)
             }
-        })
-    }) {
+        }
+    }
+    if let Some(d) = stroke {
         queries.push((4, d))
     }
     let mut kinds = BTreeSet::new();
     for (i, r) in m.arrow_records.iter().enumerate() {
         let d = get(Arrow(ArrowId(i as u32)));
         arrow(r, &d.witness);
+        if matches!(&d.witness,Union(ws) if ws.is_empty()) {
+            stats.unresolved_arrows += 1;
+        }
         if r.at.is_some() && kinds.insert(matches!(d.witness, Edge(..))) {
             queries.push((6, d))
         }
@@ -324,13 +395,13 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         stats.shapes[match d.witness {
             Point(_) => 0,
             Edge(..) => 1,
-            Span { .. } => 2,
+            Span { .. } | LaneSpan { .. } => 2,
             Union(_) => 3,
             Route { .. } => 4,
         }] += 1;
         for (c, _, _) in &obs {
             stats.cuts[match c {
-                Cut::Before(_) => 0,
+                Cut::Before(_) | Cut::OnEdge(..) => 0,
                 Cut::At(_) => 1,
                 Cut::AfterNormal(_) => 2,
             }] += 1

@@ -391,6 +391,9 @@ impl Support {
             if self.origin.as_ref().is_none_or(|(_, d)| d != from)
                 || from.body != onto.body
                 || from.view != onto.view
+                || !o.valid(&cfg.0)
+                || o.span != (onto.window == Window::Throughout)
+                || src.iter().any(|s| s.span != (from.window == Window::Throughout))
                 || src.is_empty()
                 || from.body != BodyId::new(facts.def_id, facts.func.clone())
             {

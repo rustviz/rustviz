@@ -20,6 +20,7 @@ pub(super) struct Graph {
     pub loops: BTreeMap<LoopId, BTreeSet<BasicBlock>>,
     pub tracked: BTreeSet<Local>,
     pub runtime: bool,
+    pub tags: BTreeMap<Local, Arc<[u128]>>,
     pub booleans: BTreeSet<Local>,
 }
 #[derive(Debug)]
@@ -195,10 +196,17 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             break;
         }
     }
-    let graph = |blocks: Vec<Block>, tracked, runtime| {
+    let graph = |blocks: Vec<Block>, tracked: BTreeSet<Local>, runtime| {
         Some(Cfg(Arc::new(Graph {
             loops: natural_loops(&blocks),
             blocks,
+            tags: tracked
+                .iter()
+                .filter_map(|&l| {
+                    let def = body.local_decls[l].ty.ty_adt_def().filter(|d| d.is_enum())?;
+                    Some((l, def.discriminants(tcx).map(|(_, d)| d.val).collect()))
+                })
+                .collect(),
             tracked,
             runtime,
             booleans: body.local_decls.iter_enumerated().filter_map(|(l, d)| d.ty.is_bool().then_some(l)).collect(),
