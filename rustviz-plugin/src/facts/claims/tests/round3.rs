@@ -23,7 +23,7 @@ fn result_edge() {
         let cleanup = Domain { witness: Edge(at, loc(9, 0)), ..d.clone() };
         let s = solve(f, &d, &Hit(loc(1, 0), Phase::Inside), Budget::default());
         expect(&s, vec![vec![]], vec![]);
-        expect(&s.rebase(f, &d, &cleanup, PredKind::EventAtMark), vec![], vec![vec![]]);
+        expect(&s.rebase(f, &d, &cleanup, &Predicate::Borrow(fam1::P::LastUse)), vec![], vec![vec![]]);
         assert_eq!(d.witness, Edge(at, loc(1, 0)));
         let arg = m.arrow_records.iter().position(|r| r.consumer == Some(loc(1, 5))).unwrap();
         assert_eq!(witness(m, MarkRef::Arrow(ArrowId(arg as u32))).1, Point(Cut::At(loc(1, 5))));
@@ -120,10 +120,7 @@ fn mir_sides() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(
-            witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
-            Span { from: vec![Cut::Before(l)], to: vec![Cut::AfterNormal(r)] }
-        );
+        assert_eq!(endpoint_span(m, from, to), Span { from: vec![Cut::Before(l)], to: vec![Cut::AfterNormal(r)] });
     })
 }
 #[test]
@@ -197,7 +194,7 @@ fn latch_identity() {
         let b =
             Guard::LatchExit { lp: LoopId(loc(1, 0).block), visit: Visit::Current, at: loc(3, 3), value: Otherwise };
         for complement in [false, true] {
-            assert!(!s.can_name(PredKind::State, &[b], complement), "{:?}", s.atoms);
+            assert!(!s.can_name(&Predicate::State(fam3::P::Owns), &[b], complement), "{:?}", s.atoms);
         }
     })
 }
@@ -352,7 +349,7 @@ fn replay_budget() {
         let d = point_at(f, loc(0, 0));
         let src = point_at(f, loc(2, 0));
         let s = solve(f, &src, &Hit(loc(2, 0), Phase::Inside), Budget { nodes: 100, labels: 0 });
-        let r = s.rebase(f, &src, &d, PredKind::EventAtMark);
+        let r = s.rebase(f, &src, &d, &Predicate::Borrow(fam1::P::LastUse));
         assert_eq!(r.cutoffs, 1);
     })
 }
@@ -362,7 +359,7 @@ fn invalid_is_not_cutoff() {
         let d = point_at(f, loc(0, 0));
         let dst = point_at(f, loc(1, 0));
         let s = solve(f, &d, &Hit(loc(0, 0), Phase::Inside), Budget::default());
-        let r = s.rebase(f, &d, &dst, PredKind::EventAtMark);
+        let r = s.rebase(f, &d, &dst, &Predicate::Borrow(fam1::P::LastUse));
         assert_eq!((r.cutoffs, r.unknown.len()), (0, 1));
     })
 }
@@ -377,7 +374,7 @@ fn latch_prefix_on_first_visit() {
         s.push(0, vec![exit(loc(2, 2), Case(0))], solver::NO);
         s.push(0, vec![b], solver::YES);
         s.push(0, vec![exit(loc(6, 6), Case(0))], solver::NO);
-        assert!(!s.can_name(PredKind::State, &[b], false));
+        assert!(!s.can_name(&Predicate::State(fam3::P::Owns), &[b], false));
     })
 }
 #[test]
@@ -400,7 +397,7 @@ fn irreducible_is_not_cutoff() {
         let src = point_at(f, loc(2, 0));
         let dst = point_at(f, loc(3, 0));
         let s = solve(f, &src, &Hit(loc(2, 0), Phase::Inside), Budget::default());
-        let r = s.rebase(f, &src, &dst, PredKind::EventAtMark);
+        let r = s.rebase(f, &src, &dst, &Predicate::Borrow(fam1::P::LastUse));
         assert_eq!((r.cutoffs, r.irreducible, r.unknown.len()), (0, 1, 1));
     })
 }

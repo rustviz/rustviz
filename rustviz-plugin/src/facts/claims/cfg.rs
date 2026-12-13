@@ -6,7 +6,7 @@ use rustc_middle::{
         visit::{NonMutatingUseContext as Read, PlaceContext, Visitor},
         Operand, Rvalue, StatementKind as St, TerminatorKind as Term,
     },
-    ty::TyCtxt,
+    ty::{self, TyCtxt},
 };
 use std::{collections::BTreeMap, sync::Arc};
 use BranchValue::*;
@@ -21,7 +21,10 @@ pub(super) struct Graph {
     pub tracked: BTreeSet<Local>,
     pub runtime: bool,
     pub tags: BTreeMap<Local, Arc<[u128]>>,
-    pub booleans: BTreeSet<Local>,
+    pub projected: Vec<Arc<[u128]>>,
+    pub bounds: BTreeMap<BasicBlock, Bound>,
+    pub empty: bool,
+    pub cache: solver::PrefixCache,
 }
 #[derive(Debug)]
 pub(super) struct Block {
@@ -37,6 +40,7 @@ pub(super) struct Block {
 pub(super) enum Input {
     Scalar(Local),
     Tag(Local),
+    Projected(usize),
     Literal(u128),
 }
 #[derive(Debug, Default)]
@@ -67,10 +71,75 @@ fn input(op: &Operand<'_>) -> Option<Input> {
         _ => op.place()?.as_local().map(Input::Scalar),
     }
 }
+/// A range pattern lowers to an ordered comparison immediately followed
+/// by a boolean switch. Normalize to (bits XOR sign) < limit.
+#[derive(Debug)]
+pub(super) struct Bound {
+    pub local: Local,
+    pub sign: u128,
+    pub limit: u128,
+    pub less: bool,
+}
+fn bound(body: &mir::Body<'_>, bb: BasicBlock, flag: Local) -> Option<Bound> {
+    use mir::BinOp::*;
+    let St::Assign(pair) = &body[bb].statements.last()?.kind else {
+        return None;
+    };
+    if pair.0.as_local() != Some(flag) {
+        return None;
+    }
+    let Rvalue::BinaryOp(op, args) = &pair.1 else {
+        return None;
+    };
+    let (local, value, reverse) = match (&args.0, &args.1) {
+        (Operand::Copy(p), c) => (p.as_local()?, input(c)?, false),
+        (c, Operand::Copy(p)) => (p.as_local()?, input(c)?, true),
+        _ => return None,
+    };
+    let Input::Literal(n) = value else {
+        return None;
+    };
+    let sign = match body.local_decls[local].ty.kind() {
+        ty::Int(ty::IntTy::I8) => 128,
+        ty::Uint(ty::UintTy::U8) | ty::Char => 0,
+        _ => return None,
+    };
+    let (less, inclusive) = match (op, reverse) {
+        (Lt, false) | (Gt, true) => (true, false),
+        (Le, false) | (Ge, true) => (true, true),
+        (Gt, false) | (Lt, true) => (false, true),
+        (Ge, false) | (Le, true) => (false, false),
+        _ => return None,
+    };
+    Some(Bound { local, sign, limit: (n ^ sign) + u128::from(inclusive), less })
+}
+
 /// The switch operand and its whole-local copy/discriminant sources form a
 /// finite typed universe. No bit reinterpretation, casts or arithmetic.
 pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option<Cfg>; 4] {
+    let env = body.typing_env(tcx);
+    // Borrowck locals contain inference regions. They are irrelevant
+    // to inhabitedness and cannot enter a stable-hashed rustc query.
+    let variants = |t: ty::Ty<'tcx>| -> Option<Arc<[u128]>> {
+        let ty::Adt(def, args) = *tcx.erase_and_anonymize_regions(t).kind() else { return None };
+        if !def.is_enum() {
+            return None;
+        }
+        Some(
+            def.discriminants(tcx)
+                .filter(|(v, _)| {
+                    def.variant(*v).inhabited_predicate(tcx, def).instantiate(tcx, args).apply_ignore_module(tcx, env)
+                })
+                .map(|(_, d)| d.val)
+                .collect(),
+        )
+    };
+    let mut projected = vec![];
     let mut excluded = BTreeSet::new();
+    let mut bounds = BTreeMap::new();
+    // One representative per equivalence class of char tests. Split
+    // at both ends of singleton cases and skip the surrogate gap.
+    let mut chars = BTreeSet::from([0u128, 0xe000]);
     let mut tracked = BTreeSet::new();
     let mut blocks = [vec![], vec![]];
     for (bb, data) in body.basic_blocks.iter_enumerated() {
@@ -86,7 +155,11 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                             excluded.insert(p.local);
                             None
                         }
-                        Rvalue::Discriminant(p) => p.as_local().map(Input::Tag),
+                        Rvalue::Discriminant(p) => p.as_local().map(Input::Tag).or_else(|| {
+                            // A projected load has a type but no reusable local identity.
+                            projected.push(variants(p.ty(&body.local_decls, tcx).ty)?);
+                            Some(Input::Projected(projected.len() - 1))
+                        }),
                         Rvalue::Use(op) => input(op),
                         Rvalue::Aggregate(k, _) => match **k {
                             mir::AggregateKind::Adt(id, v, ..) if tcx.adt_def(id).is_enum() => {
@@ -113,6 +186,18 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                 switch = input(discr);
                 if let Some(Input::Scalar(l)) = switch {
                     tracked.insert(l);
+                    if body.local_decls[l].ty.is_char() {
+                        for (v, _) in targets.iter() {
+                            chars.extend([v, v + 1]);
+                        }
+                    }
+                    if let Some(test) = bound(body, bb, l) {
+                        tracked.insert(test.local);
+                        if body.local_decls[test.local].ty.is_char() {
+                            chars.insert(test.limit);
+                        }
+                        bounds.insert(bb, test);
+                    }
                 }
                 targets.iter().map(|(v, b)| (Case(v), b)).chain([(Otherwise, targets.otherwise())]).collect()
             }
@@ -165,6 +250,24 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             break;
         }
     }
+    // Alias exclusion prevents identity tracking, not type validity.
+    let empty = body
+        .args_iter()
+        .any(|l| tcx.erase_and_anonymize_regions(body.local_decls[l].ty).is_privately_uninhabited(tcx, env));
+    let bytes: Arc<[u128]> = (0..=255).collect();
+    let scalars: Arc<[u128]> = chars.into_iter().filter(|&n| char::from_u32(n as u32).is_some()).collect();
+    let tags = tracked
+        .iter()
+        .filter_map(|&l| {
+            let domain = match *body.local_decls[l].ty.kind() {
+                ty::Bool => Arc::from([0, 1]),
+                ty::Uint(ty::UintTy::U8) | ty::Int(ty::IntTy::I8) => bytes.clone(),
+                ty::Char => scalars.clone(),
+                _ => variants(body.local_decls[l].ty)?,
+            };
+            Some((l, domain))
+        })
+        .collect();
     tracked.retain(|l| !excluded.contains(l));
     let [mut runtime, borrowck] = blocks;
     // Compute backwards through copies as well as around loops. The
@@ -175,6 +278,9 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             let b = &runtime[i];
             let mut live: BTreeSet<_> =
                 b.exits.iter().flat_map(|(_, t)| runtime[t.index()].live.iter().copied()).collect();
+            if let Some(test) = bounds.get(&BasicBlock::from_usize(i)) {
+                live.insert(test.local);
+            }
             for (j, e) in b.steps.iter().enumerate().rev() {
                 let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v));
                 for k in &e.kill {
@@ -196,23 +302,25 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             break;
         }
     }
-    let graph = |blocks: Vec<Block>, tracked: BTreeSet<Local>, runtime| {
+    let graph = |blocks: Vec<Block>, tracked, runtime, tags, bounds, projected| {
         Some(Cfg(Arc::new(Graph {
             loops: natural_loops(&blocks),
             blocks,
-            tags: tracked
-                .iter()
-                .filter_map(|&l| {
-                    let def = body.local_decls[l].ty.ty_adt_def().filter(|d| d.is_enum())?;
-                    Some((l, def.discriminants(tcx).map(|(_, d)| d.val).collect()))
-                })
-                .collect(),
+            tags,
             tracked,
             runtime,
-            booleans: body.local_decls.iter_enumerated().filter_map(|(l, d)| d.ty.is_bool().then_some(l)).collect(),
+            bounds,
+            projected,
+            empty: runtime && empty,
+            cache: Default::default(),
         })))
     };
-    [graph(runtime, tracked, true), graph(borrowck, BTreeSet::new(), false), None, None]
+    [
+        graph(runtime, tracked, true, tags, bounds, projected),
+        graph(borrowck, BTreeSet::new(), false, Default::default(), Default::default(), vec![]),
+        None,
+        None,
+    ]
 }
 /// Reverse closure from DFS backedges. With a second entry this reaches
 /// START_BLOCK without passing the header, so we cannot assign visits.

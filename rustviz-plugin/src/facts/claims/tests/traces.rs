@@ -17,6 +17,7 @@ pub(super) struct Action {
     pub address: Option<Local>,
     kills: BTreeSet<Local>,
     set: Option<Value>,
+    projected: Option<BTreeSet<u128>>,
 }
 impl Action {
     pub fn writes(&self) -> impl Iterator<Item = Local> + '_ {
@@ -86,6 +87,7 @@ pub(super) struct Block {
     pub exits: Vec<(BranchValue, BasicBlock)>,
     test: Option<Value>,
     cases: Vec<u128>,
+    compare: Option<(Local, mir::BinOp, u128, bool)>,
 }
 pub(super) struct Graph {
     pub blocks: Vec<Block>,
@@ -95,6 +97,9 @@ pub(super) struct Graph {
     relevant: BTreeSet<Local>,
     finite: BTreeMap<Local, BTreeSet<u128>>,
     pub view: View,
+    pub empty: bool,
+    signed: BTreeSet<Local>,
+    characters: BTreeSet<Local>,
 }
 // Least fixed point of quiet predecessors of Unreachable. Unlike the
 // renderer this does not follow a bounded chain separately for each edge.
@@ -123,6 +128,18 @@ fn dead(body: &mir::Body<'_>) -> BTreeSet<BasicBlock> {
 }
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) -> Graph {
     let dead = dead(body);
+    let env = body.typing_env(tcx);
+    let variants = |ty: rustc_middle::ty::Ty<'tcx>| -> Option<BTreeSet<u128>> {
+        let ty::Adt(adt, args) = *tcx.erase_and_anonymize_regions(ty).kind() else { return None };
+        if !adt.is_enum() {
+            return None;
+        }
+        let choices = adt
+            .variants()
+            .iter_enumerated()
+            .filter(|(_, v)| !v.fields.iter().any(|field| field.ty(tcx, args).is_privately_uninhabited(tcx, env)));
+        Some(choices.map(|(v, _)| adt.discriminant_for_variant(tcx, v).val).collect())
+    };
     let mut actions = BTreeMap::new();
     let mut excluded = BTreeSet::new();
     let mut blocks = vec![];
@@ -160,7 +177,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                                 None
                             }
                         }
-                        Rvalue::Discriminant(p) => p.as_local().map(Value::Source),
+                        Rvalue::Discriminant(p) => {
+                            if p.as_local().is_none() {
+                                a.projected = variants(p.ty(&body.local_decls, tcx).ty);
+                            }
+                            p.as_local().map(Value::Source)
+                        }
                         _ => None,
                     };
                 }
@@ -191,10 +213,33 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             len: at.statement_index + 1,
             exits: vec![],
             cases: vec![],
+            compare: None,
             test: None,
         };
         if let Term::SwitchInt { discr, targets } = &term.kind {
             block.test = operand(discr);
+            if let (Some(Value::Source(flag)), Some(st)) = (block.test, b.statements.last()) {
+                if let St::Assign(pair) = &st.kind {
+                    if let Rvalue::BinaryOp(op, args) = &pair.1 {
+                        if pair.0.as_local() == Some(flag)
+                            && matches!(op, mir::BinOp::Le | mir::BinOp::Lt | mir::BinOp::Ge | mir::BinOp::Gt)
+                        {
+                            block.compare = match (&args.0, &args.1) {
+                                (Operand::Copy(x), c) => x.as_local().zip(operand(c)).map(|(x, c)| (x, c, false)),
+                                (c, Operand::Copy(x)) => x.as_local().zip(operand(c)).map(|(x, c)| (x, c, true)),
+                                _ => None,
+                            }
+                            .and_then(|(l, v, rev)| {
+                                if let Value::Bits(k) = v {
+                                    Some((l, *op, k, rev))
+                                } else {
+                                    None
+                                }
+                            });
+                        }
+                    }
+                }
+            }
             block.cases = targets.iter().map(|(i, _)| i).collect();
         }
         for (i, to) in term.successors().enumerate() {
@@ -268,18 +313,33 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         }
         loops.insert(LoopId(h), members);
     }
+    use rustc_middle::ty;
     let mut finite = BTreeMap::new();
+    let mut signed = BTreeSet::new();
+    let mut characters = BTreeSet::new();
+    let empty = view == View::Runtime
+        && body
+            .args_iter()
+            .any(|l| tcx.erase_and_anonymize_regions(body.local_decls[l].ty).is_privately_uninhabited(tcx, env));
     for (l, d) in body.local_decls.iter_enumerated() {
         if d.ty.is_bool() {
             finite.insert(l, BTreeSet::from([0, 1]));
-        } else if let Some(adt) = d.ty.ty_adt_def().filter(|a| a.is_enum()) {
-            finite.insert(l, adt.variants().indices().map(|v| adt.discriminant_for_variant(tcx, v).val).collect());
+        } else if d.ty.is_char() {
+            characters.insert(l);
+        } else if matches!(d.ty.kind(), ty::Uint(ty::UintTy::U8) | ty::Int(ty::IntTy::I8)) {
+            if d.ty.is_signed() {
+                signed.insert(l);
+            }
+            finite.insert(l, (0..256).collect());
+        } else if let Some(options) = variants(d.ty) {
+            finite.insert(l, options);
         }
     }
     // An unrelated shifting register (e.g. six Option stores in
     // rv3_facts_review_1854) cannot prevent repetition of a control path.
     let mut relevant = BTreeSet::new();
     let mut pending: Vec<_> = blocks.iter().filter_map(|b| b.test).collect();
+    pending.extend(blocks.iter().filter_map(|b| b.compare.map(|c| Value::Source(c.0))));
     while let Some(v) = pending.pop() {
         if let Value::Source(k) = v {
             if relevant.insert(k) {
@@ -287,7 +347,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             }
         }
     }
-    Graph { blocks, loops, actions, excluded, relevant, finite, view }
+    Graph { blocks, loops, actions, excluded, relevant, finite, view, empty, characters, signed }
 }
 
 // A path-local store of symbolic expressions. Each fresh input gets
@@ -303,6 +363,21 @@ struct Constraint {
     possible: Option<BTreeSet<u128>>,
     exact: Option<u128>,
     forbidden: BTreeSet<u128>,
+    // Half-open scalar interval. Unlike the solver, keep both endpoints
+    // and search directly for a non-surrogate, non-excluded code point.
+    chars: Option<(u128, u128)>,
+}
+impl Constraint {
+    fn viable(&self) -> bool {
+        if let Some((lo, hi)) = self.chars {
+            let valid = |n: u128| char::from_u32(n as u32).is_some() && !self.forbidden.contains(&n);
+            if let Some(x) = self.exact {
+                return (lo..hi).contains(&x) && valid(x);
+            }
+            return (lo..hi).any(valid);
+        }
+        self.possible.as_ref().is_none_or(|s| !s.is_empty() && self.exact.is_none_or(|n| s.contains(&n)))
+    }
 }
 impl Env {
     fn symbol(&mut self, g: &Graph, v: Value) -> usize {
@@ -316,8 +391,9 @@ impl Env {
             }
         }
         self.symbols.push(Constraint {
+            chars: matches!(v,Value::Source(l) if g.characters.contains(&l)).then_some((0, 0x110000)),
             possible: match v {
-                Value::Source(l) if !g.excluded.contains(&l) => g.finite.get(&l).cloned(),
+                Value::Source(l) => g.finite.get(&l).cloned(),
                 _ => None,
             },
             exact: if let Value::Bits(n) = v { Some(n) } else { None },
@@ -333,7 +409,11 @@ impl Env {
         let b = &g.blocks[bb.index()];
         for i in 0..b.len {
             let a = &g.actions[&loc(bb.index(), i)];
-            let rhs = a.set.map(|v| env.symbol(g, v));
+            let rhs = a.set.map(|v| env.symbol(g, v)).or_else(|| {
+                let possible = a.projected.clone()?;
+                env.symbols.push(Constraint { possible: Some(possible), ..Constraint::default() });
+                Some(env.symbols.len() - 1)
+            });
             if let Some(test) = b.test.filter(|_| i + 1 == b.len) {
                 let id = env.symbol(g, test);
                 let c = &mut env.symbols[id];
@@ -349,8 +429,45 @@ impl Env {
                         return None;
                     }
                 }
-                if c.exact.is_some_and(|n| c.forbidden.contains(&n)) {
+                if !c.viable() || c.exact.is_some_and(|n| c.forbidden.contains(&n)) {
                     return None;
+                }
+                if let Some((l, op, n, rev)) = b.compare {
+                    use mir::BinOp::*;
+                    let truth = c.exact.or_else(|| c.possible.as_ref()?.first().copied())? != 0;
+                    let x = env.symbol(g, Value::Source(l));
+                    let x = &mut env.symbols[x];
+                    if g.characters.contains(&l) {
+                        let (lo, hi) = x.chars.get_or_insert((0, 0x110000));
+                        let upper = matches!(op, Lt | Le) ^ rev;
+                        let closed = matches!(op, Le | Ge);
+                        if upper == truth {
+                            *hi = (*hi).min(n + u128::from(closed == truth))
+                        } else {
+                            *lo = (*lo).max(n + u128::from(closed != truth))
+                        }
+                    } else if let Some(opts) = &mut x.possible {
+                        let num = |n: u128| {
+                            if g.signed.contains(&l) {
+                                n as i8 as i16
+                            } else {
+                                n as i16
+                            }
+                        };
+                        opts.retain(|&k| {
+                            let (a, b) = if rev { (num(n), num(k)) } else { (num(k), num(n)) };
+                            (match op {
+                                Le => a <= b,
+                                Lt => a < b,
+                                Ge => a >= b,
+                                Gt => a > b,
+                                _ => unreachable!(),
+                            }) == truth
+                        });
+                    }
+                    if !x.viable() {
+                        return None;
+                    }
                 }
             }
             for l in a.kills.iter().copied().chain(a.dead) {

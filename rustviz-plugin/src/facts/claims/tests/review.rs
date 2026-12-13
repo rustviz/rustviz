@@ -42,16 +42,16 @@ fn stop_requires_normal() {
 fn two_yes_cases() {
     fixture("", "complement", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Used(a, Local::from_usize(2)), Budget::default());
-        assert!(s.can_name(PredKind::State, &[edge(0, 1, Case(0))], false));
-        assert!(!s.can_name(PredKind::State, &[edge(0, 1, Case(0))], true));
+        assert!(s.can_name(&Predicate::State(fam3::P::Owns), &[edge(0, 1, Case(0))], false));
+        assert!(!s.can_name(&Predicate::State(fam3::P::Owns), &[edge(0, 1, Case(0))], true));
     })
 }
 #[test]
 fn bypassed_yes() {
     fixture("", "bypass", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Used(a, Local::from_usize(3)), Budget::default());
-        assert!(s.can_name(PredKind::State, &[edge(1, 2, Otherwise)], false));
-        assert!(!s.can_name(PredKind::State, &[edge(1, 2, Otherwise)], true));
+        assert!(s.can_name(&Predicate::State(fam3::P::Owns), &[edge(1, 2, Otherwise)], false));
+        assert!(!s.can_name(&Predicate::State(fam3::P::Owns), &[edge(1, 2, Otherwise)], true));
     })
 }
 #[test]
@@ -77,7 +77,7 @@ fn diamonds_replay() {
         let src = point_at(f, loc(61, 1));
         let dst = point_at(f, loc(0, 0));
         let event = solve(f, &src, &Hit(loc(61, 1), Phase::Inside), Budget::default());
-        let s = event.rebase(f, &src, &dst, PredKind::EventAtMark);
+        let s = event.rebase(f, &src, &dst, &Predicate::Borrow(fam1::P::LastUse));
         expect(&s, vec![vec![edge(60, 5, Otherwise)]], vec![vec![edge(60, 5, Case(0))]]);
     })
 }
@@ -97,7 +97,7 @@ fn diamonds_refine() {
 fn early_done() {
     fixture("", "early", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 1)), &Used(a, Local::from_usize(1)), Budget::default());
-        // Even if the loop never exits or kills x early, a false c never reads it.
+        // Every completing path tests c, including those killing x early. False never reads x.
         assert!(s.no.iter().any(|&i| s.atoms[i].guards.contains(&edge(9, 3, Case(0)))), "{:?}", s.atoms);
     })
 }
@@ -122,6 +122,7 @@ fn indirect_latch() {
     })
 }
 #[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "at_end must be invariant"))]
 fn ambiguous_cycle() {
     struct Flip;
     impl Monitor for Flip {
@@ -137,7 +138,7 @@ fn ambiguous_cycle() {
         }
     }
     fixture("", "forever", |f, _| {
-        let s = solve(f, &point_at(f, loc(0, 0)), &Flip, Budget::default());
+        let s = solve(f, &Domain { view: View::Borrowck, ..point_at(f, loc(0, 0)) }, &Flip, Budget::default());
         assert_eq!(s.unknown.len(), 1);
     })
 }
@@ -164,8 +165,8 @@ fn union_passage() {
         let dst = point_at(f, loc(0, 3));
         src.witness = MarkWitness::Union(vec![src.witness, dst.witness.clone()]);
         let event = solve(f, &src, &Hit(loc(0, 1), Phase::Inside), Budget::default());
-        expect(&event.rebase(f, &src, &dst, PredKind::EventAtMark), vec![vec![]], vec![]);
-        expect(&event.rebase(f, &src, &dst, PredKind::State), vec![], vec![vec![]]);
+        expect(&event.rebase(f, &src, &dst, &Predicate::Borrow(fam1::P::LastUse)), vec![vec![]], vec![]);
+        expect(&event.rebase(f, &src, &dst, &Predicate::State(fam3::P::Owns)), vec![], vec![vec![]]);
     })
 }
 #[test]
@@ -258,7 +259,7 @@ fn segment_boundaries() {
             vec![],
         );
         assert_eq!(
-            witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
+            endpoint_span(m, from, to),
             MarkWitness::Span { from: vec![Cut::Before(loc(0, 6))], to: vec![Cut::AfterNormal(loc(3, 2))] }
         );
     })

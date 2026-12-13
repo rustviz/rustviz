@@ -122,7 +122,9 @@ pub(super) fn homes(tcx: TyCtxt<'_>, body: &mir::Body<'_>, m: &BodyModel) -> [us
         if !matches!(s.origin, SiteOrigin::Mir { .. }) {
             continue;
         }
-        let Some(CellRef::Point(p)) = &s.before else { continue };
+        let Some(CellRef::Point(p)) = &s.before else {
+            continue;
+        };
         let expected = match *p {
             SegmentPoint::Before(a) | SegmentPoint::After(a) => a,
             SegmentPoint::Edge { from, .. } => from,
@@ -165,7 +167,9 @@ pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &
                 let truth = if stops.is_empty() {
                     true
                 } else {
-                    let Some(truth) = writes(g, p, i, *cut, *via, stops, avoid) else { continue };
+                    let Some(truth) = writes(g, p, i, *cut, *via, stops, avoid) else {
+                        continue;
+                    };
                     truth
                 };
                 let j = verify(g, p, i, id as u32, s, truth);
@@ -284,7 +288,9 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         .sites
         .iter()
         .filter_map(|s| {
-            let Point(Cut::At(l)) = site(m, s.id)?[1] else { return None };
+            let Point(Cut::At(l)) = site(m, s.id)?[1] else {
+                return None;
+            };
             Some((s.id, l))
         })
         .min_by_key(|(_, l)| g.actions[l].write.is_none());
@@ -299,16 +305,12 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         if e.role != crate::facts::draw_model::sites::FlowRole::Within {
             continue;
         }
-        let Some([input, _, _]) = site(m, e.to) else {
+        let Some([input, effect, _]) = site(m, e.to) else {
             stats.unresolved_arrivals += 1;
             continue;
         };
         let d = get(Arrival { site: e.to, incoming: e.id });
-        let expected = if let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin {
-            Point(Cut::At(m.effect_ids[effect.0 as usize].0.occurrence.at))
-        } else {
-            input
-        };
+        let expected = if matches!(m.sites.get(e.to).origin, SiteOrigin::Effect { .. }) { effect } else { input };
         assert_eq!(d.witness, expected, "within");
         if !within {
             queries.push((7, d));
@@ -424,7 +426,9 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 if id == left || id == right {
                     continue;
                 }
-                let Some([input, _, _]) = site(m, id) else { continue };
+                let Some([input, _, _]) = site(m, id) else {
+                    continue;
+                };
                 let c = match input {
                     Point(c) => c,
                     Edge(a, b) => Cut::OnEdge(a, b),
@@ -558,7 +562,9 @@ pub(super) fn phases(f: &BodyFacts, a: &Accesses, g: &Graph, paths: &[Path], sta
                 }
                 let first = i + usize::from(k == 1);
                 let after = if k == 3 {
-                    let Some((_, stop)) = interval(g, p, i, start, None, &[end], &[]) else { continue };
+                    let Some((_, stop)) = interval(g, p, i, start, None, &[end], &[]) else {
+                        continue;
+                    };
                     stop
                 } else {
                     first

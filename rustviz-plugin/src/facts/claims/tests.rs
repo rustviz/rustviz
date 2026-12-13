@@ -309,14 +309,39 @@ fn expect(s: &Support, yes: Vec<Vec<Guard>>, no: Vec<Vec<Guard>>) {
     );
 }
 
+// Resolve real draw-model marks, independently checking their homes
+// against the unoptimised MIR. Site ids are body-local fixture pins.
+fn real_marks(path: &str, name: &str, mut run: impl FnMut(&BodyFacts, &Accesses, &BodyModel) + Send) {
+    let mut found = false;
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/{path}.rs")), |tcx, f| {
+        if f.func == name {
+            let body = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+            run(f, &accesses(body), &review::model(tcx, f));
+            found = true;
+        }
+    });
+    assert!(found);
+}
+fn dot(f: &BodyFacts, m: &BodyModel, id: u32, at: Location) -> Domain {
+    let d = domain(f, m, MarkRef::DotEffect(SiteId(id)), View::Runtime, Window::At);
+    assert_eq!(d.witness, MarkWitness::Point(Cut::At(at)));
+    d
+}
+
+// Synthetic endpoints test the boundary conversion in isolation.
+// Only a real lane run can supply a stroke witness through domain().
+fn endpoint_span(m: &BodyModel, from: SiteId, to: SiteId) -> MarkWitness {
+    MarkWitness::Span { from: vec![boundary(m, from, true).unwrap()], to: vec![boundary(m, to, false).unwrap()] }
+}
 #[test]
 fn d2_joins() {
     // Pinned NLL MIR seeds. Only prefixes reaching the join count.
-    for (path, name, join, dst, seeds, yes, no) in [
+    for (path, name, site, join, dst, seeds, yes, no) in [
         (
             "arm_value_after_early_exit_1501",
             "first",
-            7,
+            545,
+            loc(7, 0),
             4,
             vec![loc(5, 4)],
             vec![vec![edge(1, 7, Otherwise)]],
@@ -325,7 +350,8 @@ fn d2_joins() {
         (
             "arm_ref_binding_passed_on_1327",
             "pick",
-            5,
+            57,
+            loc(5, 0),
             0,
             vec![loc(3, 0)],
             vec![vec![edge(0, 2, Case(0))]],
@@ -334,7 +360,8 @@ fn d2_joins() {
         (
             "or_pattern_join_review",
             "three",
-            6,
+            620,
+            loc(6, 4),
             2,
             vec![loc(1, 1), loc(4, 3)],
             vec![vec![edge(0, 1, Otherwise)], vec![edge(0, 1, Case(1))]],
@@ -343,7 +370,8 @@ fn d2_joins() {
         (
             "call_arg_branch_value_1174",
             "wrap",
-            6,
+            240,
+            loc(6, 0),
             3,
             vec![loc(4, 2)],
             vec![vec![edge(0, 3, Case(1))]],
@@ -352,19 +380,33 @@ fn d2_joins() {
         (
             "branch_holder_1435",
             "nested",
-            8,
+            349,
+            loc(8, 0),
             5,
             vec![loc(4, 2)],
             vec![vec![edge(2, 4, Otherwise), edge(3, 2, Otherwise)]],
             vec![vec![edge(2, 4, Case(0))], vec![edge(2, 4, Otherwise), edge(3, 2, Case(0))]],
         ),
     ] {
-        fixture(path, name, |f, a| {
+        real_marks(path, name, |f, a, m| {
             let l = Local::from_usize(dst);
             for seed in &seeds {
                 assert_eq!(a[seed].write, Some(l))
             }
-            let s = solve(f, &point_at(f, loc(join, 0)), &Assigned(a, l, seeds.clone()), Budget::default());
+            let assigned = Assigned(a, l, seeds.clone());
+            // three has only incoming edge samples at bb6[0]. Pin each
+            // and the shared read after StorageLive(_4) through (_7).
+            if join.statement_index != 0 {
+                for (id, bb, yes) in [(575, 5, false), (597, 4, true), (619, 1, true)] {
+                    let d = domain(f, m, MarkRef::DotEffect(SiteId(id)), View::Runtime, Window::At);
+                    assert_eq!(d.witness, MarkWitness::Edge(loc(bb, 4), loc(6, 0)));
+                    let s = solve(f, &d, &assigned, Budget::default());
+                    assert_eq!((s.yes.len(), s.no.len()), (usize::from(yes), usize::from(!yes)));
+                }
+            }
+            // pick returns through _0, which has no drawn column. Its
+            // common control join is shared by the drawn argument lanes.
+            let s = solve(f, &dot(f, m, site, join), &assigned, Budget::default());
             expect(&s, yes.clone(), no.clone())
         })
     }
@@ -372,10 +414,11 @@ fn d2_joins() {
 #[test]
 fn b1_marks() {
     // Used-again is the inverse of LastUse in the stmt0 report.
-    for (path, name, at, local, yes, no) in [
+    for (path, name, site, at, local, yes, no) in [
         (
             "edition2024/progen_1906_2711_37_event_on_dead_column",
             "run",
+            135,
             loc(0, 1),
             2,
             vec![vec![edge(0, 9, Case(0))]],
@@ -384,33 +427,35 @@ fn b1_marks() {
         (
             "let_else_borrow_ends_in_else_1573",
             "in_an_arm",
+            386,
             loc(0, 1),
             3,
             vec![vec![edge(0, 5, Otherwise), edge(1, 2, Otherwise)]],
             vec![vec![edge(0, 5, Case(0))], vec![edge(0, 5, Otherwise), edge(1, 2, Case(1))]],
         ),
-        ("stored_borrow_sharers_974", "main", loc(31, 16), 103, vec![vec![]], vec![]),
+        ("stored_borrow_sharers_974", "main", 4771, loc(31, 16), 103, vec![vec![]], vec![]),
         (
             "move_in_diverging_arm_reborrow_1537",
             "main",
+            22,
             loc(1, 5),
             2,
             vec![vec![edge(1, 15, Otherwise)]],
             vec![vec![edge(1, 15, Case(0))]],
         ),
     ] {
-        fixture(path, name, |f, a| {
+        real_marks(path, name, |f, a, m| {
             let l = Local::from_usize(local);
             assert!(a[&at].reads.contains(&l));
-            expect(&solve(f, &point_at(f, at), &Used(a, l), Budget::default()), yes.clone(), no.clone())
+            expect(&solve(f, &dot(f, m, site, at), &Used(a, l), Budget::default()), yes.clone(), no.clone())
         })
     }
 }
 #[test]
 fn b1_two_uses_one_row() {
-    fixture("rv3_issues/1695_mut_read_then_oneline_if", "run", |f, a| {
-        let mut d = point_at(f, loc(1, 6));
-        d.witness = MarkWitness::Union(vec![d.witness, MarkWitness::Point(Cut::At(loc(5, 2)))]);
+    real_marks("rv3_issues/1695_mut_read_then_oneline_if", "run", |f, a, m| {
+        let mut d = dot(f, m, 102, loc(1, 6));
+        d.witness = MarkWitness::Union(vec![d.witness, dot(f, m, 127, loc(5, 2)).witness]);
         let s = solve(f, &d, &Used(a, Local::from_usize(3)), Budget::default());
         expect(&s, vec![vec![edge(2, 4, Case(0))]], vec![vec![edge(2, 4, Otherwise)], vec![]]);
         assert_eq!(s.atoms[2].obs, 1);
@@ -455,10 +500,10 @@ fn naming_and_time() {
         let d = point_at(f, loc(6, 0));
         let from = point_at(f, loc(2, 0));
         let event = solve(f, &from, &Hit(loc(2, 0), Phase::Inside), Budget::default());
-        let s = event.rebase(f, &from, &d, PredKind::EventAtMark);
-        assert!(!s.can_name(PredKind::State, &[b], false));
-        assert!(s.can_name(PredKind::State, &[a, b], true));
-        let state = event.rebase(f, &from, &d, PredKind::State);
+        let s = event.rebase(f, &from, &d, &Predicate::Borrow(fam1::P::LastUse));
+        assert!(!s.can_name(&Predicate::State(fam3::P::Owns), &[b], false));
+        assert!(s.can_name(&Predicate::State(fam3::P::Owns), &[a, b], true));
+        let state = event.rebase(f, &from, &d, &Predicate::State(fam3::P::Owns));
         assert_eq!(state.unknown.len(), 1);
         let direct = solve(f, &d, &Hit(loc(2, 0), Phase::Before), Budget::default());
         assert_eq!(s.atoms, direct.atoms);
@@ -494,7 +539,7 @@ fn carbon_and_nested_loops() {
     });
     fixture("", "spin", |f, _| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(4, 2), Phase::After), Budget::default());
-        assert_eq!(s.unknown.len(), 1, "an unproved infinite continuation cannot witness no");
+        expect(&s, vec![vec![]], vec![]);
     })
 }
 #[test]
@@ -569,9 +614,10 @@ fn model_witnesses() {
             ] {
                 assert_eq!(witness(&model, mark).1, MarkWitness::Point(cut));
             }
-            let stroke = MarkRef::Stroke { lane: LaneId(0), from: first, to: second };
+            let stroke = MarkRef::Stroke { lane: LaneId(u32::MAX), from: first, to: second };
+            assert_eq!(witness(&model, stroke).1, MarkWitness::Union(vec![]));
             assert_eq!(
-                domain(&real, &model, stroke, View::Runtime, Window::Throughout).witness,
+                endpoint_span(&model, first, second),
                 MarkWitness::Span { from: vec![Cut::Before(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
             );
             let (i, at) = model.arrow_records.iter().enumerate().find_map(|(i, r)| Some((i, r.at?))).unwrap();
@@ -615,4 +661,5 @@ mod review;
 mod round3;
 mod round4;
 mod round5;
+mod round6;
 mod traces;

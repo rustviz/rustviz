@@ -51,7 +51,7 @@ fn visit_frontier() {
         for nodes in 1..30 {
             let s = solve(f, &d, &Clean, Budget { nodes, labels: 20000 });
             for t in [&s, &s.refine(&universal).0] {
-                assert!(!t.can_name(PredKind::State, &[g], false), "nodes={nodes} {:?}", t.atoms);
+                assert!(!t.can_name(&Predicate::State(fam3::P::Owns), &[g], false), "nodes={nodes} {:?}", t.atoms);
             }
         }
     })
@@ -128,7 +128,7 @@ fn expanded_recurrence() {
         let e = loc(6, 5);
         let src = point_at(f, e);
         let s = solve(f, &src, &Hit(e, Phase::Inside), Budget::default());
-        expect(&s.rebase(f, &src, &point_at(f, loc(1, 0)), PredKind::EventAtMark), vec![vec![]], vec![]);
+        expect(&s.rebase(f, &src, &point_at(f, loc(1, 0)), &Predicate::Borrow(fam1::P::LastUse)), vec![vec![]], vec![]);
     })
 }
 #[test]
@@ -137,7 +137,7 @@ fn event_window() {
         let d = point_at(f, loc(0, 0));
         let bad = Domain { window: Window::Throughout, ..point_at(f, loc(0, 1)) };
         let s = solve(f, &d, &Hit(loc(0, 0), Phase::Inside), Budget::default());
-        assert_eq!(s.rebase(f, &d, &bad, PredKind::EventAtMark).unknown.len(), 1);
+        assert_eq!(s.rebase(f, &d, &bad, &Predicate::Borrow(fam1::P::LastUse)).unknown.len(), 1);
     })
 }
 #[test]
@@ -179,7 +179,7 @@ fn release_only_on_edge() {
         let id = effect(m, loc(0, 6), loc(1, 0), EffectKind::BorrowEnd);
         let d = domain(f, m, MarkRef::DotEffect(id), View::Runtime, Window::At);
         let s = solve(f, &d, &Hit(d_start(&d), Phase::Inside), Budget::default());
-        expect(&s.rebase(f, &d, &point_at(f, loc(2, 0)), PredKind::EventAtMark), vec![], vec![vec![]]);
+        expect(&s.rebase(f, &d, &point_at(f, loc(2, 0)), &Predicate::Borrow(fam1::P::LastUse)), vec![], vec![vec![]]);
     })
 }
 fn d_start(d: &Domain) -> Location {
@@ -220,7 +220,12 @@ fn from_call() {
         let to = sample(m, SegmentPoint::Before(loc(2, 3)));
         let result = effect(m, loc(0, 1), loc(1, 0), EffectKind::Init);
         for from in [from, result] {
-            let d = domain(f, m, MarkRef::Stroke { lane: LaneId(0), from, to }, View::Borrowck, Window::Throughout);
+            let d = Domain {
+                view: View::Borrowck,
+                window: Window::Throughout,
+                witness: endpoint_span(m, from, to),
+                ..point_at(f, loc(0, 1))
+            };
             expect(&solve(f, &d, &Hit(loc(1, 0), Phase::Inside), Budget::default()), vec![vec![]], vec![]);
         }
     })

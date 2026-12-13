@@ -5,6 +5,28 @@ use solver::{observations, replay, Row, NO, UNKNOWN, YES};
 use std::collections::BTreeMap;
 use Guard::*;
 
+// A completed prefix can omit a later test without bypassing it. In
+// Runtime, removing a mandatory block disconnects entry from every return.
+// This structural test ignores constants, so is conservative.
+fn mandatory(cfg: &Cfg, at: Location) -> bool {
+    if !cfg.0.runtime {
+        return false;
+    }
+    let mut pending = vec![rustc_middle::mir::START_BLOCK];
+    let mut seen = BTreeSet::new();
+    while let Some(bb) = pending.pop() {
+        if bb == at.block || !seen.insert(bb) {
+            continue;
+        }
+        let b = &cfg.0.blocks[bb.index()];
+        if b.returns {
+            return false;
+        }
+        pending.extend(b.exits.iter().map(|e| e.1));
+    }
+    true
+}
+
 impl Guard {
     fn decision(self) -> Option<(Epoch, Location)> {
         match self {
@@ -64,7 +86,7 @@ impl Support {
     pub(super) fn push(&mut self, obs: u32, guards: Vec<Guard>, mask: u8) {
         let i = self.atoms.len();
         self.atoms.push(Atom { obs, guards });
-        match solver::evidence(mask) {
+        match mask {
             YES => &mut self.yes,
             NO => &mut self.no,
             3 => &mut self.maybe,
@@ -127,7 +149,7 @@ impl Support {
                         }
                         // A completed answer with an unobserved suffix
                         // can overlap any outcome. Only split when every
-                        // outcome AND a bypass have independent witnesses.
+                        // outcome and every possible bypass have witnesses.
                         if omitted != 0 {
                             let Edge {
                                 epoch: Epoch::Outside,
@@ -141,13 +163,15 @@ impl Support {
                             if !groups.contains_key(&Skipped {
                                 epoch: Epoch::Outside,
                                 at,
-                            }) || !graph.successors(at).all(|(value, _)| {
-                                groups.contains_key(&Edge {
-                                    epoch: Epoch::Outside,
-                                    at,
-                                    value,
+                            }) && !mandatory(graph, at)
+                                || !graph.successors(at).all(|(value, _)| {
+                                    groups.contains_key(&Edge {
+                                        epoch: Epoch::Outside,
+                                        at,
+                                        value,
+                                    })
                                 })
-                            }) {
+                            {
                                 continue;
                             }
                         }
@@ -205,9 +229,11 @@ impl Support {
     /// where a named test was bypassed. Complements need complete verdicts.
     /// This test covers the entire support, including every observation.
     /// Borrowck restrictions and permissions require checker_asserts.
-    pub fn can_name(&self, kind: PredKind, guards: &[Guard], complement: bool) -> bool {
-        let Some((_, d)) = &self.origin else { return false };
-        if d.view == View::Borrowck && matches!(kind, PredKind::Permission | PredKind::Restriction) {
+    pub fn can_name(&self, pred: &Predicate, guards: &[Guard], complement: bool) -> bool {
+        let Some((_, d)) = &self.origin else {
+            return false;
+        };
+        if d.view == View::Borrowck && matches!(pred.kind(), PredKind::Permission | PredKind::Restriction) {
             return false;
         }
         if complement && (!self.maybe.is_empty() || !self.unknown.is_empty()) {
@@ -234,19 +260,32 @@ impl Support {
     /// Borrowck conclusions join all histories at a cut. Only their reasons
     /// can use the path labels. Empty observations authorize no assertion.
     pub fn checker_asserts(&self, obs: u32, pred: &Predicate) -> bool {
-        let Some((cfg, d)) = &self.origin else { return false };
+        let Some((cfg, d)) = &self.origin else {
+            return false;
+        };
         if d.view != View::Borrowck || !self.atoms.iter().any(|a| a.obs == obs) {
             return false;
         }
         let os = observations(&d.witness);
-        let Some(o) = os.get(obs as usize) else { return false };
+        let Some(o) = os.get(obs as usize) else {
+            return false;
+        };
         if !o.valid(&cfg.0) {
             return false;
         }
         let members: Vec<_> = os
             .iter()
             .enumerate()
-            .filter(|(_, q)| q.start == o.start && q.valid(&cfg.0))
+            .filter(|(_, q)| {
+                q.valid(&cfg.0)
+                    && if o.span {
+                        // Throughout quantifies a particular interval, including
+                        // competing boundaries. A shorter run proves nothing here.
+                        *q == o
+                    } else {
+                        !q.span && q.start == o.start
+                    }
+            })
             .collect();
         let mut ids = self
             .atoms
@@ -309,6 +348,21 @@ impl Support {
                 })
         })
     }
+    fn copy_uniform(&self, other: &Self, id: u32, flat: &mut Self, split: &mut Self) -> bool {
+        let Some(i) = self.atoms.iter().position(|a| a.obs == id && a.guards.is_empty()) else {
+            return false;
+        };
+        let mask = match self.mask(i) {
+            YES => YES,
+            NO => NO,
+            _ => UNKNOWN, // a mixed witness need not survive splitting
+        };
+        for (j, a) in other.atoms.iter().enumerate().filter(|(_, a)| a.obs == id) {
+            flat.push(id, a.guards.clone(), mask);
+            split.push(id, a.guards.clone(), other.mask(j));
+        }
+        true
+    }
     /// Intersections are witnessed by replay through the common domain.
     /// A maybe split across several intersections loses its existential proof.
     pub fn refine(&self, other: &Support) -> (Support, Support) {
@@ -342,7 +396,15 @@ impl Support {
         let mut right = left.clone();
         for (obs, o) in observations(&dom.witness).iter().enumerate() {
             let id = obs as u32;
-            let Some(rows) = replay(cfg, o, &[], &[self, other], &mut left) else {
+            let rows = replay(cfg, o, &[], &[self, other], &mut left);
+            let Some(rows) = rows.filter(|rs| !rs.iter().any(|r| r.open && r.mask & UNKNOWN != 0)) else {
+                // Replay ran out of work. The other operand already witnesses
+                // every cell of an intersection with an unconditional atom.
+                if self.copy_uniform(other, id, &mut left, &mut right)
+                    || other.copy_uniform(self, id, &mut right, &mut left)
+                {
+                    continue;
+                }
                 for out in [&mut left, &mut right] {
                     out.push(id, vec![], UNKNOWN);
                 }
@@ -442,7 +504,7 @@ impl Support {
     /// epochs lack an identity mapping. A source span also needs a proof
     /// that its stop won over re-entry and competing lanes. Point replay
     /// cannot supply that proof, so only identical spans transfer.
-    pub fn rebase(&self, facts: &BodyFacts, from: &Domain, onto: &Domain, kind: PredKind) -> Support {
+    pub fn rebase(&self, facts: &BodyFacts, from: &Domain, onto: &Domain, pred: &Predicate) -> Support {
         let Some(cfg) = &facts.cfgs[onto.view as usize] else {
             return Self::missing(onto);
         };
@@ -470,7 +532,7 @@ impl Support {
             if let Some(j) = src
                 .iter()
                 .position(|s| s == o && from.window == onto.window)
-                .filter(|_| kind != PredKind::EventAtMark || src.len() == 1)
+                .filter(|_| pred.kind() != PredKind::EventAtMark || src.len() == 1)
             {
                 for (k, a) in self.atoms.iter().enumerate() {
                     if a.obs == j as u32 {
@@ -479,7 +541,7 @@ impl Support {
                 }
                 continue;
             }
-            if kind != PredKind::EventAtMark
+            if pred.kind() != PredKind::EventAtMark
                 || src.iter().any(|s| s.span)
                 || src
                     .iter()
@@ -494,7 +556,6 @@ impl Support {
                 continue;
             };
             for r in &mut rows {
-                let provisional = r.mask > UNKNOWN;
                 if r.mask == UNKNOWN {
                     continue;
                 }
@@ -508,11 +569,6 @@ impl Support {
                         Some(NO) => {}
                         _ => r.mask = UNKNOWN,
                     }
-                }
-                // A witnessed passage is a finite event. Absence only
-                // along an open Runtime lasso cannot witness "no".
-                if provisional && r.mask == NO {
-                    r.mask = NO << 3
                 }
             }
             out.partition(id, &rows)

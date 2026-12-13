@@ -49,10 +49,12 @@ fn lost_imaginary() {
 #[test]
 #[should_panic(expected = "contradiction at")]
 fn mixed_as_universal() {
-    case("spin", View::Runtime, |f, _, g, paths| {
+    case("spin", View::Borrowck, |f, _, g, paths| {
         let at = loc(4, 2);
-        let mut s = solve(f, &point_at(f, loc(0, 0)), &Hit(at, Phase::After), Budget::default());
-        s.yes.append(&mut s.unknown);
+        let mut s =
+            solve(f, &Domain { view: g.view, ..point_at(f, loc(0, 0)) }, &Hit(at, Phase::After), Budget::default());
+        s.yes.append(&mut s.maybe);
+        s.yes.append(&mut s.no);
         for p in paths {
             verify(g, p, 0, 0, &s, p.steps.iter().any(|x| x.0 == at));
         }
@@ -67,7 +69,7 @@ fn complement_as_prefix() {
         let d = point_at(f, loc(0, 0));
         let s = solve(f, &d, &Used(a, Local::from_usize(2)), Budget::default());
         let guards = [edge(0, 1, Case(0))];
-        let prefix = s.can_name(PredKind::State, &guards, false);
+        let prefix = s.can_name(&Predicate::State(fam3::P::Owns), &guards, false);
         operations::naming(&s, g, paths, &[loc(4, 2), loc(5, 2)], &guards, prefix, prefix);
     })
 }
@@ -81,7 +83,7 @@ fn union_last_only() {
         src.witness = MarkWitness::Union(vec![src.witness, d.witness.clone()]);
         let mut s = solve(f, &src, &Hit(at, Phase::Inside), Budget::default());
         s.no.append(&mut s.yes);
-        let r = s.rebase(f, &src, &d, PredKind::EventAtMark);
+        let r = s.rebase(f, &src, &d, &Predicate::Borrow(fam1::P::LastUse));
         for p in paths {
             verify(g, p, 0, 0, &r, p.steps.iter().any(|x| x.0 == at));
         }
@@ -218,7 +220,7 @@ fn unqualified_release() {
             f,
             &wrong,
             &target,
-            PredKind::EventAtMark,
+            &Predicate::Borrow(fam1::P::LastUse),
         );
         for p in paths {
             if let Some(i) = p.steps.iter().position(|x| x.0 == loc(2, 0)) {
@@ -234,8 +236,12 @@ fn repeat_inner_backedge() {
         let at = loc(6, 5);
         let src = point_at(f, at);
         let dst = point_at(f, loc(1, 0));
-        let mut s =
-            solve(f, &src, &Hit(at, Phase::Inside), Budget::default()).rebase(f, &src, &dst, PredKind::EventAtMark);
+        let mut s = solve(f, &src, &Hit(at, Phase::Inside), Budget::default()).rebase(
+            f,
+            &src,
+            &dst,
+            &Predicate::Borrow(fam1::P::LastUse),
+        );
         s.maybe.append(&mut s.yes);
         let mut seen = vec![0; s.atoms.len()];
         for p in paths {
@@ -345,7 +351,7 @@ fn span_as_point() {
         let mut s = solve(f, &d, &Hit(loc(1, 0), Phase::Inside), Budget::default());
         let point = point_at(f, start);
         s.origin.as_mut().unwrap().1 = point.clone();
-        let r = s.rebase(f, &point, &point_at(f, loc(2, 0)), PredKind::EventAtMark);
+        let r = s.rebase(f, &point, &point_at(f, loc(2, 0)), &Predicate::Borrow(fam1::P::LastUse));
         for p in paths {
             if let Some(i) = p.steps.iter().position(|x| x.0 == loc(2, 0)) {
                 verify(g, p, i, 0, &r, false);
@@ -358,7 +364,7 @@ fn span_as_point() {
 #[should_panic(expected = "infeasible atom")]
 fn lost_destination_type() {
     case("excluded_copy", View::Runtime, |f, _, _, _| {
-        std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap().tags.remove(&Local::from_usize(3));
+        std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap().tags.clear();
         let s = solve(f, &point_at(f, loc(7, 0)), &Hit(loc(7, 0), Phase::Inside), Budget::default());
         complete(&s, &vec![0; s.atoms.len()], &mut Stats::default());
     })
@@ -400,22 +406,11 @@ fn lost_later_no() {
 }
 
 #[test]
-#[should_panic(expected = "checker prefix")]
-fn permission_as_state() {
-    case("checker", View::Borrowck, |f, _, g, _| {
-        let d = Domain { view: g.view, ..point_at(f, loc(3, 0)) };
-        let s = solve(f, &d, &Hit(loc(2, 1), Phase::Before), Budget::default());
-        let gs = &s.atoms[*s.yes.first().unwrap()].guards;
-        assert!(!s.can_name(PredKind::State, gs, false), "checker prefix");
-    })
-}
-
-#[test]
 #[should_panic(expected = "missing mixed witnesses")]
 fn abstract_cycle_as_negative() {
     case("counted", View::Runtime, |f, a, g, paths| {
         let mut s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
-        s.maybe.append(&mut s.unknown);
+        s.maybe.append(&mut s.yes);
         let mut seen = vec![0; s.atoms.len()];
         for p in paths.iter().filter(|p| p.cycle.is_none()) {
             let hit = p.steps[3..].iter().any(|x| g.actions[&x.0].reads.contains(&Local::from_usize(1)));

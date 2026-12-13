@@ -68,6 +68,10 @@ struct Stats {
     uses: usize,
     assigned: usize,
     products: usize,
+    grouped: usize,
+    grouped_time: Duration,
+    mixed_loops: usize,
+    kind_checks: [usize; 4],
     unknown: usize,
     cutoffs: usize,
     checked: usize,
@@ -77,13 +81,13 @@ struct Stats {
     no_queries: usize,
 }
 #[derive(Clone, Default)]
-struct Path {
-    steps: Vec<(Location, BranchValue)>,
+pub(super) struct Path {
+    pub(super) steps: Vec<(Location, BranchValue)>,
     // Start of a suffix that can repeat forever.
     cycle: Option<usize>,
     headers: BTreeMap<LoopId, Vec<(usize, Env)>>,
 }
-fn enumerate(g: &Graph) -> Option<Vec<Path>> {
+pub(super) fn enumerate(g: &Graph) -> Option<Vec<Path>> {
     enumerate_counted(g, &mut 0)
 }
 fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
@@ -93,6 +97,9 @@ fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
     paths
 }
 fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>> {
+    if g.empty {
+        return Some(vec![]);
+    }
     // Delete natural backedges. Any remaining reachable cycle has
     // no reliable visit labels. Charge its traversal, then exclude it
     // explicitly instead of awaiting a completed path that may never come.
@@ -135,7 +142,7 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
             if p.steps.last().is_none_or(|(at, _)| !members.contains(&at.block)) {
                 h.clear()
             }
-            for (i, _) in h.iter().filter(|(_, state)| *state == known) {
+            for (i, _) in h.iter().filter(|(_, state)| g.view == View::Borrowck && *state == known) {
                 let mut infinite = p.steps.clone();
                 // One repeated period suffices for a read within that period.
                 let start = infinite.len();
@@ -170,6 +177,9 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
             p.steps.push((loc(bb.index(), i), Normal))
         }
         if b.exits.is_empty() {
+            if g.view == View::Runtime && !b.returns {
+                continue;
+            }
             if extended {
                 extra.push(p)
             } else {
@@ -187,17 +197,6 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
     (out.len() <= 10_000).then_some(out)
 }
 impl Path {
-    // A repeated abstract store can refute a universal in the CFG,
-    // but is not evidence for nontermination in the program.
-    fn speculative(&self, g: &Graph) -> bool {
-        g.view == View::Runtime
-            && self.cycle.is_some_and(|c| {
-                self.steps[c..].iter().any(|(at, _)| {
-                    let b = &g.blocks[at.block.index()];
-                    at.statement_index + 1 == b.len && b.exits.len() > 1
-                })
-            })
-    }
     /// Determine the selected visit by cutting the trace at header entries.
     fn matches(&self, g: &Graph, at: usize, guard: Guard) -> bool {
         let steps = &self.steps;
@@ -357,9 +356,11 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
     let start = Instant::now();
     let s = solve(f, &entry, &Hit(loc(0, 0), Phase::Inside), Budget::default());
     stats.entry_time += start.elapsed();
-    assert_eq!(s.yes.len(), 1);
     let mut extra = vec![];
     let paths = walk(g, stats, &mut extra);
+    if g.view == View::Borrowck || paths.as_ref().is_some_and(|ps| !ps.is_empty()) {
+        assert_eq!(s.yes.len(), 1);
+    }
     stats.bodies += 1;
     stats.skipped += usize::from(paths.is_none());
     if stats.irreducible != 0 {
@@ -417,19 +418,42 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
         if let Some(seeds) = joins.get(&at) {
             stats.cleanup_joins += usize::from(cleanup);
             stats.cleanup_seeds += if cleanup { seeds.len() } else { 0 };
+            // Time and judge public solve on every seed, including cleanup
+            // joins. Grouping is an independently timed cross-check only.
+            let mut direct = Vec::with_capacity(seeds.len());
+            for &(l, seed) in seeds {
+                let client = Assigned(monitor, l, vec![seed]);
+                let start = cpu();
+                let s = solve(f, &d, &client, Budget::default());
+                let elapsed = cpu() - start;
+                stats.assigned_time += elapsed;
+                stats.time += elapsed;
+                stats.nodes += s.nodes;
+                direct.push(s);
+            }
             let start = cpu();
             let groups: Vec<_> = seeds
                 .chunk_by(|a, b| a.0 == b.0)
                 .map(|group| group.iter().map(|&(l, seed)| Assigned(monitor, l, vec![seed])).collect())
                 .collect();
-            stats.products += groups.len();
-            let (nodes, outputs) = solver::assignments(f.cfgs[g.view as usize].as_ref().unwrap(), &d, groups);
-            let elapsed = cpu() - start;
-            stats.nodes += nodes;
-            stats.time += elapsed;
-            stats.assigned_time += elapsed;
-            assert_eq!(outputs.len(), seeds.len());
-            for (&(l, seed), s) in seeds.iter().zip(outputs) {
+            let count = groups.len();
+            let (_, outputs) = solver::assignments(f.cfgs[g.view as usize].as_ref().unwrap(), &d, groups);
+            stats.grouped_time += cpu() - start;
+            if !outputs.is_empty() {
+                stats.products += count;
+                assert_eq!(outputs.len(), direct.len());
+                for (s, t) in direct.iter().zip(&outputs) {
+                    if s.cutoffs == 0 && t.cutoffs == 0 {
+                        assert_eq!(
+                            (&s.atoms, &s.yes, &s.no, &s.maybe, &s.unknown),
+                            (&t.atoms, &t.yes, &t.no, &t.maybe, &t.unknown),
+                            "grouped at {at:?}"
+                        );
+                        stats.grouped += 1;
+                    }
+                }
+            }
+            for (&(l, seed), s) in seeds.iter().zip(direct) {
                 stats.assigned += 1;
                 if paths.is_none() {
                     for (side, indices) in [&s.no, &s.yes].into_iter().enumerate() {
@@ -488,7 +512,6 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
     operations::audit(f, g, &paths, &entry, stats);
     stats.extra_paths = extra.len();
     for (index, p) in paths.iter().chain(&extra).enumerate() {
-        let speculative = p.speculative(g);
         let mut defs = BTreeMap::new();
         let mut addresses = BTreeMap::new();
         // The repeated period supplies lookahead for Next. It is not a second finite path.
@@ -497,14 +520,12 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
             if let Some(qs) = queries.get_mut(&at) {
                 for q in qs {
                     let l = q.local;
-                    let mut witnessed = true;
                     let answer = if let Some(def) = q.seed {
                         defs.get(&l) == Some(&def)
                     } else {
                         let mut aliases = addresses.clone();
                         let mut used = false;
                         if exit == Unwind || !e.defines(l) {
-                            witnessed = !speculative;
                             for slot in e.writes().filter(|_| exit != Unwind) {
                                 aliases.insert(slot, e.address);
                             }
@@ -514,11 +535,9 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                                 let action = &a[&next];
                                 if action.reads.iter().any(|k| *k == l || aliases.get(k) == Some(&Some(l))) {
                                     used = true;
-                                    witnessed = true;
                                     break;
                                 }
                                 if action.dead == Some(l) || branch != Unwind && action.defines(l) {
-                                    witnessed = true;
                                     break;
                                 }
                                 for slot in action.writes().filter(|_| branch != Unwind).chain(action.dead) {
@@ -532,14 +551,8 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                         let j = verify(g, p, i, 0, &q.support, answer);
                         stats.extra_definite += usize::from(q.support.yes.contains(&j) || q.support.no.contains(&j));
                         stats.extra_checks += 1;
-                    } else if witnessed {
-                        q.check(g, p, i, answer, stats);
                     } else {
-                        let j = verify(g, p, i, 0, &q.support, answer);
-                        if !q.support.maybe.contains(&j) {
-                            q.seen[j] |= 2;
-                        }
-                        stats.checked += 1;
+                        q.check(g, p, i, answer, stats);
                     }
                 }
             }
@@ -738,7 +751,9 @@ fn prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard
     assert_eq!(join.statement_index, 0);
     let mut tests = BTreeMap::new();
     for &guard in guards {
-        let Guard::Edge { epoch: Epoch::Outside, at, value } = guard else { return false };
+        let Guard::Edge { epoch: Epoch::Outside, at, value } = guard else {
+            return false;
+        };
         tests.insert(at, value);
     }
     // Keep just the blocks that can feed the observation.
@@ -828,15 +843,17 @@ fn checker_probes() {
             }
             "forever" => {
                 let mut drops = 0;
-                let g = traces::read(tcx, b, View::Runtime);
+                let g = traces::read(tcx, b, View::Borrowck);
                 enumerate_counted(&g, &mut drops).unwrap();
                 assert_eq!(drops, 1);
                 let mut extra = vec![];
                 let mut stats = Stats::default();
                 walk(&g, &mut stats, &mut extra).unwrap();
-                assert!(extra
+                assert!(extra.iter().any(|p| p.steps[..p.cycle.unwrap_or(p.steps.len())]
                     .iter()
-                    .any(|p| p.steps[..p.cycle.unwrap()].iter().filter(|x| x.0 == loc(1, 0)).count() > 4));
+                    .filter(|x| x.0 == loc(1, 0))
+                    .count()
+                    > 4));
             }
             "join" => {
                 let g = traces::read(tcx, b, View::Borrowck);

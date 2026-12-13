@@ -33,7 +33,7 @@ fn rejected_lane() {
         };
         let s = solve(f, &d, &Hit(loc(1, 0), Phase::Inside), Budget::default());
         assert_eq!(s.yes.len(), 1);
-        let r = s.rebase(f, &d, &point_at(f, loc(2, 0)), PredKind::EventAtMark);
+        let r = s.rebase(f, &d, &point_at(f, loc(2, 0)), &Predicate::Borrow(fam1::P::LastUse));
         assert_eq!(r.unknown.len(), 1);
     })
 }
@@ -95,7 +95,7 @@ fn checker_naming() {
         let d = Domain { view: View::Borrowck, ..point_at(f, loc(3, 0)) };
         let s = solve(f, &d, &Hit(loc(2, 1), Phase::Before), Budget::default());
         let gs = &s.atoms[*s.yes.first().unwrap()].guards;
-        for kind in [PredKind::Permission, PredKind::Restriction] {
+        for kind in [&Predicate::State(fam3::P::Permitted), &Predicate::State(fam3::P::Restricted)] {
             assert!(!s.can_name(kind, gs, false));
         }
     })
@@ -104,7 +104,7 @@ fn checker_naming() {
 fn counted_cycle() {
     fixture("", "counted", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
-        assert_eq!((s.maybe.len(), s.unknown.len()), (0, 1));
+        expect(&s, vec![vec![]], vec![]);
     })
 }
 #[test]
@@ -156,7 +156,11 @@ fn postselect_labels() {
                 assert_eq!(s.unknown.len(), 1);
             }
             assert!(
-                !s.can_name(PredKind::State, &[Guard::EnteredBackedge(LoopId(loc(1, 0).block))], false),
+                !s.can_name(
+                    &Predicate::State(fam3::P::Owns),
+                    &[Guard::EnteredBackedge(LoopId(loc(1, 0).block))],
+                    false
+                ),
                 "labels={labels} {:?}",
                 s.atoms
             );

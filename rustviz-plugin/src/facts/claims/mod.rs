@@ -103,6 +103,13 @@ pub enum MarkWitness {
         at: Cut,
     },
 }
+/// Runtime claims concern modeled, normally completing control flow.
+/// Calls follow their MIR return edge even if the callee might spin.
+/// A loop with a reachable exit eventually exits. Infinite traces supply
+/// neither evidence nor uncertainty. No path continues past a call without
+/// a return edge or a loop without an exit. This is not an arithmetic
+/// termination proof. Borrowck retains its own pending-cycle semantics.
+///
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary
 /// edges and MIR unwind successors into cleanup, including paths ending
 /// in Unreachable. Only Runtime excludes dead bookkeeping. Unwind (cleanup) and DropElab
@@ -283,7 +290,9 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             let target = boundary(model, site, false)?;
             if e.role == FlowRole::Within {
                 if matches!(model.sites.get(site).origin, SiteOrigin::Effect { .. }) {
-                    MarkWitness::Point(Cut::At(target.at()))
+                    // The effect owns the occurrence. An input move happens
+                    // at the call, a release can belong to just one exit.
+                    locate(model, DotEffect(site), view)?
                 } else if let Cut::OnEdge(a, b) = target {
                     MarkWitness::Edge(a, b)
                 } else {
@@ -299,7 +308,7 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             // Only use endpoints of other runs on this lane. Through
             // sites are observations coalesced into the requested run.
             let mut avoid = vec![];
-            if let Some(l) = model
+            let l = model
                 .places
                 .values()
                 .flat_map(|p| p.plan.lanes.values())
@@ -308,14 +317,12 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                     l.spans
                         .iter()
                         .any(|s| s.sites.from == Some(from) && s.sites.to == Some(to))
-                })
-            {
-                for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
-                    if site != from && site != to {
-                        if let Some(c) = boundary(model, site, false) {
-                            if c != start && c != stop && !avoid.contains(&c) {
-                                avoid.push(c)
-                            }
+                })?;
+            for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
+                if site != from && site != to {
+                    if let Some(c) = boundary(model, site, false) {
+                        if c != start && c != stop && !avoid.contains(&c) {
+                            avoid.push(c)
                         }
                     }
                 }
@@ -490,10 +497,16 @@ pub enum Step<S> {
 /// AfterNormal carries the synthetic successful exit (at, Normal).
 /// A non-normal exit at an AfterNormal stop closes the interval without
 /// notifying success. Stops win ties with avoid points and re-entry.
-/// A verdict sticks, including before the selected visit. at_end must be invariant
-/// along an undecided cycle (e.g. a pending eventual use defaults false).
-/// In Runtime an open cycle alone cannot witness an outcome. Without
-/// independent evidence for that outcome the bucket is unknown.
+///
+/// Monitor obligations:
+/// * Interpret via.0 at AfterNormal as the source of the outgoing edge
+///   (the current location), at Before/At as the predecessor if retained.
+/// * Gate verdicts on phase. A Yes/No in Before sticks to every later
+///   selection. Neither verdict can establish that a span qualifies.
+/// * Keep at_end invariant around every pending selected cycle. Debug
+///   builds assert this. Borrowck uses it as the cycle verdict.
+/// * Request incoming edges via needs_via on the post-step state, before
+///   the successor is interned, including for pending call destinations.
 pub trait Monitor {
     type S: Eq + std::hash::Hash + Clone;
     fn init(&self) -> Self::S;
@@ -651,7 +664,9 @@ impl Predicate {
         }
     }
 }
-/// Missing providers give no evidence. Empty referents means unresolved.
+/// Missing providers give no evidence. An empty slot_referents result
+/// means unresolved, never a proof that the slot has no referent. There
+/// is no PlaceId for an unknown target. Do not invent a self-reference.
 pub struct ClaimProviders {
     pub transfer_support: fn(&BodyFacts, &BodyModel, TransferId, MarkRef, View) -> Support,
     pub transfer_provenance: fn(&BodyFacts, &BodyModel, TransferId) -> (Subject, Subject, Vec<Evidence>),

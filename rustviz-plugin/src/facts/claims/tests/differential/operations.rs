@@ -120,16 +120,16 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
         for p in paths {
             let answer = p.cycle.is_some() || !g.blocks[p.steps.last().unwrap().0.block.index()].returns;
             let j = verify(g, p, 0, 0, &s, answer);
-            if !s.maybe.contains(&j) || !p.speculative(g) {
-                seen[j] |= if answer { 1 } else { 2 };
-            }
+            seen[j] |= if answer { 1 } else { 2 };
             stats.cycle_checks += usize::from(p.cycle.is_some());
         }
         complete(&s, &seen, stats);
     }
     // Prefer the first observed header, otherwise an interior cut.
     let head = g.loops.keys().find(|h| paths.iter().any(|p| p.steps.iter().any(|s| s.0.block == h.0))).copied();
-    let Some(at) = head.map(|h| h.0.start_location()).or_else(|| paths[0].steps.get(1).map(|s| s.0)) else { return };
+    let Some(at) = head.map(|h| h.0.start_location()).or_else(|| paths[0].steps.get(1).map(|s| s.0)) else {
+        return;
+    };
     let d = Domain { witness: MarkWitness::Point(Cut::At(at)), ..entry.clone() };
     let Some(a) = paths.iter().find_map(|p| {
         let i = p.steps.iter().position(|x| x.0 == at)?;
@@ -154,9 +154,19 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
     assert_eq!(u.atoms, v.atoms);
     let src = Domain { witness: MarkWitness::Point(Cut::At(a)), ..entry.clone() };
     let s = solve(f, &src, &Hit(a, Phase::Inside), Budget::default());
-    let event = s.rebase(f, &src, &d, PredKind::EventAtMark);
-    let state = s.rebase(f, &src, &d, PredKind::State);
-    let supports = [&x, &y, &u, &v, &event, &state];
+    let kinds = [
+        Predicate::Borrow(fam1::P::LastUse),
+        Predicate::State(fam3::P::Owns),
+        Predicate::State(fam3::P::Restricted),
+        Predicate::State(fam3::P::Permitted),
+    ];
+    let transported = kinds.each_ref().map(|pred| {
+        let same = s.rebase(f, &src, &src, pred);
+        assert_eq!((&same.atoms, &same.yes), (&s.atoms, &s.yes));
+        s.rebase(f, &src, &d, pred)
+    });
+    let [event, state, restriction, permission] = &transported;
+    let supports = [&x, &y, &u, &v, event, state, restriction, permission];
     let mut seen = supports.map(|s| vec![0; s.atoms.len()]);
     // Include a condition taken directly from the independent CFG,
     // even when the candidate has folded that switch into an aggregate.
@@ -182,7 +192,16 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
         }
         names
             .into_iter()
-            .map(|gs| (s.can_name(PredKind::State, &gs, false), s.can_name(PredKind::State, &gs, true), gs))
+            .flat_map(|gs| {
+                kinds.iter().enumerate().map(move |(index, pred)| {
+                    let prefix = s.can_name(pred, &gs, false);
+                    let complement = s.can_name(pred, &gs, true);
+                    if index >= 2 && g.view == View::Borrowck {
+                        assert!(!prefix && !complement)
+                    }
+                    (prefix, complement, gs.clone())
+                })
+            })
             .collect::<Vec<_>>()
     });
     stats.name_cuts += 1;
@@ -195,8 +214,8 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
                 paths,
                 &[a],
                 gs,
-                entry_hit.can_name(PredKind::State, gs, false),
-                entry_hit.can_name(PredKind::State, gs, true),
+                entry_hit.can_name(&Predicate::State(fam3::P::Owns), gs, false),
+                entry_hit.can_name(&Predicate::State(fam3::P::Owns), gs, true),
             );
             stats.names += paths.len();
         }
@@ -218,7 +237,7 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
             } else {
                 p.steps.iter().any(|s| s.0 == a)
             };
-            for (k, answer) in [hit, alt, hit, alt, passage, at == a].into_iter().enumerate() {
+            for (k, answer) in [hit, alt, hit, alt, passage, at == a, at == a, at == a].into_iter().enumerate() {
                 let j = verify(g, p, i, 0, supports[k], answer);
                 seen[k][j] |= if answer { 1 } else { 2 };
             }
@@ -232,23 +251,23 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
         }
     }
     for (k, s) in supports.iter().enumerate() {
-        if k == 5 && at != a {
-            assert!(!s.unknown.is_empty());
+        if k >= 5 && at != a {
+            assert_eq!((s.unknown.len(), s.atoms.len()), (1, 1));
             continue;
         }
         complete(s, &seen[k], stats);
+    }
+    for count in &mut stats.kind_checks {
+        *count += 1
     }
     stats.operations += 1;
     stats.loop_ops += usize::from(head.is_some());
 }
 
-/// Take an actual join with different incoming histories. Carry the
-/// predecessor event back to entry. The target has to preserve both
-/// histories, including any bypass of the join itself.
+/// Check a mixed event against the actual predecessor at each visit.
+/// In a loop the destination is the start of the same header visit,
+/// including visits that bypass this join. Prefer a non-header join.
 fn mixed(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, stats: &mut Stats) {
-    if !g.loops.is_empty() {
-        return;
-    }
     let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
     for p in paths {
         for w in p.steps.windows(2) {
@@ -257,26 +276,52 @@ fn mixed(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, stats: &mut S
             }
         }
     }
+    let mut joins = vec![];
     for (at, incoming) in edges.into_iter().filter(|(_, xs)| xs.len() > 1) {
+        let lp =
+            g.loops.iter().filter(|(_, bs)| bs.contains(&at.block)).min_by_key(|(_, bs)| bs.len()).map(|(&h, _)| h);
+        if lp.is_some() || g.loops.is_empty() {
+            joins.push((at, incoming, lp))
+        }
+    }
+    joins.sort_by_key(|(at, _, lp)| lp.is_some_and(|h| h.0 == at.block));
+    for (at, incoming, lp) in joins {
         let from = *incoming.first().unwrap();
         let src = Domain { witness: MarkWitness::Point(Cut::At(at)), ..entry.clone() };
         let s = solve(f, &src, &Incoming(from), Budget::default());
         if s.yes.is_empty() || s.no.is_empty() {
             continue;
         }
-        let r = s.rebase(f, &src, entry, PredKind::EventAtMark);
+        let start = lp.map_or(loc(0, 0), |h| h.0.start_location());
+        let dst = Domain { witness: MarkWitness::Point(Cut::Before(start)), ..entry.clone() };
+        let r = s.rebase(f, &src, &dst, &Predicate::Borrow(fam1::P::LastUse));
         let mut seen = vec![0; r.atoms.len()];
+        let mut source = vec![0; s.atoms.len()];
         for p in paths {
-            let hit = p.steps.windows(2).any(|w| (w[0].0, w[1].0) == (from, at));
-            if let Some(i) = p.steps.iter().position(|x| x.0 == at) {
-                verify(g, p, i, 0, &s, hit);
+            let enters = |i: usize| i > 0 && p.steps[i - 1].0 == from;
+            for i in 0..p.cycle.unwrap_or(p.steps.len()) {
+                if p.steps[i].0 == at {
+                    let hit = enters(i);
+                    let j = verify(g, p, i, 0, &s, hit);
+                    source[j] |= if hit { 1 } else { 2 };
+                }
+                if p.steps[i].0 != start {
+                    continue;
+                }
+                let hit = (i..p.steps.len())
+                    .take_while(|&j| {
+                        j == i || lp.is_none_or(|h| p.steps[j].0 != start && g.loops[&h].contains(&p.steps[j].0.block))
+                    })
+                    .any(|j| p.steps[j].0 == at && enters(j));
+                let j = verify(g, p, i, 0, &r, hit);
+                seen[j] |= if hit { 1 } else { 2 };
+                stats.mixed_checks += 1;
             }
-            let j = verify(g, p, 0, 0, &r, hit);
-            seen[j] |= if hit { 1 } else { 2 };
-            stats.mixed_checks += 1;
         }
+        complete(&s, &source, stats);
         complete(&r, &seen, stats);
         stats.mixed_sources += 1;
+        stats.mixed_loops += usize::from(lp.is_some());
         break;
     }
 }

@@ -4,20 +4,12 @@
 use super::*;
 use cfg::{Graph, Input};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 use BranchValue::*;
 
 pub(super) const YES: u8 = 1;
 pub(super) const NO: u8 = 2;
 pub(super) const UNKNOWN: u8 = 4;
-// High bits are possible Runtime cycle verdicts. They can prevent
-// a definite answer but never supply a missing existential witness.
-pub(super) fn evidence(mask: u8) -> u8 {
-    if (mask >> 3) & !mask != 0 {
-        UNKNOWN
-    } else {
-        mask & 7
-    }
-}
 fn verdict(b: bool) -> u8 {
     if b {
         YES
@@ -53,11 +45,18 @@ impl KnownConsts {
                     ..Value::default()
                 })
             }
+            Input::Scalar(k) | Input::Tag(k) => Value {
+                tags: g.tags.get(&k).cloned(),
+                ..Value::default()
+            },
+            Input::Projected(i) => Value {
+                tags: Some(g.projected[i].clone()),
+                ..Value::default()
+            },
             Input::Literal(i) => Value {
                 equals: Some(i),
                 ..Value::default()
             },
-            _ => Value::default(),
         }
     }
     fn record(&mut self, v: Value) {
@@ -94,8 +93,6 @@ impl KnownConsts {
                             if rest.next().is_none() {
                                 value.equals = Some(first)
                             }
-                        } else if matches!(op,Input::Scalar(k) if g.booleans.contains(&k)) {
-                            value.equals = Some((0..=1).find(|i| !value.excludes.contains(i))?);
                         }
                     }
                     _ => {}
@@ -104,6 +101,32 @@ impl KnownConsts {
                     value.excludes.clear()
                 }
                 next.record(value);
+            }
+            if let Some(test) = g.bounds.get(&l.block) {
+                let mut x = self.read(Input::Scalar(test.local), g);
+                let truth = match v {
+                    Case(n) => n != 0,
+                    Otherwise => b.cases.contains(&0),
+                    _ => unreachable!(),
+                };
+                let accepts = |n: u128| ((n ^ test.sign) < test.limit) == (truth == test.less);
+                if let Some(n) = x.equals {
+                    if !accepts(n) {
+                        return None;
+                    }
+                } else if let Some(tags) = &x.tags {
+                    let possible: Vec<_> = tags
+                        .iter()
+                        .copied()
+                        .filter(|n| accepts(*n) && !x.excludes.contains(n))
+                        .collect();
+                    if possible.is_empty() {
+                        return None;
+                    }
+                    x.tags = Some(possible.into());
+                    x.excludes.clear();
+                    next.record(x);
+                }
             }
         }
         if !e.kill.is_empty() {
@@ -148,7 +171,9 @@ impl Obs {
         l == self.start.at() && self.incoming.is_none_or(|p| via.is_some_and(|(x, _)| p == x))
     }
     fn advance(&self, on: bool, at: Location, v: BranchValue, to: Location) -> bool {
-        let Some((p, avoid)) = &self.route else { return false };
+        let Some((p, avoid)) = &self.route else {
+            return false;
+        };
         let enter = match *p {
             SegmentPoint::Edge { from, to: t } => from == at && t == to,
             SegmentPoint::Before(l) => l == at,
@@ -237,10 +262,73 @@ struct Product<S> {
     cutoff: bool,
 }
 
+/// Per frozen body and view. The reverse slice is independent of the
+/// monitor and the instruction within the target block. The forward
+/// Runtime index also distinguishes the typed store at block entry.
+/// Neither cache stores a monitor verdict, via, or selection state.
+#[derive(Default, Debug)]
+pub(super) struct PrefixCache {
+    slices: Mutex<BTreeMap<BasicBlock, Arc<[bool]>>>,
+    completing: OnceLock<Option<HashSet<(BasicBlock, KnownConsts)>>>,
+}
+
+// A sticky answer is usable only on a path with a finite continuation.
+// Build the monitor-free product once and walk backwards from returns.
+// Bound this optional acceleration separately. A miss falls back to
+// carrying the sticky state to the end in the ordinary bounded product.
+fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
+    let start = (rustc_middle::mir::START_BLOCK, KnownConsts::default());
+    let mut ids = HashMap::from([(start.clone(), 0)]);
+    let mut entries = vec![start];
+    let mut pred = vec![vec![]];
+    let mut todo = vec![];
+    let mut i = 0;
+    let mut remaining = Budget::default().nodes;
+    while i < entries.len() {
+        let (bb, mut known) = entries[i].clone();
+        let block = &g.blocks[bb.index()];
+        remaining = remaining.checked_sub(block.steps.len())?;
+        if block.returns {
+            todo.push(i)
+        }
+        let mut at = bb.start_location();
+        while at.statement_index + 1 < block.steps.len() {
+            known = known.advance(g, at, Normal)?;
+            at = at.successor_within_block();
+        }
+        for &(v, to) in &block.exits {
+            remaining = remaining.checked_sub(1)?;
+            let Some(mut next) = known.advance(g, at, v) else {
+                continue;
+            };
+            next.retain(|l| g.blocks[to.index()].live.contains(&l));
+            let key = (to, next);
+            let id = *ids.entry(key.clone()).or_insert_with(|| {
+                pred.push(vec![]);
+                entries.push(key);
+                entries.len() - 1
+            });
+            pred[id].push(i);
+        }
+        i += 1;
+    }
+    let mut live = HashSet::new();
+    while let Some(i) = todo.pop() {
+        if live.insert(entries[i].clone()) {
+            todo.extend_from_slice(&pred[i])
+        }
+    }
+    Some(live)
+}
+
 fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Product<M::S>> {
     product_on(g, obs, m, budget, &predecessors(g, obs), None)
 }
-fn predecessors(g: &Graph, obs: &Obs) -> Vec<bool> {
+fn predecessors(g: &Graph, obs: &Obs) -> Arc<[bool]> {
+    let target = obs.start.at().block;
+    if let Some(slice) = g.cache.slices.lock().unwrap().get(&target) {
+        return slice.clone();
+    }
     // A prefix outside this reverse closure cannot select the cut.
     let mut pred = vec![vec![]; g.blocks.len()];
     for (i, b) in g.blocks.iter().enumerate() {
@@ -255,6 +343,12 @@ fn predecessors(g: &Graph, obs: &Obs) -> Vec<bool> {
             stack.extend_from_slice(&pred[i])
         }
     }
+    let reachable: Arc<[bool]> = reachable.into();
+    let mut cache = g.cache.slices.lock().unwrap();
+    // Bound retained slices to one MiB per view even on huge bodies.
+    if (cache.len() + 1).saturating_mul(g.blocks.len()) <= 1 << 20 {
+        cache.insert(target, reachable.clone());
+    }
     reachable
 }
 fn product_on<M: Monitor>(
@@ -266,6 +360,11 @@ fn product_on<M: Monitor>(
     commit: Option<fn(&mut M::S, BranchValue)>,
 ) -> Option<Product<M::S>> {
     assert!(budget.nodes > 0);
+    let live = if g.runtime && !g.empty && budget.nodes >= Budget::default().nodes {
+        g.cache.completing.get_or_init(|| completing(g)).as_ref()
+    } else {
+        None
+    };
     let mut cutoff = false;
     let start = Key {
         route: false,
@@ -282,6 +381,10 @@ fn product_on<M: Monitor>(
         let k = keys[nodes.len()].clone();
         let at = k.at;
         let mut n = Node::default();
+        if g.empty || at.statement_index == 0 && live.is_some_and(|set| !set.contains(&(at.block, k.known.clone()))) {
+            nodes.push(n);
+            continue;
+        }
         if k.ph != Phase::Before {
             n.fallback = match &k.state {
                 State::Live(s) => verdict(m.at_end(s)),
@@ -349,7 +452,7 @@ fn product_on<M: Monitor>(
             let at_stop = !after && obs.stops.contains(&Cut::At(at));
             let after_stop = obs.stops.contains(&Cut::AfterNormal(at));
             let pending = span && ph == Phase::Inside && !at_stop;
-            if active && !after && !pending {
+            if active && !after && !pending && (!g.runtime || live.is_some()) {
                 if let State::Done(answer) = state {
                     n.end |= answer;
                     continue;
@@ -425,7 +528,7 @@ fn product_on<M: Monitor>(
                 };
                 n.edges.push(ArcStep { to: id, value, select });
             }
-            if active && terminal && (!after || g.block(at).returns) {
+            if active && terminal && (!(after || g.runtime) || g.block(at).returns) {
                 if pending && !after_stop && g.block(at).returns && excluded(Cut::AfterNormal(at)) {
                     continue;
                 }
@@ -482,20 +585,13 @@ fn product_on<M: Monitor>(
             todo.extend(pred[i].iter().copied());
         }
         if component.len() > 1 || pred[root].contains(&root) {
-            // A repeated abstract state does not prove divergence.
-            // Only credit a forced continuation (one successor at
-            // every step, no alternative exit or budget truncation).
-            let forced = component
-                .iter()
-                .all(|&i| nodes[i].end == 0 && nodes[i].edges.len() == 1 && g.edges(keys[i].at).count() == 1);
-            for i in component {
-                nodes[i].cycle = if mask == (YES | NO) {
-                    UNKNOWN
-                } else if g.runtime && !forced {
-                    mask << 3
-                } else {
-                    mask
-                };
+            debug_assert_ne!(mask, YES | NO, "at_end must be invariant around a pending cycle");
+            // Only finite exits seed the Runtime fixpoint. In particular
+            // replay cannot use a hit (or its absence) on a rejected span.
+            if !g.runtime {
+                for i in component {
+                    nodes[i].cycle = if mask == (YES | NO) { UNKNOWN } else { mask };
+                }
             }
         }
     }
@@ -562,6 +658,18 @@ impl<S> Product<S> {
                 .collect();
             let distinct = next.iter().any(|e| e.2 != next[0].2);
             let event = events.iter().any(|o| o.matches(k.at, k.via));
+            // A single guard cannot distinguish two successors with
+            // identical branch values. Keep their witnessed aggregate
+            // instead of splitting on a later, partially observed test.
+            if distinct && events.is_empty() && inputs.is_empty() {
+                let mut choices = BTreeMap::new();
+                if next
+                    .iter()
+                    .any(|&(v, select, class)| choices.insert((v, select), class).is_some_and(|old| old != class))
+                {
+                    fold.insert(i);
+                }
+            }
             if distinct || event {
                 keep.insert(k.at);
             }
@@ -975,6 +1083,11 @@ fn emit<S>(p: &Product<S>, cfg: &Cfg, o: &Obs, id: u32, out: &mut Support) {
 pub(super) fn assignments<'a>(cfg: &Cfg, d: &Domain, groups: Vec<Vec<tests::Assigned<'a>>>) -> (usize, Vec<Support>) {
     let o = &observations(&d.witness)[0];
     assert!(matches!(o.start, Cut::At(_)) && !o.span && o.valid(&cfg.0));
+    // The grouped evaluator requires verdicts at the selected node.
+    // Without the optional finite-suffix index that shortcut is unavailable.
+    if cfg.0.runtime && !cfg.0.empty && cfg.0.cache.completing.get_or_init(|| completing(&cfg.0)).is_none() {
+        return (0, vec![]);
+    }
     let reach = predecessors(&cfg.0, o);
     let mut outputs = vec![];
     let mut nodes = 0;
@@ -1054,7 +1167,10 @@ mod cost {
             tracked: Default::default(),
             runtime: false,
             tags: Default::default(),
-            booleans: Default::default(),
+            projected: vec![],
+            bounds: Default::default(),
+            empty: false,
+            cache: Default::default(),
         }
     }
     fn entry() -> Obs {
