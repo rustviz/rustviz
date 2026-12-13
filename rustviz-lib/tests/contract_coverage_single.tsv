@@ -272,6 +272,7 @@
 # intR53 (txfix23, txfix24) Missing and forbidden counts unchanged after regeneration.
 # intR54 (txfix25, txfix26) Missing 189 -> 175, forbidden 1 -> 1. Copy dots name the operator expression, clearing 14 COPY.R3 misses.
 # intR58 (r57k3, r57k6, r57k5, r57k4, r57k1, r57k2) Missing 176 -> 176, forbidden 1 -> 0: r57k5 clears branch_holder_1435 G6.F1. No row rose.
+# intR59 (sp2, sp3, sp1, sp4, geo12) Missing 176 -> 186, forbidden 0 -> 0: only sp2's 7 LANE.R1 rows (10 missing, its own comment above). No other row changed.
 # txfix29 (cx-rv3-txfix29.report.md): fx5_try_in_heads LEND.R2 0->1, raised. The `?`'s own `Continue(val)` binding is no longer a nameable holder (C044), so the contract's keeper for v@L9 (`match v.last()? { n => … }`) resolves past it to n, which the dot doesn't name; the dot's text is unchanged from intR56 (it named no keeper there before either).
 aggregate_operand_loans_1657	G3	1	0
 approx_loop_nested_853	CENSUS.TRANSFER	1	0
