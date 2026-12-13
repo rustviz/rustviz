@@ -308,7 +308,7 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
             call_result: None, provenance_known: true, tied_lenders: Vec::new(),
             protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, stored_keeps: None, stored_by: None, destination_temp: None, loan, copy_value,
             value_type: moved.map(|(p, _)| crate::facts::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)),
-            value_noun: moved.and_then(|(p, _)| aggregate_noun_phrase(tcx, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
+            value_noun: moved.and_then(|(p, _)| aggregate_noun_phrase(tcx, p.ty(body, tcx).ty)), staged_branch_result: false, preparing: false, staged_binding: None,
             release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
             effect: None, condition: None, wrapped_in: None, alternative: None,
             operand_of: Vec::new(), destination_part: None, callable: None, callable_place: None, callable_local: None, inline_closure: false, capture_call: None,
@@ -5347,6 +5347,23 @@ fn finalize_arrows_and_records<'a, 'tcx>(
         let Some(lhs) = lhs_local else { continue };
         // S2: a store into a `let` binding's slot before the binding exists.
         let row = match &rec.arrow { Arrow::Borrow { row, .. } | Arrow::Move { row, .. } | Arrow::Copy { row, .. } => *row, _ => continue };
+        if let Some(p) = dest.place() {
+            rec.preparing = let_bindings.staged(p.local, at, row).is_some();
+            // A scrutinee reference or the value of a break can be made
+            // into an unnamed slot before a pattern or assignment takes
+            // it. Check the actual input chain of the receiving store.
+            if !rec.preparing && matches!(rec.arrow, Arrow::Borrow { .. }) && lhs != p.local
+                && !facts.bindings.locals.contains_key(&lhs) && rec.via.is_none() {
+                rec.preparing = body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup).any(|(block, d)|
+                    d.statements.iter().enumerate().any(|(statement_index, st)| {
+                        let StatementKind::Assign(a) = &st.kind else { return false };
+                        if a.0.as_local() != Some(p.local) { return false; }
+                        let store = rustc_middle::mir::Location { block, statement_index };
+                        let Some(&finish) = facts.rows.iter().find_map(|r| r.facts.iter().any(|e| e.occurrence.at == store).then_some(&r.line)) else { return false };
+                        finish > row && staged_cache.entry(store).or_insert_with(|| compute_staged_temps(store)).contains(&lhs)
+                    }));
+            }
+        }
         let staged_binding = let_bindings.staged(lhs, at, row)
             .or_else(|| staging_stores.iter().find(|(temps, _)| temps.contains(&lhs)).map(|(_, sb)| *sb));
         // A destructuring initializer has a compiler temporary for the
@@ -6190,6 +6207,15 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         places_by_locals, loop_heads,
         loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
         loop_rows: routes.loops.iter().flat_map(|lp| [lp.head, lp.end]).collect(),
+        iterator_ready: facts.iterators.iter().flat_map(|it| {
+            // The desugaring's call site covers the whole loop.
+            // IntoIterator's MIR span is just the iterable expression.
+            let span = it.site;
+            let start = tcx.row_of(span).0;
+            let end = tcx.end_row_of(span).0;
+            it.bindings.iter().filter(move |_| start < end).map(move |b| (b.local, end))
+        }).collect(),
+        binding_rows: let_bindings.completions.iter().map(|(&l, c)| (l, c.row)).collect(),
         let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
         branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))
             .fold(BTreeMap::new(), |mut acc, (k, loc)| {

@@ -662,6 +662,11 @@ pub(crate) struct ArrowRecord {
     /// at the common MIR assignment after the branches join (`Join::changes`'s
     /// `result_store`).
     pub staged_branch_result: bool,
+    /// This occurrence produces a value for a later store. In particular,
+    /// the destination of a projected arrow can still be unbound even if
+    /// the aggregate's own assignment is spanned at the entire initializer.
+    #[serde(skip)]
+    pub preparing: bool,
     /// S2: the transfer writes a `let` binding's slot before the binding
     /// exists (`LetBindings::staged`): its destination is the binding's
     /// value-to-be, which the binding gets where its `let` finishes.
@@ -5661,6 +5666,10 @@ pub(crate) struct BodyModel {
     /// Each destructuring `let` pattern's bindings, in pattern order
     /// (`LetPattern`, a `StagedBinding`'s).
     pub let_patterns: Vec<Vec<String>>,
+    #[serde(skip)]
+    pub binding_rows: BTreeMap<Local, usize>,
+    #[serde(skip)]
+    pub iterator_ready: BTreeMap<Local, usize>,
     /// The bindings that share a display name (`same_name_bindings`).
     #[serde(skip)]
     pub same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
@@ -5958,7 +5967,16 @@ fn constant_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle:
     let text = tcx.sess.source_map().span_to_snippet(c.span).ok()?;
     let name = text.trim_start_matches('&').trim();
     if name.is_empty() || is_macro_expansion(c.span) { return None; }
-    Some(ReferenceTarget { place: EndPlace::new(tcx, Place::from(a.0.local), name.to_owned()), within: false, element: false, caller: false, reborrow: None, constant: true })
+    // A named reference constant supplies the reference itself. Its
+    // referent is one dereference away, unlike a literal or a promotion.
+    let place = if c.const_.ty().is_ref() && matches!(c.const_, rustc_middle::mir::Const::Unevaluated(k, _)
+        if matches!(tcx.def_kind(k.def), rustc_hir::def::DefKind::Const { .. } | rustc_hir::def::DefKind::AssocConst { .. })) {
+        use place_wording::PlacePhrase;
+        EndPlace::with_phrase(tcx, Place::from(a.0.local), PlacePhrase::lead("what ", PlacePhrase::code(name.to_owned())).with_plain(" points to"))
+    } else {
+        EndPlace::new(tcx, Place::from(a.0.local), name.to_owned())
+    };
+    Some(ReferenceTarget { place, within: false, element: false, caller: false, reborrow: None, constant: true })
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> Leg {
@@ -7224,6 +7242,19 @@ impl BodyModel {
     pub(crate) fn column_id(&self, place: &PlaceId) -> Option<&PlaceId> {
         self.column_places.iter().filter(|column| column.contains(place))
             .max_by_key(|column| column.projection.len())
+    }
+
+    /// A transfer of an operand and its destination store can be
+    /// separate MIR instructions even for an ordinary single-row move.
+    /// Only defer the receiver when its actual store or binding is later.
+    pub(crate) fn later_store(&self, t: &transfers::Transfer) -> bool {
+        let Some(dest) = &t.proof.store else { return false };
+        self.pending_binding(dest, t.row) || t.proof.final_at.is_some_and(|at|
+            self.place_at(dest).is_some_and(|p| p.boundaries.iter().any(|b| b.at == Some(at) && b.row > t.row)))
+    }
+
+    pub(crate) fn pending_binding(&self, p: &PlaceId, row: usize) -> bool {
+        self.binding_rows.get(&p.local).is_some_and(|&finish| row < finish)
     }
 
     pub(crate) fn place_at(&self, place: &PlaceId) -> Option<&PlaceModel> {

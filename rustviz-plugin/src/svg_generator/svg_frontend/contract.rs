@@ -1434,6 +1434,17 @@ fn dot_fact_rules(
                     let origin = copied_in.first().and_then(|(p, at)| named_endpoint(ctx.body, p, *at).ok())
                         .or_else(|| init_source(from).filter(|f| !f.ends_with('!'))
                             .and_then(|f| if from.ends_with("()") { named_endpoint(ctx.body, &format!("{f}()"), *occurrence).ok() } else { Some(f) }));
+                    // A closure call can name a shadowed binding. Require
+                    // the receiver's MIR column, just as the receipt does.
+                    let origin = origin.map(|written| {
+                        if from.ends_with("()") {
+                            if let Some(p) = ctx.body.model.calls.get(&occurrence.at).and_then(|c| c.callable_place.as_ref())
+                                .filter(|p| p.projection.is_empty() && ctx.body.model.place_at(p).is_some()) {
+                                return ctx.body.model.endpoint_wording(&crate::facts::draw_model::Endpoint::Place(p.clone())).to_owned();
+                            }
+                        }
+                        written
+                    });
                     match origin {
                         Some(s) => m.required.push(req("INIT.R2", kind, "name", &[&s])),
                         None => m.info.push(format!("INIT.R2: source {from:?} isn't nameable")),

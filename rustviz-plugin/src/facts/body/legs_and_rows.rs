@@ -1653,7 +1653,13 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
         }
         let moved = !moves.is_empty();
         let wrote = !writes.is_empty();
-        let writes_on_all_paths = effect_on_every_path(&writes);
+        // If the conditional rejoins on a back edge, this set of
+        // predecessors describes only the continuing iterations. A
+        // first-pass exit need never see an assignment on that edge.
+        let returns_to_header = matches!(body[at.block].terminator().kind,
+            TerminatorKind::Goto { target } if body.basic_blocks.dominators().is_reachable(at.block)
+                && body.basic_blocks.dominators().dominates(target, at.block));
+        let writes_on_all_paths = effect_on_every_path(&writes) && !returns_to_header;
         let result_store = staged.iter().find_map(|&(dest, at)| place_under(*place, dest).then_some(at));
         let staged_result = result_store.is_some();
         let writes_away = !wrote && state.state.get(name) == Some(&"maybe") && cx.rows.row.keys().any(|&l|

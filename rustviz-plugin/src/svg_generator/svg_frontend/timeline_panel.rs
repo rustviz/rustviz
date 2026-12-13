@@ -3663,7 +3663,7 @@ fn render_generic_arrow(
                 let destination = given_effect.as_ref().and_then(|(_, d)| d.as_deref());
                 let mut part = hover_messages::mem_transfer(effect, destination).to_owned();
                 if let Some(destination) = destination {
-                    part.push_str(&styled_name_html(destination));
+                    part.push_str(destination);
                     part.push('.');
                 }
                 clauses.push(super::statement::Clause::new(part));

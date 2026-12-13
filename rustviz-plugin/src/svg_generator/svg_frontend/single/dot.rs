@@ -411,7 +411,7 @@ impl<'a> Ctx<'a> {
                 // round: a later time round comes back holding it.)
                 let text = if let Some(sb) = b.staged {
                     // S2: a nested branch's join inside the initializer.
-                    hm::staged_binding_value(name, staged_pattern(self.body, sb), self.binding_value(local).0, sb.init)
+                    hm::staged_binding_value(name, staged_pattern(self.body, sb), self.binding_value(local).0, sb.init, self.column_key().places.iter().any(|p| !p.projection.is_empty()))
                 } else if b.changed && b.branch.is_none() && b.looped.is_some() {
                     // (geo7d: a part moved round to a place entered whole: what
                     // may have been moved out, and what it still owns, as its
@@ -837,7 +837,9 @@ impl<'a> Ctx<'a> {
         let gains_value = self.place.legs.iter()
             .filter(|(l, _)| **l == b.leg || l.is_empty() || b.leg.starts_with(l))
             .any(|(_, ivs)| ivs.iter().any(|iv| iv.from == b.row && iv.to > b.row && has_value(&iv.state)));
+        // Moving the contents leaves the Box itself in place.
         let moved_in = !has_move_out && !deref_write_here
+            && !(projected_move && self.table.is_box(self.body.function, self.column_key().places))
             && ((!before.is_some_and(has_value) && (gains_value || leaves_undivided))
                 || assigned_here || receives_only);
 
@@ -922,7 +924,7 @@ impl<'a> Ctx<'a> {
         // (A borrow into the arm's value says what it borrows itself, below.)
         if staged_result && !b.effects.contains(&Fx::Borrow) && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Copy)) {
             events.push("branch_result");
-            lines.push(hm::staged_binding_value(name, None, self.binding_value(local).0, crate::facts::draw_model::LetInit::Branch));
+            lines.push(hm::staged_binding_value(name, None, self.binding_value(local).0, crate::facts::draw_model::LetInit::Branch, self.column_key().places.iter().any(|p| !p.projection.is_empty())));
         }
         // (1962 remainder, lfK: a conditional written on the store's own
         // row, `inner: if c { One { a: &n1 } } else { … }` in a literal,
@@ -1081,8 +1083,10 @@ impl<'a> Ctx<'a> {
                     // (A reference with no borrow here, a literal's: what it refers to.)
                     let refers = reference_lenders_at(self.body, self.table, self.place, self.rap, &b.leg, b.row, self.cols).filter(|_| self.rap.is_ref())
                         .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
+                    let what = refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0);
+                    let component = self.column_key().places.iter().any(|p| !p.projection.is_empty());
                     ds.lines.push(self.staged_ref_line(b, staged).filter(|_| self.rap.is_ref())
-                        .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0), staged.init)));
+                        .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), what, staged.init, component)));
                 }
                 // D13: a value the desugaring hands over (the loop's next
                 // item, a closure call's result) is stated as the written
@@ -1096,7 +1100,16 @@ impl<'a> Ctx<'a> {
                 Fx::Copy => self.dot_effect_copy(di, ds),
                 Fx::Borrow => self.dot_effect_borrow(di, ds),
                 Fx::BorrowEnd | Fx::HoldEnd => self.dot_effect_borrow_end(di, ds, effect),
-                Fx::Repoint => { ds.events.push("acquire"); ds.lines.push(format!("{n} is given another reference")); }
+                Fx::Repoint => {
+                    ds.events.push("acquire");
+                    let same_loan = di.before_cell.zip(di.after_cell).is_some_and(|(old, new)|
+                        !old.holds.is_empty() && old.holds == new.holds);
+                    ds.lines.push(if !same_loan && di.before.is_some_and(|p| p.init == "own") {
+                        format!("{n} is given another reference")
+                    } else {
+                        format!("{n} is assigned a reference")
+                    });
+                }
                 Fx::Drop => self.dot_effect_drop(di, ds),
                 Fx::ScopeEnd | Fx::StorageDead => {}
                 Fx::ValueTransfer => { ds.events.push("value_transfer"); }
@@ -1303,7 +1316,10 @@ impl<'a> Ctx<'a> {
             Fx::Init if self.rap.is_ref() => {
                 events.push("acquire");
                 if b.reassigned_value && before.is_some_and(has_value) {
-                    lines.push(format!("{n} is assigned a new reference"));
+                    let same_loan = before_cell.zip(after_cell).is_some_and(|(old, new)|
+                        !old.holds.is_empty() && old.holds == new.holds);
+                    lines.push(if same_loan { format!("{n} is assigned a reference") }
+                        else { format!("{n} is assigned a new reference") });
                 }
                 if !b.effects.contains(&Fx::Borrow) && (!reassigned_val || !before.is_some_and(has_value)) {
                     let pointee_value = self.value_type(local).and_then(|t| t.referent_resource).map(|r| !r);
@@ -1553,6 +1569,8 @@ impl<'a> Ctx<'a> {
                         Some("drop") | Some("std::mem::drop") => format!("{what} is moved into drop, which drops it"),
                         // (D22: not `into_iter`, the call the loop makes.)
                         Some(_) if self.into_loop_endpoint(b.row, to) => format!("{what} is moved into {}", hm::LOOP_ITERATOR_HOLDER),
+                        Some(t) if self.body.model.records_of(moved[0]).any(|r| r.preparing) =>
+                            format!("{what} is moved into the value being prepared for {}", styled_name_html(t)),
                         Some(t) => format!("{what} is moved to {}", styled_name_html(t)),
                         None => format!("{what} is moved out"),
                     }
@@ -1750,6 +1768,8 @@ impl<'a> Ctx<'a> {
                         .is_some_and(|p| super::unbound_yet(p, b.row));
                     let into_unbound = exact_transfer.and_then(|r| match &r.arrow { Arrow::Move { to, .. } => to.place(), _ => None }).is_some_and(unbound_root);
                     let staged_part = match staged_parts.as_slice() {
+                        [t] if t.proof.argument.is_none() && self.body.model.later_store(t) =>
+                            Some(t.destination_phrase.to_html()),
                         [t] if !t.proof.destination_component.is_empty() && (into_unbound || t.proof.store.as_ref().is_some_and(unbound_root)) =>
                             Some(t.destination_phrase.to_html()),
                         _ => None,
@@ -1842,7 +1862,16 @@ impl<'a> Ctx<'a> {
                         (_, None) if staged_to.is_some() => {
                             let (sb, to) = staged_to.expect("guarded");
                             let what = format!("{n}'s {res} is moved into");
-                            let text = hm::staged_binding_move(&what, &to, staged_pattern(self.body, sb), sb.init);
+                            let field = sb.pattern.is_none() && exact_transfer.is_some_and(|r| matches!(
+                                &r.arrow, Arrow::Move { to, .. } if to.place().is_some_and(|p|
+                                    matches!(p.projection.first(), Some(crate::facts::schema::EndProjection::Field(_))))));
+                            let text = if field && sb.init == crate::facts::draw_model::LetInit::Loop {
+                                format!("{what} the loop's value; {} receives that part when the loop ends", styled_name_html(&to))
+                            } else if field {
+                                format!("{what} the value being prepared for {}", styled_name_html(&to))
+                            } else {
+                                hm::staged_binding_move(&what, &to, staged_pattern(self.body, sb), sb.init)
+                            };
                             // (Into a binding of the same name: that one, told apart.)
                             if crate::expr_visitor_utils::display_text(&to) == crate::expr_visitor_utils::display_text(name) {
                                 let other = told_apart(self.body, &to, None, &self.place.locals);
@@ -2524,7 +2553,9 @@ impl<'a> Ctx<'a> {
             let h_phrase = self.holder_phrase(&holder, &lend_loans)
                 .unwrap_or_else(|| PlacePhrase::code(holder_word));
             let part_phrase = lend_part(&holder, kind);
-            let line = hm::event_dot_lend_typed(name, &h_phrase, kind, target, value_type, true, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
+            let field = holder.place().is_some_and(|p| !p.projection.is_empty());
+            let h_phrase = if field { PlacePhrase::lead("a reference supplied by this branch, stored in ", h_phrase).with_plain(" after the branches join") } else { h_phrase };
+            let line = hm::event_dot_lend_typed(name, &h_phrase, kind, target, value_type, !field, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
             let sk = if !through {
                 StmtKind::LendTo { place: name.clone(), call: None, through: false }
             } else { StmtKind::Plain };
@@ -2920,7 +2951,9 @@ impl<'a> Ctx<'a> {
         // the destination binding itself is initialized.
         // (txfix28 C045: so can the binding itself, `let r = 'blk: { if c
         // { break 'blk &h; } &k };`: r doesn't exist until L52.)
-        let by = if holder.place().and_then(|p| self.body.model.place_at(p)).is_some_and(|p| staged_on_leg(p, &b.leg, b.row))
+        let preparing = self.body.model.arrow_records.iter().any(|r| r.preparing && r.loan.is_some_and(|id| lend_loans.contains(&id))
+            && matches!(&r.arrow, Arrow::Borrow { holder: h, .. } if *h == holder));
+        let by = if preparing || holder.place().and_then(|p| self.body.model.place_at(p)).is_some_and(|p| staged_on_leg(p, &b.leg, b.row))
             && by.to_plain() == holder_word {
             PlacePhrase::lead("the value being prepared for ", by)
         } else { by };
@@ -3540,10 +3573,18 @@ impl<'a> Ctx<'a> {
                     }
                     continue;
                 }
-                if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b, sb)) {
+                let pending = b.staged.is_none() && staged.is_none() && self.rap.is_ref()
+                    && self.body.model.arrow_records.iter().any(|r| r.preparing && r.at == b.at && b.at.is_some()
+                        && matches!(&r.arrow, Arrow::Borrow { holder, .. } if self.body.model.endpoint_is(holder, self.place)));
+                if pending {
+                    let how = if mutable { "mutably" } else { "immutably" };
+                    let what = if pointee_value == Some(true) { "value" } else { "resource" };
+                    lines.push(format!("The reference being prepared for {n} {how} borrows a {what}"));
+                } else if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b, sb)) {
                     lines.push(line);
                 } else if let Some(lenders) = staged {
-                    lines.push(hm::event_dot_branch_value_borrows(name, &lenders, mutable));
+                    lines.push(hm::event_dot_branch_value_borrows(name, &lenders, mutable,
+                        self.column_key().places.iter().any(|p| !p.projection.is_empty())));
                 } else if self.rap.is_closure() {
                     // (lfP: a capture through a reference column is of
                     // the place `*r` it points to, not of r.)
@@ -5445,8 +5486,17 @@ impl<'a> Ctx<'a> {
                 let label = self.table.loan(self.body.function, end.loan).map(|info| info.lender.clone()).unwrap_or_default();
                 if !label.is_empty() && !referents.contains(&label) { referents.push(label); }
             }
-            let to = if referents.is_empty() { String::new() }
-                else { format!(" to {}", referents.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(" or ")) };
+            // A constant loan need not be the only reaching definition
+            // (a sibling arm can return a different reference). Use the
+            // same typed targets as the reference stroke in that case.
+            let targets = reference_contents_at(self.place, &b.leg, b.row).flatten()
+                .filter(|ts| !ts.is_empty() && ts.iter().all(|t| t.constant))
+                .map(|ts| titles::reference_target_labels(ts))
+                .filter(|ts| ts.len() > referents.len() || ts.iter().any(|s| !referents.iter().any(|l| styled_name_html(l) == *s)));
+            let to = if let Some(ts) = targets {
+                format!(" to {}", ts.into_iter().collect::<Vec<_>>().join(" or "))
+            } else if referents.is_empty() { String::new() }
+            else { format!(" to {}", referents.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(" or ")) };
             let live = constants.iter().any(|e| holds(e).is_some_and(|(live, _)| live));
             let earlier = constants.iter().find_map(|e| holds(e).and_then(|(_, last)| last)).filter(|_| !live);
             events.push("hold_end");

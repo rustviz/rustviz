@@ -2459,6 +2459,11 @@ fn build_arrow_override_title<'b>(
         Some(w) => crate::facts::draw_model::result_noun_words(noun, w, &|n: &str| styled_name_html(n)),
         None => format!("{noun} {}() returns", styled_name_html(&from_name)),
     };
+    let component_move = |part: &PlacePhrase, preparing: bool| {
+        let how = if matches!(&ev, GivenArrow::Copy { .. }) { "copied" } else { "moved" };
+        let pending = if preparing { "the value being prepared for " } else { "" };
+        format!("{} is {how} into {pending}{}", result_of("The value"), part.to_html())
+    };
     let col_dots = st.col_dots;
     let y = res.y;
     let own_column_place = |p: &PlaceId| !p.projection.contains(&crate::facts::schema::EndProjection::Deref)
@@ -2545,6 +2550,34 @@ fn build_arrow_override_title<'b>(
             (None, None) => format!("{what} of part of the value returned by {call} to {to}"),
         };
         titles.insert(id, title);
+    } else if !unique && !to_fn && !recs.is_empty() && recs.iter().all(|r| r.preparing)
+        && !(staged && matches!(arrow, Arrow::Borrow { .. }))
+        && !staged_binding.is_some_and(|sb| matches!(sb.init,
+            crate::facts::draw_model::LetInit::Loop | crate::facts::draw_model::LetInit::Block))
+        && recs.iter().all(|r| match &r.arrow {
+            Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } =>
+                to.place().is_some_and(|p| !p.projection.is_empty() || r.preparing && !r.staged_branch_result && r.staged_binding.is_none()),
+            _ => false,
+        }) && via.is_none() {
+        let (from_ty, to_ty) = ev.endpoints();
+        let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
+        let dst = to_place_phrase.as_ref().map_or_else(|| styled_name_html(&to_ty.name()), PlacePhrase::to_html);
+        let when = if staged || staged_binding.is_some_and(|sb| sb.init == crate::facts::draw_model::LetInit::Branch) {
+            ", which receives it after the branches join"
+        } else { "" };
+        let kind = match &ev {
+            GivenArrow::StaticBorrow { .. } => "Immutable borrow",
+            GivenArrow::MutableBorrow { .. } => "Mutable borrow",
+            _ => &crate::svg_generator::hover_messages::arrow_title(&ev),
+        };
+        // A pending binding can itself contain a wrapper. Its typed
+        // component still describes where the call result will go.
+        let title = if let (true, Some(part)) = (from_fn, destination_part.as_ref()) {
+            format!("{}{when}", component_move(part, true))
+        } else {
+            format!("{kind} from {src} to the value being prepared for {dst}{when}")
+        };
+        titles.insert(id, crate::svg_generator::hover_messages::arrow_qualifiers(&ev, title, &to_ty, false, true));
     } else if unique && staged {
         let (from_ty, to_ty) = ev.endpoints();
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
@@ -2568,7 +2601,13 @@ fn build_arrow_override_title<'b>(
             LetInit::Loop => "the loop's value",
             LetInit::Expr => "the initializer's value",
         };
-        let when = crate::svg_generator::hover_messages::staged_binding_when(&dst_name, staged_pattern(body, sb), sb.init);
+        let when = if sb.init == LetInit::Loop && sb.pattern.is_none() && recs.iter().all(|r|
+            matches!(&r.arrow, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to.place().is_some_and(|p|
+                matches!(p.projection.first(), Some(crate::facts::schema::EndProjection::Field(_)))))) {
+            format!("{} receives that part when the loop ends", styled_name_html(&dst_name))
+        } else {
+            crate::svg_generator::hover_messages::staged_binding_when(&dst_name, staged_pattern(body, sb), sb.init)
+        };
         let source_local = recs.first().and_then(|r| r.source_place.as_ref()).filter(|p| p.projection.is_empty()).map(|p| p.local);
         let (src, when) = match source_local.filter(|_| crate::expr_visitor_utils::display_text(&src_name) == crate::expr_visitor_utils::display_text(&dst_name)) {
             Some(local) => {
@@ -2804,8 +2843,7 @@ fn build_arrow_override_title<'b>(
         };
         titles.insert(id, title);
     } else if let (true, Some(part)) = (from_fn, destination_part.as_ref()) {
-        let how = if matches!(&ev, GivenArrow::Copy { .. }) { "copied" } else { "moved" };
-        titles.insert(id, format!("{} is {how} into {}", result_of("The value"), part.to_html()));
+        titles.insert(id, component_move(part, false));
     } else if let (true, Some(call)) = (matches!(&ev, GivenArrow::Move { .. } | GivenArrow::Copy { .. }),
         receiver_call(body, rec, &from_name)) {
         let what = if matches!(&ev, GivenArrow::Copy { .. }) { "Copy" } else { "Move" };

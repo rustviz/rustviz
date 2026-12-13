@@ -349,6 +349,11 @@ impl<'tcx> Labels<'_, 'tcx> {
     /// neither falls back to its method's name (`call`).
     fn returned_by(&self, at: Location) -> Option<String> {
         let callee = self.call(at)?;
+        // The written closure call omits the column's shadow suffix.
+        // call() follows the receiver through MIR moves to the binding.
+        if occurrence_protocol(self.tcx, self.body, at) == Some("closure-call") {
+            return Some(callee.to_plain().trim_end_matches("()").to_owned());
+        }
         Some(written_callee_at(self.tcx, self.body, at, &self.facts.bindings.locals).unwrap_or_else(|| callee.to_plain()))
     }
     /// Describe the selected operands of a newly constructed value. Reaching
@@ -1425,7 +1430,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
             let Some(part) = &binding.part else { continue };
             let Some(column) = column_of_place(tcx, facts, Place::from(binding.local)) else { continue };
             let ty = body.local_decls[binding.local].ty;
-            let base = PlacePhrase::lead("each element of ", PlacePhrase::code(head.place.name.clone()));
+            let base = PlacePhrase::lead("each yielded element of ", PlacePhrase::code(head.place.name.clone()));
             let source_phrase = if part.is_empty() { base }
                 else {
                     // (A part `.0.name`, in words: "field name of field 0 of each
