@@ -836,6 +836,19 @@ fn divergence_of<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, depth: usize) ->
         match &data.terminator().kind {
             TerminatorKind::Return => return None,
             TerminatorKind::Call { func, target: None, .. } => { kinds.insert(divergence_of(tcx, func, depth + 1)?); }
+            // (txfix27 C082: the crate's own code on the way that can
+            // unwind, `{ let _bomb = Bomb; }` whose `Drop` panics before
+            // `loop {}`, or a call of one of its functions, leaves the body
+            // by unwinding instead: the caller's values are then dropped by
+            // its cleanup. What the call does isn't one thing: say nothing.
+            // (A `loop`'s `falseUnwind` or a `falseEdge` is the borrow
+            // checker's edge, and std's own code, `eprintln!`, isn't
+            // modelled as panicking.))
+            TerminatorKind::Drop { place, unwind: rustc_middle::mir::UnwindAction::Continue | rustc_middle::mir::UnwindAction::Cleanup(_), .. }
+                if place.ty(&body.local_decls, tcx).ty.walk().filter_map(|a| a.as_type()).any(|t|
+                    t.ty_adt_def().and_then(|adt| tcx.adt_destructor(adt.did())).is_some_and(|d| d.did.is_local())) => return None,
+            TerminatorKind::Call { func, unwind: rustc_middle::mir::UnwindAction::Continue | rustc_middle::mir::UnwindAction::Cleanup(_), .. }
+                if func.const_fn_def().is_some_and(|(def, _)| def.is_local()) => return None,
             _ => {
                 let next = real_successor_blocks(body, bb);
                 // (A block with no way on that isn't one of these: `unreachable`,

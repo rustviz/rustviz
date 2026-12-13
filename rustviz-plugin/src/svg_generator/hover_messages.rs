@@ -906,7 +906,7 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
         LetInit::Expr => "the initializer's value",
     };
     let when = staged_binding_when(dest, pattern, init);
-    format!("{} doesn't exist yet: {value} is held until {when}, at L{row}", styled_name_html(dest))
+    format!("{} doesn't exist yet: {value} is held until {when}, at L{}", styled_name_html(dest), crate::row_space::shown_line(row))
 }
 
 /// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
@@ -2256,7 +2256,12 @@ pub(crate) fn event_dot_partial_scope_drop_clauses(
     }
     if !split.payloads_conditional.is_empty() {
         let values = if split.payloads_conditional.len() == 1 { "A value" } else { "Values" };
-        clauses.push(Clause::new(format!("{values} inside {} may have been moved out above.", listed(&split.payloads_conditional))));
+        // (txfix27 C083: a payload moved out on some paths only, that the
+        // definite clause named before, is still said by a variant's own
+        // statement where there is one, "For Ok, the String payload was
+        // moved out".)
+        let tag = if split.payloads_conditional.len() == 1 && split.payloads_moved_on_some_paths == split.payloads_conditional { ClauseTag::ValueInsideMovedOut } else { ClauseTag::Normal };
+        clauses.push(Clause::tagged(format!("{values} inside {} may have been moved out above.", listed(&split.payloads_conditional)), tag));
     }
     if !split.payloads_empty.is_empty() {
         let tag = if split.payloads_empty.len() == 1 { ClauseTag::NoValueInsideRemains } else { ClauseTag::Normal };

@@ -642,6 +642,20 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         let mut flagged_fields = Vec::new();
         let mut observed_enums = BTreeSet::new();
         let mut empty_places = BTreeMap::new();
+        // (A move of path `ch` that runs and precedes this scope end on
+        // every path to it, MIR dominance.)
+        let moved_before_every = |ch| rt_md.moves.iter().any(|mv| {
+            if mv.path != ch || !executes.contains(&mv.source.block) { return false; }
+            let precedes = at.iter().all(|&at| {
+                if mv.source.block == at.block {
+                    mv.source.statement_index < at.statement_index || after && mv.source == at
+                } else {
+                    rt_doms.dominates(mv.source.block, at.block)
+                }
+            });
+            precedes && matches!(rt_body.basic_blocks[mv.source.block].statements.get(mv.source.statement_index).map(|st| &st.kind),
+                Some(StatementKind::Assign(asg)) if matches!(asg.1, Rvalue::Use(Operand::Move(_))))
+        });
         for (paths, conditional) in [(st.sub_moved, false), (st.sub_maybe, true)] {
             let mut paths = paths;
             paths.sort_by_key(|&ch| field_key(ch));
@@ -688,22 +702,22 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
                             // Inactive variants appear uninitialized too.
                             // Retain a definite move explanation only if
                             // a real transfer precedes this scope end.
-                            if rt_md.moves.iter().any(|mv| {
-                                if mv.path != ch || !executes.contains(&mv.source.block) { return false; }
-                                let precedes = at.iter().all(|&at| {
-                                    if mv.source.block == at.block {
-                                        mv.source.statement_index < at.statement_index || after && mv.source == at
-                                    } else {
-                                        rt_doms.dominates(mv.source.block, at.block)
-                                    }
-                                });
-                                precedes && matches!(rt_body.basic_blocks[mv.source.block].statements.get(mv.source.statement_index).map(|st| &st.kind),
-                                    Some(StatementKind::Assign(asg)) if matches!(asg.1, Rvalue::Use(Operand::Move(_))))
-                            }) && !split.payloads_moved.contains(name) {
+                            if moved_before_every(ch) && !split.payloads_moved.contains(name) {
                                 split.payloads_moved.push(name.clone());
                             }
                         } else if conditional || at.iter().any(|&l| may_after(&rt_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after).contains(&ch)) {
-                            let names = if conditional { &mut split.payloads_conditional } else { &mut split.payloads_moved };
+                            // (txfix27 C083: a payload the borrow checker
+                            // sees as gone on every path, because the
+                            // other paths left another variant active, was
+                            // moved out only where a move of it precedes
+                            // this scope end on every path: `match message
+                            // { Write { body, .. } => drop(body), Pair(..)
+                            // => {} }` moves it on one arm only.)
+                            let some_paths = !conditional && !moved_before_every(ch);
+                            if some_paths && !split.payloads_moved_on_some_paths.contains(name) {
+                                split.payloads_moved_on_some_paths.push(name.clone());
+                            }
+                            let names = if conditional || some_paths { &mut split.payloads_conditional } else { &mut split.payloads_moved };
                             if !names.contains(name) {
                                 names.push(name.clone());
                             }

@@ -294,6 +294,29 @@ pub(crate) fn loop_exit_words(tcx: TyCtxt<'_>, jump: rustc_hir::HirId, exhaustio
 
 /// The path of a switch successor edge (`at` -> `to`), when the switch
 /// commits to one arm there.
+/// txfix27 C012: an end on the real edge of the `falseEdge` an arm is
+/// entered through after its pattern's test (`if let Some(_) = o`: MIR
+/// `switchInt(discriminant(o)) -> [1: bb4, ..]`, `bb4: falseEdge -> [real:
+/// bb5, imaginary: bb9]`) happens on that arm's path, as one on the
+/// switch's own edge does: borrowck's imaginary edge into the next arm
+/// keeps the loan there. The switch edge it is on: the block's one
+/// predecessor's `SwitchInt`, into this block. Only for an arm the student
+/// wrote, of an `if let` or a `match`: a `for` or `while let`'s desugared
+/// match words its paths by the loop (`switch_path`), from the edge itself.
+pub(crate) fn arm_entry_switch_edge(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, at: Location, to: Option<Location>) -> Option<(Location, Location)> {
+    use rustc_hir::{ExprKind, MatchSource, Node};
+    if at != body.terminator_loc(at.block) { return None; }
+    let TerminatorKind::FalseEdge { real_target, .. } = body[at.block].terminator().kind else { return None };
+    if to != Some(real_target.start_location()) || !body[at.block].statements.is_empty() { return None; }
+    let [pred] = body.basic_blocks.predecessors()[at.block].as_slice() else { return None };
+    if !matches!(body[*pred].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
+    let (switch, entry) = (body.terminator_loc(*pred), at.block.start_location());
+    let arm = facts.entered(switch, Some(entry))?;
+    let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    (matches!(expr.kind, ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal)) && !super::is_macro_expansion(expr.span))
+        .then_some((switch, entry))
+}
+
 pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, at: Location, to: Option<Location>) -> Option<PathId> {
     use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
     if at != body.terminator_loc(at.block) || !matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
@@ -1548,7 +1571,9 @@ fn resolve_end_why_and_path<'tcx>(
             other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index)));
     // (lfO, #1884: a let-chain's part is on its own path even on a row an
     // arm shares with a sibling: the arm's label would be false there.)
-    let path = conditional.then(|| switch_path(ctx.tcx, ctx.body, ctx.facts, ctx.at, ctx.ev.occurrence.successor)).flatten()
+    let (switch_at, switch_to) = arm_entry_switch_edge(ctx.tcx, ctx.body, ctx.facts, ctx.at, ctx.ev.occurrence.successor)
+        .map_or((ctx.at, ctx.ev.occurrence.successor), |(at, to)| (at, Some(to)));
+    let path = conditional.then(|| switch_path(ctx.tcx, ctx.body, ctx.facts, switch_at, switch_to)).flatten()
         .or_else(|| (!conditional).then(|| chain_path(ctx.tcx, ctx.body, ctx.at)).flatten()
             // (CR23: the arm's label would be false for an end in a part
             // of the condition, as for a let-chain's part.)
@@ -1661,7 +1686,8 @@ pub(super) fn resolve<'tcx>(
         }
     } else { None };
     let conditional = ev.occurrence.successor.is_some() && at == body.terminator_loc(at.block)
-        && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. });
+        && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. })
+        || arm_entry_switch_edge(tcx, body, facts, at, ev.occurrence.successor).is_some() && chain_path(tcx, body, at).is_none();
     let mut lent_columns: Vec<String> = Vec::new();
     if matches!(ev.fact, Fact::BorrowEnd { .. }) {
         let borrowed_col = borrowed.and_then(|place| column_of_place(tcx, facts, place));

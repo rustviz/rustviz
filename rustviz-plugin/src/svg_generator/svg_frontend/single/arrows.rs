@@ -1481,7 +1481,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             let callee = styled_name_html(endpoint_callee(&body.model, holder).unwrap_or(&to_name));
             let (how, access) = if kind.exclusive() { ("mutable", "read or write") } else { ("shared", "read") };
             let reborrow = if kind.exclusive() && is_ref { format!(" (mutable reborrow — {n} can't be used while the reborrow is live)") } else { String::new() };
-            call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {callee} is called at L{call_row} and may {access} through it{reborrow}"));
+            call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {callee} is called at L{} and may {access} through it{reborrow}", crate::row_space::shown_line(call_row)));
         }
     }
     // (CR25: a borrow of a payload of the column, `s.len()` in the

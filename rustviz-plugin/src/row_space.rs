@@ -148,6 +148,29 @@ impl SvgRows {
     }
 }
 
+thread_local! {
+    /// The figure being rendered: each shown model row's panel line.
+    static SHOWN_LINES: std::cell::RefCell<std::collections::BTreeMap<usize, usize>> = Default::default();
+}
+
+/// Sets the panel line of each shown model row for the figure about to be
+/// traced and rendered (`plugin.rs`, once the hidden lines are known),
+/// for [`shown_line`].
+pub fn set_shown_lines(lines: std::collections::BTreeMap<usize, usize>) {
+    SHOWN_LINES.with(|s| *s.borrow_mut() = lines);
+}
+
+/// txfix27 C059: the line number a tooltip prints for model row `row`
+/// ("last used at L11"), which is the line the code panel prints there.
+/// It differs from the model row below lines `// rustviz: hide` removes
+/// from the panel (a hidden `fn pick` above `main`: "L13" named the third
+/// line *after* the one meant). A row the panel doesn't show, or one
+/// before any figure is laid out, keeps its own number.
+pub fn shown_line(row: impl std::borrow::Borrow<usize>) -> usize {
+    let row = *row.borrow();
+    SHOWN_LINES.with(|s| s.borrow().get(&row).copied().unwrap_or(row))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

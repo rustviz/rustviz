@@ -74409,15 +74409,19 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
 #[test]
 fn nfix1_returned_borrow_follows_the_signature() {
     let svg = run_with_local_backend("nfix1_returned_signature_region").timeline_panel_string();
-    let passes = "passes its reference to the caller; the borrow continues in the returned value";
+    // (txfix27 C048: the tied results are `e.part` / `*self.part`, reached
+    // through the reference, not the reference itself: "The returned value
+    // is reached through e", never "e passes its reference".)
+    let continues = "; the borrow continues in the returned value";
     for id in ["self@L11:dot:", "self@L23:dot:", "e@L31:dot:", "x@L43:dot:", "self@L48:dot:", "self@L52:dot:"] {
         let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no dot {id}"));
-        assert!(!tip.contains(passes), "{id} (untied: the caller's borrow ends with the call): {tip}");
+        assert!(!tip.contains(continues), "{id} (untied: the caller's borrow ends with the call): {tip}");
         assert!(tip.contains("last use of the caller's"), "{id}: {tip}");
     }
-    for id in ["self@L14:dot:", "self@L17:dot:", "e@L35:dot:"] {
+    for (id, n) in [("self@L14:dot:", "self"), ("self@L17:dot:", "self"), ("e@L35:dot:", "e")] {
         let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("no dot {id}"));
-        assert!(tip.contains(passes), "{id} (tied by the signature): {tip}");
+        assert!(tip.contains(&format!("The returned value is reached through {n}{continues}")), "{id} (tied by the signature): {tip}");
+        assert!(!tip.contains("passes its reference to the caller"), "{id}: {tip}");
     }
 }
 
@@ -79731,4 +79735,115 @@ fn length(pair: &Pair) -> usize {
     check_review_tip(&svg, "pair@L8:dot", &["inside the value pair points to",
         "A shared reference to field 1 of the dereference target is passed to len"],
         &["A shared reference to the dereference target is passed to len"]);
+}
+
+// txfix27 (Astra v5 on intR54). Each pin's `must_not_contain` is the base's
+// text; each was checked against rustc (MIR, probes) in the round's report.
+
+// C048: `fn free_tied<'a>(e: &'a Excerpt<'a>) -> &'a str { e.part }` returns
+// a copy of the reference stored in `*e` (MIR `_0 = copy ((*_1).0: &str)`),
+// and `&self -> &str { self.part }` a reborrow of `*self.part`: the
+// signature keeps the caller's borrow going in the result, but the holder's
+// own reference is not what the caller gets.
+#[test]
+fn txfix27_returned_value_reached_through_the_reference() {
+    let svg = run_with_local_backend("nfix1_returned_signature_region").timeline_panel_string();
+    for (id, n) in [("self@L14:dot", "self"), ("self@L17:dot", "self"), ("e@L35:dot", "e")] {
+        check_review_tip(&svg, id, &[&format!("The returned value is reached through {n}; the borrow continues in the returned value")],
+            &[&format!("{n} passes its reference to the caller")]);
+    }
+}
+
+// C059: the file hides `fn pick` (`// rustviz: hide`) above `main`, so the
+// panel's L11 is the file's line 13. a's last use on the `_` arm's path is
+// `a.len()` in the scrutinee (MIR bb5 `_9 = &(*_4)`, before the switch);
+// "L13" named the `1 => "one"` arm's line.
+#[test]
+fn txfix27_line_numbers_are_the_panels() {
+    let svg = run_with_local_backend("ref_static_lender_branches").timeline_panel_string();
+    check_review_tip(&svg, "a@L14:dot", &["it was last used at L11 on this path"], &["it was last used at L13"]);
+    // (Every other line a tooltip names, under a hidden fn: the `?` is the
+    // panel's L3, the `return` its L6, the `for` its L4.)
+    let svg = render_source("fn helper(x: &str) -> &str { x } // rustviz: hide
+
+fn first_long(v: Vec<String>, o: Option<usize>) -> Option<usize> {
+    let n = o?;
+    for s in v {
+        if s.len() > n {
+            return Some(s.len());
+        }
+    }
+    let r = helper(\"x\");
+    let t = r;
+    println!(\"{}\", t);
+    None
+}
+").unwrap().timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    for said in ["On the early-return `?` at L3 path", "On the successful `?` at L3 path", "returns through the `return` at L6"] {
+        assert!(tips.iter().any(|t| t.contains(said)), "{said}: {tips:?}");
+    }
+    assert!(!tips.iter().any(|t| t.contains("`?` at L4") || t.contains("`return` at L7")), "{tips:?}");
+}
+
+// C082: `diverges()` drops a `Bomb` whose `Drop` panics before `loop {}`
+// (MIR: `drop(_bomb)` with an unwind edge), so the call can unwind, and
+// the caller's cleanup then drops the temporary (`drop(_3)` in its cleanup
+// block). Only a body with no unwinding way out loops forever for sure.
+#[test]
+fn txfix27_a_call_that_can_panic_first_doesnt_loop_forever() {
+    let svg = run_with_local_backend("rv3_temporary_review").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L66:dot", &["If the call never ends or ends the program, the temporary is never dropped"],
+        &["The call loops forever, so the temporary is never dropped"]);
+    // (Control: `fn spin() -> ! { loop {} }` can't unwind; its `loop`'s
+    // `falseUnwind` edge is the borrow checker's only.)
+    let tips = timeline_tooltips(&run_with_local_backend("never_fn_call_1553").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("never returns: it loops forever")), "{tips:?}");
+}
+
+// C083: only the `Write` arm moves `body` out of `message`; the `Pair` arm
+// leaves it whole (MIR: the switch sends variant 1 past the move, and the
+// scope end drops the whole `message` on that path).
+#[test]
+fn txfix27_payload_moved_on_one_arm_may_have_been_moved() {
+    let svg = run_with_local_backend("rv3_value_origins").timeline_panel_string();
+    check_review_tip(&svg, "message@L41:dot", &["A value inside message may have been moved out above"],
+        &["A value inside message was moved out earlier"]);
+}
+
+// C077: `store(&mut self, x: &'a mut String, y: &'a String)` pushes `x`
+// as `&*x` (MIR `_6 = &(*_2)`), a shared reborrow, into `self.items`
+// (`Vec<&String>`: a `&mut String` can't be stored there): v keeps a's
+// borrow, but not the new reference. y's is pushed as it is.
+#[test]
+fn txfix27_stored_reborrow_isnt_the_new_reference() {
+    let svg = run_with_local_backend("rv3_issues/1732_receiver_store_two_args").timeline_panel_string();
+    check_review_tip(&svg, "a@L18:dot", &["store stores a value in v that keeps this borrow"], &["store stores the new reference in v"]);
+    check_review_tip(&svg, "b@L18:dot", &["store stores the new reference in v"], &[]);
+}
+
+// C012: `if let Some(_) = o` enters its arm through a `falseEdge` after the
+// discriminant switch (MIR `bb4: falseEdge -> [real: bb5, imaginary: bb9]`);
+// c2's loan ends on its real edge, so on the `if let` arm's path only, as
+// in the `if c` sibling (L8), which says "On the If path".
+#[test]
+fn txfix27_end_on_an_if_let_arm_names_the_arm() {
+    let svg = run_with_local_backend("closure_in_arm_nested_if_1528").timeline_panel_string();
+    for (id, said) in [("s@L22:dot:static_reacquire", "s's resource is no longer immutably borrowed"), ("c2@L22:dot:static_die", "c2's immutable borrow ends")] {
+        let tips = rv_elements(&svg, id);
+        assert!(!tips.is_empty() && tips.iter().all(|(_, tip, ..)| tip.contains(said) && tip.contains("On the If let path")), "{id}: {tips:?}");
+    }
+}
+
+// C015 / C100: `e && l` copies l to the caller only where e is true (MIR
+// `switchInt(move _9) -> [0: bb4, otherwise: bb3]`, bb4 `_0 = const
+// false`); the arrow says so, as the dot does.
+#[test]
+fn txfix27_return_from_a_chain_part_is_conditional() {
+    for (fixture, said, test) in [("comparison_ref_operands", "l's value is copied to the caller", "If e is true: "),
+        ("vfix5_chain_operand_conditions", "c's value is copied to the caller", "If ok is true: ")] {
+        let tips = timeline_tooltips(&run_with_local_backend(fixture).timeline_panel_string());
+        assert!(tips.iter().any(|t| *t == format!("{test}{said}")), "{fixture}: {tips:?}");
+        assert!(!tips.iter().any(|t| t == said), "{fixture}: {tips:?}");
+    }
 }

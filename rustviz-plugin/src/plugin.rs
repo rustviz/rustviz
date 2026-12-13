@@ -230,6 +230,31 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
     let closures = match &step { Step::Body(d) => inline_closures.get(d).cloned().unwrap_or_default(), Step::Fields(_) => Vec::new() };
     std::iter::once(step).chain(closures.into_iter().map(Step::Body))
   }).collect();
+  // A `hide`-marked fn's lines, signature through closing brace, plus the
+  // blank line just above it, leave the code panel. (Before any body is
+  // traced: a body's text names lines by the panel's numbers, txfix27
+  // C059, and a hidden fn above it shifts them.)
+  for step in &steps {
+    let Step::Body(def_id) = *step else { continue };
+    if !drawn.contains(&def_id) || tcx.is_closure_like(def_id.to_def_id()) { continue; }
+    let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
+    let fn_start_line = tcx.row_of(fn_sig.span).0;
+    if !(skip_lines.contains(&fn_start_line) && hide_marker_lines.contains(&fn_start_line)) { continue; }
+    let body_end_line = tcx.end_row_of(tcx.hir_body_owned_by(def_id).value.span).0;
+    for l in fn_start_line..=body_end_line {
+      hidden_source_lines.insert(l);
+    }
+    if fn_start_line >= 2
+      && a_map.get(&(fn_start_line - 1))
+        .map(|s| s.trim().is_empty()).unwrap_or(false)
+    {
+      hidden_source_lines.insert(fn_start_line - 1);
+    }
+  }
+  // (txfix27 C059: the panel numbers the lines it shows 1, 2, …; every
+  // "L<n>" a tooltip prints is that number, `row_space::shown_line`.)
+  crate::row_space::set_shown_lines((1..=a_map.keys().next_back().copied().unwrap_or(0))
+    .filter(|l| !hidden_source_lines.contains(l)).enumerate().map(|(i, l)| (l, i + 1)).collect());
   // (A closure of a body left un-traced by its marker is left too.)
   let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
   // (Each drawn body's start line, for its inline closures' headers.)
@@ -265,20 +290,10 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
     // sites in non-skipped fns will still emit events whose endpoint is
     // the Function RAP for this fn (created by `add_fn` when the call is
     // visited), so moves into / out of it still appear.
+    // (A `hide` marker's lines are in `hidden_source_lines` already,
+    // from the pass above the loop.)
     if !closure && skip_lines.contains(&fn_start_line) {
       untraced.insert(def_id);
-      if hide_marker_lines.contains(&fn_start_line) {
-        let body_end_line = tcx.end_row_of(hir_body.value.span).0;
-        for l in fn_start_line..=body_end_line {
-          hidden_source_lines.insert(l);
-        }
-        if fn_start_line >= 2
-          && a_map.get(&(fn_start_line - 1))
-            .map(|s| s.trim().is_empty()).unwrap_or(false)
-        {
-          hidden_source_lines.insert(fn_start_line - 1);
-        }
-      }
       continue;
     }
 

@@ -734,7 +734,7 @@ fn qualify_and_record_boundary_dot<'a>(
     // its exit path is every path.)
     let sole_exit = body.vacuous_exit(Exit::Return) && exit_positions.iter().all(|(row, _)| body.exits.get(row).is_some_and(|e| e.as_slice() == [Exit::Return]));
     if !exit_positions.is_empty() && b.drops.iter().all(|d| d.occurrence.exit.is_some()) && !sole_exit {
-        let sites = exit_positions.iter().map(|(row, col)| format!("L{row}:C{col}")).collect::<Vec<_>>().join(" or ");
+        let sites = exit_positions.iter().map(|(row, col)| format!("L{}:C{col}", crate::row_space::shown_line(row))).collect::<Vec<_>>().join(" or ");
         let q = PathQualifier::branch_on(format!("On the exit path from {sites}"), format!("On the exit path from {sites}"), false);
         metas.resize(lines.len(), LineMeta::default());
         for (line, meta) in lines.iter_mut().zip(&mut metas) {
@@ -1032,7 +1032,7 @@ fn qualify_and_record_boundary_dot<'a>(
     // two loans are one. A clause's loan is the loan effect at its
     // own MIR occurrence (its `LineKey`) that restricts this
     // column; a clause with no single such loan stays as it is.)
-    let position = |loan: usize| vd.state_table.loan(body.function, loan).filter(|l| l.line > 0).map(|l| format!("L{}:C{}", l.line, l.col));
+    let position = |loan: usize| vd.state_table.loan(body.function, loan).filter(|l| l.line > 0).map(|l| format!("L{}:C{}", crate::row_space::shown_line(l.line), l.col));
     let holders = |set: &BTreeSet<usize>| -> Option<BTreeSet<PlaceId>> {
         let mut all = set.iter().map(|&loan| vd.state_table.loan(body.function, loan).map(|info| info.direct_holders.clone()));
         let first = all.next()??;
@@ -1734,7 +1734,7 @@ fn attach_column_constructions_forks_and_folds(
             if !entry.events.contains(&"field_prepared") { entry.events.push("field_prepared"); }
             entry.add_line(text, None);
             let title = format!("{} has no value yet: the value being prepared for it is held until {} gets its value at L{}",
-                styled_name_html(rap.name()), styled_name_html(&c.column), store.row);
+                styled_name_html(rap.name()), styled_name_html(&c.column), crate::row_space::shown_line(store.row));
             prep_strokes.push((lane, prep.row, store.row, title));
         }
     }
@@ -2172,7 +2172,7 @@ fn emit_lane_span_segments(
             let is_break_jump = |o: &crate::facts::draw_model::LaneSpan| (o.sites.rules == ["break"] || o.sites.rules == ["loop_exit"] || o.sites.rules == ["break_port"])
                 && body.exits.get(&o.from.max(first)).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)));
             let where_ends = if span.sites.rules != ["break"] { "loop" } else { "block" };
-            let break_note = |from: usize| format!("This path leaves through the `break` at L{from} and goes on where the {where_ends} ends, without running the code in between.");
+            let break_note = |from: usize| format!("This path leaves through the `break` at L{} and goes on where the {where_ends} ends, without running the code in between.", crate::row_space::shown_line(from));
             // (lfN, R9: the `break`s of this lane that jump to the same
             // row each keep their own leg beside the code they skip,
             // with its own account, nested: the earliest outermost,
@@ -3275,7 +3275,7 @@ fn fold_floating_dots_and_emit_pending_dots(
                 for line in moved.lines {
                     let said = format!(": {}", lower_first(&line));
                     if target.lines.iter().any(|l| l.starts_with("At L") && l.ends_with(&said)) { continue; }
-                    target.lines.insert(ix, format!("At L{}{said}", from.1));
+                    target.lines.insert(ix, format!("At L{}{said}", crate::row_space::shown_line(from.1)));
                     target.keys.insert(ix, None);
                     target.metas.insert(ix, LineMeta::default());
                     ix += 1;
@@ -3635,7 +3635,7 @@ fn collect_body_scope_notes(
         };
         let exit_words = |exit: Exit, end: &crate::facts::ScopeEnd| -> ExitCond {
             let ec = body.exit_condition(exit, end.row, end.site.and_then(|s| body.exit_positions.get(&s).copied()),
-                *source_to_panel.get(&end.row).unwrap_or(&end.row), &BTreeSet::from([*local]));
+                end.row, &BTreeSet::from([*local]));
             ExitCond { text: body.with_exit_test(ec.text, end, split), loop_exit: ec.loop_exit }
         };
         // (lv2 item 3: whether an end's words name the test that reaches it,
@@ -3671,7 +3671,7 @@ fn collect_body_scope_notes(
             _ => {
                 let mut clauses = exit_clauses;
                 let full = match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
-                    Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
+                    Some([exit]) => exit.path_words(*row),
                     _ => None,
                 }) {
                     Some(path) => {
@@ -3762,7 +3762,6 @@ fn collect_body_drop_record_notes(
     mut scope_notes: &mut ScopeNotesMap,
 ) {
     let body_cols = &rs.body_cols;
-    let source_to_panel = &rs.source_to_panel;
     let mut pending_dots = &mut rs.pending_dots;
     let stated_cleanup = &rs.stated_cleanup;
     let stated_staged = &rs.stated_staged;
@@ -3905,12 +3904,12 @@ fn collect_body_drop_record_notes(
         if normal {
             match drop.id.occurrence.exit.and_then(|_| body.exits.get(&drop.row)).map(Vec::as_slice) {
                 Some([Exit::Try]) => match body.drops.exit_position_of(drop.id.occurrence) {
-                    Some((row, col)) => drop_qualifiers.push(PathQualifier::early_return(format!("L{row}:C{col}"), format!("On the early-return `?` at L{row}:C{col} path"), true, true)),
+                    Some((row, col)) => { let row = crate::row_space::shown_line(row); drop_qualifiers.push(PathQualifier::early_return(format!("L{row}:C{col}"), format!("On the early-return `?` at L{row}:C{col} path"), true, true)) }
                     None => drop_qualifiers.push(PathQualifier::early_return("", "On an early-return path through `?`", true, true)),
                 },
                 Some([exit]) => {
                     let ec = body.exit_condition(*exit, drop.row, body.drops.exit_position_of(drop.id.occurrence),
-                        *source_to_panel.get(&drop.row).unwrap_or(&drop.row), &BTreeSet::from([drop.place.local]));
+                        drop.row, &BTreeSet::from([drop.place.local]));
                     drop_loop_exit = ec.loop_exit;
                     if matches!(exit, Exit::Return) {
                         // (lv2 item 3: none on a sole `return`.)
@@ -3931,7 +3930,7 @@ fn collect_body_drop_record_notes(
                         .filter_map(|site| body.exit_positions.get(&site).map(|(row, _)| *row)).collect();
                     text = match rows.iter().collect::<Vec<_>>().as_slice().iter().filter(|_| ends.iter().all(|end| end.site.is_some())).copied().collect::<Vec<_>>().as_slice() {
                         [row] => match body.exits.get(row).map(Vec::as_slice) {
-                            Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
+                            Some([exit]) => exit.path_words(**row),
                             _ => None,
                         },
                         _ => None,
@@ -4199,6 +4198,7 @@ fn collect_body_region_and_margin_entries(
         let with_occ = |text: String, mut meta: LineMeta| -> (String, LineMeta) {
             match transfer.occurrence {
                 Some((line, col)) => {
+                    let line = crate::row_space::shown_line(line);
                     let full = format!("At L{line}:C{col}: {}", rendered_line(&text, &meta));
                     let clauses = if meta.qualifiers.is_empty() && !meta.depending_on_path && meta.clauses.len() > 1 {
                         meta.clauses[0].text = format!("At L{line}:C{col}: {}", meta.clauses[0].text);

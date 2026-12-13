@@ -5585,7 +5585,9 @@ pub(crate) struct BodyModel {
     /// agg4 (STORE): every call that stores the loan in its receiver, in
     /// MIR order (`v.store(&mut j, &k)` stores k's loan in v; `out.push(first(&v))`
     /// stores it again, in out): one map entry per loan lost the first.
-    pub stored_in_receiver: BTreeMap<usize, Vec<(String, String)>>,
+    /// The flag: the receiver gets the argument's own value (txfix27
+    /// C077), not a reference the callee made from it.
+    pub stored_in_receiver: BTreeMap<usize, Vec<(String, String, bool)>>,
     /// Loans whose reference is stored through another reference, and
     /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
     /// element of refs).

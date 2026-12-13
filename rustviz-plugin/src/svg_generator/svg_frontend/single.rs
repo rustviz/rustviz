@@ -820,12 +820,13 @@ impl Exit {
             Exit::Return => "return",
             Exit::Try => return None,
         };
-        Some(format!("On the path through the `{word}` at L{row}"))
+        Some(format!("On the path through the `{word}` at L{}", crate::row_space::shown_line(row)))
     }
 
     /// The path condition of a D10 dot ("If the loop ends through the
     /// `break` at L12").
     fn condition(self, row: usize) -> String {
+        let row = crate::row_space::shown_line(row);
         match self {
             Exit::BreakLoop => format!("If the loop ends through the `break` at L{row}"),
             Exit::BreakBlock => format!("If the block ends through the `break` at L{row}"),
@@ -895,8 +896,8 @@ impl SingleBody {
         };
         let several = self.exit_words.range((row, 0)..=(row, usize::MAX)).filter(|(_, w)| w.kind == kind).count() > 1;
         match exit {
-            Exit::BreakLoop if several => format!("If the loop ends through one of the `break`s at L{row}"),
-            Exit::BreakBlock if several => format!("If the block ends through one of the `break`s at L{row}"),
+            Exit::BreakLoop if several => format!("If the loop ends through one of the `break`s at L{}", crate::row_space::shown_line(row)),
+            Exit::BreakBlock if several => format!("If the block ends through one of the `break`s at L{}", crate::row_space::shown_line(row)),
             _ => self.exit_cond_text(exit, row),
         }
     }
@@ -1001,8 +1002,8 @@ impl SingleBody {
         if let Some(l) = labeled {
             let col = at.filter(|at| self.exit_words.contains_key(at)).map(|at| at.1);
             let loop_exit = match l.exit {
-                Exit::Continue => Some((LoopExitKind::Continue, row)),
-                Exit::BreakLoop => Some((LoopExitKind::Break, row)),
+                Exit::Continue => Some((LoopExitKind::Continue, crate::row_space::shown_line(row))),
+                Exit::BreakLoop => Some((LoopExitKind::Break, crate::row_space::shown_line(row))),
                 _ => None,
             };
             return ExitCond { text: l.condition(row, col), loop_exit };
@@ -1011,8 +1012,8 @@ impl SingleBody {
             return ExitCond { text, loop_exit };
         }
         let loop_exit = match exit {
-            Exit::Continue => Some((LoopExitKind::Continue, row)),
-            Exit::BreakLoop => Some((LoopExitKind::Break, row)),
+            Exit::Continue => Some((LoopExitKind::Continue, crate::row_space::shown_line(row))),
+            Exit::BreakLoop => Some((LoopExitKind::Break, crate::row_space::shown_line(row))),
             _ => None,
         };
         ExitCond { text: self.exit_cond_text(exit, row), loop_exit }
@@ -1026,13 +1027,14 @@ impl SingleBody {
         let at = at?;
         let w = self.exit_words.get(&at)?;
         let col = at.1;
+        let shown = crate::row_space::shown_line(row);
         let (how, kind) = match (w.kind, w.target) {
-            (ExitKind::Return, _) => (format!("the {} returns through the `return` at L{row}:C{col}", if self.closure_frame.is_some() { "closure" } else { "function" }), None),
-            (ExitKind::Break, ExitTarget::LoopExit(_)) => (format!("the loop ends through the `break` at L{row}:C{col}"), Some((LoopExitKind::Break, row))),
-            (ExitKind::Break, ExitTarget::BlockEnd(_)) => (format!("the block ends through the `break` at L{row}:C{col}"), None),
-            (ExitKind::Break, _) => (format!("the path leaves through the `break` at L{row}:C{col}"), None),
-            (ExitKind::Continue, _) => (format!("the loop goes on through the `continue` at L{row}:C{col}"), Some((LoopExitKind::Continue, row))),
-            (ExitKind::Try, _) => (format!("the `?` at L{row}:C{col} returns early"), None),
+            (ExitKind::Return, _) => (format!("the {} returns through the `return` at L{shown}:C{col}", if self.closure_frame.is_some() { "closure" } else { "function" }), None),
+            (ExitKind::Break, ExitTarget::LoopExit(_)) => (format!("the loop ends through the `break` at L{shown}:C{col}"), Some((LoopExitKind::Break, shown))),
+            (ExitKind::Break, ExitTarget::BlockEnd(_)) => (format!("the block ends through the `break` at L{shown}:C{col}"), None),
+            (ExitKind::Break, _) => (format!("the path leaves through the `break` at L{shown}:C{col}"), None),
+            (ExitKind::Continue, _) => (format!("the loop goes on through the `continue` at L{shown}:C{col}"), Some((LoopExitKind::Continue, shown))),
+            (ExitKind::Try, _) => (format!("the `?` at L{shown}:C{col} returns early"), None),
             (ExitKind::Diverge, _) => return None,
         };
         Some(match &w.test {
@@ -1186,6 +1188,7 @@ pub(crate) struct LabeledExit {
 impl LabeledExit {
     /// The D10 condition for a place of a loop the exit leaves.
     fn condition(&self, row: usize, col: Option<usize>) -> String {
+        let row = crate::row_space::shown_line(row);
         let at = match col { Some(c) => format!("L{row}:C{c}"), None => format!("L{row}") };
         let label = &self.label;
         match self.exit {
@@ -1486,7 +1489,8 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
                 else if tcx.is_lang_item(variant.def_id, LangItem::ControlFlowBreak) { "early-return" }
                 else { return None };
             let alone = tries.iter().filter(|(line, _)| *line == row.0).count() == 1;
-            Some(if alone { format!("{outcome} `?` at L{}", row.0) } else { format!("{outcome} `?` at L{}:C{}", row.0, col) })
+            let line = crate::row_space::shown_line(row.0);
+            Some(if alone { format!("{outcome} `?` at L{line}") } else { format!("{outcome} `?` at L{line}:C{col}") })
         }).collect();
         if let Some(names) = names { labels.insert(crate::facts::draw_model::branch_key(branch), names); }
     }
@@ -2594,6 +2598,7 @@ fn closure_drop_text(label: &str, path: Option<&str>, how: DropHow, early_exit: 
     exits: &BTreeMap<usize, Vec<Exit>>, moves: &[(String, usize, bool)], sole_exit_drop: bool) -> String {
     let moves_of: Vec<&(String, usize, bool)> = path.map(|p| moves.iter().filter(|(m, ..)| m == p).collect()).unwrap_or_default();
     let Some(exit_row) = early_exit else {
+        let row = crate::row_space::shown_line(row);
         let text = match (every_run, path) {
             (true, _) => format!("If the closure runs, {label} is dropped before the closure returns"),
             (false, Some(_)) => format!("If the closure reaches the end of {label}'s scope at L{row}, {label} is dropped there"),
@@ -2601,7 +2606,7 @@ fn closure_drop_text(label: &str, path: Option<&str>, how: DropHow, early_exit: 
         };
         if how != DropHow::DropsIfInit { return text; }
         let mut rows: Vec<String> = moves_of.iter().map(|(_, row, to_return)|
-            if *to_return { format!("at L{row}, into the closure's return value") } else { format!("at L{row}") }).collect();
+            { let row = crate::row_space::shown_line(row); if *to_return { format!("at L{row}, into the closure's return value") } else { format!("at L{row}") } }).collect();
         rows.dedup();
         return match rows.as_slice() {
             [] => format!("{text}, unless its value was moved out first"),
@@ -2609,17 +2614,18 @@ fn closure_drop_text(label: &str, path: Option<&str>, how: DropHow, early_exit: 
         };
     };
     let row = exit_row;
+    let shown = crate::row_space::shown_line(row);
     let (cond, there) = match exits.get(&row).map(Vec::as_slice) {
-        Some([Exit::Try]) => (format!("the `?` at L{row} returns early"), false),
-        Some([Exit::Return]) => (format!("the closure returns through the `return` at L{row}"), false),
-        Some([Exit::BreakLoop]) => (format!("the loop ends through the `break` at L{row}"), true),
-        Some([Exit::BreakBlock]) => (format!("the block ends through the `break` at L{row}"), true),
-        Some([Exit::Continue]) => (format!("the loop goes on through the `continue` at L{row}"), true),
-        _ => (format!("the closure leaves early at L{row}"), true),
+        Some([Exit::Try]) => (format!("the `?` at L{shown} returns early"), false),
+        Some([Exit::Return]) => (format!("the closure returns through the `return` at L{shown}"), false),
+        Some([Exit::BreakLoop]) => (format!("the loop ends through the `break` at L{shown}"), true),
+        Some([Exit::BreakBlock]) => (format!("the block ends through the `break` at L{shown}"), true),
+        Some([Exit::Continue]) => (format!("the loop goes on through the `continue` at L{shown}"), true),
+        _ => (format!("the closure leaves early at L{shown}"), true),
     };
     let text = if there { format!("If {cond}, {label} is dropped there") } else { format!("If {cond}, {label} is dropped before the closure returns") };
     match moves_of.as_slice() {
-        [(_, m, true)] if sole_exit_drop && !there => format!("{text}; otherwise {label} is moved into the closure's return value at L{m}"),
+        [(_, m, true)] if sole_exit_drop && !there => format!("{text}; otherwise {label} is moved into the closure's return value at L{}", crate::row_space::shown_line(m)),
         _ => text,
     }
 }
@@ -4420,11 +4426,11 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         },
         // (The holder's last use of this borrow, not of the place: it can
         // be given another value and used again.)
-        EndWhy::LastUsedAt(h, line) if going_on => format!("This borrow was last used at L{line} by {} on this path; {continues}.", by_holder(&h.name)),
-        EndWhy::LastUsedAt(h, line) if column.contains(&h.id()) => format!("This borrow was last used at L{line} by {} on this path.", styled_name_html(&h.name)),
+        EndWhy::LastUsedAt(h, line) if going_on => format!("This borrow was last used at L{} by {} on this path; {continues}.", crate::row_space::shown_line(line), by_holder(&h.name)),
+        EndWhy::LastUsedAt(h, line) if column.contains(&h.id()) => format!("This borrow was last used at L{} by {} on this path.", crate::row_space::shown_line(line), styled_name_html(&h.name)),
         // (bkfix 13: when it ended, after its holder's last use, never
         // "ended here" of a row where nothing used it.)
-        EndWhy::LastUsedAt(h, line) => format!("The borrow ended after {} last use at L{line} on this path.", holder_possessive(&h.name)),
+        EndWhy::LastUsedAt(h, line) => format!("The borrow ended after {} last use at L{} on this path.", holder_possessive(&h.name), crate::row_space::shown_line(line)),
         EndWhy::Unused(h) => format!("{} isn't used while it holds this borrow, so the borrow ends right away.", shown_holder(&h.name)),
         EndWhy::Replaced(h) => format!("{} is given another reference here, and nothing uses this borrow after that, so it ends.", shown_holder(&h.name)),
         EndWhy::Overwritten(h) => format!("Assigning {} ends this borrow of {}: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
@@ -7695,7 +7701,7 @@ fn stroke_loan_lines(
     let me = rap.name();
     let mut lines = Vec::new();
     if let Some(to) = handoff.as_ref().and_then(|p| table.column_name(body.function, p)) {
-        lines.push(format!("At L{end}, {} takes over the borrow of {}", styled_name_html(to), styled_name_html(me)));
+        lines.push(format!("At L{}, {} takes over the borrow of {}", crate::row_space::shown_line(end), styled_name_html(to), styled_name_html(me)));
     }
     // (Each holder once, by its place: a field `h.r` and its struct `h`
     // are one holder, as the title's own naming of either is.)
@@ -8823,7 +8829,7 @@ fn moved_part_title(
     }).collect();
     // (The established sentence first, then which part, D20: "Part of k2
     // may have been moved out, …. At L8, the Some payload of k2 …".)
-    Some(format!("{}. At L{said_row}, {}", hm::state_unnamed_part(rap.name(), maybe), items.join(" and ")))
+    Some(format!("{}. At L{}, {}", hm::state_unnamed_part(rap.name(), maybe), crate::row_space::shown_line(said_row), items.join(" and ")))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -10160,13 +10166,13 @@ impl<'a> Ctx<'a> {
                 let own = |e: &&crate::facts::draw_model::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
                     .any(|l| l == x));
                 match breaks.iter().copied().find(own) {
-                    Some(e) => format!("on the path through the `break` at L{at}:C{}", e.written.1),
+                    Some(e) => format!("on the path through the `break` at L{}:C{}", crate::row_space::shown_line(at), e.written.1),
                     None => return None,
                 }
             } else if exits.iter().filter(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)).count() == 1 {
-                format!("on the path through the `break` at L{at}")
+                format!("on the path through the `break` at L{}", crate::row_space::shown_line(at))
             } else if exits.is_empty() && sb.init == LetInit::Block {
-                format!("on the path that ends with the block's last expression, at L{at}")
+                format!("on the path that ends with the block's last expression, at L{}", crate::row_space::shown_line(at))
             } else { continue };
             let clause = format!("{path}, {what}");
             if !clauses.iter().any(|(_, c)| *c == clause) { clauses.push((at, clause)); }
@@ -10292,9 +10298,9 @@ impl<'a> Ctx<'a> {
             .map_or_else(|| styled_name_html(&d.label), PlacePhrase::to_html);
         let subject = if t.iterator { format!("{n}, the `for` loop's iterator ({label})") } else { format!("{n}, {label}") };
         let exit = d.id.occurrence.exit.and_then(|_| self.body.exits.get(&d.row)).and_then(|exits| match exits.as_slice() {
-            [exit] => Some((*exit, self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence), *self.source_to_panel.get(&d.row).unwrap_or(&d.row))
+            [exit] => Some((*exit, self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence), d.row)
                 .map(|(t, _)| t)
-                .unwrap_or_else(|| self.body.exit_cond_text(*exit, *self.source_to_panel.get(&d.row).unwrap_or(&d.row))))),
+                .unwrap_or_else(|| self.body.exit_cond_text(*exit, d.row)))),
             _ => None,
         });
         // (Where: the loop's end for its iterator, the end of the statement
@@ -11185,11 +11191,11 @@ impl<'a> Ctx<'a> {
                 let was = if self.alternative_move(mb) { "may have been" } else { "was" };
                 for (part, dest, _, called_as_fn, argument_part) in self.projected_moves_at(mb, after) {
                     if called_as_fn {
-                        moves.push(format!("{} {was} moved into the call {} at L{}", part.to_html(), styled_name_html(&format!("{}()", part.to_plain())), mb.row));
+                        moves.push(format!("{} {was} moved into the call {} at L{}", part.to_html(), styled_name_html(&format!("{}()", part.to_plain())), crate::row_space::shown_line(mb.row)));
                     } else {
                         let to = dest.filter(|d| d != "<return>").map_or_else(|| "the caller".to_owned(), |d| styled_name_html(&d));
                         let destination = argument_part.map_or(to, |p| p.to_html());
-                        moves.push(format!("{} {was} moved to {destination} at L{}", part.to_html(), mb.row));
+                        moves.push(format!("{} {was} moved to {destination} at L{}", part.to_html(), crate::row_space::shown_line(mb.row)));
                     }
                 }
             }
@@ -11210,7 +11216,7 @@ impl<'a> Ctx<'a> {
                     .find(|b| b.at.is_some_and(|at| region.contains(&at.block))).map(|b| b.row)
             }).flatten();
             if let Some(row) = moved_before.filter(|_| !self.body.fieldless_arms.contains(&(key.clone(), arm.index))) {
-                causes.push(format!("on {the_path}, {n} may already have been partly moved out at L{row}: some routes into this path run after that move"));
+                causes.push(format!("on {the_path}, {n} may already have been partly moved out at L{}: some routes into this path run after that move", crate::row_space::shown_line(row)));
             } else if !moves.is_empty() {
                 moved_on += 1;
                 causes.push(format!("on {the_path}, {}", moves.join(" and ")));
@@ -11593,7 +11599,7 @@ impl<'a> Ctx<'a> {
             text = format!("{}. This branch is entered from more than one place, and the paths leave {n} in different states", text.trim_end_matches('.'));
         }
         let breaks: Vec<String> = self.place.boundaries.iter().filter(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row))
-            .map(|o| format!("L{}", o.row)).collect::<BTreeSet<_>>().into_iter().collect();
+            .map(|o| format!("L{}", crate::row_space::shown_line(o.row))).collect::<BTreeSet<_>>().into_iter().collect();
         // (txfix6 item 3: a loop with a written exit that leaves it for
         // somewhere else, `break 'search` or a `return`, has paths that
         // never arrive here: only the ones that leave by the loop's own test
@@ -11618,7 +11624,7 @@ impl<'a> Ctx<'a> {
                 [init @ .., last] => (format!("the paths through the `break`s at {} and {last}", init.join(", ")), "each reach"),
                 [] => unreachable!(),
             };
-            let head = b.looped_exit.is_some_and(|lp| breaks.contains(&format!("L{}", lp.head)));
+            let head = b.looped_exit.is_some_and(|lp| breaks.contains(&format!("L{}", crate::row_space::shown_line(lp.head))));
             text = if head && breaks.len() == 1 {
                 format!("{}. The path that leaves the loop at its head reaches this point without running the loop's body", text.trim_end_matches('.'))
             } else if b.looped_exit.is_some() && !elsewhere {

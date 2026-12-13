@@ -127,6 +127,9 @@ pub(crate) struct CallStore {
     pub iterator: bool,
     pub through_source: bool,
     pub reference_value: bool,
+    /// The value written is the argument's own (`call_stores::Store::exact`).
+    #[serde(skip)]
+    pub exact: bool,
     /// A single incoming loan proved by the reaching definition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_loan: Option<usize>,
@@ -170,6 +173,11 @@ pub(crate) struct ReceiverHolds {
     /// Inputs whose values the normal-return effect can establish are stored.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub stored_arguments: BTreeSet<usize>,
+    /// Of `stored_arguments`, those whose own value is what the receiver
+    /// gets (txfix27 C077): `push(x)`, not `push(&*x)` made from `x: &mut
+    /// String` inside the callee.
+    #[serde(skip)]
+    pub stored_exact: BTreeSet<usize>,
     #[serde(skip)]
     pub extends_vec: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1445,6 +1453,11 @@ pub struct PartialDrop {
     /// A value was taken from inside this field, which still has a column.
     pub payloads_moved: Vec<String>,
     pub payloads_conditional: Vec<String>,
+    /// Of `payloads_conditional`, those the borrow checker sees as gone on
+    /// every path (another variant is active on the others) that a move
+    /// takes out on some paths only (txfix27 C083): a variant's own
+    /// statement, "For Ok, the String payload was moved out", says it.
+    pub payloads_moved_on_some_paths: Vec<String>,
     /// No value inside this enum field reaches its destructor.
     pub payloads_empty: Vec<String>,
     pub variant_drops: Vec<VariantDrop>,

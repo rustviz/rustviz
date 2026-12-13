@@ -277,6 +277,10 @@ pub(super) struct Store {
     pub guaranteed: bool,
     /// Installation is through Vec::extend, so the input has to yield items.
     pub iterator: bool,
+    /// The value written is the source argument's own value, of its type
+    /// (txfix27 C077): not a reference made from it (`push(&*x)` with `x:
+    /// &mut String` stores a shared reborrow) or a value holding it.
+    pub exact: bool,
 }
 
 pub(super) fn argument_stores(tcx: TyCtxt<'_>, def: DefId) -> BTreeSet<Store> {
@@ -313,16 +317,16 @@ fn vec_append(tcx: TyCtxt<'_>, def: DefId) -> Option<bool> {
 
 fn stores<'tcx>(tcx: TyCtxt<'tcx>, def: DefId, active: &mut std::collections::HashSet<DefId>) -> BTreeSet<Store> {
     if tcx.is_diagnostic_item(Symbol::intern("mem_replace"), def) {
-        return BTreeSet::from([Store { destination: 0, projection: Vec::new(), source: 1, through_source: None, replaces: true, guaranteed: true, iterator: false }]);
+        return BTreeSet::from([Store { destination: 0, projection: Vec::new(), source: 1, through_source: None, replaces: true, guaranteed: true, iterator: false, exact: true }]);
     }
     if tcx.is_diagnostic_item(Symbol::intern("mem_swap"), def) {
         return BTreeSet::from([
-            Store { destination: 0, projection: Vec::new(), source: 1, through_source: Some(Vec::new()), replaces: true, guaranteed: true, iterator: false },
-            Store { destination: 1, projection: Vec::new(), source: 0, through_source: Some(Vec::new()), replaces: true, guaranteed: true, iterator: false },
+            Store { destination: 0, projection: Vec::new(), source: 1, through_source: Some(Vec::new()), replaces: true, guaranteed: true, iterator: false, exact: true },
+            Store { destination: 1, projection: Vec::new(), source: 0, through_source: Some(Vec::new()), replaces: true, guaranteed: true, iterator: false, exact: true },
         ]);
     }
     if let Some(iterator) = vec_append(tcx, def) {
-        return BTreeSet::from([Store { destination: 0, projection: Vec::new(), source: 1, through_source: None, replaces: false, guaranteed: true, iterator }]);
+        return BTreeSet::from([Store { destination: 0, projection: Vec::new(), source: 1, through_source: None, replaces: false, guaranteed: true, iterator, exact: !iterator }]);
     }
     let Some(local) = def.as_local() else { return BTreeSet::new() };
     if !tcx.is_mir_available(def) || !active.insert(def) {
@@ -409,14 +413,14 @@ fn stores<'tcx>(tcx: TyCtxt<'tcx>, def: DefId, active: &mut std::collections::Ha
                         .map(|src| {
                             let param_ty = tcx.erase_and_anonymize_regions(body.local_decls[Local::from_usize(src + 1)].ty);
                             let replaces = one_write && matches!(&a.1, Rvalue::Use(_)) && param_ty == dest_ty;
-                            Store { destination, projection: projection.clone(), source: src, through_source: None, replaces, guaranteed: replaces, iterator: false }
+                            Store { destination, projection: projection.clone(), source: src, through_source: None, replaces, guaranteed: replaces, iterator: false, exact: param_ty == dest_ty }
                         }));
                 }
             }
         }
         if let TerminatorKind::Call { func, args, target: Some(_), .. } = &data.terminator().kind {
             let Some(callee) = resolved_callee(tcx, body, func.const_fn_def()) else { continue };
-            for Store { destination, projection, source: argument, through_source, guaranteed, iterator, .. } in stores(tcx, callee, active) {
+            for Store { destination, projection, source: argument, through_source, guaranteed, iterator, exact, .. } in stores(tcx, callee, active) {
                 let operand = |index: usize| args.get(index).and_then(|a| a.node.place());
                 let Some((destination, projection)) = operand(destination)
                     .and_then(|p| project(tcx, body, tcx.mk_place_deref(p), &projection)).and_then(target) else { continue };
@@ -429,8 +433,10 @@ fn stores<'tcx>(tcx: TyCtxt<'tcx>, def: DefId, active: &mut std::collections::Ha
                 let Some((source, through_source)) = src else { continue };
                 let preserves_iterator = !iterator || tcx.erase_and_anonymize_regions(arg.ty(&body.local_decls, tcx).ty)
                     == tcx.erase_and_anonymize_regions(body.local_decls[Local::from_usize(source + 1)].ty);
+                let exact = exact && through_source.is_none() && tcx.erase_and_anonymize_regions(arg.ty(&body.local_decls, tcx).ty)
+                    == tcx.erase_and_anonymize_regions(body.local_decls[Local::from_usize(source + 1)].ty);
                 result.insert(Store { destination, projection, source, through_source, replaces: false,
-                    guaranteed: guaranteed && only_appends && preserves_iterator, iterator });
+                    guaranteed: guaranteed && only_appends && preserves_iterator, iterator, exact });
             }
         }
     }

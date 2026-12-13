@@ -599,7 +599,7 @@ impl<'a> Ctx<'a> {
                 // (rgap2: a one-row arm's path, beside the one that goes on.)
                 if never_path {
                     if let Some(last) = lines.last_mut() {
-                        *last = format!("On the path that calls {} at L{}: {last}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default())), b.row);
+                        *last = format!("On the path that calls {} at L{}: {last}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default())), crate::row_space::shown_line(b.row));
                     }
                 }
                 }
@@ -612,7 +612,7 @@ impl<'a> Ctx<'a> {
                 events.push("break_jump");
                 let cond = match self.body.exits.get(&b.row).map(Vec::as_slice) {
                     Some([exit @ (Exit::BreakBlock | Exit::BreakLoop)]) => self.body.exit_condition(*exit, b.row, b.route.as_ref().and_then(|r| r.written), b.row, &self.boundary_locals(b)),
-                    _ => ExitCond { text: format!("On the path through the `break` at L{}", b.row), loop_exit: None },
+                    _ => ExitCond { text: format!("On the path through the `break` at L{}", crate::row_space::shown_line(b.row)), loop_exit: None },
                 };
                 // (A loop's head: the path where its condition is false.)
                 let head = b.looped.is_some_and(|lp| lp.head == b.row);
@@ -3266,16 +3266,23 @@ impl<'a> Ctx<'a> {
         // (Where the new reference goes: a call that stores
         // it in its receiver, `rows.push(&row)`, T087.)
         let holder_call = holder.is_call().then(|| endpoint_shown(&self.body.model, &holder)).flatten();
-        let stored: BTreeSet<&String> = self.body.model.arrow_records.iter()
+        let stored: BTreeSet<(&String, bool)> = self.body.model.arrow_records.iter()
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan))).flatten()
-            .filter(|(receiver, callee)| receiver != name && holder_call.as_deref()
+            .filter(|(receiver, callee, _)| receiver != name && holder_call.as_deref()
                 .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str())))
-            .map(|(receiver, _)| receiver).collect();
-        if let ([receiver], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
+            .map(|(receiver, _, exact)| (receiver, *exact)).collect();
+        if let ([(receiver, exact)], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let callee = callee.rsplit("::").next().unwrap_or(callee);
-            lines.push(format!("{} stores the new reference in {}", styled_name_html(callee), styled_name_html(receiver)));
+            // (txfix27 C077: `store(&mut self, x: &'a mut String, ..)`
+            // pushes `&*x`, a shared reborrow, into `self.items`: what v
+            // gets keeps the borrow, but isn't the new reference itself.)
+            lines.push(if *exact {
+                format!("{} stores the new reference in {}", styled_name_html(callee), styled_name_html(receiver))
+            } else {
+                format!("{} stores a value in {} that keeps this borrow", styled_name_html(callee), styled_name_html(receiver))
+            });
         }
         // (tr2: a call whose result keeps the borrow, by its
         // signature, passed straight to one that stores it in
@@ -3288,12 +3295,12 @@ impl<'a> Ctx<'a> {
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
-            .filter(|stores| !stores.iter().any(|(_, callee)| holder_call.as_deref()
+            .filter(|stores| !stores.iter().any(|(_, callee, _)| holder_call.as_deref()
                 .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str()))))
             .flatten()
-            .filter(|(receiver, callee)| receiver != name && holder_call.as_deref()
+            .filter(|(receiver, callee, _)| receiver != name && holder_call.as_deref()
                 .is_some_and(|h| h.rsplit("::").next() != Some(callee.as_str())))
-            .map(|(receiver, callee)| (receiver, callee)).collect() } else { BTreeSet::new() };
+            .map(|(receiver, callee, _)| (receiver, callee)).collect() } else { BTreeSet::new() };
         if let ([(receiver, callee)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let call = call.rsplit("::").next().unwrap_or(call);
             let text = format!("The value {} returns keeps this borrow; {} stores it in {}, so the borrow lasts while {} is in use",
@@ -4009,7 +4016,28 @@ impl<'a> Ctx<'a> {
                 let reborrowed = self.body.model.arrow_records.iter().any(|r| matches!(&r.arrow, Arrow::Return { from, row }
                         if *row == b.row && (self.body.model.endpoint_is(from, self.place) || self.body.model.endpoint_is_deref_of(from, self.place)))
                     && matches!(r.transfer_kind(), TransferKind::Borrow(_)) && r.copied_reference.is_none());
-                let passes = if reborrowed && self.rap.is_mutref() { format!("{n} keeps its own reference; the caller receives a reborrow through it") } else { format!("{n} passes its reference to the caller") };
+                // (txfix27 C048: `fn free_tied<'a>(e: &'a Excerpt<'a>) ->
+                // &'a str { e.part }` returns a copy of the reference
+                // stored in `*e`, MIR `_0 = copy ((*_1).0)`, and `&self ->
+                // &str { self.part }` a reborrow of `*self.part`: the
+                // signature keeps the caller's borrow going in the result,
+                // but e's own reference isn't what the caller receives.
+                // Only a return of the holder itself, or of `*holder`,
+                // passes its reference on.)
+                let typed = &self.body.model.sites.places[self.place.place_ix.0 as usize].typed;
+                let returned: Vec<&crate::facts::PlaceId> = self.body.model.arrow_records.iter().filter_map(|r| match &r.arrow {
+                    Arrow::Return { from: Endpoint::Place(p), row } if *row == b.row => Some(p),
+                    _ => None,
+                }).collect();
+                let own = |p: &crate::facts::PlaceId| typed.iter().any(|t| p.local == t.local && (p.projection == t.projection
+                    || p.projection.len() == t.projection.len() + 1 && p.projection.starts_with(&t.projection)
+                        && p.projection.last() == Some(&crate::facts::EndProjection::Deref)));
+                let behind = |p: &crate::facts::PlaceId| typed.iter().any(|t| p.local == t.local && p.projection.len() > t.projection.len() + 1
+                    && p.projection.starts_with(&t.projection) && p.projection[t.projection.len()] == crate::facts::EndProjection::Deref);
+                let reached_through = !returned.iter().any(|p| own(p)) && returned.iter().any(|p| behind(p));
+                let passes = if reborrowed && self.rap.is_mutref() { format!("{n} keeps its own reference; the caller receives a reborrow through it") }
+                    else if reached_through { format!("The returned value is reached through {n}") }
+                    else { format!("{n} passes its reference to the caller") };
                 match returned_lender(end, holder.proven) {
                     Some(lender) => {
                         let tail = format!("the borrow of {lender} continues in the returned value");
@@ -4174,14 +4202,14 @@ impl<'a> Ctx<'a> {
                     // already says when it was last used.)
                     // (txfix20: not where only the paths that run give that
                     // row, on an end only the borrow checker's paths reach.)
-                    if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only) {
+                    if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only).map(crate::row_space::shown_line) {
                         let said = format!("{n} was last used at L{last} on this path");
                         if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&said)) {
                             push_end_plain(&mut end_lines, format!("{said}."));
                         }
                     }
                 }
-            } else if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only) {
+            } else if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only).map(crate::row_space::shown_line) {
                 // (The loan goes on: say only when this holder
                 // last used it.)
                 events.push("hold_end");
@@ -4214,6 +4242,7 @@ impl<'a> Ctx<'a> {
                 events.push("loan_end");
                 for why in &end.why {
                     if let EndWhy::LastUsedAt(h, line) | EndWhy::LastUse(h, line) | EndWhy::Named(h, line) = why {
+                        let line = crate::row_space::shown_line(line);
                         let text = format!("{}'s{word} borrow ended after its last use at L{line} on this path.", styled_name_html(&h.name));
                         if !end_lines.iter().any(|(l, _)| l == &text) { push_end_plain(&mut end_lines, text); }
                     }
@@ -4281,7 +4310,7 @@ impl<'a> Ctx<'a> {
                 // when this column stopped: the end's mark moved to
                 // the fork, the read's own row, txfix5.)
                 if let Some(last) = end.holders.iter().filter(|h| self.owns(&h.place) && !h.last_use_runtime_only).find_map(|h| h.last_use).filter(|&l| l != b.row || callers_only) {
-                    push_end_plain(&mut end_lines, format!("{n} was last used at L{last} on this path."));
+                    push_end_plain(&mut end_lines, format!("{n} was last used at L{} on this path.", crate::row_space::shown_line(last)));
                 }
             }
         }
@@ -5014,7 +5043,7 @@ impl<'a> Ctx<'a> {
             // (This column's own last use, as this end's lines or
             // another end's on the mark state it.)
             let own = |l: &String, line: usize| line == b.row && l.contains("he last use of this") && l.contains(&format!(" in {n} on this path"))
-                || l.contains(&format!("{n} was last used at L{line} ")) || l.contains(&format!("at L{line} by {n} on this path"))
+                || { let line = crate::row_space::shown_line(line); l.contains(&format!("{n} was last used at L{line} ")) || l.contains(&format!("at L{line} by {n} on this path")) }
                 || l.contains(&format!("{n}'s last use"));
             let mut told = false;
             for why in end.why.iter().filter(|why| !matches!(why, EndWhy::CallReturns(..) | EndWhy::Named(..))) {
@@ -5344,7 +5373,7 @@ impl<'a> Ctx<'a> {
             let earlier = constants.iter().find_map(|e| holds(e).and_then(|(_, last)| last)).filter(|_| !live);
             events.push("hold_end");
             let text = match earlier {
-                Some(last) => format!("{n} no longer uses its reference{to}; it was last used at L{last} on this path"),
+                Some(last) => format!("{n} no longer uses its reference{to}; it was last used at L{} on this path", crate::row_space::shown_line(last)),
                 None => format!("{n} no longer uses its reference{to}"),
             };
             let (placed, pmeta, is_panic) = on_end_path_meta(self.body, self.table, constants[0], b.row, text, LineMeta::default());
@@ -6081,7 +6110,7 @@ impl<'a> Ctx<'a> {
                 // (Item 9: a cleanup only an exit on this row runs, `let …
                 // else { return; }`'s: its scope end is that exit's, said so.)
                 if let Some([exit]) = self.body.exits.get(&b.row).map(Vec::as_slice) {
-                    let cond = self.body.exit_condition(*exit, b.row, None, *self.source_to_panel.get(&b.row).unwrap_or(&b.row), &self.boundary_locals(b));
+                    let cond = self.body.exit_condition(*exit, b.row, None, b.row, &self.boundary_locals(b));
                     let is_return_cond = matches!(exit, Exit::Return);
                     metas.resize(lines.len(), LineMeta::default());
                     for (line, meta) in lines[scope_lines_from..].iter_mut().zip(&mut metas[scope_lines_from..]) {
@@ -6424,10 +6453,10 @@ impl<'a> Ctx<'a> {
                         // the exits' written positions: `num(a)? + num(b)?` keeps it.)
                         Some((row, _)) if matches!(self.body.exits.get(row).map(Vec::as_slice), Some([Exit::Try]))
                             && self.body.exit_positions.values().filter(|(l, _)| l == row).collect::<BTreeSet<_>>().len() == 1 =>
-                            (format!("On the early-return `?` at L{row} path"), None, Some(format!("L{row}"))),
+                            { let row = crate::row_space::shown_line(row); (format!("On the early-return `?` at L{row} path"), None, Some(format!("L{row}"))) }
                         // (bkfix2 4: one phrasing for a `?`'s early return, the
                         // arm label's, "On the early-return `?` at L2 path".)
-                        Some((row, col)) => (format!("On the early-return `?` at L{row}:C{col} path"), None, Some(format!("L{row}:C{col}"))),
+                        Some((row, col)) => { let row = crate::row_space::shown_line(row); (format!("On the early-return `?` at L{row}:C{col} path"), None, Some(format!("L{row}:C{col}"))) }
                         None => ("On an early-return path through `?` here".to_owned(), None, Some(String::new())),
                     },
                     Some([exit]) => {

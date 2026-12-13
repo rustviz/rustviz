@@ -6179,8 +6179,8 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 Some((callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
             })
             .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
-                .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone()))))
-            .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<(String, String)>>, (loan, store)| {
+                .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone(), receiver.stored_exact.contains(&operand.argument)))))
+            .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<(String, String, bool)>>, (loan, store)| {
                 let stores = acc.entry(loan).or_default();
                 if !stores.contains(&store) { stores.push(store); }
                 acc

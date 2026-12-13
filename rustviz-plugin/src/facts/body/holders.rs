@@ -447,6 +447,7 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                         iterator: write.iterator,
                         through_source: write.through_source.is_some(),
                         reference_value: decl_place_ty(tcx, body, source).is_ref(),
+                        exact: write.exact,
                         effective_loan: None,
                     });
                 }
@@ -543,11 +544,19 @@ pub(super) fn collect_call_write_sources_and_stores<'a, 'bwf, 'tcx>(
                         && write.loans.contains(&loan.loan));
                 (known_vec_write || proved_write).then_some(loan.argument)
             }).collect();
+            let stored_exact = stored.iter().filter_map(|loan| {
+                let pushed = vec_method.is_some_and(|name| matches!(name.as_str(), "push" | "insert"));
+                let proved_exact = entry.stores.iter().any(|write|
+                    write.guaranteed && write.exact && write.destination_argument == 0 && write.argument == loan.argument
+                        && write.loans.contains(&loan.loan));
+                (pushed || proved_exact).then_some(loan.argument)
+            }).collect();
             entry.receiver = Some(ReceiverHolds {
                 place: EndPlace::new(tcx, dest, name),
                 loans: stored,
                 unchanged,
                 stored_arguments,
+                stored_exact,
                 extends_vec,
                 operands: Vec::new(),
             });
