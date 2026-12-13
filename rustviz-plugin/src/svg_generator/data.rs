@@ -504,6 +504,10 @@ pub enum GivenArrow {
         break_alt: Option<BreakAlt>,
         of_ref_var: bool,
         deep: Option<DeepPlace>,
+        /// sp1 A3: the part of the column's value the operand borrows
+        /// (`an element of slots`), already styled, when it is a strict
+        /// part with no column of its own: the generic title names it.
+        part: Option<String>,
         id: usize,
     },
     PassByMutableReference {
@@ -522,6 +526,10 @@ pub enum GivenArrow {
         break_alt: Option<BreakAlt>,
         of_ref_var: bool,
         deep: Option<DeepPlace>,
+        /// sp1 A3: the part of the column's value the operand borrows
+        /// (`an element of slots`), already styled, when it is a strict
+        /// part with no column of its own: the generic title names it.
+        part: Option<String>,
         id: usize,
     },
     StaticDie {

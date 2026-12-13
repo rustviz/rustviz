@@ -424,6 +424,11 @@ pub(crate) struct SingleBody {
     /// with the row of the move (`moved_into`): `_1 = Some(move _2)` gives
     /// `_2` → (`_1`, its row).
     pub moved_into: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>>,
+    /// sp1 F6: the whole locals a part of each local is copied or moved
+    /// into, by MIR, with the row (`parts_into`): `let (b, _) = if c { (1,
+    /// mk()) } else { .. }` gives `_7` → (`_6`, its row) for `_6 = copy
+    /// (_7.0)`.
+    pub parts_into: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>>,
     /// txfix14: the whole locals each local is moved into as an operand of
     /// an aggregate MIR builds (`_18 = Team { names: move _19, .. }` gives
     /// `_19` → `_18`): there the value becomes a part of another.
@@ -3026,6 +3031,7 @@ pub(crate) fn single_body<'tcx>(
         static_references: BTreeSet::new(),
         temp_operands: temp_operands(body, facts),
         moved_into: moved_into(tcx, body),
+        parts_into: parts_into(tcx, body),
         aggregated_into: aggregated_into(body),
         call_destinations: body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| match &data.terminator().kind {
             rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.projection.is_empty() =>
@@ -4622,6 +4628,11 @@ fn ann_matches_callee(ann: &BodyAnnotation, callee_name: Option<&str>) -> bool {
 struct LogoSites {
     records: BTreeSet<Location>,
     endpoint: Option<Location>,
+    /// sp1 F6: a reference passed into the call is drawn as a call icon
+    /// on the lending column (`println!("{} {}", r, lit(..))`: r's icon),
+    /// not as the call's own ƒ. That column's name: the icon is that
+    /// column's mark, never the home of a statement about another value.
+    column: Option<String>,
 }
 
 struct ModelArrows {
@@ -11152,6 +11163,13 @@ impl<'a> Ctx<'a> {
                 Some(_) if operator.is_some() => operator.map(|expression| format!("into {}", with_code_spans(&format!("`{expression}`")))),
                 Some(to) if self.into_loop_endpoint(b.row, to) || into_loop(self.body, r) => Some(format!("into {}", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER)),
                 Some(_) if called_as_fn => part.as_ref().map(|p| format!("into the call {} and consumed", styled_name_html(&format!("{}()", p.to_plain())))),
+                // (sp1 A1: a part a `move` closure captures, MIR's `{closure}
+                // { p: move (_16.0) }`: moved into the closure, which is
+                // what goes to the call, never into the call itself.)
+                Some(_) if let Some((raw, passed, _)) = part.as_ref().and_then(|p| self.body.teaching.captures.get(&(p.to_plain(), b.row))) => {
+                    let d = styled_name_html(raw);
+                    Some(if *passed { format!("into the closure passed to {d}") } else if raw.starts_with('(') { format!("into the closure {d}") } else { format!("into closure {d}") })
+                }
                 Some(to) if r.preparing || r.staged_binding.is_some() =>
                     endpoint_destination_phrase(&self.body.model, to).map(|d| format!("into the value being prepared for {}{}", d.to_html(),
                         self.move_receipt(b.row, r, to).map(|w| format!("; {} gets it only {}", d.to_html(), w.to_html())).unwrap_or_default())),
@@ -12977,6 +12995,28 @@ fn moved_into<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mi
                 let into = out.entry(p.local).or_default();
                 if !into.contains(&(a.0.local, row)) { into.push((a.0.local, row)); }
             }
+        }
+    }
+    out
+}
+
+/// sp1 F6: where a part of each local is copied or moved whole into
+/// another local (`SingleBody::parts_into`), by MIR: `_6 = copy (_7.0)`, a
+/// binding a pattern takes out of a temporary. Fields and constant indices
+/// of the local's own value only, no `Deref`.
+fn parts_into<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> {
+    use rustc_middle::mir::{Operand, ProjectionElem, Rvalue, StatementKind};
+    let mut out: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> = BTreeMap::new();
+    for data in body.basic_blocks.iter() {
+        for st in &data.statements {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            if !a.0.projection.is_empty() { continue; }
+            let Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) = &a.1 else { continue };
+            if p.projection.is_empty() || p.local == a.0.local
+                || !p.projection.iter().all(|e| matches!(e, ProjectionElem::Field(..) | ProjectionElem::ConstantIndex { .. })) { continue; }
+            let row = tcx.row_of(st.source_info.span.source_callsite()).0;
+            let into = out.entry(p.local).or_default();
+            if !into.contains(&(a.0.local, row)) { into.push((a.0.local, row)); }
         }
     }
     out

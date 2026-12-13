@@ -2890,6 +2890,14 @@ impl<'a> Ctx<'a> {
                     let call = calls.first().unwrap().trim_end_matches("()");
                     if let Some(c) = call.strip_prefix("closure ") {
                         PlacePhrase::closure_passed_to(c)
+                    } else if holder.is_closure_call() || self.body.model.arrow_records.iter().any(|r| matches!(&r.arrow,
+                        Arrow::Borrow { lender, holder: h, row, .. } if *row == b.row && lends_here(lender) && h.is_closure_call())
+                        && r.loan.is_some_and(|l| lend_loans.contains(&l))) {
+                        // (sp1 A1: the loan is the capture of the closure MIR
+                        // builds, `{closure} { k: move _8 }`, passed to the
+                        // call, whatever later keeps that closure: the closure
+                        // borrows it, not the call.)
+                        PlacePhrase::closure_passed_to(call)
                     } else {
                         PlacePhrase::lead("the call ", PlacePhrase::code(format!("{call}()")))
                     }
