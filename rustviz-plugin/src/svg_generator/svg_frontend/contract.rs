@@ -2212,7 +2212,11 @@ fn arrow(&mut self, body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
         Arrow::Copy { .. } => ("arrow:copy", "copied", vec![]),
         // (D36: `x = y;` of a shared reference reads as the copy it is.)
         Arrow::Borrow { .. } if rec.is_some_and(|r| r.copied_reference.is_some()) => ("arrow:copy", "copied", vec![]),
-        Arrow::Borrow { kind, .. } => ("arrow:borrow", "reference", vec![if *kind == "mut" { "mut".to_owned() } else { "shared".to_owned() }]),
+        // (sp2: a closure's unique capture of `*r` is its mutable reborrow of
+        // what r points to, `&mut (*r)`; a unique capture of the binding
+        // itself, `p[] -> UniqueImmutable`, is immutable.)
+        Arrow::Borrow { kind, .. } => ("arrow:borrow", "reference", vec![if *kind == "mut"
+            || *kind == "unique" && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')) { "mut".to_owned() } else { "shared".to_owned() }]),
         Arrow::Release { .. } => ("arrow:release", "released", vec![]),
         Arrow::Return { .. } => ("arrow:return", "moved_or_ref", vec![]),
     };

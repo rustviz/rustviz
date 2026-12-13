@@ -2133,8 +2133,24 @@ enum PathPart { Written(Vec<String>), Case(String) }
 fn no_else_parts(labels: &str) -> Vec<PathPart> {
     use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
     fn case(run: &[&str]) -> String {
-        if run.iter().any(|l| l.starts_with("condition false: ")) {
-            return run.iter().filter_map(|l| no_else_case(l)).collect::<Vec<_>>().join(" and ");
+        if run.iter().any(|l| l.starts_with("condition false: ") || *l == crate::svg_generator::data::LET_ELSE_MATCH_ARM) {
+            // (sp2: a run with a `let … else` whose pattern matches beside
+            // other patterns, nested: each pattern by its place, outermost
+            // first, "the first pattern doesn't match and the second
+            // pattern matches".)
+            let pattern = |l: &str| l == NO_ELSE_LET_ARM || l == crate::svg_generator::data::LET_ELSE_MATCH_ARM;
+            let numbered = run.iter().filter(|l| pattern(l)).count() > 1;
+            let ordinals = ["first", "second", "third", "fourth", "fifth"];
+            let mut k = 0;
+            return run.iter().filter_map(|l| {
+                let case = no_else_case(l)?;
+                if numbered && pattern(l) {
+                    let ord = ordinals.get(k).copied();
+                    k += 1;
+                    if let Some(ord) = ord { return Some(case.replacen("the pattern", &format!("the {ord} pattern"), 1)); }
+                }
+                Some(case.to_owned())
+            }).collect::<Vec<_>>().join(" and ");
         }
         let conds = run.iter().filter(|l| **l == NO_ELSE_ARM).count();
         let pats = run.iter().filter(|l| **l == NO_ELSE_LET_ARM).count();
@@ -4056,10 +4072,31 @@ pub fn with_break_alt_lend(title: &str, alt: &crate::svg_generator::data::BreakA
     }
 }
 
-pub fn unique_closure_capture(from: &ResourceTy, to: &ResourceTy) -> String {
-    let reference = styled_name_html(&from.name());
+/// A closure's unique capture (MIR `MutBorrowKind::ClosureCapture`). `referent`
+/// is the captured place's label when it is a deref (`*r`): rustc's capture
+/// analysis says `r[Deref] -> Mutable` and the closure is built from `&mut
+/// (*r)`, so the closure mutably reborrows what r points to (maintainer
+/// decision 12-13: no "unique immutable borrow of r" for it). Otherwise the
+/// capture is of a non-reference place holding a `&mut` (`h[] ->
+/// UniqueImmutable` for `|| *h.r += 1`), which rustc does borrow uniquely
+/// and immutably (E0506 on `h = …`).
+pub fn unique_closure_capture(from: &ResourceTy, to: &ResourceTy, referent: Option<&str>) -> String {
     let closure = styled_name_html(&to.name());
+    if let Some(referent) = referent { return closure_reborrows_referent(&closure, referent); }
+    let reference = styled_name_html(&from.name());
     format!("{closure} captures {reference} by unique immutable borrow. The closure can write through {reference}, and other code cannot use {reference} while the capture is live")
+}
+
+/// Maintainer decision (12-13), closure capture wording: a closure that
+/// writes through a `&mut` binding `r` it captures by reference mutably
+/// reborrows `*r` (MIR `&mut (*r)`, `r[Deref] -> Mutable`); rustc rejects
+/// reading, borrowing or moving `r` while the closure is live (E0501 "previous
+/// closure requires unique access", E0505). `closure` is HTML; `referent` is
+/// the captured place's label (`*r`).
+pub fn closure_reborrows_referent(closure: &str, referent: &str) -> String {
+    let reference = referent.strip_prefix('*').unwrap_or(referent);
+    let (deref, r) = (styled_name_html(&format!("*{reference}")), styled_name_html(reference));
+    format!("{closure} mutably reborrows {deref} (the value {r} points to); {r} can't be used while {closure} is alive")
 }
 
 // `f()` of a closure rustc inferred to be `FnOnce` (#271): `f` is

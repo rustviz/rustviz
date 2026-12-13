@@ -1,4 +1,7 @@
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts must match this run: higher fails as a regression, lower as stale)
+# sp2 (cx-rv3-sp2.report.md): a `let … else`'s arms now have path labels ("If the pattern matches" / "doesn't match"), so
+# LANE.R1 can ask a let-else lane to name its path. Rows added: a scrutinee temporary's inactive lane on the `else` path says the
+# temporary's state, not its path (the same gap as `if_let_temp_exit_fork_1360`'s `if let` lane, already listed); the lanes' text is unchanged.
 # vfix14b (cx-rv3-vfix14b.report.md): rows lowered, none raised. A borrow's at-issue holder is the place it is stored in, not every
 # local whose region holds the loan (NC15): cons_walks_2026 L21 and cursor_cons_ref_2023 L7, L9 now draw next->cur / cur->next
 # (CENSUS.TRANSFER 4->2, 3->1); rv3_part_loan_titles L12 `pick` no longer lists b as a holder of the returned `&*a` (LEND.R2 1->0).
@@ -321,6 +324,7 @@ if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
 if_let_temp_exit_fork_1360	LANE.R1	1	0
 issue_1909_review_drop	PART.R2	3	0
+known_bugs/1626_repoint_return_let_else	LANE.R1	2	0
 known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
 known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
 known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
@@ -333,6 +337,7 @@ let_else_holder_1446	JOIN.R1	1	0
 let_else_holder_return_1458	OWN.C4	1	0
 let_else_repoint_unused_1579	REL.R2	3	0
 let_else_temp_fork_1481	JOIN.R1	1	0
+let_else_temp_fork_1481	LANE.R1	2	0
 loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
@@ -374,17 +379,21 @@ rv3_1969_review	REL.C2	4	0
 rv3_call_holder_review	CENSUS.TRANSFER	1	0
 rv3_closure_review	CENSUS.TRANSFER	2	0
 rv3_facts_review_1833	CENSUS.RESULT	1	0
+rv3_facts_review_1851	LANE.R1	1	0
 rv3_facts_review_1854	REL.C2	1	0
+rv3_issues/1626_let_else_repoint_return	LANE.R1	2	0
 rv3_issues/1705_copy_assign_twice	REASSIGN.R1	1	0
 rv3_issues/1760_try_in_push_str_arg	CENSUS.TRANSFER	4	0
 rv3_issues/1761_field_assign_then_whole_then_try	CENSUS.TRANSFER	1	0
 rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
 rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
+rv3_issues/1816_letelse_receiver_temp	LANE.R1	1	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0
 rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
 rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0
+scrutinee_literal_temps_954	LANE.R1	1	0
 shadow_match_arm	CENSUS.TRANSFER	1	0
 skip_field_move_fresh_loop_1869	REASSIGN.R1	1	0
 stored_borrow_end_in_arms_997	CENSUS.TRANSFER	1	0
@@ -392,6 +401,7 @@ stored_borrow_holder_moved_990	CENSUS.TRANSFER	1	0
 stored_inputs_1888	CENSUS.TRANSFER	1	0
 stored_ref_var_arg_960	CENSUS.TRANSFER	1	0
 straight_display_windows_1966	CENSUS.TRANSFER	2	0
+straight_display_windows_1966	LANE.R1	1	0
 struct_refilled_partial_drop_1577	G3	1	0
 temporary_drop_early_exit	LANE.R1	1	0
 temporary_drop_if_while_for	JOIN.R1	1	0

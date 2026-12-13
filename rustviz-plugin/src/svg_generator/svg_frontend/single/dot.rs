@@ -313,7 +313,20 @@ impl<'a> Ctx<'a> {
                 // return; }`: its last use on some paths from here only.)
                 let other_paths = qualifier.is_none() && end.holders.iter()
                     .any(|h| !h.live && h.last_at.is_some() && h.last_at == b.at && h.read_on_other_paths);
-                if other_paths && end.leg == b.leg && !macro_edge {
+                // (sp2 C1113: or the qualifier's path reads the holder again,
+                // `if c { let Some(x) = o else { println!("{}", s); return; };
+                // … }` after `let m = &mut *s;`: an end on the `if`'s path
+                // after the let-else's join names a path its `else` is on.)
+                let on_leg = |path: &Vec<(BranchId, usize)>| leg_arms(&end.leg).iter()
+                    .all(|(branch, arm)| path.iter().find(|(b, _)| b == branch).is_none_or(|(_, a)| a == arm));
+                // (Only a qualifier its leg's arms state: a let chain's part,
+                // "If flag is false", is a test no arm records.)
+                let leg_named = end.path.as_ref().is_none_or(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Arm
+                    | crate::facts::draw_model::PathKind::LetElseMatches | crate::facts::draw_model::PathKind::LetElseFails));
+                let other_paths = other_paths || qualifier.is_some() && leg_named && end.holders.iter()
+                    .any(|h| !h.live && h.last_at.is_some() && h.last_at == b.at && h.read_on_other_paths
+                        && h.later_read_arms.as_ref().is_some_and(|paths| paths.iter().any(on_leg)));
+                if other_paths && (end.leg == b.leg || qualifier.is_some()) && !macro_edge {
                     push_meta(&mut lines, &mut metas,
                         format!("On some paths from here, this is the last use of this {what} in {n}."),
                         LineMeta::kind(StmtKind::Plain));
@@ -2573,7 +2586,10 @@ impl<'a> Ctx<'a> {
                     if !kept.contains(&w) { kept.push(w); }
                 }
             }
-            let line = if kind == LoanKind::Unique {
+            let referent = (kind == LoanKind::Unique).then(|| self.unique_capture_referent(&lend_loans)).flatten();
+            let line = if let Some(referent) = referent {
+                hm::closure_reborrows_referent(&by, &referent)
+            } else if kind == LoanKind::Unique {
                 let p = part_phrase_ref.as_ref().map_or_else(|| styled_name_html(part), PlacePhrase::to_html);
                 format!("{p} is captured by a unique immutable borrow in {by} through {n}; other code cannot use {p} while this capture is live")
             } else {
@@ -2606,7 +2622,10 @@ impl<'a> Ctx<'a> {
             PlacePhrase::code(holder_word)
         };
         if kind == LoanKind::Unique {
-            lines.push(format!("{n} is captured by a unique immutable borrow in {}; other code cannot use {n} while this capture is live", unique_holder.to_html()));
+            lines.push(match self.unique_capture_referent(&lend_loans) {
+                Some(referent) => hm::closure_reborrows_referent(&unique_holder.to_html(), &referent),
+                None => format!("{n} is captured by a unique immutable borrow in {}; other code cannot use {n} while this capture is live", unique_holder.to_html()),
+            });
         }
         if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
             if lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind) && staged_branch_result(a).is_some())
@@ -4707,7 +4726,12 @@ impl<'a> Ctx<'a> {
                 // itself: that says what it borrowed, below.)
                 push_end_plain(&mut end_lines, format!("This loan no longer restricts access to {n}."));
             } else if kind == LoanKind::Unique {
-                push_end_plain(&mut end_lines, format!("The unique borrow of {lent} ends; that loan no longer restricts access."));
+                // (Maintainer decision 12-13: a capture through a `&mut`
+                // binding, MIR `&mut (*r)`, is a mutable reborrow of `*r`.)
+                push_end_plain(&mut end_lines, match info.map(|i| i.lender.as_str()).filter(|l| l.starts_with('*')) {
+                    Some(referent) => format!("The mutable reborrow of {} ends; that loan no longer restricts access.", styled_name_html(referent)),
+                    None => format!("The unique borrow of {lent} ends; that loan no longer restricts access."),
+                });
             } else if !matches!(kind, LoanKind::Shared | LoanKind::Mutable) {
                 push_end_plain(&mut end_lines, format!("A borrow of {n} ends here"));
             } else if self.rap.is_ref() {
@@ -6936,7 +6960,7 @@ impl<'a> Ctx<'a> {
                 // from, `if k > 3 { panic!() } else { loop {} }`, the path the
                 // call is on, as `panic_unwinds` names it.)
                 let text = match leaving_arm_label(self.body, self.column_key().places.first(), b.row).filter(|_| !macro_fail) {
-                    Some(label) => format!("On the {} path, {}", hm::escape_tooltip_name(label), lower_first(&text)),
+                    Some(label) => format!("{}, {}", hm::on_arm_path(label, hm::escape_tooltip_name), lower_first(&text)),
                     None => text,
                 };
                 if !lines.contains(&text) { lines.push(text); }
