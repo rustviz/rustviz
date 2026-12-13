@@ -3390,7 +3390,7 @@ impl EffectKind {
 /// Compiler identity of a body. Its path is retained only for the existing
 /// diagnostic schema; equality and ordering use the compiler's DefId.
 #[derive(Clone, Debug)]
-pub(crate) struct BodyId {
+pub struct BodyId {
     def: rustc_hir::def_id::DefId,
     label: String,
 }
@@ -4015,7 +4015,7 @@ impl Default for ModelBoundary {
 
 /// Body-local compiler identity. Display text is emitted only for diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BranchId(pub u32);
+pub struct BranchId(pub u32);
 
 impl std::fmt::Display for BranchId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.0.fmt(f) }
@@ -4057,7 +4057,7 @@ pub(crate) fn branch_key(branch: rustc_hir::HirId) -> BranchId {
 
 /// A compiler path through nested branches. The empty path is the trunk.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Leg(pub Vec<(BranchId, usize)>);
+pub struct Leg(pub Vec<(BranchId, usize)>);
 
 impl Ord for Leg {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -5504,6 +5504,9 @@ pub(crate) struct BodyModel {
     /// Compiler identity even for a body with no arrows or effects.
     #[serde(skip)]
     pub body_id: BodyId,
+    /// Shared MIR topology for mapping per-place arrivals to join edges.
+    #[serde(skip)]
+    pub(crate) arrival_cfg: Option<super::claims::Cfg>,
     /// hfix1 C4: which variables rustc counts as used after each row, and
     /// which hold each loan (`NllRows`).
     #[serde(skip)]

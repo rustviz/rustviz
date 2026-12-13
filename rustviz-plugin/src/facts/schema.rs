@@ -363,7 +363,7 @@ impl DropHow {
 pub struct BodyFacts {
     /// MIR control flow retained for the claim layer, indexed by claims::View.
     #[serde(skip)]
-    pub(crate) cfgs: [Option<super::claims::Cfg>; 4],
+    pub cfgs: [Option<super::claims::Cfg>; 4],
     /// hfix1: which variables rustc's facts count as used after each row,
     /// and which hold each loan (`NllRows`).
     #[serde(skip)]

@@ -37,11 +37,11 @@ use std::collections::BTreeMap;
 
 /// A site: an index into its body's arena (`SiteArena::sites`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-pub(crate) struct SiteId(pub u32);
+pub struct SiteId(pub u32);
 
 /// An edge between two sites of one place (`SiteArena::edges`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-pub(crate) struct EdgeId(pub u32);
+pub struct EdgeId(pub u32);
 
 /// A registered place (`SiteArena::places`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -76,7 +76,7 @@ impl DrawPlace {
 
 /// A reaching definition of a site's place (`Flow`'s fixed point).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct DefinitionId {
+pub struct DefinitionId {
     #[serde(serialize_with = "location")]
     pub at: Location,
     #[serde(serialize_with = "def_kind")]

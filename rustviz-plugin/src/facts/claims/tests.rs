@@ -19,16 +19,16 @@ fn loc(bb: usize, i: usize) -> Location {
 fn point_at(f: &BodyFacts, at: Location) -> Domain {
     Domain {
         body: BodyId::new(f.def_id, f.func.clone()),
-        mark: MarkRef::DotInput(SiteId(0)),
+        mark: MarkRef::DotEffect(SiteId(0)),
         view: View::Runtime,
         window: Window::At,
-        witness: MarkWitness::Point(Cut::Before(at)),
+        witness: MarkWitness::Point(Cut::At(at)),
     }
 }
 
-fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &BodyFacts) + Send) {
+fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &mut BodyFacts) + Send) {
     struct Check<F>(F);
-    impl<F: FnMut(TyCtxt<'_>, &BodyFacts) + Send> rustc_driver::Callbacks for Check<F> {
+    impl<F: FnMut(TyCtxt<'_>, &mut BodyFacts) + Send> rustc_driver::Callbacks for Check<F> {
         fn config(&mut self, c: &mut rustc_interface::Config) {
             c.override_queries = Some(crate::portable::override_queries)
         }
@@ -43,7 +43,7 @@ fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &BodyFacts) + Send) {
                 let mut facts = crate::facts::table::tests::body(&tcx.def_path_str(id), 1, &[], vec![]);
                 facts.def_id = id.to_def_id();
                 facts.cfgs = freeze(tcx, b);
-                self.0(tcx, &facts)
+                self.0(tcx, &mut facts)
             }
             rustc_driver::Compilation::Stop
         }
@@ -87,6 +87,7 @@ fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) 
 }
 #[derive(Default)]
 struct Access {
+    call: bool,
     reads: BTreeSet<Local>,
     write: Option<Local>,
     dead: Option<Local>,
@@ -124,6 +125,7 @@ fn accesses(body: &mir::Body<'_>) -> Accesses {
         let e = map.entry(at).or_default();
         e.visit_terminator(b.terminator(), at);
         if let Term::Call { destination, .. } = b.terminator().kind {
+            e.call = true;
             e.write = destination.as_local()
         }
     }
@@ -134,16 +136,31 @@ fn accesses(body: &mir::Body<'_>) -> Accesses {
 /// alias, drop glue, or loan-liveness claims.
 struct Used<'a>(&'a Accesses, Local);
 impl Monitor for Used<'_> {
-    type S = BTreeSet<Local>;
+    type S = (BTreeSet<Local>, Option<(Local, bool)>);
     fn init(&self) -> Self::S {
-        BTreeSet::new()
+        (BTreeSet::new(), None)
     }
-    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let Cut::At(at) = cut else {
+            return Step::Continue(s.clone());
+        };
+        let mut aliases = s.0.clone();
+        // Call destinations are written only on the return edge.
+        if let Some((l, active)) = s.1 {
+            if matches!(via, Some((_, Normal))) {
+                if active && l == self.1 {
+                    return Step::No;
+                }
+                aliases.remove(&l);
+            }
+        }
         let e = &self.0[&at];
-        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(s)) {
+        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(&aliases)) {
             return Step::Yes;
         }
-        let mut aliases = s.clone();
+        if e.call {
+            return Step::Continue((aliases, e.write.map(|l| (l, ph != Phase::Before))));
+        }
         if let Some(l) = e.write.or(e.dead) {
             if l == self.1 && ph != Phase::Before {
                 return Step::No;
@@ -153,7 +170,7 @@ impl Monitor for Used<'_> {
                 aliases.insert(l);
             }
         }
-        Step::Continue(aliases)
+        Step::Continue((aliases, None))
     }
     fn at_end(&self, _: &Self::S) -> bool {
         false
@@ -163,19 +180,25 @@ impl Monitor for Used<'_> {
 /// are allowed (the two moves of field 2 in three).
 struct Assigned<'a>(&'a Accesses, Local, Vec<Location>);
 impl Monitor for Assigned<'_> {
-    type S = bool;
-    fn init(&self) -> bool {
-        false
+    // A pending call carries the answer on successful return.
+    type S = (bool, Option<bool>);
+    fn init(&self) -> Self::S {
+        (false, None)
     }
-    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let current = if matches!(via, Some((_, Normal))) { s.1.unwrap_or(s.0) } else { s.0 };
         if ph == Phase::Inside {
-            return if *s { Step::Yes } else { Step::No };
+            return if current { Step::Yes } else { Step::No };
         }
-        let e = &self.0[&at];
-        Step::Continue(if e.write.or(e.dead) == Some(self.1) { self.2.contains(&at) } else { *s })
+        let e = &self.0[&cut.at()];
+        if e.write.or(e.dead) != Some(self.1) {
+            return Step::Continue((current, None));
+        }
+        let seed = self.2.contains(&cut.at());
+        Step::Continue(if e.call { (current, Some(seed)) } else { (seed, None) })
     }
-    fn at_end(&self, s: &bool) -> bool {
-        *s
+    fn at_end(&self, s: &Self::S) -> bool {
+        s.0
     }
 }
 /// Reachability in one phase, used for window and history tests.
@@ -185,7 +208,8 @@ impl Monitor for Hit {
     fn init(&self) -> bool {
         false
     }
-    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+        let at = cut.at();
         if self.1 == Phase::Before && ph == Phase::Inside {
             return if *s { Step::Yes } else { Step::No };
         }
@@ -312,7 +336,7 @@ fn b1_marks() {
 fn b1_two_uses_one_row() {
     fixture("rv3_issues/1695_mut_read_then_oneline_if", "run", |f, a| {
         let mut d = point_at(f, loc(1, 6));
-        d.witness = MarkWitness::Union(vec![d.witness, MarkWitness::Point(Cut::Before(loc(5, 2)))]);
+        d.witness = MarkWitness::Union(vec![d.witness, MarkWitness::Point(Cut::At(loc(5, 2)))]);
         let s = solve(f, &d, &Used(a, Local::from_usize(3)), Budget::default());
         expect(&s, vec![vec![edge(2, 4, Case(0))]], vec![vec![edge(2, 4, Otherwise)], vec![]]);
         assert_eq!(s.atoms[2].obs, 1);
@@ -485,7 +509,9 @@ fn model_witnesses() {
                 .find_map(|e| {
                     let mark = MarkRef::Arrival { site: e.to, incoming: e.id };
                     let d = domain(&real, &model, mark, View::Runtime, Window::At);
-                    let MarkWitness::Edge(a, b) = d.witness else { return None };
+                    let MarkWitness::Edge(a, b) = d.witness else {
+                        return None;
+                    };
                     real.cfgs[0].as_ref()?.0.edges(a).any(|(_, t)| t == b).then_some((d, b))
                 })
                 .unwrap();
@@ -511,3 +537,5 @@ fn holder_use_survives_the_call() {
         expect(&solve(f, &d, &Used(a, Local::from_usize(103)), Budget::default()), vec![vec![]], vec![]);
     })
 }
+mod review;
+mod traces;

@@ -25,7 +25,7 @@
 //! write them to as well.
 
 mod body;
-pub(crate) mod claims;
+pub mod claims;
 pub(crate) mod semantics;
 mod borrow_spelling;
 mod control;

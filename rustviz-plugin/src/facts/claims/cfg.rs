@@ -28,6 +28,8 @@ pub(super) struct Block {
     pub exits: Vec<(BranchValue, BasicBlock)>,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
+    /// Switch dependencies still observable at entry, before a kill.
+    pub live: BTreeSet<Local>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Input {
@@ -117,7 +119,14 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             }
             _ => term
                 .successors()
-                .map(|b| (if body[b].is_cleanup && !data.is_cleanup { Unwind } else { Normal }, b))
+                .map(|b| {
+                    let value = match term.kind {
+                        Term::Drop { drop: Some(d), .. } | Term::Yield { drop: Some(d), .. } if d == b => CoroutineDrop,
+                        _ if body[b].is_cleanup && !data.is_cleanup => Unwind,
+                        _ => Normal,
+                    };
+                    (value, b)
+                })
                 .collect(),
         };
         for (i, graph) in blocks.iter_mut().enumerate() {
@@ -125,11 +134,11 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                 .iter()
                 .copied()
                 .filter(|&(v, b)| {
-                    (i == 1 || (v != Imaginary && !body[b].is_cleanup)) && !super::super::rows::is_unreachable(body, b)
+                    i == 1 || (v != Imaginary && !body[b].is_cleanup && !super::super::rows::is_unreachable(body, b))
                 })
                 .collect();
             let cases = edges.iter().filter_map(|(v, _)| if let Case(x) = v { Some(*x) } else { None }).collect();
-            graph.push(Block { steps: steps.clone(), exits, switch, cases });
+            graph.push(Block { steps: steps.clone(), exits, switch, cases, live: BTreeSet::new() });
         }
     }
     loop {
@@ -146,7 +155,36 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
         }
     }
     tracked.retain(|l| !excluded.contains(l));
-    let [runtime, borrowck] = blocks;
+    let [mut runtime, borrowck] = blocks;
+    // Compute backwards through copies as well as around loops. The
+    // switch reads its operand before a move kills it.
+    loop {
+        let mut changed = false;
+        for i in (0..runtime.len()).rev() {
+            let b = &runtime[i];
+            let mut live: BTreeSet<_> =
+                b.exits.iter().flat_map(|(_, t)| runtime[t.index()].live.iter().copied()).collect();
+            for (j, e) in b.steps.iter().enumerate().rev() {
+                let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v));
+                for k in &e.kill {
+                    live.remove(k);
+                }
+                let input = if j + 1 == b.steps.len() { b.switch } else { source };
+                if let Some(Input::Scalar(l) | Input::Tag(l)) = input {
+                    if tracked.contains(&l) {
+                        live.insert(l);
+                    }
+                }
+            }
+            if live != b.live {
+                runtime[i].live = live;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
     let graph = |blocks: Vec<Block>, tracked, runtime| {
         Some(Cfg(Arc::new(Graph {
             loops: natural_loops(&blocks),

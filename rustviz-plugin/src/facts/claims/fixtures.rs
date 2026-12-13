@@ -88,3 +88,139 @@ fn spin(f: fn() -> bool) {
         }
     }
 }
+
+fn phases() {
+    let mut x = 1;
+    x = 2;
+}
+fn complement(x: u8, s: String) {
+    match x {
+        0 => drop(s),
+        1 => drop(s),
+        _ => (),
+    }
+}
+fn bypass(a: bool, b: bool, s: String) {
+    if a {
+        if b {
+            drop(s);
+        }
+    } else {
+        drop(s);
+    }
+}
+fn early(mut x: i32, c: bool, f: fn() -> bool) {
+    let y = x;
+    loop {
+        if f() {
+            x = 2;
+            break;
+        }
+        if f() {
+            break;
+        }
+    }
+    if c {
+        let z = x;
+    }
+}
+fn latch(f: fn() -> u8) {
+    loop {
+        match f() {
+            0 => continue,
+            1 => touch(1),
+            _ => break,
+        }
+    }
+}
+fn forever() {
+    loop {}
+}
+enum Void {}
+enum Maybe {
+    Empty,
+    Dead(Void),
+    Live,
+}
+fn imaginary(x: Maybe, y: Void) {
+    match x {
+        Maybe::Empty => touch(1),
+        Maybe::Dead(_) => match y {},
+        Maybe::Live => touch(2),
+    }
+}
+fn uninhabited(x: Option<Void>, y: Void) {
+    match x {
+        Some(_) => match y {},
+        None => touch(2),
+    }
+}
+fn join(c: bool) -> i32 {
+    let mut x = 1;
+    if c {
+        x = 2;
+    } else {
+        x = 3;
+    }
+    x
+}
+fn many(
+    c0: bool,
+    c1: bool,
+    c2: bool,
+    c3: bool,
+    c4: bool,
+    c5: bool,
+    c6: bool,
+    c7: bool,
+    c8: bool,
+    c9: bool,
+    c10: bool,
+    c11: bool,
+    c12: bool,
+    c13: bool,
+    c14: bool,
+    s: String,
+) {
+    if c0 {}
+    if c1 {}
+    if c2 {}
+    if c3 {}
+    if c4 {}
+    if c5 {}
+    if c6 {}
+    if c7 {}
+    if c8 {}
+    if c9 {}
+    if c10 {}
+    if c11 {}
+    if c12 {}
+    if c13 {}
+    if c14 {}
+    drop(s);
+}
+fn diamonds(f: fn() -> bool, c: bool) {
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if f() {}
+    if c {
+        touch(1);
+    }
+    loop {
+        if f() {
+            break;
+        }
+    }
+}

@@ -3,14 +3,14 @@
 //! Ids are local to this compilation. No dependency on layout or text.
 #![allow(dead_code)] // Consumers land in R-core-b and the family rounds.
 
-pub(crate) use super::draw_model::BodyId;
 /// Ordered draw-model branch/arm pairs. Wording only, never a guard.
-pub(crate) use super::draw_model::Leg;
+pub use super::draw_model::Leg;
+pub use super::draw_model::{
+    sites::{EdgeId, SiteId},
+    BodyId,
+};
 use super::{
-    draw_model::{
-        sites::{EdgeId, SiteId, SiteOrigin},
-        BodyModel,
-    },
+    draw_model::{sites::SiteOrigin, BodyModel},
     BodyFacts, EndProjection, LoanInfo, PlaceId, SegmentPoint,
 };
 use rustc_borrowck::consumers::BorrowIndex;
@@ -53,7 +53,7 @@ pub enum Cut {
     AfterNormal(Location),
 }
 impl Cut {
-    fn at(self) -> Location {
+    pub fn at(self) -> Location {
         match self {
             Self::Before(l) | Self::At(l) | Self::AfterNormal(l) => l,
         }
@@ -70,8 +70,8 @@ pub enum MarkWitness {
     Union(Vec<MarkWitness>),
 }
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary
-/// edges and MIR unwind successors into cleanup. Neither traverses dead
-/// bookkeeping leading to Unreachable. Unwind (cleanup) and DropElab
+/// edges and MIR unwind successors into cleanup, including paths ending
+/// in Unreachable. Only Runtime excludes dead bookkeeping. Unwind (cleanup) and DropElab
 /// (post-elaboration normal drops) are reserved, unavailable until fam-4.
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,37 +97,84 @@ pub struct Domain {
     pub witness: MarkWitness,
 }
 
-/// Resolve only compiler-backed sites. Derived sites may name their source.
-fn point(model: &BodyModel, mut id: SiteId) -> Option<SegmentPoint> {
-    for _ in 0..model.sites.sites.len() {
-        match model.sites.sites.get(id.0 as usize)?.origin {
-            SiteOrigin::Mir { point, .. } | SiteOrigin::Terminal { point, .. } | SiteOrigin::Point { point, .. } => {
-                return Some(point)
+/// A derived site copies a value, not a location.
+fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
+    match model.sites.sites.get(id.0 as usize)?.origin {
+        SiteOrigin::Mir { point, .. } | SiteOrigin::Terminal { point, .. } | SiteOrigin::Point { point, .. } => {
+            Some(point)
+        }
+        SiteOrigin::Control { point, .. } => point,
+        SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
+            let o = &model.effect_ids.get(effect.0 as usize)?.0.occurrence;
+            if o.exit.is_some() {
+                return None;
             }
-            SiteOrigin::Control { point, .. } => return point,
-            SiteOrigin::Derived { of: Some(src), .. } => id = src,
-            SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
-                let o = &model.effect_ids.get(effect.0 as usize)?.0.occurrence;
-                if o.exit.is_some() {
-                    return None;
+            Some(match o.successor {
+                Some(to) => SegmentPoint::Edge { from: o.at, to },
+                None => SegmentPoint::Before(o.at),
+            })
+        }
+        _ => None,
+    }
+}
+fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
+    use SegmentPoint::*;
+    let p = point(model, id)?;
+    let at = match p {
+        Before(l) | After(l) => l,
+        Edge { .. } => return None,
+    };
+    // An effect has an input and an output. A control/terminal or
+    // stand-alone point already names a particular side.
+    let after = match model.sites.get(id).origin {
+        SiteOrigin::Control { .. } | SiteOrigin::Point { .. } | SiteOrigin::Terminal { .. } => {
+            matches!(p, After(_))
+        }
+        _ => out,
+    };
+    Some(if after { Cut::AfterNormal(at) } else { Cut::Before(at) })
+}
+/// Follow real paths from the source to the first entry of the destination
+/// block. A join can have several incoming terminators from the same arm.
+/// Never turn a draw-model adjacency into a fictitious single MIR step.
+fn arrival(cfg: &Cfg, from: SegmentPoint, target: Location) -> Option<MarkWitness> {
+    use SegmentPoint::*;
+    let start = match from {
+        Edge { from, to } if to == target || to.block == target.block => return Some(MarkWitness::Edge(from, to)),
+        Edge { to, .. } => to,
+        Before(l) | After(l) => l,
+    };
+    if start.block == target.block && start.statement_index < target.statement_index {
+        return Some(MarkWitness::Edge(Location { statement_index: target.statement_index - 1, ..target }, target));
+    }
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![start.block];
+    let mut edges = vec![];
+    while let Some(bb) = stack.pop() {
+        if !seen.insert(bb) {
+            continue;
+        }
+        let block = &cfg.0.blocks[bb.index()];
+        let at = Location { block: bb, statement_index: block.steps.len() - 1 };
+        for (_, to) in cfg.successors(at) {
+            if to.block == target.block {
+                if !edges.contains(&MarkWitness::Edge(at, to)) {
+                    edges.push(MarkWitness::Edge(at, to))
                 }
-                return Some(match o.successor {
-                    Some(to) => SegmentPoint::Edge { from: o.at, to },
-                    None => SegmentPoint::Before(o.at),
-                });
+            } else {
+                stack.push(to.block)
             }
-            _ => return None,
         }
     }
-    None
+    match edges.len() {
+        0 => None,
+        1 => edges.pop(),
+        _ => Some(MarkWitness::Union(edges)),
+    }
 }
 fn locate(model: &BodyModel, mark: MarkRef) -> Option<MarkWitness> {
     use MarkRef::*;
     use SegmentPoint::*;
-    let loc = |id| match point(model, id)? {
-        Before(l) | After(l) => Some(l),
-        Edge { .. } => None,
-    };
     Some(match mark {
         DotInput(s) | DotEffect(s) | DotOutput(s) => match point(model, s)? {
             Edge { from, to } => MarkWitness::Edge(from, to),
@@ -144,15 +191,11 @@ fn locate(model: &BodyModel, mark: MarkRef) -> Option<MarkWitness> {
             }
             match point(model, site)? {
                 Edge { from, to } => MarkWitness::Edge(from, to),
-                Before(to) | After(to) => match point(model, edge.from)? {
-                    Edge { from, to: t } if t == to => MarkWitness::Edge(from, to),
-                    Before(from) | After(from) => MarkWitness::Edge(from, to),
-                    _ => return None,
-                },
+                Before(to) | After(to) => arrival(model.arrival_cfg.as_ref()?, point(model, edge.from)?, to)?,
             }
         }
         Stroke { from, to, .. } => {
-            MarkWitness::Span { from: vec![Cut::AfterNormal(loc(from)?)], to: vec![Cut::Before(loc(to)?)] }
+            MarkWitness::Span { from: vec![boundary(model, from, true)?], to: vec![boundary(model, to, false)?] }
         }
         Arrow(id) => MarkWitness::Point(Cut::At(model.arrow_records.get(id.0 as usize)?.at?)),
         _ => return None,
@@ -193,15 +236,35 @@ pub enum BranchValue {
     Real,
     Imaginary,
     Normal,
+    /// Cancellation successor of a coroutine suspension or async drop.
+    CoroutineDrop,
     Unwind,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Guard {
-    Edge { epoch: Epoch, at: Location, value: BranchValue },
+    Edge {
+        epoch: Epoch,
+        at: Location,
+        value: BranchValue,
+    },
+    /// This test was bypassed, for example by a nonterminating loop.
+    /// Does not contradict either outcome for naming purposes.
+    Skipped {
+        epoch: Epoch,
+        at: Location,
+    },
     EnteredInitial(LoopId),
     EnteredBackedge(LoopId),
-    LatchAgain { lp: LoopId, visit: Visit },
-    LatchExit { lp: LoopId, visit: Visit, at: Location, value: BranchValue },
+    LatchAgain {
+        lp: LoopId,
+        visit: Visit,
+    },
+    LatchExit {
+        lp: LoopId,
+        visit: Visit,
+        at: Location,
+        value: BranchValue,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atom {
@@ -234,9 +297,8 @@ impl Default for Budget {
     }
 }
 
-/// One step per MIR location. Inside marks the selected instruction
-/// (even for AfterNormal, restricted to successful continuations), the
-/// destination of an Edge, or each instruction in a span [out,in).
+/// Relative to the selected observation. A Before or AfterNormal start
+/// gets an Inside notification even in an otherwise empty interval.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Phase {
     Before,
@@ -248,13 +310,18 @@ pub enum Step<S> {
     No,
     Continue(S),
 }
-/// Finite per query. via identifies the incoming transition. A verdict
+/// Only At executes a MIR instruction. Before and AfterNormal are extra
+/// notifications at the selected boundary. For AfterNormal, via is the
+/// successful outgoing edge, otherwise it is the incoming edge. A point
+/// has one Inside step. A span also includes the effects up to (excluding
+/// Before, including At or successful AfterNormal) its first stop.
+/// A verdict
 /// sticks, including before the selected visit. at_end must be invariant
 /// along an undecided cycle (e.g. a pending eventual use defaults false).
 pub trait Monitor {
     type S: Eq + std::hash::Hash + Clone;
     fn init(&self) -> Self::S;
-    fn step(&self, at: Location, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S>;
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S>;
     fn at_end(&self, s: &Self::S) -> bool;
 }
 
