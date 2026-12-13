@@ -65095,7 +65095,9 @@ fn contract_release_obligations_follow_end_occurrences_r1() {
     };
     let has = |reqs: &[(String, Vec<String>)], rule: &str, arg: Option<&str>| reqs.iter()
         .any(|(r, args)| r == rule && arg.is_none_or(|a| args.iter().any(|x| x == a)));
-    assert!(has(&required("borrow_end_nll", "n", 58), "REL.H2", None), "n's last use at L58");
+    // (r57k2: L58 is no last use of n: `rb = &mut n` there, and rb reads n's
+    // reference at L60, `println!("{}", rb)`; so n's L58 mark owes none.)
+    assert!(!has(&required("borrow_end_nll", "n", 58), "REL.H2", None), "n is read through rb at L60");
     assert!(!has(&required("borrow_end_nll", "n", 60), "REL.H1", None), "n is dead at L60");
     assert!(has(&required("borrow_end_nll", "z", 60), "REL.R2", Some("n")), "z's end names n");
     assert!(has(&required("rv3_release_occurrences", "r", 22), "REL.H1", None), "r acts on L22");
@@ -65779,10 +65781,13 @@ fn single_l1_mixed_loan_ends_keep_their_paths() {
 /// Taking &value before g() is E0502; after g() rustc accepts it.
 #[test]
 fn single_l1_returned_closure_preserves_the_continued_loan() {
+    // (r57k2: the closure g holds a borrow of x itself and reads x through
+    // it when `g()` runs at L154 (`let _shared = &x; *x = true;`), so x
+    // doesn't stop using its reference at L150, nor is L150 its last use.)
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     check_review_tip(&svg, "x@L150:dot:",
-        &["unique immutable borrow", "other code cannot use x", "x stops using", "borrow continues"],
-        &["x's mutable borrow ends", "x's unique borrow ends"]);
+        &["unique immutable borrow", "other code cannot use x", "x still holds its mutable reference", "borrow continues"],
+        &["x's mutable borrow ends", "x's unique borrow ends", "x stops using", "This is the last use of this reference in x"]);
 }
 
 #[test]
@@ -77158,14 +77163,16 @@ fn trim1_drops_redundant_held_this_borrow() {
     // Own-column holder end + last use on aliasing1 a@L6: a's own borrow end
     // already names a and x; dropping "a held this borrow." also leaves only
     // one unexplained loan (a's borrow by b) so its "For the …:" prefix goes too.
+    // (r57k2: "a was last used at L4 on this path." is gone: `b = &a`,
+    // `c = &b` and `**c` at L6 read a's reference through them.)
     let aliasing1 = run_with_local_backend("aliasing1").timeline_panel_string();
     check_review_tip(&aliasing1, "a@L6:dot:",
         &["a's immutable borrow ends; this is the borrow of x.",
-          "a was last used at L4 on this path.",
           "a is no longer immutably borrowed.",
           "This borrow ends when println! returns.",
           "b held this borrow."],
-        &["a held this borrow.",
+        &["a was last used at L4 on this path.",
+          "a held this borrow.",
           "For the shared borrow of x made at L3:",
           "For the shared borrow of a made at L4:"]);
     // Control: x@L6 has no other sentence naming a, so "a held this borrow." stays.
@@ -78988,9 +78995,13 @@ fn txfix18_c087_call_borrow_named_by_its_place() {
 fn txfix18_c098_moved_reference_not_said_unused() {
     // (intR49: geo10, on the line since intR48, states the `break`'s move on its own
     // row, L10, where MIR moves a; the sentence moved there with it. Same claim.)
+    // (r57k2 C2357: neither is said any more: on the paths where a.0 still
+    // holds its reference, `impl Drop for D` reads it (`println!("{}",
+    // self.0)`) when a is dropped, a use after L10.)
     cn2_pin("vfix14a2_nc5_break_if_value", "a.0@L10:dot",
-        &["On the paths where a.0 still holds its reference after this point, that reference is not used again"],
-        &["The reference a.0 holds is not used after this point"]);
+        &["a.0's reference is moved with a into the loop's value"],
+        &["The reference a.0 holds is not used after this point",
+          "On the paths where a.0 still holds its reference after this point, that reference is not used again"]);
 }
 
 // txfix20 class A (Astra v3 i47 C009, C038; s5 C021): a loan made on some of
@@ -80541,4 +80552,108 @@ fn r57k1_alternatives_of_a_pattern_only() {
     // (Control: each alternative moves its own part.)
     let tips = timeline_tooltips(&run_with_local_backend("or_pattern_if_let_different_values_else").timeline_panel_string());
     assert!(tips.iter().any(|t| t.contains("is moved to x, depending on which alternative of the pattern matches")), "{tips:?}");
+}
+
+// r57k2 B1 (tri57 C548, C1966, …): a holder whose value at the end carries
+// the loan on some paths only (`let mut r = &t; if … { r = &s; … }` before
+// `println!("{}", r)`; MIR `_4 = move _9` from `_10 = &_1` on the If path).
+// rustc accepts `drop(t)` right after `r = &s` inside the arm, so on that
+// path r doesn't use t's borrow; it does only where it still holds `&t`.
+#[test]
+fn r57k2_b1_last_use_by_a_holder_that_holds_it_on_some_paths() {
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_after_603").timeline_panel_string();
+    check_review_tip(&svg, "t@L11:dot", &["r uses this borrow for the last time here on the paths where it holds it."],
+        &["r uses this borrow for the last time here."]);
+    let svg = run_with_local_backend("rv3_option_holder_title_1880").timeline_panel_string();
+    check_review_tip(&svg, "a@L51:dot", &["q uses this borrow for the last time here on the paths where it holds it."],
+        &["q uses this borrow for the last time here."]);
+}
+
+// r57k2 B1 (C533, C2358): a reference field of a value whose type has a
+// destructor (`impl Drop for Guard { … println!("{}", self.0) }`) is read
+// by that destructor when the value is dropped (MIR `drop((_3.0: Guard))`
+// on the paths where it is still initialized): it is used after L39.
+#[test]
+fn r57k2_b1_destructor_reads_the_reference_field() {
+    let svg = run_with_local_backend("drop_paths_1904").timeline_panel_string();
+    forbid_on(&svg, "p.taken.0@L39", &["is not used after this point"]);
+    let svg = run_with_local_backend("vfix14a2_nc5_break_two_calls").timeline_panel_string();
+    forbid_on(&svg, "a.0@L8:dot", &["The reference a.0 holds is not used after this point"]);
+}
+
+// r57k2 B1 (C1286): `let r = &*m;` (L4) before `if n > 5 { drop(m); return; }`:
+// m is read again at L7 on the If path (MIR `_10 = move _2`), so L4 is m's
+// last use only on the other path.
+#[test]
+fn r57k2_b1_last_use_before_a_fork_that_reads_it_again() {
+    let svg = run_with_local_backend("move_in_diverging_arm_reborrow_1537").timeline_panel_string();
+    check_review_tip(&svg, "m@L4:dot", &["On some paths from here, this is the last use of this reference in m."],
+        &["This is the last use of this reference in m on this path."]);
+}
+
+// r57k2 B1 (C1185): the caller's loan is held by xs and by x (`for x in xs`);
+// x reads it at L5 (`panic!("{}", x)`), after xs's last use at L3.
+#[test]
+fn r57k2_b1_another_holder_reads_the_loan_later() {
+    let svg = run_with_local_backend("loop_panic_exhaustion_1884").timeline_panel_string();
+    forbid_on(&svg, "x@L5:dot", &["This borrow was last used at L3 by xs"]);
+}
+
+// r57k2 B1 (C1866): `r = &t;` at L5 is never read (rustc: "value assigned to
+// `r` is never read"), so on the If path r isn't used again.
+#[test]
+fn r57k2_b1_dead_loan_note_for_a_repoint_never_read() {
+    let svg = run_with_local_backend("rv3_issues/1740_repoint_arm_uses_lender_first").timeline_panel_string();
+    check_review_tip(&svg, "s@L4:dot", &["r isn't used again, so r's borrow of s is already over here"],
+        &["is given a new reference on line 5 before it is used again"]);
+}
+
+// r57k2 B1 (C810): `if c { o3.inner = mk(&t3); … }`: on the false path
+// o3.inner.r keeps `&s3` (MIR bb27 skips the store) and never borrows t3.
+#[test]
+fn r57k2_b1_held_on_the_paths_that_gave_it() {
+    let svg = run_with_local_backend("field_write_in_arm_end_659").timeline_panel_string();
+    check_review_tip(&svg, "t3@L38:dot", &["o3.inner.r held this borrow on the paths that gave it this borrow."],
+        &["o3.inner.r held this borrow."]);
+}
+
+// r57k2 B1 (C1770): `let v = if flag { Some(r) } else { Some(&s) };` with
+// `r: &String = &mut s`: only the If arm's shared reference is made from the
+// mutable borrow (MIR bb3 `_8 = &_2` on the Else arm).
+#[test]
+fn r57k2_b1_shared_reference_from_a_mutable_borrow_on_some_paths() {
+    let svg = run_with_local_backend("rv3_issues/1662_arms_mixed_kinds_one_lender").timeline_panel_string();
+    check_review_tip(&svg, "v@L5:dot", &["v relied on it on the paths that made its reference from it"],
+        &["the mutable borrow it relies on ends"]);
+}
+
+// r57k2 B5a (C258, C1574): a store into the component inside the stroke's
+// rows: `o.inner.r = &b;` (L25, MIR `((_3.0: H<'_>).0: &String) = move _7`)
+// and `rh.r = &t;` through `rh = &mut hold` (L32).
+#[test]
+fn r57k2_b5a_stored_reference_overwritten_inside_the_stroke() {
+    let svg = run_with_local_backend("borrow_field_overwrite_direct").timeline_panel_string();
+    check_review_tip(&svg, "o.inner@L24-26:line", &["The reference stored in o.inner.r refers to a; from L25 it refers to b"], &[]);
+    // (The false base text, the whole stroke said to refer to a.)
+    assert!(!rv_elements(&svg, "o.inner@L24-26:line").iter().any(|(_, tip, ..)| tip.ends_with("The reference stored in o.inner.r refers to a")));
+    let svg = run_with_local_backend("ref_write_through_local_mut_ref_1361").timeline_panel_string();
+    check_review_tip(&svg, "hold@L31-33:line", &["The reference stored in hold.r refers to s; from L32 it refers to t"], &[]);
+    assert!(!rv_elements(&svg, "hold@L31-33:line").iter().any(|(_, tip, ..)| tip.ends_with("The reference stored in hold.r refers to s")));
+}
+
+// r57k2 F7 (C387, C1742) and B1 (C1538, C2205): a holder borrowed itself
+// after its last read (`let g = || f();` captures &f, `f` called through g
+// at L8; `let rd2 = &rd;` read through rd2 at L27; the closure's unique
+// borrow of r used when f runs at L8): that read is no last use.
+#[test]
+fn r57k2_f7_holder_read_later_through_a_borrow_of_it() {
+    let svg = run_with_local_backend("closure_value_not_resource").timeline_panel_string();
+    check_review_tip(&svg, "f@L7:dot", &["f still holds this reference, and a borrow of f still in use can reach that reference through f"],
+        &["This is the last use of this value in f", "f stops using this reference"]);
+    let svg = run_with_local_backend("rv3_issues/1627_closure_unique_capture_of_mut_ref").timeline_panel_string();
+    forbid_on(&svg, "r@L8:dot", &["r was last used at L4"]);
+    let svg = run_with_local_backend("reborrow_kinds").timeline_panel_string();
+    forbid_on(&svg, "rd@L26:dot", &["This is the last use of this reference in rd"]);
+    let svg = run_with_local_backend("stored_borrow_sharers_974").timeline_panel_string();
+    forbid_on(&svg, "y@L50:dot", &["This is the last use of this reference in y"]);
 }

@@ -28,11 +28,16 @@ impl PartialEq for Live {
 impl Eq for Live {}
 
 pub(crate) struct Liveness<'mir, 'tcx> {
+    tcx: TyCtxt<'tcx>,
     body: &'mir Body<'tcx>,
     live: ResultsCursor<'mir, 'tcx, MaybeLiveLocals>,
     loans: ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>,
     /// Base local of each loan's borrowed place, by loan index.
     lenders: Vec<Local>,
+    /// r57k2: each loan's borrowed place is a whole local (`&r`, `&mut r`,
+    /// a closure's capture of `r` itself) and its reference isn't a match
+    /// guard's (`RefForGuard`) or a `match`'s fake borrow, by loan index.
+    whole: Vec<bool>,
     /// Per field slot, the locations from which `field_read_later`'s walk
     /// reaches a read before a kill: computed once, as every boundary of
     /// the body asks.
@@ -43,10 +48,16 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
     pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'mir Body<'tcx>, bwf: &'mir BodyWithBorrowckFacts<'tcx>) -> Self {
         let borrows = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set);
         Self {
+            tcx,
             body,
             live: MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             loans: borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             lenders: bwf.borrow_set.location_map().values().map(|borrow| borrow.borrowed_place().local).collect(),
+            // (Not a match guard's own reference to its binding,
+            // `RefForGuard`: only the guard reads through it.)
+            whole: bwf.borrow_set.location_map().values().map(|borrow| borrow.borrowed_place().projection.is_empty()
+                && !matches!(borrow.kind(), rustc_middle::mir::BorrowKind::Fake(_))
+                && !body.local_decls[borrow.assigned_place().local].is_ref_for_guard()).collect(),
             field_readable: Default::default(),
         }
     }
@@ -65,6 +76,55 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             if after { self.loans.seek_after_primary_effect(at) } else { self.loans.seek_before_primary_effect(at) }
             lent(&mut self.loans)
         })
+    }
+
+    /// r57k2: a loan of the local itself (`let rd2 = &rd;`, a closure that
+    /// captures `r` by reference) is in scope after `read` and, on some
+    /// path on from it, still in scope at a location on another row than
+    /// `read`'s: what holds that loan can read the local's value through it
+    /// later. (A call's own borrow of the local, `println!("{}", q)`'s, is
+    /// over within the row.)
+    /// Only on the end's own path: a location from which the end (`at`) is
+    /// reached, or one its edge (`succ`) leads to; for an end on one edge
+    /// of a switch (`edge_only`), only past that edge (before the switch a
+    /// loan can be in scope for another edge's sake).
+    pub(crate) fn lent_itself_beyond(&mut self, local: Local, read: Location, at: Location, succ: Option<Location>, edge_only: bool,
+        row: &dyn Fn(Location) -> usize) -> bool {
+        let (lenders, whole) = (&self.lenders, &self.whole);
+        self.loans.seek_after_primary_effect(read);
+        let mine: std::collections::BTreeSet<_> = self.loans.get().iter()
+            .filter(|loan| lenders.get(loan.index()) == Some(&local) && whole.get(loan.index()) == Some(&true)).collect();
+        if mine.is_empty() { return false; }
+        let body = self.body;
+        let next = |l: Location| -> Vec<Location> {
+            let data = &body[l.block];
+            if l.statement_index < data.statements.len() { vec![l.successor_within_block()] }
+            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+        };
+        let preds = body.basic_blocks.predecessors();
+        let prev = |l: Location| -> Vec<Location> {
+            if l.statement_index > 0 { vec![Location { block: l.block, statement_index: l.statement_index - 1 }] }
+            else { preds[l.block].iter().map(|&p| body.terminator_loc(p)).collect() }
+        };
+        let walk = |from: Vec<Location>, step: &dyn Fn(Location) -> Vec<Location>| {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut work = from;
+            while let Some(l) = work.pop() { if seen.insert(l) { work.extend(step(l)); } }
+            seen
+        };
+        let to_end = if edge_only { Default::default() } else { walk(vec![at], &prev) };
+        let after_end = walk(succ.into_iter().collect(), &next);
+        let home = row(read);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut work = next(read);
+        while let Some(l) = work.pop() {
+            if !seen.insert(l) || !to_end.contains(&l) && !after_end.contains(&l) { continue; }
+            self.loans.seek_before_primary_effect(l);
+            if !self.loans.get().iter().any(|loan| mine.contains(&loan)) { continue; }
+            if row(l) != home { return true; }
+            work.extend(next(l));
+        }
+        false
     }
 
     /// The local's current value is read later on some path from the
@@ -89,10 +149,21 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
     /// before anything stores into the slot or a place it is part of, or
     /// ends the local's storage. (Rustc's liveness is per local: a sibling
     /// field's later read keeps the local live, not this field.) A drop is
-    /// no read: it uses no reference the slot holds.
+    /// no read: it uses no reference the slot holds, unless (r57k2 B1) it
+    /// drops a value the slot is part of whose type, or the type of a part
+    /// between it and the slot, has a destructor (`impl Drop for Guard`
+    /// reading `self.0`): that destructor gets the slot's reference, and
+    /// the borrow checker counts the drop as a use of it.
     pub(crate) fn field_read_later(&mut self, slot: Place<'tcx>, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {
         use rustc_middle::mir::visit::{PlaceContext, MutatingUseContext, NonUseContext, Visitor};
         let body = self.body;
+        let tcx = self.tcx;
+        // (Per prefix length of the slot's projection, the slot excluded:
+        // whether the part there has a destructor of its own.)
+        let dtor_at: Vec<bool> = (0..slot.projection.len()).map(|k| {
+            let ty = Place::ty_from(slot.local, &slot.projection[..k], body, tcx).ty;
+            ty.ty_adt_def().is_some_and(|adt| adt.has_dtor(tcx) && !adt.is_manually_drop() && !adt.is_box())
+        }).collect();
         // (Projections compared without their types: the slot's and the
         // body's field types can name different region variables.)
         let kinds = |p: &Place<'tcx>| p.projection.iter().map(|e| e.kind()).collect::<Vec<_>>();
@@ -104,7 +175,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         // Per location: whether it reads an overlapping place, and whether
         // it overwrites the slot (a store into the slot or a place it is
         // part of, or the end of the local's storage).
-        struct Uses<'a, 'tcx> { overlaps: &'a dyn Fn(&Place<'tcx>) -> bool, slot: Place<'tcx>, reads: bool, kills: bool }
+        struct Uses<'a, 'tcx> { overlaps: &'a dyn Fn(&Place<'tcx>) -> bool, slot: Place<'tcx>, dtor_at: &'a [bool], reads: bool, kills: bool }
         impl<'tcx> Visitor<'tcx> for Uses<'_, 'tcx> {
             fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, _: Location) {
                 if !(self.overlaps)(place) { return; }
@@ -112,6 +183,8 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                 match context {
                     PlaceContext::MutatingUse(MutatingUseContext::Store | MutatingUseContext::Call | MutatingUseContext::AsmOutput
                         | MutatingUseContext::SetDiscriminant) if covers => self.kills = true,
+                    PlaceContext::MutatingUse(MutatingUseContext::Drop) if covers
+                        && self.dtor_at[place.projection.len()..].iter().any(|&d| d) => self.reads = true,
                     PlaceContext::MutatingUse(MutatingUseContext::Drop) | PlaceContext::NonUse(_) => {}
                     _ => self.reads = true,
                 }
@@ -121,7 +194,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             }
         }
         let at = |loc: Location| {
-            let mut v = Uses { overlaps: &overlaps, slot, reads: false, kills: false };
+            let mut v = Uses { overlaps: &overlaps, slot, dtor_at: &dtor_at, reads: false, kills: false };
             let data = &body[loc.block];
             if let Some(stmt) = data.statements.get(loc.statement_index) { v.visit_statement(stmt, loc); }
             else { v.visit_terminator(data.terminator(), loc); }
