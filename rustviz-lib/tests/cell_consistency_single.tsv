@@ -5,6 +5,7 @@
 # intR51 (d46r1, d46r2, txfix21) The cell consistency rows are unchanged.
 # intR53 (txfix23, txfix24) Cell consistency rows unchanged after regeneration.
 # intR54 (txfix25, txfix26) Cell consistency rows unchanged after regeneration.
+# intR58 (r57k3, r57k6, r57k5, r57k4, r57k1, r57k2) Cell consistency rows unchanged after regeneration.
 let_else_exit_drops_906	looped	w	exit-end-off-lane	B	54	[96.1/28.0]x0	
 match_guard_assigns_moved_603	main	z	cell-without-stroke	G	6	[24.1]	24.1
 return_if_value	either	b	cell-without-stroke	A	7	[]x0	
