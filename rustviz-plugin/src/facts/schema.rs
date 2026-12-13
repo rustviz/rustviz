@@ -361,6 +361,9 @@ impl DropHow {
 
 #[derive(Serialize)]
 pub struct BodyFacts {
+    /// MIR control flow retained for the claim layer, indexed by claims::View.
+    #[serde(skip)]
+    pub(crate) cfgs: [Option<super::claims::Cfg>; 4],
     /// hfix1: which variables rustc's facts count as used after each row,
     /// and which hold each loan (`NllRows`).
     #[serde(skip)]
@@ -496,7 +499,7 @@ pub struct BodyFacts {
     #[serde(skip)]
     pub uniform_option_refs: BTreeMap<String, bool>,
     pub switches: Vec<SwitchExit>,
-    pub loans: Vec<LoanInfo>,
+    pub loans: super::claims::LoanTable,
     /// Storage and item transfers of compiler-lowered for loops.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub iterators: Vec<IteratorStorage>,

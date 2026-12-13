@@ -2613,6 +2613,7 @@ pub fn body_facts<'tcx>(
     };
     let _ = &residual_sites;
     BodyFacts {
+        cfgs: super::claims::freeze(tcx, body),
         nll_rows,
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes: events_data.writes,

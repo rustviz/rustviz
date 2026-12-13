@@ -5501,6 +5501,9 @@ pub(crate) struct InventoryTransfer {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    /// Compiler identity even for a body with no arrows or effects.
+    #[serde(skip)]
+    pub body_id: BodyId,
     /// hfix1 C4: which variables rustc counts as used after each row, and
     /// which hold each loan (`NllRows`).
     #[serde(skip)]

@@ -1,0 +1,513 @@
+//! Test-only clients. Run the full corpus with
+//! cargo test -p rustviz-plugin --lib claims::tests::differential -- --ignored --nocapture
+use super::*;
+use rustc_middle::{
+    mir::{
+        self,
+        visit::{PlaceContext, Visitor},
+        StatementKind as St, TerminatorKind as Term,
+    },
+    ty::TyCtxt,
+};
+use std::{collections::BTreeMap, path::PathBuf, sync::OnceLock};
+use BranchValue::*;
+mod differential;
+
+fn loc(bb: usize, i: usize) -> Location {
+    Location { block: BasicBlock::from_usize(bb), statement_index: i }
+}
+fn point_at(f: &BodyFacts, at: Location) -> Domain {
+    Domain {
+        body: BodyId::new(f.def_id, f.func.clone()),
+        mark: MarkRef::DotInput(SiteId(0)),
+        view: View::Runtime,
+        window: Window::At,
+        witness: MarkWitness::Point(Cut::Before(at)),
+    }
+}
+
+fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &BodyFacts) + Send) {
+    struct Check<F>(F);
+    impl<F: FnMut(TyCtxt<'_>, &BodyFacts) + Send> rustc_driver::Callbacks for Check<F> {
+        fn config(&mut self, c: &mut rustc_interface::Config) {
+            c.override_queries = Some(crate::portable::override_queries)
+        }
+        fn after_analysis<'tcx>(
+            &mut self,
+            _: &rustc_interface::interface::Compiler,
+            tcx: TyCtxt<'tcx>,
+        ) -> rustc_driver::Compilation {
+            let _session = crate::portable::SessionGuard;
+            for id in crate::facts::body_owners(tcx, &|_| true) {
+                let b = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
+                let mut facts = crate::facts::table::tests::body(&tcx.def_path_str(id), 1, &[], vec![]);
+                facts.def_id = id.to_def_id();
+                facts.cfgs = freeze(tcx, b);
+                self.0(tcx, &facts)
+            }
+            rustc_driver::Compilation::Stop
+        }
+    }
+    static SYSROOT: OnceLock<String> = OnceLock::new();
+    let sysroot = SYSROOT.get_or_init(|| {
+        String::from_utf8(std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap().stdout)
+            .unwrap()
+    });
+    let args = [
+        "rustc",
+        path.to_str().unwrap(),
+        "--crate-name",
+        "fixture",
+        "--sysroot",
+        sysroot.trim(),
+        "--edition=2024",
+        "--crate-type=lib",
+        "-Awarnings",
+        "-Zmir-opt-level=0",
+        "-Zmaximal-hir-to-mir-coverage",
+    ]
+    .map(str::to_owned);
+    rustc_driver::run_compiler(&args, &mut Check(check))
+}
+fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) + Send) {
+    let mut found = false;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if path.is_empty() {
+        "src/facts/claims/fixtures.rs".into()
+    } else {
+        format!("tests/{path}.rs")
+    });
+    compile(path, |tcx, f| {
+        if f.func == name {
+            found = true;
+            let body = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+            check(f, &accesses(body))
+        }
+    });
+    assert!(found, "missing body {name}");
+}
+#[derive(Default)]
+struct Access {
+    reads: BTreeSet<Local>,
+    write: Option<Local>,
+    dead: Option<Local>,
+    address: Option<Local>,
+}
+type Accesses = BTreeMap<Location, Access>;
+impl<'tcx> Visitor<'tcx> for Access {
+    fn visit_local(&mut self, l: Local, cx: PlaceContext, _: Location) {
+        if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
+            self.reads.insert(l);
+        }
+    }
+}
+fn accesses(body: &mir::Body<'_>) -> Accesses {
+    let mut map = Accesses::new();
+    for (bb, b) in body.basic_blocks.iter_enumerated() {
+        for (i, s) in b.statements.iter().enumerate() {
+            let at = loc(bb.index(), i);
+            let e = map.entry(at).or_default();
+            match &s.kind {
+                St::Assign(a) => {
+                    e.visit_statement(s, at);
+                    e.write = a.0.as_local();
+                    if let mir::Rvalue::Ref(_, _, p) = a.1 {
+                        e.address = p.as_local()
+                    }
+                }
+                St::StorageDead(l) | St::StorageLive(l) => e.dead = Some(*l),
+                St::SetDiscriminant { place, .. } => e.dead = place.as_local(),
+                St::Intrinsic(_) => e.visit_statement(s, at),
+                _ => {}
+            }
+        }
+        let at = body.terminator_loc(bb);
+        let e = map.entry(at).or_default();
+        e.visit_terminator(b.terminator(), at);
+        if let Term::Call { destination, .. } = b.terminator().kind {
+            e.write = destination.as_local()
+        }
+    }
+    map
+}
+/// Does this local have another MIR read before replacement or storage
+/// death? Also track direct holders of &local (C2205). No transitive
+/// alias, drop glue, or loan-liveness claims.
+struct Used<'a>(&'a Accesses, Local);
+impl Monitor for Used<'_> {
+    type S = BTreeSet<Local>;
+    fn init(&self) -> Self::S {
+        BTreeSet::new()
+    }
+    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let e = &self.0[&at];
+        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(s)) {
+            return Step::Yes;
+        }
+        let mut aliases = s.clone();
+        if let Some(l) = e.write.or(e.dead) {
+            if l == self.1 && ph != Phase::Before {
+                return Step::No;
+            }
+            aliases.remove(&l);
+            if e.address == Some(self.1) {
+                aliases.insert(l);
+            }
+        }
+        Step::Continue(aliases)
+    }
+    fn at_end(&self, _: &Self::S) -> bool {
+        false
+    }
+}
+/// Last whole-local assignment at join entry. Multiple equivalent seeds
+/// are allowed (the two moves of field 2 in three).
+struct Assigned<'a>(&'a Accesses, Local, Vec<Location>);
+impl Monitor for Assigned<'_> {
+    type S = bool;
+    fn init(&self) -> bool {
+        false
+    }
+    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+        if ph == Phase::Inside {
+            return if *s { Step::Yes } else { Step::No };
+        }
+        let e = &self.0[&at];
+        Step::Continue(if e.write.or(e.dead) == Some(self.1) { self.2.contains(&at) } else { *s })
+    }
+    fn at_end(&self, s: &bool) -> bool {
+        *s
+    }
+}
+/// Reachability in one phase, used for window and history tests.
+struct Hit(Location, Phase);
+impl Monitor for Hit {
+    type S = bool;
+    fn init(&self) -> bool {
+        false
+    }
+    fn step(&self, at: Location, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+        if self.1 == Phase::Before && ph == Phase::Inside {
+            return if *s { Step::Yes } else { Step::No };
+        }
+        if ph == self.1 && at == self.0 && ph != Phase::Before {
+            return Step::Yes;
+        }
+        Step::Continue(*s || (ph == self.1 && at == self.0))
+    }
+    fn at_end(&self, s: &bool) -> bool {
+        *s
+    }
+}
+fn edge(b: usize, i: usize, value: BranchValue) -> Guard {
+    Guard::Edge { epoch: Epoch::Outside, at: loc(b, i), value }
+}
+fn expect(s: &Support, yes: Vec<Vec<Guard>>, no: Vec<Vec<Guard>>) {
+    let sets = |b: &BitSet| b.iter().map(|&i| s.atoms[i].guards.clone()).collect::<BTreeSet<_>>();
+    assert_eq!(
+        (sets(&s.yes), sets(&s.no), s.atoms.len()),
+        (yes.iter().cloned().collect(), no.iter().cloned().collect(), yes.len() + no.len()),
+        "{:?}",
+        s.atoms
+    );
+}
+
+#[test]
+fn d2_joins() {
+    // Pinned NLL MIR seeds. Only prefixes reaching the join count.
+    for (path, name, join, dst, seeds, yes, no) in [
+        (
+            "arm_value_after_early_exit_1501",
+            "first",
+            7,
+            4,
+            vec![loc(5, 4)],
+            vec![vec![edge(1, 7, Otherwise)]],
+            vec![vec![edge(1, 7, Case(0))]],
+        ),
+        (
+            "arm_ref_binding_passed_on_1327",
+            "pick",
+            5,
+            0,
+            vec![loc(3, 0)],
+            vec![vec![edge(0, 2, Case(0))]],
+            vec![vec![edge(0, 2, Case(1))]],
+        ),
+        (
+            "or_pattern_join_review",
+            "three",
+            6,
+            2,
+            vec![loc(1, 1), loc(4, 3)],
+            vec![vec![edge(0, 1, Otherwise)], vec![edge(0, 1, Case(1))]],
+            vec![vec![edge(0, 1, Case(0))]],
+        ),
+        (
+            "call_arg_branch_value_1174",
+            "wrap",
+            6,
+            3,
+            vec![loc(4, 2)],
+            vec![vec![edge(0, 3, Case(1))]],
+            vec![vec![edge(0, 3, Case(0))]],
+        ),
+        (
+            "branch_holder_1435",
+            "nested",
+            8,
+            5,
+            vec![loc(4, 2)],
+            vec![vec![edge(2, 4, Otherwise), edge(3, 2, Otherwise)]],
+            vec![vec![edge(2, 4, Case(0))], vec![edge(2, 4, Otherwise), edge(3, 2, Case(0))]],
+        ),
+    ] {
+        fixture(path, name, |f, a| {
+            let l = Local::from_usize(dst);
+            for seed in &seeds {
+                assert_eq!(a[seed].write, Some(l))
+            }
+            let s = solve(f, &point_at(f, loc(join, 0)), &Assigned(a, l, seeds.clone()), Budget::default());
+            expect(&s, yes.clone(), no.clone())
+        })
+    }
+}
+#[test]
+fn b1_marks() {
+    // Used-again is the inverse of LastUse in the stmt0 report.
+    for (path, name, at, local, yes, no) in [
+        (
+            "edition2024/progen_1906_2711_37_event_on_dead_column",
+            "run",
+            loc(0, 1),
+            2,
+            vec![vec![edge(0, 9, Case(0))]],
+            vec![vec![edge(0, 9, Otherwise)]],
+        ),
+        (
+            "let_else_borrow_ends_in_else_1573",
+            "in_an_arm",
+            loc(0, 1),
+            3,
+            vec![vec![edge(0, 5, Otherwise), edge(1, 2, Otherwise)]],
+            vec![vec![edge(0, 5, Case(0))], vec![edge(0, 5, Otherwise), edge(1, 2, Case(1))]],
+        ),
+        ("stored_borrow_sharers_974", "main", loc(31, 16), 103, vec![vec![]], vec![]),
+        (
+            "move_in_diverging_arm_reborrow_1537",
+            "main",
+            loc(1, 5),
+            2,
+            vec![vec![edge(1, 15, Otherwise)]],
+            vec![vec![edge(1, 15, Case(0))]],
+        ),
+    ] {
+        fixture(path, name, |f, a| {
+            let l = Local::from_usize(local);
+            assert!(a[&at].reads.contains(&l));
+            expect(&solve(f, &point_at(f, at), &Used(a, l), Budget::default()), yes.clone(), no.clone())
+        })
+    }
+}
+#[test]
+fn b1_two_uses_one_row() {
+    fixture("rv3_issues/1695_mut_read_then_oneline_if", "run", |f, a| {
+        let mut d = point_at(f, loc(1, 6));
+        d.witness = MarkWitness::Union(vec![d.witness, MarkWitness::Point(Cut::Before(loc(5, 2)))]);
+        let s = solve(f, &d, &Used(a, Local::from_usize(3)), Budget::default());
+        expect(&s, vec![vec![edge(2, 4, Case(0))]], vec![vec![edge(2, 4, Otherwise)], vec![]]);
+        assert_eq!(s.atoms[2].obs, 1);
+    })
+}
+#[test]
+fn correlation_and_checker_join() {
+    fixture("", "correlation", |f, a| {
+        let m = Assigned(a, Local::from_usize(4), vec![loc(1, 0)]);
+        let mut d = point_at(f, loc(5, 0));
+        expect(&solve(f, &d, &m, Budget::default()), vec![], vec![vec![]]);
+        d.view = View::Borrowck;
+        d.witness = MarkWitness::Union(vec![
+            d.witness,
+            MarkWitness::Point(Cut::Before(loc(3, 0))),
+            MarkWitness::Point(Cut::Before(loc(1, 1))),
+        ]);
+        let s = solve(f, &d, &m, Budget::default());
+        let restriction = Predicate::State(fam3::P::Restricted);
+        let permission = Predicate::State(fam3::P::Permitted);
+        for i in 0..2 {
+            assert!(s.checker_asserts(i, &restriction));
+            assert!(!s.checker_asserts(i, &permission));
+        }
+        assert!(s.checker_asserts(2, &permission));
+        assert!(!s.checker_asserts(3, &permission));
+    })
+}
+#[test]
+fn two_phase_does_not_relearn() {
+    fixture("", "insert", |f, _| {
+        assert!(!f.cfgs[0].as_ref().unwrap().0.tracked.contains(&Local::from_usize(1)));
+        let s = solve(f, &point_at(f, loc(5, 0)), &Hit(loc(10, 0), Phase::After), Budget::default());
+        expect(&s, vec![vec![edge(6, 5, Case(1))]], vec![vec![edge(6, 5, Case(0))]])
+    })
+}
+#[test]
+fn naming_and_time() {
+    fixture("", "nested", |f, _| {
+        let a = edge(0, 2, Otherwise);
+        let b = edge(1, 2, Otherwise);
+        let d = point_at(f, loc(6, 0));
+        let from = point_at(f, loc(2, 0));
+        let event = solve(f, &from, &Hit(loc(2, 0), Phase::Inside), Budget::default());
+        let s = event.rebase(f, &from, &d, PredKind::EventAtMark);
+        assert!(!s.can_name(&[b], false));
+        assert!(s.can_name(&[a, b], true));
+        let state = event.rebase(f, &from, &d, PredKind::State);
+        assert_eq!(state.unknown.len(), 1);
+        let direct = solve(f, &d, &Hit(loc(2, 0), Phase::Before), Budget::default());
+        assert_eq!(s.atoms, direct.atoms);
+        assert_eq!(s.yes, direct.yes);
+        let (x, y) = direct.refine(&solve(f, &d, &Hit(loc(5, 0), Phase::Before), Budget::default()));
+        assert_eq!(x.atoms, y.atoms);
+        assert_eq!(x.atoms.len(), 3);
+        assert_eq!(y.yes.len(), 1);
+        let cut = solve(f, &d, &Hit(loc(2, 0), Phase::Before), Budget { nodes: 1, labels: 1 });
+        assert_eq!((cut.cutoffs, cut.unknown.len()), (1, 1))
+    })
+}
+#[test]
+fn carbon_and_nested_loops() {
+    fixture("", "carbon", |f, _| {
+        let s = solve(f, &point_at(f, loc(5, 1)), &Hit(loc(4, 1), Phase::Before), Budget::default());
+        assert!(!s.maybe.is_empty(), "{:?}", s.atoms);
+        assert!(s.atoms.iter().any(|a| a.guards.contains(&Guard::EnteredBackedge(LoopId(loc(1, 0).block)))));
+        assert!(s.atoms.iter().any(|a| a.guards.contains(&Guard::Edge {
+            epoch: Epoch::In(LoopId(loc(1, 0).block), Visit::Prev),
+            at: loc(3, 0),
+            value: Otherwise
+        })))
+    });
+    fixture("", "loops", |f, _| {
+        let s = solve(f, &point_at(f, loc(6, 6)), &Hit(loc(7, 4), Phase::Before), Budget::default());
+        assert!(!s.maybe.is_empty());
+        assert!(s
+            .atoms
+            .iter()
+            .flat_map(|a| &a.guards)
+            .all(|g| !matches!(g,Guard::Edge{epoch:Epoch::In(l,_),..} if l.0.index()==3)));
+    });
+    fixture("", "spin", |f, _| {
+        let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(4, 2), Phase::After), Budget::default());
+        assert_eq!(s.maybe.len(), 1, "infinite continuation witnesses no");
+    })
+}
+#[test]
+fn stroke_bypass_and_early_return() {
+    fixture("", "stroke", |f, _| {
+        let mut d = point_at(f, loc(0, 1));
+        d.window = Window::Throughout;
+        d.witness = MarkWitness::Span { from: vec![Cut::AfterNormal(loc(0, 1))], to: vec![Cut::Before(loc(6, 3))] };
+        for (at, b, i) in [(loc(2, 0), 1, 4), (loc(5, 0), 4, 5)] {
+            let s = solve(f, &d, &Hit(at, Phase::Inside), Budget::default());
+            expect(&s, vec![vec![edge(b, i, Otherwise)]], vec![vec![edge(b, i, Case(0))]])
+        }
+        expect(&solve(f, &d, &Hit(loc(6, 3), Phase::Inside), Budget::default()), vec![], vec![vec![]])
+    })
+}
+#[test]
+fn imaginary_and_exhaustive() {
+    fixture("", "guards", |f, _| {
+        let mut d = point_at(f, loc(3, 0));
+        let m = Hit(loc(1, 1), Phase::After);
+        expect(&solve(f, &d, &m, Budget::default()), vec![], vec![vec![]]);
+        d.view = View::Borrowck;
+        expect(&solve(f, &d, &m, Budget::default()), vec![vec![edge(3, 0, Imaginary)]], vec![vec![edge(3, 0, Real)]])
+    });
+    fixture("", "exhaustive", |f, _| {
+        let s = solve(f, &point_at(f, loc(5, 0)), &Hit(loc(3, 0), Phase::Before), Budget::default());
+        expect(&s, vec![vec![edge(0, 2, Case(1))]], vec![vec![edge(0, 2, Case(0))]])
+    })
+}
+
+#[test]
+fn model_witnesses() {
+    use crate::facts::{
+        body,
+        table::{FunctionStart, StateTable},
+        CrateFacts, VERSION,
+    };
+    let mut checked = false;
+    compile(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/rv3_issues/1695_mut_read_then_oneline_if.rs"),
+        |tcx, f| {
+            let bwf = crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local());
+            let cache = crate::expr_visitor_utils::BindingNameCache::new();
+            let real = body::body_facts(tcx, bwf, f.func.clone(), &cache);
+            let table = StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![real], errors: vec![] });
+            let real = body::body_facts(tcx, bwf, f.func.clone(), &cache);
+            let model = BodyModel::build(
+                tcx,
+                &bwf.body,
+                bwf,
+                &real,
+                &table,
+                FunctionStart { body: f.def_id, line: 1 },
+                &[],
+                &cache,
+            );
+            let find = |at| {
+                model
+                    .sites
+                    .sites
+                    .iter()
+                    .find(|s| matches!(s.origin,SiteOrigin::Mir{point:SegmentPoint::Before(l),..} if l==at))
+                    .unwrap()
+                    .id
+            };
+            let first = find(loc(1, 6));
+            let second = find(loc(5, 2));
+            for (mark, cut) in [
+                (MarkRef::DotInput(first), Cut::Before(loc(1, 6))),
+                (MarkRef::DotEffect(first), Cut::At(loc(1, 6))),
+                (MarkRef::DotOutput(second), Cut::AfterNormal(loc(5, 2))),
+            ] {
+                assert_eq!(witness(&model, mark).1, MarkWitness::Point(cut));
+            }
+            let stroke = MarkRef::Stroke { lane: LaneId(0), from: first, to: second };
+            assert_eq!(
+                domain(&real, &model, stroke, View::Runtime, Window::Throughout).witness,
+                MarkWitness::Span { from: vec![Cut::AfterNormal(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
+            );
+            let (i, at) = model.arrow_records.iter().enumerate().find_map(|(i, r)| Some((i, r.at?))).unwrap();
+            assert_eq!(witness(&model, MarkRef::Arrow(ArrowId(i as u32))).1, MarkWitness::Point(Cut::At(at)));
+            let edge = model
+                .sites
+                .edges
+                .iter()
+                .find_map(|e| {
+                    let mark = MarkRef::Arrival { site: e.to, incoming: e.id };
+                    let d = domain(&real, &model, mark, View::Runtime, Window::At);
+                    let MarkWitness::Edge(a, b) = d.witness else { return None };
+                    real.cfgs[0].as_ref()?.0.edges(a).any(|(_, t)| t == b).then_some((d, b))
+                })
+                .unwrap();
+            expect(&solve(&real, &edge.0, &Hit(edge.1, Phase::Inside), Budget::default()), vec![vec![]], vec![]);
+            for mark in [MarkRef::JoinSummary(first), MarkRef::Departure { site: first, outgoing: EdgeId(0) }] {
+                let d = domain(&real, &model, mark, View::Runtime, Window::At);
+                assert_eq!(solve(&real, &d, &Hit(at, Phase::Inside), Budget::default()).unknown.len(), 1);
+            }
+            checked = true
+        },
+    );
+    assert!(checked)
+}
+
+#[test]
+fn holder_use_survives_the_call() {
+    fixture("stored_borrow_sharers_974", "main", |f, a| {
+        // _107 = &_103 feeds look_ref. At bb32 it is _104 = &_103
+        // that supplies the dereference in _114 = &(*(*_104)).
+        assert!(a[&loc(32, 10)].reads.contains(&Local::from_usize(104)));
+        let mut d = point_at(f, loc(31, 18));
+        d.witness = MarkWitness::Point(Cut::AfterNormal(loc(31, 18)));
+        expect(&solve(f, &d, &Used(a, Local::from_usize(103)), Budget::default()), vec![vec![]], vec![]);
+    })
+}

@@ -6194,6 +6194,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
+        body_id: BodyId::new(facts.def_id, facts.func.clone()),
         nll_rows: facts.nll_rows.clone(),
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,

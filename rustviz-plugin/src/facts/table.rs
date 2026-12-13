@@ -1600,7 +1600,7 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, Row, State};
 
@@ -1633,8 +1633,9 @@ mod tests {
         ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
     }
 
-    fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
+    pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
+            cfgs: Default::default(),
             nll_rows: Default::default(),
             borrowed_result: false,
             writes: BTreeMap::new(),
