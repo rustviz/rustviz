@@ -74301,7 +74301,15 @@ fn bkfix_a_macro_argument_names_the_place_it_borrows() {
         assert!(!tips.iter().any(|t| t.contains(&format!("{var} is passed to println! by shared reference"))), "{fixture}: {tips:?}");
     }
     let svg = run_with_local_backend("book/c10_02_generic_struct_method").timeline_panel_string();
-    check_review_tip(&svg, "p@L14:call:", &["p is passed to x by shared reference (as self, implicitly borrowed)"], &["println!"]);
+    // (sp1, D60 narrowing with a rustc witness: x's icon on p now also says
+    // where x's result goes, "A shared reference to the value returned by
+    // p.x is passed to println!", which is true: MIR `_7 =
+    // Point::<i32>::x(move _8)`, `_6 = &_7` into println!'s arguments
+    // (A/mir/c10_02.mir). The call result's statement is the producing
+    // call's (d46r1), no longer matched to p by the word "p" in "p.x".
+    // What stays forbidden is the false hand-off of p itself.)
+    check_review_tip(&svg, "p@L14:call:", &["p is passed to x by shared reference (as self, implicitly borrowed)"],
+        &["p is passed to println!", "println! borrows p"]);
     let svg = run_with_local_backend("book/c15_09_drop_early").timeline_panel_string();
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("is passed to println! by shared reference")), "c15_09 keeps its true hand-off");
 }
@@ -79159,9 +79167,14 @@ fn intr48_constructor() {
 
 #[test]
 fn intr48_capture() {
+    // (sp1 A1, C809's class: this pinned "self.next (through self) is passed
+    // to the closure passed to map by mutable reference", which is false:
+    // MIR builds the closure, `{closure} { self: .. }`, capturing
+    // `(*self).next` by `&mut` for `self.next = ..`; nothing passes it to
+    // the closure. The capture is now said as one.)
     txfix16_pin("cursor_for_list_iter_2023", "self@L8:call",
-        &["self.next (through self) is passed to the closure passed to map by mutable reference, which may read or write it"],
-        &["captures self.next by unique immutable reference"]);
+        &["The closure passed to map captures self.next (through self) by mutable reference"],
+        &["captures self.next by unique immutable reference", "is passed to the closure passed to map"]);
 }
 
 #[test]
@@ -80656,4 +80669,99 @@ fn r57k2_f7_holder_read_later_through_a_borrow_of_it() {
     forbid_on(&svg, "rd@L26:dot", &["This is the last use of this reference in rd"]);
     let svg = run_with_local_backend("stored_borrow_sharers_974").timeline_panel_string();
     forbid_on(&svg, "y@L50:dot", &["This is the last use of this reference in y"]);
+}
+
+// sp1 A3 (C1233, C1904, C2135): a call's operand that borrows a part of a
+// column's own value is named as that part, by MIR's borrowed place, never
+// as the whole column. `set(&mut slots[0], &t)` builds `_6 = &mut _2[_7]`,
+// `_5 = &mut (*_6)`, `set(move _5, ..)`: only slots[0] is passed. A guard's
+// `c.to_lowercase()` borrows `(cmd as Some).0` (`_6 = &((_1 as Some).0)`);
+// a guard's `v.is_empty()` borrows `data.0` (`_8 = &(_1.0)`, `&(*_8)`).
+#[test]
+fn sp1_call_operand_part_is_named() {
+    let svg = run_with_local_backend("rv3_issues/1776_indexed_setter_empty_slot").timeline_panel_string();
+    check_review_tip(&svg, "slots@L5:call", &["A mutable reference to an element of slots is passed to set"],
+        &["slots is passed to set by mutable reference"]);
+    let svg = run_with_local_backend("match_guard_temporary_1167").timeline_panel_string();
+    check_review_tip(&svg, "cmd@L8:call", &["A shared reference to the Some payload of cmd is passed to to_lowercase"],
+        &["cmd is passed to to_lowercase by shared reference"]);
+    let svg = run_with_local_backend("shapes/v13_s41_guard_moves_then_fallback").timeline_panel_string();
+    forbid_on(&svg, "data@L10:call", &["data is passed to is_empty by shared reference"]);
+    check_review_tip(&svg, "data.0@L10:call", &["data.0 is passed to is_empty by shared reference"], &[]);
+    // (The same class: `v.push(&mut a.0[0].0)` passes a field of an element.)
+    let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
+    forbid_on(&svg, "a.0@", &["a.0 is passed to push by mutable reference"]);
+}
+
+// sp1 F6 (C1627, C1671, C1672, C2330): a call's result passed to println!
+// beside a column's own argument (`println!("{} {} {}", r, w, lit(true,
+// &a))`: `_17 = &_3` for r, `_20 = lit(..)`, `_19 = &_20`) is no value of
+// that column's: its statement never sits on that column's mark (d46r1).
+// "the value returned by alternatives" names no column `value` either.
+#[test]
+fn sp1_call_result_argument_is_not_on_another_arguments_mark() {
+    let svg = run_with_local_backend("return_tail_tied_params").timeline_panel_string();
+    forbid_on(&svg, "r@L27", &["returned by lit is passed to println!"]);
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("A shared reference to the value returned by lit is passed to println!")),
+        "the statement is still made");
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    forbid_on(&svg, "value@L41", &["returned by alternatives is passed to println!"]);
+    let svg = run_with_local_backend("rv3_call_result_projections").timeline_panel_string();
+    forbid_on(&svg, "x@L8", &["returned by std::ptr::eq is passed to println!"]);
+    let svg = run_with_local_backend("unbound_temporary").timeline_panel_string();
+    forbid_on(&svg, "bound@L50", &["returned by tail is passed to println!"]);
+}
+
+// sp1 A1 (C001, C2321): a desugared `Deref` on the way to a written call,
+// `self.b.iter()`'s `deref(&(*_1).1)`, is not a call the loop binding is:
+// `debug y => _22`, `_22 = copy (((_16 as Some).0: (&mut i32, &i32)).1)`.
+// y keeps a reference; nothing "is passed to y".
+#[test]
+fn sp1_deref_keeper_is_not_a_callee() {
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    check_review_tip(&svg, "self@L8:call", &["self.b (through self) is passed to iter by shared reference"],
+        &["is passed to y by shared reference"]);
+    let svg = run_with_local_backend("two_field_borrow_through_ref_1080").timeline_panel_string();
+    forbid_on(&svg, "self@L51:call", &["is passed to b by mutable reference"]);
+}
+
+// sp1 A1 (C809, C355, C2206): a closure's capture is the closure's own
+// borrow or move (`_8 = {closure} { self: move _9 }`, `_19 = {closure} { p:
+// move (_16.0) }`, `{closure} { .., k: move _8 }`): the part is captured by
+// the closure, never passed to it, moved to the call it is passed to, or
+// borrowed by that call.
+#[test]
+fn sp1_closure_captures_are_the_closures() {
+    let svg = run_with_local_backend("field_value_borrow_find_closure_1100").timeline_panel_string();
+    check_review_tip(&svg, "self@L38:call", &["The closure passed to find captures self.n (through self) by mutable reference"],
+        &["is passed to the closure passed to find"]);
+    let svg = run_with_local_backend("closure_arg_move_captures").timeline_panel_string();
+    check_review_tip(&svg, "p@L30:dot", &["Part of p's resource (p.name) is moved into the closure passed to thread::spawn"],
+        &["(p.name) is moved to thread::spawn"]);
+    let svg = run_with_local_backend("stored_inputs_1888").timeline_panel_string();
+    check_review_tip(&svg, "k@L34:dot", &["k's value is mutably borrowed by the closure passed to push"],
+        &["borrowed by the call push()"]);
+}
+
+// sp1 F6 (C1143, C2185, C1126): a statement whose subject has no column of
+// its own goes on its own call's mark, by MIR, never on the row's first
+// column. `b()` never returns (`_5 = <{closure} as Fn<()>>::call(move _9,
+// ..)` at L11): what v would receive goes on b's own column (the closure
+// called, `callable_place`), not on flag's dot.
+// q is `// rustviz: skip` (`_27 = &mut _2`, `String::push(move _27, ..)`):
+// the end of its borrow goes on push's mark, not on n's stroke. b takes a
+// field of the `if`'s temporary (`_6 = copy (_7.0)`, `drop(_7)`): the
+// temporary's drop goes on b's dot, not on a's stroke.
+#[test]
+fn sp1_columnless_statements_are_on_their_own_mark() {
+    let svg = run_with_local_backend("lf2_closure_never_returns").timeline_panel_string();
+    forbid_on(&svg, "flag@L11", &["The value being prepared for v would receive the value returned by b"]);
+    check_review_tip(&svg, "b@L11:dot", &["The value being prepared for v would receive the value returned by b here, but the call never returns"], &[]);
+    let svg = run_with_local_backend("skipped_var_uncoloured_1313").timeline_panel_string();
+    forbid_on(&svg, "n@", &["the mutable borrow of q that push took ends"]);
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The mutable borrow of q that push took ends when push returns")),
+        "the end is still stated");
+    let svg = run_with_local_backend("let_literal_call_temp_1376").timeline_panel_string();
+    forbid_on(&svg, "a@", &["the temporary created by if c { (1, mk()) } else { (2, mk()) } is dropped"]);
+    check_review_tip(&svg, "b@L17:dot", &["the temporary created by if c { (1, mk()) } else { (2, mk()) } is dropped here"], &[]);
 }

@@ -2436,6 +2436,25 @@ pub(crate) fn operand_names<'tcx>(
             .map(|col| (Endpoint::Place(col.place.clone()), col.name.clone()))
             .or_else(|| facts.bindings.locals.get(&p.local).map(|n| (Endpoint::Place(PlaceId::local(p.local)), n.clone())))
     };
+    // (sp1 A3: a borrow of a part of a binding's own value that has a
+    // column of its own, `data.0` borrowed for `v.is_empty()` in a guard
+    // (`_8 = &(_1.0)`, the call's `&(*_8)`): that part's column lends,
+    // as the loan's issue says, never the whole binding.)
+    // (Not a macro's own calls: bkfix 1's `macro_alias` names the place a
+    // macro borrowed, `p.y` for `println!("{}", p.y)`, there.)
+    // (Nor a desugared `deref`, `*h.a`'s `Deref::deref(&h.a)`: its lend
+    // keeps its own words, "the reference passed on points to the data h.a
+    // dereferences to".)
+    let from_macro = matches!(&body[at.block].terminator().kind, TerminatorKind::Call { fn_span, func, .. }
+        if fn_span.from_expansion() || call_protocol(tcx, func) == Some("deref"));
+    let named_lend = |p: &Place<'tcx>| {
+        let pid = PlaceId::new(tcx, *p);
+        facts.drawn_column(&pid)
+            .filter(|col| !from_macro && col.place.local == p.local && !col.place.projection.is_empty()
+                && !col.place.projection.contains(&super::schema::EndProjection::Deref))
+            .map(|col| (Endpoint::Place(col.place.clone()), col.name.clone()))
+            .or_else(|| named(p))
+    };
     // (A reborrow of another kind through a temporary reference, `&mut a`
     // passed where `&` is expected, is the compiler's coercion: the written
     // borrow is its own fact.)
@@ -2445,7 +2464,7 @@ pub(crate) fn operand_names<'tcx>(
     let name = |traced: &super::flow::Traced<'tcx>| match &traced.origin {
         Origin::Borrow { mutable, .. } if !same_kind(*mutable, &traced.through) => None,
         Origin::Borrow { mutable, referent, at: borrowed_at } => match &**referent {
-            Origin::Place(p) => named(p).map(|(ep, name)| (ep, name, if *mutable { "LendMut" } else { "Lend" }, Some(*p), None)),
+            Origin::Place(p) => named_lend(p).map(|(ep, name)| (ep, name, if *mutable { "LendMut" } else { "Lend" }, Some(*p), None)),
             // (A borrow of a temporary that is itself a borrow of the same
             // kind of a named place: an operator's `&b` of a reference `b`,
             // which MIR reborrows first, `_21 = &(*_2); _20 = &_21` for
@@ -2456,7 +2475,7 @@ pub(crate) fn operand_names<'tcx>(
                 match &t.origin {
                     // (Its loan is that borrow's, where it is made.)
                     Origin::Borrow { mutable: m, referent, at: inner } if m == mutable && same_kind(*m, &t.through) => match &**referent {
-                        Origin::Place(q) => named(q).map(|(ep, name)| (ep, name, if *mutable { "LendMut" } else { "Lend" }, Some(*q), Some(*inner))),
+                        Origin::Place(q) => named_lend(q).map(|(ep, name)| (ep, name, if *mutable { "LendMut" } else { "Lend" }, Some(*q), Some(*inner))),
                         _ => None,
                     },
                     _ => None,

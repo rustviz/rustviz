@@ -4747,7 +4747,10 @@ fn find_clause_home(
         // goes on its call's ƒ, below, never on v1_iter's dot nor on
         // the one lender the result borrows from.)
         let result = t.producer.is_some();
-        lenders.iter().copied().filter(|&i| names(i)).max_by_key(|&i| pending_dots[i].var.len())
+        // (sp1 F6: nor by a word of its words, "the value returned by
+        // alternatives" naming a column `value`: a call's result names no
+        // lender, by MIR, `Transfer::producer`.)
+        lenders.iter().copied().filter(|&i| !result && names(i)).max_by_key(|&i| pending_dots[i].var.len())
             .or((lenders.len() == 1 && !result).then(|| lenders[0]))
     });
     if let Some(index) = home {
@@ -4801,6 +4804,29 @@ fn find_clause_home(
         }
     }
     if dead_row && !matches!(clause.kind, MarginKind::Unreachable | MarginKind::Loop | MarginKind::Checked) {
+        // (sp1 F6: a statement about a call that never returns, "the value
+        // being prepared for v would receive the value returned by b", goes
+        // on that call's own mark, by MIR location (`Transfer::producer`),
+        // never on the row's first column, `flag`.)
+        let producer = transfer.map(|t| &body.model.transfers[t]).and_then(|t| t.producer);
+        // (First the called closure's own column on the row, `a()`'s a.)
+        let callable = producer.and_then(|at| body.model.calls.get(&at)).and_then(|c| c.callable_place.as_ref()).map(|p| p.local);
+        if let Some(index) = callable.and_then(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(&l))) {
+            let var = pending_dots[index].var.clone();
+            append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+            break 'place Some(at_home("dot", &var));
+        }
+        if let Some(&(_, r, id, _)) = producer.and_then(|at| arrows.logos.iter().find(|(b, r, _, sites)| *b == ix && *r == row
+            && (sites.records.contains(&at) || sites.endpoint == Some(at)))) {
+            let notes = logo_notes.entry(id).or_default();
+            let text = upper_first(&rendered);
+            match notes.iter_mut().find(|n| n.text == text) {
+                Some(n) => absorb_tokens(&mut n.tokens, &home_tokens),
+                None => notes.push(crate::svg_generator::svg_frontend::statement::LogoNote { text, off_row: false, tokens: home_tokens.clone(), sentence: false }),
+            }
+            let logo_line = source_to_panel.get(&r).copied().unwrap_or(r);
+            break 'place Some(contract::Home { elem: "fn", var: String::new(), line: logo_line, at: None, inside: None });
+        }
         let Some(index) = pending_dots.iter().enumerate().filter(|(_, d)| on_row(d)).min_by_key(|(_, d)| (crate::svg_generator::hover_messages::is_temporary_name(&d.var), d.x)).map(|(i, _)| i) else { break 'place None };
         let var = pending_dots[index].var.clone();
         append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
@@ -4873,7 +4899,25 @@ fn find_clause_home(
         .chain(clause.try_receivers.iter().copied()).chain(results.iter().flat_map(|u| u.receivers.iter().copied())).collect();
     let calls: BTreeSet<Location> = own.map(|t| t.at).into_iter()
         .chain(producers.iter().cloned()).chain(receivers.iter().cloned()).collect();
-    let logos: Vec<_> = arrows.logos.iter().filter(|(b, r, _, _)| *b == ix && *r == row).collect();
+    // (sp1 F6, d46r1: a call icon drawn on another column, a reference
+    // that column passes into the call, is that column's mark: a
+    // statement about some other value, `lit(..)`'s result passed to
+    // `println!` beside `r`, never goes there; it takes the call's own
+    // ƒ, below.)
+    // (The icon of the call that produces the value is that call's mark,
+    // "The IterMut returned by v.iter_mut …" on v's `iter_mut` icon: only
+    // a call receiving the value, beside the column's own argument, isn't.)
+    let subjects = candidates.clone();
+    // (And the call whose result a dropped temporary holds, by its
+    // destination: `cell.borrow()`'s drop on cell's `borrow` icon.)
+    let made_here: BTreeSet<Location> = producers.iter().copied()
+        .chain(clause.drops.iter().filter_map(|id| body.model.drop_records.iter().find(|d| d.id == *id))
+            .filter(|d| d.temporary && d.place.projection.is_empty())
+            .flat_map(|d| body.call_destinations.iter().filter(move |(_, l)| **l == d.place.local).map(|(at, _)| *at)))
+        .collect();
+    let foreign = move |sites: &LogoSites| sites.column.as_ref().is_some_and(|c| !subjects.contains(c))
+        && sites.records.is_disjoint(&made_here) && !sites.endpoint.is_some_and(|e| made_here.contains(&e));
+    let logos: Vec<_> = arrows.logos.iter().filter(|(b, r, _, sites)| *b == ix && *r == row && !foreign(sites)).collect();
     // (A statement on a call's ƒ, D46.4: off its row it reads "At L<n>: …".)
     let home_on_logo = |logo_notes: &mut BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>, (logo_row, id): (usize, usize), sentence: bool| {
         let notes = logo_notes.entry(id).or_default();
@@ -4924,7 +4968,7 @@ fn find_clause_home(
     let row_logo = logos.iter().find(|(_, _, _, at)| !at.records.is_disjoint(&calls)).or(logos.first()).map(|&&(_, r, id, _)| (r, id));
     // (A call's ƒ: the logo of an arrow it gives or takes,
     // nearest the row.)
-    let mark_of = |calls: &BTreeSet<Location>| arrows.logos.iter().filter(|(b, _, _, at)| *b == ix && !at.records.is_disjoint(calls))
+    let mark_of = |calls: &BTreeSet<Location>| arrows.logos.iter().filter(|(b, _, _, at)| *b == ix && !foreign(at) && !at.records.is_disjoint(calls))
         .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r)).map(|&(_, r, id, _)| (r, id));
     let producing = || {
         let mut at = producers.clone();
@@ -5024,6 +5068,24 @@ fn find_clause_home(
     let made: BTreeSet<Location> = made.into_iter().chain(own.and_then(|t| t.made_by)).collect();
     let producers: BTreeSet<Location> = producers.iter().chain(&made).copied().collect();
     let calls: BTreeSet<Location> = calls.iter().chain(&made).copied().collect();
+    // (sp1 F6: the end of a loan of a place with no column, `q` under
+    // `// rustviz: skip` in `q.push('x')`, "ends when push returns": the
+    // call whose return ends it, by the end effect's MIR location, is
+    // its own mark, never another column's stroke.)
+    // (Only a loan whose lender, by borrowck's `lender_local`, no column of
+    // the body draws: `p.0`'s end stays with p's.)
+    let lender_drawn = clause.ends.iter().any(|e| match &e.slot {
+        crate::facts::draw_model::EffectSlot::Loan(id) => vd.state_table.loan(body.function, id.loan)
+            .and_then(|info| info.lender_local).is_none_or(|l| pending_dots.iter().any(|d| d.body == ix && d.locals.contains(&l))),
+        _ => true,
+    });
+    let subject_drawn = lender_drawn || candidates.iter().any(|c| body_drawn.iter().any(|(_, n)| *n == c.as_str()));
+    let end_calls: BTreeSet<Location> = if own.is_none() && !subject_drawn && !drop_note && !clause.ends.is_empty() {
+        clause.ends.iter().map(|e| e.occurrence.at)
+            .filter(|at| body.model.calls.contains_key(at)).collect()
+    } else { BTreeSet::new() };
+    let receivers: BTreeSet<Location> = receivers.iter().chain(&end_calls).copied().collect();
+    let calls: BTreeSet<Location> = calls.iter().chain(&end_calls).copied().collect();
     let call_stmt = !returned && (!producers.is_empty() || !receivers.is_empty());
     // (Not a statement about a value a column holds, `&*m` returned or
     // `&animals` passed: it is that column's, above; by MIR flow,
@@ -5036,7 +5098,7 @@ fn find_clause_home(
         let same = |a: &BTreeSet<Location>, b: &BTreeSet<Location>| !a.is_disjoint(b) || !canon(a).is_disjoint(&canon(b));
         // (Its ƒ on the row, else the nearest one.)
         let mine = |at: &BTreeSet<Location>, only_returns: bool| arrows.logos.iter()
-            .filter(|(b, _, id, l)| *b == ix && same(&l.records, at) && (!only_returns || arrows.returns.contains(id)))
+            .filter(|(b, _, id, l)| *b == ix && !foreign(l) && same(&l.records, at) && (!only_returns || arrows.returns.contains(id)))
             .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r)).map(|&(_, r, id, _)| (r, id));
         // (A value returned: only the ƒ of its call's result handed to
         // the caller, that return's own mark; never the ƒ of an operand
@@ -5070,7 +5132,7 @@ fn find_clause_home(
         // for this invocation. Keep the record-based homes above: the
         // hand-off may already be stated on its other call's mark.
         if let Some(at) = call {
-            let existing = arrows.logos.iter().filter(|(b, _, _, sites)| *b == ix
+            let existing = arrows.logos.iter().filter(|(b, _, _, sites)| *b == ix && !foreign(sites)
                 && sites.endpoint.is_some_and(|a| *body.model.macro_sites.get(&a).unwrap_or(&a) == at))
                 .min_by_key(|(_, r, _, _)| (r.abs_diff(row), *r));
             if let Some(&(_, r, id, _)) = existing {
@@ -5139,6 +5201,20 @@ fn find_clause_home(
             .filter(|d| d.temporary && identity.effects.contains(&d.id))
             .flat_map(|d| d.lent_with.iter()).collect();
         let lent: Vec<usize> = (0..pending_dots.len()).filter(|&i| on_row(&pending_dots[i]) && beside.contains(&pending_dots[i].var)).collect();
+        // (sp1 F6: else the one binding on the row a part of the temporary
+        // is copied or moved into, by MIR, `parts_into`: `let (b, _) = if c
+        // { (1, mk()) } else { (2, mk()) }`'s `_6 = copy (_7.0)` gives b,
+        // never another column's stroke across the row, a's.)
+        let lent = if lent.is_empty() {
+            let into: BTreeSet<rustc_middle::mir::Local> = body.model.drop_records.iter()
+                .filter(|d| d.temporary && d.place.projection.is_empty() && identity.effects.contains(&d.id))
+                .flat_map(|d| body.parts_into.get(&d.place.local).into_iter().flatten())
+                .filter(|(_, r)| *r == row).map(|(l, _)| *l).collect();
+            let mut found: Vec<usize> = (0..pending_dots.len()).filter(|&i| on_row(&pending_dots[i]) && !pending_dots[i].dead
+                && pending_dots[i].locals.iter().any(|l| into.contains(l))).collect();
+            found.dedup_by_key(|i| pending_dots[*i].var.clone());
+            found
+        } else { lent };
         if let [index] = lent[..] {
             let var = pending_dots[index].var.clone();
             append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());

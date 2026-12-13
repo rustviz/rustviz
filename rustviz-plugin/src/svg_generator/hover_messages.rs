@@ -847,6 +847,19 @@ pub(crate) fn call_title_unseen_part(part: &str, column: &str, by: &str, kind: c
     }
 }
 
+/// sp1 A1: the icon of a part with no column of its own that a closure
+/// captures (`|x| { self.n += 1; .. }` passed to `find`): the closure
+/// captures the part; nothing passes it to the closure. `by` is the
+/// closure, already styled ("the closure passed to find").
+pub(crate) fn capture_title_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool) -> String {
+    let p = styled_name_html(part);
+    let c = styled_name_html(column);
+    let whose = if through_ref { format!(" (through {c})") } else { format!(" (part of {c}'s value)") };
+    let how = if kind.exclusive() { "mutable" } else { "shared" };
+    let subject = by.strip_prefix("the ").map_or_else(|| by.to_owned(), |rest| format!("The {rest}"));
+    format!("{subject} captures {p}{whose} by {how} reference")
+}
+
 /// S2: who gets a staged value where its `let` finishes, said after the
 /// value (`when`): the binding (`dest`), or, with a destructuring pattern,
 /// the bindings it takes the value apart into (each gets its part).
@@ -4579,9 +4592,9 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
         _ => styled_from_name.clone(),
     };
 
-        let (implicit, of_ref_var, mutable, reborrow) = match arrow {
-            GivenArrow::PassByStaticReference { implicit, of_ref_var, .. } => (implicit, *of_ref_var, false, false),
-            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, .. } => (implicit, *of_ref_var, true, *is_reborrow),
+        let (implicit, of_ref_var, mutable, reborrow, part) = match arrow {
+            GivenArrow::PassByStaticReference { implicit, of_ref_var, part, .. } => (implicit, *of_ref_var, false, false, part.as_deref()),
+            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, part, .. } => (implicit, *of_ref_var, true, *is_reborrow, part.as_deref()),
             _ => unreachable!("expected a pass-by-reference arrow"),
         };
         let reborrow_suffix: String = match arrow {
@@ -4777,6 +4790,9 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                 if matches!(implicit, ImplicitRef::Receiver { .. }) && from_variable.is_ref()
                     && !of_ref_var && place.as_deref() == Some(&format!("*{}", from_variable.name())) {
                     two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                } else if let Some(part) = part.filter(|_| place.as_deref().is_some_and(|p| p == from_variable.name().as_str())) {
+                    // (sp1 A3: the receiver is a part of the column, by MIR.)
+                    two(format!("A {kind} reference to {part} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
                 } else if let Some(p) = place {
                     let operand = styled_name_html(p);
                     two(format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
@@ -4785,6 +4801,10 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                 }
             } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
                 two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+            } else if let Some(part) = part.filter(|_| styled_via == styled_from_name) {
+                // (sp1 A3: the operand is a part of the column, by MIR,
+                // `&mut slots[0]`: never "slots is passed".)
+                two(format!("A {kind} reference to {part} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
             } else {
                 two(format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}"), format!("{fn_subject} may {access} it"))
             }

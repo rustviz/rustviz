@@ -1400,7 +1400,19 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             // (A method's receiver keeps its own icon title, which
             // names the part: `p.a is passed to push_str by mutable
             // reference (as self, …)`.)
-            if kind != LoanKind::Unique && !by.is_empty() && receiver.is_none() {
+            // (sp1 A1: through a desugared `Deref`, `self.b.iter()`'s
+            // `deref(&self.b)`, `part_borrower` names the place that keeps
+            // the reference the deref made, the loop binding `y` that holds
+            // an element: a keeper, never a call the part "is passed to".
+            // The written call's own icon, `iter`'s, says what is passed.)
+            let keeper = protocol_of_endpoint(body, holder) == Some(Protocol::Deref);
+            // (sp1 A1: a closure's capture, MIR's `{closure} { self: .. }`
+            // aggregate, is the closure's own borrow: the part isn't passed
+            // to the closure, the closure captures it, D8.)
+            let capture = holder.is_closure_call();
+            if kind != LoanKind::Unique && !by.is_empty() && receiver.is_none() && !keeper && capture {
+                call_titles.insert(id, crate::svg_generator::hover_messages::capture_title_unseen_part(part, column_name, &by, kind, through));
+            } else if kind != LoanKind::Unique && !by.is_empty() && receiver.is_none() && !keeper {
                 call_titles.insert(id, crate::svg_generator::hover_messages::call_title_unseen_part(part, column_name, &by, kind, through, receiver));
             }
         }
@@ -1632,6 +1644,28 @@ fn build_transfer_or_borrow_event<'b>(
         let parts = argument_components(body, recs, holder.call_at()?);
         (!parts.is_empty()).then(|| crate::svg_generator::data::ImplicitRef::ArgumentParts(parts.into_iter().collect()))
     };
+    // sp1 A3: the part of the column's own value the call's operand
+    // borrows, by MIR: `set(&mut slots[0], ..)` borrows `_2[_7]`, "an
+    // element of slots"; a guard's `c.to_lowercase()` the Some payload of
+    // cmd. Every record agrees: a loan's issue names its place
+    // (`place_words`, `payload_label`); the operand's own reborrow through
+    // the reference that loan made, the place MIR flow says it refers to
+    // (`source_place`). Only parts inside the column's value, no `Deref`:
+    // a part reached through a reference keeps its "through r" wording.
+    // The generic title names it, never the whole column as if it were
+    // passed.
+    let operand_part: Option<PlacePhrase> = {
+        let owned = |p: &crate::facts::schema::PlaceId| !p.projection.is_empty() && !p.projection.contains(&crate::facts::schema::EndProjection::Deref);
+        let has_own_col = |p: &crate::facts::schema::PlaceId| st.body_cols.column_for_place(body.function.body, p).is_some();
+        let phrases: Option<BTreeSet<PlacePhrase>> = recs.iter().map(|r| {
+            let p = r.source_place.as_ref().filter(|p| owned(p) && !has_own_col(p))?;
+            if r.loan.is_some() { r.payload_label.clone().or_else(|| r.place_words.clone().filter(|_| r.projected)) }
+            else { body.model.place_phrase(p).cloned() }
+        }).collect();
+        phrases.filter(|l| l.len() == 1).and_then(|l| l.into_iter().next())
+            .filter(|p| src_place.as_deref() != Some(p.to_plain().as_str()))
+    };
+    let operand_part = (matches!(arrow, Arrow::Borrow { .. }) && to_fn).then_some(operand_part).flatten().map(|p| p.to_html());
     let reference_arguments = &mut st.reference_arguments;
     let call_store_notes = &mut st.call_store_notes;
     let matching_anns = |place: Option<&str>, kind: AnnKind| -> Vec<&BodyAnnotation> {
@@ -1855,7 +1889,7 @@ fn build_transfer_or_borrow_event<'b>(
                 from, to, is_reborrow, ends_at_call, repointed_reborrow, reserved,
                 implicit, stored_in: stored_in_lfl,
                 break_alt: break_alt_of(&anns),
-                of_ref_var, deep, id,
+                of_ref_var, deep, part: operand_part.clone(), id,
             }
         }
         Arrow::Borrow { kind, .. } if to_fn => {
@@ -1902,7 +1936,7 @@ fn build_transfer_or_borrow_event<'b>(
                 pointee_interior_mut,
                 stored_in: stored_in_lfl,
                 break_alt: break_alt_of(&anns),
-                of_ref_var, deep, id,
+                of_ref_var, deep, part: operand_part.clone(), id,
             }
         }
         Arrow::Borrow { kind, .. } if LoanKind::from_fact(kind).exclusive() => {
@@ -3242,14 +3276,22 @@ fn finalize_arrow_event_and_notes<'b>(
         // (D58.1: and the call whose result it carries, by MIR
         // location, where the record's own is elsewhere.)
         let calls: BTreeSet<Location> = ats.iter().cloned().chain(recs.iter().filter_map(|r| r.producer_at().copied())).collect();
-        logos.push((body.function.body.index, row, id, LogoSites { records: calls, endpoint: from_ep.call_at() }));
+        logos.push((body.function.body.index, row, id, LogoSites { records: calls, endpoint: from_ep.call_at(), column: None }));
         if to_ep.is_caller() { returns.insert(id); }
         bctx.from_call.push((id, ats));
     } else if to_fn {
         let into: BTreeSet<Location> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
         // (D46.4: a capture's logo is the call its closure goes to.)
         let call: BTreeSet<Location> = into.iter().cloned().chain(recs.iter().filter_map(|r| r.capture_call.clone())).collect();
-        logos.push((body.function.body.index, row, id, LogoSites { records: call, endpoint: to_ep.call_at() }));
+        // (A closure's own call, `b()`, is drawn on b's column: that icon is
+        // the call's mark too, "b is called here".)
+        // (Only a macro's per-argument icon, `println!` borrowing r for
+        // formatting: a method's receiver icon, `out.push(a.parse()?)`'s on
+        // out, is the call's own mark, d46r2.)
+        let macro_call = to_ep.call_at().and_then(|at| body.model.calls.get(&at)).map_or(to_name.ends_with('!'), |c| c.is_macro);
+        let icon = matches!(ev, crate::svg_generator::data::GivenArrow::PassByStaticReference { .. } | crate::svg_generator::data::GivenArrow::PassByMutableReference { .. })
+            && macro_call && to_name.trim_end_matches("()") != from_name.as_str();
+        logos.push((body.function.body.index, row, id, LogoSites { records: call, endpoint: to_ep.call_at(), column: icon.then(|| from_name.clone()) }));
         bctx.into_call.push((id, into));
     }
     out.push((r, ev));
