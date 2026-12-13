@@ -13,6 +13,19 @@ struct Stats {
     cleanup_joins: usize,
     cleanup_seeds: usize,
     visit_drops: usize,
+    visits: usize,
+    irreducible: usize,
+    extra_paths: usize,
+    extra_checks: usize,
+    extra_definite: usize,
+    extra_drops: usize,
+    definite: [usize; 2],
+    phases: [usize; 8],
+    phase_unknown: [usize; 8],
+    phase_checks: usize,
+    mark_losses: [usize; 11],
+    mixed_sources: usize,
+    mixed_checks: usize,
     sampled: usize,
     stroke_candidates: usize,
     unresolved_strokes: usize,
@@ -54,6 +67,7 @@ struct Stats {
     paths: usize,
     uses: usize,
     assigned: usize,
+    products: usize,
     unknown: usize,
     cutoffs: usize,
     checked: usize,
@@ -73,9 +87,47 @@ fn enumerate(g: &Graph) -> Option<Vec<Path>> {
     enumerate_counted(g, &mut 0)
 }
 fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
+    let mut stats = Stats::default();
+    let paths = walk(g, &mut stats, &mut vec![]);
+    *drops += stats.visit_drops;
+    paths
+}
+fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>> {
+    // Delete natural backedges. Any remaining reachable cycle has
+    // no reliable visit labels. Charge its traversal, then exclude it
+    // explicitly instead of awaiting a completed path that may never come.
+    let mut color = vec![0; g.blocks.len()];
+    let mut dfs = vec![(mir::START_BLOCK, false)];
+    while let Some((b, leave)) = dfs.pop() {
+        let i = b.index();
+        if leave {
+            color[i] = 2;
+            continue;
+        }
+        stats.visits += 1;
+        if color[i] == 1 {
+            stats.irreducible += 1;
+            return None;
+        }
+        if color[i] == 2 {
+            continue;
+        }
+        color[i] = 1;
+        dfs.push((b, true));
+        for &(_, to) in &g.blocks[i].exits {
+            if !g.loops.get(&LoopId(to)).is_some_and(|bs| bs.contains(&b)) {
+                dfs.push((to, false))
+            }
+        }
+    }
     let mut out = vec![];
-    let mut stack = vec![(mir::START_BLOCK, Path::default(), Env::default())];
-    while let Some((bb, mut p, known)) = stack.pop() {
+    let mut stack = vec![(mir::START_BLOCK, Path::default(), Env::default(), false)];
+    while let Some((bb, mut p, known, mut extended)) = stack.pop() {
+        stats.visits += 1;
+        if extended && extra.len() >= 64 {
+            stats.extra_drops += 1;
+            continue;
+        }
         let b = &g.blocks[bb.index()];
         let l = LoopId(bb);
         if let Some(members) = g.loops.get(&l) {
@@ -88,10 +140,25 @@ fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
                 // One repeated period suffices for a read within that period.
                 let start = infinite.len();
                 infinite.extend_from_slice(&p.steps[*i..]);
-                out.push(Path { steps: infinite, cycle: Some(start), ..Path::default() });
+                let lasso = Path { steps: infinite, cycle: Some(start), ..Path::default() };
+                if extended {
+                    if extra.len() < 64 {
+                        extra.push(lasso)
+                    } else {
+                        stats.extra_drops += 1
+                    }
+                } else {
+                    out.push(lasso)
+                }
             }
-            if h.len() >= 4 {
-                *drops += 1;
+            // Keep the v5 gate intact. Independently challenge definite
+            // buckets on a bounded continuation beyond its visit cap.
+            if !extended && h.len() >= 4 {
+                stats.visit_drops += 1;
+                extended = true;
+            }
+            if extended && (h.len() >= 6 || extra.len() >= 64) {
+                stats.extra_drops += 1;
                 continue;
             }
             h.push((p.steps.len(), known.clone()));
@@ -103,12 +170,16 @@ fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
             p.steps.push((loc(bb.index(), i), Normal))
         }
         if b.exits.is_empty() {
-            out.push(p)
+            if extended {
+                extra.push(p)
+            } else {
+                out.push(p)
+            }
         } else {
             for &(v, to) in &b.exits {
                 if let Some(next) = known.block(g, bb, v) {
                     p.steps.last_mut().unwrap().1 = v;
-                    stack.push((to, p.clone(), next))
+                    stack.push((to, p.clone(), next, extended))
                 }
             }
         }
@@ -116,6 +187,17 @@ fn enumerate_counted(g: &Graph, drops: &mut usize) -> Option<Vec<Path>> {
     (out.len() <= 10_000).then_some(out)
 }
 impl Path {
+    // A repeated abstract store can refute a universal in the CFG,
+    // but is not evidence for nontermination in the program.
+    fn speculative(&self, g: &Graph) -> bool {
+        g.view == View::Runtime
+            && self.cycle.is_some_and(|c| {
+                self.steps[c..].iter().any(|(at, _)| {
+                    let b = &g.blocks[at.block.index()];
+                    at.statement_index + 1 == b.len && b.exits.len() > 1
+                })
+            })
+    }
     /// Determine the selected visit by cutting the trace at header entries.
     fn matches(&self, g: &Graph, at: usize, guard: Guard) -> bool {
         let steps = &self.steps;
@@ -187,7 +269,7 @@ fn verify(g: &Graph, path: &Path, i: usize, obs: u32, s: &Support, answer: bool)
 }
 /// Walk backwards separately on normal and exceptional exits. A join is
 /// interesting if two histories supply different definitions (including
-/// absent storage). Uniform reaching stores are not join alternatives.
+/// absent storage). Include uniform stores to check definite answers too.
 fn candidates(g: &Graph, a: &BTreeMap<Location, traces::Action>) -> BTreeMap<Location, Vec<(Local, Location)>> {
     let mut prev = vec![vec![]; g.blocks.len()];
     let mut reachable = BTreeSet::new();
@@ -224,9 +306,9 @@ fn candidates(g: &Graph, a: &BTreeMap<Location, traces::Action>) -> BTreeMap<Loc
                 if unwind && n + 1 == g.blocks[j].len {
                     continue;
                 }
-                if let Some(l) = e.write.or(e.dead) {
+                for l in e.writes().chain(e.dead) {
                     if killed.insert(l) {
-                        alternatives.entry(l).or_default().insert(e.write.map(|_| at));
+                        alternatives.entry(l).or_default().insert(e.defines(l).then_some(at));
                     }
                 }
             }
@@ -242,7 +324,7 @@ fn candidates(g: &Graph, a: &BTreeMap<Location, traces::Action>) -> BTreeMap<Loc
             if entry_kills.iter().any(|s| !s.contains(&l)) {
                 defs.insert(None);
             }
-            if defs.len() > 1 {
+            if !defs.is_empty() {
                 seeds.extend(defs.into_iter().flatten().map(|d| (l, d)))
             }
         }
@@ -276,9 +358,13 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
     let s = solve(f, &entry, &Hit(loc(0, 0), Phase::Inside), Budget::default());
     stats.entry_time += start.elapsed();
     assert_eq!(s.yes.len(), 1);
-    let paths = enumerate_counted(g, &mut stats.visit_drops);
+    let mut extra = vec![];
+    let paths = walk(g, stats, &mut extra);
     stats.bodies += 1;
     stats.skipped += usize::from(paths.is_none());
+    if stats.irreducible != 0 {
+        return;
+    }
     let joins = candidates(g, a);
     stats.joins = joins.len();
     let mut queries = BTreeMap::<Location, Vec<Query>>::new();
@@ -331,14 +417,32 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
         if let Some(seeds) = joins.get(&at) {
             stats.cleanup_joins += usize::from(cleanup);
             stats.cleanup_seeds += if cleanup { seeds.len() } else { 0 };
-            for &(l, seed) in seeds {
-                let start = cpu();
-                let s = solve(f, &d, &Assigned(monitor, l, vec![seed]), Budget::default());
-                let elapsed = cpu() - start;
-                stats.time += elapsed;
-                stats.assigned_time += elapsed;
-                stats.nodes += s.nodes;
+            let start = cpu();
+            let groups: Vec<_> = seeds
+                .chunk_by(|a, b| a.0 == b.0)
+                .map(|group| group.iter().map(|&(l, seed)| Assigned(monitor, l, vec![seed])).collect())
+                .collect();
+            stats.products += groups.len();
+            let (nodes, outputs) = solver::assignments(f.cfgs[g.view as usize].as_ref().unwrap(), &d, groups);
+            let elapsed = cpu() - start;
+            stats.nodes += nodes;
+            stats.time += elapsed;
+            stats.assigned_time += elapsed;
+            assert_eq!(outputs.len(), seeds.len());
+            for (&(l, seed), s) in seeds.iter().zip(outputs) {
                 stats.assigned += 1;
+                if paths.is_none() {
+                    for (side, indices) in [&s.no, &s.yes].into_iter().enumerate() {
+                        for &j in indices {
+                            if stats.definite[side] >= 16 {
+                                break;
+                            }
+                            if prefixes(g, at, l, seed, &s.atoms[j].guards, Some(side == 1)) {
+                                stats.definite[side] += 1
+                            }
+                        }
+                    }
+                }
                 if paths.is_none() && g.view == View::Borrowck && stats.sampled < 512 {
                     for &j in &s.maybe {
                         if mixed_prefixes(g, at, l, seed, &s.atoms[j].guards) {
@@ -380,8 +484,11 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
         }
     }
     marks::audit(f, model, monitor, g, &paths, stats);
+    marks::phases(f, monitor, g, &paths, stats);
     operations::audit(f, g, &paths, &entry, stats);
-    for p in &paths {
+    stats.extra_paths = extra.len();
+    for (index, p) in paths.iter().chain(&extra).enumerate() {
+        let speculative = p.speculative(g);
         let mut defs = BTreeMap::new();
         let mut addresses = BTreeMap::new();
         // The repeated period supplies lookahead for Next. It is not a second finite path.
@@ -390,13 +497,15 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
             if let Some(qs) = queries.get_mut(&at) {
                 for q in qs {
                     let l = q.local;
+                    let mut witnessed = true;
                     let answer = if let Some(def) = q.seed {
                         defs.get(&l) == Some(&def)
                     } else {
                         let mut aliases = addresses.clone();
                         let mut used = false;
-                        if exit == Unwind || e.write != Some(l) {
-                            if let Some(slot) = e.write.filter(|_| exit != Unwind) {
+                        if exit == Unwind || !e.defines(l) {
+                            witnessed = !speculative;
+                            for slot in e.writes().filter(|_| exit != Unwind) {
                                 aliases.insert(slot, e.address);
                             }
                             for &(next, branch) in
@@ -405,22 +514,36 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                                 let action = &a[&next];
                                 if action.reads.iter().any(|k| *k == l || aliases.get(k) == Some(&Some(l))) {
                                     used = true;
+                                    witnessed = true;
                                     break;
                                 }
-                                if let Some(slot) = action.write.filter(|_| branch != Unwind).or(action.dead) {
-                                    if slot == l {
-                                        break;
-                                    }
+                                if action.dead == Some(l) || branch != Unwind && action.defines(l) {
+                                    witnessed = true;
+                                    break;
+                                }
+                                for slot in action.writes().filter(|_| branch != Unwind).chain(action.dead) {
                                     aliases.insert(slot, action.address);
                                 }
                             }
                         }
                         used
                     };
-                    q.check(g, p, i, answer, stats);
+                    if index >= paths.len() {
+                        let j = verify(g, p, i, 0, &q.support, answer);
+                        stats.extra_definite += usize::from(q.support.yes.contains(&j) || q.support.no.contains(&j));
+                        stats.extra_checks += 1;
+                    } else if witnessed {
+                        q.check(g, p, i, answer, stats);
+                    } else {
+                        let j = verify(g, p, i, 0, &q.support, answer);
+                        if !q.support.maybe.contains(&j) {
+                            q.seen[j] |= 2;
+                        }
+                        stats.checked += 1;
+                    }
                 }
             }
-            if let Some(slot) = e.write.filter(|_| exit != Unwind).or(e.dead) {
+            for slot in e.writes().filter(|_| exit != Unwind).chain(e.dead) {
                 defs.insert(slot, at);
                 if e.address.is_some() {
                     addresses.insert(slot, e.address);
@@ -468,7 +591,7 @@ fn corpus() {
         files = files.into_iter().skip(i).step_by(n).collect();
     }
     let mut failures = vec![];
-    let mut counts = [(0, 0); 2];
+    let mut counts = [[(0, 0); 22]; 2];
     for path in files {
         eprintln!("input {}", path.display());
         compile(path.clone(), |tcx, f| {
@@ -476,6 +599,7 @@ fn corpus() {
             eprintln!("body {}", f.func);
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let model = review::model(tcx, f);
+                eprintln!("homes {:?}", marks::homes(tcx, b, &model));
                 let monitor = accesses(b);
                 for view in [View::Runtime, View::Borrowck] {
                     let g = traces::read(tcx, b, view);
@@ -483,13 +607,17 @@ fn corpus() {
                     audit(f, &monitor, &g, &model, &mut stats);
                     eprintln!("{view:?} {stats:?}");
                     if stats.skipped == 0 {
-                        let (unknown, queries) = &mut counts[view as usize];
-                        *unknown += stats.unknown + stats.mark_unknown + stats.field_unknown;
-                        *queries += stats.uses
-                            + stats.assigned
-                            + stats.field_queries
-                            + stats.marks.iter().sum::<usize>()
-                            + stats.stores;
+                        let mut totals = vec![stats.uses, stats.assigned, stats.field_queries];
+                        totals.extend(stats.marks);
+                        totals.push(stats.stores);
+                        totals.extend(stats.phases);
+                        let mut losses = vec![stats.used_unknown, stats.assigned_unknown, stats.field_unknown];
+                        losses.extend(stats.mark_losses);
+                        losses.extend(stats.phase_unknown);
+                        for ((u, q), (du, dq)) in counts[view as usize].iter_mut().zip(losses.into_iter().zip(totals)) {
+                            *u += du;
+                            *q += dq;
+                        }
                     }
                 }
             }))
@@ -499,9 +627,13 @@ fn corpus() {
             }
         });
     }
-    for (view, (unknown, queries)) in [View::Runtime, View::Borrowck].into_iter().zip(counts) {
-        eprintln!("checked {view:?} unknown={unknown} queries={queries}");
-        ceiling(unknown, queries)
+    for (view, classes) in [View::Runtime, View::Borrowck].into_iter().zip(counts) {
+        for (k, (u, q)) in classes.into_iter().enumerate() {
+            eprintln!("checked {view:?} class={k} unknown={u} queries={q}");
+        }
+    }
+    for (u, q) in counts.into_iter().flatten() {
+        ceiling(u, q)
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
@@ -586,7 +718,7 @@ fn field_read(g: &Graph, p: &Path, i: usize, l: Local, field: &[usize]) -> bool 
         if offset > 0 && a.fields.iter().any(overlaps) {
             return true;
         }
-        if a.dead == Some(l) || exit != Unwind && a.replaced.as_ref().is_some_and(overlaps) {
+        if a.dead == Some(l) || exit != Unwind && a.replaced.iter().any(overlaps) {
             break;
         }
     }
@@ -600,8 +732,10 @@ fn field_read(g: &Graph, p: &Path, i: usize, l: Local, field: &[usize]) -> bool 
 /// Only positive, outside-loop edge guards can be discharged entirely
 /// by a prefix. Other atoms remain outside this sample.
 fn mixed_prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard]) -> bool {
+    prefixes(g, join, l, seed, guards, None)
+}
+fn prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard], definite: Option<bool>) -> bool {
     assert_eq!(join.statement_index, 0);
-    assert_eq!(g.view, View::Borrowck);
     let mut tests = BTreeMap::new();
     for &guard in guards {
         let Guard::Edge { epoch: Epoch::Outside, at, value } = guard else { return false };
@@ -621,15 +755,18 @@ fn mixed_prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &
             todo.extend_from_slice(&pred[i])
         }
     }
-    let mut pending = vec![(0, 0, None)];
+    let mut pending = vec![(0, 0, None, Env::default())];
     let mut seen = BTreeSet::new();
     let mut outcomes = [None, None];
-    while let Some((i, matched, mut last)) = pending.pop() {
+    while let Some((i, matched, mut last, env)) = pending.pop() {
         let yes = last == Some(seed);
-        if !seen.insert((i, matched, yes)) {
+        if !seen.insert((i, matched, yes, env.clone())) {
             continue;
         }
         if i == join.block.index() && matched == tests.len() {
+            if let Some(expected) = definite {
+                assert_eq!(yes, expected, "sliced contradiction {join:?} {seed:?} {guards:?}");
+            }
             outcomes[yes as usize] = Some(last);
             if let [Some(no), Some(_)] = outcomes {
                 eprintln!("sample {join:?} {l:?} yes={seed:?} no={no:?} guards={guards:?}");
@@ -652,9 +789,15 @@ fn mixed_prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &
             if !reaches[to.index()] || required.is_some_and(|&r| r != v) {
                 continue;
             }
-            let next = if v != Unwind && g.actions[&term].write == Some(l) { Some(term) } else { last };
-            pending.push((to.index(), matched + usize::from(required.is_some()), next));
+            let next = if v != Unwind && g.actions[&term].defines(l) { Some(term) } else { last };
+            if let Some(known) = env.block(g, BasicBlock::from_usize(i), v) {
+                pending.push((to.index(), matched + usize::from(required.is_some()), next, known));
+            }
         }
+    }
+    if let Some(expected) = definite {
+        assert!(outcomes[expected as usize].is_some(), "unreached definite {join:?} {seed:?} {guards:?}");
+        return true;
     }
     panic!("missing sliced witness {join:?} {l:?} {seed:?} {guards:?} {outcomes:?}");
 }
@@ -688,6 +831,12 @@ fn checker_probes() {
                 let g = traces::read(tcx, b, View::Runtime);
                 enumerate_counted(&g, &mut drops).unwrap();
                 assert_eq!(drops, 1);
+                let mut extra = vec![];
+                let mut stats = Stats::default();
+                walk(&g, &mut stats, &mut extra).unwrap();
+                assert!(extra
+                    .iter()
+                    .any(|p| p.steps[..p.cycle.unwrap()].iter().filter(|x| x.0 == loc(1, 0)).count() > 4));
             }
             "join" => {
                 let g = traces::read(tcx, b, View::Borrowck);
@@ -713,5 +862,41 @@ fn wrong_guarded_sample() {
             // bb0 case 0 forces bb2. An unqualified search would find both stores.
             mixed_prefixes(&g, loc(3, 0), Local::from_usize(2), loc(1, 0), &[edge(0, 6, Case(0))]);
         }
+    })
+}
+#[test]
+fn new_reader_pins() {
+    let mut checked = 0;
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
+        let b = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+        let g = traces::read(tcx, b, View::Runtime);
+        match f.func.as_str() {
+            "excluded_copy" => assert_eq!(enumerate(&g).unwrap().len(), 3),
+            "uniform" => assert!(candidates(&g, &g.actions)[&loc(3, 0)].contains(&(Local::from_usize(2), loc(0, 1)))),
+            #[cfg(target_arch = "x86_64")]
+            "outputs" => {
+                for i in [2, 3] {
+                    assert!(candidates(&g, &g.actions)[&loc(3, 0)].contains(&(Local::from_usize(i), loc(1, 1))))
+                }
+            }
+            _ => return,
+        }
+        checked += 1;
+    });
+    assert_eq!(checked, 2 + usize::from(cfg!(target_arch = "x86_64")));
+}
+#[test]
+fn irreducible_walk() {
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
+        if f.func != "join" {
+            return;
+        }
+        let b = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+        let mut g = traces::read(tcx, b, View::Borrowck);
+        g.blocks[1].exits = vec![(Normal, loc(2, 0).block)];
+        g.blocks[2].exits = vec![(Normal, loc(1, 0).block)];
+        let mut stats = Stats::default();
+        assert!(walk(&g, &mut stats, &mut vec![]).is_none());
+        assert!(stats.visits >= 3 && stats.irreducible == 1);
     })
 }

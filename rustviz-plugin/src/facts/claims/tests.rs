@@ -97,12 +97,16 @@ struct Access {
     call: bool,
     reads: BTreeSet<Local>,
     write: Option<Local>,
+    outputs: BTreeSet<Local>,
     dead: Option<Local>,
     address: Option<Local>,
 }
 type Accesses = BTreeMap<Location, Access>;
 impl<'tcx> Visitor<'tcx> for Access {
     fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
+        if matches!(cx, PlaceContext::MutatingUse(mir::visit::MutatingUseContext::AsmOutput)) {
+            self.outputs.extend(p.as_local());
+        }
         if cx.is_use() && !cx.is_drop() {
             let fields: Option<Vec<_>> = p
                 .projection
@@ -148,6 +152,7 @@ fn accesses(body: &mir::Body<'_>) -> Accesses {
         let at = body.terminator_loc(bb);
         let e = map.entry(at).or_default();
         e.visit_terminator(b.terminator(), at);
+        e.call = matches!(b.terminator().kind, Term::InlineAsm { .. });
         if let Term::Call { destination, .. } = b.terminator().kind {
             e.call = true;
             e.write = destination.as_local()
@@ -160,7 +165,7 @@ fn accesses(body: &mir::Body<'_>) -> Accesses {
 /// alias, drop glue, or loan-liveness claims.
 struct Used<'a>(&'a Accesses, Local);
 impl Monitor for Used<'_> {
-    type S = (BTreeSet<Local>, Option<(Local, bool)>);
+    type S = (BTreeSet<Local>, Option<(Location, bool)>);
     fn needs_via(&self, s: &Self::S) -> bool {
         s.1.is_some()
     }
@@ -173,12 +178,15 @@ impl Monitor for Used<'_> {
         };
         let mut aliases = s.0.clone();
         // Call destinations are written only on the return edge.
-        if let Some((l, active)) = s.1 {
-            if matches!(via, Some((_, Normal))) {
-                if active && l == self.1 {
-                    return Step::No;
+        if let Some((prev, active)) = s.1 {
+            if matches!(via, Some((_, Normal | Asm(_)))) {
+                let a = &self.0[&prev];
+                for l in a.write.into_iter().chain(a.outputs.iter().copied()) {
+                    if active && l == self.1 {
+                        return Step::No;
+                    }
+                    aliases.remove(&l);
                 }
-                aliases.remove(&l);
             }
         }
         let e = &self.0[&at];
@@ -186,7 +194,10 @@ impl Monitor for Used<'_> {
             return Step::Yes;
         }
         if e.call {
-            return Step::Continue((aliases, e.write.map(|l| (l, ph != Phase::Before))));
+            return Step::Continue((
+                aliases,
+                (e.write.is_some() || !e.outputs.is_empty()).then_some((at, ph != Phase::Before)),
+            ));
         }
         if let Some(l) = e.write.or(e.dead) {
             if l == self.1 && ph != Phase::Before {
@@ -215,7 +226,7 @@ impl Monitor for FieldUse<'_> {
         *pending
     }
     fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, pending: &bool) -> Step<bool> {
-        if *pending && matches!(via, Some((_, Normal))) {
+        if *pending && matches!(via, Some((_, Normal | Asm(_)))) {
             return Step::No;
         }
         if let (Cut::At(at), Phase::Inside | Phase::After) = (cut, ph) {
@@ -237,30 +248,31 @@ impl Monitor for FieldUse<'_> {
 }
 /// Last whole-local assignment at join entry. Multiple equivalent seeds
 /// are allowed (the two moves of field 2 in three).
-struct Assigned<'a>(&'a Accesses, Local, Vec<Location>);
+pub(super) struct Assigned<'a>(&'a Accesses, Local, Vec<Location>);
 impl Monitor for Assigned<'_> {
-    // A pending call carries the answer on successful return.
-    type S = (bool, Option<bool>);
+    // Last successful definition and a pending normal-return store.
+    type S = (Option<Location>, Option<Location>);
+    fn init(&self) -> Self::S {
+        (None, None)
+    }
     fn needs_via(&self, s: &Self::S) -> bool {
         s.1.is_some()
     }
-    fn init(&self) -> Self::S {
-        (false, None)
-    }
     fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
-        let current = if matches!(via, Some((_, Normal))) { s.1.unwrap_or(s.0) } else { s.0 };
+        let current = if matches!(via, Some((_, Normal | Asm(_)))) { s.1.or(s.0) } else { s.0 };
         if ph == Phase::Inside {
-            return if current { Step::Yes } else { Step::No };
+            return if current.is_some_and(|l| self.2.contains(&l)) { Step::Yes } else { Step::No };
         }
-        let e = &self.0[&cut.at()];
-        if e.write.or(e.dead) != Some(self.1) {
-            return Step::Continue((current, None));
+        let at = cut.at();
+        let e = &self.0[&at];
+        if e.write == Some(self.1) || e.outputs.contains(&self.1) {
+            Step::Continue(if e.call { (current, Some(at)) } else { (Some(at), None) })
+        } else {
+            Step::Continue((current.filter(|_| e.dead != Some(self.1)), None))
         }
-        let seed = self.2.contains(&cut.at());
-        Step::Continue(if e.call { (current, Some(seed)) } else { (seed, None) })
     }
     fn at_end(&self, s: &Self::S) -> bool {
-        s.0
+        s.0.is_some_and(|l| self.2.contains(&l))
     }
 }
 /// Reachability in one phase, used for window and history tests.
@@ -444,8 +456,8 @@ fn naming_and_time() {
         let from = point_at(f, loc(2, 0));
         let event = solve(f, &from, &Hit(loc(2, 0), Phase::Inside), Budget::default());
         let s = event.rebase(f, &from, &d, PredKind::EventAtMark);
-        assert!(!s.can_name(&[b], false));
-        assert!(s.can_name(&[a, b], true));
+        assert!(!s.can_name(PredKind::State, &[b], false));
+        assert!(s.can_name(PredKind::State, &[a, b], true));
         let state = event.rebase(f, &from, &d, PredKind::State);
         assert_eq!(state.unknown.len(), 1);
         let direct = solve(f, &d, &Hit(loc(2, 0), Phase::Before), Budget::default());
@@ -482,7 +494,7 @@ fn carbon_and_nested_loops() {
     });
     fixture("", "spin", |f, _| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(4, 2), Phase::After), Budget::default());
-        assert_eq!(s.maybe.len(), 1, "infinite continuation witnesses no");
+        assert_eq!(s.unknown.len(), 1, "an unproved infinite continuation cannot witness no");
     })
 }
 #[test]
@@ -602,4 +614,5 @@ fn holder_use_survives_the_call() {
 mod review;
 mod round3;
 mod round4;
+mod round5;
 mod traces;

@@ -8,7 +8,8 @@ use mir::{
 
 #[derive(Default)]
 pub(super) struct Action {
-    pub replaced: Option<(Local, Vec<usize>)>,
+    pub replaced: BTreeSet<(Local, Vec<usize>)>,
+    pub outputs: Vec<Local>,
     pub fields: BTreeSet<(Local, Vec<usize>)>,
     pub reads: BTreeSet<Local>,
     pub write: Option<Local>,
@@ -16,6 +17,14 @@ pub(super) struct Action {
     pub address: Option<Local>,
     kills: BTreeSet<Local>,
     set: Option<Value>,
+}
+impl Action {
+    pub fn writes(&self) -> impl Iterator<Item = Local> + '_ {
+        self.write.into_iter().chain(self.outputs.iter().copied())
+    }
+    pub fn defines(&self, l: Local) -> bool {
+        self.write == Some(l) || self.outputs.contains(&l)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Value {
@@ -34,7 +43,7 @@ impl<'tcx> Visitor<'tcx> for Action {
         {
             self.reads.insert(p.local);
         }
-        if c.is_use() && !matches!(c, MutatingUse(M::AsmOutput | M::Drop)) {
+        if c.is_use() && !matches!(c, MutatingUse(M::Drop)) {
             let mut path = Vec::new();
             for proj in p.projection {
                 if let mir::ProjectionElem::Field(i, _) = proj {
@@ -42,8 +51,8 @@ impl<'tcx> Visitor<'tcx> for Action {
                 }
             }
             if path.len() == p.projection.len() {
-                if matches!(c, MutatingUse(M::Store | M::Call)) {
-                    self.replaced = Some((p.local, path))
+                if matches!(c, MutatingUse(M::Store | M::Call | M::AsmOutput)) {
+                    self.replaced.insert((p.local, path));
                 } else {
                     self.fields.insert((p.local, path));
                 }
@@ -167,6 +176,14 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         if let Term::Call { destination, .. } = term.kind {
             a.write = destination.as_local();
         }
+        if let Term::InlineAsm { operands, .. } = &term.kind {
+            for op in operands {
+                use mir::InlineAsmOperand::*;
+                if let Out { place: Some(p), .. } | InOut { out_place: Some(p), .. } = op {
+                    a.outputs.extend(p.as_local());
+                }
+            }
+        }
         actions.insert(at, a);
         let mut block = Block {
             returns: matches!(term.kind, Term::Return),
@@ -276,12 +293,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
 // A path-local store of symbolic expressions. Each fresh input gets
 // a symbol. A branch adds a constraint to that symbol, even after the
 // originating local dies. Renumber only for equality at cycle headers.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Env {
     slots: BTreeMap<Local, usize>,
     symbols: Vec<Constraint>,
 }
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Constraint {
     possible: Option<BTreeSet<u128>>,
     exact: Option<u128>,
@@ -341,6 +358,11 @@ impl Env {
             }
             if let (Some(k), Some(id)) = (a.write, rhs) {
                 if !g.excluded.contains(&k) {
+                    // Assignment establishes the destination type even for a
+                    // fresh symbol copied from an excluded mutable source.
+                    if env.symbols[id].possible.is_none() {
+                        env.symbols[id].possible = g.finite.get(&k).cloned();
+                    }
                     env.slots.insert(k, id);
                 }
             }

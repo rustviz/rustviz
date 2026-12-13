@@ -138,7 +138,10 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
             Some(point)
         }
         SiteOrigin::Control { point, .. } => point,
-        SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
+        SiteOrigin::Effect { effect, .. }
+        | SiteOrigin::Structural {
+            effect: Some(effect), ..
+        } => {
             let o = &model.effect_ids.get(effect.0 as usize)?.0.occurrence;
             if o.exit.is_some() {
                 return None;
@@ -154,7 +157,10 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
 fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
     use SegmentPoint::*;
     let p = point(model, id)?;
-    let effect = matches!(model.sites.get(id).origin, SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. });
+    let effect = matches!(
+        model.sites.get(id).origin,
+        SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }
+    );
     Some(match p {
         After(l) => Cut::AfterNormal(l),
         Before(l) if effect && out => Cut::AfterNormal(l),
@@ -220,7 +226,11 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
         return None;
     }
     if !reaches[0].is_disjoint(&reaches[1]) || !matches!(target, Cut::Before(_)) {
-        return Some(MarkWitness::Route { from: start, avoid: stops, at: target });
+        return Some(MarkWitness::Route {
+            from: start,
+            avoid: stops,
+            at: target,
+        });
     }
     let mut edges: Vec<_> = reaches[1].iter().map(|&a| MarkWitness::Edge(a, dst)).collect();
     if edges.len() == 1 {
@@ -241,7 +251,10 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                     MarkWitness::Point(Cut::Before(from))
                 }
                 (
-                    SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. },
+                    SiteOrigin::Effect { effect, .. }
+                    | SiteOrigin::Structural {
+                        effect: Some(effect), ..
+                    },
                     DotEffect(_),
                 ) if matches!(
                     model.effect_ids[effect.0 as usize].0.role,
@@ -291,7 +304,11 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                 .values()
                 .flat_map(|p| p.plan.lanes.values())
                 .nth(lane.0 as usize)
-                .filter(|l| l.spans.iter().any(|s| s.sites.from == Some(from) && s.sites.to == Some(to)))
+                .filter(|l| {
+                    l.spans
+                        .iter()
+                        .any(|s| s.sites.from == Some(from) && s.sites.to == Some(to))
+                })
             {
                 for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
                     if site != from && site != to {
@@ -304,9 +321,16 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                 }
             }
             if avoid.is_empty() {
-                MarkWitness::Span { from: vec![start], to: vec![stop] }
+                MarkWitness::Span {
+                    from: vec![start],
+                    to: vec![stop],
+                }
             } else {
-                MarkWitness::LaneSpan { from: start, to: stop, avoid }
+                MarkWitness::LaneSpan {
+                    from: start,
+                    to: stop,
+                    avoid,
+                }
             }
         }
         Arrow(id) => {
@@ -325,11 +349,20 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
 }
 /// The view-free convenience API uses Runtime. Use domain for checker paths.
 pub fn witness(model: &BodyModel, mark: MarkRef) -> (BodyId, MarkWitness) {
-    (model.body_id.clone(), locate(model, mark, View::Runtime).unwrap_or(MarkWitness::Union(vec![])))
+    (
+        model.body_id.clone(),
+        locate(model, mark, View::Runtime).unwrap_or(MarkWitness::Union(vec![])),
+    )
 }
 pub fn domain(_facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, window: Window) -> Domain {
     let witness = locate(model, mark, view).unwrap_or(MarkWitness::Union(vec![]));
-    Domain { body: model.body_id.clone(), mark, view, window, witness }
+    Domain {
+        body: model.body_id.clone(),
+        mark,
+        view,
+        window,
+        witness,
+    }
 }
 
 /// Natural loop identified by its dominating header.
@@ -418,7 +451,9 @@ pub struct Support {
     // Preserve the graph for feasibility of intersections in refine.
     origin: Option<(Cfg, Domain)>,
 }
-/// Maximum distinct product nodes and label states per observation.
+/// Maximum interned nodes and total queued suffixes per observation.
+/// Includes root labels and duplicate enqueue attempts. On label
+/// overflow the entire observation is unknown, without a partial split.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub nodes: usize,
@@ -426,7 +461,10 @@ pub struct Budget {
 }
 impl Default for Budget {
     fn default() -> Self {
-        Self { nodes: 20000, labels: 20000 }
+        Self {
+            nodes: 20000,
+            labels: 20000,
+        }
     }
 }
 
@@ -448,14 +486,20 @@ pub enum Step<S> {
 /// successful outgoing edge, otherwise it is the incoming edge. A point
 /// has one Inside step. A span also includes the effects up to (excluding
 /// Before, including At or successful AfterNormal) its first stop.
-/// A verdict
-/// sticks, including before the selected visit. at_end must be invariant
+/// OnEdge(a,b) is Before(b) with via=Some((a, branch)). At Return,
+/// AfterNormal carries the synthetic successful exit (at, Normal).
+/// A non-normal exit at an AfterNormal stop closes the interval without
+/// notifying success. Stops win ties with avoid points and re-entry.
+/// A verdict sticks, including before the selected visit. at_end must be invariant
 /// along an undecided cycle (e.g. a pending eventual use defaults false).
+/// In Runtime an open cycle alone cannot witness an outcome. Without
+/// independent evidence for that outcome the bucket is unknown.
 pub trait Monitor {
     type S: Eq + std::hash::Hash + Clone;
     fn init(&self) -> Self::S;
     /// Opt out on ordinary steps. The selected location always retains
-    /// its incoming edge through both Before and At callbacks.
+    /// its incoming edge through both Before and At callbacks. Span stops
+    /// and competing boundaries also force incoming via, even on opt-out.
     fn needs_via(&self, _: &Self::S) -> bool {
         true
     }
@@ -468,7 +512,11 @@ pub trait Monitor {
 pub struct ClaimId(pub BodyId, pub u32);
 /// A reaching definition including the optional successful return edge.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct DefKey(pub BodyId, pub super::draw_model::sites::DefinitionId, pub Option<Location>);
+pub struct DefKey(
+    pub BodyId,
+    pub super::draw_model::sites::DefinitionId,
+    pub Option<Location>,
+);
 /// An issue outside loops or in a particular visit relative to this mark.
 pub type LoopIssue = Epoch;
 /// Borrowck identity scoped to a body and dynamic issue epoch.

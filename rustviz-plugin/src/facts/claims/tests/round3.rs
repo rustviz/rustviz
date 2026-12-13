@@ -197,7 +197,7 @@ fn latch_identity() {
         let b =
             Guard::LatchExit { lp: LoopId(loc(1, 0).block), visit: Visit::Current, at: loc(3, 3), value: Otherwise };
         for complement in [false, true] {
-            assert!(!s.can_name(&[b], complement), "{:?}", s.atoms);
+            assert!(!s.can_name(PredKind::State, &[b], complement), "{:?}", s.atoms);
         }
     })
 }
@@ -377,7 +377,7 @@ fn latch_prefix_on_first_visit() {
         s.push(0, vec![exit(loc(2, 2), Case(0))], solver::NO);
         s.push(0, vec![b], solver::YES);
         s.push(0, vec![exit(loc(6, 6), Case(0))], solver::NO);
-        assert!(!s.can_name(&[b], false));
+        assert!(!s.can_name(PredKind::State, &[b], false));
     })
 }
 #[test]

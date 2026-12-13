@@ -51,7 +51,7 @@ fn visit_frontier() {
         for nodes in 1..30 {
             let s = solve(f, &d, &Clean, Budget { nodes, labels: 20000 });
             for t in [&s, &s.refine(&universal).0] {
-                assert!(!t.can_name(&[g], false), "nodes={nodes} {:?}", t.atoms);
+                assert!(!t.can_name(PredKind::State, &[g], false), "nodes={nodes} {:?}", t.atoms);
             }
         }
     })

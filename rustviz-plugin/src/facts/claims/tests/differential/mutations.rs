@@ -52,7 +52,7 @@ fn mixed_as_universal() {
     case("spin", View::Runtime, |f, _, g, paths| {
         let at = loc(4, 2);
         let mut s = solve(f, &point_at(f, loc(0, 0)), &Hit(at, Phase::After), Budget::default());
-        s.yes.append(&mut s.maybe);
+        s.yes.append(&mut s.unknown);
         for p in paths {
             verify(g, p, 0, 0, &s, p.steps.iter().any(|x| x.0 == at));
         }
@@ -67,7 +67,7 @@ fn complement_as_prefix() {
         let d = point_at(f, loc(0, 0));
         let s = solve(f, &d, &Used(a, Local::from_usize(2)), Budget::default());
         let guards = [edge(0, 1, Case(0))];
-        let prefix = s.can_name(&guards, false);
+        let prefix = s.can_name(PredKind::State, &guards, false);
         operations::naming(&s, g, paths, &[loc(4, 2), loc(5, 2)], &guards, prefix, prefix);
     })
 }
@@ -300,5 +300,135 @@ fn lost_assignment() {
             let last = p.steps[..i].iter().rev().find(|x| g.actions[&x.0].write == Some(q.local));
             q.check(g, p, i, last.map(|x| x.0) == q.seed, &mut Stats::default());
         }
+    })
+}
+
+// Round five. Mutate one candidate, preserving the original paths.
+#[test]
+#[should_panic(expected = "permission at shared cut")]
+fn erased_route() {
+    case("checker", View::Borrowck, |f, _, g, paths| {
+        let j = loc(3, 0);
+        let k = loc(3, 1);
+        let d = Domain {
+            view: g.view,
+            witness: MarkWitness::Route {
+                from: SegmentPoint::After(loc(2, 1)),
+                avoid: BTreeSet::new(),
+                at: Cut::OnEdge(j, k),
+            },
+            ..point_at(f, k)
+        };
+        let mut s = solve(f, &d, &Hit(loc(2, 1), Phase::Before), Budget::default());
+        // Count the shared incoming edge as a complete cut.
+        s.origin.as_mut().unwrap().1.witness = MarkWitness::Edge(j, k);
+        let expected =
+            paths.iter().filter(|p| p.steps.iter().any(|x| x.0 == k)).all(|p| p.steps.iter().any(|x| x.0 == loc(2, 1)));
+        operations::shared_cut(s.checker_asserts(0, &Predicate::State(fam3::P::Permitted)), expected);
+    })
+}
+
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn span_as_point() {
+    case("join", View::Runtime, |f, _, g, paths| {
+        let start = loc(0, 6);
+        let d = Domain {
+            window: Window::Throughout,
+            witness: MarkWitness::LaneSpan {
+                from: Cut::At(start),
+                to: Cut::Before(loc(3, 0)),
+                avoid: vec![Cut::Before(loc(2, 0))],
+            },
+            ..point_at(f, start)
+        };
+        let mut s = solve(f, &d, &Hit(loc(1, 0), Phase::Inside), Budget::default());
+        let point = point_at(f, start);
+        s.origin.as_mut().unwrap().1 = point.clone();
+        let r = s.rebase(f, &point, &point_at(f, loc(2, 0)), PredKind::EventAtMark);
+        for p in paths {
+            if let Some(i) = p.steps.iter().position(|x| x.0 == loc(2, 0)) {
+                verify(g, p, i, 0, &r, false);
+            }
+        }
+    })
+}
+
+#[test]
+#[should_panic(expected = "infeasible atom")]
+fn lost_destination_type() {
+    case("excluded_copy", View::Runtime, |f, _, _, _| {
+        std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap().tags.remove(&Local::from_usize(3));
+        let s = solve(f, &point_at(f, loc(7, 0)), &Hit(loc(7, 0), Phase::Inside), Budget::default());
+        complete(&s, &vec![0; s.atoms.len()], &mut Stats::default());
+    })
+}
+
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn premature_restart() {
+    case("again", View::Runtime, |f, _, g, paths| {
+        let call = loc(2, 3);
+        let d = Domain {
+            window: Window::Throughout,
+            witness: MarkWitness::Span { from: vec![Cut::AfterNormal(call)], to: vec![Cut::At(call)] },
+            ..point_at(f, call)
+        };
+        let mut s = solve(f, &d, &round5::Instruction(call), Budget::default());
+        s.no.append(&mut s.yes);
+        for p in paths {
+            let i = p.steps.iter().position(|x| x.0 == call).unwrap();
+            let (lo, hi) = marks::interval(g, p, i, Cut::AfterNormal(call), None, &[Cut::At(call)], &[]).unwrap();
+            verify(g, p, i, 0, &s, p.steps[lo..hi].iter().any(|x| x.0 == call));
+        }
+    })
+}
+
+#[test]
+#[should_panic(expected = "false prefix")]
+fn lost_later_no() {
+    case("label_loop", View::Runtime, |_, _, g, paths| {
+        let guard = Guard::EnteredBackedge(LoopId(loc(1, 0).block));
+        for p in paths {
+            for (i, _) in p.steps.iter().enumerate().filter(|(_, x)| x.0 == loc(2, 1)) {
+                if let Some(out) = p.steps[i..].iter().find(|x| x.0 == loc(4, 0)) {
+                    operations::check_name(g, p, i, out.1 == Otherwise, &[guard], true, false);
+                }
+            }
+        }
+    })
+}
+
+#[test]
+#[should_panic(expected = "checker prefix")]
+fn permission_as_state() {
+    case("checker", View::Borrowck, |f, _, g, _| {
+        let d = Domain { view: g.view, ..point_at(f, loc(3, 0)) };
+        let s = solve(f, &d, &Hit(loc(2, 1), Phase::Before), Budget::default());
+        let gs = &s.atoms[*s.yes.first().unwrap()].guards;
+        assert!(!s.can_name(PredKind::State, gs, false), "checker prefix");
+    })
+}
+
+#[test]
+#[should_panic(expected = "missing mixed witnesses")]
+fn abstract_cycle_as_negative() {
+    case("counted", View::Runtime, |f, a, g, paths| {
+        let mut s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
+        s.maybe.append(&mut s.unknown);
+        let mut seen = vec![0; s.atoms.len()];
+        for p in paths.iter().filter(|p| p.cycle.is_none()) {
+            let hit = p.steps[3..].iter().any(|x| g.actions[&x.0].reads.contains(&Local::from_usize(1)));
+            seen[verify(g, p, 2, 0, &s, hit)] |= if hit { 1 } else { 2 };
+        }
+        complete(&s, &seen, &mut Stats::default());
+    })
+}
+
+#[test]
+#[should_panic(expected = "sliced contradiction")]
+fn inverted_definite() {
+    case("join", View::Borrowck, |_, _, g, _| {
+        prefixes(g, loc(3, 0), Local::from_usize(2), loc(1, 0), &[edge(0, 6, Case(0))], Some(true));
     })
 }

@@ -9,6 +9,15 @@ use BranchValue::*;
 pub(super) const YES: u8 = 1;
 pub(super) const NO: u8 = 2;
 pub(super) const UNKNOWN: u8 = 4;
+// High bits are possible Runtime cycle verdicts. They can prevent
+// a definite answer but never supply a missing existential witness.
+pub(super) fn evidence(mask: u8) -> u8 {
+    if (mask >> 3) & !mask != 0 {
+        UNKNOWN
+    } else {
+        mask & 7
+    }
+}
 fn verdict(b: bool) -> u8 {
     if b {
         YES
@@ -44,7 +53,10 @@ impl KnownConsts {
                     ..Value::default()
                 })
             }
-            Input::Literal(i) => Value { equals: Some(i), ..Value::default() },
+            Input::Literal(i) => Value {
+                equals: Some(i),
+                ..Value::default()
+            },
             _ => Value::default(),
         }
     }
@@ -100,6 +112,11 @@ impl KnownConsts {
         if let Some((dst, src)) = e.assign.filter(|(d, _)| g.tracked.contains(d)) {
             let mut value = self.read(src, g);
             value.members.retain(|k| !e.kill.contains(k));
+            // The destination has its own finite type even when src
+            // carries neither identity nor facts (e.g. a mutable borrow).
+            if value.tags.is_none() {
+                value.tags = g.tags.get(&dst).cloned();
+            }
             value.members.insert(dst);
             next.record(value);
         }
@@ -123,7 +140,9 @@ impl Obs {
         !self.unresolved
             && g.valid(at)
             && self.stops.iter().chain(&self.avoid).all(|c| g.valid(c.at()))
-            && self.incoming.is_none_or(|p| g.valid(p) && g.edges(p).any(|(_, to)| to == at))
+            && self
+                .incoming
+                .is_none_or(|p| g.valid(p) && g.edges(p).any(|(_, to)| to == at))
     }
     fn matches(&self, l: Location, via: Option<(Location, BranchValue)>) -> bool {
         l == self.start.at() && self.incoming.is_none_or(|p| via.is_some_and(|(x, _)| p == x))
@@ -150,16 +169,35 @@ pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
     };
     match w {
         MarkWitness::Point(c) => vec![point(*c)],
-        MarkWitness::Edge(p, l) => vec![Obs { incoming: Some(*p), ..point(Cut::Before(*l)) }],
-        MarkWitness::Route { from, avoid, at } => vec![Obs { route: Some((*from, avoid.clone())), ..point(*at) }],
+        MarkWitness::Edge(p, l) => vec![Obs {
+            incoming: Some(*p),
+            ..point(Cut::Before(*l))
+        }],
+        MarkWitness::Route { from, avoid, at } => vec![Obs {
+            route: Some((*from, avoid.clone())),
+            ..point(*at)
+        }],
         MarkWitness::LaneSpan { from, to, avoid } => {
-            vec![Obs { stops: vec![*to], avoid: avoid.clone(), span: true, ..point(*from) }]
+            vec![Obs {
+                stops: vec![*to],
+                avoid: avoid.clone(),
+                span: true,
+                ..point(*from)
+            }]
         }
-        MarkWitness::Span { from, to } if !from.is_empty() => {
-            from.iter().map(|c| Obs { stops: to.clone(), span: true, ..point(*c) }).collect()
-        }
+        MarkWitness::Span { from, to } if !from.is_empty() => from
+            .iter()
+            .map(|c| Obs {
+                stops: to.clone(),
+                span: true,
+                ..point(*c)
+            })
+            .collect(),
         MarkWitness::Union(ws) if !ws.is_empty() => ws.iter().flat_map(observations).collect(),
-        _ => vec![Obs { unresolved: true, ..point(Cut::Before(rustc_middle::mir::START_BLOCK.start_location())) }],
+        _ => vec![Obs {
+            unresolved: true,
+            ..point(Cut::Before(rustc_middle::mir::START_BLOCK.start_location()))
+        }],
     }
 }
 #[derive(Clone, Hash, Eq, PartialEq)]
@@ -200,6 +238,9 @@ struct Product<S> {
 }
 
 fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Product<M::S>> {
+    product_on(g, obs, m, budget, &predecessors(g, obs), None)
+}
+fn predecessors(g: &Graph, obs: &Obs) -> Vec<bool> {
     // A prefix outside this reverse closure cannot select the cut.
     let mut pred = vec![vec![]; g.blocks.len()];
     for (i, b) in g.blocks.iter().enumerate() {
@@ -214,6 +255,17 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             stack.extend_from_slice(&pred[i])
         }
     }
+    reachable
+}
+fn product_on<M: Monitor>(
+    g: &Graph,
+    obs: &Obs,
+    m: &M,
+    budget: Budget,
+    reachable: &[bool],
+    commit: Option<fn(&mut M::S, BranchValue)>,
+) -> Option<Product<M::S>> {
+    assert!(budget.nodes > 0);
     let mut cutoff = false;
     let start = Key {
         route: false,
@@ -227,11 +279,6 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
     let mut keys = vec![start];
     let mut nodes: Vec<Node> = vec![];
     while nodes.len() < keys.len() {
-        if nodes.len() >= budget.nodes {
-            cutoff = true;
-            nodes.push(Node { end: UNKNOWN, ..Node::default() });
-            continue;
-        }
         let k = keys[nodes.len()].clone();
         let at = k.at;
         let mut n = Node::default();
@@ -244,10 +291,19 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
         // A competing lane boundary invalidates this particular selection.
         // Even a sticky verdict must wait until the segment is established.
         let boundary = |c: Cut| c.at() == at && c.incoming().is_none_or(|p| k.via.is_some_and(|(l, _)| l == p));
-        let stops_before = obs.stops.iter().any(|&c| boundary(c) && matches!(c.notification(), Cut::Before(_)));
+        let stops_before = obs
+            .stops
+            .iter()
+            .any(|&c| boundary(c) && matches!(c.notification(), Cut::Before(_)));
+        // Compare cuts, not instruction locations. The next At can
+        // close this span before an AfterNormal start is reached again.
+        let reentry = k.ph == Phase::Inside && obs.matches(at, k.via);
+        let restart_after = reentry && matches!(obs.start, Cut::AfterNormal(_));
+        let excluded =
+            |cut| obs.avoid.iter().any(|&c| boundary(c) && c.notification() == cut) || reentry && obs.start == cut;
         if k.ph == Phase::Inside
             && !stops_before
-            && (obs.matches(at, k.via) || obs.avoid.iter().any(|&c| boundary(c) && !matches!(c, Cut::AfterNormal(_))))
+            && (excluded(Cut::Before(at)) || !obs.stops.contains(&Cut::At(at)) && excluded(Cut::At(at)))
         {
             nodes.push(n);
             continue;
@@ -261,6 +317,9 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             let span = obs.span;
             let after = select && matches!(obs.start, Cut::AfterNormal(_));
             let before = select && matches!(obs.start, Cut::Before(_));
+            if before && !stops_before && !obs.stops.contains(&Cut::At(at)) && excluded(Cut::At(at)) {
+                continue;
+            }
             let step = |state: &State<M::S>, cut, via, ph| match state {
                 State::Done(v) => State::Done(*v),
                 State::Live(s) => match m.step(cut, via, ph, s) {
@@ -314,7 +373,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                     known.retain(|k| live.contains(&k));
                 }
                 let via = Some((at, value));
-                if pending && !after_stop && normal && obs.avoid.contains(&Cut::AfterNormal(at)) {
+                if pending && !after_stop && normal && (restart_after || obs.avoid.contains(&Cut::AfterNormal(at))) {
                     continue;
                 }
                 let state = if after || pending && normal && after_stop {
@@ -322,7 +381,7 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 } else {
                     state.clone()
                 };
-                let stopped = ph == Phase::After || at_stop || ((normal || value == Unwind) && after_stop);
+                let stopped = ph == Phase::After || at_stop || after_stop;
                 let next_ph = if !active {
                     Phase::Before
                 } else if span && !stopped {
@@ -330,11 +389,26 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 } else {
                     Phase::After
                 };
-                let needs = (to == obs.start.at() && (next_ph == Phase::Before || obs.incoming.is_some()))
-                    || obs.stops.iter().chain(&obs.avoid).any(|c| c.at() == to && c.incoming().is_some())
+                let mut state = state;
+                if let (Some(apply), State::Live(s)) = (commit, &mut state) {
+                    apply(s, value)
+                }
+                // The specialized At-only last-definition pass has
+                // consumed via before interning. General monitors may
+                // arm at a selected Before and inspect via at At.
+                let needs = (to == obs.start.at()
+                    && (commit.is_none() && next_ph == Phase::Before || obs.incoming.is_some()))
+                    || obs.stops.iter().chain(&obs.avoid).any(|c| c.at() == to)
                     || matches!(&state,State::Live(s) if m.needs_via(s));
                 let route = !active && obs.advance(k.route, at, value, to);
-                let next = Key { at: to, via: via.filter(|_| needs), ph: next_ph, state, known, route };
+                let next = Key {
+                    at: to,
+                    via: via.filter(|_| needs),
+                    ph: next_ph,
+                    state,
+                    known,
+                    route,
+                };
                 // Keep the unexpanded remainder on its parent. No allocation
                 // per child once the last permitted key was interned.
                 let id = if let Some(&id) = ids.get(&next) {
@@ -352,8 +426,11 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
                 n.edges.push(ArcStep { to: id, value, select });
             }
             if active && terminal && (!after || g.block(at).returns) {
+                if pending && !after_stop && g.block(at).returns && excluded(Cut::AfterNormal(at)) {
+                    continue;
+                }
                 if after || pending && g.block(at).returns && after_stop {
-                    state = step(&state, Cut::AfterNormal(at), None, Phase::Inside)
+                    state = step(&state, Cut::AfterNormal(at), Some((at, Normal)), Phase::Inside)
                 }
                 n.end |= match state {
                     State::Done(b) => b,
@@ -405,13 +482,31 @@ fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Pr
             todo.extend(pred[i].iter().copied());
         }
         if component.len() > 1 || pred[root].contains(&root) {
+            // A repeated abstract state does not prove divergence.
+            // Only credit a forced continuation (one successor at
+            // every step, no alternative exit or budget truncation).
+            let forced = component
+                .iter()
+                .all(|&i| nodes[i].end == 0 && nodes[i].edges.len() == 1 && g.edges(keys[i].at).count() == 1);
             for i in component {
-                nodes[i].cycle = if mask == (YES | NO) { UNKNOWN } else { mask };
+                nodes[i].cycle = if mask == (YES | NO) {
+                    UNKNOWN
+                } else if g.runtime && !forced {
+                    mask << 3
+                } else {
+                    mask
+                };
             }
         }
     }
     propagate(&mut nodes, &pred);
-    Some(Product { keys, nodes, postorder, component: components, cutoff })
+    Some(Product {
+        keys,
+        nodes,
+        postorder,
+        component: components,
+        cutoff,
+    })
 }
 fn propagate(nodes: &mut [Node], pred: &[Vec<usize>]) {
     let mut queue = VecDeque::new();
@@ -449,7 +544,7 @@ impl<S> Product<S> {
                 keep.insert(*at);
             }
         }
-        let mut classes: Vec<usize> = (8..self.nodes.len() + 8).collect();
+        let mut classes: Vec<usize> = (32..self.nodes.len() + 32).collect();
         let mut intern = HashMap::new();
         let mut exceptional = HashMap::new();
         for &i in &self.postorder {
@@ -471,7 +566,7 @@ impl<S> Product<S> {
                 keep.insert(k.at);
             }
             if event || keep.contains(&k.at) || n.cycle != 0 && next.is_empty() {
-                let id = intern.len() + self.nodes.len() + 8;
+                let id = intern.len() + self.nodes.len() + 32;
                 heads[i] = Some(k.at);
                 let identity = (!events.is_empty() || !inputs.is_empty()).then_some(k.at);
                 // Two consecutive fallible operations with the same
@@ -494,7 +589,11 @@ impl<S> Product<S> {
                     exceptional.insert(classes[i], err);
                 }
             } else if let Some(e) = next.first() {
-                let mut sites = n.edges.iter().filter(|a| self.nodes[a.to].mask != 0).map(|a| heads[a.to]);
+                let mut sites = n
+                    .edges
+                    .iter()
+                    .filter(|a| self.nodes[a.to].mask != 0)
+                    .map(|a| heads[a.to]);
                 let head = sites.next().flatten();
                 // Equal verdict trees at different calls have no common
                 // MIR test to name. Keep their witnessed aggregate.
@@ -524,10 +623,19 @@ pub(super) struct Row {
 }
 impl Row {
     fn unfinished() -> Self {
-        Self { back: 2, ..Self::leaf(UNKNOWN, true) }
+        Self {
+            back: 2,
+            ..Self::leaf(UNKNOWN, true)
+        }
     }
     fn leaf(mask: u8, open: bool) -> Self {
-        Self { guards: vec![], mask, events: BTreeSet::new(), back: 0, open }
+        Self {
+            guards: vec![],
+            mask,
+            events: BTreeSet::new(),
+            back: 0,
+            open,
+        }
     }
 }
 #[derive(Default)]
@@ -557,7 +665,19 @@ fn labels<S>(
     let mut queue = VecDeque::new();
     let mut seen = vec![false; size];
     let mut stack = vec![0];
-    let mut charged = 0;
+    // Charge every retained or pending suffix, including roots. If
+    // the frontier will not fit, discard the whole partial partition.
+    // No unfinished suffix can acquire entry or skipped-test guards.
+    macro_rules! enqueue {
+        ($id:expr,$row:expr) => {{
+            if work.labels == limit {
+                work.cutoff = true;
+                return vec![Row::unfinished()];
+            }
+            work.labels += 1;
+            queue.push_back(($id, $row));
+        }};
+    }
     let mut cycles = vec![];
     while let Some(id) = stack.pop() {
         let (i, ahead) = (id / stride, id % stride);
@@ -565,7 +685,9 @@ fn labels<S>(
         if n.mask == 0 || std::mem::replace(&mut seen[id], true) {
             continue;
         }
-        let complete = !replay && lp.is_none() && (fold.contains(&i) || n.mask.count_ones() == 1);
+        let complete = !replay
+            && (lp.is_none() && fold.contains(&i)
+                || (lp.is_none() || k.ph != Phase::Before) && n.mask.count_ones() == 1);
         if complete || n.end != 0 {
             let mut row = Row::leaf(
                 if complete { n.mask } else { n.end },
@@ -582,17 +704,11 @@ fn labels<S>(
                     }
                 }
             }
-            queue.push_back((id, row));
+            enqueue!(id, row);
             if complete {
                 continue;
             }
         }
-        if charged >= limit && n.mask.count_ones() > 1 {
-            work.cutoff = true;
-            queue.push_back((id, Row::unfinished()));
-            continue;
-        }
-        charged += 1;
         for &e in &n.edges {
             if p.nodes[e.to].mask == 0 {
                 continue;
@@ -617,7 +733,9 @@ fn labels<S>(
                 && next == ahead
                 && p.nodes[e.to].cycle != 0
                 && to.statement_index == 0
-                && g.loops.get(&LoopId(to.block)).is_some_and(|bs| bs.contains(&k.at.block))
+                && g.loops
+                    .get(&LoopId(to.block))
+                    .is_some_and(|bs| bs.contains(&k.at.block))
                 && p.component[i] == p.component[e.to]
             {
                 cycles.push((id, child, n.cycle));
@@ -632,7 +750,7 @@ fn labels<S>(
         let mut worklist = vec![tail];
         while let Some(j) = worklist.pop() {
             if j == head {
-                queue.push_back((tail, Row::leaf(mask, false)));
+                enqueue!(tail, Row::leaf(mask, false));
                 break;
             }
             if reached[j] == index + 1 {
@@ -646,18 +764,23 @@ fn labels<S>(
     }
     let mut memo = HashSet::new();
     let mut out = vec![];
-    let mut overflow = vec![false; size];
+
     while let Some((mut id, mut row)) = queue.pop_front() {
         // Linear stretches have no label of their own. Forward their
         // suffix unchanged to the closest decision, event or merge.
-        if lp.is_none() {
+        {
             while id != 0 && pred[id].len() == 1 {
-                let at = p.keys[id].at;
+                let at = p.keys[id / stride].at;
                 if events.iter().any(|o| o.start.at() == at) {
                     break;
                 }
-                let parent = pred[id][0].0;
-                let prev = p.keys[parent].at;
+                let (parent, edge) = pred[id][0];
+                let prev = p.keys[parent / stride].at;
+                // Never jump over selection, a lap change, a loop
+                // boundary or a potential latch/exit guard.
+                if lp.is_some_and(|l| edge.select || at.block != prev.block || at == l.0.start_location()) {
+                    break;
+                }
                 if keep.contains(&prev) || events.iter().any(|o| o.start.at() == prev) {
                     break;
                 }
@@ -675,16 +798,6 @@ fn labels<S>(
         }
         if !memo.insert((id, row.clone())) {
             continue;
-        }
-        if work.labels >= limit && id != 0 {
-            work.cutoff = true;
-            if std::mem::replace(&mut overflow[id], true) {
-                continue;
-            }
-            row = Row::unfinished();
-        }
-        if work.labels < limit {
-            work.labels += 1;
         }
         if id == 0 {
             out.push(row);
@@ -720,18 +833,36 @@ fn labels<S>(
                 };
                 if let Some(visit) = visit {
                     if again {
-                        guard = Some(Guard::LatchAgain { lp: l, visit, at, value: e.value });
+                        guard = Some(Guard::LatchAgain {
+                            lp: l,
+                            visit,
+                            at,
+                            value: e.value,
+                        });
                     } else if branch && g.inner(at.block) == lp {
                         if !members.contains(&k.at.block) {
-                            guard = Some(Guard::LatchExit { lp: l, visit, at, value: e.value });
+                            guard = Some(Guard::LatchExit {
+                                lp: l,
+                                visit,
+                                at,
+                                value: e.value,
+                            });
                         } else if retain {
-                            guard = Some(Guard::Edge { epoch: Epoch::In(l, visit), at, value: e.value });
+                            guard = Some(Guard::Edge {
+                                epoch: Epoch::In(l, visit),
+                                at,
+                                value: e.value,
+                            });
                         }
                     }
                 }
             }
             if retain && g.inner(at.block).is_none() {
-                guard = Some(Guard::Edge { epoch: Epoch::Outside, at, value: e.value })
+                guard = Some(Guard::Edge {
+                    epoch: Epoch::Outside,
+                    at,
+                    value: e.value,
+                })
             }
             if let Some(guard) = guard {
                 r.guards.insert(0, guard)
@@ -748,7 +879,7 @@ fn labels<S>(
                     }
                 }
             }
-            queue.push_back((parent, r));
+            enqueue!(parent, r);
         }
     }
     out
@@ -775,6 +906,10 @@ pub(super) fn replay(cfg: &Cfg, o: &Obs, events: &[Obs], inputs: &[&Support], ou
         return None;
     }
     let b = out.budget;
+    if b.nodes == 0 {
+        out.cutoffs += 1;
+        return None;
+    }
     let p = product(&cfg.0, o, &Trace, b)?;
     let mut work = Work::default();
     let rows = labels(&p, &cfg.0, o, Some(events), inputs, b.labels, &mut work);
@@ -798,6 +933,11 @@ pub fn solve<M: Monitor>(facts: &BodyFacts, dom: &Domain, m: &M, budget: Budget)
         let id = i as u32;
         if !o.valid(&cfg.0) || o.span != (dom.window == Window::Throughout) {
             out.invalid += 1;
+            out.push(id, vec![], UNKNOWN);
+            continue;
+        }
+        if budget.nodes == 0 {
+            out.cutoffs += 1;
             out.push(id, vec![], UNKNOWN);
             continue;
         }
@@ -828,6 +968,71 @@ fn emit<S>(p: &Product<S>, cfg: &Cfg, o: &Obs, id: u32, out: &mut Support) {
         out.cutoffs = old + 1
     }
 }
+/// Assigned decides on the selected At, never earlier. Its prefix
+/// state is seed-independent. Build that graph once per local and
+/// evaluate the actual monitor at each selection for each seed.
+#[cfg(test)]
+pub(super) fn assignments<'a>(cfg: &Cfg, d: &Domain, groups: Vec<Vec<tests::Assigned<'a>>>) -> (usize, Vec<Support>) {
+    let o = &observations(&d.witness)[0];
+    assert!(matches!(o.start, Cut::At(_)) && !o.span && o.valid(&cfg.0));
+    let reach = predecessors(&cfg.0, o);
+    let mut outputs = vec![];
+    let mut nodes = 0;
+    for group in groups {
+        // Commit successful outputs before interning. Two exceptional
+        // edges with the same last store share one cleanup continuation.
+        let mut p = product_on(
+            &cfg.0,
+            o,
+            &group[0],
+            Budget::default(),
+            &reach,
+            Some(|s, v| {
+                if let Some(at) = s.1.take() {
+                    if matches!(v, Normal | Asm(_)) {
+                        s.0 = Some(at)
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        nodes += p.nodes.len();
+        let mut pred = Vec::new();
+        let mut sites = vec![];
+        if group.len() > 1 {
+            pred.resize_with(p.nodes.len(), Vec::new);
+            for (i, n) in p.nodes.iter().enumerate() {
+                for e in &n.edges {
+                    pred[e.to].push(i)
+                }
+                if n.end & (YES | NO) != 0 {
+                    sites.push(i)
+                }
+            }
+        }
+        for (index, m) in group.into_iter().enumerate() {
+            if index != 0 {
+                for &i in &sites {
+                    let k = &p.keys[i];
+                    assert_eq!(k.at, o.start.at());
+                    let State::Live(ref s) = k.state else { unreachable!() };
+                    let answer = match m.step(o.start, k.via, Phase::Inside, s) {
+                        Step::Yes => YES,
+                        Step::No => NO,
+                        Step::Continue(_) => unreachable!(),
+                    };
+                    p.nodes[i].end = (p.nodes[i].end & UNKNOWN) | answer;
+                }
+                propagate(&mut p.nodes, &pred);
+            }
+            let mut out = Support::new(cfg, d);
+            emit(&p, cfg, o, 0, &mut out);
+            outputs.push(out)
+        }
+    }
+    (nodes, outputs)
+}
+
 #[cfg(test)]
 mod cost {
     use super::*;
@@ -896,5 +1101,50 @@ mod cost {
         let r = labels(&p, &g, &entry(), None, &[], 20000, &mut w);
         eprintln!("diamonds nodes={} labels={}", p.nodes.len(), w.labels);
         assert!(!w.cutoff && w.labels == 1 && r[0].mask == YES | NO);
+    }
+    #[test]
+    fn bounded_roots() {
+        struct One;
+        impl Monitor for One {
+            type S = ();
+            fn init(&self) {}
+            fn step(&self, c: Cut, _: Option<(Location, BranchValue)>, _: Phase, _: &()) -> Step<()> {
+                if c.at().block.index() == 1 {
+                    Step::Yes
+                } else {
+                    Step::Continue(())
+                }
+            }
+            fn at_end(&self, _: &()) -> bool {
+                false
+            }
+        }
+        let mut blocks = vec![block((1..=256).map(|i| (Case(i as u128), i)).collect())];
+        blocks.extend((0..256).map(|_| block(vec![])));
+        let g = graph(blocks);
+        let p = product(&g, &entry(), &One, Budget { nodes: 500, labels: 1 }).unwrap();
+        let mut w = Work::default();
+        let rows = labels(&p, &g, &entry(), None, &[], 1, &mut w);
+        assert!(
+            w.cutoff && w.labels <= 1 && rows.len() == 1 && rows[0].mask == UNKNOWN,
+            "rows={} labels={}",
+            rows.len(),
+            w.labels
+        );
+    }
+    #[test]
+    fn copy_without_intervening_kill() {
+        let mut g = graph(vec![block(vec![])]);
+        let x = Local::from_usize(1);
+        let e = Local::from_usize(3);
+        g.runtime = true;
+        g.tracked.insert(e);
+        g.tags.insert(e, Arc::from([0, 1, 2]));
+        g.blocks[0].steps = Arc::from([cfg::Effect {
+            kill: vec![e],
+            assign: Some((e, Input::Scalar(x))),
+        }]);
+        let next = KnownConsts::default().advance(&g, entry().start.at(), Normal).unwrap();
+        assert_eq!(next.read(Input::Tag(e), &g).tags, g.tags.get(&e).cloned());
     }
 }

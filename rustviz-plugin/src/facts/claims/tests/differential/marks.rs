@@ -7,7 +7,7 @@ use MarkWitness::*;
 fn starts(w: &MarkWitness, out: &mut Vec<(Cut, Option<Location>, Vec<Cut>)>) {
     match w {
         Route { at, .. } => out.push((at.notification(), at.incoming(), vec![])),
-        Point(c) => out.push((*c, None, vec![])),
+        Point(c) => out.push((c.notification(), c.incoming(), vec![])),
         Edge(a, b) => out.push((Cut::Before(*b), Some(*a), vec![])),
         Span { from, to } => out.extend(from.iter().map(|c| (c.notification(), c.incoming(), to.clone()))),
         LaneSpan { from, to, .. } => out.push((from.notification(), from.incoming(), vec![*to])),
@@ -60,38 +60,85 @@ fn writes(
     stops: &[Cut],
     avoid: &[Cut],
 ) -> Option<bool> {
-    let first = i + usize::from(matches!(start, Cut::AfterNormal(_)));
-    let mut end = p.steps.len();
-    for j in first..p.steps.len() {
-        let (at, exit) = p.steps[j];
-        let incoming = j.checked_sub(1).map(|k| p.steps[k].0);
-        let here = |c: &Cut| c.at() == at && c.incoming().is_none_or(|l| Some(l) == incoming);
-        if (j != i || matches!(start, Cut::Before(_)))
-            && stops.iter().any(|c| here(c) && matches!(c.notification(), Cut::Before(_)))
-        {
-            end = j;
-            break;
-        }
-        if j != i
-            && ((start.at() == at && via.is_none_or(|l| Some(l) == incoming))
-                || avoid.iter().any(|c| here(c) && !matches!(c, Cut::AfterNormal(_))))
-        {
-            return None;
-        }
-        if stops.contains(&Cut::At(at)) || (normal(g, p, j) || exit == Unwind) && stops.contains(&Cut::AfterNormal(at))
-        {
-            end = j + 1;
-            break;
-        }
-        if normal(g, p, j) && avoid.contains(&Cut::AfterNormal(at)) {
-            return None;
-        }
-    }
+    let (first, end) = interval(g, p, i, start, via, stops, avoid)?;
     Some(
         p.steps[first..end]
             .iter()
             .any(|(at, _)| at.statement_index + 1 < g.blocks[at.block.index()].len && g.actions[at].write.is_some()),
     )
+}
+/// Place every event on an ordered tape. A non-normal departure
+/// closes a requested output window but does not create an output.
+/// Pick the first endpoint by position, then slice only instruction
+/// events. No phase machine or reachability transfer is involved.
+pub(super) fn interval(
+    g: &Graph,
+    p: &Path,
+    i: usize,
+    start: Cut,
+    via: Option<Location>,
+    stops: &[Cut],
+    avoid: &[Cut],
+) -> Option<(usize, usize)> {
+    let position = |j, c| {
+        3 * j
+            + match c {
+                Cut::Before(_) | Cut::OnEdge(..) => 0,
+                Cut::At(_) => 1,
+                Cut::AfterNormal(_) => 2,
+            }
+    };
+    let begin = position(i, start);
+    let mut ends = vec![(3 * p.steps.len(), false)];
+    let source = via.map_or(start, |a| Cut::OnEdge(a, start.at()));
+    for (j, &(at, _)) in p.steps.iter().enumerate().skip(i) {
+        let prev = j.checked_sub(1).map(|k| p.steps[k].0);
+        for (&cut, reject) in stops.iter().map(|c| (c, false)).chain(avoid.iter().chain([&source]).map(|c| (c, true))) {
+            let pos = position(j, cut);
+            if pos < begin
+                || reject && pos == begin
+                || cut.at() != at
+                || cut.incoming().is_some_and(|a| Some(a) != prev)
+            {
+                continue;
+            }
+            if reject && matches!(cut, Cut::AfterNormal(_)) && !normal(g, p, j) {
+                continue;
+            }
+            ends.push((pos, reject));
+        }
+    }
+    let (end, rejected) = ends.into_iter().min().unwrap();
+    (!rejected).then_some(((begin + 1) / 3, (end + 2) / 3))
+}
+
+/// Compare dot homes to the table cell read by the drawing, using
+/// rustc's statement spans even when layout relocated the sample.
+pub(super) fn homes(tcx: TyCtxt<'_>, body: &mir::Body<'_>, m: &BodyModel) -> [usize; 2] {
+    use crate::facts::draw_model::CellRef;
+    let mut counts = [0; 2];
+    let sm = tcx.sess.source_map();
+    for s in &m.sites.sites {
+        if !matches!(s.origin, SiteOrigin::Mir { .. }) {
+            continue;
+        }
+        let Some(CellRef::Point(p)) = &s.before else { continue };
+        let expected = match *p {
+            SegmentPoint::Before(a) | SegmentPoint::After(a) => a,
+            SegmentPoint::Edge { from, .. } => from,
+        };
+        let span = body.source_info(expected).span;
+        let actual = match witness(m, MarkRef::DotEffect(s.id)).1 {
+            Point(c) => c.at(),
+            Edge(a, _) => a,
+            other => panic!("missing MIR home {other:?}"),
+        };
+        assert_eq!(body.source_info(actual).span, span, "wrong MIR span");
+        assert_eq!(actual, expected, "wrong MIR home");
+        let row = sm.lookup_char_pos(span.source_callsite().lo()).line;
+        counts[usize::from(row != s.preferred_row)] += 1;
+    }
+    counts
 }
 pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &mut Stats, kind: usize) {
     let mut obs = vec![];
@@ -370,6 +417,28 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
             };
             assert_eq!(site(m, left).unwrap()[idx], expected(start));
             assert_eq!(site(m, right).unwrap()[0], expected(stop));
+            // Reconstruct competitors from the drawn lane's other
+            // endpoints, independent of the supplied witness exclusions.
+            let mut blockers = Vec::new();
+            for id in l.spans.iter().flat_map(|r| [r.sites.from, r.sites.to]).flatten() {
+                if id == left || id == right {
+                    continue;
+                }
+                let Some([input, _, _]) = site(m, id) else { continue };
+                let c = match input {
+                    Point(c) => c,
+                    Edge(a, b) => Cut::OnEdge(a, b),
+                    _ => unreachable!(),
+                };
+                if c != start && c != stop && !blockers.contains(&c) {
+                    blockers.push(c)
+                }
+            }
+            let actual = match &d.witness {
+                LaneSpan { avoid, .. } => avoid.as_slice(),
+                _ => &[],
+            };
+            assert_eq!(actual, blockers, "wrong competing lane endpoints");
             if stroke.is_none() || matches!(start, Cut::OnEdge(..)) {
                 stroke = Some(d)
             }
@@ -410,6 +479,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         let s = solve(f, &d, &probe, Budget::default());
         stats.marks[kind] += 1;
         stats.mark_unknown += usize::from(!s.unknown.is_empty());
+        stats.mark_losses[kind] += usize::from(!s.unknown.is_empty());
         stats.mark_cutoffs += s.cutoffs;
         stats.mark_maybe += s.maybe.len();
         check(g, paths, &d, &s, stats, kind);
@@ -443,9 +513,92 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 complete(&r, &seen, stats);
                 stats.stores += 1;
                 stats.mark_unknown += usize::from(!r.unknown.is_empty());
+                stats.mark_losses[10] += usize::from(!r.unknown.is_empty());
                 stats.mark_cutoffs += r.cutoffs;
                 stats.mark_maybe += r.maybe.len();
             }
+        }
+    }
+}
+
+/// Probe both clients on a real store and its outgoing edge. Select
+/// the defining store by looking backwards, and the first use or
+/// replacement by scanning the trace forwards from the window.
+pub(super) fn phases(f: &BodyFacts, a: &Accesses, g: &Graph, paths: &[Path], stats: &mut Stats) {
+    let Some((at, next, l)) = paths
+        .iter()
+        .flat_map(|p| p.steps.windows(2))
+        .filter_map(|w| Some((w[0].0, w[1].0, g.actions[&w[0].0].writes().next()?)))
+        .min_by_key(|(at, _, _)| at.statement_index + 1 != g.blocks[at.block.index()].len)
+    else {
+        return;
+    };
+    // For Used choose a read when one exists, to exercise both answers.
+    let read = g.actions[&at].reads.first().copied().unwrap_or(l);
+    let end = Cut::Before(next);
+    for (k, start) in
+        [Cut::Before(at), Cut::AfterNormal(at), Cut::OnEdge(at, next), Cut::At(at)].into_iter().enumerate()
+    {
+        let d = Domain {
+            view: g.view,
+            window: if k == 3 { Window::Throughout } else { Window::At },
+            witness: if k == 3 { Span { from: vec![start], to: vec![end] } } else { Point(start) },
+            ..point_at(f, at)
+        };
+        let used = solve(f, &d, &Used(a, read), Budget::default());
+        let assigned = solve(f, &d, &Assigned(a, l, vec![at]), Budget::default());
+        let mut seen = [vec![0; used.atoms.len()], vec![0; assigned.atoms.len()]];
+        for p in paths {
+            for i in 0..p.cycle.unwrap_or(p.steps.len()) {
+                if p.steps[i].0 != start.at()
+                    || start.incoming().is_some_and(|from| i == 0 || p.steps[i - 1].0 != from)
+                    || k == 1 && !normal(g, p, i)
+                {
+                    continue;
+                }
+                let first = i + usize::from(k == 1);
+                let after = if k == 3 {
+                    let Some((_, stop)) = interval(g, p, i, start, None, &[end], &[]) else { continue };
+                    stop
+                } else {
+                    first
+                };
+                let last = p.steps[..first].iter().rev().find(|(pos, exit)| {
+                    let e = &g.actions[pos];
+                    e.dead == Some(l) || *exit != Unwind && e.defines(l)
+                });
+                let assigned_here = last.is_some_and(|(pos, _)| *pos == at);
+                let mut aliases = BTreeSet::new();
+                let mut again = false;
+                for (j, &(pos, exit)) in
+                    p.steps.iter().chain(p.cycle.into_iter().flat_map(|c| &p.steps[c..])).enumerate()
+                {
+                    let e = &g.actions[&pos];
+                    if j >= after && (e.reads.contains(&read) || !e.reads.is_disjoint(&aliases)) {
+                        again = true;
+                        break;
+                    }
+                    if j >= first && (e.dead == Some(read) || exit != Unwind && e.defines(read)) {
+                        break;
+                    }
+                    for slot in e.writes().filter(|_| exit != Unwind).chain(e.dead) {
+                        aliases.remove(&slot);
+                        if e.address == Some(read) {
+                            aliases.insert(slot);
+                        }
+                    }
+                }
+                for (ix, (s, answer)) in [(&used, again), (&assigned, assigned_here)].into_iter().enumerate() {
+                    let j = verify(g, p, i, 0, s, answer);
+                    seen[ix][j] |= if answer { 1 } else { 2 };
+                    stats.phase_checks += 1;
+                }
+            }
+        }
+        for (ix, s) in [&used, &assigned].into_iter().enumerate() {
+            complete(s, &seen[ix], stats);
+            stats.phases[4 * ix + k] += 1;
+            stats.phase_unknown[4 * ix + k] += usize::from(!s.unknown.is_empty());
         }
     }
 }

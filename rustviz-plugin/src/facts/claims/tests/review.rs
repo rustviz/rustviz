@@ -33,13 +33,8 @@ fn stop_requires_normal() {
             d.window = Window::Throughout;
             d.witness = MarkWitness::Span { from: vec![Cut::Before(at)], to: vec![Cut::AfterNormal(at)] };
             let s = solve(f, &d, &Hit(other, Phase::Inside), Budget::default());
-            // Imaginary control is still checked. Unwinding abandons
-            // the normal interval and enters cleanup outside the span.
-            if name == "carbon" {
-                expect(&s, vec![], vec![vec![]]);
-            } else {
-                assert!(!s.yes.is_empty(), "{name} {:?}", s.atoms);
-            }
+            // Non-normal successors are checked outside the interval.
+            expect(&s, vec![], vec![vec![]]);
         })
     }
 }
@@ -47,16 +42,16 @@ fn stop_requires_normal() {
 fn two_yes_cases() {
     fixture("", "complement", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Used(a, Local::from_usize(2)), Budget::default());
-        assert!(s.can_name(&[edge(0, 1, Case(0))], false));
-        assert!(!s.can_name(&[edge(0, 1, Case(0))], true));
+        assert!(s.can_name(PredKind::State, &[edge(0, 1, Case(0))], false));
+        assert!(!s.can_name(PredKind::State, &[edge(0, 1, Case(0))], true));
     })
 }
 #[test]
 fn bypassed_yes() {
     fixture("", "bypass", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Used(a, Local::from_usize(3)), Budget::default());
-        assert!(s.can_name(&[edge(1, 2, Otherwise)], false));
-        assert!(!s.can_name(&[edge(1, 2, Otherwise)], true));
+        assert!(s.can_name(PredKind::State, &[edge(1, 2, Otherwise)], false));
+        assert!(!s.can_name(PredKind::State, &[edge(1, 2, Otherwise)], true));
     })
 }
 #[test]

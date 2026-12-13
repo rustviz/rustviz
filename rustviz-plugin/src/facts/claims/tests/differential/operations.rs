@@ -113,13 +113,16 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
         return;
     }
     joins(f, g, paths, entry, stats);
+    mixed(f, g, paths, entry, stats);
     if !g.loops.is_empty() {
         let s = solve(f, entry, &NeverReturns(g), Budget::default());
         let mut seen = vec![0; s.atoms.len()];
         for p in paths {
             let answer = p.cycle.is_some() || !g.blocks[p.steps.last().unwrap().0.block.index()].returns;
             let j = verify(g, p, 0, 0, &s, answer);
-            seen[j] |= if answer { 1 } else { 2 };
+            if !s.maybe.contains(&j) || !p.speculative(g) {
+                seen[j] |= if answer { 1 } else { 2 };
+            }
             stats.cycle_checks += usize::from(p.cycle.is_some());
         }
         complete(&s, &seen, stats);
@@ -177,13 +180,24 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
             names.insert(atom.guards.clone());
             names.extend(atom.guards.iter().map(|&x| vec![x]));
         }
-        names.into_iter().map(|gs| (s.can_name(&gs, false), s.can_name(&gs, true), gs)).collect::<Vec<_>>()
+        names
+            .into_iter()
+            .map(|gs| (s.can_name(PredKind::State, &gs, false), s.can_name(PredKind::State, &gs, true), gs))
+            .collect::<Vec<_>>()
     });
     stats.name_cuts += 1;
     if at != loc(0, 0) && a != loc(0, 0) && head.is_none() {
         let entry_hit = solve(f, entry, &Hit(a, Phase::After), Budget::default());
         for gs in &candidates {
-            naming(&entry_hit, g, paths, &[a], gs, entry_hit.can_name(gs, false), entry_hit.can_name(gs, true));
+            naming(
+                &entry_hit,
+                g,
+                paths,
+                &[a],
+                gs,
+                entry_hit.can_name(PredKind::State, gs, false),
+                entry_hit.can_name(PredKind::State, gs, true),
+            );
             stats.names += paths.len();
         }
         stats.name_cuts += usize::from(!candidates.is_empty());
@@ -226,4 +240,43 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
     }
     stats.operations += 1;
     stats.loop_ops += usize::from(head.is_some());
+}
+
+/// Take an actual join with different incoming histories. Carry the
+/// predecessor event back to entry. The target has to preserve both
+/// histories, including any bypass of the join itself.
+fn mixed(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, stats: &mut Stats) {
+    if !g.loops.is_empty() {
+        return;
+    }
+    let mut edges = BTreeMap::<_, BTreeSet<_>>::new();
+    for p in paths {
+        for w in p.steps.windows(2) {
+            if w[1].0.statement_index == 0 {
+                edges.entry(w[1].0).or_default().insert(w[0].0);
+            }
+        }
+    }
+    for (at, incoming) in edges.into_iter().filter(|(_, xs)| xs.len() > 1) {
+        let from = *incoming.first().unwrap();
+        let src = Domain { witness: MarkWitness::Point(Cut::At(at)), ..entry.clone() };
+        let s = solve(f, &src, &Incoming(from), Budget::default());
+        if s.yes.is_empty() || s.no.is_empty() {
+            continue;
+        }
+        let r = s.rebase(f, &src, entry, PredKind::EventAtMark);
+        let mut seen = vec![0; r.atoms.len()];
+        for p in paths {
+            let hit = p.steps.windows(2).any(|w| (w[0].0, w[1].0) == (from, at));
+            if let Some(i) = p.steps.iter().position(|x| x.0 == at) {
+                verify(g, p, i, 0, &s, hit);
+            }
+            let j = verify(g, p, 0, 0, &r, hit);
+            seen[j] |= if hit { 1 } else { 2 };
+            stats.mixed_checks += 1;
+        }
+        complete(&r, &seen, stats);
+        stats.mixed_sources += 1;
+        break;
+    }
 }

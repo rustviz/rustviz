@@ -358,3 +358,71 @@ fn calls() {
     touch(1);
     drop(s);
 }
+
+#[derive(Copy, Clone)]
+enum CopiedTags {
+    A,
+    B,
+    C,
+}
+fn excluded_copy(mut x: CopiedTags) -> i32 {
+    let _p = &mut x;
+    let e = x;
+    if let CopiedTags::A = e {
+        return 1;
+    }
+    if let CopiedTags::B = e {
+        return 2;
+    }
+    if let CopiedTags::C = e {
+        return 3;
+    }
+    4
+}
+fn counted(x: i32) {
+    touch(x);
+    let mut i = 0;
+    while i < 3 {
+        i += 1;
+    }
+    touch(x);
+}
+fn again(t: fn() -> bool, s: String) {
+    loop {
+        if t() {
+            break;
+        }
+    }
+    drop(s)
+}
+fn label_loop(t: fn() -> bool) {
+    loop {
+        touch(0);
+        if t() {
+            touch(1);
+        } else {
+            touch(2);
+        }
+    }
+}
+#[cfg(target_arch = "x86_64")]
+fn outputs(c: bool) -> i32 {
+    let mut x = 1;
+    let y: i32;
+    if c {
+        unsafe { std::arch::asm!("xor {0:e}, {0:e}", "xor {1:e}, {1:e}", out(reg) x, out(reg) y) }
+    } else {
+        x = 2;
+        y = 0;
+    }
+    x + y
+}
+fn uniform(c: bool) -> i32 {
+    let x = 1;
+    if c {
+        touch(1)
+    } else {
+        touch(2)
+    }
+    x
+}
