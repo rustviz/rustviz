@@ -12908,7 +12908,18 @@ pub(super) fn call_borrow_end_text(body: &SingleBody, info: &crate::facts::schem
     });
     Some(match (protocol_construct(body, end.loan).or(operator), call) {
         (Some(construct), _) => format!("The {kind}borrow of {lender} that {0} took ends once it has been evaluated", with_code_spans(&construct)),
-        (None, call) => format!("The {kind}borrow of {lender} that {0} took ends when {0} returns", styled_name_html(call.rsplit("::").next().unwrap_or(call))),
+        (None, call) => {
+            // (r57k3 B2: the call whose return ends the loan isn't always
+            // the one that took it: `names.first().copied()`, first takes
+            // the borrow of `*names` and copied consumes the Option holding
+            // the reference it returned.)
+            let short = |c: &str| c.trim_end_matches("()").rsplit("::").next().unwrap_or(c).to_owned();
+            let ends = short(call);
+            match info.to_call.clone().or_else(|| loan_call(body, end.loan)).as_deref().map(short) {
+                Some(took) if took != ends => format!("The {kind}borrow of {lender} that {} took ends when {} returns", styled_name_html(&took), styled_name_html(&ends)),
+                _ => format!("The {kind}borrow of {lender} that {0} took ends when {0} returns", styled_name_html(&ends)),
+            }
+        }
     })
 }
 

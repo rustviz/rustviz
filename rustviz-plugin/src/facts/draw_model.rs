@@ -83,7 +83,7 @@ mod build;
 mod place;
 pub(crate) use lanes::lane_plan;
 use sites::{EffectIx, FlowRole, Phase, DrawPlace, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin, guard_binding_loan};
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin, guard_binding_loan, guard_binding_unread};
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).

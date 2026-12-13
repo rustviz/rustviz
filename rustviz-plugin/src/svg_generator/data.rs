@@ -513,6 +513,10 @@ pub enum GivenArrow {
         is_reborrow: bool,
         ends_at_call: bool,
         repointed_reborrow: bool,
+        /// r57k3 B4: a two-phase reborrow whose arguments run code while
+        /// it is only reserved (`LoanInfo::reserved_uses`): the reference
+        /// can still be read until the call starts.
+        reserved: bool,
         implicit: ImplicitRef,
         stored_in: StoredIn,
         break_alt: Option<BreakAlt>,

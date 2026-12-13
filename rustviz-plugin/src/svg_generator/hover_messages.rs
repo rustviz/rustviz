@@ -4545,6 +4545,12 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                 " (mutable reborrow — {} can't be used until {} has been evaluated)",
                 styled_from_name, styled_fn_name,
             ),
+            // (r57k3 B4: only reserved while the arguments run,
+            // `a.push_str(&b.len().to_string())`: a can still be read there.)
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, reserved: true, .. } => format!(
+                " (mutable reborrow — until {1} is called, {0} can still be read; after that, {0} can't be used until {1} returns)",
+                styled_from_name, styled_fn_name,
+            ),
             GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } => format!(
                 " (mutable reborrow — {} can't be used until {} returns)",
                 styled_from_name, styled_fn_name,

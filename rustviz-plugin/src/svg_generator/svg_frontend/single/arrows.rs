@@ -1840,9 +1840,11 @@ fn build_transfer_or_borrow_event<'b>(
                 ));
             }
             let stored_in_lfl = if capture_of.is_none() && (!from.is_ref() || of_ref_var) { stored_in_of(body, &vd.state_table, &recs) } else { Default::default() };
+            let reserved = is_reborrow && !call_loans.is_empty() && call_loans.iter().all(|&loan| vd.state_table.loan(body.function, loan)
+                .is_some_and(|info| info.two_phase && info.reserved_uses.is_some() && info.reserved_repoint.is_none()));
             GivenArrow::PassByMutableReference {
                 manually_takes: matches_call_set(&body.take_calls),
-                from, to, is_reborrow, ends_at_call, repointed_reborrow,
+                from, to, is_reborrow, ends_at_call, repointed_reborrow, reserved,
                 implicit, stored_in: stored_in_lfl,
                 break_alt: break_alt_of(&anns),
                 of_ref_var, deep, id,

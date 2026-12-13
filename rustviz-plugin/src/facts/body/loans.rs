@@ -196,8 +196,10 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         } else {
             raw_bp
         };
-        let in_macro = cx.macro_at(*loc);
         let (mut direct, direct_elem, direct_place, _, mut direct_dest, direct_raw) = cx.destination_part(bd.assigned_place(), *loc, 0, None, true);
+        let written_in = cx.macro_at(*loc);
+        let in_macro = macro_taking(body, written_in.clone(), &direct_dest);
+        let in_macro_arg = in_macro.is_none() && written_in.is_some();
         if direct_elem && direct == "<temp>" {
             direct = "<temporary Vec>".into();
         }
@@ -398,6 +400,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             initial_holder,
             to_call,
             in_macro,
+            in_macro_arg,
             end_lines: Vec::new(),
             source,
             made_through: Vec::new(),
@@ -410,6 +413,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             outlives_call: outlives_call_loans.contains(&idx),
             lender_reassigned_while_live: lender_reassigned_while_live.contains(&idx),
             guard: crate::facts::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
+            guard_unread: crate::facts::draw_model::guard_binding_unread(body, assigned),
         });
     }
 
@@ -464,12 +468,14 @@ pub(super) fn collect_untracked_loans<'tcx>(
     for (i, u) in untracked.iter().enumerate() {
         let id = base + i;
         let bi = BorrowIndex::from_usize(id);
-        let (direct, in_macro, direct_place, direct_dest, direct_raw) = match (u.param, u.at) {
-            (Some(p), _) => (cx.names.locals[&p].clone(), None, Some(Place::from(p)), FactDest::Place(PlaceId::local(p)), false),
+        let (direct, (in_macro_arg, in_macro), direct_place, direct_dest, direct_raw) = match (u.param, u.at) {
+            (Some(p), _) => (cx.names.locals[&p].clone(), (false, None), Some(Place::from(p)), FactDest::Place(PlaceId::local(p)), false),
             (None, Some(loc)) => {
                 let (mut name, elem, place, _, fact_dest, raw_ptr) = cx.destination_part(u.assigned, loc, 0, None, false);
                 if elem && name == "<temp>" { name = "<temporary Vec>".into(); }
-                (name, cx.macro_at(loc), place, fact_dest, raw_ptr)
+                let written_in = cx.macro_at(loc);
+                let in_macro = macro_taking(body, written_in.clone(), &fact_dest);
+                (name, (in_macro.is_none() && written_in.is_some(), in_macro), place, fact_dest, raw_ptr)
             }
             (None, None) => continue,
         };
@@ -589,6 +595,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             initial_holder,
             to_call,
             in_macro,
+            in_macro_arg,
             end_lines: Vec::new(),
             source: u.source,
             made_through: Vec::new(),
@@ -601,6 +608,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             outlives_call: false,
             lender_reassigned_while_live: false,
             guard: None,
+            guard_unread: false,
         });
     }
     // CR12: where a two-phase borrow's place is used while the borrow is
@@ -1001,4 +1009,16 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     loans_data.ended_edges = ended_edges;
     loans_data.outlives_body = outlives_body;
     loans_data.exec_order = exec_order;
+}
+
+/// r57k3 B2: the macro a loan is taken in (`LoanInfo::in_macro`), unless the
+/// call that receives it is one the user wrote inside the macro's
+/// arguments: `different.as_str()` in `assert_eq!((different.as_str(), ..), ..)`
+/// lends to `as_str` (the call terminator's span is the user's own code),
+/// and the macro only borrows what that call returns.
+fn macro_taking(body: &Body<'_>, in_macro: Option<String>, dest: &FactDest) -> Option<String> {
+    match dest {
+        FactDest::Call(at) if !body.source_info(*at).span.from_expansion() => None,
+        _ => in_macro,
+    }
 }

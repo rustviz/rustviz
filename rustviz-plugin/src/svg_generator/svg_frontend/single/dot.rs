@@ -2995,7 +2995,12 @@ impl<'a> Ctx<'a> {
                 .filter(|i| i.guard.is_some()).filter_map(|i| i.reference_phrase.as_ref()).collect();
             let target = targets.first().filter(|_| targets.len() == 1).map_or_else(|| n.clone(), |p| p.to_html());
             let same_name = crate::expr_visitor_utils::display_text(&binding) == crate::expr_visitor_utils::display_text(name);
-            if self.rap.is_ref() {
+            let unread = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)).filter(|i| i.guard.is_some()).all(|i| i.guard_unread);
+            if unread && same_name {
+                // (r57k3 F8: `Some(ref s) if n > 2`: the borrow MIR makes
+                // for the guard ends where it is made.)
+                lines.push(with_code_spans(&format!("{n} is immutably borrowed for {test}, which doesn't read {n}, so the borrow ends right away")));
+            } else if self.rap.is_ref() {
                 if same_name {
                     lines.push(with_code_spans(&format!("{n} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live")));
                 } else {
@@ -4319,7 +4324,23 @@ impl<'a> Ctx<'a> {
             } else if end.reason == EndReason::LoanEnds {
                 let word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
                 events.push("loan_end");
-                let s1 = format!("This{word} borrow ends here; that loan no longer restricts access.");
+                // (r57k3 B2: by its lender where that isn't this column:
+                // on `s` of `let s: &String = &gx;`, the loan ending is
+                // the temporary borrow of gx, not the one s goes on
+                // holding, and "This borrow" read as s's own.)
+                let lender = info.and_then(|i| i.projected.as_ref().map(hm::projected_place_html)).or_else(|| match &end.lender {
+                    Some(Lender::Column(l @ Endpoint::Place(_))) => Some(styled_name_html(self.body.model.endpoint_wording(l))),
+                    Some(Lender::Deref(l @ Endpoint::Place(_))) => Some(crate::facts::place_wording::data_behind(&styled_name_html(self.body.model.endpoint_wording(l)))),
+                    _ => None,
+                }).filter(|l| *l != *n)
+                    // (Where this column, or a part of it, `k2`'s payload of
+                    // `Some(&mut s)`, holds the loan, it is its own: "This".)
+                    .filter(|_| !info.is_some_and(|i| i.direct_holders.iter().any(|h| self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h)
+                        || self.place.locals.contains(&h.local))));
+                let s1 = match lender {
+                    Some(l) => format!("The{word} borrow of {l} ends here; that loan no longer restricts access."),
+                    None => format!("This{word} borrow ends here; that loan no longer restricts access."),
+                };
                 let s2 = "Ending the borrow does not move the borrowed data.".to_owned();
                 end_lines.push((
                     format!("{s1} {s2}"),
@@ -4511,7 +4532,13 @@ impl<'a> Ctx<'a> {
                 // (txfix28 C039: one made on some paths only, the guard's
                 // loan on the arm a false guard falls through to: it may be.)
                 let live = if end.remaining_maybe { "may still be live" } else { "is still live" };
-                push_end_kind(&mut end_lines, format!("This borrow ends, but another loan of {n} {live}."), StmtKind::AnotherLoanStillLive { place: name.clone() });
+                // (r57k3 A3: where every loan still live is of what this
+                // reference points to, `*r` reserved by `r.push(..)`, it is
+                // that data's, never the reference variable's own.)
+                let behind = end.remaining.iter().flatten().all(|l| self.table.loan(self.body.function, l.loan)
+                    .is_some_and(|i| i.lender.strip_prefix('*') == Some(name.as_str())));
+                let of = if behind { crate::facts::place_wording::data_behind(&n) } else { n.clone() };
+                push_end_kind(&mut end_lines, format!("This borrow ends, but another loan of {of} {live}."), StmtKind::AnotherLoanStillLive { place: name.clone() });
                 // (D22: a loan the `for` loop's iterator holds is
                 // the iterator's, not `into_iter`'s.)
                 // (CR12: a call isn't "in use": a loan it
@@ -4873,7 +4900,10 @@ impl<'a> Ctx<'a> {
                 let bound = !self.body.scrutinee_loans.contains_key(&end.loan)
                     && info.is_some_and(|i| i.holders.iter().any(|h| bound_place_on_path(self.body, h, &end.leg)));
                 let protocol = protocol_construct(self.body, end.loan);
-                if let Some(call) = info.filter(|i| (i.in_macro.is_none() || protocol.as_deref().is_some_and(|p| p.starts_with("the indexing"))) && !bound)
+                // (r57k3 B2: nor one a call in the macro's arguments took,
+                // `p.x()` in `println!(.., p.x(), p.y)`, whose end the
+                // macro's own end shares, as before `in_macro` left it out.)
+                if let Some(call) = info.filter(|i| (i.in_macro.is_none() && !i.in_macro_arg || protocol.as_deref().is_some_and(|p| p.starts_with("the indexing"))) && !bound)
                     .and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()).or_else(|| loan_call(self.body, end.loan)))
                     // (A closure passed to a call is said above: "The closure passed to apply no longer borrows k".)
                     .filter(|c| !c.starts_with("closure ")) {
@@ -5345,8 +5375,12 @@ impl<'a> Ctx<'a> {
             let total_holders: usize = per_loan_holders.values().map(BTreeSet::len).sum();
             let unique_holders: BTreeSet<&str> = per_loan_holders.values().flat_map(|hs| hs.iter().copied()).collect();
             let placed_at: BTreeSet<usize> = placed_reasons.iter().map(|(at, ..)| *at).collect();
+            // (r57k3 B2: "The shared borrow of gx ends here" names the
+            // lender of its own end only; it doesn't tell the reasons'
+            // "this borrow" apart.)
             let other_lines: Vec<&str> = lines.iter().enumerate()
                 .filter(|(i, _)| !placed_at.contains(i))
+                .filter(|(_, l)| !l.contains("ends here; that loan no longer restricts access"))
                 .map(|(_, l)| l.as_str()).collect();
             let lender_named = |loan: usize, index: usize| -> bool {
                 if self.body.model.ends[index].lender.as_ref().is_some_and(Lender::is_caller) {

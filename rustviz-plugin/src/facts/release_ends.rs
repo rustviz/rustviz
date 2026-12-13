@@ -447,6 +447,24 @@ pub(crate) fn guard_binding_loan(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location,
     Some((name, code_snippet(tcx, guard.span)))
 }
 
+/// r57k3 F8: a match guard's `RefForGuard` local (`guard_binding_loan`)
+/// that the guard never reads, `Some(ref s) if n > 2`: the borrow MIR makes
+/// for it ends where it is made (NLL's region `{bb5[3]}`), so nothing is
+/// borrowed while the guard runs.
+pub(crate) fn guard_binding_unread(body: &Body<'_>, assigned: rustc_middle::mir::Place<'_>) -> bool {
+    struct Reads { local: rustc_middle::mir::Local, found: bool }
+    impl<'tcx> Visitor<'tcx> for Reads {
+        fn visit_local(&mut self, local: rustc_middle::mir::Local, context: PlaceContext, _: Location) {
+            if local == self.local && context.is_use() && !context.is_place_assignment() && !context.is_storage_marker()
+                && !matches!(context, PlaceContext::MutatingUse(MutatingUseContext::Drop)) { self.found = true; }
+        }
+    }
+    if !assigned.projection.is_empty() || !body.local_decls[assigned.local].is_ref_for_guard() { return false; }
+    let mut reads = Reads { local: assigned.local, found: false };
+    reads.visit_body(body);
+    !reads.found
+}
+
 /// The path of a written branch's arm (an `if`/`else`, an `if let`, a
 /// `match` arm, a `?`'s outcome).
 pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {

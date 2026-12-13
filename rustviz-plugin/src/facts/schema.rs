@@ -1244,6 +1244,11 @@ pub struct LoanInfo {
     /// `macro_rules!` that pastes its argument unchanged leaves it
     /// ordinary code (rustc's MIR has no trace of the macro there).
     pub in_macro: Option<String>,
+    /// r57k3 B2: taken by a call the student wrote inside a macro's
+    /// arguments (`p.x()` in `println!("{}", p.x())`), which `in_macro`
+    /// leaves out (`macro_taking`).
+    #[serde(skip)]
+    pub(crate) in_macro_arg: bool,
     /// Rows where the loan goes out of scope on some CFG edge, sorted and
     /// deduplicated (the edges themselves: the `BorrowEnd` events).
     pub end_lines: Vec<usize>,
@@ -1275,6 +1280,9 @@ pub struct LoanInfo {
     /// the binding's name and the guard as written (at most 30 characters).
     #[serde(skip)]
     pub(crate) guard: Option<(String, Option<String>)>,
+    /// r57k3 F8: that guard never reads the binding (`guard_binding_unread`).
+    #[serde(skip)]
+    pub(crate) guard_unread: bool,
     /// Variables that hold it through a call's result: the call was given
     /// the loan, or a reference to something holding it, and its result
     /// carries it (`let b = s.as_bytes();`, `let m = v.iter().max();`, `for
