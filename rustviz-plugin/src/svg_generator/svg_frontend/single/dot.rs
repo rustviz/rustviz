@@ -1863,6 +1863,26 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The operator receiving this copy when its result goes to the
+    /// caller. The result clause lives on the operator logo (D46). Follow
+    /// the copy effect to its call, even across another operand's calls.
+    fn returned_operator_for_copy(&self, b: &ModelBoundary) -> Option<&str> {
+        let model = &self.body.model;
+        let mut calls = model.arrow_records.iter().filter_map(|r| {
+            let Arrow::Copy { from, to, .. } = &r.arrow else { return None };
+            if !model.endpoint_is(from, self.place) || !b.occurrences.iter().any(|o| Some(&o.id) == r.effect.as_ref()) {
+                return None;
+            }
+            let at = to.call_at()?;
+            (model.calls.get(&at)?.operator
+                && model.arrows.iter().any(|a| matches!(a, Arrow::Return { from, .. } if from == to)))
+                .then_some(at)
+        });
+        let at = calls.next()?;
+        if calls.any(|other| other != at) { return None; }
+        crate::facts::draw_model::operator_written(model.written_calls.get(&at)?)
+    }
+
     /// Stage 4d: handles `Fx::Copy` (whole and component/projected copies).
     fn dot_effect_copy(&self, di: &DotInput<'a>, ds: &mut DotState) {
         let b = di.b;
@@ -1981,12 +2001,17 @@ impl<'a> Ctx<'a> {
                         lines.push(if self.rap.is_ref() {
                             format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
                         } else { format!("{n}'s value is copied into {into}") });
-                    } else if self.rap.is_ref() {
-                        lines.push(hm::event_dot_ref_copied(name, self.rap.points_to_copy()));
-                    } else if to_caller {
-                        lines.push(hm::event_dot_copy_to_caller(name));
                     } else {
-                        lines.push(hm::event_dot_copy_to(name));
+                        lines.push(if self.rap.is_ref() {
+                            hm::event_dot_ref_copied(name, self.rap.points_to_copy())
+                        } else if to_caller {
+                            hm::event_dot_copy_to_caller(name)
+                        } else {
+                            hm::event_dot_copy_to(name)
+                        });
+                        if let Some(expr) = self.returned_operator_for_copy(b) {
+                            lines.push(format!("The copy is used in {}", styled_name_html(expr)));
+                        }
                     }
                 } else if incoming_copy {
                     // A propagated Copy effect alone does not identify
@@ -3207,10 +3232,12 @@ impl<'a> Ctx<'a> {
             && self.body.model.records_of(a).any(|r| r.loan.is_some_and(|l| lend_loans.contains(&l))))
             .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| self.body.deref_calls.get_key_value(&r.at?)).collect();
         let derefs: BTreeSet<_> = deref_calls.values().copied().collect();
-        let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| !d.2);
-        if let [(mutable, target, contains)] = derefs.into_iter().collect::<Vec<_>>()[..] {
+        // Returning a field proves containment, but the method may still
+        // receive a further projection of that field (txfix24).
+        let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| d.2 != DerefTarget::BuiltinContents);
+        if let [(mutable, target, relation)] = derefs.into_iter().collect::<Vec<_>>()[..] {
             let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
-            let how = if *contains { "inside" } else { "accessed through" };
+            let how = if *relation == DerefTarget::Indirect { "accessed through" } else { "inside" };
             let line = format!("The borrow goes through `{}` to the {} {how} {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
             if !lines.contains(&line) { lines.push(line); }
         } else if self.lend_protocol(b.row, &holder, &lend_loans, &lends_here) == Some(Protocol::Deref) {

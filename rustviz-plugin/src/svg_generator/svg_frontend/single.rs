@@ -72,6 +72,13 @@ pub(crate) enum CallArgKey {
     Operand(Location, usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DerefTarget {
+    BuiltinContents,
+    SelfField,
+    Indirect,
+}
+
 pub(crate) struct SingleBody {
     pub drops: scope::DropFacts,
     pub fn_line: usize,
@@ -136,9 +143,9 @@ pub(crate) struct SingleBody {
     /// tr3: each `Deref::deref` / `DerefMut::deref_mut` call in the MIR
     /// (a deref coercion, an implicit or written dereference), by its
     /// location (`bb3[4]`): whether it is `DerefMut`, and the type its
-    /// result points to (`str` for a `String`), and whether the
-    /// receiver type establishes containment of that target.
-    pub deref_calls: BTreeMap<Location, (bool, String, bool)>,
+    /// result points to (`str` for a `String`), and how the
+    /// target relates to the receiver.
+    pub deref_calls: BTreeMap<Location, (bool, String, DerefTarget)>,
     /// Local calls returning a constant or selecting an input component.
     /// These need not return every loan tied to the result's lifetime.
     pub constant_ref_calls: BTreeSet<Location>,
@@ -2015,7 +2022,7 @@ fn guard_arm_info<'tcx>(
 
 /// tr3: the MIR's `Deref` calls (`SingleBody::deref_calls`), from the
 /// resolved callee's trait and the call's result type.
-fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<Location, (bool, String, bool)> {
+fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<Location, (bool, String, DerefTarget)> {
     use rustc_hir::LangItem;
     body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
         let rustc_middle::mir::TerminatorKind::Call { func, destination, args, .. } = &data.terminator().kind else { return None };
@@ -2026,10 +2033,16 @@ fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let target = destination.ty(body, tcx).ty.builtin_deref(true)?;
         // Deref promises access, not containment (e.g. Ref and RefMut).
         let self_ty = args.first()?.node.ty(body, tcx).builtin_deref(true)?;
-        let contains = self_ty.is_box() || self_ty.ty_adt_def().is_some_and(|d|
-            tcx.is_lang_item(d.did(), LangItem::String) || tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did()));
+        let relation = if self_ty.is_box() || self_ty.ty_adt_def().is_some_and(|d|
+            tcx.is_lang_item(d.did(), LangItem::String) || tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did())) {
+            DerefTarget::BuiltinContents
+        } else if crate::facts::call_wording::returns_self_field(tcx, body, func) {
+            DerefTarget::SelfField
+        } else {
+            DerefTarget::Indirect
+        };
         let target = tcx.erase_and_anonymize_regions(target);
-        Some((body.terminator_loc(bb), (mutable, crate::expr_visitor_utils::without_closure_paths(tcx, target, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string())), contains)))
+        Some((body.terminator_loc(bb), (mutable, crate::expr_visitor_utils::without_closure_paths(tcx, target, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string())), relation)))
     }).collect()
 }
 

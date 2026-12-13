@@ -79554,3 +79554,56 @@ pub fn lengths(pair: &Ref<'_, Rc<(String, String)>>, text: &Ref<'_, String>) -> 
     check_review_tip(&svg, "pair@L3:dot", &["A shared reference through pair is passed to len"], &[whole]);
     check_review_tip(&svg, "text@L4:dot", &[whole], &[]);
 }
+
+#[test]
+fn txfix26_operator_copy_destination() {
+    // Add::add takes the copied &i32. String::len supplies the other
+    // operand, even though its call comes first in the closure's MIR.
+    let svg = run_with_local_backend("holder_closure_ref").timeline_panel_string();
+    check_review_tip(&svg, "x@L4:dot", &[
+        "x's reference is copied (not the value it points to)",
+        "The copy is used in x + extra.len() as i32",
+    ], &["copied into len", "is returned to the caller"]);
+    check_review_tip(&svg, "+>caller@L4:fn:copy",
+        &["The result of x + extra.len() as i32 is returned to the caller"], &[]);
+}
+
+#[test]
+fn txfix26_unary_copy_destination() {
+    // Neg::neg consumes a copy of s: &i32 and returns an i32.
+    let svg = run_with_local_backend("unary_operand_copies").timeline_panel_string();
+    check_review_tip(&svg, "s@L9:dot", &["The copy is used in -s"], &["s's value is copied"]);
+}
+
+#[test]
+fn txfix26_deref_field_inside() {
+    // MyBox::deref returns &((*_1).0). The subsequent String -> str
+    // coercion does not change which field supplied that String.
+    let svg = run_with_local_backend("book/c15_04_mybox_deref_coercion").timeline_panel_string();
+    check_review_tip(&svg, "m@L18:dot", &["to the String inside m"], &["String accessed through m"]);
+}
+
+#[test]
+fn txfix26_external_deref_field_inside() {
+    // The resolved ManuallyDrop<T> implementation also returns &self.value.
+    let svg = run_with_local_backend("manually_drop_maybe_moved_1147").timeline_panel_string();
+    check_review_tip(&svg, "mo@L68:dot", &["to the String inside mo"], &["String accessed through mo"]);
+}
+
+#[test]
+fn txfix26_contained_target_projected_receiver() {
+    // Deref returns &pair.data, but len borrows only the second String.
+    let svg = render_source("use std::ops::Deref;
+struct Pair { data: (String, String) }
+impl Deref for Pair {
+    type Target = (String, String);
+    fn deref(&self) -> &Self::Target { &self.data }
+}
+fn length(pair: &Pair) -> usize {
+    pair.1.len()
+}
+").unwrap().timeline_panel_string();
+    check_review_tip(&svg, "pair@L8:dot", &["inside the value pair points to",
+        "A shared reference to field 1 of the dereference target is passed to len"],
+        &["A shared reference to the dereference target is passed to len"]);
+}
