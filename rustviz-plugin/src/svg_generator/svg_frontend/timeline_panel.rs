@@ -3699,6 +3699,10 @@ fn render_generic_arrow(
                 .filter(|w| w.starts_with("If ") && !stmt.clauses.first().is_some_and(|c| c.text.starts_with("If "))) {
                 let plain = super::statement::strip_html_spans(&words);
                 stmt.qualifiers.push(super::statement::PathQualifier::phrase(words, plain, false));
+            } else if let Some(words) = ctx.arrows.paths.get(&id).cloned().filter(|w| w.starts_with("On ")) {
+                // (txfix25 C094: the arm a call's argument was made on.)
+                let plain = super::statement::strip_html_spans(&words);
+                stmt.qualifiers.push(super::statement::PathQualifier::branch_on(words, plain, false));
             }
             dots.add_call(
                 from_variable.hash().to_owned() as u64,

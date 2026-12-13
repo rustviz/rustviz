@@ -130,6 +130,43 @@ fn operand_assignment<'a, 'tcx>(
     None
 }
 
+/// A resolved Deref implementation that only returns a borrow of a
+/// field of *self. A second dereference could leave the receiver entirely.
+pub(crate) fn returns_self_field<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    caller: &Body<'tcx>,
+    func: &Operand<'tcx>,
+) -> bool {
+    let Some(def) = super::call_stores::resolved_callee(tcx, caller, func.const_fn_def()) else { return false };
+    if !tcx.is_mir_available(def) { return false; }
+    let body = tcx.optimized_mir(def);
+    if body.basic_blocks.len() != 1 { return false; }
+    let block = &body[Location::START.block];
+    if !matches!(block.terminator().kind, TerminatorKind::Return) { return false; }
+    // At mir-opt-level=0 the local impl can reborrow a temporary:
+    // _2 = &((*_1).0); _0 = &(*_2). Require a single chain of borrows.
+    let mut borrowed = None;
+    for st in &block.statements {
+        match &st.kind {
+            StatementKind::StorageLive(_) | StatementKind::StorageDead(_) => continue,
+            StatementKind::Assign(assign) => {
+                let Some(dest) = assign.0.as_local() else { return false };
+                let Rvalue::Ref(_, _, place) = assign.1 else { return false };
+                match (&place.projection[..], borrowed) {
+                    ([ProjectionElem::Deref, ProjectionElem::Field(..), rest @ ..], None)
+                        if Some(place.local) == body.args_iter().next()
+                            && rest.iter().all(|e| matches!(e, ProjectionElem::Field(..))) => {}
+                    ([ProjectionElem::Deref], Some(prev)) if place.local == prev => {}
+                    _ => return false,
+                }
+                borrowed = Some(dest);
+            }
+            _ => return false,
+        }
+    }
+    borrowed == Some(rustc_middle::mir::RETURN_PLACE)
+}
+
 /// The index of the argument returned directly by this function's MIR.
 /// A signature or an indirect callee cannot prove that value transfer.
 pub(super) fn returned_argument(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> Option<usize> {

@@ -464,11 +464,21 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
         for (si, stmt) in data.statements.iter().enumerate() {
             let StatementKind::Assign(assign) = &stmt.kind else { continue };
             let place = &assign.0;
-            if !place.projection.is_empty() { continue; }
+            // (txfix25 C058: also a reference stored in a field, `h.r = &mut
+            // f` while a reborrow of `*h.r` is live: the assigned place is
+            // the one the loan dereferences.)
+            let n = place.projection.len();
+            if n > 0 && !place.projection.iter().all(|p| matches!(p, rustc_middle::mir::ProjectionElem::Field(..))) { continue; }
             inscope.seek_before_primary_effect(Location { block: bb, statement_index: si });
             for idx in inscope.get().iter() {
                 let bp = bwf.borrow_set[idx].borrowed_place();
-                if bp.local == place.local && bp.is_indirect() {
+                let through = bp.local == place.local && if n == 0 { bp.is_indirect() } else {
+                    // (Field by index: their types carry different regions.)
+                    bp.projection.len() > n && bp.projection[..n].iter().zip(place.projection.iter()).all(|(a, b)| matches!((a, b),
+                        (rustc_middle::mir::ProjectionElem::Field(i, _), rustc_middle::mir::ProjectionElem::Field(j, _)) if *i == j))
+                        && matches!(bp.projection[n], rustc_middle::mir::ProjectionElem::Deref)
+                };
+                if through {
                     lender_reassigned_while_live.insert(idx.as_usize());
                 }
             }

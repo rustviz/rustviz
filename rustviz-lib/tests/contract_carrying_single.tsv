@@ -55,6 +55,7 @@
 # with no column of their own moved off column dots onto call ƒ marks and return marks (per-mark judging skips `fn` elements).
 # intR51 (d46r1, d46r2, txfix21) Carrying marks 215969 -> 215917, required 463758 -> 462671. Call and return statements leave column marks for their own marks.
 # intR53 (txfix23, txfix24) Carrying marks unchanged. Required checks 462671 -> 462673 across 2357 fixtures. See the intR53 report for each change since intR51.
+# intR54 (txfix25, txfix26) Carrying marks unchanged. Required checks 462673 -> 462669. REL.C3 requires a region explanation only when the region is an end reason.
 adapter_loops_on_mut_1066	157	381
 advanced_deref	45	114
 advanced_deref2	25	64
@@ -1520,7 +1521,7 @@ no_drop_reassign_branch	60	82
 non_ascii_names_1160	56	150
 non_copy_struct_move	22	38
 nrfix2_operator_calls	134	304
-nrfix2_twophase_repoint	134	415
+nrfix2_twophase_repoint	134	414
 nrfix2_underscore_temp	44	117
 nrfix4_index_fn_in_index	16	51
 nrfix4_protocol_by_occurrence	31	72
@@ -1619,7 +1620,7 @@ p4_one_row_boxes	13	60
 p4_owner_segments	152	354
 p4_owner_segments_review	497	961
 p4_reference_segments	637	1661
-p4_replay_review	93	260
+p4_replay_review	93	259
 p4_result_loans	163	426
 p4_scope_and_private_field	99	194
 p4_write_loan	62	128
@@ -2028,7 +2029,7 @@ rv3_issues/1740_repoint_arm_uses_lender_first	67	122
 rv3_issues/1741_cond_last_use_then_repoint_all_paths	104	199
 rv3_issues/1742_copy_chain_over_four	68	226
 rv3_issues/1742_copy_chain_over_four_b	41	130
-rv3_issues/1742_copy_chain_over_four_c	38	131
+rv3_issues/1742_copy_chain_over_four_c	38	129
 rv3_issues/1743_return_if_rebox	28	65
 rv3_issues/1744_vec_macro_nested_vec	11	30
 rv3_issues/1745_drop_of_temp_vec	6	15

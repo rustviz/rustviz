@@ -1191,7 +1191,10 @@ fn end_requirements(&self, body: &SingleBody, end: &crate::facts::draw_model::En
     own_mark: &dyn Fn(&crate::facts::draw_model::EndHolder) -> bool) {
     if self.with_index(body.function.body, |ix| ix.evidence.unrun_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) { return; }
     self.end_path_requirements(body, end, m, kind);
-    if let Some(region) = end.region_holder.as_ref().and_then(|p| body.model.place_wording(p)) {
+    // (txfix25 C083: owed where the region holder is why the loan ends here,
+    // `EndWhy::Region`: not where it ends past that holder's last read.)
+    if let Some(region) = end.region_holder.as_ref().and_then(|p| body.model.place_wording(p))
+        .filter(|_| end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Region(_)))) {
         m.required.push(req("REL.C3", kind, "region_end", &[region]));
     }
     // (fubatch2 item 2: a loan in one field of a tuple lasts while another

@@ -1508,7 +1508,7 @@ fn resolve_end_why_and_path<'tcx>(
         ctx.row,
         reason,
         holders,
-        ctx.info.region_holder.as_ref().and_then(|place| ctx.info.place_wording(place)),
+        region_holder_here(ctx, reason).and_then(|place| ctx.info.place_wording(place)),
         written_call.or(call_return),
         operator,
         ctx.borrowed,
@@ -1777,6 +1777,32 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
         // ('static or an unnamed region: as before, kept.)
         _ => true,
     })
+}
+
+/// txfix25 C083: D2's region holder of this end. Its single lifetime is
+/// why a loan ends here only where the end is at that holder's last use, a
+/// read of it on this row; where the loan ends later, at uses of copies of
+/// the reference (`let y = x; … x = y; let k = x;` then `println!("{k}
+/// {y}")`) or of a reborrow through it, those keep it, not the holder.
+fn region_holder_here<'a>(ctx: &'a ResolveCtx<'_, '_>, reason: &EndReason) -> Option<&'a PlaceId> {
+    ctx.info.region_holder.as_ref()
+        .filter(|place| *reason != EndReason::LoanEnds || read_on_row(ctx.tcx, ctx.body, place.local, ctx.row))
+}
+
+/// txfix25 C083: MIR reads `local` (a use that isn't a store into it,
+/// its drop or its storage marker) at a location on source row `row`.
+fn read_on_row<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, local: rustc_middle::mir::Local, row: usize) -> bool {
+    struct Reads<'b, 'tcx> { tcx: TyCtxt<'tcx>, body: &'b Body<'tcx>, local: rustc_middle::mir::Local, row: usize, found: bool }
+    impl<'tcx> Visitor<'tcx> for Reads<'_, 'tcx> {
+        fn visit_local(&mut self, local: rustc_middle::mir::Local, context: PlaceContext, at: Location) {
+            if local != self.local || self.found || !context.is_use() || context.is_place_assignment()
+                || matches!(context, PlaceContext::MutatingUse(MutatingUseContext::Drop)) { return; }
+            if self.tcx.row_of(self.body.source_info(at).span.source_callsite()).0 == self.row { self.found = true; }
+        }
+    }
+    let mut reads = Reads { tcx, body, local, row, found: false };
+    reads.visit_body(body);
+    reads.found
 }
 
 /// REL.C3's reasons for one end (`EndWhy`): D2's region holder when

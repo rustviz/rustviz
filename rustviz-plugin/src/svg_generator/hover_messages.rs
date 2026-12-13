@@ -4523,6 +4523,10 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
         };
         let reborrow_suffix: String = match arrow {
             // (D19: an operator's expression doesn't return; it is evaluated.)
+            GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, repointed_reborrow: true, .. } if !(function.operator || function.operator_phrase.is_some()) => format!(
+                " (mutable reborrow — the reference {} held can't be used until {} returns, but {} itself can be given a new reference)",
+                styled_from_name, styled_fn_name, styled_from_name,
+            ),
             GivenArrow::PassByMutableReference { is_reborrow: true, ends_at_call: true, .. } if function.operator || function.operator_phrase.is_some() => format!(
                 " (mutable reborrow — {} can't be used until {} has been evaluated)",
                 styled_from_name, styled_fn_name,

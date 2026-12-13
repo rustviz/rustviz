@@ -300,9 +300,15 @@ impl<'a> Ctx<'a> {
                 // (Else the leg's own arms, where every one has a label:
                 // an unlabelled one left out would name a wider path.)
                 let labelled = || leg_arms(&end.leg).iter().all(|(branch, arm)| self.body.path_labels.get(branch).is_some_and(|l| l.get(*arm).is_some()));
-                let qualifier = (end.leg != b.leg).then(|| end_path_qualifier(self.body, end, b.row)
-                    .or_else(|| labelled().then(|| path_qualifier(self.body, &end.leg)).flatten())).flatten();
-                if end.leg == b.leg || qualifier.is_some() {
+                // (txfix25 C001: an end on one edge of a macro's own test,
+                // `debug_assert_eq!`'s `cfg!(debug_assertions)` false edge,
+                // shares the dot's leg (a macro's branch is never drawn), but
+                // the holder is used again on the other edge: the read is the
+                // last use on that one edge only.)
+                let macro_edge = end.leg == b.leg && end.conditional && in_macro(end);
+                let qualifier = (end.leg != b.leg || macro_edge).then(|| end_path_qualifier(self.body, end, b.row)
+                    .or_else(|| (!macro_edge && labelled()).then(|| path_qualifier(self.body, &end.leg)).flatten())).flatten();
+                if (end.leg == b.leg && !macro_edge) || qualifier.is_some() {
                     let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
                     meta.qualifiers.extend(qualifier);
                     push_meta(&mut lines, &mut metas, format!("This is the last use of this {what} in {n} on this path."), meta);
@@ -1863,6 +1869,26 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The operator receiving this copy when its result goes to the
+    /// caller. The result clause lives on the operator logo (D46). Follow
+    /// the copy effect to its call, even across another operand's calls.
+    fn returned_operator_for_copy(&self, b: &ModelBoundary) -> Option<&str> {
+        let model = &self.body.model;
+        let mut calls = model.arrow_records.iter().filter_map(|r| {
+            let Arrow::Copy { from, to, .. } = &r.arrow else { return None };
+            if !model.endpoint_is(from, self.place) || !b.occurrences.iter().any(|o| Some(&o.id) == r.effect.as_ref()) {
+                return None;
+            }
+            let at = to.call_at()?;
+            (model.calls.get(&at)?.operator
+                && model.arrows.iter().any(|a| matches!(a, Arrow::Return { from, .. } if from == to)))
+                .then_some(at)
+        });
+        let at = calls.next()?;
+        if calls.any(|other| other != at) { return None; }
+        crate::facts::draw_model::operator_written(model.written_calls.get(&at)?)
+    }
+
     /// Stage 4d: handles `Fx::Copy` (whole and component/projected copies).
     fn dot_effect_copy(&self, di: &DotInput<'a>, ds: &mut DotState) {
         let b = di.b;
@@ -1981,12 +2007,17 @@ impl<'a> Ctx<'a> {
                         lines.push(if self.rap.is_ref() {
                             format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
                         } else { format!("{n}'s value is copied into {into}") });
-                    } else if self.rap.is_ref() {
-                        lines.push(hm::event_dot_ref_copied(name, self.rap.points_to_copy()));
-                    } else if to_caller {
-                        lines.push(hm::event_dot_copy_to_caller(name));
                     } else {
-                        lines.push(hm::event_dot_copy_to(name));
+                        lines.push(if self.rap.is_ref() {
+                            hm::event_dot_ref_copied(name, self.rap.points_to_copy())
+                        } else if to_caller {
+                            hm::event_dot_copy_to_caller(name)
+                        } else {
+                            hm::event_dot_copy_to(name)
+                        });
+                        if let Some(expr) = self.returned_operator_for_copy(b) {
+                            lines.push(format!("The copy is used in {}", styled_name_html(expr)));
+                        }
                     }
                 } else if incoming_copy {
                     // A propagated Copy effect alone does not identify
@@ -3207,10 +3238,12 @@ impl<'a> Ctx<'a> {
             && self.body.model.records_of(a).any(|r| r.loan.is_some_and(|l| lend_loans.contains(&l))))
             .flat_map(|a| self.body.model.records_of(a)).filter_map(|r| self.body.deref_calls.get_key_value(&r.at?)).collect();
         let derefs: BTreeSet<_> = deref_calls.values().copied().collect();
-        let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| !d.2);
-        if let [(mutable, target, contains)] = derefs.into_iter().collect::<Vec<_>>()[..] {
+        // Returning a field proves containment, but the method may still
+        // receive a further projection of that field (txfix24).
+        let indirect = derefs.len() == 1 && derefs.first().is_some_and(|d| d.2 != DerefTarget::BuiltinContents);
+        if let [(mutable, target, relation)] = derefs.into_iter().collect::<Vec<_>>()[..] {
             let inside = if self.rap.is_ref() { format!("the value {n} points to") } else { n.clone() };
-            let how = if *contains { "inside" } else { "accessed through" };
+            let how = if *relation == DerefTarget::Indirect { "accessed through" } else { "inside" };
             let line = format!("The borrow goes through `{}` to the {} {how} {inside}", if *mutable { "DerefMut" } else { "Deref" }, styled_name_html(target));
             if !lines.contains(&line) { lines.push(line); }
         } else if self.lend_protocol(b.row, &holder, &lend_loans, &lends_here) == Some(Protocol::Deref) {
@@ -4952,6 +4985,19 @@ impl<'a> Ctx<'a> {
                             .is_some_and(|targets| targets.first().is_some_and(|first| targets.iter().any(|t|
                                 t.place != first.place || t.element != first.element || t.within != first.within))) {
                             text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
+                        } else if self.rap.is_ref() && matches!(&end.lender, Some(Lender::Column(Endpoint::Place(mine)))
+                            if b.ends.iter().map(|&i| &self.body.model.ends[i]).any(|other| other.loan != end.loan && other.folded
+                                && matches!(&other.lender, Some(Lender::Column(Endpoint::Place(theirs))) if !theirs.contains(mine) && !mine.contains(theirs))
+                                && other.holders.iter().any(|h| self.owns(&h.place))
+                                && !b.ends.iter().any(|&i| self.body.model.ends[i].lender == other.lender && !self.body.model.ends[i].folded))) {
+                            // (txfix25 C078: this mark's ends include a
+                            // loan of another place that its note states on
+                            // that place's column (folded), none it states
+                            // here,
+                            // `o.unwrap_or_else(|| &b)`'s result: it may
+                            // refer to either, so this end isn't "the"
+                            // borrow it refers to.)
+                            text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
                         } else {
                             text.push_str(&format!("; this is the borrow of {lender}"));
                         }
@@ -6102,9 +6148,19 @@ impl<'a> Ctx<'a> {
         // (geoM: a `break`'s jump mark and a merge join state their own
         // path and merged state; the row's notes stay on the row's other marks.)
         let own_account = b.structure == "break_jump" || b.merge;
+        // (txfix25 C022/C038: a note on what a let chain that turns out
+        // false leaves for its `else` isn't said on a mark of that `if`'s
+        // body, its first arm, which runs only where the chain held.)
+        // (A row strictly inside that arm's own rows, `arm_rows`: not the
+        // condition's rows, a later part of a chain over several lines
+        // included, nor the `} else {` row.)
+        let in_body = |ann: &BodyAnnotation| self.body.model.arm_rows.get(&(crate::facts::draw_model::branch_key(ann.hir), 0))
+            .is_some_and(|&(first, last)| first < b.row && b.row < last);
         for ann in self.annotations(b.row, AnnKind::Note).into_iter().filter(|_| !own_account) {
             for ing in &ann.ingredients {
                 if let Ingredient::Note(note) = ing {
+                    if matches!(note, BodyNote::ChainFailUse { path: crate::svg_generator::data::FailPath::Else, .. }
+                        | BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::Else, .. }) && in_body(ann) { continue; }
                     if let Some(text) = note_annotation_text(note, self.rap) {
                         if !lines.contains(&text) {
                             // (txfix23 C030: a note on what happens where this
