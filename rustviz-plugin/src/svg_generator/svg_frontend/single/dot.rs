@@ -308,7 +308,16 @@ impl<'a> Ctx<'a> {
                 let macro_edge = end.leg == b.leg && end.conditional && in_macro(end);
                 let qualifier = (end.leg != b.leg || macro_edge).then(|| end_path_qualifier(self.body, end, b.row)
                     .or_else(|| (!macro_edge && labelled()).then(|| path_qualifier(self.body, &end.leg)).flatten())).flatten();
-                if (end.leg == b.leg && !macro_edge) || qualifier.is_some() {
+                // (r57k2 B1: a read the holder's value is read again after
+                // on another path, `let r = &*m;` before `if c { drop(m);
+                // return; }`: its last use on some paths from here only.)
+                let other_paths = qualifier.is_none() && end.holders.iter()
+                    .any(|h| !h.live && h.last_at.is_some() && h.last_at == b.at && h.read_on_other_paths);
+                if other_paths && end.leg == b.leg && !macro_edge {
+                    push_meta(&mut lines, &mut metas,
+                        format!("On some paths from here, this is the last use of this {what} in {n}."),
+                        LineMeta::kind(StmtKind::Plain));
+                } else if (end.leg == b.leg && !macro_edge) || qualifier.is_some() {
                     let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
                     meta.qualifiers.extend(qualifier);
                     push_meta(&mut lines, &mut metas, format!("This is the last use of this {what} in {n} on this path."), meta);
@@ -3751,7 +3760,7 @@ impl<'a> Ctx<'a> {
                 // (A holder of a static-data reborrow stops at its last
                 // use, `HoldEnd`: still its last use.)
                 let stops = end.hold_end && info.is_some_and(|i| !i.is_constant());
-                if holder.is_some_and(|h| h.live && (h.last_use == Some(b.row) || stops)
+                if holder.is_some_and(|h| h.live && !h.lent_itself_after && (h.last_use == Some(b.row) || stops)
                     && !(end.reason != EndReason::LoanEnds && h.last_at == Some(end.occurrence.at) && h.reassigned_here)) {
                     let text = format!("This is the last use of this {} in {n} on this path.",
                         if self.rap.is_ref() { "reference" } else { "value" });
@@ -4033,6 +4042,14 @@ impl<'a> Ctx<'a> {
                         LoanKind::Mutable | LoanKind::Shared if overwritten.is_some() && !downgraded =>
                             (format!("The {} borrow of {} ends", if mutable { "mutable" } else { "immutable" }, overwritten.unwrap_or_default()), StmtKind::Plain),
                         LoanKind::Unique => (format!("{n}'s unique borrow ends here"), StmtKind::Plain),
+                        // (r57k2 B1: a shared reference made from this
+                        // mutable borrow on some paths only, `if flag {
+                        // Some(r) } else { Some(&s) }`: it relies on it on
+                        // those paths.)
+                        LoanKind::Mutable if downgraded && holder.carried_on_some_paths => (match lender {
+                            Some(lender) => format!("{n}'s shared reference is no longer used, so the mutable borrow of {lender} ends; {n} relied on it on the paths that made its reference from it"),
+                            None => format!("{n}'s shared reference is no longer used, so the mutable borrow ends; {n} relied on it on the paths that made its reference from it"),
+                        }, StmtKind::Plain),
                         LoanKind::Mutable if downgraded => (match lender {
                             Some(lender) => format!("{n}'s shared reference is no longer used, so the mutable borrow of {lender} it relies on ends"),
                             None => format!("{n}'s shared reference is no longer used, so the mutable borrow it relies on ends"),
@@ -4147,6 +4164,11 @@ impl<'a> Ctx<'a> {
                 format!("{n} stops using {what}; {}.", goes_on(end).map(|g| g.replacen("the borrow continues", "the shared borrow its type also carries continues", 1))
                     .unwrap_or_else(|| "the shared borrow its type also carries continues".to_owned())),
                 StmtKind::HolderStopsRef { holder: name.clone() }),
+            // (r57k2 C387: a holder borrowed itself, `let g = || f();`
+            // capturing f by reference: it doesn't stop; what borrows it
+            // reads its reference later.)
+            EndReason::HolderStopsUsing if holder.lent_itself_after => push_end_plain(&mut end_lines,
+                format!("{n} still holds {what}, and a borrow of {n} still in use can reach that reference through {n}; the borrow continues.")),
             EndReason::HolderStopsUsing => push_end_kind(&mut end_lines,
                 format!("{n} stops using {what}; {}.", goes_on(end).unwrap_or_else(|| "the borrow continues".to_owned())),
                 StmtKind::HolderStopsRef { holder: name.clone() }),
@@ -4158,7 +4180,7 @@ impl<'a> Ctx<'a> {
         // the same reference back, D1.)
         let handoff = end.reason != EndReason::LoanEnds && holder.last_at == Some(end.occurrence.at)
             && holder.reassigned_here;
-        if holder.last_use == Some(b.row) && !handoff {
+        if holder.last_use == Some(b.row) && !handoff && !holder.lent_itself_after {
             push_end_kind(&mut end_lines,
                 format!("This is the last use of this {} in {n} on this path.",
                     if self.rap.is_ref() { "reference" } else { "value" }),
@@ -4264,14 +4286,14 @@ impl<'a> Ctx<'a> {
                     // already says when it was last used.)
                     // (txfix20: not where only the paths that run give that
                     // row, on an end only the borrow checker's paths reach.)
-                    if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only).map(crate::row_space::shown_line) {
+                    if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only && !holder.lent_itself_after).map(crate::row_space::shown_line) {
                         let said = format!("{n} was last used at L{last} on this path");
                         if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&said)) {
                             push_end_plain(&mut end_lines, format!("{said}."));
                         }
                     }
                 }
-            } else if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only).map(crate::row_space::shown_line) {
+            } else if let Some(last) = holder.last_use.filter(|_| !holder.last_use_runtime_only && !holder.lent_itself_after).map(crate::row_space::shown_line) {
                 // (The loan goes on: say only when this holder
                 // last used it.)
                 events.push("hold_end");
@@ -4848,7 +4870,12 @@ impl<'a> Ctx<'a> {
                 if !shown_held.is_empty() && !end_lines.iter().any(named)
                     && !self.body.unbound_loan_ends.contains(&(end.loan, end.occurrence)) {
                     let who = shown_held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                    push_end_plain(&mut end_lines, format!("{who} held this borrow."));
+                    // (r57k2 B1: a holder whose value here carries the loan
+                    // on some paths only, by MIR value flow (`if c {
+                    // o3.inner = mk(&t3); }`): it held it on those paths.)
+                    let partly = held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
+                    push_end_plain(&mut end_lines, if partly { format!("{who} held this borrow on the paths that gave it this borrow.") }
+                        else { format!("{who} held this borrow.") });
                 } else if shown_held.is_empty() && !end_lines.iter().any(named) && loop_long.contains(&end.loan)
                     && before_cell.is_some_and(|c| c.lent.iter().any(|l| l.loan == end.loan && l.iterator.is_some())) {
                     // (A loan the `for` loop's iterator kept until the

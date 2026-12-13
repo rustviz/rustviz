@@ -97,6 +97,25 @@ pub(crate) struct EndHolder {
     /// its lifetime (`pair.left` of `swapped(&a, &b)`, which holds `&b`).
     #[serde(skip)]
     pub ever_carried: bool,
+    /// r57k2 B1: by MIR value flow, the holder's values at the end are all
+    /// traced, and some carry this loan while others don't
+    /// (`Flow::carries_on_some_paths`): `let mut r = &t; if c { r = &s; }`
+    /// before `println!("{r}")`. Its read there uses this borrow only on
+    /// the paths whose value carries it.
+    #[serde(skip)]
+    pub carried_on_some_paths: bool,
+    /// r57k2 B1: MIR reads the holder's value again after its last read
+    /// before this end (`last_at`), on a path that doesn't reach the end
+    /// (by liveness after that read: `let r = &*m; if c { drop(m); return;
+    /// }`): that read is its last use on the end's paths only.
+    #[serde(skip)]
+    pub read_on_other_paths: bool,
+    /// r57k2: a loan of the holder itself (`let rd2 = &rd;`, `let g = ||
+    /// f();` capturing f by reference) is in scope after its last read
+    /// (`last_at`): what holds that loan reads the holder's reference
+    /// through it later, so that read isn't the holder's last use.
+    #[serde(skip)]
+    pub lent_itself_after: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -1358,9 +1377,20 @@ fn evaluate_end_holder<'tcx>(
         && info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
             .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.never_carries(slot, at, issue, crate::facts::flow::Stop::Contents));
     let rewritten = rewritten || not_carried;
+    let read_on_other_paths = last.is_some_and(|read| read != at && if place.projection.is_empty() {
+        live.read_later(local, &[read], true, None)
+    } else {
+        mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }).is_some_and(|slot| live.field_read_later(slot, &[read], true, None))
+    });
+    let lent_itself_after = place.projection.is_empty() && last.is_some_and(|read|
+        live.lent_itself_beyond(local, read, at, ev.occurrence.successor,
+            ev.occurrence.successor.is_some() && at == body.terminator_loc(at.block) && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }),
+            &|l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0));
+    let carried_on_some_paths = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
+        .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.carries_on_some_paths(slot, at, issue, crate::facts::flow::Stop::Contents));
     EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, contents, rewritten, superseded: false, ever_carried }
+        unused_store: false, contents, rewritten, superseded: false, ever_carried, carried_on_some_paths, read_on_other_paths, lent_itself_after }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,
@@ -1503,6 +1533,14 @@ fn mark_superseded_holders<'tcx>(
     // doesn't use other's borrow. Later by MIR order within one pass of
     // every loop.)
     let later = |h_at: Location, g_at: Location| super::reaches_in_pass(ctx.body, h_at, g_at) && !super::reaches_in_pass(ctx.body, g_at, h_at);
+    // (r57k2 B1: and another variable holding this same end's loan, by
+    // the facts, that reads it later on the path (a field of h's own
+    // variable is `TupleWhole`'s, NLL tracking the variable as a whole): `for x in xs { … use(x) }` with the
+    // caller's loan held by xs and by x, which the iterator's `next` gives
+    // a reference derived from it. That read uses this borrow after h's
+    // last one, whatever value flow can trace between them.)
+    let co_reads: Vec<(PlaceId, Location)> = holders.iter().filter(|g| !g.rewritten && (g.live || g.proven))
+        .filter_map(|g| g.last_at.map(|at| (g.place.id(), at))).collect();
     for h in holders {
         let Some(h_at) = h.last_at else { continue };
         let mut derived = BTreeSet::from([h.place.local]);
@@ -1512,6 +1550,7 @@ fn mark_superseded_holders<'tcx>(
             if derived.len() == before { break; }
         }
         h.superseded = flowed_reads.iter().any(|(p, g_at, from)| *p != h.place.id() && from.iter().any(|l| derived.contains(l)) && later(h_at, *g_at));
+        h.superseded |= co_reads.iter().any(|(p, g_at)| p.local.index() != h.place.local && later(h_at, *g_at)) || h.lent_itself_after;
     }
 }
 

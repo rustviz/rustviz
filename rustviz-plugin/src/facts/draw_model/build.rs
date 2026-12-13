@@ -5624,7 +5624,10 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
     // Place that mark at the MIR read, on the read's own sample/leg;
     // the lender-only occurrence remains on its later edge.
     for (id, end) in end_occurrences.iter().enumerate() {
-        for holder in end.holders.iter().filter(|h| !h.live && !h.contained_reference) {
+        // (r57k2: not a read after which a borrow of the holder itself
+        // still reads its reference, `let rd2 = &rd;`, `lent_itself_after`:
+        // no last use there.)
+        for holder in end.holders.iter().filter(|h| !h.live && !h.contained_reference && !h.lent_itself_after) {
             let Some(at) = holder.last_at else { continue };
             let Some(row) = holder.last_use else { continue };
             let point = SegmentPoint::After(at);

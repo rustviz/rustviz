@@ -4423,6 +4423,14 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                 s.place.local == h.local && s.place.projection.iter().any(|p| matches!(p,
                     crate::facts::schema::EndProjection::ConstantIndex { .. } | crate::facts::schema::EndProjection::Index(_))))) =>
                 format!("The borrow checker keeps this borrow live through the last use of the current value of {}.", shown_holder(&h.name)),
+            // (r57k2 B1: a holder whose value here carries this loan on
+            // some paths only, `let mut r = &t; if c { r = &s; }`: it uses
+            // the borrow on those paths. On the others the borrow checker
+            // keeps the loan from the join on only: `drop(t)` right after
+            // `r = &s` in the arm compiles, so no clause says it lasted
+            // through r there.)
+            None if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
+                format!("{} uses this borrow for the last time here on the paths where it holds it.", shown_holder(&h.name)),
             None => format!("{} uses this borrow for the last time here.", shown_holder(&h.name)),
         },
         // (The holder's last use of this borrow, not of the place: it can
@@ -4453,6 +4461,8 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         }
         // (txfix8 item 3: its last read isn't the borrow's last use.)
         EndWhy::Held(h) if holder_points_elsewhere(body, end, &h.id(), row).is_some() && !holder_ever_held(end, &h.id()) => return None,
+        EndWhy::Held(h) if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
+            format!("{} held this borrow on the paths that gave it this borrow.", shown_holder(&h.name)),
         EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
@@ -8335,6 +8345,41 @@ fn stored_moved_components(body: &SingleBody, table: &StateTable, place: &crate:
         .map(|c| c.component.name.clone()).collect()
 }
 
+/// r57k2 B5a: what a stored reference `component` refers to after each row
+/// strictly inside a stroke (`row` < r < `through`) on `leg` or a leg
+/// enclosing it, by the value-flow contents any place model records there
+/// for that component (a parent's `carried_contents`, the component's own
+/// column's `contents`): a store inside the stroke's rows (`o.inner.r =
+/// &b`, `rh.r = &t` through a reference to the holder) that splits no
+/// stroke of this column. Arms inside the stroke are `in_arms`'.
+fn stored_targets_within(body: &SingleBody, component: &crate::facts::schema::EndPlace, leg: &Leg, row: usize, through: usize) -> BTreeMap<usize, BTreeSet<String>> {
+    let on_leg = |l: &Leg| l == leg || leg.0.starts_with(&l.0);
+    // (Not a row inside a branch that opens within the stroke, `if c {
+    // o.inner.r = &t; }` on a column that doesn't fork: that store runs on
+    // one path only, `in_arms`' union.)
+    let in_branch = |r: usize| body.branches.values().any(|(fork, join)|
+        fork.is_some_and(|f| f >= row && f <= r && join.is_none_or(|j| r <= j)));
+    let mut out: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    for p in body.model.places.values().chain(body.model.places_by_local.values()) {
+        for ((l, r), stored) in &p.carried_contents {
+            if *r <= row || *r >= through || !on_leg(l) || in_branch(*r) { continue; }
+            for c in stored.iter().filter(|c| c.component.local == component.local && c.component.projection == component.projection && !c.optional) {
+                out.entry(*r).or_default().extend(titles::reference_target_labels(&c.targets));
+            }
+        }
+        let own = body.model.sites.places.get(p.place_ix.0 as usize).is_some_and(|d| d.typed.iter()
+            .any(|t| t.local.index() == component.local && t.projection == component.projection));
+        if own {
+            for ((l, r), targets) in &p.contents {
+                if *r <= row || *r >= through || !on_leg(l) || in_branch(*r) { continue; }
+                if let Some(targets) = targets { out.entry(*r).or_default().extend(titles::reference_target_labels(targets)); }
+            }
+        }
+    }
+    out.retain(|_, t| !t.is_empty());
+    out
+}
+
 fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize, through: usize) -> Option<String> {
     let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
     let mut clauses = Vec::new();
@@ -8375,9 +8420,21 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
                     crate::svg_generator::hover_messages::place_list(&names.into_iter().map(Some).collect::<Vec<_>>(), "and"),
                     if several { "have" } else { "has" });
             }
-            format!("{}reference stored in {} {} {}", if component.optional { "When present, the " } else { "The " }, component.component.to_html(),
-                if targets.len() == 1 { "refers to" } else { "can refer to" },
-                targets.into_iter().collect::<Vec<_>>().join(" or "))
+            // (r57k2 B5a: a store inside the stroke's rows gives the
+            // component other targets: what it refers to from that row
+            // on, in order.)
+            let mut later: Vec<(usize, BTreeSet<String>)> = Vec::new();
+            if !component.optional {
+                let mut last = titles::reference_target_labels(&component.targets);
+                for (r, t) in stored_targets_within(body, &component.component, leg, row, through) {
+                    if t != last { later.push((r, t.clone())); last = t; }
+                }
+            }
+            let refers = |t: &BTreeSet<String>| format!("{} {}", if t.len() == 1 { "refers to" } else { "can refer to" },
+                t.iter().cloned().collect::<Vec<_>>().join(" or "));
+            let then: String = later.iter().map(|(r, t)| format!("; from L{} it {}", crate::row_space::shown_line(*r), refers(t))).collect();
+            format!("{}reference stored in {} {}{then}", if component.optional { "When present, the " } else { "The " }, component.component.to_html(),
+                refers(&targets))
         }));
     }
     (!clauses.is_empty()).then(|| clauses.join(". "))

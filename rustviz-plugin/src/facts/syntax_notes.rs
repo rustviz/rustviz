@@ -3086,7 +3086,21 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     }
                 }
                 if stmt_assigns(l, holder) {
-                    later.insert(loc_line(l));
+                    // (r57k2 B1: a new reference nothing reads on, `r = &t;`
+                    // as an arm's last statement, isn't "given before it is
+                    // used again": on that path the holder isn't used again.)
+                    let mut seen_new: BTreeSet<Location> = BTreeSet::new();
+                    let mut ahead: Vec<Location> = succ(l);
+                    let mut read_on = false;
+                    while let Some(n) = ahead.pop() {
+                        if !seen_new.insert(n) || body.basic_blocks[n.block].is_cleanup { continue; }
+                        if body.basic_blocks[n.block].statements.get(n.statement_index)
+                            .is_some_and(|st| matches!(st.kind, StatementKind::StorageDead(d) if d == holder)) { continue; }
+                        if stmt_assigns(n, holder) { continue; }
+                        if uses(n) { read_on = true; break; }
+                        ahead.extend(succ(n));
+                    }
+                    if read_on { later.insert(loc_line(l)); } else { unused_after = true; }
                     continue;
                 }
                 if uses(l) {
