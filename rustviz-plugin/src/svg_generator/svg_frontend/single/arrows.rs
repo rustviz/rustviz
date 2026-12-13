@@ -1324,6 +1324,37 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     // (lfJ, D42: the binding gets it only where its pattern
     // matches, as rv3 said.)
     if pattern { paths.insert(id, "If the pattern matches".to_owned()); }
+    // (txfix25 C094: a call after a join, `touch(match flag { true => &mut
+    // a, false => &mut b })`, is passed the loan of a only where it was
+    // made: the leg of the lender column's mark at the loan's MIR issue,
+    // where the call's own mark isn't on that arm.)
+    // (Not a `break` value's, `take(loop { if c { break ra; } … })`: its
+    // title says which `break` it came from, `BreakAlt`.)
+    let break_alt = [true, false].into_iter().flat_map(|mutable| matching_anns(src_place.as_deref(), AnnKind::Lend { mutable }))
+        .flat_map(|a| &a.ingredients).any(|i| matches!(i, Ingredient::BreakAlt(_)));
+    if let (Arrow::Borrow { lender, holder, .. }, true, false, false) = (arrow, to_fn, pattern, break_alt) {
+        let place = body.model.endpoint_column(lender).and_then(|p| body.model.place_at(p));
+        let leg_at = |at: Location| place.and_then(|p| p.boundaries.iter().find(|b| b.at == Some(at))).map(|b| b.leg.clone());
+        // (The loan this call is passed: its records', else that of the
+        // lend of the same place into the same call on an earlier row,
+        // "A mutable reference to a is made here for touch's argument".)
+        let lends = || body.model.arrow_records.iter().filter(|r| matches!(&r.arrow, Arrow::Borrow { lender: l, holder: h, .. } if l == lender && h == holder));
+        let own_loans = recs.iter().any(|r| r.loan.is_some());
+        // (Only a loan some path reaches the call without: its end there
+        // is `issued_on_some_paths`.)
+        let some_paths = |loan: usize| body.model.ends.iter().any(|e| e.loan == loan && e.issued_on_some_paths);
+        let issued: BTreeSet<(usize, Leg)> = recs.iter().copied().filter(|_| own_loans).chain(lends().filter(|_| !own_loans))
+            .filter_map(|r| r.loan.filter(|&l| some_paths(l)).and_then(|l| vd.state_table.loan(body.function, l)).and_then(|l| l.issue))
+            .filter_map(|at| place.and_then(|p| p.boundaries.iter().find(|b| b.at == Some(at))).map(|b| (b.row, b.leg.clone()))).collect();
+        let own = rec.and_then(|r| r.at).and_then(leg_at);
+        if let (1, Some((issue_row, leg)), Some(own)) = (issued.len(), issued.first(), own) {
+            let own_arms = leg_arms(&own);
+            let extra = leg_arms(leg).into_iter().any(|arm| !own_arms.contains(&arm));
+            if *issue_row != row && extra && !leg_path_labels(body, leg).is_empty() {
+                paths.insert(id, path_lead(body, leg));
+            }
+        }
+    }
     if let (Some(part), Some(src)) = (&into_part, src_place.as_ref().filter(|_| !from_fn)) {
         let what = if matches!(arrow, Arrow::Move { .. }) && !copied { "Move" } else { "Copy" };
         let through = to.extract_rap().is_some_and(|r| r.is_ref());
@@ -1753,9 +1784,17 @@ fn build_transfer_or_borrow_event<'b>(
             // `cur = &mut n.next` or in-place reslicing `slice = &mut slice[1..]`
             // — or repointed on a reachable path after the borrow can itself
             // be given a new reference while the borrow is live.)
-            let repointed_reborrow = is_reborrow && !ends_at_call && from.extract_rap().is_some_and(|r| r.is_mutref() && r.is_mut()) && call_loans.iter().any(|&loan| {
+            // (txfix25 C058: a reborrow that ends at the call but whose
+            // reference is given a new one while it is live, in the call's
+            // own arguments, `q.push({ q = &mut b; q.len() })`: MIR assigns
+            // q while the two-phase loan of `*q` is in scope, so q itself is
+            // usable before the call returns.)
+            // (A field holding the reference, `h.r`, is assigned through
+            // its base: MIR's assignment is the proof it can be.)
+            let mut_binding = from.extract_rap().is_some_and(|r| r.is_mut());
+            let repointed_reborrow = is_reborrow && from.extract_rap().is_some_and(|r| r.is_mutref()) && call_loans.iter().any(|&loan| {
                 vd.state_table.loan(body.function, loan).is_some_and(|info| {
-                    info.lender_reassigned_while_live || info.lender_local.zip(info.issue).is_some_and(|(local, issue)| {
+                    info.lender_reassigned_while_live || mut_binding && !ends_at_call && info.lender_local.zip(info.issue).is_some_and(|(local, issue)| {
                         let pass_local = body.model.pass_locals.contains(&local);
                         body.model.place_at(&PlaceId::local(local)).is_some_and(|place| {
                             place.boundaries.iter().any(|o| {
@@ -2911,6 +2950,28 @@ fn finalize_arrow_event_and_notes<'b>(
                 .map(|path| &path.leg).collect();
             if paths.iter().any(|leg| !leg.is_empty()) {
                 titles.insert(id, paths.into_iter().map(|leg| on_path(body, leg, title.clone())).collect::<Vec<_>>().join("; "));
+            } else if res.return_reborrow {
+                // (txfix25 C071: a reborrow returned on one arm of a row
+                // another arm shares, `if b { m } else { k }` returning
+                // `&mut *m` or `&mut *k`: its store isn't into `_0`, so no
+                // return path names it; the leg of the returning column's
+                // mark at the record's MIR location names the arm, as the
+                // arm's other statements on the row are named.)
+                let leg_of = |r: &crate::facts::draw_model::ArrowRecord| {
+                    let Arrow::Return { from, .. } = &r.arrow else { return None };
+                    let place = body.model.place_at(body.model.endpoint_column(from)?)?;
+                    place.boundaries.iter().find(|b| r.at.is_some() && b.at == r.at).map(|b| b.leg.clone())
+                };
+                if let Some(leg) = rec.and_then(leg_of) {
+                    let arms = leg_arms(&leg);
+                    let sibling = body.model.arrow_records.iter()
+                        .filter(|r| matches!(r.arrow, Arrow::Return { row: r_row, .. } if r_row == row) && r.at != rec.and_then(|r| r.at))
+                        .filter_map(leg_of)
+                        .any(|other| leg_arms(&other).iter().any(|(b, a)| arms.iter().any(|(b2, a2)| b == b2 && a != a2)));
+                    if sibling && !leg_path_labels(body, &leg).is_empty() {
+                        titles.insert(id, lead_with_path(body, &leg, &title));
+                    }
+                }
             }
         }
     }

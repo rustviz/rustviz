@@ -11598,14 +11598,20 @@ impl<'a> Ctx<'a> {
             }
         }
         if !breaks.is_empty() {
-            let at = if breaks.len() == 1 { format!("the `break` at {}", breaks[0]) } else { format!("the `break`s at {}", breaks.join(", ")) };
+            // (txfix25 C017: several `break`s are several paths, each
+            // through one of them; no path goes through two.)
+            let (path, reaches) = match breaks.as_slice() {
+                [one] => (format!("the path through the `break` at {one}"), "reaches"),
+                [init @ .., last] => (format!("the paths through the `break`s at {} and {last}", init.join(", ")), "each reach"),
+                [] => unreachable!(),
+            };
             let head = b.looped_exit.is_some_and(|lp| breaks.contains(&format!("L{}", lp.head)));
             text = if head && breaks.len() == 1 {
                 format!("{}. The path that leaves the loop at its head reaches this point without running the loop's body", text.trim_end_matches('.'))
             } else if b.looped_exit.is_some() && !elsewhere {
-                format!("{}. This is where the loop's exits meet: the path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))
+                format!("{}. This is where the loop's exits meet: {path} {reaches} this point without running the code in between", text.trim_end_matches('.'))
             } else {
-                format!("{}. The path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))
+                format!("{}. {}{} {reaches} this point without running the code in between", text.trim_end_matches('.'), path[..1].to_uppercase(), &path[1..])
             };
         }
         text
@@ -12723,7 +12729,20 @@ fn d53_end_statement(body: &SingleBody, table: &StateTable, item: &crate::facts:
         _ => shown(&item.from),
     };
     let text = call_borrow_end_text(body, info, end?, lender_column.as_deref())?;
-    Some((lender_column?, text))
+    // (txfix25 C095: a lender no column draws, reached through a reference,
+    // `item.name` for `item.name.len()` with `item: &Item` (MIR `&(*item).0`):
+    // the statement is about the column of the reference the loan's place
+    // dereferences, never another mark the row's fallback home picks,
+    // `longest` beside it.)
+    let through_column = info.lender_place.as_ref()
+        .filter(|p| p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref))
+        .and_then(|p| body.model.place_for(&crate::facts::schema::PlaceId::local(p.local)))
+        .map(|place| place.name.clone());
+    let home = match end.and_then(|e| e.lender.as_ref()) {
+        None => through_column.or(lender_column),
+        _ => lender_column,
+    };
+    Some((home?, text))
 }
 
 /// D53: "The shared borrow of the data behind r that len took ends when len

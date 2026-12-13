@@ -79554,3 +79554,128 @@ pub fn lengths(pair: &Ref<'_, Rc<(String, String)>>, text: &Ref<'_, String>) -> 
     check_review_tip(&svg, "pair@L3:dot", &["A shared reference through pair is passed to len"], &[whole]);
     check_review_tip(&svg, "text@L4:dot", &[whole], &[]);
 }
+
+// txfix25: one pin per class Astra v5 flagged on intR53 (seed 53) that this
+// round fixes, each on the affected mark. The forbidden text is what the
+// base said there.
+
+// C001: `debug_assert_eq!(r1, r2)` at L10 is `if cfg!(debug_assertions) {
+// … }`; MIR keeps its `const true` switch, and r1's loan ends on its false
+// edge only (r1 is read again at L10 on the other: rustc rejects
+// `s.clear()` after L9, E0502). L9 is r1's last use on that one edge.
+#[test]
+fn txfix25_macro_edge_last_use() {
+    let svg = run_with_local_backend("assert_macro_args_817").timeline_panel_string();
+    check_review_tip(&svg, "r1@L9:dot",
+        &["This is the last use of this reference in r1 on one control-flow path"],
+        &["This is the last use of this reference in r1 on this path"]);
+    check_review_tip(&svg, "r2@L10:dot",
+        &["This is the last use of this reference in r2 on one control-flow path"],
+        &["This is the last use of this reference in r2 on this path"]);
+}
+
+// C017: the `break`s at L54 and L57 are two paths (MIR: each block ends in
+// its own `goto` to the join); no path goes through both.
+#[test]
+fn txfix25_several_breaks_are_several_paths() {
+    let svg = run_with_local_backend("destructuring_assign_block_1253").timeline_panel_string();
+    check_review_tip(&svg, "u@L60:dot",
+        &["The paths through the `break`s at L54 and L57 each reach this point without running the code in between"],
+        &["The path through the `break`s"]);
+}
+
+// C022, C038: a let chain's note on what its failing test leaves for the
+// `else` isn't said inside the `if`'s body, which runs only where the chain
+// held. At L11 z always holds a's String (MIR: the L11 block is reached
+// only after `z = move a`); at L10/L11 of the geometry fixture the chain's
+// `first` loan isn't live (rustc accepts `v.clear()` there). The `else`
+// row and the condition row keep it.
+#[test]
+fn txfix25_chain_fail_note_not_in_the_if_body() {
+    let svg = run_with_local_backend("edition2024/if_let_chain_assign_owner").timeline_panel_string();
+    let note = "the else branch runs after that assignment, so here z holds either its previous resource or the new one";
+    check_review_tip(&svg, "z@L13:dot", &[note], &[]);
+    forbid_on(&svg, "z@L11", &[note]);
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_12_arrow_along_leg").timeline_panel_string();
+    let note = "when the condition lends v to first and then turns out false, the else branch runs";
+    check_review_tip(&svg, "v@L13:dot", &[note], &[]);
+    forbid_on(&svg, "v@L10", &[note]);
+    forbid_on(&svg, "v@L11", &[note]);
+}
+
+// C058: `q.push({ q = &mut b; q.len() })`: MIR reserves `&mut *q` for push,
+// then assigns q (`_7 = move _11`) and reads it (`&(*_7)`) before push
+// starts; rustc accepts even a write through the new q there. Also the
+// field form `h.r.push({ h.r = &mut f; h.r.len() })`.
+#[test]
+fn txfix25_repointed_two_phase_reborrow() {
+    let svg = run_with_local_backend("nrfix2_twophase_repoint").timeline_panel_string();
+    for (mark, n, call) in [("q@L19:call", "q", "push"), ("p@L24:call", "p", "add"), ("h.r@L29:call", "h.r", "push")] {
+        check_review_tip(&svg, mark,
+            &[&format!("the reference {n} held can't be used until {call} returns, but {n} itself can be given a new reference")],
+            &[&format!("(mutable reborrow — {n} can't be used until {call} returns)")]);
+    }
+}
+
+// C071: `if b { m } else { k }` in a function returning `&mut String`:
+// MIR reborrows m only in the If block (`_5 = &mut (*_7)`) and k only in
+// the Else block (`_5 = &mut (*_3)`).
+#[test]
+fn txfix25_returned_reborrow_names_its_arm() {
+    let svg = run_with_local_backend("return_tail_if_refs").timeline_panel_string();
+    check_review_tip(&svg, "k>caller@L10:arrow",
+        &["On the Else path: a mutable reference to *k, reborrowed through k, is returned to the caller"],
+        &["A mutable reference to *k, reborrowed through k"]);
+    check_review_tip(&svg, "m>caller@L10:arrow",
+        &["On the If path: a mutable reference to *m, reborrowed through m, is returned to the caller"],
+        &["A mutable reference to *m, reborrowed through m"]);
+}
+
+// C083: `let y = x; x = &b; x = y; let k = x;` then `println!("{} {}", k,
+// y)`: x's last read is L5, yet a's loan lasts to L6 (rustc: `drop(a)` at
+// the end of L5 is E0505, later used by y at L6, with or without the
+// reassignments). Its end isn't at x's last use.
+#[test]
+fn txfix25_region_reason_only_at_the_holders_last_use() {
+    let svg = run_with_local_backend("rv3_issues/1742_copy_chain_over_four_c").timeline_panel_string();
+    check_review_tip(&svg, "a@L6:dot", &["a's resource is no longer mutably borrowed"], &["until x's last use"]);
+    forbid_on(&svg, "y@L6", &["kept it borrowed until x's last use"]);
+}
+
+// C078: `o.unwrap_or_else(|| &b)` with `o = Some(&a)…`: r carries both
+// loans (assigning a or b before L6 is E0506 at L6), so its end isn't
+// "the" borrow of a.
+#[test]
+fn txfix25_holder_of_two_lenders() {
+    let svg = run_with_local_backend("rv3_issues/1634_unwrap_or_else_closure_ref").timeline_panel_string();
+    check_review_tip(&svg, "r@L6:dot",
+        &["r's immutable borrow ends; the borrow checker tracks a borrow of a here"],
+        &["this is the borrow of a"]);
+}
+
+// C094: `touch(match flag { true => &mut a, false => &mut b })`: MIR lends
+// a only in the `true` arm (`_21 = &mut _2`), b only in the `false` arm.
+#[test]
+fn txfix25_call_argument_made_on_one_arm() {
+    let svg = run_with_local_backend("shapes/str8_match_arm_after_continuation").timeline_panel_string();
+    for (mark, n, arm) in [("a@L36:call", "a", "true"), ("b@L36:call", "b", "false")] {
+        let said = format!("{n} is passed to touch by mutable reference");
+        let tips = rv_elements(&svg, mark);
+        assert!(tips.iter().any(|(_, tip, ..)| tip.contains(&said)), "{mark}: {tips:?}");
+        for (_, tip, ..) in tips {
+            // (Every time it is said, it is said for its arm.)
+            assert_eq!(tip.matches(&said).count(), tip.matches(&format!("On the {arm} path: {said}")).count(), "{mark}: {tip}");
+        }
+    }
+}
+
+// C095: `if item.name.len() > longest.len()`: MIR's first len borrows
+// `(*item).0` (item.name, through item), the second `*longest`. The end of
+// item.name's borrow is about item, never longest.
+#[test]
+fn txfix25_call_borrow_end_on_the_reference_it_goes_through() {
+    let svg = run_with_local_backend("shapes/v13_s39_big150").timeline_panel_string();
+    let text = "The shared borrow of item.name that len took ends when len returns";
+    check_review_tip(&svg, "item@L103:dot", &[text], &[]);
+    forbid_on(&svg, "longest@L103", &[text]);
+}
