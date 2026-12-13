@@ -3882,6 +3882,15 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         }
 }
 
+/// Both kinds of return arrows can carry the producing occurrence's path.
+fn qualified_return_title(ctx: &RenderCtx, id: usize, title: String) -> String {
+    match ctx.arrows.paths.get(&id).filter(|w| (w.starts_with("If ") || w.starts_with("On "))
+        && !title.starts_with("If ") && !title.starts_with("On ")) {
+        Some(words) => format!("{words}: {title}"),
+        None => title,
+    }
+}
+
 /// `render_arrow` for a call's result handed to the caller (#783): the
 /// function's logo in the gutter and the L up to the caller.
 #[allow(clippy::too_many_arguments)]
@@ -3928,6 +3937,7 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             }
         }
         if let Some(given) = ctx.arrows.titles.get(&id).cloned() { title = given; }
+        title = qualified_return_title(ctx, id, title);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number)
             .identity(&ctx.arrows.arrow_identity(id)).attrs();
@@ -4039,10 +4049,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
         // `e && l`, happens only where the left side lets it run, MIR
         // `switchInt(e)` before `_0 = copy l`: "If `e` is true: l's value
         // is copied to the caller", as the dot says.)
-        let title = match ctx.arrows.paths.get(id).filter(|w| w.starts_with("If ") && !title.starts_with("If ") && !title.starts_with("On ")) {
-            Some(words) => format!("{words}: {title}"),
-            None => title,
-        };
+        let title = qualified_return_title(ctx, *id, title);
         let title = ctx.arrows.with_logo_notes(title, *id);
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = Rv::new(rv_attrs::ARROW).event(ev)

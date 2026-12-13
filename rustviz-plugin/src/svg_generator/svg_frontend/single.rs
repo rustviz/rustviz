@@ -104,6 +104,8 @@ pub(crate) struct SingleBody {
     pub macro_branches: BTreeSet<BranchId>,
     /// Occurrence qualifiers, including compiler-identified `?` outcomes.
     pub path_labels: BTreeMap<BranchId, Vec<String>>,
+    /// Committed switch edges dominating each MIR block, outer first.
+    pub required_arms: BTreeMap<rustc_middle::mir::BasicBlock, Leg>,
     /// D26: for each MIR block, the `?` operators whose Continue (success)
     /// edge dominates it, as "successful `?` at L:C" labels (rustc's
     /// dominator tree; the Continue block has the switch as its only
@@ -2779,6 +2781,7 @@ pub(crate) fn single_body<'tcx>(
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (crate::facts::draw_model::branch_key(b), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
+    let required = facts.required_arms(body);
     let mut out = SingleBody {
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
@@ -2796,6 +2799,8 @@ pub(crate) fn single_body<'tcx>(
             .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
             .map(|branch| crate::facts::draw_model::branch_key(branch)).collect(),
         path_labels: path_labels(tcx, facts),
+        required_arms: required.iter()
+            .map(|(&bb, path)| (bb, crate::facts::draw_model::leg_label(path))).collect(),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
         switch_terminators: body.basic_blocks.iter_enumerated()
@@ -2807,7 +2812,9 @@ pub(crate) fn single_body<'tcx>(
             .filter_map(|at| {
                 let path = crate::facts::draw_model::release_ends::chain_path(tcx, body, at)?;
                 (crate::facts::draw_model::release_ends::in_let_chain(tcx, body, at, &path)
-                    || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?; Some((at, path.words?))
+                    || crate::facts::draw_model::release_ends::in_condition(tcx, body, at, &path)).then_some(())?;
+                let arms = required.get(&at.block).map(Vec::as_slice).unwrap_or_default();
+                Some((at, crate::facts::draw_model::release_ends::chain_effect_words(tcx, path, arms)?))
             }).collect(),
         // (intR12, D58.3: also a part of any other `&&`/`||`: `let _ = stop
         // && { s = … }` assigns s only if `stop` is true, in an arm's body
@@ -4375,8 +4382,8 @@ fn holder_points_elsewhere(body: &SingleBody, end: &crate::facts::draw_model::En
     let place = body.model.place_at(holder)?;
     let at = place.contents.keys().filter(|(_, r)| *r <= row).map(|(_, r)| *r).max()?;
     let mut names = BTreeSet::new();
-    for (_, contents) in place.contents.iter().filter(|((_, r), _)| *r == at) {
-        for t in contents.as_ref()? {
+    for (key, contents) in place.contents.iter().filter(|((_, r), _)| *r == at) {
+        for t in place.runtime_targets.get(key).or(contents.as_ref())? {
             if t.caller || t.constant || t.place.local == lender.local.index() { return None; }
             // (A target that may itself carry the loan, a temporary or a
             // place that holds references (`let it = &mut v.iter();`), is
@@ -5220,7 +5227,9 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = static_item { clauses.push(Clause::new(format!("{} is a static: it lives for the whole program and is never dropped", styled_name_html(item)))); }
     if clauses.len() > 1 { meta.clauses = clauses; }
-    let inside = |branch: &BranchId, arm: usize| body.model.arm_rows.get(&(branch.clone(), arm)).is_some_and(|&(first, last)| first < transfer.row && transfer.row < last);
+    // A staged receipt is stated on the destination at completion,
+    // where sibling values meet. Its producer's arm is still essential.
+    let inside = |branch: &BranchId, arm: usize| !(transfer.staged && transfer.how == "receipt") && body.model.arm_rows.get(&(branch.clone(), arm)).is_some_and(|&(first, last)| first < transfer.row && transfer.row < last);
     // (intR12, D58.3: a transfer in the right side of a `&&`/`||`, `stop
     // && { s = String::new(); … }`, runs only if the left side allows it:
     // "If `stop` is true: …", as CR23 says for ends. Inside an arm whose
@@ -8989,7 +8998,7 @@ fn stroke_title_inner(
     // never the next iteration's input or a different set of loans.
     let obs = obs.map(|first| {
         let Ok(c) = first.cell else { return first };
-        if entering || rap.is_ref() || !state.shared || c.may_lend || c.lend_ended { return first; }
+        if entering || rap.is_ref() || !(state.shared || state.mutable) || c.may_lend || c.lend_ended { return first; }
         let col = place_column(body, place);
         let inside = rows.clone().filter_map(|r| {
             let site = place.cell_after.get(&(leg.clone(), r))?;
@@ -9000,7 +9009,10 @@ fn stroke_title_inner(
             table.row_plan_cell(body.function, col, *pt)
         }).flatten();
         inside.chain(end).find(|next| next.cell.is_ok_and(|other|
-            other.lend_ended && other.place == c.place && permission_of(next.cell) == *state
+            // A destructor can itself keep the old value borrowed.
+            // Preserve its own scope and path evidence.
+            (other.lend_ended || other.may_lend && table.shared_drop_holder(body.function, other).is_none())
+                && other.place == c.place && permission_of(next.cell) == *state
                 && other.lent.iter().map(|l| l.loan).eq(c.lent.iter().map(|l| l.loan))
         )).unwrap_or(first)
     });
@@ -9080,7 +9092,7 @@ fn stroke_title_inner(
             // txfix11's check for an earlier arm that still points here.)
             if !holder_points_away(body, table, place, holder_places, loans, leg, row) { return false; }
             let Some(hp) = body.model.places.get(holder_places) else { return false };
-            // `reference_contents_at` traces only the runtime-reachable CFG (`runs`);
+            // An observation inside a branch may still be path-local;
             // when an earlier branch arm (e.g. a constant-skipped `match` arm in
             // `dead_loan_write_796`) still ends with `holder` pointing to `place`,
             // borrowck keeps the loan because of that arm — not because `holder`

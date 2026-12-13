@@ -782,6 +782,37 @@ pub(super) fn join_input_arm(
 }
 
 impl super::BodyFacts {
+    /// Arm entries that every execution of a block passes, in execution
+    /// order. Unlike a layout leg, this also covers a reborrow or call
+    /// whose return-place store has no observation of its own. A shared
+    /// successor alone does not prove which predecessor was taken.
+    pub(crate) fn required_arms(&self, body: &Body<'_>) -> BTreeMap<BasicBlock, Vec<SourceArm>> {
+        let dom = body.basic_blocks.dominators();
+        let mut entries = BTreeMap::new();
+        for exit in &self.switches {
+            let (Some(branch), Some(index)) = (exit.branch, exit.arm) else { continue };
+            let target = exit.edge.successor;
+            if real_predecessors(body, target) == BTreeSet::from([exit.edge.switch.block]) {
+                entries.insert(target, SourceArm { branch, index });
+            }
+        }
+        let mut paths = BTreeMap::new();
+        for block in body.basic_blocks.indices() {
+            if body[block].is_cleanup || !dom.is_reachable(block) { continue; }
+            let mut path = Vec::new();
+            let mut next = Some(block);
+            while let Some(bb) = next {
+                if let Some(arm) = entries.get(&bb) { path.push(*arm); }
+                next = dom.immediate_dominator(bb);
+            }
+            if !path.is_empty() {
+                path.reverse();
+                paths.insert(block, path);
+            }
+        }
+        paths
+    }
+
     /// The branch that this particular successor commits to. No arm is
     /// selected when the successor must still evaluate a guard.
     pub(crate) fn entered(&self, at: Location, to: Option<Location>) -> Option<SourceArm> {

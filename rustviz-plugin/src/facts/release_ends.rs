@@ -493,6 +493,23 @@ fn code_snippet(tcx: TyCtxt<'_>, span: rustc_span::Span) -> Option<String> {
         .filter(|t| t.len() <= 30 && !t.contains('`'))
 }
 
+/// A condition's right side can itself branch. Only committed MIR
+/// arms dominating the effect can add a test. HIR supplies its wording
+/// and distinguishes inner tests from the chain's eventual outcome.
+pub(crate) fn chain_effect_words(tcx: TyCtxt<'_>, path: PathId, required: &[SourceArm]) -> Option<String> {
+    use rustc_hir::{ExprKind, Node};
+    let mut words = path.words?;
+    for arm in required {
+        let Node::Expr(expr) = tcx.hir_node(arm.branch) else { continue };
+        let ExprKind::If(test, ..) = expr.kind else { continue };
+        if contains_let(test) || !tcx.hir_parent_id_iter(arm.branch)
+            .any(|id| crate::facts::draw_model::branch_key(id) == path.branch) { continue; }
+        let Some(code) = code_snippet(tcx, test.span) else { continue };
+        words.push_str(&format!(" and `{code}` is {}", arm.index == 0));
+    }
+    Some(words)
+}
+
 /// CR23: whether the chain part `path` (`chain_path` at `at`) is a part
 /// of an `if`'s boolean condition (`if a && s == "x"`, no `let`): it runs
 /// before either arm is entered, on the way into the `else` too, so no

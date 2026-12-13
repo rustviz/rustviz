@@ -17851,8 +17851,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // false: each w is moved into `drop`. Each w now reads as it does
         // with a name of its own.
         must_contain: &[
-            "w acquires ownership of a resource",
-            "w's resource is moved into drop, which drops it",
+            // Both blocks run after Some(x) and before the x > 1 test.
+            "If o matches Some(x): w acquires ownership of a resource",
+            "If o matches Some(x): w's resource is moved into drop, which drops it",
             "w goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &[
@@ -66537,8 +66538,8 @@ fn tr1_branch_producer_names_staged_destination_on_its_path() {
     // (vis3, D44: no margin glyph; th has no mark before L96, so the
     // statement is on a mark across L95, the stroke beside it.)
     assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line <= 95 && 95 <= m.line_end.unwrap_or(m.line)
-        // (bkfix2 5: L95 is inside the `else` block, so "At L95:" says the path.)
-        && m.text.contains("At L95: the value being prepared for th")
+        // Only the else arm calls String::new. The other arm moves h.
+        && m.text.contains("At L95: on the Else path: the value being prepared for th")
         && m.text.contains("String::new")), "The call produces th's value on the else path, before the final store");
 }
 
@@ -67869,9 +67870,9 @@ fn single_wt1_same_named_bindings_are_told_apart() {
 fn single_wt1_one_receipt_clause_per_transfer() {
     let receipts = |tip: &str| tip.split('•').filter(|c| c.contains("receives the value returned by") || c.contains("receives the value created by")).count();
     for (fixture, id, clause) in [
-        // (bkfix2 5: each row is inside its `else` block: no path label.)
-        ("closure_capture_arm_tail_1523", "s5@L22:dot:", "The value being prepared for s5 receives the value returned by String::from"),
-        ("closure_capture_arm_tail_1523", "t4@L44:dot:", "The value being prepared for t4 receives the value returned by String::from"),
+        // Both producers are in the else block. The receipt at the join must say so.
+        ("closure_capture_arm_tail_1523", "s5@L22:dot:", "On the Else path: the value being prepared for s5 receives the value returned by String::from"),
+        ("closure_capture_arm_tail_1523", "t4@L44:dot:", "On the Else path: the value being prepared for t4 receives the value returned by String::from"),
         // (D21: `vec!` creates its value.)
         ("holder_closure_ref", "v@L2:dot:", "v receives the value created by vec!"),
         ("branch_call_ref_match", "a@L4:dot:", "a receives the value returned by String::from"),
@@ -72550,8 +72551,8 @@ fn geo6b1_distinct_effects_with_the_same_ends_are_parallel_arrows() {
     let svg = run_with_local_backend("rv3_issues/1572_oneline_if_end_order_b").timeline_panel_string();
     let arrows = geo6b1_arrows(&svg, "len>n@L4:");
     assert_eq!(arrows.len(), 2, "{arrows:?}");
-    for call in ["s2.len", "m2.len"] {
-        assert!(arrows.iter().filter(|a| a.1 == format!("n receives the value returned by {call}")).count() == 1, "{call}: {arrows:?}");
+    for (arm, call) in [("If", "s2.len"), ("Else", "m2.len")] {
+        assert!(arrows.iter().filter(|a| a.1 == format!("On the {arm} path: n receives the value returned by {call}")).count() == 1, "{call}: {arrows:?}");
     }
 
     let svg = run_with_local_backend("slice_elem_moves_1285").timeline_panel_string();
@@ -79422,8 +79423,9 @@ fn txfix22_guard_bypass() {
 #[test]
 fn txfix22_alternative_holders() {
     let svg = run_with_local_backend("or_pattern_let_else_ref_different_places").timeline_panel_string();
+    // The first alternative assigns &t.0's payload. Only the second borrows t.1.
     check_review_tip(&svg, "t.1@L3-4:line",
-        &["being shared"], &["x holds a shared borrow"]);
+        &["may be immutably borrowed", "tracks borrowed data from t.0 and t.1 through x"], &["x holds a shared borrow"]);
 }
 
 #[test]
@@ -80301,4 +80303,53 @@ fn r57k6_e1_pending_field_keeps_payload() {
     r57k6_pin("rtfix1_rt16_method_option_mut_chain",
         "The value returned by String::from is moved into the value being prepared for the Some payload of holder.item",
         "The value returned by String::from is moved into the Some payload of holder.item");
+}
+
+// A constant switch still has two borrowck successors. Inserting a write
+// to x before the print is E0506 even though the body assigns &y.
+#[test]
+fn r57k5_checked_join_keeps_the_skipped_referent() {
+    let svg = run_with_local_backend("borrow_end_join_one_branch").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "c@L11-12:line").unwrap();
+    let must_not_contain = "c is a shared reference to y";
+    assert!(!tip.contains(must_not_contain), "{tip}");
+    assert!(tip.contains("c can refer to x or y"), "{tip}");
+    let end = tooltip_of_id(&svg, "x@L12:dot").unwrap();
+    assert!(end.contains("c refers to y, but its one lifetime also covers this borrow"), "{end}");
+}
+
+// In three, the store _0 = copy _2 is reached via the outer false
+// successor and then the inner true successor.
+#[test]
+fn r57k5_return_arrow_names_the_outer_arm_first() {
+    let svg = run_with_local_backend("fn_ret_ref_arg_lists").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let must_not_contain = "On the If / Else path: The reference from b is returned";
+    assert!(!tips.iter().any(|tip| tip.contains(must_not_contain)));
+    assert!(tips.iter().any(|tip| tip.contains("On the Else / If path: The reference from b is returned")));
+}
+
+// The discriminant failure enters else with r = &t. Failing the len
+// test enters that same arm after assigning &s.
+#[test]
+fn r57k5_else_lane_does_not_promise_a_single_lender() {
+    let svg = run_with_local_backend("edition2024/fubatch2_chain_ref_else_lane").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "s@L8-9:branch_line").unwrap();
+    let must_not_contain = "r holds a shared borrow";
+    assert!(!tip.contains(must_not_contain), "{tip}");
+    assert!(tip.contains("may be immutably borrowed"), "{tip}");
+}
+
+// The same Some edge reaches two different switches. In with_else
+// take runs on true, in if_else_inner it runs on false.
+#[test]
+fn r57k5_nested_test_in_chain_controls_the_move() {
+    let svg = run_with_local_backend("edition2024/chain_block_if_1287").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let must_not_contain = "If y matches Some(a): s's resource is moved to take";
+    assert!(!tips.iter().any(|t| t.contains(must_not_contain)));
+    for result in ["true", "false"] {
+        let expected = format!("If y matches Some(a) and a > 2 is {result}: s's resource is moved to take");
+        assert!(tips.iter().any(|t| t.contains(&expected)), "{expected}");
+    }
 }

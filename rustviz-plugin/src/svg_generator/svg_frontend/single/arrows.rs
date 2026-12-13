@@ -2984,40 +2984,21 @@ fn finalize_arrow_event_and_notes<'b>(
             if !recs.iter().any(|r| r.at.as_ref() == Some(&transfer.at)) { continue; }
             let Some(boundary) = transfer.proof.source.as_ref().and_then(|p| body.model.column_id(p)).and_then(|p| body.model.place_at(p)).and_then(|p|
                 p.boundaries.iter().find(|b| b.at == Some(transfer.at))) else { continue; };
-            let text = transfer_title(body, transfer, &boundary.leg, None);
+            // Transport legs put enclosing decisions first. A column's
+            // boundary can instead be sampled from the innermost arm out.
+            let leg = if transfer.leg.is_empty() { &boundary.leg } else { &transfer.leg };
+            let text = transfer_title(body, transfer, leg, None);
             if !clauses.contains(&text) { clauses.push(text); }
         }
         if !clauses.is_empty() {
             let more = if body.model.return_is_ref { ". The caller receives a reference, so the borrow continues." } else { "" };
             titles.insert(id, format!("{}{more}", clauses.join("; ")));
         } else if let Some(title) = titles.get(&id).cloned() {
-            let paths: BTreeSet<_> = body.model.return_paths.iter().filter(|path| path.own
+            let legs: BTreeSet<_> = body.model.return_paths.iter().filter(|path| path.own
                 && recs.iter().any(|r| r.at.as_ref() == Some(&path.at)))
                 .map(|path| &path.leg).collect();
-            if paths.iter().any(|leg| !leg.is_empty()) {
-                titles.insert(id, paths.into_iter().map(|leg| on_path(body, leg, title.clone())).collect::<Vec<_>>().join("; "));
-            } else if res.return_reborrow {
-                // (txfix25 C071: a reborrow returned on one arm of a row
-                // another arm shares, `if b { m } else { k }` returning
-                // `&mut *m` or `&mut *k`: its store isn't into `_0`, so no
-                // return path names it; the leg of the returning column's
-                // mark at the record's MIR location names the arm, as the
-                // arm's other statements on the row are named.)
-                let leg_of = |r: &crate::facts::draw_model::ArrowRecord| {
-                    let Arrow::Return { from, .. } = &r.arrow else { return None };
-                    let place = body.model.place_at(body.model.endpoint_column(from)?)?;
-                    place.boundaries.iter().find(|b| r.at.is_some() && b.at == r.at).map(|b| b.leg.clone())
-                };
-                if let Some(leg) = rec.and_then(leg_of) {
-                    let arms = leg_arms(&leg);
-                    let sibling = body.model.arrow_records.iter()
-                        .filter(|r| matches!(r.arrow, Arrow::Return { row: r_row, .. } if r_row == row) && r.at != rec.and_then(|r| r.at))
-                        .filter_map(leg_of)
-                        .any(|other| leg_arms(&other).iter().any(|(b, a)| arms.iter().any(|(b2, a2)| b == b2 && a != a2)));
-                    if sibling && !leg_path_labels(body, &leg).is_empty() {
-                        titles.insert(id, lead_with_path(body, &leg, &title));
-                    }
-                }
+            if legs.iter().any(|leg| !leg.is_empty()) {
+                titles.insert(id, legs.into_iter().map(|leg| on_path(body, leg, title.clone())).collect::<Vec<_>>().join("; "));
             }
         }
     }
@@ -3169,6 +3150,47 @@ fn finalize_arrow_event_and_notes<'b>(
         && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When ")) {
         let words = bctx.part_words(&recs).or_else(|| recs.is_empty().then(|| bctx.synth_parts.iter().find(|(a, _)| a == arrow).map(|(_, w)| w.clone())).flatten());
         if let Some(words) = words { paths.insert(id, with_code_spans(&format!("If {words}"))); }
+    }
+    // A result arrow can have no custom title. Carry its path separately
+    // so the default title gets the same qualifier as the receipt. Every
+    // contributing MIR occurrence must agree, including folded arrows.
+    if !paths.contains_key(&id) && !call_to_call
+        && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When "))
+        && (matches!(arrow, Arrow::Return { .. }) || staged || recs.iter().any(|r| r.staged_branch_result || r.call_result.is_some())) {
+        let legs: Option<BTreeSet<Leg>> = recs.iter().map(|r| {
+            let at = r.at?;
+            let staged_legs: BTreeSet<_> = body.model.transfers.iter()
+                .filter(|t| t.staged && t.source_side && t.at == at && !t.leg.is_empty())
+                .map(|t| &t.leg).collect();
+            let path = match staged_legs.len() {
+                0 => body.required_arms.get(&at.block)?,
+                1 => staged_legs.first()?,
+                _ => return None,
+            };
+            Some(Leg(path.0.iter().filter(|(br, arm)|
+                body.arm_labels.contains_key(br) && !body.macro_branches.contains(br) && !body.loop_heads.contains_key(br)
+                && !body.before_arm.get(&(br.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)))
+                .cloned().collect()))
+        }).collect();
+        if let Some(legs) = legs.filter(|ls| ls.len() == 1) {
+            // An arrow across distinct arms needs a label on a shared
+            // row. A staged result also has a destination after the join.
+            let shared = |leg: &&Leg| staged || recs.iter().any(|r| r.staged_branch_result)
+                || leg.0.iter().any(|(br, arm)| body.model.arm_rows.iter().any(|((b, i), &(lo, hi))|
+                    b == br && arm != i && lo <= row && row <= hi));
+            if let Some(leg) = legs.first().filter(shared).filter(|l| !leg_path_labels(body, l).is_empty()) {
+                paths.insert(id, path_lead(body, leg));
+            }
+        }
+    }
+    // An or-pattern can select a different field on each successful
+    // alternative. Only name it for an unambiguous binding. The
+    // comparison call itself also runs when the pattern fails.
+    if !to_fn && !paths.contains_key(&id) && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }) {
+        let labels: BTreeSet<_> = recs.iter().map(|r| r.at.and_then(|at| body.alternative_of(at))).collect();
+        if let (1, Some(Some(label))) = (labels.len(), labels.first()) {
+            paths.insert(id, crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html));
+        }
     }
     let ats: BTreeSet<Location> = recs.iter().filter_map(|r| r.at.clone()).collect();
     bctx.moved_into_call.extend(moved.iter().cloned());
