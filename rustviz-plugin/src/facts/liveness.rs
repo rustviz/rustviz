@@ -127,6 +127,59 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         false
     }
 
+    /// sp2: the paths on which the local's value is read again after `read`,
+    /// each by the source arms it went through (`arms_of` a block it
+    /// enters; the latest arm per branch), up to a store of a new value
+    /// into the whole local. MIR reads it there: a copy or move of it, a
+    /// borrow of it or through it, a write through it, a drop. `let m =
+    /// &mut *s; if c { let Some(x) = o else { println!("{}", s); return; };
+    /// … }`: s is read again on the path through the `if` and the
+    /// let-else's `else`. A drawn leg a path's arms agree with is one on
+    /// which `read` isn't the last use. (`None` past `limit` states.)
+    pub(crate) fn later_read_arms<B: Ord + Clone>(&self, local: Local, read: Location,
+        arms_of: &dyn Fn(rustc_middle::mir::BasicBlock) -> Vec<(B, usize)>, limit: usize) -> Option<Vec<Vec<(B, usize)>>> {
+        use rustc_middle::mir::visit::{MutatingUseContext as M, PlaceContext, Visitor};
+        struct Access { local: Local, read: bool, killed: bool }
+        impl<'tcx> Visitor<'tcx> for Access {
+            fn visit_place(&mut self, place: &Place<'tcx>, ctx: PlaceContext, _: Location) {
+                if place.local != self.local { return; }
+                match ctx {
+                    PlaceContext::NonUse(_) => {}
+                    PlaceContext::MutatingUse(M::Store | M::Call | M::AsmOutput) if place.projection.is_empty() => self.killed = true,
+                    _ => self.read = true,
+                }
+            }
+        }
+        type Path<B> = std::collections::BTreeMap<B, usize>;
+        let body = self.body;
+        let step = |l: Location, path: &Path<B>| -> Vec<(Location, Path<B>)> {
+            let data = &body[l.block];
+            if l.statement_index < data.statements.len() { return vec![(l.successor_within_block(), path.clone())]; }
+            data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| {
+                let mut p = path.clone();
+                for (branch, index) in arms_of(b) { p.insert(branch, index); }
+                (b.start_location(), p)
+            }).collect()
+        };
+        let mut seen: std::collections::BTreeSet<(Location, Vec<(B, usize)>)> = std::collections::BTreeSet::new();
+        let mut found: Vec<Vec<(B, usize)>> = Vec::new();
+        let mut work = step(read, &Path::new());
+        while let Some((l, path)) = work.pop() {
+            let key: Vec<(B, usize)> = path.iter().map(|(b, i)| (b.clone(), *i)).collect();
+            if !seen.insert((l, key.clone())) { continue; }
+            if seen.len() > limit { return None; }
+            let mut a = Access { local, read: false, killed: false };
+            let data = &body[l.block];
+            match data.statements.get(l.statement_index) {
+                Some(st) => a.visit_statement(st, l),
+                None => a.visit_terminator(data.terminator(), l),
+            }
+            if a.read { if !found.contains(&key) { found.push(key); } continue; }
+            if !a.killed { work.extend(step(l, &path)); }
+        }
+        Some(found)
+    }
+
     /// The local's current value is read later on some path from the
     /// boundary: after the row's exits (`after`), or before its entries.
     /// A selected outgoing edge is read at its target.

@@ -292,6 +292,10 @@ pub(crate) struct SingleBody {
     /// lfI (K13): `BodyFacts::partly_dead`.
     pub partly_dead: Vec<crate::facts::notes::DeadRegion>,
     pub let_else_stores: Vec<crate::facts::notes::LetElseStore>,
+    /// sp2: the `let … else` statements among the body's branches (HIR
+    /// `LetStmt` with an `else`). Their arms have no path label (arm 0 is
+    /// the `else` block, arm 1 the path where the pattern matches).
+    pub let_else_branches: BTreeSet<BranchId>,
     /// F4 (cn2): the bindings a `?` gives its success value to (`ValueFlow::try_keepers`).
     pub try_keepers: BTreeSet<rustc_middle::mir::Local>,
     pub loop_notes: Vec<crate::facts::notes::LoopNote>,
@@ -1496,6 +1500,17 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
         }).collect();
         if let Some(names) = names { labels.insert(crate::facts::draw_model::branch_key(branch), names); }
     }
+    // (sp2: a `let … else` is a branch too: arm 0 its `else` block, arm 1
+    // the path where its pattern matches. Without labels a leg through it
+    // was named by its other arms alone, a wider path: "On the If path"
+    // for the path where c is true and the pattern matches.)
+    for branch in facts.switches.iter().filter_map(|s| s.branch)
+        .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch))) {
+        if matches!(tcx.hir_node(branch), Node::LetStmt(stmt) if stmt.els.is_some()) {
+            labels.insert(crate::facts::draw_model::branch_key(branch),
+                vec![crate::svg_generator::data::NO_ELSE_LET_ARM.to_owned(), crate::svg_generator::data::LET_ELSE_MATCH_ARM.to_owned()]);
+        }
+    }
     // (A macro's own branch, `assert_eq!`'s `if`, is no path the student
     // wrote: it has no label.)
     for branch in facts.switches.iter().filter_map(|s| s.branch)
@@ -2561,7 +2576,10 @@ fn leaving_arm_label<'b>(body: &'b SingleBody, column: Option<&PlaceId>, row: us
 /// departing with it dropped) at the end of the arm's own lane.
 fn panic_unwinds(body: &SingleBody, column: Option<&PlaceId>, row: usize, clause: &str) -> String {
     match leaving_arm_label(body, column, row) {
-        Some(label) => format!("As the panic unwinds on the {} path, {clause}", crate::svg_generator::hover_messages::escape_tooltip_name(label)),
+        // (An implicit arm's label, "the path where the pattern doesn't
+        // match", by its case: `the_arm_path`.)
+        Some(label) => format!("As the panic unwinds on {}, {clause}",
+            crate::svg_generator::hover_messages::the_arm_path(label, crate::svg_generator::hover_messages::escape_tooltip_name)),
         None => format!("As the panic unwinds, {clause}"),
     }
 }
@@ -2946,6 +2964,10 @@ pub(crate) fn single_body<'tcx>(
         dead_regions: facts.dead_regions.clone(),
         partly_dead: facts.partly_dead.clone(),
         let_else_stores: facts.let_else_stores.clone(),
+        let_else_branches: facts.switches.iter().filter_map(|s| s.branch)
+            .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch)))
+            .filter(|&branch| matches!(tcx.hir_node(branch), rustc_hir::Node::LetStmt(stmt) if stmt.els.is_some()))
+            .map(crate::facts::draw_model::branch_key).collect(),
         try_keepers: facts.value_flow.try_keepers.clone(),
         loop_notes: crate::facts::notes::loop_notes(tcx, body, facts, def_id),
         stored_projection_notes: facts.call_relationships.calls.iter().flat_map(|call| {
@@ -4168,8 +4190,13 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
     let leg: Vec<(BranchId, String)> = leg_arms(&end.leg).into_iter()
         .filter_map(|(branch, arm)| Some((branch.clone(), body.path_labels.get(&branch)?.get(arm)?.clone()))).collect();
     let label = body.path_labels.get(&path.branch)?.get(path.arm)?.clone();
+    // (sp2 C653: off the branch's own fork row, the row doesn't show which
+    // branch a bare label means: "Else" at a mark before both forks of
+    // `if a { if b {} else {} } else { … }` could be either. Then any other
+    // branch of the body with the same label makes it ambiguous.)
+    let own_fork = body.model.branch_rows.get(&path.branch).is_some_and(|(fork, _)| *fork == Some(row));
     let ambiguous = body.path_labels.iter().any(|(other, paths)| *other != path.branch
-        && body.model.branch_rows.get(other).is_some_and(|(fork, _)| *fork == Some(row))
+        && (body.model.branch_rows.get(other).is_some_and(|(fork, _)| *fork == Some(row)) || !own_fork)
         && paths.contains(&label));
     let mut labels: Vec<String> = match leg.iter().position(|(branch, _)| *branch == path.branch) {
         Some(at) if ambiguous => leg[..at].iter().map(|(_, l)| l.clone()).collect(),
@@ -4192,6 +4219,13 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
     let esc = crate::svg_generator::hover_messages::escape_tooltip_name;
     let on = |labels: &[String]| crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), esc);
     if path.kind == PathKind::Arm { return end_arm_labels(body, end, row).map(|labels| PathQualifier::from_arm_label(&labels, esc)); }
+    // (sp2: a `let … else` arm has a label: its path is its leg's labels
+    // through its own arm, as one path, "On the If path, if the pattern
+    // matches", "If neither pattern matches", the leg's own qualifier.)
+    if matches!(path.kind, PathKind::LetElseMatches | PathKind::LetElseFails)
+        && leg.iter().any(|(branch, _)| *branch == path.branch) {
+        return Some(PathQualifier::from_arm_label(&leg_labels.join(" / "), esc));
+    }
     let (alone, after, is_branch_on) = match path.kind {
         PathKind::LoopExit => ("On the path that leaves the loop", "where it leaves the loop", true),
         PathKind::LoopPass => ("On the path that runs the loop's body", "where it runs the loop's body", true),
@@ -9142,6 +9176,16 @@ fn stroke_title_inner(
     let obs = match (hedged.as_ref().or(end_hedged.as_ref()), obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from(loan.kind) == LoanKind::Unique));
+    // (The unique capture's place when it is the referent of this reference,
+    // `*r`, and the closure holding it: one capture, one holder.)
+    let unique_referent: Option<(String, String)> = unique_capture.then(|| obs.and_then(|o| o.cell.ok())).flatten().and_then(|cell| {
+        let mut uniq = cell.lent.iter().filter(|l| LoanKind::from(l.kind) == LoanKind::Unique);
+        let (l, None) = (uniq.next()?, uniq.next()) else { return None };
+        let lender = &table.loan(body.function, l.loan)?.lender;
+        let holder = l.holder_place.as_ref().and_then(|h| table.column_name(body.function, h)).unwrap_or(&l.holder);
+        (lender.strip_prefix('*') == Some(rap.name().as_str()) && !holder.is_empty())
+            .then(|| (lender.clone(), styled_name_html(holder)))
+    });
     // An uninterrupted exclusive stroke can span a move of the
     // reference. The original holder's lifetime may still keep the
     // loan live, even though another variable now has the reference.
@@ -9161,6 +9205,10 @@ fn stroke_title_inner(
     let mut title = if let Some((from, to)) = handoff {
         let n = styled_name_html(rap.name());
         format!("{n}'s {} is mutably borrowed first by {from}. The reference moves to {to}. {n} can't be used until the borrow ends", noun(rap))
+    } else if let Some((referent, closure)) = unique_referent {
+        // (Maintainer decision 12-13: a unique capture through a `&mut`
+        // binding is the closure's mutable reborrow of what it points to.)
+        crate::svg_generator::hover_messages::closure_reborrows_referent(&closure, &referent)
     } else if unique_capture {
         let n = styled_name_html(rap.name());
         // (clfix1 class 4: a unique capture of a `&mut` binding: the closure
@@ -11259,6 +11307,17 @@ impl<'a> Ctx<'a> {
             out.extend(part);
         }
         Some(out)
+    }
+
+    /// The captured place of a closure's unique capture when every loan in
+    /// `loans` is the one capture through a deref, `*r` (rustc's `r[Deref] ->
+    /// Mutable`, MIR `&mut (*r)`): the closure mutably reborrows what r points
+    /// to. `None` for a capture of a non-reference place (`h[] ->
+    /// UniqueImmutable`) or when the loans disagree.
+    fn unique_capture_referent(&self, loans: &BTreeSet<usize>) -> Option<String> {
+        let mut lenders = loans.iter().map(|&l| self.table.loan(self.body.function, l).map(|i| i.lender.clone()));
+        let first = lenders.next()??;
+        (first.starts_with('*') && lenders.all(|l| l.as_ref() == Some(&first))).then_some(first)
     }
 
     /// CR48: `lend_protocol`.

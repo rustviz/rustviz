@@ -2605,7 +2605,10 @@ fn build_arrow_override_title<'b>(
         ));
     } else if unique {
         let (from_ty, to_ty) = ev.endpoints();
-        titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+        // (The captured place's label: `*r` for a capture through a `&mut`
+        // binding, the closure's mutable reborrow of what r points to.)
+        let referent = rec.and_then(|r| r.place_label.as_deref()).filter(|l| l.starts_with('*'));
+        titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty, referent));
     } else if let (Some(sb), GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. } | GivenArrow::Move { .. } | GivenArrow::Copy { .. })
         = (staged_binding.filter(|_| !unique && !(matches!(arrow, Arrow::Borrow { .. }) && via.is_some())), &ev) {
         use crate::facts::draw_model::LetInit;

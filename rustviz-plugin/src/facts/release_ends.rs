@@ -110,6 +110,14 @@ pub(crate) struct EndHolder {
     /// }`): that read is its last use on the end's paths only.
     #[serde(skip)]
     pub read_on_other_paths: bool,
+    /// sp2: the paths on which MIR reads the holder's value again after its
+    /// last read before this end (`last_at`), each by the arms it takes
+    /// (`Liveness::later_read_arms`; `None`: not traced). A drawn leg one of
+    /// them agrees with names a path on which that read isn't the holder's
+    /// last use: a `let … else`'s `else` that reads it and returns is on the
+    /// `if`'s path of an end after the let-else's join.
+    #[serde(skip)]
+    pub later_read_arms: Option<Vec<Vec<(BranchId, usize)>>>,
     /// r57k2: a loan of the holder itself (`let rd2 = &rd;`, `let g = ||
     /// f();` capturing f by reference) is in scope after its last read
     /// (`last_at`): what holds that loan reads the holder's reference
@@ -488,6 +496,13 @@ pub(crate) fn guard_binding_unread(body: &Body<'_>, assigned: rustc_middle::mir:
 /// `match` arm, a `?`'s outcome).
 pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {
     use rustc_hir::{ExprKind, MatchSource, Node};
+    // (sp2: a `let … else`'s arm, as `switch_path` names its edges: its
+    // second arm is the match, its first the `else` block.)
+    if let Node::LetStmt(stmt) = tcx.hir_node(arm.branch) {
+        if stmt.els.is_none() || super::is_macro_expansion(stmt.span) { return None; }
+        let kind = if arm.index == 1 { PathKind::LetElseMatches } else { PathKind::LetElseFails };
+        return Some(PathId { branch: crate::facts::draw_model::branch_key(arm.branch), arm: arm.index, kind, words: None });
+    }
     let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
     let kind = if super::is_macro_expansion(expr.span) { PathKind::InMacro } else { PathKind::Arm };
     matches!(expr.kind, ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal | MatchSource::TryDesugar(_)))
@@ -1417,6 +1432,9 @@ fn evaluate_end_holder<'tcx>(
     } else {
         mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }).is_some_and(|slot| live.field_read_later(slot, &[read], true, None))
     });
+    let later_read_arms = (place.projection.is_empty() && read_on_other_paths).then(|| last.and_then(|read|
+        live.later_read_arms(local, read, &|bb| crate::facts::location_arms(tcx, body, facts, bb.start_location()).into_iter()
+            .map(|a| (crate::facts::draw_model::branch_key(a.branch), a.index)).collect(), 20_000))).flatten();
     let lent_itself_after = place.projection.is_empty() && last.is_some_and(|read|
         live.lent_itself_beyond(local, read, at, ev.occurrence.successor,
             ev.occurrence.successor.is_some() && at == body.terminator_loc(at.block) && matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }),
@@ -1425,7 +1443,7 @@ fn evaluate_end_holder<'tcx>(
         .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.carries_on_some_paths(slot, at, issue, crate::facts::flow::Stop::Contents));
     EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
-        unused_store: false, contents, rewritten, superseded: false, ever_carried, carried_on_some_paths, read_on_other_paths, lent_itself_after }
+        unused_store: false, contents, rewritten, superseded: false, ever_carried, carried_on_some_paths, read_on_other_paths, later_read_arms, lent_itself_after }
 }
 
 /// Stage 3 of `resolve`: determines the `EndReason` (`Returned`, `LoanEnds`,

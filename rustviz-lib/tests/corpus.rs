@@ -32456,11 +32456,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Closure add_bang captures a mutable reference to *r.",
             "add_bang's mutable borrow of the data behind r ends. This borrow no longer restricts access to the data behind r. Ending the borrow doesn't move the resource",
-            "add_bang captures r by unique immutable borrow. The closure can write through r, and other code cannot use r while the capture is live",
+            // (sp2, maintainer decision 12-13: rustc's `r[Deref] -> Mutable`,
+            // E0501 for reading r while add_bang is still called.)
+            "add_bang mutably reborrows *r (the value r points to); r can't be used while add_bang is alive",
         ],
         must_not_contain: &[
             "captures a unique immutable reference to *r",
             "unique immutable borrow of the data behind r",
+            "add_bang captures r by unique immutable borrow",
         ],
     },
     // rtfix1 F12 (red team rt26, rt28, rt12): after `*boxed_str` moves the
@@ -32825,7 +32828,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // isn't a move.)
     TooltipExpect {
         name: "let_else_exit_drops_906",
-        must_contain: &["As the panic unwinds, r's resource is dropped here"],
+        // (sp2: the panic is in the let-else's `else` block: its path by name.)
+        must_contain: &["As the panic unwinds on the path where the pattern doesn't match, r's resource is dropped here"],
         must_not_contain: &["As the panic unwinds, the initialized parts remaining in r"],
     },
     // txfix4 item 2: `consume(vec![*b])` moved b's whole contents out; the
@@ -32845,7 +32849,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "As the panic unwinds on the Err(_) path, r's resource is dropped here",
             "As the panic unwinds on the If path, r's resource is dropped here",
-            "As the panic unwinds, w's resource is dropped here",
+            // (sp2: `let W { r: Ok(n), .. } = w else { panic!("w"); };`)
+            "As the panic unwinds on the path where the pattern doesn't match, w's resource is dropped here",
             "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, b's Box allocation is freed here; its contents were moved out earlier",
             "panic! doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, the initialized parts remaining in b are dropped; any Box allocation it still owns is freed here",
         ],
@@ -33778,7 +33783,9 @@ fn preexisting_loan_ends_on_failed_let_else_path_1935() {
     // D39: retired; geometry (old layout): the one-line let-else gets one
     // dot on its row (D40.2), no fork and arm leg; the failed path's end
     // is stated there with its path.
-    check_review_tip(&timeline, "r@L7:dot:", &["On this control-flow path: r's immutable borrow ends; this is the borrow of s."], &[]);
+    // (sp2: a let-else's arms are named, "If the pattern doesn't match", not
+    // "this control-flow path".)
+    check_review_tip(&timeline, "r@L7:dot:", &["If the pattern doesn't match: r's immutable borrow ends; this is the borrow of s."], &[]);
     let returns = rv_elements(&timeline, "r>s@L7:arrow:static_die");
     assert_eq!(returns.len(), 1, "{returns:?}");
     assert!(returns.iter().all(|(_, title, ..)| title.contains(
@@ -42937,8 +42944,12 @@ fn issue_1955_copied_holder_releases_on_both_sibling_arms() {
     // holder there: D12, no release arrow) (single renderer).
     let bypass = rv_elements(&svg, "r>s@");
     assert!(bypass.iter().all(|(id, ..)| id.starts_with("r>s@L13:")), "{bypass:?}");
-    check_review_tip(&svg, "r@L13:dot:", &["On the Else path: r's immutable borrow ends; this is the borrow of s"], &[]);
-    check_review_tip(&svg, "s@L13:dot:", &["On the Else path: s's resource is no longer immutably borrowed", "ended after r's last use at L6"], &[]);
+    // (sp2 C653: L13's `else` is the inner `if r.is_empty()`'s, under the outer
+    // `if`; `if first` has an `else` too, so a bare "Else" off its own fork
+    // row is said with the arms that lead to it.)
+    check_review_tip(&svg, "r@L13:dot:", &["On the If / Else path: r's immutable borrow ends; this is the borrow of s"], &["On the Else path:"]);
+    // (sp2: the inner `if r.is_empty()`'s `else`, with the arm before it.)
+    check_review_tip(&svg, "s@L13:dot:", &["On the If / Else path: s's resource is no longer immutably borrowed", "ended after r's last use at L6"], &[]);
     // D39: retired; contract fact REL.C2 is stated in other words (single renderer)
     check_review_tip(&svg, "r@L7:dot:", &[retired("r stops using its shared reference. The shared borrow of s remains live."),
         // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
@@ -46524,16 +46535,18 @@ fn a_column_lent_out_mutably_is_dotted_until_the_borrow_ends() {
         ("closure_capture_through_ref", &[
             ("s's resource is mutably borrowed by r; s can't be used while the borrow is live", "let r = &mut s;", 0),
             ("s's resource is no longer mutably borrowed", "println!(\"{}\", len());", 0),
-            // D39: migrated; f captures r by unique immutable borrow (what rustc does for a
-            // write through a captured `&mut`), and that capture ends at f's last call.
-            ("r is captured by a unique immutable borrow in f; other code cannot use r while this capture is live",
+            // D39: migrated; f's capture ends at f's last call. (sp2, maintainer
+            // decision 12-13: `|| r.push('b')` captures `*r`, rustc's `r[Deref] ->
+            // Mutable`, MIR `&mut (*r)`: a mutable reborrow of what r points to,
+            // not "a unique immutable borrow" of r.)
+            ("f mutably reborrows *r (the value r points to); r can't be used while f is alive",
              "let mut f = || r.push('b');", 0),
-            ("The unique borrow of r ends; that loan no longer restricts access.", "f();", 0),
+            ("The mutable reborrow of *r ends; that loan no longer restricts access.", "f();", 0),
             ("n's value is mutably borrowed by p; n can't be used while the borrow is live", "let p = &mut n;", 0),
             ("n's value is no longer mutably borrowed", "g();", 0),
-            ("p is captured by a unique immutable borrow in g; other code cannot use p while this capture is live",
+            ("g mutably reborrows *p (the value p points to); p can't be used while g is alive",
              "let mut g = || *p += 1;", 0),
-            ("The unique borrow of p ends; that loan no longer restricts access.", "g();", 0),
+            ("The mutable reborrow of *p ends; that loan no longer restricts access.", "g();", 0),
             ("t's resource is mutably borrowed by h; t can't be used while the borrow is live", "let mut h = || t.push('x');", 0),
             ("t's resource is no longer mutably borrowed", "h();", 0),
         ][..]),
@@ -64445,10 +64458,12 @@ fn single_typed_borrows_q_occ() {
     assert!(!capture.contains("borrows a resource"), "{capture}");
     let call = tips("Upper>x@L34:arrow:");
     assert!(call.contains("x receives the value returned by Upper"), "{call}");
+    // (sp2, maintainer decision 12-13: `|| { *r += 1; }` is rustc's `r[Deref]
+    // -> Mutable`, the closure's mutable reborrow of what r points to.)
     let arrow = tips("r>f@L25:");
-    assert!(arrow.contains("unique"), "{arrow}");
+    assert!(arrow.contains("f mutably reborrows *r (the value r points to); r can't be used while f is alive") && !arrow.contains("unique immutable"), "{arrow}");
     let join = tips("r@L26-");
-    assert!(join.contains("exclusive") || join.contains("unique"), "{join}");
+    assert!(join.contains("exclusive") || join.contains("unique") || join.contains("mutably reborrows *r"), "{join}");
     assert!(!join.contains("resource") && !join.contains("read-only"), "{join}");
     // NLL: r's loan ends on bb2 -> bb3, but survives bb2 -> bb4 for
     // r.to_string(). A fork dot must not state an unconditional end.
@@ -76070,18 +76085,23 @@ fn s4fix1_class2_no_binding_borrow_end_on_pattern_failure() {
 #[test]
 fn s4fix1_class3_flattened_qualifiers_preserve_ref_param_and_return_notes() {
     let slice_tips = timeline_tooltips(&run_with_local_backend("crfix2_slice_from_end").timeline_panel_string());
+    // (sp2: the let-else's matched path by its name, not "this control-flow
+    // path": `let [_a, _mid @ .., z] = v else { return 0 };`.)
     for expected in [
-        "On this control-flow path: This is the last use of this reference in v on this path.",
-        "On this control-flow path: v stops using its shared reference; the caller's value stays borrowed.",
-        "On this control-flow path: The loan continues through another holder.",
+        "If the pattern matches: This is the last use of this reference in v on this path.",
+        "If the pattern matches: v stops using its shared reference; the caller's value stays borrowed.",
+        "If the pattern matches: The loan continues through another holder.",
     ] {
         assert!(slice_tips.iter().any(|t| t == expected), "missing `{expected}` in {slice_tips:#?}");
     }
 
     let let_else_tips = timeline_tooltips(&run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string());
+    // (sp2: `let Some(x) = o else { println!("{}", s); return };` by its
+    // let-else paths: the `else` reads s last; on the matched path s stopped
+    // at `let m = &mut *s;` and m keeps the caller's value borrowed.)
     for expected in [
-        "On this control-flow path, if the function returns through the `return` at L104, this is the last use of this reference in s on this path.",
-        "On this control-flow path, if the function returns through the `return` at L104, s stops using its mutable reference; the caller's value stays borrowed.",
+        "If the pattern doesn't match: s's last use of the caller's mutable reference in this function; the caller's borrow continues at least until the call returns.",
+        "If the pattern matches: s stops using its mutable reference; the caller's value stays borrowed.",
     ] {
         assert!(let_else_tips.iter().any(|t| t == expected), "missing `{expected}` in {let_else_tips:#?}");
     }
@@ -77766,10 +77786,11 @@ fn txfix11_hol2_c048_let_else_temp_drop_before_else_and_whole() {
     cn2_pin("temporary_let_else_update_matched_field", "(temporary)@L69:dot:",
         // (intR46: txfix13 item 4's MIR `before_else` fact gives the timing; its words say "here, before".
         // intR48: txfix17 puts the path qualifier first.)
-        &["On this control-flow path: (temporary), the temporary created by res(), is dropped here, before the `else` block runs."],
+        // (sp2: the let-else's failing path by its name.)
+        &["If the pattern doesn't match: (temporary), the temporary created by res(), is dropped here, before the `else` block runs."],
         &["On this control-flow path: (temporary), the temporary created by res(), is dropped at the end of this statement", "(on this control-flow path)"]);
     cn2_pin("temporary_let_else_update_matched_field", "(temporary_3)@L73:dot:",
-        &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs."],
+        &["If the pattern doesn't match: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs."],
         // (The match path's own drop, bb15, is at the statement's end: only the
         // else path's sentence may not say so.)
         &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped at the end of this statement", "(on this control-flow path)"]);
@@ -77918,7 +77939,8 @@ fn txfix13_let_else_temporary_dropped_before_the_else_block() {
         // there); txfix11's `drop_event` fix drops the "what is left" clause on that
         // path, so it is now forbidden here.)
         // (intR48: txfix17 puts the path first.)
-        &["On this control-flow path: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs",
+        // (sp2: the let-else's failing path by its name.)
+        &["If the pattern doesn't match: (temporary 3), the temporary created by make_o(), is dropped here, before the `else` block runs",
           // (The match path's drop, bb15, after x is bound: at the end of the statement.)
           "(temporary 3), the temporary created by make_o(), is dropped at the end of this statement, with what is left of its value (the parts not moved out)."],
         &["is dropped at the end of this statement, with what is left of its value (the parts not moved out) (on this control-flow path)",
@@ -80656,4 +80678,79 @@ fn r57k2_f7_holder_read_later_through_a_borrow_of_it() {
     forbid_on(&svg, "rd@L26:dot", &["This is the last use of this reference in rd"]);
     let svg = run_with_local_backend("stored_borrow_sharers_974").timeline_panel_string();
     forbid_on(&svg, "y@L50:dot", &["This is the last use of this reference in y"]);
+}
+
+// sp2 F7 (maintainer decision 12-13; C561, C1631): in edition 2024 a closure
+// that writes through a `&mut` binding r it captures by reference captures
+// `*r`: rustc's capture analysis says `r[Deref] -> Mutable` and builds the
+// closure from `&mut (*r)`. Reading, borrowing or moving r while the closure
+// is still used is E0501 ("previous closure requires unique access") / E0505
+// (probes in the sp2 report). It mutably reborrows what r points to; it is no
+// "unique immutable borrow" of r. (A capture of a binding the closure also
+// reads, `|| { let _a = &p; *p += 1; }`, is rustc's `p[] -> UniqueImmutable`
+// and keeps that wording: `stored_unique_capture_1888`.)
+#[test]
+fn sp2_f7_closure_mutably_reborrows_the_referent() {
+    let svg = run_with_local_backend("rtfix1_rt03_closure_unique_immutable_capture").timeline_panel_string();
+    let reborrow = "add_bang mutably reborrows *r (the value r points to); r can't be used while add_bang is alive";
+    check_review_tip(&svg, "r@L4:dot", &[reborrow], &["unique immutable"]);
+    check_review_tip(&svg, "r@L4-5:line", &[reborrow], &["r is uniquely borrowed by the closure"]);
+    check_review_tip(&svg, "r>add_bang@L4:arrow", &[reborrow], &["captures r by unique immutable borrow"]);
+    check_review_tip(&svg, "r@L8:dot", &["The mutable reborrow of *r ends"], &["The unique borrow of r ends"]);
+    let svg = run_with_local_backend("edition2024/closure_keeps_param_borrow_1419").timeline_panel_string();
+    let reborrow = "c mutably reborrows *r (the value r points to); r can't be used while c is alive";
+    check_review_tip(&svg, "r@L36:dot", &[reborrow], &["unique immutable"]);
+    check_review_tip(&svg, "r>c@L36:arrow", &[reborrow], &["captures r by unique immutable borrow"]);
+    forbid_on(&svg, "r@L36-37:line", &["r is uniquely borrowed by the closure"]);
+}
+
+// sp2 B1 (C1118, C1113 b): `let Some(x) = o else { let m2 = m; return None; };`
+// after `let r2 = &*m;`: m stops using its reference only on the path where
+// the pattern matches (MIR bb1 `_5 = move _1` moves m on the other). The
+// mark on the let-else's row is on that path; its sibling there is the
+// `else`'s ("If the pattern doesn't match:"), so it says which.
+#[test]
+fn sp2_b1_let_else_matched_path_named_on_its_row() {
+    let svg = run_with_local_backend("let_else_move_reborrowed_param_1537").timeline_panel_string();
+    check_review_tip(&svg, "m@L3:dot", &["If the pattern matches: m stops using its reference derived from the caller's borrow"], &[]);
+    for (id, tip, ..) in rv_elements(&svg, "m@L3:dot") {
+        assert!(!tip.starts_with("m stops using its reference"), "{id}: {tip}");
+    }
+    let svg = run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string();
+    check_review_tip(&svg, "s@L21:dot", &["If the pattern matches: s stops using its reference derived from the caller's borrow"], &[]);
+    for (id, tip, ..) in rv_elements(&svg, "s@L21:dot") {
+        assert!(!tip.starts_with("s stops using its reference"), "{id}: {tip}");
+    }
+    // (A let-else's arm labels are said by their case, never raw.)
+    for fixture in ["let_else_borrow_ends_in_else_1573", "holder_return_clear_of_leg_1476"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for tip in timeline_tooltips(&svg) {
+            assert!(!tip.contains("pattern unmatched") && !tip.contains("pattern matched"), "{fixture}: {tip}");
+        }
+    }
+}
+
+// sp2 B1 (C653): `if flag { if r3.is_empty() { } else if flag { } else {
+// len_of(r2); } } else { let mut r4 = &*m; }`: at L6 m's read is its last
+// use on the outer If's paths only; the outer `else` reads m at L11 (MIR
+// `_13 = &(*_2)`). A bare "Else" at L6 named the inner else-if's arm but read
+// as the outer `else`: off its own fork row an arm label is said with the
+// arms that lead to it.
+#[test]
+fn sp2_b1_arm_label_named_with_its_leg_off_its_fork_row() {
+    let svg = run_with_local_backend("edition2024/progen_1906_2711_37_event_on_dead_column").timeline_panel_string();
+    check_review_tip(&svg, "m@L6:dot", &["On the If / If, If / Else / If and If / Else / Else paths: This is the last use of this reference in m on this path."],
+        &["On the If and Else paths"]);
+}
+
+// sp2 B1 (C1113 a): `let m = &mut *s; if c { let Some(x) = o else {
+// println!("{}", s); return; }; m.push_str(..); }`: on the `if`'s path the
+// `else` reads s again at L61 (moving s after L58 gives E0382 there), so L58
+// isn't s's last use on "the If path"; it is where c is false.
+#[test]
+fn sp2_b1_last_use_not_claimed_for_a_path_that_reads_it_again() {
+    let svg = run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string();
+    check_review_tip(&svg, "s@L58:dot", &["On some paths from here, this is the last use of this reference in s.",
+        "If c is false: This is the last use of this reference in s on this path."],
+        &["On the If path and the path where c is false: This is the last use"]);
 }

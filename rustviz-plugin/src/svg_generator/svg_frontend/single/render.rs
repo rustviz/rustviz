@@ -913,6 +913,21 @@ fn qualify_and_record_boundary_dot<'a>(
             }
         }
     }
+    // (sp2, C1113/C1118: a mark on a `let … else`'s own row on the path
+    // where its pattern matches, beside this place's mark there on the
+    // `else` path: the row is both paths', so its unqualified lines say
+    // which, "If the pattern matches".)
+    let let_else_match = b.leg.0.last().filter(|(branch, arm)| *arm == 1 && body.let_else_branches.contains(branch)
+        && body.branches.get(branch).is_some_and(|(fork, _)| *fork == Some(b.row))
+        && place.boundaries.iter().any(|o| o.row == b.row && o.leg.0.contains(&(branch.clone(), 0))));
+    if !shared_path && let_else_match.is_some() {
+        metas.resize(lines.len(), LineMeta::default());
+        for (line, meta) in lines.iter_mut().zip(&mut metas) {
+            if meta.qualifiers.is_empty() && !line.starts_with("If ") && !line.starts_with("On ") {
+                if let Some(q) = path_qualifier(body, &b.leg) { meta.qualifiers.push(q); }
+            }
+        }
+    }
     let mut slot_condition = None;
     // CR23: the effects of a part of an `if`'s condition that runs
     // only once an earlier part was true or false (`s.value == "a"`

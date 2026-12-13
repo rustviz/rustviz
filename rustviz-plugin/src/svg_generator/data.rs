@@ -898,6 +898,11 @@ pub const NO_ELSE_ARM: &str = "condition false";
 /// doesn't match ("If the pattern doesn't match"); an `if let` has no
 /// boolean condition to be false.
 pub const NO_ELSE_LET_ARM: &str = "pattern unmatched";
+/// sp2: the path where a `let … else`'s pattern matches (its arm 1; its
+/// arm 0, the `else` block, is `NO_ELSE_LET_ARM`'s "If the pattern doesn't
+/// match"). Neither arm is written as a labelled branch, so both are said
+/// by their case: "If the pattern matches".
+pub const LET_ELSE_MATCH_ARM: &str = "pattern matched";
 
 /// fubatch2 item 4: the clause for the implicit-else path of an `if`
 /// whose condition is the literal `false` (or `true`): "false is false"
@@ -912,6 +917,7 @@ pub fn no_else_case(label: &str) -> Option<&str> {
     match label {
         NO_ELSE_ARM => Some("the condition is false"),
         NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
+        LET_ELSE_MATCH_ARM => Some("the pattern matches"),
         _ => label.strip_prefix("condition false: "),
     }
 }
