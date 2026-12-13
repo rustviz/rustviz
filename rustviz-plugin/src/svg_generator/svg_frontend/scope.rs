@@ -26,6 +26,9 @@ pub(crate) struct DropFacts {
     /// `Tag { label: s }` returned): the value becomes part of what the call
     /// or the caller gets, never that value itself.
     into_aggregate: BTreeSet<(Local, String)>,
+    /// txfix29: the moves into a closure's captures or a `match`'s
+    /// scrutinee (`into_built`).
+    into_built: BTreeMap<(Local, String), IntoBuilt>,
     preparing: BTreeSet<(Local, String)>,
     named_columns: BTreeSet<(Local, String)>,
     /// The bindings that share a display name (`same_name_bindings`).
@@ -68,17 +71,23 @@ pub(super) struct Residual {
 /// value into a compiler temporary (`_2 = move _1`) that the one statement
 /// reading it (`_0 = Tag { label: move _2 }`) builds it from.
 fn moved_into_aggregate(body: &Body<'_>, at: Location) -> bool {
-    use rustc_middle::mir::{AggregateKind, Operand, Rvalue, StatementKind};
-    let builds = |rv: &Rvalue<'_>| matches!(rv, Rvalue::Aggregate(kind, _)
-        if matches!(**kind, AggregateKind::Adt(..) | AggregateKind::Tuple | AggregateKind::Array(_)));
+    use rustc_middle::mir::AggregateKind;
+    built_from_move(body, at).is_some_and(|(_, kind)| matches!(kind, AggregateKind::Adt(..) | AggregateKind::Tuple | AggregateKind::Array(_)))
+}
+
+/// txfix29: the aggregate (any kind, a closure's captures too) the value
+/// moved at `at` goes into, as `moved_into_aggregate` follows it, and the
+/// local that statement stores it in.
+fn built_from_move<'a, 'tcx>(body: &'a Body<'tcx>, at: Location) -> Option<(Option<Local>, &'a rustc_middle::mir::AggregateKind<'tcx>)> {
+    use rustc_middle::mir::{Operand, Rvalue, StatementKind};
     let mut stmt = body[at.block].statements.get(at.statement_index);
     let mut seen = BTreeSet::new();
     while let Some(StatementKind::Assign(a)) = stmt.map(|s| &s.kind) {
-        if builds(&a.1) { return true; }
+        if let Rvalue::Aggregate(kind, _) = &a.1 { return Some((a.0.as_local(), &**kind)); }
         // (A compiler temporary holding the moved value, read by one
         // statement only.)
-        let (Rvalue::Use(Operand::Move(_)), Some(temp)) = (&a.1, a.0.as_local()) else { return false };
-        if body.local_decls[temp].is_user_variable() || !seen.insert(temp) { return false; }
+        let (Rvalue::Use(Operand::Move(_)), Some(temp)) = (&a.1, a.0.as_local()) else { return None };
+        if body.local_decls[temp].is_user_variable() || !seen.insert(temp) { return None; }
         let mut readers = body.basic_blocks.iter().flat_map(|d| &d.statements).filter(|s| match &s.kind {
             StatementKind::Assign(b) => match &b.1 {
                 Rvalue::Use(op) => matches!(op, Operand::Move(p) if p.as_local() == Some(temp)),
@@ -88,9 +97,56 @@ fn moved_into_aggregate(body: &Body<'_>, at: Location) -> bool {
             _ => false,
         });
         stmt = readers.next();
-        if readers.next().is_some() { return false; }
+        if readers.next().is_some() { return None; }
     }
-    false
+    None
+}
+
+/// txfix29 (C005, C007, C051): what a moved value was built into when that
+/// value isn't the destination's own: a closure's captures (the closure is
+/// what the call or the binding gets), or the scrutinee a `match` builds
+/// (`match (&mut x, y) { (Some(s), c) => .., z => .. }`), whose parts each
+/// arm binds differently.
+#[derive(Clone, Debug)]
+enum IntoBuilt { Closure, Scrutinee(String) }
+
+fn into_built<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<IntoBuilt> {
+    use rustc_middle::mir::{AggregateKind, StatementKind};
+    let (local, kind) = built_from_move(body, at)?;
+    // (A scrutinee whose parts arms take apart differently: it, or a
+    // field of it, is read in more than one block, `_26 = move _4` in one
+    // arm and `_9 = move (_4.1)` in another; a `let` pattern's value
+    // `let W(a) = W(x)`, read once, is the value being prepared.)
+    let scrutinee = |local: Local| !body.local_decls[local].is_user_variable()
+        && body.basic_blocks.iter().flat_map(|d| &d.statements)
+            .any(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(local)))
+        && body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup && d.statements.iter().any(|st| matches!(&st.kind,
+            StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) if p.local == local))))
+            .count() > 1;
+    // (Not a closure called where it is written, `(move || drop(s))()`:
+    // nothing is passed it; its call takes it, `FnOnce::call_once`.)
+    let called_itself = |closure: Local| {
+        let moved_on: Vec<Local> = body.basic_blocks.iter().flat_map(|d| &d.statements).filter_map(|st| match &st.kind {
+            StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) if p.as_local() == Some(closure)) => a.0.as_local(),
+            _ => None,
+        }).chain(std::iter::once(closure)).collect();
+        body.basic_blocks.iter().any(|d| matches!(&d.terminator().kind, rustc_middle::mir::TerminatorKind::Call { func, args, .. }
+            if crate::facts::draw_model::call_protocol(tcx, func) == Some("closure-call")
+                && args.first().and_then(|a| a.node.place()).is_some_and(|p| moved_on.contains(&p.local))))
+    };
+    match kind {
+        AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..) if !local.is_some_and(called_itself) => Some(IntoBuilt::Closure),
+        AggregateKind::Tuple | AggregateKind::Array(_) | AggregateKind::Adt(..) if local.is_some_and(scrutinee) => {
+            let built = match kind {
+                AggregateKind::Tuple => crate::facts::draw_model::transfers::Built::Tuple,
+                AggregateKind::Array(_) => crate::facts::draw_model::transfers::Built::Array,
+                AggregateKind::Adt(def, variant, ..) => crate::facts::draw_model::transfers::Built::Named(tcx.adt_def(*def).variant(*variant).name.to_string()),
+                _ => return None,
+            };
+            Some(IntoBuilt::Scrutinee(built.noun_phrase().to_html()))
+        }
+        _ => None,
+    }
 }
 
 impl DropFacts {
@@ -109,6 +165,7 @@ impl DropFacts {
         let dominators = body.basic_blocks.dominators();
         let mut known_moves = BTreeMap::new();
         let mut into_aggregate = BTreeSet::new();
+        let mut into_built_moves = BTreeMap::new();
         let mut preparing = BTreeSet::new();
         for ((local, name), sites) in moves {
             let [(moved_at, row, to)] = sites.as_slice() else { continue };
@@ -122,6 +179,7 @@ impl DropFacts {
                 preparing.insert((local, name.clone()));
             }
             if aggregate { into_aggregate.insert((local, name.clone())); }
+            if let Some(built) = into_built(tcx, body, *moved_at) { into_built_moves.insert((local, name.clone()), built); }
             // (D19: an operand an overloaded operator takes by value moves
             // into the expression as written, not into its trait method.)
             // (D17: moved in as a method call's receiver, into that call
@@ -293,6 +351,7 @@ impl DropFacts {
             moves: known_moves,
             preparing,
             into_aggregate,
+            into_built: into_built_moves,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
             same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
             exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -376,6 +435,17 @@ impl DropFacts {
             let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
                 .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();
             format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
+        } else if let Some(IntoBuilt::Scrutinee(built)) = local.and_then(|l| self.into_built.get(&(l, name.to_owned())))
+            .filter(|_| self.named_columns.iter().any(|(_, name)| name == to)) {
+            // (txfix29 C005: the scrutinee holds it, not the one arm's
+            // binding the facts followed it to; what each arm binds out of
+            // it differs, as the move's own dot says.)
+            format!("its value was moved into {built}{line}")
+        } else if let Some(call) = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)
+            && local.is_some_and(|l| matches!(self.into_built.get(&(l, name.to_owned())), Some(IntoBuilt::Closure)))) {
+            // (txfix29 C007, C051: into the captures of a closure passed to a
+            // call, as the move's arrow says; the call gets the closure.)
+            format!("its value was moved into the closure passed to {}{line}", styled_name_html(call))
         } else if to == "<return>" && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned()))) {
             format!("its value became part of the value returned to the caller{line}")
         } else if to == "<return>" {

@@ -1738,6 +1738,22 @@ impl<'a> Ctx<'a> {
                             && self.body.model.endpoint_is(from, self.place) => endpoint_shown(&self.body.model, to),
                         _ => None,
                     });
+                    // (One destination: a `match`'s scrutinee built from
+                    // parts, `match (&mut x, y)`, gives y to each arm's own
+                    // binding; its move is "to a tuple", below.)
+                    let staged_parts: Vec<_> = b.at.map(|at| self.body.model.transfers.iter().filter(|t| t.at == at && t.staged && t.source_side
+                        && t.how == "move" && self.place.locals.contains(&t.local)).collect()).unwrap_or_default();
+                    // (Only where the binding it is stored in has no value
+                    // yet, its `let` unfinished; `o.inner = other;` moves
+                    // other to o.inner, which exists.)
+                    let unbound_root = |p: &crate::facts::PlaceId| self.body.model.place_at(&crate::facts::PlaceId::local(p.local))
+                        .is_some_and(|p| super::unbound_yet(p, b.row));
+                    let into_unbound = exact_transfer.and_then(|r| match &r.arrow { Arrow::Move { to, .. } => to.place(), _ => None }).is_some_and(unbound_root);
+                    let staged_part = match staged_parts.as_slice() {
+                        [t] if !t.proof.destination_component.is_empty() && (into_unbound || t.proof.store.as_ref().is_some_and(unbound_root)) =>
+                            Some(t.destination_phrase.to_html()),
+                        _ => None,
+                    };
                     // (D19: an operand an overloaded operator takes by value
                     // goes into the expression as written, `s1 + &s2`, not to
                     // the trait's method.)
@@ -1838,6 +1854,13 @@ impl<'a> Ctx<'a> {
                         }
                         (_, None) if staged_assign.is_some() && partial_move.is_none() => format!("{n}'s {res} is moved into the branch result. The assignment to {} takes place after the branches join",
                             styled_name_html(staged_assign.as_deref().expect("guarded"))),
+                        // (txfix29 C095: into a value still being built for
+                        // a part of a binding whose `let` hasn't finished,
+                        // `let w = W { s: if c { e } else { .. } };`: the
+                        // model's staged transfer, as the move's own line
+                        // says, never `w.s`, which doesn't exist yet.)
+                        (_, None) if partial_move.is_none() && staged_part.is_some() && aggregate_phrase.is_none() =>
+                            format!("{n}'s {res} is moved into the value being prepared for {}", staged_part.as_ref().expect("guarded")),
                         (_, None) if operator_into.is_some() && partial_move.is_none() =>
                             format!("{n}'s {res} is moved into {}", styled_name_html(operator_into.as_deref().expect("guarded"))),
                         // (D17: moved in as a method call's receiver: into
@@ -3048,6 +3071,15 @@ impl<'a> Ctx<'a> {
                 let what = if value_type.is_none_or(|t| !t.resource) { "value" } else { "resource" };
                 lines.push(format!("the {what} {n} points to is mutably borrowed by {} through {n}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference",
                     by.to_html()));
+                lend_through = Some(true);
+            } else if through && !lend_loans.is_empty() && lend_loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i|
+                i.through.as_deref().is_some_and(|t| t.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('['))
+                    && i.lender.strip_prefix('*') == Some(t)))) {
+                // (txfix29 C092: a loan of what an element of the slice
+                // this reference points to points to, `num(pair[0])` with
+                // `pair: &[&str]` borrowing `*pair[_]`: the data behind the
+                // element, never the slice pair points to.)
+                lines.push(format!("the data behind an element of {n} is {} borrowed by {}", if mutable { "mutably" } else { "immutably" }, by.to_html()));
                 lend_through = Some(true);
             } else if through {
                 lines.push(hm::event_dot_lend_through_ref(name, &by, mutable, self.rap.is_mutref(), value_type.is_none_or(|t| !t.resource)));
@@ -4641,6 +4673,19 @@ impl<'a> Ctx<'a> {
                             None => format!("The borrow made through {n} {when} ends"),
                         });
                     }
+                    // (txfix29 C028: a loan of the data behind a reference
+                    // field of this column, `self.0.push('!')` borrowing
+                    // `*self.0`: as its lend says, "the data behind self.0",
+                    // never what the column itself points to.)
+                    // (txfix29 C092: and of an element's, `num(pair[0])`
+                    // borrowing `*pair[_]`: "the data behind an element of
+                    // pair", as its lend says.)
+                    (BorrowTarget::Referent, _, Some(bw)) if !(mutable && !self.rap.is_mutref()) && info.is_some_and(|i| i.lender.strip_prefix('*')
+                        .and_then(|l| l.strip_prefix(name.as_str())).is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['))) => {
+                        let part = info.expect("checked").lender.trim_start_matches('*').to_owned();
+                        let behind = if part[name.len()..].starts_with('[') { format!("an element of {n}") } else { styled_name_html(&part) };
+                        push_end_plain(&mut end_lines, format!("{} no longer borrows the data behind {behind}", hm::sentence_start(&hm::borrower_html(bw))));
+                    }
                     // (intR46: txfix11's "previously pointed to" arm, for
                     // the same C033 case as the arm above, is removed: the
                     // arm above states it from borrowck's made_through loan.)
@@ -6223,6 +6268,16 @@ impl<'a> Ctx<'a> {
                 if let Ingredient::Note(note) = ing {
                     if matches!(note, BodyNote::ChainFailUse { path: crate::svg_generator::data::FailPath::Else, .. }
                         | BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::Else, .. }) && in_body(ann) { continue; }
+                    // (txfix29 C023: the assignment's "so here *r holds either
+                    // its previous resource or the new one" isn't said on a
+                    // mark above the row it is recorded on, the end of the
+                    // `if`'s body, where the `else` starts, other than the
+                    // fork where the paths part: the assignment and what reads
+                    // its new value on the condition's row, `if let Some(a) =
+                    // y && { *r = a; r.len() > 3 }`, where *r was assigned.
+                    // On one line, the condition's row is that row.)
+                    if matches!(note, BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::Else, .. })
+                        && b.row < ann.line && b.structure != "fork" { continue; }
                     if let Some(text) = note_annotation_text(note, self.rap) {
                         if !lines.contains(&text) {
                             // (txfix23 C030: a note on what happens where this

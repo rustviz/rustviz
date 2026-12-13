@@ -1492,6 +1492,13 @@ fn finalize_transfers<'a, 'tcx>(
             .map(|s| outer_first(&s.leg)).collect();
         (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
     };
+    // (A definition with no sample of its own is on its block's leg.)
+    let block_leg = |at: Location| leg_at(at).or_else(|| {
+        let legs: BTreeSet<_> = facts.legs.samples.iter()
+            .filter(|s| matches!(s.output, SegmentPoint::Before(l) | SegmentPoint::After(l) if l.block == at.block))
+            .map(|s| outer_first(&s.leg)).collect();
+        (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
+    });
     let dominators = body.basic_blocks.dominators();
     let alternatives: BTreeSet<_> = sites.receipts.iter().filter_map(|&(dest, at)|
         sites.receipts.iter().any(|&(place, there)| dest == place
@@ -1517,7 +1524,12 @@ fn finalize_transfers<'a, 'tcx>(
             };
         }
         transfer.row = tcx.row_of(body.source_info(transfer.at).span.source_callsite()).0;
-        if let Some(leg) = leg_at(transfer.at) { transfer.leg = leg; }
+        // (txfix29 C038: a staged transfer at a location no sample has, the
+        // reborrow `_31 = &(*_32)` of a call's result in one arm of `if flag
+        // { h.r = pick(..); } else { h.r = &a; }`, is on its block's leg, as
+        // a selected definition is below: its "value being prepared" is
+        // that arm's, never every path's.)
+        if let Some(leg) = leg_at(transfer.at).or_else(|| block_leg(transfer.at).filter(|_| transfer.staged)) { transfer.leg = leg; }
     }
     // A macro operand can be reached both from the Index receiver
     // and the reborrow of its result. The receiver went to Index.
@@ -1599,13 +1611,6 @@ fn finalize_transfers<'a, 'tcx>(
     // A join's receipt of one of several sources is said on the path whose
     // definition selects that source, when each source has its own path
     // within the join's. Otherwise each stays a possibility.
-    // (A definition with no sample of its own is on its block's leg.)
-    let block_leg = |at: Location| leg_at(at).or_else(|| {
-        let legs: BTreeSet<_> = facts.legs.samples.iter()
-            .filter(|s| matches!(s.output, SegmentPoint::Before(l) | SegmentPoint::After(l) if l.block == at.block))
-            .map(|s| outer_first(&s.leg)).collect();
-        (legs.len() == 1).then(|| legs.into_iter().next().unwrap())
-    });
     let mut selected: BTreeMap<(Location, String), Vec<usize>> = BTreeMap::new();
     for (i, transfer) in out.iter().enumerate() {
         if transfer.proof.selected_by.is_some() { selected.entry((transfer.at, transfer.destination.clone())).or_default().push(i); }

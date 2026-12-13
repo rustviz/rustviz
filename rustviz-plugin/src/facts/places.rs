@@ -436,3 +436,11 @@ pub fn column_projection<'tcx>(body: &Body<'tcx>, place: Place<'tcx>, skip: usiz
     }
     true
 }
+
+/// txfix29 C044: a binding a `?` introduces, its `Continue(val)`: spanned at
+/// the operand the student wrote, but declared in the `?`'s desugaring
+/// scope. It has no name the student wrote (D13), so nothing names it.
+pub(crate) fn question_mark_binding(body: &Body<'_>, local: rustc_middle::mir::Local) -> bool {
+    body.var_debug_info.iter().any(|v| matches!(v.value, VarDebugInfoContents::Place(p) if p.local == local)
+        && body.source_scopes[v.source_info.scope].span.desugaring_kind() == Some(rustc_span::DesugaringKind::QuestionMark))
+}

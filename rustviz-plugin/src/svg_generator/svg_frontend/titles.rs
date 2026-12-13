@@ -112,6 +112,14 @@ pub(crate) fn model_owner_fallback_title(
             return hover_messages::state_closure_full_privilege_no_resource(rap.name());
         }
     }
+    // (txfix29 C081: a reference column lent out shared, the guard's `&s`
+    // of `match s { t if t.len() > 1 => .. }`: its own value is the
+    // reference, which needs no drop: "s's value", never "s's resource".)
+    if rap.is_ref() {
+        if let State::PartialPrivilege { .. } = state {
+            return hover_messages::state_partial_privilege(rap.name(), true);
+        }
+    }
     if rap.holds_borrow() {
         if let State::FullPrivilege { .. } = state {
             let holds_value = rap.holds_value();
@@ -614,6 +622,9 @@ pub(crate) fn owner_loan_title(
     side: &SideFacts<'_>,
 ) -> (State, String, bool, bool) {
     let name = rap.name();
+    // (txfix29 C081: a reference column's own value, the reference, needs
+    // no drop: "s's value", never "s's resource", whatever it points to.)
+    let value_noun = rap.holds_value() || rap.is_ref();
     let exclusive = cell.lent.iter().any(|l| l.kind.is_exclusive());
     let mut state = if exclusive {
         State::RevokedPrivilege
@@ -768,7 +779,7 @@ pub(crate) fn owner_loan_title(
     let drop_holder = table.shared_drop_holder(fn_line, cell);
     let checked_carrier = arm && !exclusive && kept_by.is_some() && drop_holder.is_none();
     let checker_shared = |checker: &str| {
-        let place = if rap.holds_value() { "value" } else { "resource" };
+        let place = if value_noun { "value" } else { "resource" };
         let name = styled_name_html(name);
         let mut text = format!("{checker} treats {name}'s {place} as shared here");
         if read_only {
@@ -826,7 +837,7 @@ pub(crate) fn owner_loan_title(
             styled_name_html(name)
         )
     } else if cell.may_lend {
-        hover_messages::state_maybe_shared(name, exact_holder, rap.holds_value(), read_only, false)
+        hover_messages::state_maybe_shared(name, exact_holder, value_noun, read_only, false)
     } else if loans.iter().all(|l| l.kind == crate::facts::schema::LentKind::Unique) {
         hover_messages::state_unique_lent(name, to)
     } else if exclusive && unique {
@@ -849,13 +860,13 @@ pub(crate) fn owner_loan_title(
             if loans.iter().all(|loan| loan.iterator_handoff.is_some()) {
                 format!("The borrow checker keeps {me} exclusively borrowed during iteration. {me} can't be used until the borrow ends.")
             } else {
-                hover_messages::state_borrowed_by_loop_iterator_holder(name, rap.holds_value(), true)
+                hover_messages::state_borrowed_by_loop_iterator_holder(name, value_noun, true)
             }
         } else {
             format!("The borrow checker keeps {me} shared while the loop's iterator is in use.")
         }
     } else if iterator {
-        hover_messages::state_borrowed_by_loop_iterator_holder(name, rap.holds_value(), exclusive)
+        hover_messages::state_borrowed_by_loop_iterator_holder(name, value_noun, exclusive)
     } else if let Some(h) = kept_by.filter(|h| {
         exclusive
             && whole
@@ -871,9 +882,9 @@ pub(crate) fn owner_loan_title(
         return (
             state,
             if repointed_away {
-                hover_messages::state_repointed_away_lender(name, h, rap.holds_value())
+                hover_messages::state_repointed_away_lender(name, h, value_noun)
             } else {
-                hover_messages::state_repointed_lender(name, h, rap.holds_value())
+                hover_messages::state_repointed_lender(name, h, value_noun)
             },
             true,
             false,
@@ -882,7 +893,7 @@ pub(crate) fn owner_loan_title(
         hover_messages::state_lent_out(
             name,
             to,
-            hover_messages::LentPlace::Owned { holds_value: rap.holds_value() },
+            hover_messages::LentPlace::Owned { holds_value: value_noun },
             None,
         )
     } else if checked_carrier {
@@ -890,15 +901,15 @@ pub(crate) fn owner_loan_title(
     } else if cell.lend_ended {
         // A path can end a loan after taking it. Keep the checker-only
         // explanations and the duration clause, but don't assert sharing.
-        hover_messages::state_maybe_shared(name, exact_holder, rap.holds_value(), read_only, true)
+        hover_messages::state_maybe_shared(name, exact_holder, value_noun, read_only, true)
     } else if let Some((holders, exact)) = &several_holders {
-        hover_messages::state_shared_by_several(name, holders, *exact, rap.holds_value())
+        hover_messages::state_shared_by_several(name, holders, *exact, value_noun)
     } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {
         // (A sentence's start: "The `Iter` returned by …", CR26.)
         let phrase = phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"));
-        format!("{}. {phrase} holds a shared borrow", hover_messages::state_partial_privilege(name, rap.holds_value()))
+        format!("{}. {phrase} holds a shared borrow", hover_messages::state_partial_privilege(name, value_noun))
     } else {
-        hover_messages::state_shared_by(name, exact_holder, rap.holds_value())
+        hover_messages::state_shared_by(name, exact_holder, value_noun)
     };
     let ambiguous = !exclusive
         && possible_sources.is_some_and(|sources| sources.len() > 1)
@@ -942,10 +953,10 @@ pub(crate) fn owner_loan_title(
             let places = columns.places(fn_line.body, r);
             let ids = loans.iter().map(|l| l.loan).collect::<Vec<_>>();
             if side.holder_repointed_away.is_some_and(|f| f(&places, &ids)) {
-                title = hover_messages::state_repointed_away_shared_lender(name, h, rap.holds_value());
+                title = hover_messages::state_repointed_away_shared_lender(name, h, value_noun);
             } else if side.uncertain_repoint.is_some_and(|f| f(&places, &ids)) {
                 let me = styled_name_html(name);
-                let what = if rap.holds_value() { "value" } else { "resource" };
+                let what = if value_noun { "value" } else { "resource" };
                 title = format!("The borrow checker keeps {me}'s {what} immutably borrowed while {} is in use; {me} is read-only until the borrow ends", styled_name_html(h));
             }
         }

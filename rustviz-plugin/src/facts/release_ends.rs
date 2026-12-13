@@ -1714,9 +1714,18 @@ pub(super) fn resolve<'tcx>(
             }));
 
     mark_superseded_holders(&ctx, &reason, &mut holders);
+    // (txfix29 C044: nor a reason that names it, "after val's last use".)
+    let why_holders: Vec<EndHolder> = holders.iter().filter(|h| !crate::facts::places::question_mark_binding(body, Local::from_usize(h.place.local))).cloned().collect();
     let (why, qualify_path, path) = resolve_end_why_and_path(
-        &ctx, &reason, &holders, call_return.as_deref(), written_call.as_deref(), operator, conditional,
+        &ctx, &reason, &why_holders, call_return.as_deref(), written_call.as_deref(), operator, conditional,
     );
+    let why: Vec<EndWhy> = why.into_iter().filter(|w| match w {
+        EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Unused(h) | EndWhy::Replaced(h)
+        | EndWhy::Overwritten(h) | EndWhy::Dead(h) | EndWhy::Held(h) => !crate::facts::places::question_mark_binding(body, Local::from_usize(h.local)),
+        _ => true,
+    }).collect();
+    // (Nor a holder an end's sentences name: "val held this borrow".)
+    let holders: Vec<EndHolder> = holders.into_iter().filter(|h| !crate::facts::places::question_mark_binding(body, Local::from_usize(h.place.local))).collect();
 
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), holders, endpoint, lender,
         borrowed: borrowed.map(|p| PlaceId::new(tcx, p)),

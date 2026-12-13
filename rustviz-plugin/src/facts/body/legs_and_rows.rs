@@ -2445,6 +2445,9 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
         loan.place_phrases = loan.holders.iter().chain(&loan.direct_holders).chain(&loan.via_call).chain(&loan.direct_holder).chain(&loan.inherited_holders).chain(&loan.reference_drop_holders).chain(&loan.region_holder).chain(&loan.columns).chain(&loan.whole).chain(&loan.part_of).chain(&loan.private_fields).chain(&loan.lender_place)
             .filter_map(|place| {
                 let mir = crate::facts::draw_model::mir_place(tcx, body, place)?;
+                // (txfix29 C044: not a `?`'s own `val`; no keeper or holder
+                // sentence names it.)
+                if crate::facts::places::question_mark_binding(body, mir.local) { return None; }
                 Some((place.clone(), cx.names.phrase(tcx, body, mir)?))
             }).collect();
         loan.place_words = loan.place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();

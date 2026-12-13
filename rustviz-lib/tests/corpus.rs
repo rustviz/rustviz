@@ -37278,6 +37278,8 @@ fn is_end_qualifier(line: &str) -> bool {
         || line.starts_with("The borrow ended after ")
         || line.ends_with(" uses this borrow for the last time here.")
         || line.ends_with(" isn't used while it holds this borrow, so the borrow ends right away.")
+        // (txfix29 C060: a holder of a reference derived from the borrow.)
+        || line.ends_with(" isn't used while it holds a reference derived from this borrow, so the borrow ends right away.")
         || line.starts_with("This borrow was last used at L")
         || line.contains(" doesn't use this borrow again on this path")
         || line.ends_with(" held this borrow.")
@@ -80006,4 +80008,126 @@ fn txfix28_destructuring_assignment_temporary_drops_at_its_end() {
     let tips = timeline_tooltips(&run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string());
     assert!(tips.iter().any(|t| t.contains("At L48: on this path, the initialized parts remaining in the temporary created by if c")), "{tips:?}");
     assert!(!tips.iter().any(|t| t.contains("At L44: on this path, the initialized parts remaining")), "{tips:?}");
+}
+
+// txfix29 (Astra v5 on intR56, seed 56). C005 / C007 / C051 / C100: what a
+// scope end says the place's value was moved into. C005 `match (&mut x, y)`:
+// MIR `_4 = (move _5, move _6)` builds the scrutinee, then the `z` arm takes
+// all of it (`_26 = move _4`) and only the other arm binds c (`_9 = move
+// (_4.1)`), so y's value went into a tuple, not "the value being prepared
+// for c". C007 / C051: `{closure} { list: move _1 }` moves list into the
+// closure's captures; spawn / ManuallyDrop::new get the closure. C100:
+// `*names[0] = s` stores s in the String names[0] points to (`(*_95) = move
+// _36` with `_95 = copy (*_37)`, `_37` index_mut's result): s went into
+// *names[0], not "into names[0]", which still holds its `&mut`.
+#[test]
+fn txfix29_scope_end_names_what_the_value_was_moved_into() {
+    let svg = run_with_local_backend("basic_match2").timeline_panel_string();
+    check_review_tip(&svg, "y@L27:dot", &["its value was moved into a tuple at L16"], &["moved into the value being prepared for c"]);
+    let svg = run_with_local_backend("book/c13_04_thread_spawn_move").timeline_panel_string();
+    check_review_tip(&svg, "list@L8:dot", &["its value was moved into the closure passed to thread::spawn at L5"], &["its value was moved to thread::spawn"]);
+    let svg = run_with_local_backend("manually_drop_take_paths").timeline_panel_string();
+    check_review_tip(&svg, "text@L57:dot", &["its value was moved into the closure passed to ManuallyDrop::new at L54"],
+        &["its value was moved to ManuallyDrop::new"]);
+    let svg = run_with_local_backend("write_through_element_ref").timeline_panel_string();
+    check_review_tip(&svg, "s@L32:dot", &["s goes out of scope. No resource is dropped: its value was moved into *names[0] at L23"], &["moved into names[0]"]);
+    // (Control: `names[0] = s` with `names: Vec<String>` stores s in the
+    // element itself, `(*_e) = move _t` with `_e` index_mut's result.)
+    let svg = run_with_local_backend("index_assign").timeline_panel_string();
+    check_review_tip(&svg, "s@", &["its value was moved into names[0] at L19"], &["moved into *names[0]"]);
+}
+
+// C023: `if let Some(a) = y && { *r = a; r.len() > 3 } { .. } else { ..r.. }`
+// on one row (L9): MIR sends None straight to the else (bb11), and on the
+// path that assigns, `(*_4) = move _8` comes before `String::len` reads the
+// new value. "*r may have been assigned a new resource … so here *r holds
+// either its previous resource or the new one" is the else branch's (L12)
+// and the fork's, where the paths part, never the assignment's own mark,
+// where *r was assigned and `r.len()` reads the new value.
+#[test]
+fn txfix29_chain_fail_note_not_on_the_assignment() {
+    let svg = run_with_local_backend("edition2024/chain_field_write_returns_1349").timeline_panel_string();
+    check_review_tip(&svg, "r@L12:dot", &["*r may have been assigned a new resource"], &[]);
+    check_review_tip(&svg, "r@L9:dot:acquire", &["When this assignment runs, *r is assigned a new value through r"],
+        &["so here *r holds either its previous resource or the new one"]);
+}
+
+// C028 / C092: the end (and lend) of a loan of the data behind a reference
+// stored in a field or element of this column names that data. C028
+// `self.0.push('!')`: `_4 = copy ((*_1).0)`, `_3 = &mut (*_4)`: push
+// borrows the String behind self.0, not the Guard self points to. C092
+// `num(pair[0])` with `pair: &[&str]`: `_74 = copy (*_16)[_23]`, `_22 =
+// &(*_74)`: num borrows the str behind an element, not the slice.
+#[test]
+fn txfix29_loan_behind_a_field_or_element_names_that_data() {
+    let svg = run_with_local_backend("edition2024/progen_1906_completed_cleanup").timeline_panel_string();
+    check_review_tip(&svg, "self@L8:dot", &["push no longer borrows the data behind self.0"], &["no longer borrows the resource self points to"]);
+    let svg = run_with_local_backend("try_in_loop_two_on_a_line").timeline_panel_string();
+    check_review_tip(&svg, "pair@L13:dot", &["The data behind an element of pair is immutably borrowed by num", "num no longer borrows the data behind an element of pair"],
+        &["The value pair points to is immutably borrowed by num", "num no longer borrows the value pair points to"]);
+    forbid_on(&svg, "pair@L13:dot", &["the value pair points to is immutably borrowed by num"]);
+}
+
+// C044: `if let Some(m) = Some(v.first()?)`: the `?`'s `Continue(val)`
+// binding (MIR `debug val => _16`, in the `?`'s desugaring scope) is no name
+// the student wrote. m is what keeps the borrow when the pattern matches.
+#[test]
+fn txfix29_question_mark_binding_is_never_named() {
+    let svg = run_with_local_backend("fx5_try_in_heads").timeline_panel_string();
+    check_review_tip(&svg, "v@L4:dot", &["If the pattern matches, m keeps this borrow"], &["val keeps this borrow"]);
+    forbid_on(&svg, "v@", &["val keeps", "val's last use", "val held this borrow"]);
+}
+
+// C060: `let r = &*m; .. 0 => { let _r2 = r; }`: _r2 is a copy of the
+// shared reborrow made through m (`_4 = &(*_3)`, `_5 = copy _4`), not the
+// mutable borrow of s made at L13 (`_3 = &mut _2`), whose direct holder is
+// m. It holds a reference derived from that borrow (E0596 for
+// `_r2.clear()`).
+#[test]
+fn txfix29_derived_holder_holds_a_reference_not_the_borrow() {
+    let svg = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
+    check_review_tip(&svg, "s@L17:dot", &["_r2 isn't used while it holds a reference derived from this borrow, so the borrow ends right away"],
+        &["_r2 isn't used while it holds this borrow"]);
+}
+
+// C081: `for s in &v { match s { t if t.len() > 1 => .. } }`: the guard
+// borrows s itself (`_19 = &_17`, `_17: &String`); a `&String` needs no
+// drop, so s's own value is no resource (the String is v's element).
+#[test]
+fn txfix29_reference_column_shares_its_value() {
+    let svg = run_with_local_backend("shapes/v13_s10_guard_borrow_binding").timeline_panel_string();
+    check_review_tip(&svg, "s@L7:branch_line", &["s's value is being shared by one or more variables"], &["s's resource is being shared"]);
+    forbid_on(&svg, "s@", &["s's resource is being shared"]);
+}
+
+// C095: `let w = W { s: if c { ..; e } else { .. } };`: MIR moves e into
+// the branch result (`_6 = move _1`) and builds `W { s: move _6 }` only
+// after the join (L58); w.s doesn't exist at L54.
+#[test]
+fn txfix29_move_into_a_part_being_prepared() {
+    let svg = run_with_local_backend("value_if_arm_reads_then_yields_1410").timeline_panel_string();
+    check_review_tip(&svg, "e@L54:dot", &["e's resource is moved into the value being prepared for field s of w"], &["e's resource is moved to w.s"]);
+}
+
+// C019: `let kc = Some(if c { &mut m1 } else { &mut m2 });`: MIR builds kc
+// only at L23 (`_32 = Option::<&mut String>::Some(move _33)`); on the arms'
+// rows kc doesn't exist (E0425 for `&kc` at L20), the arm's value holds the
+// loan.
+#[test]
+fn txfix29_holder_whose_let_hasnt_finished() {
+    let svg = run_with_local_backend("cond_holder_moved_1464").timeline_panel_string();
+    check_review_tip(&svg, "m1@L20-21:branch_line", &["m1 stays borrowed while the value being prepared for the Some payload of kc is in use"],
+        &["m1 stays borrowed while the Some payload of kc is in use"]);
+    forbid_on(&svg, "m2@L22-23:branch_line", &["m2 stays borrowed while the Some payload of kc is in use"]);
+}
+
+// C038: `if flag { h.r = pick(&b, &c, flag); } else { h.r = &a; }` on one
+// row (L11): only the If arm calls pick (MIR bb5 `_32 = pick(..)`, bb6 `_31 =
+// &(*_32)`); the Else arm stores `&a` (bb7). The reborrow of pick's result
+// has no leg sample of its own; its block's leg is the If arm.
+#[test]
+fn txfix29_receipt_in_one_arm_names_its_path() {
+    let svg = run_with_local_backend("field_repoint_call_alternatives").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L11:dot", &["On the If path: the value being prepared for field r of h receives the value returned by pick"],
+        &["The value being prepared for field r of h receives the value returned by pick"]);
 }

@@ -4289,6 +4289,7 @@ fn drop_redundant_held_lines(items: &mut Vec<(String, LineMeta)>) {
                 || other.contains(&format!("its holder, {p_lc}, doesn't use it again"))
                 || other.contains(&format!("{p} doesn't use this borrow again"))
                 || other.contains(&format!("{p} isn't used while it holds this borrow"))
+                || other.contains(&format!("{p} isn't used while it holds a reference derived from this borrow"))
                 || other.contains(&format!("{p} is given another reference here"))
                 || other.contains(&format!("{p} no longer borrows "))
                 || other.contains(&format!("{p_lc} no longer borrows "))
@@ -4431,6 +4432,12 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         // (bkfix 13: when it ended, after its holder's last use, never
         // "ended here" of a row where nothing used it.)
         EndWhy::LastUsedAt(h, line) => format!("The borrow ended after {} last use at L{} on this path.", holder_possessive(&h.name), crate::row_space::shown_line(line)),
+        // (txfix29 C060: a holder whose own reference isn't this loan's, a
+        // copy of a shared reborrow made through the mutable reference that
+        // holds it, `let _r2 = r;` with `r = &*m`: it holds a reference
+        // derived from this borrow, not the borrow, whose kind can differ.)
+        EndWhy::Unused(h) if table.loan(body.function, end.loan).is_some_and(|l| !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id())) =>
+            format!("{} isn't used while it holds a reference derived from this borrow, so the borrow ends right away.", shown_holder(&h.name)),
         EndWhy::Unused(h) => format!("{} isn't used while it holds this borrow, so the borrow ends right away.", shown_holder(&h.name)),
         EndWhy::Replaced(h) => format!("{} is given another reference here, and nothing uses this borrow after that, so it ends.", shown_holder(&h.name)),
         EndWhy::Overwritten(h) => format!("Assigning {} ends this borrow of {}: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
@@ -6783,7 +6790,8 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
         return format!("{held}. {n} can't be used here: an exclusive borrow of it is live");
     }
     if p.shared {
-        return hm::state_partial_privilege(name, rap.holds_value());
+        // (txfix29 C081: a reference's own value needs no drop: "s's value".)
+        return hm::state_partial_privilege(name, rap.holds_value() || rap.is_ref());
     }
     match rap {
         ResourceAccessPoint::StaticRef(_) => hm::state_static_ref_full_privilege(name, rap.points_to_copy()),
@@ -7301,6 +7309,17 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
     if place.is_some_and(|p| staged_on_leg(p, lane, row)) {
         return Some(Keeper::Staged(name, phrase));
     }
+    // (txfix29 C019: so does a part of a binding that has no value yet on
+    // any lane and gets one on a later row, the Some payload of `kc` in
+    // `let kc = Some(if c { &mut m1 } else { &mut m2 });` on the arms'
+    // rows: MIR stores into kc only where the `let` finishes, so nothing
+    // marks kc staged, but the binding doesn't exist yet.)
+    // (A scrutinee's loan, held by the match until an arm binds it, is
+    // said below, D23.)
+    if !body.scrutinee_loans.contains_key(&lent.loan)
+        && id.filter(|p| !p.projection.is_empty()).and_then(|p| body.model.place_at(&PlaceId::local(p.local))).is_some_and(|p| unbound_yet(p, row)) {
+        return Some(Keeper::Staged(name, phrase));
+    }
     // (A scrutinee's loan before its arm's binding has it, or on another
     // arm: held by the match, D23.)
     if place.is_some_and(|p| p.boundaries.iter().any(binds)
@@ -7688,6 +7707,14 @@ pub(super) fn nll_unused_keeper(body: &SingleBody, loan: usize, holder: &PlaceId
 /// value being prepared for it holds what it will get.
 fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
     place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= row && row < sb.row))
+}
+
+/// txfix29 C019: `place` has a value on no lane on `row` and gets one on a
+/// later row: a binding whose `let` hasn't finished (or not started).
+pub(super) fn unbound_yet(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
+    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::draw_model::Permission>| matches!(iv.state.init, "own" | "maybe" | "partly");
+    !place.legs.values().flatten().filter(valued).any(|iv| iv.from <= row && row <= iv.to)
+        && place.legs.values().flatten().filter(valued).any(|iv| iv.from > row)
 }
 
 /// `staged_at` on `leg`: also an arm's leg on the row where the `let`

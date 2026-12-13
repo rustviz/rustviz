@@ -2761,7 +2761,44 @@ pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, h
 /// method is `callee` as the facts name it (`add()`), when the move fills
 /// its operand first (`_4 = move _1; _5 = deref(…); _3 = add(move _4, …)`).
 pub(crate) fn operator_consumer_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location, callee: &str) -> Option<String> {
-    if let Some(expression) = operator_expression_at(tcx, body, at) { return Some(expression); }
+    // (txfix29 C100: the operator call at `at`, or the one ending its block
+    // when the move fills one of its operands, `_4 = move _1; _3 = add(move
+    // _4, …)`; never a call the moved value isn't passed to, the `index_mut`
+    // of `*names[0] = s`, which only finds where s is stored.)
+    let terminator_at = body.terminator_loc(at.block);
+    let operand_of_terminator = at == terminator_at || body[at.block].statements.get(at.statement_index)
+        .and_then(|st| match &st.kind { rustc_middle::mir::StatementKind::Assign(a) => a.0.as_local(), _ => None })
+        .is_some_and(|temp| matches!(&body[at.block].terminator().kind, TerminatorKind::Call { args, .. }
+            if args.iter().any(|a| matches!(&a.node, rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p) if p.local == temp))));
+    if operand_of_terminator {
+        if let Some(expression) = operator_expression_at(tcx, body, at) { return Some(expression); }
+    }
+    // (An indexing that only finds where the value is stored: `v[0] = s`
+    // stores into `*_e`, `_e` the `index_mut` call's result, which is v[0];
+    // `*names[0] = s` with `names: Vec<&mut String>` stores one dereference
+    // further, `(*_96) = move _36` with `_96 = copy (*_e)`: *names[0].)
+    if let (Some(temp), TerminatorKind::Call { destination, .. }) = (body[at.block].statements.get(at.statement_index)
+        .and_then(|st| match &st.kind { rustc_middle::mir::StatementKind::Assign(a) => a.0.as_local(), _ => None }), &body[at.block].terminator().kind) {
+        if let Some(result) = destination.as_local() {
+            let copies_of_result: Vec<rustc_middle::mir::Local> = body.basic_blocks.iter().flat_map(|d| &d.statements).filter_map(|st| match &st.kind {
+                rustc_middle::mir::StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Copy(p)) | rustc_middle::mir::Rvalue::CopyForDeref(p)
+                    if p.local == result && p.projection.as_slice() == [rustc_middle::mir::ProjectionElem::Deref]) => a.0.as_local(),
+                _ => None,
+            }).collect();
+            use rustc_middle::mir::ProjectionElem::Deref;
+            let store = body.basic_blocks.iter().flat_map(|d| &d.statements).find_map(|st| match &st.kind {
+                rustc_middle::mir::StatementKind::Assign(a) if matches!(&a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(p)) if p.as_local() == Some(temp)) => Some(a.0),
+                _ => None,
+            });
+            let expression = || operator_expression_at(tcx, body, terminator_at).filter(|e| e.contains('['));
+            match store.map(|p| (p.local, p.projection.as_slice())) {
+                Some((l, [Deref])) if l == result => return expression(),
+                Some((l, [Deref, Deref])) if l == result => return expression().map(|e| format!("*{e}")),
+                Some((l, [Deref])) if copies_of_result.contains(&l) => return expression().map(|e| format!("*{e}")),
+                _ => {}
+            }
+        }
+    }
     let method = callee.strip_suffix("()")?;
     let mut block = at.block;
     for _ in 0..8 {
