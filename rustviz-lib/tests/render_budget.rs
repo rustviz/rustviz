@@ -1,8 +1,8 @@
 //! Render-time budget for long programs (S0; crtri CR02, D76.4).
 //!
 //! Measure CPU work, not the playground's wall-clock deadline: a shared
-//! runner can spend most of its time waiting to be scheduled. Each fresh
-//! `Rustviz::new` is charged the user + system CPU of its child process tree
+//! runner can spend most of its time waiting to be scheduled. Each
+//! `Rustviz::new_uncached` (never served from the render cache) is charged the user + system CPU of its child process tree
 //! (cargo, the plugin driver, and their descendants), including exited
 //! processes. Unix uses RUSAGE_CHILDREN (each launcher waits for its child);
 //! Windows uses a Job Object, subtracting this test process's CPU time.
@@ -216,7 +216,7 @@ fn measure(clock: &cpu::Children, work: impl FnOnce()) -> Timing {
 
 fn render_time(clock: &cpu::Children, src: &str) -> Timing {
     measure(clock, || {
-        let rv = Rustviz::new(src).unwrap_or_else(|e| panic!("the plugin failed: {e}"));
+        let rv = Rustviz::new_uncached(src).unwrap_or_else(|e| panic!("the plugin failed: {e}"));
         assert!(
             rv.timeline_panel_string().contains("tooltip-trigger"),
             "rendered without annotations"

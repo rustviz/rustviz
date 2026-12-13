@@ -4,7 +4,11 @@
 //! above it) and rustup has no default toolchain (a `RUSTUP_HOME` that
 //! holds only the pinned nightly, as on the shared build host), `cargo new`
 //! failed and every render reported "cargo new failed". The library now
-//! writes the pinned toolchain file into the tempdir first.
+//! writes the pinned toolchain file into the scratch crate (and no longer
+//! runs `cargo new`: it writes the same manifest itself), so the
+//! `cargo rv-plugin` run in it needs no default toolchain either. The child
+//! renders with `Rustviz::new_uncached`, so the render cache can't answer
+//! for the plugin run.
 //!
 //! The parent test re-runs this binary's `render_in_scratch_tmpdir` with
 //! `TMPDIR` set to a fresh directory outside the repository and
@@ -33,6 +37,6 @@ fn local_render_needs_no_default_toolchain() {
 #[ignore = "run by local_render_needs_no_default_toolchain in a child process"]
 fn render_in_scratch_tmpdir() {
     std::env::set_var("RV_RUNNER", "local");
-    let rv = rustviz_lib::Rustviz::new("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{}\", t);\n}\n");
+    let rv = rustviz_lib::Rustviz::new_uncached("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{}\", t);\n}\n");
     assert!(rv.is_ok(), "{}", rv.err().map(|e| e.to_string()).unwrap_or_default());
 }

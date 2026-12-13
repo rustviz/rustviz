@@ -55,6 +55,9 @@ use std::{
 };
 use tempfile::tempdir;
 
+mod render_cache;
+pub use render_cache::set_render_cache_dir;
+
 /// Verbatim contents of `rust-toolchain.toml`, embedded at compile
 /// time. The single source of truth for which nightly + components
 /// RustViz needs — rustup's auto-install (via the
@@ -457,6 +460,13 @@ impl Rustviz {
         parse_output(&raw)
     }
 
+    /// [`Rustviz::new`] with the `local` backend, never served from or
+    /// stored in the render cache: for tests of the plugin run itself
+    /// (determinism, CPU budget, the scratch crate).
+    pub fn new_uncached(code_str: &str) -> Result<Rustviz, Box<dyn Error>> {
+        parse_output(&run_local_uncached(code_str)?)
+    }
+
     /// SVG markup for the code panel — the source listing with
     /// per-variable colored spans that the helpers script
     /// highlights on hover.
@@ -663,41 +673,53 @@ fn kill_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
+/// The scratch crate's manifest: what `cargo new --lib user-code` writes
+/// (with this toolchain), written directly instead of running it.
+/// `scripts/probe-diff.sh` writes the same one, so its renders share
+/// the render cache's keys.
+const SCRATCH_MANIFEST: &str = "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n";
+
 /// Dev-only path: run the plugin in-process against a tempdir. Convenient
 /// when iterating without Docker, but UNSAFE for untrusted input — proc
 /// macros in user code execute as the host process.
+///
+/// Successful renders go through the render cache when one is configured,
+/// and at most `RV_RENDER_JOBS` renders run at once (see `render_cache`).
 fn run_local(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let entry = render_cache::entry(code_str, SCRATCH_MANIFEST, TOOLCHAIN);
+    if let Some(hit) = entry.as_ref().and_then(render_cache::Entry::get) {
+        return Ok(hit);
+    }
+    let stdout = run_local_uncached(code_str)?;
+    if let Some(entry) = &entry {
+        if !stdout.iter().all(u8::is_ascii_whitespace) {
+            entry.put(&stdout);
+        }
+    }
+    Ok(stdout)
+}
+
+fn run_local_uncached(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let _slot = render_cache::acquire();
     let tempdir = tempdir()?;
-    let root = tempdir.path();
     // Crate name surfaces in rustc/cargo error messages
     // ("could not compile `user-code`"), so use a name that reads as
     // "this is the user's code" rather than a leaked internal
     // placeholder.
-    // `cargo new` runs under rustup too: with the toolchain file in the
-    // tempdir it uses the pinned nightly, so a rustup with no default
-    // toolchain (a `RUSTUP_HOME` that only has the pinned one) still works
-    // when the tempdir is outside any checkout (geo9b).
-    fs::write(root.join("rust-toolchain.toml"), TOOLCHAIN)?;
-    let status = Command::new("cargo")
-        .args(["new", "--lib", "user-code"])
-        .current_dir(root)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(Box::new(RvError::FsError(
-            "cargo new failed".to_string(),
-        )));
-    }
-
-    let cwd = root.join("user-code");
+    // The toolchain file makes rustup use the pinned nightly, so a rustup
+    // with no default toolchain (a `RUSTUP_HOME` that only has the pinned
+    // one) still works when the tempdir is outside any checkout (geo9b).
+    let cwd = tempdir.path().join("user-code");
+    fs::create_dir_all(cwd.join("src")).map_err(|e| RvError::FsError(format!("scratch crate: {e}")))?;
+    fs::write(cwd.join("Cargo.toml"), SCRATCH_MANIFEST)?;
     fs::write(cwd.join("rust-toolchain.toml"), TOOLCHAIN)?;
     fs::write(cwd.join("src").join("lib.rs"), code_str)?;
 
-    let output = plugin_command(&cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
+    let mut cmd = plugin_command(&cwd);
+    if let Some(home) = scratch_cargo_home(tempdir.path()) {
+        cmd.env("CARGO_HOME", home);
+    }
+    let output = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output()?;
 
     if !output.status.success() {
         return Err(Box::new(classify_failure(&String::from_utf8_lossy(
@@ -705,6 +727,38 @@ fn run_local(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         ))));
     }
     Ok(output.stdout)
+}
+
+/// A `CARGO_HOME` of the render's own, in `dir`, whose `bin` and config
+/// files are links to the real ones: cargo finds the same `cargo-rv-plugin`
+/// (it looks in `$CARGO_HOME/bin` before `PATH`) and reads the same config.
+/// Every cargo run takes an exclusive lock on `$CARGO_HOME/.package-cache`
+/// and updates its cache tracker there, so with one shared home concurrent
+/// renders (on the whole machine) queued at about 45 a second. The scratch
+/// crate has no dependencies, so nothing else in the home is read. None
+/// (use the real home) off Unix, or if a link can't be made.
+#[cfg(unix)]
+fn scratch_cargo_home(dir: &Path) -> Option<std::path::PathBuf> {
+    let real = env::var_os("CARGO_HOME")
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| Path::new(&h).join(".cargo")))
+        // (A relative one is resolved against the scratch crate: keep it.)
+        .filter(|h| h.is_absolute())?;
+    let home = dir.join("cargo-home");
+    fs::create_dir(&home).ok()?;
+    for name in ["bin", "config.toml", "config"] {
+        let target = real.join(name);
+        if target.exists() {
+            std::os::unix::fs::symlink(&target, home.join(name)).ok()?;
+        }
+    }
+    Some(home)
+}
+
+#[cfg(not(unix))]
+fn scratch_cargo_home(_dir: &Path) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// `cargo rv-plugin` in the temp crate `cwd`. The temp crate has its own
@@ -846,6 +900,72 @@ mod tests {
     /// nightly while local builds resolve another — assert they match
     /// whenever the workspace copy is reachable (i.e. checkout-mode
     /// builds; published-crate builds skip the check silently).
+    #[test]
+    fn render_cache_keys_every_env_var_the_plugin_reads() {
+        // The render cache keys on the RV* / RUSTVIZ* variables except
+        // `NOT_IN_KEY`. A variable the plugin reads must be in the key, or
+        // a cached render could be served for a run it would change.
+        // (`CARGO` is set by cargo itself for `cargo rv-plugin`.)
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/src");
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        let mut read = std::collections::BTreeSet::new();
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap();
+            for pat in ["var(\"", "var_os(\"", "option_env!(\"", "env!(\""] {
+                for (i, _) in text.match_indices(pat) {
+                    let rest = &text[i + pat.len()..];
+                    let name = &rest[..rest.find('"').unwrap_or(0)];
+                    // (An env var's name: `var("caller")` is something else.)
+                    if name.starts_with(|c: char| c.is_ascii_uppercase())
+                        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                    {
+                        read.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        if files.is_empty() {
+            return; // not in the workspace (a published copy of this crate)
+        }
+        assert!(read.contains("RV3_FACTS"), "the scan found {read:?}");
+        let unkeyed: Vec<_> = read
+            .iter()
+            .filter(|v| !v.starts_with("CARGO_PKG_") && !v.starts_with("CARGO_MANIFEST") && *v != "CARGO")
+            .filter(|v| !render_cache::in_key(v))
+            .collect();
+        assert!(unkeyed.is_empty(), "the plugin reads {unkeyed:?}, which the render cache's key leaves out (src/render_cache.rs)");
+    }
+
+    #[test]
+    fn probe_diff_derives_the_render_cache_key_the_same_way() {
+        // scripts/probe-diff.sh's Python copy of the key's parts, so the two
+        // share entries (and neither keys less than the other).
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/probe-diff.sh");
+        let Ok(script) = std::fs::read_to_string(&script) else { return };
+        let set = |name: &str| -> std::collections::BTreeSet<String> {
+            let start = script.find(&format!("{name} = {{")).unwrap_or_else(|| panic!("{name} in probe-diff.sh"));
+            let body = &script[start..start + script[start..].find('}').unwrap()];
+            body.split('"').skip(1).step_by(2).map(str::to_owned).collect()
+        };
+        let rust = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(set("NOT_IN_KEY"), rust(render_cache::NOT_IN_KEY));
+        assert_eq!(set("BUILD_VARS"), rust(render_cache::BUILD_VARS));
+        let line = script.lines().find(|l| l.starts_with("MANIFEST = '")).expect("MANIFEST in probe-diff.sh");
+        let manifest = line["MANIFEST = '".len()..line.len() - 1].replace("\\n", "\n");
+        assert_eq!(manifest, SCRATCH_MANIFEST);
+    }
+
     #[test]
     fn toolchain_files_match_in_workspace() {
         let workspace_copy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
