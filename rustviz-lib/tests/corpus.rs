@@ -6290,10 +6290,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `if_let_binding_is_drawn_at_the_start_of_its_arm`.
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from x to a"
-            "x's resource is immutably borrowed by a; x is read-only while the borrow is live",
+            // (sp3: a holds the borrow only where `Some(a)` matched.)
+            "x's resource is immutably borrowed by a on the If let path; x is read-only while the borrow is live",
             "a immutably borrows a resource",
         ],
-        must_not_contain: &["Move from x to a", "x's resource is moved", "Copy from x to a"],
+        must_not_contain: &["Move from x to a", "x's resource is moved", "Copy from x to a",
+            "x's resource is immutably borrowed by a; x is read-only"],
     },
     TooltipExpect {
         name: "if_let_binding_copy",
@@ -31862,10 +31864,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "cursor_nested_option_box_2023",
         must_contain: &[
             "The resource n points to is modified through l",
-            "n.leaf is mutably borrowed by as_mut through n, then kept borrowed by l; n.leaf can't be used while the borrow is live.",
+            // (sp3: l is bound, and keeps the borrow, only where `Some(l)` matched.)
+            "n.leaf is mutably borrowed by as_mut through n, then kept borrowed by l on the If let path; n.leaf can't be used while the borrow is live.",
             "Assigning cur ends this borrow of *cur: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
         ],
-        must_not_contain: &["travels with the moved value", "*n.next", "*n.leaf", "*l.val", "=cur's mutable borrow ends"],
+        must_not_contain: &["travels with the moved value", "*n.next", "*n.leaf", "*l.val", "=cur's mutable borrow ends", "kept borrowed by l; "],
     },
     TooltipExpect {
         name: "cursor_loop_match_2023",
@@ -38018,15 +38021,17 @@ fn a_borrow_end_lands_in_the_arm_that_declares_its_reference() {
     let rv = run_with_local_backend("else_if_let_name_reuse");
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let mut failures = Vec::new();
-    for (lender, var, use_line, nth, next_line) in [
-        ("b", "x", "println!(\"{}\", x);", 1, "b = None;"),
-        ("d", "r", "println!(\"{}\", r);", 1, "d.push('!');"),
-        ("d", "q", "println!(\"{}\", q);", 1, "d.push('?');"),
+    // (sp3: `else if let Some(x) = &b` lends b to x only where the
+    // pattern matches, so that holder sentence names the If let path.)
+    for (lender, var, qual, use_line, nth, next_line) in [
+        ("b", "x", " on the If let path", "println!(\"{}\", x);", 1, "b = None;"),
+        ("d", "r", "", "println!(\"{}\", r);", 1, "d.push('!');"),
+        ("d", "q", "", "println!(\"{}\", q);", 1, "d.push('?');"),
     ] {
         let end_row = code_rows_y(&code, use_line)[nth];
         let next_row = code_row_y(&code, next_line);
         let borrow = dots_listing_tooltip(&timeline, &format!(
-            "{lender}'s resource is immutably borrowed by {var}; {lender} is read-only while the borrow is live"));
+            "{lender}'s resource is immutably borrowed by {var}{qual}; {lender} is read-only while the borrow is live"));
         let borrow = borrow.iter().filter(|d| d.1 < end_row).max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap_or_else(|| panic!("{lender}: no borrow by {var} above y={end_row}"));
         let ends = dots_listing_tooltip(&timeline, &format!("{lender}'s resource is no longer immutably borrowed"));
@@ -38662,11 +38667,16 @@ fn assert_arm_starts_on_split_line_single(name: &str, var: &str, line: &str, bin
         .map(|e| (e.2.0, e.3.0)).collect();
     assert_eq!(bind.len(), 1, "{name} {var}: event dots {bind:?}");
     let bind = bind[0];
+    // (An arrow stated for one path leads with "On the … path: ".)
+    let (lead, arrow_text) = match arrow_text.strip_prefix("On the ").and_then(|r| r.split_once(" path: ")) {
+        Some((p, rest)) => (format!("On the {p} path: "), rest),
+        None => (String::new(), arrow_text),
+    };
     let (kind, rest) = arrow_text.strip_prefix("Partial ").unwrap_or(arrow_text).split_once(" from ").unwrap();
     let kind = kind[..1].to_uppercase() + &kind[1..];
     let dst = rest.rsplit_once(" to ").unwrap().1;
     let arrows: Vec<_> = rv_elements(&timeline, &format!("{var}>{dst}@")).into_iter()
-        .filter(|e| e.0.contains(":arrow:") && e.1.starts_with(&format!("{kind} from ")) && e.1.ends_with(&format!(" to {dst}")))
+        .filter(|e| e.0.contains(":arrow:") && e.1.starts_with(&format!("{lead}{kind} from ")) && e.1.ends_with(&format!(" to {dst}")))
         .collect();
     assert_eq!(arrows.len(), 1, "{name} {var}: {arrow_text:?} arrows {arrows:?}");
     // (The range includes the arrowhead, symmetric about the shaft.)
@@ -38744,8 +38754,8 @@ fn if_let_binding_is_drawn_at_the_start_of_its_arm() {
     // `if` arm, the binding's arrow)
     let if_lets = [
         ("if_let_binding_borrow", "x", "if let Some(a) = &x {",
-         "x's resource is immutably borrowed by a; x is read-only while the borrow is live",
-         "Partial immutable borrow from x to a"),
+         "x's resource is immutably borrowed by a on the If let path; x is read-only while the borrow is live",
+         "On the If let path: Immutable borrow from x to a"),
         // (`if_let_binding_copy` isn't here: a copy changes nothing about
         // `y`, so `y` has no arms; see
         // `copying_out_of_an_if_let_scrutinee_doesnt_branch_it`.)
@@ -38864,8 +38874,8 @@ fn a_condition_event_on_the_split_line_is_on_the_raised_split_dot() {
         ("if_arm_on_split_line_cond_event", "s", "if s.len() > 1 { take(s); } else {",
          "s's resource is moved", "Move from s to take", "s is passed to len by shared reference (as self, implicitly borrowed). len may read it"),
         ("edition2024/if_let_chain_cond_reads_x", "x", "if x.is_some() && let Some(a) = &x {",
-         "x's resource is immutably borrowed by a; x is read-only while the borrow is live",
-         "Partial immutable borrow from x to a", "x is passed to is_some by shared reference (as self, implicitly borrowed). is_some may read it"),
+         "x's resource is immutably borrowed by a on the If path; x is read-only while the borrow is live",
+         "On the If path: Immutable borrow from x to a", "x is passed to is_some by shared reference (as self, implicitly borrowed). is_some may read it"),
     ] {
         assert_arm_starts_on_split_line(name, var, line, bind_text, arrow_text);
         let timeline = run_with_local_backend(name).timeline_panel_string();
@@ -39079,7 +39089,8 @@ fn a_let_chains_bindings_are_drawn_beside_their_sources_inline() {
         // to `row + 30` to clear `x`'s other arm dot; inserting one blank lane
         // row keeps `x -> a` off `show(a);`'s row (`row + 60`).
         ("edition2024/if_let_chain_copy_first", "if let Some(b) = y && let Some(a) = &x {",
-         &["Partial copy from y to b", "Partial immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);", 60.0),
+         // (sp3: a is bound, so x lent, only where the whole chain matched.)
+         &["Partial copy from y to b", "On the If path: Immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);", 60.0),
     ] {
         let rv = run_with_local_backend(name);
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
@@ -74541,9 +74552,12 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     let tips = tips_of("borrow_through_aggregate_1340");
     assert!(tips.iter().any(|t| t.contains("On the early-return `?` at L67 path, hv goes out of scope here")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("early-return path through the `?` expression")), "{tips:#?}");
-    // 5: inside an `if` body, no arm label (the inner `if`'s case stays).
+    // 5: the inner `if`'s case stays. (sp3 reverses bkfix2's "no arm label
+    // inside an `if` body": s moves only if c is true *and* r.is_empty() is
+    // false, and the bare inner case read as if it sufficed; round-5 C427
+    // flagged that same shape (`copy_local_exit_scope_1348` L39) as false.)
     let tl = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
-    check_review_tip(&tl, "s@L10:dot:", &["If r.is_empty() is false: Move from s to the value being prepared for t"], &["On the If path, if r.is_empty() is false"]);
+    check_review_tip(&tl, "s@L10:dot:", &["On the If path, if r.is_empty() is false: Move from s to the value being prepared for t"], &["• If r.is_empty() is false: Move"]);
     // 6: an iterator's loan ending on the loop's exit edge names that path.
     let tips = tips_of("shared_iter_loop_1081");
     assert!(tips.iter().any(|t| t.contains("When the iterator runs out of items, the shared borrow of the data behind r ends")), "{tips:#?}");
@@ -80753,4 +80767,71 @@ fn sp2_b1_last_use_not_claimed_for_a_path_that_reads_it_again() {
     check_review_tip(&svg, "s@L58:dot", &["On some paths from here, this is the last use of this reference in s.",
         "If c is false: This is the last use of this reference in s on this path."],
         &["On the If path and the path where c is false: This is the last use"]);
+}
+
+// sp3 P1: a pattern's binding gets what the scrutinee made on its row only
+// on the edge where the pattern matches. MIR: in cursor_nested_option_box_2023
+// `as_mut` borrows n.leaf before `switchInt(move _11) -> [1: bb5, otherwise:
+// bb7]`, and only the Some block stores l; reborrowing n.leaf on the None edge
+// compiles. In tuple_scrutinee_var_field_977 q.name moves into the tuple on
+// both edges of `switchInt(move _56) -> [1: bb25, otherwise: bb30]`; bb30
+// drops it (`drop((_53.1: String))`) and only bb25 moves it into n.
+#[test]
+fn sp3_pattern_binding_keeps_or_gets_only_where_it_matches() {
+    let svg = run_with_local_backend("cursor_nested_option_box_2023").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "n@L8:dot").unwrap();
+    let must_not_contain = "then kept borrowed by l;";
+    assert!(!tip.contains(must_not_contain), "{tip}");
+    assert!(tip.contains("then kept borrowed by l on the If let path;"), "{tip}");
+    let svg = run_with_local_backend("match_arm_nested_if_let").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "b@L6:dot").unwrap();
+    let must_not_contain = "b's resource is immutably borrowed by y;";
+    assert!(!tip.contains(must_not_contain), "{tip}");
+    assert!(tip.contains("b's resource is immutably borrowed by y on the If let path;"), "{tip}");
+    let svg = run_with_local_backend("tuple_scrutinee_var_field_977").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "q@L26:dot").unwrap();
+    let must_not_contain = "Part of q's resource (q.name) is moved to n";
+    assert!(!tip.contains(must_not_contain), "{tip}");
+    assert!(tip.contains("Part of q's resource (q.name) is moved out; n gets it only on the If let path"), "{tip}");
+    let svg = run_with_local_backend("tuple_scrutinee_nested").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let must_not_contain = "Move from d to q";
+    assert!(!tips.iter().any(|t| t == must_not_contain), "{tips:?}");
+    assert!(tips.iter().any(|t| t == "On the If let path: Move from d to q"), "{tips:?}");
+}
+
+// sp3 V: `Err(_) => continue` and `None => { drop(s); return; }` leave the
+// match without a value (C761: the Err path reaches `StorageDead(_5)` and
+// `goto -> bb2` without assigning n; only the Ok block has `_5 = copy _10`).
+// The stroke drawn past those arms' rows carries the Ok / Some arm's value.
+#[test]
+fn sp3_staged_value_past_a_leaving_arm_names_its_path() {
+    let svg = run_with_local_backend("exit_continue_in_match").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "n@L20-21:line").unwrap();
+    let must_not_contain = "This branch's value is a copyable value";
+    assert!(!tip.starts_with(must_not_contain), "{tip}");
+    assert!(tip.starts_with("On the Ok(num) path: This branch's value is a copyable value"), "{tip}");
+    let svg = run_with_local_backend("pattern_columns_lenders_1201_1222").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "x@b8_p0@L28-30:line").unwrap();
+    let must_not_contain = "This branch's value owns a resource";
+    assert!(!tip.starts_with(must_not_contain), "{tip}");
+    assert!(tip.starts_with("On the Some(x) path: This branch's value owns a resource"), "{tip}");
+}
+
+// sp3 D2: a skipped earlier `if` and the arm enclosing the transfer are
+// both on its path. C427: `_18 = Gt(move _19, const 1_i32)` then
+// `switchInt(move _18) -> [0: bb10, otherwise: bb9]`; only bb9 runs
+// `_21 = copy _12`, so x > 2 being false is not enough for the copy.
+#[test]
+fn sp3_skipped_if_path_keeps_the_enclosing_arm() {
+    let svg = run_with_local_backend("copy_local_exit_scope_1348").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let must_not_contain = "If x > 2 is false: Copy from x to m";
+    assert!(!tips.iter().any(|t| t.contains(must_not_contain)), "{tips:?}");
+    assert!(tips.iter().any(|t| t.contains("If x > 2 is false, on the If path: Copy from x to m")), "{tips:?}");
+    let svg = run_with_local_backend("loop_break_several_fallthrough").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    let must_not_contain = "If n == 3 is false: Move from j";
+    assert!(!tips.iter().any(|t| t.contains(must_not_contain)), "{tips:?}");
+    assert!(tips.iter().any(|t| t.contains("If n == 3 is false, on the If path: Move from j to the value being prepared for r")), "{tips:?}");
 }

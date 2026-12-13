@@ -2573,7 +2573,11 @@ impl<'a> Ctx<'a> {
             if call(&holder, &lend_loans) {
                 for (h, k, _, _, _, loans) in lends {
                     if *k != kind || call(h, loans) || synthetic(h) || loans.is_disjoint(&lend_loans) && !loans.is_empty() { continue; }
-                    let w = self.part_borrower(b.row, h, kind, loans, &lends_here);
+                    let mut w = self.part_borrower(b.row, h, kind, loans, &lends_here);
+                    // (sp3 P1: a binding that keeps it only on some paths.)
+                    if let Some(words) = h.place().zip(self.loans_issue(loans)).and_then(|(p, at)| receipt_words(self.body, p, b.row, at)) {
+                        if !w.is_empty() { w = format!("{w} {}", words.to_html()); }
+                    }
                     if !w.is_empty() && !kept.contains(&w) { kept.push(w); }
                 }
                 // (The place the loan's reference is first stored in.)
@@ -2861,6 +2865,9 @@ impl<'a> Ctx<'a> {
                 .map(|(method, expression)| (method.clone(), hm::operator_borrower_phrase(method, expression.as_deref()))).collect();
             (words.len() == 1).then(|| words.into_iter().next().unwrap_or_default())
         };
+        let named_by_call = lend_anns.iter().flat_map(|a| a.ingredients.iter()).any(|i| matches!(i, Ingredient::Macro(_) | Ingredient::Callee(_))) || calls.len() == 1;
+        // (sp3 P1: the holder's own phrase, where it names the borrower.)
+        let holder_by = (!named_by_call).then(|| self.holder_phrase(&holder, &lend_loans)).flatten();
         let by: PlacePhrase = lend_anns.iter().flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
                 Ingredient::Macro(m) | Ingredient::Callee(m) => Some(m.clone()),
                 _ => None,
@@ -3037,6 +3044,14 @@ impl<'a> Ctx<'a> {
             && by.to_plain() == holder_word {
             PlacePhrase::lead("the value being prepared for ", by)
         } else { by };
+        // (sp3 P1: a pattern's binding that holds the loan only where its
+        // pattern matches, `if let Some(y) = &b`: the test borrows b on both
+        // edges, y keeps the reference on one.)
+        let named_holder = holder_by.is_some_and(|h| by == h || by == PlacePhrase::lead("the value being prepared for ", h));
+        let by = match holder.place().zip(self.loans_issue(lend_loans)).and_then(|(p, at)| receipt_words(self.body, p, b.row, at)) {
+            Some(words) if named_holder => by.with_plain(" ").with(words),
+            _ => by,
+        };
         let stored_through = (iterated.is_none() && copied.is_none()).then(|| deref_store_words(self.body, &self.body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), b.row)).flatten();
         Some(LendByOut { lend_anns, by, said_iterator, copied: copied.cloned(), guard, keeper_via, stored_through })
     }
