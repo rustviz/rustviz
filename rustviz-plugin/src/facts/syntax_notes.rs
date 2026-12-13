@@ -603,6 +603,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 autoref: (is_method_autoref(recv, typeck) && !through_held_ref)
                     || (of_ref_var && !matches!(recv.kind, ExprKind::AddrOf(..))),
                 place: self.operand_label(expr, 0, recv),
+                written: matches!(recv.kind, ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, ..)),
             };
             let mut borrowed = None;
             for adj in typeck.expr_adjustments(recv) {

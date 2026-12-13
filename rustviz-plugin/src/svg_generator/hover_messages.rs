@@ -601,6 +601,14 @@ pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, n
     )
 }
 
+/// r57k1 A1: a value moved into an aggregate that ends up in what drop
+/// takes, `drop((x, guard))`, `drop(vec![s])`: drop drops the aggregate,
+/// and with it the value. `into` is already styled.
+pub fn event_dot_move_into_part_dropped(my_name: &String, into: &str, value: bool, note: &DropNote) -> String {
+    let (n, res) = (styled_name_html(my_name), held(value));
+    format!("{n}'s {res} is moved to {into}; drop drops the value it is part of, and with it {n}'s {res}{}", note.as_suffix())
+}
+
 // def fn(p):
 //  p
 //  |

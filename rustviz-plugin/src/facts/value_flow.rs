@@ -64,14 +64,18 @@ pub(crate) enum ReturnPart {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ResultDestination {
-    Argument(Location, usize, Option<usize>),
+    /// A call's argument: the call, the argument's index, the first field
+    /// the value fills, and (r57k1 A1) the whole component of the argument
+    /// it ends up in, from the enclosing value inward (empty: the value is
+    /// the argument itself; None: a component the types don't spell).
+    Argument(Location, usize, Option<usize>, Option<Vec<ReturnPart>>),
     Binding(Local, Vec<ReturnPart>, Location),
     Return(Vec<ReturnPart>, Location),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Destination {
-    Argument(Location, usize, Option<usize>),
+    Argument(Location, usize, Option<usize>, Option<Vec<ReturnPart>>),
     Binding(Local, Vec<ReturnPart>, Location),
     Return(Vec<ReturnPart>, Location),
 }
@@ -192,14 +196,14 @@ impl ValueFlow {
     pub(crate) fn call_result_destinations(&self, at: Location) -> Vec<ResultDestination> {
         self.results.get(&at).into_iter().flatten().map(|destination| match destination {
             Destination::Binding(local, path, store) => ResultDestination::Binding(*local, path.clone(), *store),
-            Destination::Argument(call, arg, field) => ResultDestination::Argument(*call, *arg, *field),
+            Destination::Argument(call, arg, field, path) => ResultDestination::Argument(*call, *arg, *field, path.clone()),
             Destination::Return(path, at) => ResultDestination::Return(path.clone(), *at),
         }).collect()
     }
 
     fn try_output(&self, destinations: &BTreeSet<Destination>) -> Option<&BTreeSet<Destination>> {
         unique(destinations.iter().filter_map(|destination| match destination {
-            Destination::Argument(at, 0, None) => self.try_outputs.get(at),
+            Destination::Argument(at, 0, None, _) => self.try_outputs.get(at),
             _ => None,
         }))
     }
@@ -891,7 +895,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                 }
             }
             for (i, arg) in args.iter().enumerate() {
-                let receives = Target::End(Destination::Argument(at, i, None));
+                let receives = Target::End(Destination::Argument(at, i, None, Some(Vec::new())));
                 if let Some(place) = arg.node.place() {
                     record_use(place, at, receives.clone());
                 }
@@ -968,8 +972,11 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
     ) -> BTreeSet<Destination> {
         let mut found = BTreeSet::new();
         let mut seen = std::collections::HashSet::new();
-        let mut pending: Vec<_> = targets.into_iter().map(|target| (start, next, target)).collect();
-        while let Some((at, next, target)) = pending.pop() {
+        // (r57k1 A1: `through_call`: the value reached here through a
+        // `Deref`/`Index` call's result, a different reference than the
+        // borrow read, `E { part: &s }` with `part: &str`.)
+        let mut pending: Vec<_> = targets.into_iter().map(|target| (start, next, target, false)).collect();
+        while let Some((at, next, target, through_call)) = pending.pop() {
             let place = match target {
                 Target::End(dest) => {
                     found.insert(dest);
@@ -1005,7 +1012,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                     continue;
                 }
                 let (target, next) = match &usage.target {
-                    Target::End(Destination::Argument(at, i, _)) => {
+                    Target::End(Destination::Argument(at, i, _, _)) => {
                         // (Through an enum variant's downcast, `(_3 as Cons).1`,
                         // to the field of the argument it fills.)
                         let field = match rest.iter().find(|p| !matches!(p, ProjectionElem::Downcast(..))) {
@@ -1015,14 +1022,22 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                             Some(ProjectionElem::ConstantIndex { offset, from_end: false, .. }) if borrow => Some(*offset as usize),
                             _ => None,
                         };
-                        (Target::End(Destination::Argument(*at, *i, field)), None)
+                        // (r57k1 A1: the whole component, by the argument's
+                        // type: `push((if c { r } else { &b }, &c))` puts &b
+                        // in field 0, `extend([(&a, &mut b)])` &mut b in
+                        // field 1 of element 0.)
+                        let path = if rest.is_empty() { Some(Vec::new()) } else if through_call { None } else {
+                            aggregate_path(self.body, usage.from.project_deeper(rest, self.tcx))
+                        };
+                        (Target::End(Destination::Argument(*at, *i, field, path)), None)
                     }
                     Target::End(dest) => (Target::End(dest.clone()), None),
                     Target::Store(to) => (Target::Store(to.project_deeper(rest, self.tcx)), None),
                     Target::BorrowResult(place, next) if borrow => (Target::Store(*place), Some(*next)),
                     Target::BorrowResult(..) => continue,
                 };
-                pending.push((usage.at, next, target));
+                let through_call = through_call || matches!(usage.target, Target::BorrowResult(..));
+                pending.push((usage.at, next, target, through_call));
             }
         }
         found
@@ -1049,7 +1064,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                 .into_iter().map(|d| match d {
                     Destination::Binding(local, path, at) => ResultDestination::Binding(local, path, at),
                     Destination::Return(path, at) => ResultDestination::Return(path, at),
-                    Destination::Argument(at, arg, part) => ResultDestination::Argument(at, arg, part),
+                    Destination::Argument(at, arg, part, path) => ResultDestination::Argument(at, arg, part, path),
                 }).collect::<Vec<_>>();
             if !destinations.is_empty() { out.transfers.push((read, destinations)); }
         }

@@ -2320,7 +2320,7 @@ fn scan_mir_block_call_return<'a, 'tcx>(
                             arrows.push(result);
                             push_effect(&mut effects, ModelEffect { place: dest_col, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
                         }
-                        crate::facts::value_flow::ResultDestination::Argument(consumer_at, argument_index, field) => {
+                        crate::facts::value_flow::ResultDestination::Argument(consumer_at, argument_index, field, _) => {
                             if !runs.contains(&consumer_at.block) { continue; }
                             let Some(wrapped) = whole_result_reaches(body, &flow, at, consumer_at) else { continue };
                             let TerminatorKind::Call { func: cfunc, fn_span: cspan, args: consumer_args, .. } = &body[consumer_at.block].terminator().kind else { continue };

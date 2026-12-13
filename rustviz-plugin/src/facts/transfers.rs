@@ -76,6 +76,11 @@ pub(crate) struct Transfer {
     /// return's mark.
     #[serde(skip)]
     pub made_by: Option<Location>,
+    /// r57k1 F10: `alternative`, and the sources are an or-pattern's
+    /// alternatives (`Some(x) | Other(x)`): the transport or one of the
+    /// definitions it selects from lies inside a `PatKind::Or`.
+    #[serde(skip)]
+    pub pattern_alternative: bool,
 }
 
 /// Evidence survives presentation folding. Neither labels nor display rows
@@ -142,6 +147,18 @@ impl Built {
             Built::Array => PlacePhrase::plain("an array"),
             Built::Named(name) => PlacePhrase::plain(format!("{} ", article(name))).with_code(name.clone()).with_plain(" value"),
         }
+    }
+}
+
+impl Built {
+    /// r57k1 A1: the aggregate a component path ends in, the value its
+    /// last part is a component of (`[Array(0), Tuple(1)]`: a tuple).
+    pub(crate) fn innermost(path: &[ReturnPart]) -> Option<Built> {
+        Some(match path.last()? {
+            ReturnPart::Tuple(_) => Built::Tuple,
+            ReturnPart::Array(_) => Built::Array,
+            ReturnPart::Variant(name, ..) | ReturnPart::Field(_, name, _) => Built::Named(name.clone()),
+        })
     }
 }
 
@@ -464,6 +481,42 @@ impl<'tcx> Labels<'_, 'tcx> {
             result.extend(parts);
         }
         result
+    }
+
+    /// r57k1 A1: the aggregates the student wrote that the value stored at
+    /// `at` goes into, outermost first, before it reaches a macro's own
+    /// code (`vec![(&m, &n)]`: field 0 of a tuple, `vec![Holder { r: &a }]`:
+    /// field r of a Holder value). By the one MIR statement that reads each
+    /// temporary (moved, copied, or reborrowed whole); None when the value
+    /// enters no written aggregate.
+    fn written_aggregate(&self, at: Location) -> Option<(Built, Vec<ReturnPart>)> {
+        let StatementKind::Assign(a) = &self.body[at.block].statements.get(at.statement_index)?.kind else { return None };
+        let mut local = a.0.as_local()?;
+        let (mut outer, mut path) = (None, Vec::new());
+        let mut seen = BTreeSet::new();
+        while seen.insert(local) && !self.facts.bindings.locals.contains_key(&local) {
+            let reads = |op: &Operand<'tcx>| op.place().is_some_and(|p| p.as_local() == Some(local));
+            let mut readers = self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup)
+                .flat_map(|(block, d)| d.statements.iter().enumerate().map(move |(i, st)| (Location { block, statement_index: i }, st)))
+                .filter_map(|(there, st)| match &st.kind {
+                    StatementKind::Assign(b) => match &b.1 {
+                        Rvalue::Use(op) | Rvalue::Cast(_, op, _) if reads(op) => Some((there, b.0, None)),
+                        Rvalue::Ref(_, _, p) if p.local == local && p.projection.as_slice() == [PlaceElem::Deref] => Some((there, b.0, None)),
+                        Rvalue::Aggregate(kind, ops) => ops.iter().position(reads).map(|i| (there, b.0, Some((kind, i)))),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+            let Some((there, into, aggregate)) = readers.next() else { break };
+            if readers.next().is_some() { return None; }
+            if let Some((kind, i)) = aggregate {
+                if self.body.source_info(there).span.from_expansion() { break; }
+                path.insert(0, self.aggregate_part(kind, i)?);
+                outer = Some(built_at(self.tcx, self.body, &BTreeMap::new(), there)?);
+            }
+            local = into.as_local()?;
+        }
+        Some((outer?, path))
     }
 
     /// The typed component operand `i` of an aggregate fills.
@@ -952,7 +1005,6 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
     let tcx = labels.tcx;
     let body = labels.body;
     let facts = labels.facts;
-    let flow = labels.flow;
     // Use the same value-flow graph that assigns operands to calls. Unlike
     // operator/condition reads, copies into bindings and returns keep clauses.
     for (read, destinations) in &facts.value_flow.transfers {
@@ -980,7 +1032,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             // The borrowed-place path belongs to the reference's referent,
             // not to a component of an owned destination aggregate.
             if borrow && !matches!(dest, ResultDestination::Argument(..)) { continue; }
-            let mut argument_part = None;
+            let mut argument_part = Vec::new();
             let (destination_phrase, returned, element_base) = match dest {
                 // Whole-variable returns already have the source and caller
                 // on their fact's dot. Keep that established explanation.
@@ -997,37 +1049,52 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                     let Some(name) = facts.bindings.locals.get(local) else { continue };
                     (place_wording::component_phrase(PlacePhrase::code(name.clone()), path), false, Some(name.clone()))
                 }
-                ResultDestination::Argument(call, arg, part) => {
-                    let TerminatorKind::Call { fn_span, args, .. } = &body[call.block].terminator().kind else { continue };
+                ResultDestination::Argument(call, _, _, path) => {
+                    let TerminatorKind::Call { fn_span, .. } = &body[call.block].terminator().kind else { continue };
                     // (CR16, D13: a string literal pattern's comparison,
                     // which the student never wrote, receives nothing.)
                     if occurrence_protocol(tcx, body, *call) == Some("pattern") { continue; }
-                    let Some(callee) = labels.call(*call) else { continue };
-                    if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false, None) }
-                    // A written call's direct argument is its operand's own
-                    // move or copy. A component of an aggregate built for the
-                    // argument is not: name the component the read fills, when
-                    // Flow shows the argument is exactly that aggregate.
-                    else {
-                        let Some(field) = *part else { continue };
-                        let stop = crate::facts::flow::Stop::At(&labels.stop);
-                        let Some(place) = args.get(*arg).and_then(|a| a.node.place()) else { continue };
-                        let value = flow.flow.value(place, *call, stop);
-                        let Some(crate::facts::flow::Traced { origin: crate::facts::flow::Origin::New { at: built, what: "aggregate" }, .. }) = value.definite() else { continue };
-                        let Some(StatementKind::Assign(built_as)) = body[built.block].statements.get(built.statement_index).map(|s| &s.kind) else { continue };
-                        let Rvalue::Aggregate(kind, ops) = &built_as.1 else { continue };
-                        let Some(filled) = ops.get(rustc_abi::FieldIdx::from_usize(field)) else { continue };
-                        // The read is that operand, or the store Flow follows it through.
-                        let exact = *built == at && field == read.site.operand || filled.place().is_some_and(|p|
-                            flow.flow.value(p, *built, stop).definite().is_some_and(|v| v.via.contains(&at)));
-                        if !exact { continue; }
-                        let Some(part) = labels.aggregate_part(kind, field) else { continue };
-                        // A static address has no lending local or borrow
-                        // arrow. Do not give its argument transfer to an
-                        // unrelated local on the same row.
-                        if borrow && matches!(body.local_decls[source.local].local_info(), rustc_middle::mir::LocalInfo::StaticRef { .. }) { continue; }
-                        argument_part = Some(part.clone());
-                        (place_wording::component_phrase(PlacePhrase::lead("the argument passed to ", callee), &[part]), false, None)
+                    let component = path.as_ref().filter(|p| !p.is_empty());
+                    // A static address has no lending local or borrow
+                    // arrow. Do not give its argument transfer to an
+                    // unrelated local on the same row.
+                    let static_address = borrow && matches!(body.local_decls[source.local].local_info(), rustc_middle::mir::LocalInfo::StaticRef { .. });
+                    // (r57k1 A1: a reference that is a part of what a `for`
+                    // loop iterates over, `for (x, y) in [(&e, &g)]`:
+                    // into_iter takes the array by value, and the reference
+                    // is a component of it, never passed by reference itself.
+                    // A copy or move into it is said as going into the loop's
+                    // iterator, which holds it, `for i in 0..n`.)
+                    if let (Some(path), Some("for-loop"), true) = (component, occurrence_protocol(tcx, body, *call), borrow) {
+                        if static_address { continue; }
+                        argument_part = path.clone();
+                        (place_wording::component_phrase(PlacePhrase::plain("the value the ").with_code("for").with_plain(" loop iterates over"), path), false, None)
+                    } else {
+                        let Some(callee) = labels.call(*call) else { continue };
+                        // (r57k1 A1: into an aggregate the student wrote
+                        // inside the macro call, `vec![(&m, &n)]`: the macro
+                        // gets the tuple, not the reference.)
+                        let written = (fn_span.from_expansion() && path.as_ref().is_none_or(|p| !p.is_empty()))
+                            .then(|| labels.written_aggregate(at)).flatten();
+                        if let Some((built, parts)) = written {
+                            if static_address { continue; }
+                            argument_part = parts.clone();
+                            (place_wording::component_phrase(built.noun_phrase().with_plain(" passed to ").with(callee), &parts), false, None)
+                        }
+                        else if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false, None) }
+                        // A written call's direct argument is its operand's own
+                        // move or copy. A component of an aggregate built for the
+                        // argument is not: name the component the read fills.
+                        // (r57k1 A1: the whole component value flow traced it
+                        // into, through branch values, reborrows and nested
+                        // aggregates, `push((if c { r } else { &b }, &c))`,
+                        // `extend([(&a, &mut b)])`, not only one level.)
+                        else {
+                            let Some(path) = component else { continue };
+                            if static_address { continue; }
+                            argument_part = path.clone();
+                            (place_wording::component_phrase(PlacePhrase::lead("the argument passed to ", callee), path), false, None)
+                        }
                     }
                 }
                 _ => continue,
@@ -1043,7 +1110,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
             if let ResultDestination::Binding(_, path, _) | ResultDestination::Return(path, _) = dest { proof.destination_component = path.clone(); }
             let target_at = match dest {
                 ResultDestination::Binding(_, _, store) | ResultDestination::Return(_, store) => *store,
-                ResultDestination::Argument(call, arg, _) => {
+                ResultDestination::Argument(call, arg, _, _) => {
                     proof.argument = Some(*arg);
                     proof.destination_component.extend(argument_part);
                     *call
@@ -1058,7 +1125,7 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                 destination: destination_phrase.to_plain(), destination_phrase,
                 how, reference: ty.is_ref() && !borrow, returned, source_side: true, alternative: false,
                 staged: matches!(dest, ResultDestination::Binding(_, _, store) if *store != at), occurrence: None, copied_reference: None,
-                element_target, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                element_target, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
         }
     }
 }
@@ -1104,7 +1171,7 @@ fn collect_store_receipts<'a, 'tcx>(
                             destination: referent.to_plain(), destination_phrase: referent,
                             how: "holds", reference: false, returned: false,
                             source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                            element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
                     }
                 }
             }
@@ -1217,7 +1284,7 @@ fn collect_store_receipts<'a, 'tcx>(
                     how: if returned { "return" } else if matches!(op, Some(Operand::Constant(_))) { "constant" }
                         else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { "move" },
                     reference: ty.is_ref(), returned, source_side: false, alternative, staged: false, occurrence: None, copied_reference,
-                    element_target, shared_ref_of: None, input, input_column, made_by });
+                    element_target, shared_ref_of: None, input, input_column, made_by, pattern_alternative: false });
             }
             // A whole aggregate's move also carries every displayed field.
             // Keep the field's typed path at the receiver; a Copy field in a
@@ -1270,7 +1337,7 @@ fn collect_store_receipts<'a, 'tcx>(
                             destination: destination_phrase.to_plain(), destination_phrase,
                             how: "carried", reference: target.ty(body, tcx).ty.is_ref(),
                             returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                            element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                            element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
                     }
                 }
             }
@@ -1353,7 +1420,7 @@ fn collect_call_transfers<'a, 'tcx>(
                     column: String::new(), source: source_phrase.to_plain(), source_phrase,
                     destination, destination_phrase, how: "argument", reference: arg.node.ty(body, tcx).is_ref(),
                     returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target: None, shared_ref_of, input, input_column, made_by: None });
+                    element_target: None, shared_ref_of, input, input_column, made_by: None, pattern_alternative: false });
             }
         }
         let ty = dest.ty(body, tcx).ty;
@@ -1393,7 +1460,7 @@ fn collect_call_transfers<'a, 'tcx>(
                     destination: target_phrase.to_plain(), destination_phrase: target_phrase,
                     how: if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(part_ty)) { "copy" } else { "move" },
                     reference: part_ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                    element_target, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                    element_target, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
             }
             let store = body[at.block].statements.get(at.statement_index).and_then(|s| match &s.kind {
                 StatementKind::Assign(a) => Some(PlaceId::new(tcx, a.0)), _ => None,
@@ -1410,7 +1477,7 @@ fn collect_call_transfers<'a, 'tcx>(
                 destination: destination_phrase.to_plain(), destination_phrase,
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
                 source_side: false, alternative: alternative && !staged, staged, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
         }
     }
 }
@@ -1461,7 +1528,7 @@ fn collect_iterator_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec
                     _ if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) => "copy",
                     _ => "move",
                 }, reference: ty.is_ref(), returned: false, source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None });
+                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false });
         }
     }
 }
@@ -1648,7 +1715,30 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
     collect_call_transfers(&labels, &runs, &mut out);
     collect_iterator_transfers(&labels, &mut out);
     finalize_transfers(&labels, &sites, &mut out);
+    // (r57k1 F10: which alternatives are a pattern's, by the HIR or-patterns'
+    // spans; an `if`'s arms are alternatives too, but of no pattern.)
+    let or_patterns = or_pattern_spans(tcx, body);
+    let in_or = |at: Location| { let span = body.source_info(at).span; or_patterns.iter().any(|p| p.contains(span)) };
+    for t in out.iter_mut() {
+        t.pattern_alternative = t.alternative && (in_or(t.at) || t.proof.selected_by.iter().flatten().any(|&d| in_or(d)));
+    }
     out
+}
+
+/// The spans of the or-patterns (`A(x) | B(x)`) in the body's HIR.
+fn or_pattern_spans(tcx: TyCtxt<'_>, body: &Body<'_>) -> Vec<rustc_span::Span> {
+    struct V(Vec<rustc_span::Span>);
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V {
+        fn visit_pat(&mut self, p: &'tcx rustc_hir::Pat<'tcx>) {
+            if matches!(p.kind, rustc_hir::PatKind::Or(..)) { self.0.push(p.span); }
+            rustc_hir::intravisit::walk_pat(self, p);
+        }
+    }
+    let Some(def_id) = body.source.def_id().as_local() else { return Vec::new() };
+    let Some(hir) = tcx.hir_maybe_body_owned_by(def_id) else { return Vec::new() };
+    let mut v = V(Vec::new());
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, hir);
+    v.0
 }
 
 /// Every binding initialized or assigned with a newly built aggregate

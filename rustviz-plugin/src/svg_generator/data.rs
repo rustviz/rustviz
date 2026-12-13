@@ -940,7 +940,9 @@ pub enum ImplicitRef {
     Capture { place: String, unique: bool, interior_mut: bool },
     /// A method receiver, with or without an implicit borrow: `s.len()` is
     /// `String::len(&s)`, `s.push_str(t)` is `String::push_str(&mut s, t)`.
-    Receiver { autoref: bool, place: Option<String> },
+    /// `written`: the receiver is a borrow the student wrote,
+    /// `(&mut s).push_str(..)` (r57k1 F3): not implicit.
+    Receiver { autoref: bool, place: Option<String>, written: bool },
     /// Both operands of an overloaded comparison are borrowed.
     Comparison { place: Option<String> },
     /// An overloaded operator implicitly borrows this operand.
