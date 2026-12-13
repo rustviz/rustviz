@@ -8,3 +8,10 @@ pub mod invariants;
 pub mod marks;
 pub mod oracle;
 pub mod svg;
+
+/// Serve this binary's renders from the render cache shared by every test
+/// binary, `<target>/tmp/rv-render-cache` (rustviz-lib's
+/// `src/render_cache.rs`; `RV_RENDER_CACHE=0` turns it off).
+pub fn use_render_cache() {
+    rustviz_lib::set_render_cache_dir(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("rv-render-cache"));
+}

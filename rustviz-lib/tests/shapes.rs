@@ -390,6 +390,7 @@ fn plugin_env() {
             .is_ok_and(|s| s.success());
         assert!(ok, "`cargo rv-plugin` not on PATH. Run `cargo install --path rustviz-plugin --locked` before `cargo test`.");
         env::set_var("RV_RUNNER", "local");
+        common::use_render_cache();
     });
 }
 

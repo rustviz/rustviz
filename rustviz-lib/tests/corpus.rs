@@ -35928,6 +35928,7 @@ fn plugin_env() {
         // contract's records (`corpus_teaching_contract_coverage`); they change
         // nothing drawn.
         env::set_var("RV3_CONTRACT", "1");
+        common::use_render_cache();
     });
 }
 
@@ -35938,7 +35939,15 @@ fn render_source(src: &str) -> Result<Rustviz, Box<dyn std::error::Error>> {
     Rustviz::new(src)
 }
 
+/// A fresh plugin run, never served from the render cache (for the
+/// determinism tests).
 fn render_uncached(name: &str) -> Result<Rustviz, String> {
+    let src = read_corpus(name);
+    plugin_env();
+    Rustviz::new_uncached(&src).map_err(|e| format!("{} failed: {}", name, e))
+}
+
+fn render_fixture(name: &str) -> Result<Rustviz, String> {
     let src = read_corpus(name);
     render_source(&src).map_err(|e| format!("{} failed: {}", name, e))
 }
@@ -35965,7 +35974,7 @@ fn render_cell(name: &str) -> Result<Arc<Rustviz>, String> {
         .entry(name.to_string())
         .or_default()
         .clone();
-    cell.get_or_init(|| render_uncached(name).map(Arc::new)).clone()
+    cell.get_or_init(|| render_fixture(name).map(Arc::new)).clone()
 }
 
 /// Render `names` on all cores so the serial loops that follow hit the cache.
@@ -66304,29 +66313,70 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
         out
     }
     let shows = |line: &str, seg: &str| { let s = common::contract::stmt_norm(&common::contract::seg_text_decoded(seg)); !s.is_empty() && common::contract::stmt_norm(&xml_decode(line)).contains(&s) };
-    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| {
+    // The fixtures, and in each the census items (A to C) and the marks
+    // (E), are checked on their own threads (`par_map`), each with its own
+    // tally; the tallies are summed. A failure is reported for the first
+    // fixture and item in order that fails, as the serial loops did.
+    type Counts = BTreeMap<&'static str, (usize, usize)>;
+    fn tally_into(counts: &mut Counts, what: &'static str, caught: bool, why: &dyn Fn() -> String) {
         let e = counts.entry(what).or_default();
         e.0 += 1;
         if caught { e.1 += 1 } else { panic!("{what} went unseen: {}", why()) }
-    };
-    for fixture in ["reference_loan_holders_1862", "p4_direct_holders", "rv3_v2_reference_contents", "borrow_wording_1909", "rv3_call_holders", "adapter_loops_on_mut_1066"] {
+    }
+    fn add(counts: &mut Counts, more: Counts) {
+        for (what, (tried, caught)) in more {
+            let e = counts.entry(what).or_default();
+            e.0 += tried;
+            e.1 += caught;
+        }
+    }
+    /// The serial loops' choice: walking `items` in order, an item of class
+    /// `class(item)` whose class has fewer than `k` chosen is judged
+    /// (`ok`) and chosen if it passes. The judging runs a core's worth of
+    /// items at a time, in order, and stops when every class is full; the
+    /// choice is the same.
+    fn first_k<T: Sync>(items: &[T], k: usize, class: impl Fn(&T) -> Option<&'static str> + Sync, ok: impl Fn(&T) -> bool + Sync) -> Vec<bool> {
+        let chunk = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let classes: Vec<Option<&'static str>> = items.iter().map(&class).collect();
+        let mut chosen = vec![false; items.len()];
+        let mut n: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut i = 0;
+        while i < items.len() {
+            let full = |c: &&'static str, n: &BTreeMap<&'static str, usize>| n.get(c).is_some_and(|&n| n >= k);
+            let open: Vec<usize> = (i..items.len()).filter(|&j| classes[j].is_some_and(|c| !full(&c, &n))).take(chunk).collect();
+            let Some(&last) = open.last() else { break };
+            for (&j, pass) in open.iter().zip(par_map(&open, |&j| ok(&items[j]))) {
+                let c = classes[j].unwrap();
+                if pass && !full(&c, &n) {
+                    *n.entry(c).or_default() += 1;
+                    chosen[j] = true;
+                }
+            }
+            i = last + 1;
+        }
+        chosen
+    }
+    let first: Vec<Counts> = par_map(&["reference_loan_holders_1862", "p4_direct_holders", "rv3_v2_reference_contents", "borrow_wording_1909", "rv3_call_holders", "adapter_loops_on_mut_1066"], |fixture: &&str| {
+        let fixture: &str = fixture;
+        let mut counts = Counts::new();
         let rv = run_with_local_backend(fixture);
         let svg = rv.timeline_panel_string();
         let contract = rv.facts().unwrap()["contract"].clone();
         let tagged_by = common::contract::svg_statements(&svg);
-        for c in contract["census"].as_array().unwrap() {
-            let Some(stmt) = c["stmt"].as_str() else { continue };
+        let census = par_map(contract["census"].as_array().unwrap(), |c| {
+            let mut counts = Counts::new();
+            let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| tally_into(&mut counts, what, caught, why);
+            let Some(stmt) = c["stmt"].as_str() else { return counts };
             let end = stmt.contains("#BorrowEnd@") && c["status"] == "end folded:statement" && c["roles"].as_array().is_some_and(|r| !r.is_empty());
             let drop = c["rule"] == "CENSUS.DROP" && c["required"]["fact"] == "drop_outcome" && c["disposition"] == "owed";
             // (Not one of D53's listed limitations: unstated, it is reported
             // as that limitation, not as missing.)
-            if !(end || drop) || !c["limitation"].is_null() { continue; }
+            if !(end || drop) || !c["limitation"].is_null() { return counts; }
             let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
             let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
             let base = judge(&svg);
-            if !base.missing.is_empty() { continue; }
-            if end && !base.info.iter().any(|i| i.contains(" named by ") && !i.contains(" named by arrow ")) { continue; }
+            if !base.missing.is_empty() { return counts; }
+            if end && !base.info.iter().any(|i| i.contains(" named by ") && !i.contains(" named by arrow ")) { return counts; }
             let mut tags = vec![stmt.to_owned()];
             if end { tags.push(stmt.replacen("#BorrowEnd@", "#HoldEnd@", 1)); }
             let carries = |t: &[String]| t.iter().any(|t| tags.contains(t));
@@ -66366,17 +66416,21 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
                     tally("C garble role name (loan end)", !judge(&garbled).missing.is_empty(), &why);
                 }
             }
-        }
+            counts
+        });
+        for more in census { add(&mut counts, more); }
         // (E) A borrow dot's holder (LEND.R2 `name`), garbled in its tooltip.
-        for m in contract["marks"].as_array().unwrap() {
-            let Some(q) = m["required"].as_array().unwrap().iter().find(|q| q["rule"] == "LEND.R2" && q["fact"] == "name") else { continue };
+        let marks = par_map(contract["marks"].as_array().unwrap(), |m| {
+            let mut counts = Counts::new();
+            let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| tally_into(&mut counts, what, caught, why);
+            let Some(q) = m["required"].as_array().unwrap().iter().find(|q| q["rule"] == "LEND.R2" && q["fact"] == "name") else { return counts };
             let holder = q["args"][0].as_str().unwrap().to_owned();
-            if holder.starts_with('<') || holder.contains('|') || holder.len() < 2 { continue; }
+            if holder.starts_with('<') || holder.contains('|') || holder.len() < 2 { return counts; }
             let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
             let one = serde_json::json!({"marks": [m]});
             let find = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == "dot" && j.var == var && j.line == line && j.kinds.iter().any(|k| k == "dot:borrow"));
-            let Some(base) = find(&svg) else { continue };
-            if !base.missing.is_empty() { continue; }
+            let Some(base) = find(&svg) else { return counts };
+            if !base.missing.is_empty() { return counts; }
             // (The holder's name garbled in every tooltip of the figure, so no
             // neighbour G4 reads with the dot still names it.)
             let mut garbled = String::new();
@@ -66395,26 +66449,43 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
             garbled.push_str(&svg[last..]);
             let after = find(&garbled);
             tally("E garble LEND.R2 holder (mark)", after.is_some_and(|j| j.missing.iter().any(|q| q.0 == "LEND.R2")), &|| format!("{fixture}: {var}@L{line} holder {holder}: {base:#?}"));
-        }
+            counts
+        });
+        for more in marks { add(&mut counts, more); }
         // S5d: the per-mark records are built from the final SVG's marks
         // (`data-rv-mark`). For a dot, a stroke and an arrow whose required
         // facts its tooltip states: (F) every tooltip text of the figure
         // blanked, (G) the mark itself removed (its tooltip-bearing
         // attributes stripped), and for an arrow (H) its ARROW.R2 source
         // garbled in every tooltip: each must turn a requirement missing.
-        let mut tried: BTreeMap<&str, usize> = BTreeMap::new();
-        for m in contract["marks"].as_array().unwrap() {
+        // (Which marks: the first 12 of each class, in order, whose record
+        // checks out on the figure as drawn (`first_k`); those are mutated in
+        // parallel.)
+        let marks = contract["marks"].as_array().unwrap();
+        let class_of = |m: &serde_json::Value| {
+            let class = match m["elem"].as_str().unwrap() { "dot" => "dot", "line" | "branch_line" | "bracket" => "stroke", "arrow" => "arrow", _ => return None };
+            (!m["required"].as_array().unwrap().is_empty()).then_some(class)
+        };
+        let chosen = first_k(marks, 12, class_of, |m| {
             let elem = m["elem"].as_str().unwrap().to_owned();
-            let class = match elem.as_str() { "dot" => "dot", "line" | "branch_line" | "bracket" => "stroke", "arrow" => "arrow", _ => continue };
-            if m["required"].as_array().unwrap().is_empty() { continue; }
-            let n = tried.entry(class).or_default();
-            if *n >= 12 { continue; }
             let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
             let one = serde_json::json!({"marks": [m]});
             let judge = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == elem && j.var == var && j.line == line && !j.required.is_empty());
-            let Some(base) = judge(&svg) else { continue };
-            if !base.missing.is_empty() || base.kinds.iter().any(|k| k == "record_without_mark") { continue; }
-            *n += 1;
+            judge(&svg).is_some_and(|base| base.missing.is_empty() && !base.kinds.iter().any(|k| k == "record_without_mark"))
+        });
+        let chosen: Vec<&serde_json::Value> = marks.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(m, _)| m).collect();
+        let fgh = par_map(&chosen, |m| {
+            let m: &serde_json::Value = m;
+            let mut counts = Counts::new();
+            let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| tally_into(&mut counts, what, caught, why);
+            let elem = m["elem"].as_str().unwrap().to_owned();
+            let class = match elem.as_str() { "dot" => "dot", "line" | "branch_line" | "bracket" => "stroke", "arrow" => "arrow", _ => return counts };
+            if m["required"].as_array().unwrap().is_empty() { return counts; }
+            let (var, line) = (m["var"].as_str().unwrap().to_owned(), m["line"].as_u64().unwrap() as usize);
+            let one = serde_json::json!({"marks": [m]});
+            let judge = |svg: &str| common::contract::check(fixture, svg, &one).into_iter().find(|j| j.elem == elem && j.var == var && j.line == line && !j.required.is_empty());
+            let Some(base) = judge(&svg) else { return counts };
+            if !base.missing.is_empty() || base.kinds.iter().any(|k| k == "record_without_mark") { return counts; }
             let why = || format!("{fixture}: {elem} {var}@L{line}: {base:#?}");
             // (F) Blanked.
             let mut blank = String::new();
@@ -66473,8 +66544,11 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
                     }
                 }
             }
-        }
-    }
+            counts
+        });
+        for more in fgh { add(&mut counts, more); }
+        counts
+    });
     // S5e: statement homes. The checker finds where a statement went by its
     // tag (`data-rv-stmt`), and what the drawing left out on purpose by the
     // SVG's declaration (`data-rv-unplaced`). (I) A transport's statement
@@ -66483,22 +66557,32 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
     // A call result's own statement (D46's home, `result:` tag) credited
     // for a call-to-call result: deleted, it turns missing. (K) The
     // declaration removed: an item excused as `no_home` turns missing.
-    for fixture in ["borrow_wording_1909", "rv3_call_holders", "ctor_scrutinee_807", "p4_iterator_review", "for_head_moved_1129_1164", "code_panel_colours_1189_1190"] {
+    let second: Vec<Counts> = par_map(&["borrow_wording_1909", "rv3_call_holders", "ctor_scrutinee_807", "p4_iterator_review", "for_head_moved_1129_1164", "code_panel_colours_1189_1190"], |fixture: &&str| {
+        let fixture: &str = fixture;
         let rv = run_with_local_backend(fixture);
         let svg = rv.timeline_panel_string();
         let contract = rv.facts().unwrap()["contract"].clone();
-        let mut tried_i = 0;
-        for c in contract["census"].as_array().unwrap() {
+        // (I takes the first 12 transports, in order, whose record checks
+        // out on the figure as drawn (`first_k`). Then every item is checked
+        // in parallel.)
+        let census = contract["census"].as_array().unwrap();
+        let store = |c: &serde_json::Value| {
+            let tags = c["stmts"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).count();
+            (c["rule"] == "CENSUS.STORE" && c["disposition"] == "verify:tagged" && c["limitation"].is_null() && tags > 0).then_some("store")
+        };
+        let chosen = first_k(census, 12, store, |c| common::contract::check(fixture, &svg, &serde_json::json!({"marks": contract["marks"], "census": [c]})).pop().unwrap().missing.is_empty());
+        let items: Vec<(&serde_json::Value, bool)> = census.iter().zip(chosen).collect();
+        let checked = par_map(&items, |&(c, chosen)| {
+            let mut counts = Counts::new();
+            let mut tally = |what: &'static str, caught: bool, why: &dyn Fn() -> String| tally_into(&mut counts, what, caught, why);
             let one = serde_json::json!({"marks": contract["marks"], "census": [c]});
             let judge = |svg: &str| common::contract::check(fixture, svg, &one).pop().unwrap();
             let tags: Vec<String> = c["stmts"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect();
             let carries = |t: &[String]| t.iter().any(|t| tags.contains(t));
             let why = || format!("{fixture}: {c}");
-            let store = c["rule"] == "CENSUS.STORE" && c["disposition"] == "verify:tagged" && c["limitation"].is_null() && !tags.is_empty();
-            if store && tried_i < 12 {
+            if chosen {
                 let base = judge(&svg);
-                if !base.missing.is_empty() { continue; }
-                tried_i += 1;
+                if !base.missing.is_empty() { return counts; }
                 let deleted = mutate(&svg, &|segs, lines| {
                     let gone: Vec<String> = segs.iter().filter(|(t, _, _)| carries(t)).map(|(_, _, x)| x.clone()).collect();
                     segs.retain(|(t, _, _)| !carries(t));
@@ -66532,7 +66616,7 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
             }
             if c["limitation"] == "no_home" {
                 let base = judge(&svg);
-                if !base.missing.is_empty() || !base.info.iter().any(|i| i == "limitation:no_home") { continue; }
+                if !base.missing.is_empty() || !base.info.iter().any(|i| i == "limitation:no_home") { return counts; }
                 // (The declaration, `data-rv-unplaced`, stripped from the timeline.)
                 let key = " data-rv-unplaced=\"";
                 let undeclared = match svg.find(key) {
@@ -66541,8 +66625,14 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
                 };
                 tally("K declaration removed (no home)", !judge(&undeclared).missing.is_empty(), &why);
             }
-        }
-    }
+            counts
+        });
+        let mut counts = Counts::new();
+        for more in checked { add(&mut counts, more); }
+        counts
+    });
+    let mut counts = Counts::new();
+    for more in first.into_iter().chain(second) { add(&mut counts, more); }
     eprintln!("S5 mutations (tried, caught): {counts:?}");
     assert!(counts.len() == 20 && counts.values().all(|(tried, caught)| *tried > 0 && tried == caught), "{counts:?}");
 }

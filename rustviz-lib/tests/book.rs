@@ -28,7 +28,8 @@
 //!     of the comma-separated prefixes.
 //!   * `RV_BOOK_DUMP=<dir>` writes `<dir>/<id>.txt` with every tooltip as
 //!     `L<line> <text>`, the format used in this file.
-//!   * `RV_BOOK_JOBS=<n>` sets the number of parallel plugin runs (default 4).
+//!   * `RV_BOOK_JOBS=<n>` sets the number of parallel plugin runs (default: the
+//!     number of cores).
 //!
 //! Like `corpus.rs`, this runs the *installed* plugin (`cargo rv-plugin`).
 
@@ -2729,6 +2730,7 @@ fn book_corpus() {
 
     ensure_plugin_installed();
     env::set_var("RV_RUNNER", "local");
+    common::use_render_cache();
 
     let only: Vec<String> = env::var("RV_BOOK_ONLY")
         .map(|v| v.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect())
@@ -2737,7 +2739,7 @@ fn book_corpus() {
         .iter()
         .filter(|s| only.is_empty() || only.iter().any(|p| s.id.starts_with(p.as_str())))
         .collect();
-    let jobs: usize = env::var("RV_BOOK_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(4).max(1);
+    let jobs: usize = env::var("RV_BOOK_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())).max(1);
     let dump_dir = env::var("RV_BOOK_DUMP").ok();
 
     let next = AtomicUsize::new(0);

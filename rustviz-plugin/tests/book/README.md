@@ -68,4 +68,5 @@ replacement is still false, put the new false text in `known_wrong`.
 The test runs the installed plugin (`cargo rv-plugin` on PATH), so
 reinstall after plugin changes: `cargo install --locked --path rustviz-plugin`.
 `RV_BOOK_ONLY=c4_,m_1` runs only the snippets whose id starts with one of
-those prefixes; `RV_BOOK_JOBS` sets the number of parallel runs (default 4).
+those prefixes; `RV_BOOK_JOBS` sets the number of parallel runs (default: the number of
+cores).

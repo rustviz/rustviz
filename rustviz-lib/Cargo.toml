@@ -23,6 +23,10 @@ include = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+# The render cache (src/render_cache.rs): its keys, and its entries
+# (zlib, about a tenth of the plugin's JSON).
+sha2 = "0.10"
+flate2 = "1"
 
 [target.'cfg(unix)'.dependencies]
 # kill(2) on the runner's process group at the deadline.
