@@ -1471,7 +1471,8 @@ fn build_cells_and_plan_branches(
     let one_pass_heads: BTreeSet<BranchId> = routes.loop_heads.iter()
         .filter(|(_, lp)| !table.exhaustion_keeps_what_pass_ends(function, column, **lp)).map(|(key, _)| key.clone()).collect();
     let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, &forked_keys, branch_rows, &one_pass_heads, &own_join_cells, routes, &arm_cells, &fork_cells, &departures, &cells,
-        table.place_value_type(function, column.places).is_some_and(|t| t.copy || t.reference.is_some()), &p.exit_arms);
+        table.place_value_type(function, column.places).is_some_and(|t| t.copy || t.reference.is_some()), &p.exit_arms,
+        &|at| i.ctx.writes.get(&at).is_some_and(|w| w.contains(&rustc_middle::mir::RETURN_PLACE)));
     // intG2 (D37.2): a loop test's own join on the loop's closing row
     // (a `while` whose test divides the place, joined at the compiler's
     // join row) is where the loop's exits meet: the test's false edge

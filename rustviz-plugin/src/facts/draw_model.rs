@@ -4536,7 +4536,7 @@ pub(crate) fn plan_branches(
     join_cells: &BTreeMap<BranchId, Permission>, routes: &Routes,
     arm_cells: &BTreeMap<(BranchId, usize), (Option<Permission>, Option<Permission>)>, fork_cells: &BTreeMap<BranchId, Permission>,
     departures: &BTreeSet<(BranchId, usize)>, cells: &cells::PlaceCells, ends_nothing: bool,
-    exit_arms: &BTreeMap<exits::ExitId, (usize, Leg)>,
+    exit_arms: &BTreeMap<exits::ExitId, (usize, Leg)>, writes_return: &dyn Fn(rustc_middle::mir::Location) -> bool,
 ) -> BTreeMap<BranchId, PlaceBranch> {
     let arms_of = |key: &BranchId| -> BTreeSet<usize> { legs.keys().flat_map(|l| leg_arm_list(l)).filter(|(b, _)| b == key).map(|(_, i)| i).collect() };
     let through = |leg: &Leg, key: &BranchId| leg_arm_list(leg).iter().any(|(b, _)| b == key);
@@ -4559,17 +4559,21 @@ pub(crate) fn plan_branches(
     // its path while another path goes on holding it (`cells::exit_departures`).
     // (A place whose scope end drops nothing whatever path ends it, a
     // `Copy` value or a reference (`ends_nothing`), departs in another
-    // state only where the exit moves it: its scope end on the way out
-    // ends no resource, and is said as a clause of the exit's own marks.)
+    // state only where the exit moves it, or where a `return` leaves with
+    // a copy of it, `return i;` (geo12: the copy's MIR statement stores
+    // into the return place, `_0 = copy i`): its scope end on the way out
+    // ends no resource, and is said as a clause of the exit's own marks.
+    // Not a copy that only feeds the exit's condition, `if c { return; }`.)
     // (An exit whose departure no path runs, D15: its code never runs.)
     let never: BTreeSet<exits::ExitId> = routes.exit_points.iter()
         .filter(|e| e.departure.iter().all(|(_, to)| !routes.runs.contains(&to.block))).map(|e| e.id).collect();
-    let mut exit_departures = cells::exit_departures(cells, &never);
+    let mut exit_departures = cells::exit_departures(cells, &never, ends_nothing);
     // geo7a3: the arms a path ends the place entering, while a sibling's
     // goes on holding it (`cells::entry_departures`).
     let edge_departures = cells::entry_departures(cells);
     if ends_nothing {
-        let moves = |row: usize| boundaries.iter().any(|b| b.row == row && b.effects.contains(&EffectKind::Move));
+        let moves = |row: usize| boundaries.iter().any(|b| b.row == row && (b.effects.contains(&EffectKind::Move)
+            || b.occurrences.iter().any(|o| o.id.role == EffectKind::Copy && writes_return(o.id.occurrence.at))));
         for rows in exit_departures.values_mut() { rows.retain(|&r| moves(r)); }
         exit_departures.retain(|_, rows| !rows.is_empty());
     }
@@ -4629,7 +4633,10 @@ pub(crate) fn plan_branches(
                     arms.len() > 1 && boundaries.iter().filter(|b| (!b.effects.is_empty() || part_moved_out(b)) && !structural(b))
                         .all(|b| leg_arm_list(&b.leg).iter().find(|(br, _)| *br == key).is_none_or(|(_, i)| *i == on && b.row >= left_by
                             // (a leaving arm's exit path, stated on its exit dot:
-                            // a written exit's. geoX, M4: an effect before a
+                            // a written exit's. geo12: where the exit leaves with
+                            // the place's value or ends it, that dot is still an
+                            // exit fork's stub, `exit_fork` below, from
+                            // `cells::exit_departures`. geoX, M4: an effect before a
                             // call that never returns, `h()` moving h, ends the
                             // run on that arm's path, which forks, D16)
                             || boundaries.iter().any(|x| x.structure == "fn_exit" && x.leg == b.leg && x.row == b.row
@@ -7897,7 +7904,7 @@ mod tests {
             (Leg(vec![(BranchId(7), 1)]), vec![Interval { from: 2, to: 4, state: own.clone() }]),
         ]);
         let rows = BTreeMap::from([(BranchId(7), (Some(2), Some(5)))]);
-        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default(), false, &BTreeMap::new());
+        let plan = |b: ModelBoundary| plan_branches(&legs, &[b], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows, &BTreeSet::new(), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default(), false, &BTreeMap::new(), &|_| false);
         // A loan change on the arm with no fact of its own on the place
         // (an attachment rule's effect): the arms' states differ.
         let divided = plan(effect_boundary(3, &Leg(vec![(BranchId(7), 0)]), Attachment::Loan));
@@ -7908,7 +7915,7 @@ mod tests {
         assert!(!undivided[&BranchId(7)].forks);
         // A `for` loop's head never divides it.
         let head = plan_branches(&legs, &[effect_boundary(3, &Leg(vec![(BranchId(7), 0)]), Attachment::Loan)], &[], &[Some(5)], &BTreeSet::from([BranchId(7)]), &rows,
-            &BTreeSet::from([BranchId(7)]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default(), false, &BTreeMap::new());
+            &BTreeSet::from([BranchId(7)]), &BTreeMap::new(), &Routes::default(), &BTreeMap::new(), &BTreeMap::new(), &BTreeSet::new(), &cells::PlaceCells::default(), false, &BTreeMap::new(), &|_| false);
         assert!(!head[&BranchId(7)].forks);
     }
 

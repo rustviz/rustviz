@@ -325,9 +325,34 @@ pub(crate) fn entry_departures(cells: &PlaceCells) -> BTreeMap<(BranchId, usize)
 /// row the exit's path ends the place on.
 /// (Not an exit that never runs, `never`: one written in code the borrow
 /// checker checks but no path reaches, an irrefutable pattern's `else`.)
-pub(crate) fn exit_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>) -> BTreeMap<(BranchId, usize), BTreeSet<usize>> {
+pub(crate) fn exit_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>, held_to_exit: bool) -> BTreeMap<(BranchId, usize), BTreeSet<usize>> {
     let mut out: BTreeMap<(BranchId, usize), BTreeSet<usize>> = BTreeMap::new();
-    for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some_and(|e| !never.contains(&e)) && c.runs && c.ends()) {
+    // geo12: an exit that leaves with the place's value ends it on its own
+    // row before its path starts: `return s;` moves s into the return place
+    // (`_0 = move s`) on the arm's path, then takes the exit's edge, so the
+    // exit's path starts with s already moved. Its end is the arm's own
+    // path's cell on the exit's first row, where that path ends the place
+    // and runs no later row (every path through the arm leaves there; not a
+    // move the arm goes on past, `f(s)?` with code after it).
+    let arm_ends = |path: &PathKey, row: usize| {
+        let arm = PathKey { route: path.route.clone(), exit: None };
+        cells.cells.get(&(arm.clone(), row)).is_some_and(|c| c.runs && c.ends())
+            && !cells.cells.range((arm.clone(), row + 1)..=(arm, usize::MAX)).any(|(_, c)| c.runs)
+    };
+    let first_row = |path: &PathKey, row: usize| !cells.cells.range((path.clone(), 0)..(path.clone(), row)).any(|(_, c)| c.runs);
+    // (`held_to_exit`: a place whose scope end drops nothing, a `Copy`
+    // value or a reference, has no end in the cells where its exit's path
+    // leaves the body: it is held on the exit's first row and on none of
+    // the path's later rows. The caller keeps only the rows the place
+    // leaves with the exit's value, moved or copied.)
+    let held_only_there = |path: &PathKey, row: usize, c: &Cell| held_to_exit
+        && path.exit.and_then(|e| cells.exits.get(&e)).is_some_and(|e| e.kind == ExitKind::Return) && first_row(path, row)
+        && c.after.as_ref().is_some_and(super::live_value)
+        && !cells.cells.range((path.clone(), row + 1)..=(path.clone(), usize::MAX)).any(|(_, c)| c.runs && c.live());
+    let ends_leaving = |path: &PathKey, row: usize, c: &Cell| c.ends()
+        || first_row(path, row) && !c.before.as_ref().is_some_and(super::live_value) && arm_ends(path, row)
+        || held_only_there(path, row, c);
+    for ((path, row), _) in cells.cells.iter().filter(|((p, r), c)| p.exit.is_some_and(|e| !never.contains(&e)) && c.runs && ends_leaving(p, *r, c)) {
         let Some((arm, enclosing)) = path.route.0.split_last() else { continue };
         // (A path that runs the exit's enclosing arms, or has left them: no
         // sibling arm of one of them.)
@@ -364,7 +389,7 @@ pub(crate) fn exit_of_arm_key(key: &BranchId) -> Option<ExitId> {
 /// path runs every arm of the exit's path (or has left them), and holds a
 /// value in use on a later row.
 pub(crate) fn branchless_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>) -> BTreeMap<ExitId, (usize, Leg)> {
-    let by_arm = exit_departures(cells, never);
+    let by_arm = exit_departures(cells, never, false);
     let mut out: BTreeMap<ExitId, (usize, Leg)> = BTreeMap::new();
     for ((path, row), _) in cells.cells.iter().filter(|((p, _), c)| p.exit.is_some_and(|e| !never.contains(&e)) && c.runs && c.ends()) {
         let Some(exit) = path.exit else { continue };
