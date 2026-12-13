@@ -269,41 +269,18 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
     /// else { .. }; a = lhs; }`), the lowered block's span: the whole
     /// `(a, _) = if ..` the student wrote.
     fn assign_desugar_block(&self, assign: hir::HirId) -> Option<Span> {
-        // (A `loop`'s or labelled block's ways out: the `break`s that
-        // target it, and a labelled block's tail. With one, the value is
-        // complete where that way out is, and the rows after it follow it.)
-        fn ways_out(init: &hir::Expr<'_>) -> usize {
-            struct Breaks { target: hir::HirId, block: Option<hir::HirId>, n: usize }
-            impl<'v> hir::intravisit::Visitor<'v> for Breaks {
-                fn visit_expr(&mut self, e: &'v hir::Expr<'v>) {
-                    if let hir::ExprKind::Break(dest, _) = e.kind {
-                        if dest.target_id.is_ok_and(|t| t == self.target || Some(t) == self.block) { self.n += 1; }
-                    }
-                    hir::intravisit::walk_expr(self, e);
-                }
-            }
-            let block = match init.kind { hir::ExprKind::Block(b, _) => Some(b), _ => None };
-            let mut v = Breaks { target: init.hir_id, block: block.map(|b| b.hir_id), n: 0 };
-            hir::intravisit::walk_expr(&mut v, init);
-            v.n + usize::from(block.is_some_and(|b| b.expr.is_some()))
-        }
         for (_, n) in self.tcx.hir_parent_iter(assign).take(4) {
             match n {
                 hir::Node::Stmt(_) => {}
                 hir::Node::Block(b) => {
-                    // (Only a right-hand side whose paths run on the rows in
-                    // between: a conditional's arms, or the ways out of a
-                    // `loop` or labelled block that has several (agg5,
-                    // #1253: MIR stores `n = lhs` after those paths join, so
-                    // it runs where the block ends, never on the tail's row,
-                    // which the `break` path skips). The value each way out
-                    // builds is staged on its own row. With one way out, the
-                    // store follows it, rule 1.)
+                    // The lowered stores run after the RHS is complete.
+                    // Even a single break only builds the result. The old
+                    // destinations survive until loop cleanup finishes.
                     let branch = b.stmts.iter().any(|s| matches!(s.kind,
                         hir::StmtKind::Let(l) if matches!(l.source, hir::LocalSource::AssignDesugar)
                             && l.init.is_some_and(|init| matches!(init.kind,
                                 hir::ExprKind::If(..) | hir::ExprKind::Match(_, _, hir::MatchSource::Normal))
-                                || matches!(init.kind, hir::ExprKind::Loop(..) | hir::ExprKind::Block(_, Some(_))) && ways_out(init) > 1)));
+                                || matches!(init.kind, hir::ExprKind::Loop(..) | hir::ExprKind::Block(_, Some(_))))));
                     return (branch && !b.span.from_expansion()).then_some(b.span);
                 }
                 _ => return None,
@@ -940,6 +917,16 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                             at.extend(kept);
                         }
                         if let Some(leaves) = self.exit_kind(p) {
+                            // A break can feed a replacement directly, with
+                            // no intervening jump. The drop of the old LHS
+                            // belongs to that assignment outside the loop.
+                            if !leaves && loc == body.terminator_loc(loc.block)
+                                && matches!(body[loc.block].terminator().kind, TerminatorKind::Drop { place, target, .. }
+                                    if super::places::replacement_store(body, place, target)
+                                        .is_some_and(|store| !self.exit_scope(p).contains(self.span_of(store)))) {
+                                set.insert(NORMAL);
+                                continue;
+                            }
                             if let Some(r) = row.get(&p) {
                                 set.insert(if leaves { *r } else { *r + LOOP_EXIT });
                                 // One location per exit: its first (`_0 = ..`

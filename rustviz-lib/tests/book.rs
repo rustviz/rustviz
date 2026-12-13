@@ -341,8 +341,8 @@ const BOOK: &[Snippet] = &[
         id: "c5_01_struct_field_read",
         note: "nit: bool/u64 fields \"acquire ownership of a resource\"",
         must_contain: &[
-            "Move from String::from to user1.username",
-            "Move from String::from to user1.email",
+            "Move from String::from to the value being prepared for user1.username",
+            "Move from String::from to the value being prepared for user1.email",
             "user1.username goes out of scope. Its resource is dropped as part of user1.",
             "user1.email goes out of scope. Its resource is dropped as part of user1.",
         ],
@@ -383,7 +383,7 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c5_04_struct_update",
         must_contain: &[
-            "Move from String::from to user2.email",
+            "Move from String::from to the value being prepared for user2.email",
             "Move from user1.username to user2.username",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.DROP/DROP.R1/DROP.R2): "user1.username goes out of scope. No resource is dropped."
             "user2.username goes out of scope. Its resource is dropped as part of user2.",

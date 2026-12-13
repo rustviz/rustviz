@@ -1751,7 +1751,8 @@ fn attach_column_constructions_forks_and_folds(
         if !at.get(&(lane.clone(), b.row)).is_some_and(|e| e.events.contains(&"staged_init")) || !at.contains_key(&(lane.clone(), sb.row)) { continue; }
         if place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from < sb.row && sp.to > b.row)) { continue; }
         if prep_strokes.iter().any(|(l, from, _, _)| *l == lane && *from == b.row) { continue; }
-        let title = crate::svg_generator::hover_messages::staged_binding_held(rap.name(), staged_pattern(body, sb), sb.init, sb.row);
+        let component = body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty());
+        let title = crate::svg_generator::hover_messages::staged_binding_held(rap.name(), staged_pattern(body, sb), sb.init, sb.row, component);
         prep_strokes.push((lane, b.row, sb.row, title));
     }
     // D59 (lanerev §4 option A, m_11, c6_10): a branch whose arms
@@ -1793,7 +1794,7 @@ fn attach_column_constructions_forks_and_folds(
         // arms' values, which the binding gets where its `let` finishes.)
         let line = match place.staged_branches.get(*key) {
             Some(sb) => crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, *sb),
-                binding_value(rap, vd.state_table.place_value_type(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).is_some_and(|t| t.copy)).0, sb.init),
+                binding_value(rap, vd.state_table.place_value_type(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).is_some_and(|t| t.copy)).0, sb.init, ctx.column_key().places.iter().any(|p| !p.projection.is_empty())),
             None => ctx.join_title(body.branch_hirs.get(*key).copied(), join, None),
         };
         let join_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role: "join", point: None },
@@ -5533,7 +5534,7 @@ fn attach_body_supplemental_notes(rs: &mut RenderState<'_>) {
             if keep.is_empty() {
                 let n = styled_name_html(&d.var);
                 let dropped = if was_dropped { " and its resource is dropped" } else { "" };
-                keep.push((format!("No path reaches this closing brace: every pass leaves the loop body through the exits above, where {n} goes out of scope{dropped}"), None, LineMeta::default()));
+                keep.push((format!("No path reaches this closing brace: every pass leaves the loop body through the exits above, where {n} goes out of scope{dropped} if it was in scope"), None, LineMeta::default()));
             }
             d.lines = keep.iter().map(|(l, _, _)| l.clone()).collect();
             d.keys = keep.iter().map(|(_, k, _)| *k).collect();

@@ -20,7 +20,7 @@ pub(crate) struct DropFacts {
     ends: ScopeEnds,
     facts: Vec<(usize, Ev)>,
     generic: BTreeSet<Local>,
-    moves: BTreeMap<(Local, String, Location), (usize, String, Option<Staged>)>,
+    moves: BTreeMap<(Local, String, Location), (usize, String, Option<Staged>, bool)>,
     /// txfix19: the moves (by place) whose MIR statement builds a struct,
     /// tuple, array or enum value from the moved operand (`take(Some(m2))`,
     /// `Tag { label: s }` returned): the value becomes part of what the call
@@ -173,9 +173,10 @@ impl DropFacts {
             // is initialized. Reuse the source transfer's staging proof.
             let aggregate = moved_into_aggregate(body, *moved_at);
             if model.transfers.iter().any(|t| t.source_side && t.staged && t.at == *moved_at && t.local == local
-                && t.proof.destination_component.is_empty() && t.proof.argument.is_none()
-                && (aggregate || model.arrow_records.iter().any(|r| r.at == Some(*moved_at)
-                    && (r.staged_binding.is_some() || r.staged_branch_result)))) {
+                && t.proof.argument.is_none()
+                && (model.later_store(t)
+                    || t.proof.destination_component.is_empty() && (aggregate || model.arrow_records.iter().any(|r|
+                        r.at == Some(*moved_at) && (r.staged_binding.is_some() || r.staged_branch_result))))) {
                 preparing.insert((local, name.clone()));
             }
             if aggregate { into_aggregate.insert((local, name.clone())); }
@@ -240,6 +241,11 @@ impl DropFacts {
                 }
                 false
             };
+            // An early exit can bypass the store even on the same
+            // source row. The component is then still in a temporary.
+            let stores: BTreeSet<_> = model.transfers.iter().filter(|t| t.source_side && t.staged
+                && t.at == *moved_at && t.local == local && t.proof.argument.is_none() && !t.proof.destination_component.is_empty())
+                .filter_map(|t| t.proof.final_at).collect();
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
                 [Some(e.occurrence.at), e.occurrence.exit, e.occurrence.successor].into_iter().flatten()) {
                 if dominates(*moved_at, at) {
@@ -256,7 +262,7 @@ impl DropFacts {
                             && (dominators.dominates(ev.occurrence.at.block, at.block) || dominators.dominates(at.block, ev.occurrence.at.block)))
                             .then_some(r.line)),
                     });
-                    known_moves.insert((local, name.clone(), at), (*row, to.clone(), staged));
+                    known_moves.insert((local, name.clone(), at), (*row, to.clone(), staged, !stores.is_empty() && stores.iter().all(|&store| !dominates(store, at))));
                 }
             }
         }
@@ -410,7 +416,7 @@ impl DropFacts {
 
     /// The panel row of the place's one known move site (`moved_site`).
     pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
-        let (row, _, _) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        let (row, ..) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         source_to_panel.get(row).copied()
     }
 
@@ -423,7 +429,7 @@ impl DropFacts {
     /// `moved`, when the place's one move site is known.
     pub(super) fn moved_site(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<String> {
         use crate::svg_generator::hover_messages::styled_name_html;
-        let (row, to, staged) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        let (row, to, staged, before_store) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
         // (On an exit that drops the temporary it was staged in, the value
         // it was moved toward is never built: no destination is named. It
@@ -464,7 +470,7 @@ impl DropFacts {
             let shown = to.strip_suffix("()").filter(|call| !call.is_empty() && !self.named_columns.iter().any(|(_, name)| name == call)).unwrap_or(to);
             let part = to.ends_with("()") && local.is_some_and(|l| self.into_aggregate.contains(&(l, name.to_owned())));
             match told {
-                None if !part && local.is_some_and(|l| self.preparing.contains(&(l, name.to_owned()))) =>
+                None if !part && (*before_store || local.is_some_and(|l| self.preparing.contains(&(l, name.to_owned())))) =>
                     format!("its value was moved into the value being prepared for {}{line}", styled_name_html(shown)),
                 _ if part => format!("its value became part of the value passed to {}{line}", styled_name_html(shown)),
                 Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(shown)),

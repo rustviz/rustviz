@@ -879,7 +879,7 @@ fn pattern_receivers(names: &[String]) -> (String, &'static str) {
 /// loop's value, which the binding gets where its `let` finishes (a mark
 /// of its own there: G6, no later row named here).
 /// `what` says what the value is ("owns a resource").
-pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit, component: bool) -> String {
     use crate::facts::draw_model::LetInit;
     let value = match init {
         LetInit::Branch => "This branch's value",
@@ -887,6 +887,19 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
         LetInit::Loop => "The loop's value",
         LetInit::Expr => "The initializer's value",
     };
+    // A projected column describes just one component. The aggregate
+    // may own resources even when that component is Copy.
+    if component || pattern.is_some() && init == LetInit::Loop {
+        let whole = match init {
+            LetInit::Branch => "this branch's value",
+            LetInit::Block => "the block's value",
+            LetInit::Loop => "the loop's value",
+            LetInit::Expr => "the initializer's value",
+        };
+        let when = if pattern.is_some() { staged_binding_gets(dest, pattern, init) }
+            else { staged_binding_when(dest, pattern, init) };
+        return format!("The part of {whole} for {} {}; {when}", styled_name_html(dest), what.unwrap_or("is computed here"));
+    }
     let when = staged_binding_when(dest, pattern, init);
     match what {
         Some(what) => format!("{value} {what}; {when}"),
@@ -897,7 +910,7 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
 /// lfF: the no-value stroke from a staged value's mark down to where its
 /// `let` finishes: the binding doesn't exist yet (E0425); the initializer's value is
 /// held until it gets it (`staged_binding_when`), at `row`.
-pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit, row: usize) -> String {
+pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit, row: usize, component: bool) -> String {
     use crate::facts::draw_model::LetInit;
     let value = match init {
         LetInit::Branch => "this branch's value",
@@ -906,7 +919,8 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
         LetInit::Expr => "the initializer's value",
     };
     let when = staged_binding_when(dest, pattern, init);
-    format!("{} doesn't exist yet: {value} is held until {when}, at L{}", styled_name_html(dest), crate::row_space::shown_line(row))
+    let part = if component && pattern.is_none() { "part of " } else { "" };
+    format!("{} doesn't exist yet: {part}{value} is held until {when}, at L{}", styled_name_html(dest), crate::row_space::shown_line(row))
 }
 
 /// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
@@ -971,9 +985,12 @@ pub(crate) fn staged_binding_move(what: &str, dest: &str, pattern: Option<&[Stri
 // D1: the arm's dot on the destination's lane, where the arm's value takes
 // a loan of a lender (its place as MIR borrows it, `a`, `*r`). Arms on one
 // row share the dot: the selected arm's value borrows one of theirs.
-pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable: bool) -> String {
+pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable: bool, component: bool) -> String {
     let how = if mutable { "mutably" } else { "immutably" };
     let names: Vec<String> = lenders.iter().map(|l| styled_name_html(l)).collect();
+    if component {
+        return format!("A reference supplied by this branch {how} borrows {}; it is stored in {} after the branches join.", names.join(" or "), styled_name_html(dest));
+    }
     match names.as_slice() {
         [one] => format!("This branch's value {how} borrows {one}; it is stored in {} after the branches join.", styled_name_html(dest)),
         _ => format!("The selected branch's value {how} borrows {}; it is stored in {} after the branches join.", names.join(" or "), styled_name_html(dest)),
@@ -1644,7 +1661,7 @@ pub const TRY_PASSES_ON: &str = "\u{1d}?";
 // result to several arguments (`longest(&a, &b)`): the borrow checker
 // can't know which one it points into, so all of them stay borrowed
 // for as long as the result is used.
-fn arrow_borrow_via_call_suffix(to_name: &String, func: &String, lenders: &[String], also_unnamed: bool, tie: &ArgTie, carrier: ViaCarrier, passed_on: &[String], option_ref: bool) -> String {
+fn arrow_borrow_via_call_suffix(to_name: &String, func: &String, lenders: &[String], also_unnamed: bool, tie: &ArgTie, carrier: ViaCarrier, passed_on: &[String], option_ref: bool, pending: bool) -> String {
     let func_fmt = styled_name_html(func);
     let to_fmt = styled_name_html(to_name);
     if carrier == ViaCarrier::StoredBy {
@@ -1662,8 +1679,8 @@ fn arrow_borrow_via_call_suffix(to_name: &String, func: &String, lenders: &[Stri
         // `let (a, b) = &mut t;` (#1130): `func` is the part a points to.
         let whole = lenders.first().map_or(String::new(), |l| styled_name_html(l));
         return format!(
-            ": {0} points to {1}, but the borrow is of all of {2}, which stays borrowed while {0} is in use",
-            to_fmt, func_fmt, whole
+            ": {3}{0} points to {1}, but the borrow is of all of {2}, which stays borrowed while {0} is in use",
+            to_fmt, func_fmt, whole, if pending { "once bound, " } else { "" }
         );
     }
     if let ViaCarrier::ReturnedClosure { mutable, through_ref } = carrier {
@@ -2926,10 +2943,13 @@ fn part_loan_kind(kind: &str) -> &'static str {
 /// owner a new value doesn't touch it, so `s = ..` is still allowed (and so
 /// is reading `s`, for a shared loan). `moved`: part of the owner was moved
 /// out, which `teaching` says already keeps it from being used as a whole.
-pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: bool, behind_ref: bool, moved: bool) -> String {
+pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: bool, behind_ref: bool, moved: bool, copy: bool) -> String {
     let me = styled_name_html(owner);
     if moved {
         return format!("{teaching}. {}{}", reason[..1].to_uppercase(), &reason[1..]);
+    }
+    if copy && !exclusive && !behind_ref {
+        return format!("{teaching}; {reason}, so you can copy {me} but can't change it as a whole");
     }
     let restriction = match (exclusive, behind_ref) {
         (true, false) => "use",
@@ -3644,14 +3664,14 @@ pub fn shadowed_name_note(name: &String, note: Option<&crate::svg_generator::dat
         let base = String::from(crate::expr_visitor_utils::written_name(base));
         let declared = match note.lines.as_slice() {
             _ if !mixed.is_empty() => format!(
-                "a new variable named {}, declared {mixed} (in different branches or blocks, so only one exists at a time)",
+                "a column for distinct variables named {}, declared {mixed} (in different branches or blocks, so only one exists at a time)",
                 styled_name_html(&base)),
             [one] => format!("a new variable named {}, declared on line {}", styled_name_html(&base), one),
             many => {
                 let (last, init) = many.split_last().unwrap();
                 let init: Vec<String> = init.iter().map(|l| l.to_string()).collect();
                 format!(
-                    "a new variable named {}, declared on lines {} and {} (in different branches or blocks, so only one exists at a time)",
+                    "a column for distinct variables named {}, declared on lines {} and {} (in different branches or blocks, so only one exists at a time)",
                     styled_name_html(&base), init.join(", "), last
                 )
             }
@@ -4463,6 +4483,14 @@ pub fn arrow_full_title(arrow: &crate::svg_generator::data::GivenArrow, from: &R
             title = arrow_rc_call(&from.name(), &to.name(), call);
         }
     }
+    arrow_qualifiers(arrow, title, to, option_ref, false)
+}
+
+/// A deferred store changes the destination wording, not the selected
+/// break, the extent of a borrow, or its relationship to a call.
+pub(crate) fn arrow_qualifiers(arrow: &crate::svg_generator::data::GivenArrow, mut title: String,
+    to: &ResourceTy, option_ref: bool, pending: bool) -> String {
+    use crate::svg_generator::data::GivenArrow;
     if let GivenArrow::Move { break_alt: Some(alt), .. }
          | GivenArrow::Copy { break_alt: Some(alt), .. }
          | GivenArrow::StaticBorrow { break_alt: Some(alt), .. }
@@ -4474,7 +4502,8 @@ pub fn arrow_full_title(arrow: &crate::svg_generator::data::GivenArrow, from: &R
     }
     if let GivenArrow::StaticBorrow { via: Some(via), .. }
          | GivenArrow::MutableBorrow { via: Some(via), .. } = arrow {
-        title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed, &via.tie, via.carrier, &via.passed_on, option_ref));
+        title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed,
+            &via.tie, via.carrier, &via.passed_on, option_ref, pending));
     }
     title
 }

@@ -2868,7 +2868,7 @@ pub(crate) fn single_body<'tcx>(
                 let dest = h.result.as_ref()?.destination.clone();
                 Some(h.stores.iter().flat_map(|st| st.loans.iter().copied()).map(move |l| ((l, call), dest.clone())).collect::<Vec<_>>())
             }).flatten().collect(),
-        mem_arg_effects: mem_arg_effects(tcx, body, facts),
+        mem_arg_effects: mem_arg_effects(tcx, body, facts, &model),
         call_store_notes: mir_call_store_notes(body, facts),
         tied_ref_params: mir_tied_ref_params(tcx, body, facts, def_id),
         take_calls: mir_take_calls(body, facts),
@@ -5152,6 +5152,9 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     let prepared_copy = transfer.how == "copy" && !leg.is_empty() && transfer.proof.selected_by.is_some()
         && transfer.element_target.is_some() && transfer.proof.read.is_some_and(|at| at != transfer.at);
     let base_text = match transfer.how {
+        "constant" if body.model.place_at(&PlaceId::local(transfer.local)).is_some_and(|p|
+            p.boundaries.iter().any(|b| b.at == Some(transfer.at) && b.reassigned_value)) =>
+            format!("{destination} is assigned the constant {source}"),
         "constant" if transfer.alternative => format!("{destination} can be initialized with the constant {source}"),
         "constant" => format!("{destination} is initialized with the constant {source}"),
         "copy" if transfer.copied_reference.is_some() => copied_reference_text(body, &transfer.source,
@@ -5416,6 +5419,7 @@ fn mem_arg_effects<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     body: &rustc_middle::mir::Body<'tcx>,
     facts: &crate::facts::BodyFacts,
+    model: &crate::facts::draw_model::BodyModel,
 ) -> BTreeMap<CallArgKey, (crate::facts::call_wording::ReferenceArgument, Option<String>)> {
     use crate::facts::call_wording::{self, ReferenceArgument};
     use crate::facts::value_flow::ReturnPart;
@@ -5444,6 +5448,15 @@ fn mem_arg_effects<'tcx>(
         } else {
             None
         };
+        // The operation returns the old value to an initializer if its
+        // receiving binding does not yet exist at the call's completion.
+        let dest_name = dest_name.map(|name| {
+            let target = facts.value_flow.direct_result_binding(call_at).map_or(destination.local, |(l, _)| l);
+            let dest = styled_name_html(&name);
+            if model.pending_binding(&PlaceId::local(target), tcx.end_row_of(data.terminator().source_info.span.source_callsite()).0) {
+                format!("the value being prepared for {dest}")
+            } else { dest }
+        });
         for (index, arg) in args.iter().enumerate() {
             if !(index == 0 || effect == ReferenceArgument::Swap && index == 1) { continue; }
             out.insert(CallArgKey::Operand(call_at, index), (effect, dest_name.clone()));
@@ -8577,6 +8590,15 @@ fn stroke_title(
 ) -> String {
     let title = stroke_title_inner(body, vd, columns, place, rap, leg, row, state, shown_state, lane_of, source, entering, gives_value, through);
     let title = explain_vague(body, &vd.state_table, place, rap, leg, row, through, state, title);
+    // Captures happen at closure creation, but its body is drawn
+    // inline. The ownership and capture clauses describe the completed
+    // binding, which cannot be used inside its own initializer.
+    if rap.is_closure() && has_value(state) && place.locals.iter().any(|l| body.model.pending_binding(&PlaceId::local(*l), row)) {
+        return format!("Once the initializer finishes, {}", lower_first(&title));
+    }
+    if has_value(state) && place.locals.iter().any(|l| body.model.iterator_ready.get(l).is_some_and(|&end| row < end)) {
+        return format!("When the iterator yields an item, {}", lower_first(&title));
+    }
     match dead_reference_arm(body, &vd.state_table, place, rap, leg, row, through, state) {
         // (NC13: what the reference permits is said for the paths that use
         // it, not on this arm's rows; what it refers to stays true.)
@@ -8952,7 +8974,8 @@ fn stroke_title_inner(
             // the continuing leg has even evaluated its tail expression.
             let preparing = place.boundaries.iter().any(|b| b.staged == Some(sb) && b.leg == *leg && b.row > row)
                 && !place.boundaries.iter().any(|b| b.staged == Some(sb) && b.row == row);
-            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init);
+            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init,
+                body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty()));
             if preparing && !dead && sb.init == crate::facts::draw_model::LetInit::Block {
                 return format!("Once computed, {}", lower_first(&title));
             }
@@ -9122,7 +9145,9 @@ fn stroke_title_inner(
                     && targets.iter().all(|t| t.place.local == targets[0].place.local)
             });
         side.alternative_field = Some(&alternative_field);
-        let stale_holder = |loan: usize, holder: &PlaceId| if body.model.place_at(holder).is_some_and(|p| staged_on_leg(p, leg, row)) { Some(Vec::new()) }
+        let pending = |p: &PlaceId| body.model.pending_binding(p, row);
+        side.pending = Some(&pending);
+        let stale_holder = |loan: usize, holder: &PlaceId| if pending(holder) || body.model.place_at(holder).is_some_and(|p| staged_on_leg(p, leg, row)) { Some(Vec::new()) }
             else { nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
             .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>()) };
         side.stale_holder = Some(&stale_holder);
@@ -10217,12 +10242,14 @@ impl<'a> Ctx<'a> {
         };
         // (D1's arm wording, `event_dot_branch_value_borrows`, for a branch.)
         let pattern = staged_pattern(self.body, sb);
+        let component = self.column_key().places.iter().any(|p| !p.projection.is_empty());
         Some(match (sb.init, lenders.as_slice()) {
+            (_, _) if component => hm::staged_binding_value(name, pattern, Some(&format!("{verb} {}", lenders.join(" or "))), sb.init, true),
             (crate::facts::draw_model::LetInit::Branch, [one]) =>
                 format!("This branch's value {verb} {one}; {}.", hm::staged_binding_when(name, pattern, sb.init)),
             (crate::facts::draw_model::LetInit::Branch, _) =>
                 format!("The selected branch's value {verb} {}; {}.", lenders.join(" or "), hm::staged_binding_when(name, pattern, sb.init)),
-            _ => hm::staged_binding_value(name, pattern, Some(&format!("{verb} {}", lenders.join(" or "))), sb.init),
+            _ => hm::staged_binding_value(name, pattern, Some(&format!("{verb} {}", lenders.join(" or "))), sb.init, false),
         })
     }
 
@@ -10254,7 +10281,12 @@ impl<'a> Ctx<'a> {
             init = Some(sb.init);
             let what = if let Some(call) = &r.from_call {
                 let call = r.producer_at().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
-                crate::facts::draw_model::result_words(call, &|n: &str| styled_name_html(n))
+                if r.from_protocol == Some("index") && self.rap.is_ref() {
+                    let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
+                    format!("a {how} reference to {}", styled_name_html(crate::facts::draw_model::operator_written(call)?))
+                } else {
+                    crate::facts::draw_model::result_words(call, &|n: &str| styled_name_html(n))
+                }
             } else {
                 let from_word = self.body.model.endpoint_wording(from);
                 if !matches!(from, Endpoint::Place(_) | Endpoint::Static(_)) || from_word.starts_with(['(', '<', '_']) || from_word.contains(' ') {
@@ -10885,6 +10917,8 @@ impl<'a> Ctx<'a> {
                 Some(_) if operator.is_some() => operator.map(|expression| format!("into {}", with_code_spans(&format!("`{expression}`")))),
                 Some(to) if self.into_loop_endpoint(b.row, to) || into_loop(self.body, r) => Some(format!("into {}", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER)),
                 Some(_) if called_as_fn => part.as_ref().map(|p| format!("into the call {} and consumed", styled_name_html(&format!("{}()", p.to_plain())))),
+                Some(to) if r.preparing || r.staged_binding.is_some() =>
+                    endpoint_destination_phrase(&self.body.model, to).map(|d| format!("into the value being prepared for {}", d.to_html())),
                 Some(to) => self.argument_part(r).or_else(|| endpoint_destination_phrase(&self.body.model, to))
                     .map(|d| format!("to {}", d.to_html())),
             };
@@ -11218,6 +11252,14 @@ impl<'a> Ctx<'a> {
                         .and_then(|c| c.callable_place.as_ref())
                         .is_some_and(|cp| rec.source_place.as_ref() == Some(cp) || from.place() == Some(cp)))
         };
+        let destination_part = |rec: &crate::facts::draw_model::ArrowRecord| {
+            if let Arrow::Move { to, .. } = &rec.arrow {
+                if (rec.preparing || rec.staged_binding.is_some()) && to.place().is_some() {
+                    return Some(PlacePhrase::lead("the value being prepared for ", self.body.model.endpoint_phrase(to)));
+                }
+            }
+            self.argument_part(rec)
+        };
         let mut out = Vec::new();
         if let Some(cell) = after_cell {
             for w in &cell.why {
@@ -11235,7 +11277,7 @@ impl<'a> Ctx<'a> {
                             && (r.source_place.as_ref() == Some(place) || matches!(&r.arrow, Arrow::Move { from, .. } if from.place() == Some(place)))
                             && is_self_fn_call(r));
                     if !out.iter().any(|(f, _, _, _, _)| f == &label) {
-                        out.push((label, dest, record.and_then(|r| r.value_type).or_else(|| self.table.column_value_type(self.body.function, place)), called_as_fn, record.and_then(|r| self.argument_part(r))));
+                        out.push((label, dest, record.and_then(|r| r.value_type).or_else(|| self.table.column_value_type(self.body.function, place)), called_as_fn, record.and_then(destination_part)));
                     }
                 }
             }
@@ -11252,7 +11294,7 @@ impl<'a> Ctx<'a> {
             if !out.iter().any(|(f, _, _, _, _)| *f == display) {
                 if let Some(effect) = &rec.effect { self.stated_effects.borrow_mut().push(effect.clone()); }
                 let dest = if to.is_caller() { Some("<return>".to_owned()) } else { endpoint_destination(&self.body.model, to) };
-                out.push((display, dest, rec.value_type, is_self_fn_call(rec), self.argument_part(rec)));
+                out.push((display, dest, rec.value_type, is_self_fn_call(rec), destination_part(rec)));
             }
         }
         out

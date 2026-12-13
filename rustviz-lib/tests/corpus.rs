@@ -5061,7 +5061,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "s₃ is bound to a copyable value",
             "s₂, immutable. s₂ shadows s: it is a new variable named s, declared on line 9",
-            "s₃, immutable. s₃ shadows s₂: it is a new variable named s, declared on lines 11 and 15 (in different branches or blocks, so only one exists at a time)",
+            "s₃, immutable. s₃ shadows s₂: it is a column for distinct variables named s, declared on lines 11 and 15 (in different branches or blocks, so only one exists at a time)",
             "x, immutable",
         ],
         must_not_contain: &[
@@ -5083,7 +5083,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "n is bound to a copyable value",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2): "n₂ is initialized with a copy of a value inside opt"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial copy from opt to n₂"
-            "n₂, immutable. n₂ shadows n: it is a new variable named n, declared on lines 9 and 10 (in different branches or blocks, so only one exists at a time)",
+            "n₂, immutable. n₂ shadows n: it is a column for distinct variables named n, declared on lines 9 and 10 (in different branches or blocks, so only one exists at a time)",
         ],
         must_not_contain: &[
             "=Partial copy from opt to n",
@@ -12055,7 +12055,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "loop_break_borrow_alt",
         // Several `break`s that borrow (#657, #661): only the `break` that
         // ended the loop made its borrow, as only it made its move or copy
-        // ("Move from ra to r, if the loop ended with break ra"). rustc
+        // ("Move from ra to the value being prepared for r, if the loop ended with break ra"). rustc
         // coerces `break rb` to the `&mut String` that `break ra` fixed,
         // which reborrows `rb` (rb is usable again after r's last use),
         // and in `r = loop` both are reborrows. The lender's "can't be
@@ -12063,14 +12063,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // rustc rejects that use while `r` is live (E0505 / E0499). The
         // old plugin drew each borrow as made, with no `break` named.
         must_contain: &[
-            "Move from ra to r, if the loop ended with break ra",
+            "Move from ra to the value being prepared for r, if the loop ended with break ra",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "Mutable reborrow from rb to r, if the loop ended with break rb"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "the resource rb points to is mutably borrowed by r through rb, if the loop ended with break rb; rb can't be used while the borrow is live"
-            "Immutable borrow from e to r, if the loop ended with break &e",
-            "Immutable borrow from f to r, if the loop ended with break &f",
+            "Immutable borrow from e to the value being prepared for r, if the loop ended with break &e",
+            "Immutable borrow from f to the value being prepared for r, if the loop ended with break &f",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "e's resource is immutably borrowed by r, if the loop ended with break &e; e is read-only while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "f's resource is immutably borrowed by r, if the loop ended with break &f; f is read-only while the borrow is live"
-            "Mutable borrow from g to r, if the loop ended with break &mut g",
+            "Mutable borrow from g to the value being prepared for r, if the loop ended with break &mut g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "h's resource is mutably borrowed by r, if the loop ended with break &mut h; h can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "Mutable reborrow from rp to r, if the loop ended with break rp"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "Mutable reborrow from rq to r, if the loop ended with break rq"
@@ -26197,7 +26197,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "a acquires ownership of a resource",
             "n is bound to a copyable value",
-            "Move from s to h",
+            "Move from s to the value being prepared for h",
             "x acquires ownership of a resource",
             "x acquires ownership of a new resource; its previous resource is dropped",
         ],
@@ -29814,7 +29814,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             // txfix13 item 1: was "...; the borrowed data can only be read
             // through p while the borrow is live", false for a shared borrow.
-            "The value behind p is immutably borrowed by this branch's value, which is stored in the S payload of h after the branches join; the borrowed data is read-only while the borrow is live",
+            "The value behind p is immutably borrowed by a reference supplied by this branch, stored in the S payload of h after the branches join; the borrowed data is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from p to bag: bag holds the borrows its argument holds: *p and *q, and both stay borrowed while bag is in use; bag isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; HOLD.R1,R2; LEND.R1,R3; REF.R1,R2): "the value through points to is immutably borrowed by raw_pair through through"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "Immutable reborrow from r to refs"
@@ -29938,7 +29938,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "After extend, empty holds a resource that can contain references (empty isn't a reference itself). The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             // D57: the state title names the same projected restriction.
-            "a.0 holds a copyable value; the borrow checker counts the `.0` of an element of a.0 as immutably borrowed while empty is in use, so you can't change or move a.0 as a whole",
+            "a.0 holds a copyable value; the borrow checker counts the `.0` of an element of a.0 as immutably borrowed while empty is in use, so you can copy a.0 but can't change it as a whole",
             // D39/D57: retired; covered by the contract census (OWN.C4,R1): "empty owns a resource that can hold references (empty isn't a reference itself). The borrow checker tracks borrowed data from the `.0` of an element of a.0 through empty"
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "push stores a shared reference in out (out isn't a reference itself). While that reference is in use, the borrow checker keeps the shared borrow of the value inside an element of a live",
@@ -32162,14 +32162,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "nfix1_neon_p11_shadow_mut",
         must_contain: &[
-            "label₂. label₂ shadows label: it is a new variable named label, declared immutable on line 8 and mutable on line 12 (in different branches or blocks, so only one exists at a time)",
+            "label₂. label₂ shadows label: it is a column for distinct variables named label, declared immutable on line 8 and mutable on line 12 (in different branches or blocks, so only one exists at a time)",
         ],
         must_not_contain: &["label₂, immutable", "label₂, mutable"],
     },
     TooltipExpect {
         name: "nfix1_mixed_mut_header",
         must_contain: &[
-            "label₂. label₂ shadows label: it is a new variable named label, declared immutable on line 7 and mutable on line 11 (in different branches or blocks, so only one exists at a time)",
+            "label₂. label₂ shadows label: it is a column for distinct variables named label, declared immutable on line 7 and mutable on line 11 (in different branches or blocks, so only one exists at a time)",
             "x. Declared mutable on line 21 and immutable on line 25 (in different branches or blocks, so only one exists at a time)",
             "y. Declared immutable on lines 33 and 42, and mutable on line 37 (in different branches or blocks, so only one exists at a time)",
             // (Declarations that agree keep the one word.)
@@ -40261,7 +40261,7 @@ fn single_staged_branch_arrows_follow_d1_1966() {
         // (S2: a `let`'s arm stages its value too; h2 is bound at the join.
         // This entry used to pin the premature "to h2.0".)
         ("assign_branch_struct_fields_1483", "r>h2.0@L46:arrow:static_borrow",
-            "This branch's value immutably borrows *r; it is stored in h2.0 after the branches join",
+            "Immutable borrow from *r to the value being prepared for h2.0, which receives it after the branches join",
             "Immutable borrow from *r to h2.0"),
         ("rv3_1916_drop_holder_short_circuit_release", "a>h.0@L7:arrow:static_borrow",
             "Immutable borrow from a to h.0",
@@ -43205,7 +43205,7 @@ fn part_loans_follow_the_drawn_arm() {
     // the else code, and its join diagonal is route narration, contract §2).
     for (id, field, sibling) in [("p@L50-51:branch_line:revoked_privilege", "p.a", "p.b"), ("p@L53-54:branch_line:revoked_privilege", "p.b", "p.a")] {
         let tip = tooltip_of_id(&tl, id).unwrap_or_else(|| panic!("missing {id}"));
-        assert_review_title(&tip, &[&format!("{field} is mutably borrowed by r")], &[sibling]);
+        assert_review_title(&tip, &[&format!("{field} is mutably borrowed"), "p stays borrowed while the value being prepared for r is in use"], &[sibling, "borrowed by r"]);
     }
     // Between p's stacked dots on `let q = &p; inspect(q); let r = &mut
     // p.a;`, p is lent to q only: shared, not yet the line's mutable loan
@@ -52805,13 +52805,16 @@ fn scrutinee_borrows_the_reference_binding() {
         let svg = run_with_local_backend(&format!("rv3_issues/{name}")).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
         let borrow = if kind == "static" { "Immutable" } else { "Mutable" };
-        assert!(tips.contains(&format!("{borrow} borrow from r to s")), "{name}");
+        // The while-let binds s on its own row. A match scrutinee
+        // supplies a temporary before the arm binds s on the next row.
+        let destination = if name == "1811_irrefutable_while_let" { "s" } else { "the value being prepared for s" };
+        assert!(tips.contains(&format!("{borrow} borrow from r to {destination}")), "{name}");
         assert!(!tips.iter().any(|t| t == "Move from r to s" || t == "Copy from r to s"), "{name}");
         assert!(svg.contains(&format!("r@L{start}:dot:{kind}_lend")), "{name}: lender row");
         assert!(svg.contains(&format!("r@L{end}:dot:{kind}_reacquire")), "{name}: last use");
     }
     let tips = timeline_tooltips(&run_with_local_backend("known_bugs/1638_borrow_ref_scrutinee").timeline_panel_string());
-    for arrow in ["Mutable borrow from r to arm", "Mutable borrow from r to last", "Mutable borrow from h.r to field"] {
+    for arrow in ["Mutable borrow from r to arm", "Mutable borrow from r to last", "Mutable borrow from h.r to the value being prepared for field"] {
         assert!(tips.iter().any(|t| t == arrow), "{arrow}");
     }
 }
@@ -53897,9 +53900,9 @@ fn inline_match_lends_the_reference_on_the_scrutinee_row_1638() {
     let rv = render_cell("known_bugs/1638_borrow_ref_scrutinee").unwrap();
     let tl = rv.timeline_panel_string();
     for (source, lend) in [
-        ("match &mut r {", "r is mutably borrowed by s;"),
-        ("match &r {", "r is immutably borrowed by shared;"),
-        ("match &mut h.r {", "h.r is mutably borrowed by field;"),
+        ("match &mut r {", "r is mutably borrowed by the value being prepared for s;"),
+        ("match &r {", "r is immutably borrowed by the value being prepared for shared;"),
+        ("match &mut h.r {", "h.r is mutably borrowed by the value being prepared for field;"),
     ] {
         let y = code_row_y(&rv.code_panel_string(), source);
         let dots = dots_where(&tl, |lines| lines.iter().any(|l| l.starts_with(lend)));
@@ -55683,7 +55686,7 @@ fn loop_result_comes_from_selected_break_1884() {
         // The arrow says what is borrowed; the break that selects it is
         // stated on the loop value's own dot (r) and on the lender's
         // (slot) dot, per path.
-        check_review_tip(&svg, &format!("{slot}>r@L{exit}:arrow:mutable_borrow"), &[&format!("Mutable borrow from *{slot} to r")],
+        check_review_tip(&svg, &format!("{slot}>r@L{exit}:arrow:mutable_borrow"), &[&format!("Mutable borrow from *{slot} to the value being prepared for r")],
             &["the branch that breaks out"]);
         // (vfix14a2 NC5: the row holds two breaks; the borrow is the else
         // break's, at C35. The old "On the Else and If paths: … `break` at
@@ -60670,7 +60673,7 @@ fn p4_owner_review_projected_loans_after_join_are_alternatives() {
         let title = tooltip_of_id(&svg, &format!("{place}@L38-39:line:partial_privilege")).unwrap();
         assert_review_title(&title, &[
             &format!("an element of {place} may be immutably borrowed"),
-            "the borrow checker counts it as borrowed while out is in use, so you can't change or move",
+            "the borrow checker counts it as borrowed while out is in use, so you can copy",
         ], &[&format!("an element of {place} is immutably borrowed")]);
     }
     // MIR stores either element's reference in the same tuple slot.
@@ -66137,7 +66140,7 @@ fn tr1_producer_through_slot_has_receipt() {
 }
 #[test]
 fn tr1_loop_tuple_component_has_source() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "field 1 of each element of values"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "field 1 of each yielded element of values"]);
 }
 /// S5 (CR67): the contract checker judges the final SVG, so it fails when
 /// the renderer drops or garbles a statement it owes. Each census item the
@@ -67529,8 +67532,8 @@ fn single_mf1_marks_inside_their_own_initializer_describe_the_value() {
         ("book/m_04_loop_break_string", "s", "dot", 6, None, "If the loop ends through the `break` at L6, the loop's value owns a resource; s is initialized with it when the loop ends", "s acquires ownership"),
         ("book/m_11_unreachable_arm", "s", "dot", 4, None, "This branch's value owns a resource; it is stored in s after the branches join", "s acquires ownership"),
         ("book/m_11_unreachable_arm", "s", "dot", 5, None, "This branch's value owns a resource; it is stored in s after the branches join", "s acquires ownership"),
-        ("tuple_elem_holder_1454", "k.0", "branch_line", 36, Some(37), "This branch's value is a copyable value; it is stored in k.0 after the branches join", "k.0 owns"),
-        ("tuple_elem_holder_1454", "k.0", "dot", 36, None, "This branch's value is a copyable value; it is stored in k.0 after the branches join", "k.0 owns"),
+        ("tuple_elem_holder_1454", "k.0", "branch_line", 36, Some(37), "The part of this branch's value for k.0 is a copyable value; it is stored in k.0 after the branches join", "k.0 owns"),
+        ("tuple_elem_holder_1454", "k.0", "dot", 36, None, "The part of this branch's value for k.0 is a copyable value; it is stored in k.0 after the branches join", "k.0 owns"),
         ("issue_1909_block_binding", "s3", "dot", 5, None, "The block's value owns a resource; s3 is initialized with it when the block ends", "s3 acquires ownership"),
     ] {
         let rv = run_with_local_backend(fixture);
@@ -67607,7 +67610,7 @@ fn single_intu8_constant_referents_are_named_never_kept_borrowed() {
         ("ref_static_lender_branches", "a@L10-11:line:", r#"a can refer to "a" or "b""#, "borrowed while"),
         ("ref_static_lender_branches", "a@L10:dot:", r#"a can refer to "a" or "b""#, r#"keeps "b" borrowed"#),
         ("ref_static_lender_branches", "b@L12:dot:", r#"This branch's value is a shared reference to "zero"; it is stored in b after the branches join"#, r#""one""#),
-        ("ref_static_lender_branches", "n@L18:dot:", r#"n can refer to "x" or NAME"#, "borrowed while"),
+        ("ref_static_lender_branches", "n@L18:dot:", r#"n can refer to "x" or what NAME points to"#, "borrowed while"),
         ("str_literal_ref", "s@L2:dot:", r#"s is a shared reference to "hello""#, "borrowed while"),
         ("book/c6_10_match_guard", "msg@L4:dot:", r#"This branch's value is a shared reference to "negative";"#, r#""zero""#),
         ("rv3_issues/1630_promoted_ok_in_if_arm", "r@L6:dot:", "r can refer to Ok(1) or Ok(2)", "borrowed while"),
@@ -67795,7 +67798,7 @@ fn single_wt1_destructuring_let_binds_where_it_finishes() {
     check_review_tip(&svg, "p@L21:dot:", &["p's resource is moved into this branch's value; after the branches join, x and y get their values from it"], &["moved to x"]);
     check_review_tip(&svg, "f@L40:dot:", &["after the branches join, a, b and k get their values from it", "Move from f to the value being prepared for a"], &["a.0.0"]);
     // (B2/D10: the break's dot names its path; the pass goes round on its lane.)
-    check_review_tip(&svg, "a@L53:dot:", &["If the loop ends through the `break` at L53, the loop's value owns a resource; a and b get their values from it when the loop ends"], &["a acquires"]);
+    check_review_tip(&svg, "a@L53:dot:", &["If the loop ends through the `break` at L53, the part of the loop's value for a owns a resource; a and b get their values from the loop's value when the loop ends"], &["a acquires"]);
     for (var, line) in [("a", 12), ("a", 14), ("x", 20), ("x", 21), ("x", 23), ("s", 30), ("a", 39), ("a", 51), ("a", 53), ("a", 61)] {
         assert!(!acquires(&svg, var, line), "{var}@L{line} acquires inside its initializer");
     }
@@ -69306,7 +69309,7 @@ fn single_fx2_item13_cosmetics() {
     fx2_never_says(&tips, "from_utf8_lossy(b is dropped");
     fx2_says(&tips, "element 0 of the return value for the caller");
     fx2_never_says(&tips, "element 0 of the caller");
-    fx2_says(&tips, "Copy from field 1 of each element of pairs to n");
+    fx2_says(&tips, "Copy from field 1 of each yielded element of pairs to n");
     fx2_never_says(&tips, "the .1 part");
     let tips = fx2_tips("wt1_destructuring_lets");
     fx2_says(&tips, "p.x is part of p, which is moved on this line, so p.x is moved with it");
@@ -70908,7 +70911,7 @@ fn single_bk1_lost_arrow_for_element_move() {
     // holds the elements: `for_element_arrow_leaves_the_loops_iterator`.)
     let svg = bk1_book("c8_15_vec_for_by_value");
     let arrow = rv_elements_by_id(&svg, "(temporary)>s@L3:arrow:move");
-    assert!(arrow.iter().any(|(_, tip, ..)| tip.contains("each element of v")), "{arrow:?}");
+    assert!(arrow.iter().any(|(_, tip, ..)| tip.contains("each yielded element of v")), "{arrow:?}");
 }
 
 #[test]
@@ -73892,8 +73895,8 @@ fn lfj_an_or_pattern_alternative_that_never_matches_takes_nothing() {
 fn lfj_scrutinee_values_keep_their_arrow_to_the_binding_d42() {
     for (fixture, id, text) in [
         ("basic_match2", "y>c@L16:arrow:move", "If the pattern matches: Move from y to c"),
-        ("nested_let_else_1935", "o>x2@L5:arrow:static_borrow", "If the pattern matches: Immutable borrow from o to x2"),
-        ("let_else_nested_exit_1500", "p>y@L14:arrow:mutable_borrow", "If the pattern matches: Mutable borrow from p to y"),
+        ("nested_let_else_1935", "o>x2@L5:arrow:static_borrow", "If the pattern matches: Immutable borrow from o to the value being prepared for x2"),
+        ("let_else_nested_exit_1500", "p>y@L14:arrow:mutable_borrow", "If the pattern matches: Mutable borrow from p to the value being prepared for y"),
         ("tuple_scrutinee_part_columns", "s>p@L9:arrow:move", "Move from s to p"),
         ("ctor_scrutinee_807", "w>v@L55:arrow:move", "Move from w to v"),
     ] {
@@ -74203,7 +74206,7 @@ fn a_shared_track_states_only_what_holds_on_every_path_drawn_on_it() {
 #[test]
 fn for_element_arrow_leaves_the_loops_iterator() {
     let svg = bk1_book("c8_15_vec_for_by_value");
-    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move of each element of v from (temporary), the `for` loop's iterator, to s"], &[]);
+    check_review_tip(&svg, "(temporary)>s@L3:arrow:move", &["Move of each yielded element of v from (temporary), the `for` loop's iterator, to s"], &[]);
     assert!(rv_elements_by_id(&svg, "v>s@").is_empty(), "no arrow from v's column to s");
     check_review_tip(&svg, "v>(temporary)@L3:arrow:", &["Move from v into (temporary), the `for` loop's iterator"], &[]);
 }
@@ -74814,14 +74817,15 @@ fn compiler_struct_update_operand_keeps_its_source_identity() {
 /// where the block ends, after those paths join (MIR: `x = move lhs`,
 /// `n = copy lhs` after the join), never on the tail's row, which the
 /// `break` path skips. The staged receipts on x before then say the value
-/// being prepared takes it, not that x acquires it. (One way out,
-/// `assign_loop_one`'s lone `break`: the store follows it on its row.)
+/// being prepared takes it. Even with just one break, MIR finishes
+/// the loop before dropping y and storing the destructured values.
 #[test]
 fn destructuring_assign_block_rows_1253() {
     for (fixture, assigned, tail, staged) in [
         ("destructuring_assign_block_1253", ["n@L17:dot:", "x@L17:dot:"], ["n@L16:dot:", "x@L16:dot:"], "x@L16:dot:"),
         ("destructuring_assign_block_1253", ["n@L31:dot:", "m@L31:dot:"], ["n@L30:dot:", "m@L30:dot:"], "x@L14:dot:"),
         ("destructuring_assign_block_1253", ["n@L60:dot:", "x@L60:dot:"], ["n@L59:dot:", "x@L59:dot:"], "x@L57:dot:"),
+        ("destructuring_assign_loop_1253", ["m@L23:dot:", "y@L23:dot:"], ["m@L22:dot:", "y@L22:dot:"], "y@L22:dot:"),
         ("destructuring_assign_loop_1253", ["n@L14:dot:", "x@L14:dot:"], ["n@L13:dot:", "x@L13:dot:"], "x@L13:dot:"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -78343,16 +78347,16 @@ fn geo10_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
 #[test]
 fn geo10_a_break_carried_moves_stay_stated_on_their_marks() {
     geo10_pin("break_field_out_1280", "l@L14:dot",
-        &["If the loop ends through the `break` at L14, part of l's resource (l.name) is moved to r"], &[]);
+        &["If the loop ends through the `break` at L14, part of l's resource (l.name) is moved into the value being prepared for r"], &[]);
     geo10_pin("break_field_out_1280", "l@L15:dot", &[], &["(l.name) is moved to r"]);
     geo10_pin("break_field_out_1280", "l.name@L15:dot", &[], &["moved to r"]);
     geo10_pin("break_field_out_1280", "t@L31:dot",
-        &["If the loop ends through the `break` at L31, part of t's resource (t.0) is moved to r"], &[]);
+        &["If the loop ends through the `break` at L31, part of t's resource (t.0) is moved into the value being prepared for r"], &[]);
     geo10_pin("break_field_out_1280", "m@L48:dot",
-        &["If the loop ends through the `break` at L48, part of m's resource (m.name) is moved to r"], &[]);
+        &["If the loop ends through the `break` at L48, part of m's resource (m.name) is moved into the value being prepared for r"], &[]);
     geo10_pin("break_field_out_1280", "b@b20_p1@L84:dot",
         &["moving the contents does not move the Box; any allocation it still owns is freed when the Box is dropped",
-          "If the loop ends through the `break` at L84, part of b's resource (b.name) is moved to r"], &[]);
+          "If the loop ends through the `break` at L84, part of b's resource (b.name) is moved into the value being prepared for r"], &[]);
     geo10_pin("break_out_after_move_1156", "k@L13:dot",
         &["If the loop ends through the `break` at L13, k's resource is moved into the loop's value; found is initialized with it when the loop ends"], &[]);
     geo10_pin("wt1_destructuring_lets", "p@b13_p1@L52:dot", &["p acquires ownership of a resource"], &[]);
@@ -80197,4 +80201,104 @@ fn txfix29_receipt_in_one_arm_names_its_path() {
     let svg = run_with_local_backend("field_repoint_call_alternatives").timeline_panel_string();
     check_review_tip(&svg, "h.r@L11:dot", &["On the If path: the value being prepared for field r of h receives the value returned by pick"],
         &["The value being prepared for field r of h receives the value returned by pick"]);
+}
+
+// r57k6. The destination of an arrow can be a future binding. Check
+// both the information that survives staging and the premature claim.
+fn r57k6_pin(fixture: &str, must_contain: &str, must_not_contain: &str) {
+    let tips = txfix19_tips(fixture);
+    assert!(!tips.iter().any(|s| s.contains(must_not_contain)), "{fixture} still says {must_not_contain}");
+    assert!(tips.iter().any(|s| s.contains(must_contain)), "{fixture} missing {must_contain}\n{tips:#?}");
+}
+
+#[test]
+fn r57k6_e1_projected_destination_is_pending() {
+    // The two String temporaries move into User only at L14.
+    r57k6_pin("book/c5_01_struct_field_read", "the value being prepared for user1.username",
+        "Move from String::from to user1.username");
+}
+
+#[test]
+fn r57k6_e1_pending_scrutinee_keeps_whole_borrow() {
+    // The reference is created on L22. Its binding is on L23,
+    // and picking the first field doesn't narrow the original loan.
+    r57k6_pin("geometry_1907/rv3_1907_2711_25_arrow_along_leg",
+        "once bound, x2 points to tp.0, but the borrow is of all of tp, which stays borrowed while x2 is in use",
+        "Immutable borrow from tp to x2");
+}
+
+#[test]
+fn r57k6_a2_branch_builds_a_wrapper() {
+    // Wrap(H(&a)) is the arm result. Only the inner field holds &a.
+    r57k6_pin("rv3_1916_drop_holder_field", "a reference supplied by this branch, stored in h.0.0",
+        "borrowed by this branch's value, which is stored in h.0.0");
+}
+
+#[test]
+fn r57k6_e2_loop_parts_have_their_own_types() {
+    // Reusing (x, n) after destructuring is E0382. Only n is Copy.
+    r57k6_pin("loop_break_value_cond_receivers", "part of the loop's value for m is a copyable value",
+        "the loop's value is a copyable value; a and m");
+}
+
+#[test]
+fn r57k6_e3b_only_yielded_items_move() {
+    // The irrefutable pattern moves the first item. Break drops the iterator.
+    r57k6_pin("edition2024/irrefutable_iflet_inline_995", "Move from each yielded element of v to s",
+        "Move from each element of v to s");
+}
+
+#[test]
+fn r57k6_f2_copy_while_lent() {
+    // Whole-array reads compile to copy _1 even while arr[0] is borrowed.
+    r57k6_pin("borrow_elem_vec_of_refs_894", "you can copy arr but can't change it as a whole",
+        "can't change or move arr as a whole");
+}
+
+#[test]
+fn r57k6_f4_reference_constant() {
+    // NAME is &str. &NAME would be &&str.
+    r57k6_pin("ref_static_lender", "c is a shared reference to what NAME points to",
+        "c is a shared reference to NAME");
+}
+
+#[test]
+fn r57k6_f4_constant_replacement() {
+    // k already holds 0 at the preceding println!.
+    r57k6_pin("const_static_read", "k is assigned the constant LIMIT", "k is initialized with the constant LIMIT");
+}
+
+#[test]
+fn r57k6_f7_shadowed_closure_receiver() {
+    // FnOnce::call_once takes the closure at L41. The L39 closure drops uncalled.
+    r57k6_pin("shadow_matrix_closures", "t receives the value returned by g₂", "t receives the value returned by g.");
+}
+
+#[test]
+fn r57k6_f9_possible_first_assignment() {
+    // Reading r just before the inner assignment gives E0381.
+    r57k6_pin("rv3_issues/1710_borrow_join_uncorrelated", "r is assigned a reference", "r is given another reference");
+}
+
+#[test]
+fn r57k6_f9_same_loan() {
+    // _3 = copy _2, then _2 = move _3. The loan still comes from L10.
+    let svg = run_with_local_backend("reassign_same_loan_1497_1517").timeline_panel_string();
+    forbid_on(&svg, "r@L11:dot", &["r is assigned a new reference", "r is given another reference"]);
+    check_review_tip(&svg, "r@L11:dot", &["r is assigned a reference", "r is a shared reference to s"], &[]);
+}
+
+#[test]
+fn r57k6_f11_distinct_bindings() {
+    // debug a => _5 and debug a => _10, with different array lengths.
+    r57k6_pin("pattern_binding_identity", "distinct variables named a, declared on lines 3 and 8",
+        "a new variable named a, declared on lines 3 and 8");
+}
+
+#[test]
+fn r57k6_e1_pending_field_keeps_payload() {
+    // Some takes the String temporary before Holder takes the Option.
+    r57k6_pin("rtfix1_rt16_method_option_mut_chain",
+        "The value returned by String::from is moved into the value being prepared for the Some payload of holder.item",
+        "The value returned by String::from is moved into the Some payload of holder.item");
 }

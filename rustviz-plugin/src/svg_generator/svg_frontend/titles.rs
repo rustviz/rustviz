@@ -32,6 +32,7 @@ pub(crate) trait ColumnIndex {
 /// Model inputs for stroke and cell titles.
 pub(crate) struct SideFacts<'a> {
     pub unreached_value: bool,
+    pub pending: Option<&'a dyn Fn(&crate::facts::PlaceId) -> bool>,
     /// Fallback owner/closure title for a given `State` and whether to use the row.
     pub fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     /// RV3: the calls the compiler's desugaring makes in the body (`index`,
@@ -68,6 +69,7 @@ impl<'a> SideFacts<'a> {
     ) -> Self {
         Self {
             unreached_value,
+            pending: None,
             fallback_owner_title,
             protocol_calls: None,
             call_result_holder: None,
@@ -195,7 +197,7 @@ pub(crate) fn planned_segment<'a>(
             Some((state, hover_messages::state_maybe_init(rap.name(), cell)))
         }
         Ok(cell) if rap.is_ref() => {
-            Some(reference_segment(&state, rap, table, function, Some(cell), columns))
+            Some(reference_segment(&state, rap, table, function, Some(cell), columns, side))
         }
         // A closure moved on some paths only (an FnOnce call in one branch):
         // say so, and what it owns on the paths that keep it.
@@ -1067,7 +1069,8 @@ pub(crate) fn part_loan_state<'a>(
                         .and_then(|cell| cell.reference_type)
                         .is_some_and(|kind| !kind.mutable))
         });
-        let shown = holder.and_then(|h| display_place(fn_line, h, lent.holder_place.as_ref(), columns));
+        let shown = holder.and_then(|h| display_place(fn_line, h, lent.holder_place.as_ref(), columns))
+            .filter(|_| !lent.holder_place.as_ref().is_some_and(|p| side.pending.is_some_and(|f| f(p))));
         let place = loan.projected.as_ref().map_or_else(
             || hover_messages::part_name_html(&part_display_name(fn_line, col, &loan.lender, columns)),
             hover_messages::projected_place_html,
@@ -1110,7 +1113,8 @@ pub(crate) fn part_loan_state<'a>(
         }
     });
     let mut title =
-        hover_messages::state_part_lent(&teaching, col, &reason, strongest == 2, behind_ref, moved);
+        hover_messages::state_part_lent(&teaching, col, &reason, strongest == 2, behind_ref, moved,
+            table.column_value_type(fn_line, &cell.place).is_some_and(|ty| ty.copy));
     if let Some((h, sources)) = cell
         .may_lend
         .then(|| {
@@ -1167,6 +1171,7 @@ pub(crate) fn reference_segment(
     function: Option<FunctionStart>,
     cell: Option<&Cell>,
     columns: &impl ColumnIndex,
+    side: &SideFacts<'_>,
 ) -> (State, String) {
     use crate::facts::schema::{Lent, ReferenceTarget::*};
     use hover_messages::{LentPlace, LentTo};
@@ -1382,8 +1387,10 @@ pub(crate) fn reference_segment(
             }
         }
         if let Some(h) = named.filter(|_| !names_borrower) {
+            let pending = columns.places(function.body, h).iter().any(|p| side.pending.is_some_and(|f| f(p)));
+            let through = if pending { "the value being prepared for " } else { "" };
             title.push_str(&format!(
-                ". The borrow checker tracks this borrow through {}",
+                ". The borrow checker tracks this borrow through {through}{}",
                 styled_name_html(h.name())
             ));
             if h.is_ref() && !h.is_mutref() {
