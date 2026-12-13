@@ -80131,3 +80131,37 @@ fn txfix29_receipt_in_one_arm_names_its_path() {
     check_review_tip(&svg, "h.r@L11:dot", &["On the If path: the value being prepared for field r of h receives the value returned by pick"],
         &["The value being prepared for field r of h receives the value returned by pick"]);
 }
+
+// geo12 (maintainer decision 12-13): an arm that leaves with the place's
+// value gets its own fork. Book m_08: in `pick`, `if flag { return s; }`
+// moves s into the return place on the arm's path (MIR bb1[0] `_0 = move
+// _2`, then the edge to the return), so on that path s's line ends at L3;
+// on the path where flag is false s is still the owner and is dropped at the
+// end of pick (L6). Base drew the L3 move to the caller as a dot on the one
+// line that went on as owner ("moved, then still owned"); now the dot is at
+// the end of an exit stub that leaves the line at L3, and the line goes on.
+#[test]
+fn geo12_return_of_owned_value_forks_its_lane() {
+    let svg = run_with_local_backend("book/m_08_early_return_string").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("well-formed SVG");
+    let marks: Vec<(String, roxmltree::Node)> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some())
+        .map(|n| (common::svg::labelled_id(n), n)).collect();
+    let num = |n: &roxmltree::Node, a: &str| n.attribute(a).and_then(|v| v.parse::<f64>().ok());
+    let stub: Vec<&roxmltree::Node> = marks.iter().filter(|(id, n)| id.starts_with("s@L3:branch_line:") && n.attribute("data-rv-exit-stub") == Some("true"))
+        .map(|(_, n)| n).collect();
+    assert!(!stub.is_empty(), "s's lane forks at L3: an exit stub leaves the line there; s marks: {:?}",
+        marks.iter().filter(|(id, _)| id.starts_with("s@L")).map(|(id, _)| id).collect::<Vec<_>>());
+    let (_, dot) = marks.iter().find(|(id, _)| id.starts_with("s@L3:dot:exit_path_move")).expect("the move to the caller at L3");
+    let tip = dot.attribute("data-tooltip-text").unwrap_or_default();
+    assert!(tip.contains("resource is moved to the caller"), "{tip}");
+    let (cx, cy) = (num(dot, "cx").expect("dot cx"), num(dot, "cy").expect("dot cy"));
+    // The stub ends at the exit's dot...
+    assert!(stub.iter().any(|l| num(l, "x2").is_some_and(|x| (x - cx).abs() < 3.0) && num(l, "y2").is_some_and(|y| (y - cy).abs() < 3.0)),
+        "the stub ends at the L3 move dot ({cx}, {cy})");
+    // ...which is off the line that goes on as owner on the path where flag
+    // is false, to the drop at the end of pick.
+    let trunk = marks.iter().find(|(id, _)| id.starts_with("s@L3-4:line:full_privilege")).map(|(_, n)| *n).expect("s's line goes on past L3");
+    let trunk_x = trunk.descendants().find_map(|l| num(&l, "x1")).expect("trunk x");
+    assert!((trunk_x - cx).abs() > 5.0, "the move dot is off the line that goes on (dot x {cx}, line x {trunk_x})");
+    assert!(marks.iter().any(|(id, _)| id.starts_with("s@L6:dot:owner_go_out_of_scope")), "s is dropped at the end of pick on the other path");
+}
