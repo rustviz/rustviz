@@ -4963,6 +4963,42 @@ fn first_receipt_below(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<
 /// scrutinee (`if let Some(x) = v.get(0)`, a `match`) or a `let … else`:
 /// it keeps the borrow only if its pattern matches, which its own clause
 /// says, so the lend isn't simply "by" it.
+/// sp3 (P1): the path on which `receiver` gets, on `row`, what an effect at
+/// `from` made: the committed switch edges that dominate its receipt (its
+/// `Init` on the row, `required_arms`) and don't dominate `from`. A
+/// pattern's binding fed by a scrutinee made on its row, `if let Some(l) =
+/// n.leaf.as_mut()`: the call borrows n.leaf on both edges of the test,
+/// and l keeps the loan only where `Some(l)` matches. None where every
+/// receipt is on all of `from`'s paths, or its receipts' paths differ.
+/// The arms of `arms` the student wrote and the paths name (not a macro's
+/// branch, nor a loop's head test).
+fn labelled_arms(body: &SingleBody, arms: &[(BranchId, usize)]) -> Leg {
+    Leg(arms.iter().filter(|(br, _)| body.path_labels.contains_key(br) && !body.macro_branches.contains(br) && !body.loop_heads.contains_key(br))
+        .cloned().collect())
+}
+
+fn receipt_leg(body: &SingleBody, receiver: &crate::facts::draw_model::PlaceModel, row: usize, from: Location) -> Option<Leg> {
+    let trunk = Leg::default();
+    let own = body.required_arms.get(&from.block).unwrap_or(&trunk);
+    let legs: BTreeSet<Leg> = receiver.boundaries.iter()
+        .filter(|o| o.row == row && o.effects.contains(&Fx::Init))
+        .filter_map(|o| o.at)
+        .map(|at| labelled_arms(body, &body.required_arms.get(&at.block).unwrap_or(&trunk).0.iter()
+            .filter(|arm| !own.0.contains(arm)).cloned().collect::<Vec<_>>()))
+        .collect();
+    let [leg] = &legs.into_iter().collect::<Vec<_>>()[..] else { return None };
+    (!leg.0.is_empty() && !leg_path_labels(body, leg).is_empty()).then(|| leg.clone())
+}
+
+/// sp3 (P1): `receipt_leg` as words after the receiver's name, "on the If
+/// let path" (`path_phrase`'s words, its code as code).
+fn receipt_words(body: &SingleBody, receiver: &PlaceId, row: usize, from: Location) -> Option<PlacePhrase> {
+    let leg = receipt_leg(body, body.model.place_at(receiver)?, row, from)?;
+    let labels = leg_path_labels(body, &leg).join(" / ");
+    let words = crate::svg_generator::hover_messages::the_arm_path(&labels, |s| if s.contains('`') { s.to_owned() } else { format!("`{s}`") });
+    Some(PlacePhrase::plain("on ").with(PlacePhrase::from_backticks(&words)))
+}
+
 fn pattern_row(body: &SingleBody, row: usize, keeper: &PlaceId) -> bool {
     body.branches.values().any(|(fork, _)| *fork == Some(row))
         || body.let_else_stores.iter().any(|s| body.model.place_at(keeper).is_some_and(|p| p.locals.contains(&s.local)))
@@ -5190,6 +5226,14 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         "holds" => format!("The referent, {destination}, holds {source}"),
         _ => format!("Move from {source} to {destination}"),
     };
+    // (sp3 P1: a pattern's binding gets the value only where its pattern
+    // matches, `if let (q, (Some(y), _)) = (d, (e, f))`: on the source's
+    // side the value moves into the scrutinee on every edge of the test.)
+    let base_text = match destination_local.filter(|_| transfer.source_side && matches!(transfer.how, "move" | "copy"))
+        .and_then(|d| receipt_words(body, &PlaceId::local(d), transfer.row, transfer.at)) {
+        Some(words) => format!("{base_text}; {} gets it only {}", transfer.destination_phrase.to_html(), words.to_html()),
+        None => base_text,
+    };
     // (D46.2: past a call that never returns, `NeverReturning`, the
     // transport never happens; the borrow checker still checks it.)
     if body.model.never_returning.cuts_transfer(transfer) {
@@ -5283,9 +5327,16 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         // the loop, `if n == 6 { …; break j; }`: its code runs only on the
         // pass that ends the loop, which the column's line doesn't show
         // where the place isn't divided there; its label stays.)
+        let stated = |branch: &BranchId, arm: usize| exit.is_some() || unlabeled || !inside(branch, arm) || body.model.loop_exit_arms.contains(&(branch.clone(), arm));
+        // (sp3 D2: a path that is stated at all is stated whole: an earlier
+        // `if` skipped, `if x > 2 { …; break; }`, and the arm whose rows
+        // enclose the transfer, `if x > 1 { let m = x; … }`: "If `x > 2` is
+        // false" alone says the copy runs whenever that test fails.)
+        let whole = arms.iter().any(|(branch, arm)| alternative(branch, *arm).is_some()
+            || stated(branch, *arm) && body.arm_labels.get(branch).and_then(|l| l.get(*arm)).is_some());
         let labels: Vec<_> = arms.iter()
             .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
-                (exit.is_some() || unlabeled || !inside(branch, *arm) || body.model.loop_exit_arms.contains(&(branch.clone(), *arm)))
+                (whole || stated(branch, *arm))
                     .then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
             .collect();
         if !labels.is_empty() {
@@ -9049,6 +9100,18 @@ fn stroke_title_inner(
                 && !place.boundaries.iter().any(|b| b.staged == Some(sb) && b.row == row);
             let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init,
                 body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty()));
+            // (sp3 V: a stroke that carries one arm's value past rows of
+            // the branch's other arms, which leave it without a value, `Err(_)
+            // => continue`: the value is on the producing arm's path alone,
+            // the arm that dominates its MIR store.)
+            let producers: BTreeSet<Leg> = place.boundaries.iter().filter(|b| b.staged == Some(sb))
+                .filter_map(|b| b.at).map(|at| labelled_arms(body, body.required_arms.get(&at.block).map_or(&[][..], |l| &l.0[..]))).collect();
+            let title = match &producers.into_iter().collect::<Vec<_>>()[..] {
+                [producer] if sb.init == crate::facts::draw_model::LetInit::Branch && !producer.0.is_empty() && !producer.0.iter().all(|arm| leg.0.contains(arm))
+                    && producer.0.last().and_then(|arm| body.model.arm_rows.get(arm)).is_some_and(|&(lo, hi)| row < lo || hi < row)
+                    && !leg_path_labels(body, producer).is_empty() => lead_with_path(body, producer, &title),
+                _ => title,
+            };
             if preparing && !dead && sb.init == crate::facts::draw_model::LetInit::Block {
                 return format!("Once computed, {}", lower_first(&title));
             }
@@ -11042,9 +11105,14 @@ impl<'a> Ctx<'a> {
                 Some(to) if self.into_loop_endpoint(b.row, to) || into_loop(self.body, r) => Some(format!("into {}", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER)),
                 Some(_) if called_as_fn => part.as_ref().map(|p| format!("into the call {} and consumed", styled_name_html(&format!("{}()", p.to_plain())))),
                 Some(to) if r.preparing || r.staged_binding.is_some() =>
-                    endpoint_destination_phrase(&self.body.model, to).map(|d| format!("into the value being prepared for {}", d.to_html())),
-                Some(to) => self.argument_part(r).or_else(|| endpoint_destination_phrase(&self.body.model, to))
-                    .map(|d| format!("to {}", d.to_html())),
+                    endpoint_destination_phrase(&self.body.model, to).map(|d| format!("into the value being prepared for {}{}", d.to_html(),
+                        self.move_receipt(b.row, r, to).map(|w| format!("; {} gets it only {}", d.to_html(), w.to_html())).unwrap_or_default())),
+                // (sp3 P1: a pattern's binding that gets the part only where
+                // its pattern matches: the part moves out on every edge.)
+                Some(to) => match (self.argument_part(r), endpoint_destination_phrase(&self.body.model, to), self.move_receipt(b.row, r, to)) {
+                    (None, Some(d), Some(words)) => Some(format!("out; {} gets it only {}", d.to_html(), words.to_html())),
+                    (arg, dest, _) => arg.or(dest).map(|d| format!("to {}", d.to_html())),
+                },
             };
             let item = (part, to);
             if !out.contains(&item) { out.push(item); }
@@ -11235,6 +11303,18 @@ impl<'a> Ctx<'a> {
     /// holders (the facts' `a|b`) as "a or b".
     /// The places that keep the references of `loans`: the loans' direct
     /// holders that are places (not the calls a reference passes through).
+    /// sp3 (P1): `receipt_words` for the destination column `to` of the
+    /// transfer record `r` on `row`.
+    fn move_receipt(&self, row: usize, r: &crate::facts::draw_model::ArrowRecord, to: &Endpoint) -> Option<PlacePhrase> {
+        receipt_words(self.body, self.body.model.endpoint_column(to)?, row, r.at?)
+    }
+
+    /// sp3 (P1): where `loans` are issued, when that is one MIR location.
+    fn loans_issue(&self, loans: &BTreeSet<usize>) -> Option<Location> {
+        let issues: BTreeSet<Location> = loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)?.issue).collect();
+        (issues.len() == 1).then(|| issues.first().copied()).flatten()
+    }
+
     fn keepers_phrase(&self, row: usize, loans: &BTreeSet<usize>) -> Option<PlacePhrase> {
         let mut parts: Vec<PlacePhrase> = Vec::new();
         for l in loans {
@@ -11245,9 +11325,16 @@ impl<'a> Ctx<'a> {
             // copied on to hold it only later.)
             if let Some(part) = info.first_direct_holder().into_iter().chain(&info.via_call).find_map(|h| {
                 let phrase = info.place_phrase(h)?.clone();
-                Some(if !h.projection.is_empty() && self.body.model.place_at(h).is_some_and(|p| staged_at(p, row)) {
+                let mut phrase = if !h.projection.is_empty() && self.body.model.place_at(h).is_some_and(|p| staged_at(p, row)) {
                     PlacePhrase::lead("the value being prepared for ", phrase)
-                } else { phrase })
+                } else { phrase };
+                // (sp3 P1: a binding that keeps it only on some of the
+                // paths through the loan's issue.)
+                if let Some(words) = info.issue.and_then(|at| receipt_words(self.body, h, row, at)) {
+                    phrase.push_plain(" ");
+                    phrase.extend(words);
+                }
+                Some(phrase)
             }) {
                 if !parts.contains(&part) { parts.push(part); }
             }

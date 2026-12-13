@@ -3208,6 +3208,19 @@ fn finalize_arrow_event_and_notes<'b>(
             paths.insert(id, crate::svg_generator::hover_messages::on_arm_path(label, styled_name_html));
         }
     }
+    // (sp3 P1: into a pattern's binding that gets it only where its
+    // pattern matches, the scrutinee made on the row on every edge of the
+    // test, `if let (q, (Some(y), _)) = (d, (e, f))`: the arrow's path is
+    // the binding's.)
+    if !to_fn && !paths.contains_key(&id) && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }) {
+        let receiver = match arrow { Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } => body.model.endpoint_column(to), _ => None };
+        let froms: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).collect();
+        if let (Some(place), Some(&from), 1) = (receiver.and_then(|p| body.model.place_at(&p)), froms.first(), froms.len()) {
+            if let Some(leg) = receipt_leg(body, place, row, from) {
+                paths.insert(id, path_lead(body, &leg));
+            }
+        }
+    }
     let ats: BTreeSet<Location> = recs.iter().filter_map(|r| r.at.clone()).collect();
     bctx.moved_into_call.extend(moved.iter().cloned());
     if call_to_call {
