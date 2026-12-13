@@ -1323,7 +1323,8 @@ fn attach_column_returns_and_release_notes(
         for &index in &note.ends {
             let end = &body.model.ends[index];
             if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
-                let (text, meta) = apply_cond(format!("Another loan of {target} is still live."), StmtKind::Plain);
+                let live = if end.remaining_maybe { "may still be live" } else { "is still live" };
+                let (text, meta) = apply_cond(format!("Another loan of {target} {live}."), StmtKind::Plain);
                 entry.add_line_meta(text, None, meta);
             }
             // (REL.C3: whose last use or store ends it, `EndWhy`.)

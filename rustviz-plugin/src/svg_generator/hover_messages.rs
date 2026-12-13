@@ -3602,17 +3602,26 @@ fn checked_sentence(unreachable: &[(usize, usize)]) -> String {
 /// path `borrower` gets a new reference (`repoint`: its line, and whether
 /// that is before the write) before it is used again, or isn't used
 /// again (None). Starts with DEAD_LOAN_NOTE_START (see merged_dot_title).
-pub fn event_dot_dead_loan_note(lender: &String, borrower: &String, repoint: Option<(usize, bool)>) -> String {
+/// `unused_after` (txfix28 C084): some of the paths on from here skip the
+/// new reference and don't use `borrower` again, so "paths that skip line
+/// n" would include paths where the lender is free. `lent_on` (txfix28
+/// C011): the write lends `lender` again (`let m2 = &mut s2;`), so it is
+/// still borrowed on this path, only not by `borrower`.
+pub fn event_dot_dead_loan_note(lender: &String, borrower: &String, repoint: Option<(usize, bool)>, unused_after: bool, lent_on: bool) -> String {
     let (x, c) = (styled_name_html(lender), styled_name_html(borrower));
+    let stays = |paths: &str| if lent_on { format!("{c} keeps {x} borrowed only on {paths}") } else { format!("{x} stays borrowed only on {paths}") };
     match repoint {
         Some((n, true)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s borrow of {x} is already over here; {}", stays(&format!("paths that skip line {n}"))
+        ),
+        Some((n, false)) if unused_after => format!(
+            "{DEAD_LOAN_NOTE_START} {c} is either given a new reference on line {n} before it is used again or not used again, so {c}'s borrow of {x} is already over here; {}", stays("the other paths")
         ),
         Some((n, false)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s borrow of {x} is already over here; {}", stays(&format!("paths that skip line {n}"))
         ),
         None => format!(
-            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on the other paths"
+            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s borrow of {x} is already over here; {}", stays("the other paths")
         ),
     }
 }

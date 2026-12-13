@@ -169,6 +169,13 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // after the arms, on the statement's last row.
         if let Some(StatementKind::Assign(..)) = data.statements.get(l.statement_index).map(|s| &s.kind) {
             let hir_id = self.body.location_to_hir_id(l);
+            // (txfix28 C017: and the lowered `let (lhs, _) = rhs` pattern's
+            // own stores, `lhs = move (rhs.0)`, spanned at the `a` they
+            // bind: they run once the right-hand side is done too, so the
+            // temporary's drop after them isn't drawn on the first row.)
+            if let Some(block) = self.assign_desugar_pattern_block(hir_id) {
+                return self.line_hi(block).max(self.line_lo(sp));
+            }
             if let hir::Node::Expr(e @ hir::Expr { kind: hir::ExprKind::Assign(..) | hir::ExprKind::AssignOp(..), .. }) = self.tcx.hir_node(hir_id) {
                 if !e.span.from_expansion() {
                     // (A destructuring assignment `(a, _) = rhs;` is
@@ -223,6 +230,38 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         let trait_id = self.tcx.trait_of_assoc(def_id)?;
         if ![hir::LangItem::Index, hir::LangItem::IndexMut].into_iter().any(|item| self.tcx.is_lang_item(trait_id, item)) { return None; }
         Some(self.raw_row(self.body.terminator_loc(l.block)))
+    }
+
+    /// For a store of the pattern a destructuring assignment lowers to
+    /// (`{ let (lhs, _) = rhs; a = lhs; }`, HIR `LocalSource::AssignDesugar`),
+    /// reached from the pattern's own nodes (not the right-hand side's),
+    /// the lowered block's span, as `assign_desugar_block` gives it.
+    fn assign_desugar_pattern_block(&self, id: hir::HirId) -> Option<Span> {
+        let mut parents = self.tcx.hir_parent_iter(id);
+        match self.tcx.hir_node(id) {
+            hir::Node::LetStmt(l) if matches!(l.source, hir::LocalSource::AssignDesugar) => {}
+            hir::Node::Pat(_) | hir::Node::PatField(_) => loop {
+                match parents.next()? {
+                    (_, hir::Node::Pat(_) | hir::Node::PatField(_)) => {}
+                    (_, hir::Node::LetStmt(l)) if matches!(l.source, hir::LocalSource::AssignDesugar) => break,
+                    _ => return None,
+                }
+            },
+            // (The `lhs` read of the lowered `a = lhs`.)
+            hir::Node::Expr(_) => return match parents.next()? {
+                (_, hir::Node::Expr(e @ hir::Expr { kind: hir::ExprKind::Assign(_, rhs, _), .. })) if rhs.hir_id == id && !e.span.from_expansion() =>
+                    self.assign_desugar_block(e.hir_id),
+                _ => None,
+            },
+            _ => return None,
+        }
+        let block = parents.take(2).find_map(|(_, n)| match n { hir::Node::Block(b) => Some(b), _ => None })?;
+        let assign = block.expr.or_else(|| block.stmts.iter().rev().find_map(|st| match st.kind {
+            hir::StmtKind::Expr(e) | hir::StmtKind::Semi(e) => Some(e),
+            _ => None,
+        }))?;
+        if block.span.from_expansion() { return None; }
+        self.assign_desugar_block(assign.hir_id)
     }
 
     /// For an assignment a destructuring assignment with a conditional

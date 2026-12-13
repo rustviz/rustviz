@@ -118,7 +118,7 @@ impl DropFacts {
             if model.transfers.iter().any(|t| t.source_side && t.staged && t.at == *moved_at && t.local == local
                 && t.proof.destination_component.is_empty() && t.proof.argument.is_none()
                 && (aggregate || model.arrow_records.iter().any(|r| r.at == Some(*moved_at)
-                    && r.staged_binding.is_some()))) {
+                    && (r.staged_binding.is_some() || r.staged_branch_result)))) {
                 preparing.insert((local, name.clone()));
             }
             if aggregate { into_aggregate.insert((local, name.clone())); }

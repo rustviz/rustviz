@@ -1704,6 +1704,7 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
                 test_writes_on_all_paths: writes_on_all_paths && effect_on_every_path(&test_writes),
                 writes_away,
                 entry_own: before == Some(&"own"),
+                entry_some_paths: before == Some(&"maybe"),
             });
         }
         if let Some(mixed) = state.mixed_init.get_mut(name) {

@@ -710,6 +710,10 @@ pub(crate) struct EndOccurrence {
     pub borrowed: Option<PlaceId>,
     /// None means no exact successor cell; it does not mean unrestricted.
     pub remaining: Option<Vec<crate::facts::schema::Lent>>,
+    /// txfix28 C039: some path into that successor cell skips issuing the
+    /// loans `remaining` lists (the cell's `may_lend`): they may be live.
+    #[serde(skip)]
+    pub remaining_maybe: bool,
     pub continuing: Vec<EndPlace>,
     /// The loan ends on this path but is lent again where it joins a path
     /// that still carries it: the carriers there (`edge_truth::continuations`).
@@ -1626,17 +1630,18 @@ pub(super) fn resolve<'tcx>(
     };
 
     let lender = release_lender(tcx, body, bwf, facts, info, at);
-    let remaining = match &lender {
+    let (remaining, remaining_maybe) = match &lender {
         Some(Lender::Column(super::Endpoint::Place(_)) | Lender::Deref(super::Endpoint::Place(_))) => {
             let places: Vec<_> = borrowed.and_then(|place| facts.column(&PlaceId::new(tcx, place))).map(|c| c.place.clone()).into_iter().collect();
             let col = RowPlanColumn { places: &places, synthetic: None };
             table.row_plan_cell(function, col, after).map(|obs| match obs.cell {
-                Ok(c) => c.lent.clone(),
-                Err(c) => c.lent.clone(),
-            })
+                Ok(c) => (c.lent.clone(), c.may_lend),
+                Err(c) => (c.lent.clone(), c.may_lend),
+            }).unzip()
         }
-        _ => None,
+        _ => (None, None),
     };
+    let remaining_maybe = remaining_maybe.unwrap_or(false);
 
     let EndCandidates { candidates, unused_coholders, through_result } = collect_end_candidates(&ctx, live);
 
@@ -1715,7 +1720,7 @@ pub(super) fn resolve<'tcx>(
 
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), holders, endpoint, lender,
         borrowed: borrowed.map(|p| PlaceId::new(tcx, p)),
-        remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
+        remaining, remaining_maybe, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
         rejoins: continuation.map(|c| c.at.iter().map(|&point| {
             let join = facts.joins.iter().find(|(_, j)| j.at == point);
             Rejoin {

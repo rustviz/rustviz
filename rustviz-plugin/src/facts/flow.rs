@@ -412,10 +412,14 @@ pub(crate) fn encloses_place<'tcx>(prefix: &Place<'tcx>, place: &Place<'tcx>) ->
 }
 
 /// No memory in common: different fields, or different constant indices.
-fn disjoint<'tcx>(a: &Place<'tcx>, b: &Place<'tcx>) -> bool {
+/// `union_base(k)` says the place `a.projection[..k]` is a union's: its
+/// fields share their storage, so two of them overlap (txfix28 C062:
+/// `slots.right = [&b]` writes what `slots.left[0]` reads).
+fn disjoint_unless<'tcx>(a: &Place<'tcx>, b: &Place<'tcx>, union_base: impl Fn(usize) -> bool) -> bool {
     if a.local != b.local { return true; }
-    for (x, y) in a.projection.iter().zip(b.projection.iter()) {
+    for (k, (x, y)) in a.projection.iter().zip(b.projection.iter()).enumerate() {
         match (x, y) {
+            (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) if i != j && union_base(k) => return false,
             (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) if i != j => return true,
             (ProjectionElem::ConstantIndex { offset: i, from_end: false, .. },
                 ProjectionElem::ConstantIndex { offset: j, from_end: false, .. }) if i != j => return true,
@@ -654,6 +658,12 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         state
     }
 
+    /// `disjoint`, with a union's fields overlapping.
+    fn disjoint(&self, a: &Place<'tcx>, b: &Place<'tcx>) -> bool {
+        disjoint_unless(a, b, |k| Place { local: a.local, projection: self.tcx.mk_place_elems(&a.projection[..k]) }
+            .ty(self.body, self.tcx).ty.is_union())
+    }
+
     /// One definition's effect: it kills what it overwrites and leaves a
     /// hole in what it overwrites part of.
     fn apply(&self, state: &mut BTreeSet<Reach>, def: usize) {
@@ -661,7 +671,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let old = std::mem::take(state);
         for (d, mut holes) in old {
             let other = self.defs[d].place;
-            if other.local != place.local || disjoint(&other, &place) {
+            if other.local != place.local || self.disjoint(&other, &place) {
                 state.insert((d, holes));
             } else if encloses(&place, &other) {
                 // Overwritten as a whole.
@@ -684,11 +694,11 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let mut out = Vec::new();
         for (d, holes) in state {
             let def = &self.defs[d];
-            if def.place.local != place.local || disjoint(&def.place, &place) { continue; }
+            if def.place.local != place.local || self.disjoint(&def.place, &place) { continue; }
             if !encloses(&def.place, &place) { return Err(Unknown::Partial(def.at)); }
             // Shadowed on this path by a later store into an enclosing part.
             if holes.iter().any(|&h| encloses(&self.defs[h].place, &place)) { continue; }
-            if let Some(&h) = holes.iter().find(|&&h| !disjoint(&self.defs[h].place, &place)) {
+            if let Some(&h) = holes.iter().find(|&&h| !self.disjoint(&self.defs[h].place, &place)) {
                 return Err(Unknown::Partial(self.defs[h].at));
             }
             out.push(d);
@@ -714,7 +724,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             P::Edge { from, to } => self.state_on_edge(from.block, to.block)?,
         };
         let mut out: Vec<(Location, DefKind)> = state.into_iter().map(|(d, _)| &self.defs[d])
-            .filter(|def| def.place.local == place.local && !disjoint(&def.place, &place))
+            .filter(|def| def.place.local == place.local && !self.disjoint(&def.place, &place))
             .map(|def| (def.at, def.kind)).collect();
         out.sort();
         out.dedup();

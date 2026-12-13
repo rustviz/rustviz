@@ -1480,7 +1480,13 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             let via = if is_ref { format!("through {n}") } else { format!("to {}", styled_name_html(named.as_deref().unwrap_or(column_name))) };
             let callee = styled_name_html(endpoint_callee(&body.model, holder).unwrap_or(&to_name));
             let (how, access) = if kind.exclusive() { ("mutable", "read or write") } else { ("shared", "read") };
-            let reborrow = if kind.exclusive() && is_ref { format!(" (mutable reborrow — {n} can't be used while the reborrow is live)") } else { String::new() };
+            // (txfix28 C067: a two-phase borrow is only reserved until the
+            // call starts: `r.len()` in `r.push(r.len())` reads through r
+            // in between, as the borrow checker allows.)
+            let two_phase = loans.iter().filter_map(|&l| vd.state_table.loan(body.function, l)).any(|i| i.two_phase);
+            let reborrow = if kind.exclusive() && is_ref && two_phase {
+                format!(" (mutable reborrow — until {callee} is called, {n} can still be read; after that, {n} can't be used while the reborrow is live)")
+            } else if kind.exclusive() && is_ref { format!(" (mutable reborrow — {n} can't be used while the reborrow is live)") } else { String::new() };
             call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {callee} is called at L{} and may {access} through it{reborrow}", crate::row_space::shown_line(call_row)));
         }
     }

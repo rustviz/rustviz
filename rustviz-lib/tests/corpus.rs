@@ -26675,7 +26675,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // it's on the write's dot.
         must_contain: &[
             "On this path r8 isn't used again, so r8's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
-            "On this path r9 isn't used again, so r9's borrow of s9 is already over here; s9 stays borrowed only on the other paths",
+            // (txfix28 C011: `let m9 = &mut s9; m9.push('!');` keeps s9
+            // borrowed on this path, by m9: only r9's borrow is over.)
+            "On this path r9 isn't used again, so r9's borrow of s9 is already over here; r9 keeps s9 borrowed only on the other paths",
         ],
         must_not_contain: &[
             "s8's resource is mutably borrowed; s8 can't be used until the borrow ends",
@@ -35702,8 +35704,11 @@ fn two_ends_one_line_first_names_other_1440() {
 fn dead_loan_note_on_write_row_1443() {
     let rv = run_with_local_backend("dead_loan_note_row_1443");
     let timeline = rv.timeline_panel_string();
-    for (r, s, m) in [("r8", "s8", "m8"), ("r9", "s9", "m9")] {
-        let note = format!("On this path {r} isn't used again, so {r}'s borrow of {s} is already over here; {s} stays borrowed only on the other paths");
+    // (txfix28 C011: m9 is used at L51, so its loan keeps s9 borrowed on
+    // this path; only r9 keeps it borrowed on the other paths. m8 is never
+    // used, its loan ends on its own row: s8 is free on this path.)
+    for (r, s, m, stays) in [("r8", "s8", "m8", "s8 stays borrowed"), ("r9", "s9", "m9", "r9 keeps s9 borrowed")] {
+        let note = format!("On this path {r} isn't used again, so {r}'s borrow of {s} is already over here; {stays} only on the other paths");
         let lend = format!("{s}'s resource is mutably borrowed by {m}; {s} can't be used while the borrow is live");
         // The renderer writes the note as a second sentence of the lend clause.
         let (at_note, at_write) = (dots_where(&timeline, |l| l.iter().any(|t| t.contains(&note))), dots_where(&timeline, |l| l.iter().any(|t| t.contains(&lend))));
@@ -55620,7 +55625,9 @@ fn loop_result_comes_from_selected_break_1884() {
             &[&format!("On the Else path, if c is false and the loop ends through the `break` at L{exit}:C35, the loop's value mutably borrows *{slot}")],
             &["the branch that breaks out", "On the Else and If paths"]);
         check_review_tip(&svg, &format!("{slot}@L{exit}:dot:"),
-            &[&format!("On the Else path: the resource {slot} points to is mutably borrowed by r through {slot}"), "can't be used while the borrow is live."],
+            // (txfix28 C045: r doesn't exist until the `let` finishes, L14 /
+            // L23: the loop's value, being prepared for r, takes the borrow.)
+            &[&format!("On the Else path: the resource {slot} points to is mutably borrowed by the value being prepared for r through {slot}"), "can't be used while the borrow is live."],
             &["the branch that breaks out"]);
     }
 }
@@ -77222,7 +77229,9 @@ fn txfix10a_10_let_chain_repoint_without_post_join_use_not_only_until_join() {
 #[test]
 fn txfix10b_c1_reassign_branch_value_no_move_on_else() {
     cn2_pin("reassign_branch_value_1010", "y@L52:dot",
-        &["On the If path: y's resource is moved to y.",
+        // (txfix28 C003: y moves into the branch result; the assignment
+        // to y runs after the join, `y = if c { y } else { m };`.)
+        &["On the If path: y's resource is moved into the branch result. The assignment to y takes place after the branches join.",
           "On the Else path: y acquires ownership of a resource."],
         &["On the Else path: y's resource is moved"]);
 }
@@ -78028,8 +78037,13 @@ fn vfix14c_nc13_undivided_reference_says_the_arm_path() {
     // `r.push('a')` at L12 compiles, so no other path uses u. An earlier
     // version of this fix read the liveness before the switch and said u
     // "is still used on another path" here.)
-    cn2_pin("rv3_issues/1648_match_reborrow_inner_if_reads", "u@L9-10:line", &["u is a shared reference"],
-        &["still used on another path"]);
+    // (txfix28: the forbidden text is checked on that stroke, L9-10, after
+    // the inner `if d` joins. Inside it, u@L6-7 on the `1 / If` path may
+    // say it: the Else arm below still uses u, `u.len()` at L8.)
+    cn2_pin("rv3_issues/1648_match_reborrow_inner_if_reads", "u@L9-10:line", &["u is a shared reference"], &[]);
+    let svg = run_with_local_backend("rv3_issues/1648_match_reborrow_inner_if_reads").timeline_panel_string();
+    forbid_on(&svg, "u@L9-10:line", &["still used on another path"]);
+    forbid_on(&svg, "u@L8-9:line", &["still used on another path"]);
 }
 
 // vfix14c NC14 (ver14 n16): `inner` is bound only in the `Expr::Neg` arm;
@@ -79846,4 +79860,150 @@ fn txfix27_return_from_a_chain_part_is_conditional() {
         assert!(tips.iter().any(|t| *t == format!("{test}{said}")), "{fixture}: {tips:?}");
         assert!(!tips.iter().any(|t| t == said), "{fixture}: {tips:?}");
     }
+}
+
+// txfix28 (Astra v5 flags on intR55): one pin per class fixed.
+
+// C002 / C003 / C045 / C064: a value stored in a binding's slot before
+// its `let` (or its assignment, `u = if c { .. }`) finishes is the value
+// being prepared for it: the binding doesn't exist yet (E0425 naming it
+// inside its own initializer). MIR: `let r1 = match &o1 { Some(x1) => x1,
+// .. }` copies x1 into r1's slot in the arm; `u = if c { let x = a; x }
+// else { b }` moves x into the branch result `_5`, which `_4 = move _5`
+// stores in u only after the join (`StorageDead(x)` comes first).
+#[test]
+fn txfix28_value_being_prepared_isnt_the_binding() {
+    let svg = run_with_local_backend("arm_ref_binding_value_1327").timeline_panel_string();
+    check_review_tip(&svg, "x1@L9:dot", &["x1 stops using its shared reference after passing it to the value being prepared for r1"],
+        &["after passing it to r1;"]);
+    let svg = run_with_local_backend("assign_branch_value_1006").timeline_panel_string();
+    check_review_tip(&svg, "x@L27:dot", &["x's resource is moved into the branch result. The assignment to u takes place after the branches join"],
+        &["x's resource is moved to u"]);
+    check_review_tip(&svg, "x@L28:dot", &["its value was moved into the value being prepared for u at L27"], &["its value was moved to u at L27"]);
+    let svg = run_with_local_backend("labeled_block_value_1134").timeline_panel_string();
+    check_review_tip(&svg, "h@L49:dot", &["h's resource is immutably borrowed by the value being prepared for r"], &["immutably borrowed by r;"]);
+    check_review_tip(&svg, "k@L51:dot", &["k's resource is immutably borrowed by the value being prepared for r"], &["immutably borrowed by r;"]);
+    // (`let mut r = if make { &Spy(..) } else { &other };`: the else arm's
+    // segment, on the `let`'s last row, before the join makes r.)
+    let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
+    let tips = rv_elements(&svg, "other@L86-87:branch_line");
+    assert!(tips.iter().any(|(_, t, ..)| t.contains("other stays borrowed while the value being prepared for r is in use")), "{tips:?}");
+    forbid_on(&svg, "other@L86-87:branch_line", &["r holds a shared borrow"]);
+}
+
+// C084 / C011: the dead-loan note's reason. C084: after `x.push('x')` (L4)
+// r is given `&y` on line 6 only if d; if not, r is never used again (MIR
+// `switchInt(move _9) -> [0: bb7, otherwise: bb3]`, bb7 skips `_5 = move
+// _10`), so not every path that skips line 6 keeps x borrowed. C011: the
+// write is `let m2 = &mut s2;`, whose loan is live to `m2.push` (L30), so
+// s2 is still borrowed on this path, by m2 (E0502 for `&s2` after it).
+#[test]
+fn txfix28_dead_loan_note_names_what_ends() {
+    let svg = run_with_local_backend("rv3_issues/1796_dead_loan_maybe_reassign").timeline_panel_string();
+    check_review_tip(&svg, "x@L4:dot", &["r is either given a new reference on line 6 before it is used again or not used again"],
+        &["x stays borrowed only on paths that skip line 6"]);
+    let svg = run_with_local_backend("branch_legs_table_review_1866").timeline_panel_string();
+    check_review_tip(&svg, "s2@L29:dot", &["m keeps s2 borrowed only on the other paths"], &["s2 stays borrowed only on the other paths"]);
+}
+
+// C039: the other loan of guard_t at L15 is the guard's (L13), made only
+// where k == 0 and the guard ran (MIR `switchInt(copy _1) -> [0: bb6,
+// otherwise: bb5]`; bb5 reaches the `_` arm without `_14 = &_3`).
+#[test]
+fn txfix28_another_loan_on_some_paths_may_be_live() {
+    let svg = run_with_local_backend("guard_stores_borrow_1769").timeline_panel_string();
+    check_review_tip(&svg, "guard_t@L15:dot", &["This borrow ends, but another loan of guard_t may still be live"],
+        &["another loan of guard_t is still live"]);
+}
+
+// C067: `r.push(\n r.len()\n)`: the `&mut *r` for push is two-phase (MIR
+// `_6 = &mut (*_4)` then `_8 = &(*_4)` for len before push), so r can be
+// read until push is called.
+#[test]
+fn txfix28_two_phase_reborrow_allows_reads_until_the_call() {
+    let tips = timeline_tooltips(&run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("push is called at L6 and may read or write through it (mutable reborrow — until push is called, r can still be read")), "{tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("push is called at L6 and may read or write through it (mutable reborrow — r can't be used while the reborrow is live)")), "{tips:?}");
+}
+
+// C069: `ORIGIN.x` copies the i32 field (MIR `_0 = copy ((*_1).0: i32)`;
+// Pt isn't Copy), `PRIMES[0]` one element (`_0 = copy (*_1)[_2]`).
+#[test]
+fn txfix28_static_part_copy_names_the_part() {
+    let tips = timeline_tooltips(&run_with_local_backend("return_element_copy").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.starts_with("ORIGIN.x is copied.")), "{tips:?}");
+    assert!(tips.iter().any(|t| t.starts_with("An element of PRIMES is copied.")), "{tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("ORIGIN's value is copied") || t.contains("PRIMES's value is copied")), "{tips:?}");
+}
+
+// C057: on the inner If path (`if n > 3 { a.push('a'); }`, nested in the If
+// arms of `n > 2` and `n > 1`) m's borrow is over (E0499 for `m.push`
+// after `a.push`); its line goes on for the paths that use m.
+#[test]
+fn txfix28_dead_reference_in_a_nested_arm() {
+    let svg = run_with_local_backend("nested_arm_reads_lender_1520").timeline_panel_string();
+    for id in ["m@L35-37:line", "m@L39-40:line"] {
+        check_review_tip(&svg, id, &["the mutable reference m holds here is not used again"], &["it can read and write the borrowed resource"]);
+    }
+}
+
+// C020: k is moved on one path above (`if c { drop(k); }`), so at L120 /
+// L122 the assignment replaces the value k still holds on the other (MIR:
+// `switchInt(copy _15)` before `drop(_2)`, the drop flag's test).
+#[test]
+fn txfix28_assignment_after_a_maybe_move_initializes_or_replaces() {
+    let svg = run_with_local_backend("edition2024/loop_always_breaks_1467").timeline_panel_string();
+    check_review_tip(&svg, "k@L123:dot", &["on paths where k had no value, it initializes k; on the others, it replaces the value k still held"],
+        &["An assignment initializes k on every path"]);
+}
+
+// C048: `r = first(&v)` runs only in the first arm's guard; at runtime the
+// `None` arm never follows it (r still points to t there), but the
+// borrow checker's imaginary edge from the guard keeps v borrowed (E0502
+// at L18). r never pointed to v on that arm's path.
+#[test]
+fn txfix28_guard_borrow_on_a_later_arm_isnt_a_repoint() {
+    let svg = run_with_local_backend("match_guard_assigns_call_ref_1068").timeline_panel_string();
+    forbid_on(&svg, "v@L17-18:branch_line", &["r no longer points to v"]);
+    // (Control: on the `Some(_)` arm a false guard falls through to, r
+    // did point to t before the guard gave it `first(&v)`.)
+    let tips = rv_elements(&svg, "t@L13-14:branch_line");
+    assert!(tips.iter().any(|(_, t, ..)| t.contains("r no longer points to t")), "{tips:?}");
+}
+
+// C062: a union's fields share storage: `slots.right = [&b]` (MIR
+// `(_3.1: [&String; 1]) = [move _9]`) overwrites what `slots.left[0]`
+// reads (`copy (_3.0: [&String; 1])[_12]`): result points to b, not a.
+#[test]
+fn txfix28_union_fields_overlap() {
+    let tips = timeline_tooltips(&run_with_local_backend("p4_indexed_review").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("result is a shared reference to a")), "{tips:?}");
+}
+
+// C087: `let old = r; r = &b;` (MIR `_4 = copy _3`, `_3 = move _5` with
+// `_5 = &(*_6)`, `_6 = &_2`): from L31 r points to b, not a; old keeps a.
+#[test]
+fn txfix28_stroke_names_no_holder_repointed_inside_it() {
+    let svg = run_with_local_backend("rv3_release_occurrences").timeline_panel_string();
+    check_review_tip(&svg, "a@L29-33:line", &["a stays borrowed while r is in use"], &["r holds a shared borrow"]);
+}
+
+// C072: `t.1 = String::new()` (L169, MIR `(_2.1: String) = move _11`)
+// gives t.1 a value again inside the If arm: from there only t.2 is out.
+#[test]
+fn txfix28_stroke_splits_where_a_moved_part_is_restored() {
+    let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
+    let tips = rv_elements(&svg, "t@L16");
+    assert!(!tips.iter().any(|(_, t, ..)| t.contains("leads from the if branch to where the branches join") && t.contains("t.1 and t.2 were moved out")), "{tips:?}");
+    check_review_tip(&svg, "t@L169-170:branch_line", &["t is partially moved: t.2 was moved out, so t can't be used as a whole"], &["t.1 and t.2 were moved out"]);
+}
+
+// C017: `(a, _) = if c { (make(), make()) } else { .. };` drops the
+// tuple's remaining field when the statement ends (MIR `drop(_5)` spanned
+// 48:5, after `_4 = move (_5.0)`), not where its `if` starts (L44).
+#[test]
+fn txfix28_destructuring_assignment_temporary_drops_at_its_end() {
+    let tips = timeline_tooltips(&run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("At L48: on this path, the initialized parts remaining in the temporary created by if c")), "{tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("At L44: on this path, the initialized parts remaining")), "{tips:?}");
 }

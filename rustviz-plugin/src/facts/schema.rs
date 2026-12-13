@@ -904,6 +904,9 @@ pub struct JoinChange {
     pub test_writes_on_all_paths: bool,
     pub writes_away: bool,
     pub entry_own: bool,
+    /// txfix28 C020: initialized on some paths only where the branch
+    /// starts (`maybe`, not `moved` on every path).
+    pub entry_some_paths: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

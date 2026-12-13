@@ -1727,6 +1727,17 @@ impl<'a> Ctx<'a> {
                         _ => None,
                     });
                     let staged_to = staged_of(name);
+                    // (txfix28 C003: `u = if c { let x = a; x } else { b };`
+                    // assigns a `let u;` declared earlier: MIR moves x into
+                    // the branch result, a temporary, and stores that in u
+                    // after the branches join (the model's
+                    // `staged_branch_result` record), where x is gone.)
+                    let staged_assign = self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                        Arrow::Move { from, to, row } if *row == b.row && r.staged_branch_result && r.staged_binding.is_none()
+                            && to.place().is_some_and(|p| p.projection.is_empty())
+                            && self.body.model.endpoint_is(from, self.place) => endpoint_shown(&self.body.model, to),
+                        _ => None,
+                    });
                     // (D19: an operand an overloaded operator takes by value
                     // goes into the expression as written, `s1 + &s2`, not to
                     // the trait's method.)
@@ -1776,6 +1787,15 @@ impl<'a> Ctx<'a> {
                         (_, Some(Protocol::Index)) => format!("{n}'s {res} is moved into the indexing{via}"),
                         (_, Some(Protocol::Pattern)) => format!("{n}'s {res} is moved into the pattern comparison"),
                         (_, Some(Protocol::Deref)) => unreachable!("filtered above"),
+                        // (txfix28: a reference moved into a `let`'s staged
+                        // value, `chosen` as the arm's value of `let edit =
+                        // if … { …; chosen } else { … };`: edit doesn't exist
+                        // yet.)
+                        (_, None) if self.rap.is_ref() && !to_caller && staged_to.is_some() => {
+                            let (sb, to) = staged_to.clone().expect("guarded");
+                            hm::staged_binding_move(&format!("{n}'s {reference} (not the {} it points to) is moved into", if self.rap.points_to_copy() { "value" } else { "resource" }),
+                                &to, staged_pattern(self.body, sb), sb.init)
+                        }
                         // (Where the reference went, when an arrow record or
                         // its move fact says.)
                         (Some(t), None) if self.rap.is_ref() && !to_caller && (exact_destination.is_some() || fact_move.is_some_and(|i| i.from == *name)) =>
@@ -1816,6 +1836,8 @@ impl<'a> Ctx<'a> {
                                 }
                             } else { text }
                         }
+                        (_, None) if staged_assign.is_some() && partial_move.is_none() => format!("{n}'s {res} is moved into the branch result. The assignment to {} takes place after the branches join",
+                            styled_name_html(staged_assign.as_deref().expect("guarded"))),
                         (_, None) if operator_into.is_some() && partial_move.is_none() =>
                             format!("{n}'s {res} is moved into {}", styled_name_html(operator_into.as_deref().expect("guarded"))),
                         // (D17: moved in as a method call's receiver: into
@@ -2873,7 +2895,9 @@ impl<'a> Ctx<'a> {
         let by = keeper_via.as_ref().map_or(by, |(keeper, _)| PlacePhrase::code(keeper.clone()));
         // A field can receive a borrow in the branch result before
         // the destination binding itself is initialized.
-        let by = if holder.place().filter(|id| !id.projection.is_empty()).and_then(|p| self.body.model.place_at(p)).is_some_and(|p| staged_at(p, b.row))
+        // (txfix28 C045: so can the binding itself, `let r = 'blk: { if c
+        // { break 'blk &h; } &k };`: r doesn't exist until L52.)
+        let by = if holder.place().and_then(|p| self.body.model.place_at(p)).is_some_and(|p| staged_on_leg(p, &b.leg, b.row))
             && by.to_plain() == holder_word {
             PlacePhrase::lead("the value being prepared for ", by)
         } else { by };
@@ -4060,7 +4084,13 @@ impl<'a> Ctx<'a> {
                 }
             }
             EndReason::ForwardedTo(destinations) => {
-                let to = destinations.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
+                // (txfix28 C002: a copy into a `let` binding's slot before
+                // its `let` finishes, `Some(x1) => x1` in `let r1 = match
+                // …`: r1 doesn't exist yet (E0425); the value being
+                // prepared for it gets the reference.)
+                let to = destinations.iter().map(|p| if self.body.model.place_at(&p.id()).is_some_and(|m| staged_on_leg(m, &b.leg, b.row)) {
+                    format!("the value being prepared for {}", styled_name_html(&p.name))
+                } else { styled_name_html(&p.name) }).collect::<Vec<_>>().join(" and ");
                 // (`let rb2 = &mut rb;` passes rb nothing: that end is
                 // `EndReason::BorrowedBy`, txfix13 item 5; intR46 removed
                 // txfix12's renderer-side copy of the same test.)
@@ -4446,7 +4476,10 @@ impl<'a> Ctx<'a> {
                 }
             };
             if still_lent {
-                push_end_kind(&mut end_lines, format!("This borrow ends, but another loan of {n} is still live."), StmtKind::AnotherLoanStillLive { place: name.clone() });
+                // (txfix28 C039: one made on some paths only, the guard's
+                // loan on the arm a false guard falls through to: it may be.)
+                let live = if end.remaining_maybe { "may still be live" } else { "is still live" };
+                push_end_kind(&mut end_lines, format!("This borrow ends, but another loan of {n} {live}."), StmtKind::AnotherLoanStillLive { place: name.clone() });
                 // (D22: a loan the `for` loop's iterator holds is
                 // the iterator's, not `into_iter`'s.)
                 // (CR12: a call isn't "in use": a loan it

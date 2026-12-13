@@ -84,6 +84,13 @@ pub(crate) enum BodyNote {
         lender: String,
         borrower: String,
         repoint: Option<(usize, bool)>,
+        /// txfix28 C084: with a later `repoint`, some path from the write
+        /// neither uses the borrower nor gives it a new reference.
+        unused_after: bool,
+        /// txfix28 C011: the write lends the lender again, and that loan is
+        /// live past the write's row (`let m2 = &mut s2;`), so the lender
+        /// is still borrowed on this path, by the new borrower.
+        lent_on: bool,
     },
     ChainFailAssign {
         place: Option<String>,
@@ -2763,7 +2770,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             .into_results_cursor(body);
 
         for (x, place, site, line) in candidates {
-            let Some((loc, borrower, repoint)) =
+            let Some((loc, borrower, repoint, unused_after, lent_on)) =
                 self.dead_loan_at_write(&mut cursor, x, site, line)
             else {
                 continue;
@@ -2789,6 +2796,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     lender: lender.clone(),
                     borrower: borrower.clone(),
                     repoint,
+                    unused_after,
+                    lent_on,
                 })],
             );
             if target_col != lender {
@@ -2801,6 +2810,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                         lender,
                         borrower,
                         repoint,
+                        unused_after,
+                        lent_on,
                     })],
                 );
             }
@@ -2813,7 +2824,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         x: Local,
         site: Span,
         line: usize,
-    ) -> Option<(Location, String, Option<(usize, bool)>)> {
+    ) -> Option<(Location, String, Option<(usize, bool)>, bool, bool)> {
         let body = &self.bwf.body;
         let names = &self.facts.bindings.locals;
         let loc_span = |loc: Location| body.source_info(loc).span.source_callsite();
@@ -2879,6 +2890,12 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         }
         let mut live_later: Vec<BorrowIndex> = Vec::new();
         let mut at_write: Vec<BorrowIndex> = Vec::new();
+        // (txfix28 C011: the loans the write itself makes, `&mut s2` of
+        // `let m2 = &mut s2;`, and whether one is live past its row.)
+        let write_loans: Vec<BorrowIndex> = self.bwf.borrow_set.location_map().iter().enumerate()
+            .filter(|(_, (issued, _))| writes.iter().any(|(w, _)| w == *issued))
+            .map(|(i, _)| BorrowIndex::from_usize(i)).collect();
+        let mut lent_on = false;
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for statement_index in 0..=data.statements.len() {
                 let location = Location {
@@ -2888,6 +2905,9 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 cursor.seek_before_primary_effect(location);
                 let is_write = writes.iter().any(|(l, _)| *l == location);
                 let l_line = loc_line(location);
+                if l_line > line && !data.is_cleanup && write_loans.iter().any(|w| cursor.get().contains(*w)) {
+                    lent_on = true;
+                }
                 for (b, _, _) in &loans {
                     if !cursor.get().contains(*b) {
                         continue;
@@ -3049,14 +3069,19 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             }
             let mut seen: BTreeSet<Location> = BTreeSet::new();
             let mut work: Vec<Location> = writes.iter().flat_map(|(l, _)| succ(*l)).collect();
-            let (mut later, mut used) = (BTreeSet::new(), false);
+            let (mut later, mut used, mut unused_after) = (BTreeSet::new(), false, false);
             while let Some(l) = work.pop() {
                 if !seen.insert(l) {
                     continue;
                 }
                 let data = &body.basic_blocks[l.block];
+                // (Unwinding isn't a path the note speaks of.)
+                if data.is_cleanup {
+                    continue;
+                }
                 if let Some(st) = data.statements.get(l.statement_index) {
                     if matches!(st.kind, StatementKind::StorageDead(d) if d == holder) {
+                        unused_after = true;
                         continue;
                     }
                 }
@@ -3068,7 +3093,11 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     used = true;
                     continue;
                 }
-                work.extend(succ(l));
+                let next = succ(l);
+                if next.is_empty() {
+                    unused_after = true;
+                }
+                work.extend(next);
             }
             let repoint = match (old_value, earlier.len(), used, later.len()) {
                 (false, 1, _, _) => Some((*earlier.first()?, true)),
@@ -3076,7 +3105,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 (true, _, false, 1) => Some((*later.first()?, false)),
                 _ => continue,
             };
-            return Some((writes[0].0, borrower.clone(), repoint));
+            return Some((writes[0].0, borrower.clone(), repoint, unused_after && repoint.is_some_and(|(_, before)| !before), lent_on));
         }
         None
     }

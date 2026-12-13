@@ -54,6 +54,10 @@ pub(crate) struct SideFacts<'a> {
     /// variables that keep the loan instead, where rustc's facts don't
     /// count that holder as used after the stroke's row (maybe none).
     pub stale_holder: Option<&'a dyn Fn(usize, &crate::facts::PlaceId) -> Option<Vec<crate::facts::PlaceId>>>,
+    /// txfix28 C087: for a loan and a holder, whether the holder is given
+    /// another reference on a later row of the stroke: it doesn't hold the
+    /// loan on every row (never "r holds a shared borrow" there).
+    pub repointed_in_stroke: Option<&'a dyn Fn(usize, &crate::facts::PlaceId) -> bool>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -69,6 +73,7 @@ impl<'a> SideFacts<'a> {
             call_result_holder: None,
             holder_repointed_away: None,
             stale_holder: None,
+            repointed_in_stroke: None,
             alternative_field: None,
             uncertain_repoint: None,
         }
@@ -668,6 +673,7 @@ pub(crate) fn owner_loan_title(
         let sources = cell.holder_sources.get(place);
         borrowed.len() == 1
             && !side.alternative_field.is_some_and(|alternative| alternative(place))
+            && !ls.iter().any(|l| side.repointed_in_stroke.is_some_and(|f| f(l.loan, place)))
             && ls.iter().all(|l| {
                 !table.kept_through_drop(fn_line, l.loan, place)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {

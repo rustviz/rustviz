@@ -7105,7 +7105,14 @@ fn holder_points_away(body: &SingleBody, table: &StateTable, place: &crate::fact
     // that keeps the place borrowed through another reference, `z = &mut y`
     // with `y = &x`, never pointed to it and isn't "repointed away".)
     let issued: Vec<usize> = loans.iter().filter_map(|&l| table.loan(body.function, l).map(|i| i.line)).collect();
-    let before = hp.contents.iter().any(|((l, r), c)| *r < row && (l == leg || l.is_empty() || leg.0.starts_with(&l.0))
+    // (txfix28 C048: an enclosing leg's contents count only above the
+    // first row of this arm's branch: while the arms run, the trunk may
+    // show a sibling arm's value, `r = first(&v)` in an earlier arm's
+    // guard, which never reaches the `None` arm when it runs.)
+    let arm_start = leg.0.split_last().and_then(|(last, outer)| hp.contents.keys()
+        .filter(|(l, _)| l.0.len() > outer.len() && l.0[..outer.len()] == *outer && l.0[outer.len()].0 == last.0)
+        .map(|(_, r)| *r).min());
+    let before = hp.contents.iter().any(|((l, r), c)| *r < row && (l == leg || (l.is_empty() || leg.0.starts_with(&l.0)) && arm_start.is_none_or(|start| *r < start))
         && (loans.is_empty() || issued.iter().any(|&line| line <= *r))
         && c.as_ref().is_some_and(|ts| ts.iter().any(to_place)));
     before && !targets.is_empty() && targets.iter().all(|t| !t.caller && !to_place(t))
@@ -7166,6 +7173,7 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
     }
     let column = place_column(body, place);
     let mut last: Option<(BTreeSet<String>, BTreeSet<usize>, BTreeSet<usize>, BTreeSet<String>)> = None;
+    let mut last_out: Option<BTreeSet<String>> = None;
     for ((_, row), cref) in place.cell_after.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)) {
         let Some(cell) = resolve_cell(table, body.function, column, *cref).and_then(|o| o.cell.ok()) else { continue };
         // (txfix14: and where a loan's holder stops pointing to the place,
@@ -7183,9 +7191,16 @@ fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, 
         // (txfix14: and where data a stored reference refers to is moved
         // out, `stored_moved_components`.)
         let gone = stored_moved_components(body, table, place, lane, *row);
+        // (txfix28 C072: and where a part moved out is given a value again,
+        // `t.1 = String::new()` after `drop(t.1)`: what is moved out of the
+        // place shrinks, and with it the stroke's text. A part moved out
+        // has a dot of its own there already.)
+        let out: BTreeSet<String> = cell.parts.iter().flat_map(|p| p.moved.iter().chain(&p.maybe).cloned()).collect();
+        let restored = last_out.as_ref().is_some_and(|l: &BTreeSet<String>| l.iter().any(|p| !out.contains(p)));
         let now = (keepers, held, away, gone);
-        if last.as_ref().is_some_and(|l| *l != now) { seams.push(*row); }
+        if last.as_ref().is_some_and(|l| *l != now) || restored { seams.push(*row); }
         last = Some(now);
+        last_out = Some(out);
     }
     seams
 }
@@ -7283,7 +7298,7 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
             .is_some_and(|c| matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly | crate::facts::table::Init::Maybe)))
     };
     // (A `let` still being finished holds it in the value it's preparing.)
-    if place.is_some_and(|p| staged_at(p, row)) {
+    if place.is_some_and(|p| staged_on_leg(p, lane, row)) {
         return Some(Keeper::Staged(name, phrase));
     }
     // (A scrutinee's loan before its arm's binding has it, or on another
@@ -7673,6 +7688,19 @@ pub(super) fn nll_unused_keeper(body: &SingleBody, loan: usize, holder: &PlaceId
 /// value being prepared for it holds what it will get.
 fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
     place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= row && row < sb.row))
+}
+
+/// `staged_at` on `leg`: also an arm's leg on the row where the `let`
+/// finishes (`} else { &other };`), where the arm's value is stored in the
+/// binding's slot but the binding is only made after the arms join.
+fn staged_on_leg(place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize) -> bool {
+    // (An arm of the same branch as a staged store: the branch's arms are
+    // the initializer's, `} else { &other };` stores into r's slot on the
+    // `let`'s last row, and only the join after them makes r.)
+    let same_branch = |b: &Leg| b.0.split_last().is_some_and(|(last, outer)|
+        leg.0.len() > outer.len() && leg.0[..outer.len()] == *outer && leg.0[outer.len()].0 == last.0);
+    staged_at(place, row) || place.boundaries.iter().any(|b| b.staged.is_some_and(|sb|
+        sb.init == crate::facts::draw_model::LetInit::Branch && b.row <= row && row == sb.row && same_branch(&b.leg)))
 }
 
 fn stroke_loan_lines(
@@ -8566,10 +8594,25 @@ fn hm_ref_permits(name: &String, mutable: bool) -> Vec<String> {
 fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint, leg: &Leg, row: usize, through: usize, state: &Permission) -> Option<(Leg, bool)> {
     if !rap.is_ref() || state.reference_live != Some(true) { return None; }
     let rows = row..through.max(row + 1);
+    dead_reference_arm_in(body, table, place, leg, row, &rows, false)
+}
+
+/// `dead_reference_arm` for the branches directly under `leg`, innermost
+/// arm first (txfix28 C057: `if n > 3 { a.push('a'); } else { m.push('b');
+/// }` nested in arms of `if n > 2` and `if n > 1`: the inner If arm is
+/// where m isn't used again, while its sibling's path uses it).
+///
+/// In a nested arm, only a sibling arm below the stroke's rows counts as
+/// "another path" that still uses the reference: `if d { u.len(); } else {
+/// u.len(); }`'s If arm (above the else's rows) doesn't make u's line go on
+/// past the else's use (vfix14c NC13).
+fn dead_reference_arm_in(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize,
+    rows: &std::ops::Range<usize>, nested: bool) -> Option<(Leg, bool)> {
     place.plan.branches.iter().filter(|(_, b)| !b.forks && b.parent == *leg).find_map(|(key, branch)| {
         let arm = branch.arms.iter().find(|a| a.rows.is_some_and(|(lo, hi)| lo <= row && rows.end <= hi))?;
         if branch.arms.iter().any(|o| o.index != arm.index && o.rows.is_some_and(|(lo, hi)| lo < rows.end && row < hi)) { return None; }
         let arm_leg = leg.child(*key, arm.index);
+        if let Some(inner) = dead_reference_arm_in(body, table, place, &arm_leg, row, rows, true) { return Some(inner); }
         let ivs = place.legs.get(&arm_leg)?;
         // (The line goes on for another arm whose path uses the reference:
         // MIR liveness of the slot (not the loans it still holds) on the
@@ -8585,7 +8628,8 @@ fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::fact
         // the slot itself there, txfix18 C090: the liveness also counts a
         // reference reborrowed from it, `r2 = &*r` used on the else path,
         // where "r is still used" would be false.)
-        let use_elsewhere = branch.arms.iter().filter(|o| o.index != arm.index).filter_map(|o| {
+        let use_elsewhere = branch.arms.iter().filter(|o| o.index != arm.index)
+            .filter(|o| !nested || o.rows.is_some_and(|(lo, _)| lo >= rows.end)).filter_map(|o| {
             let o_leg = leg.child(*key, o.index);
             let entry = place.arm_real.get(&(*key, o.index)).and_then(|hir| table.row_plan_arm_real(body.function, column,
                 crate::facts::SourceArm { branch: *hir, index: o.index })).and_then(|c| c.cell.ok());
@@ -8604,9 +8648,10 @@ fn dead_reference_arm(body: &SingleBody, table: &StateTable, place: &crate::fact
         (used_elsewhere && rows.clone().all(|r| {
             // (vfix14a2: a row inside the stroke where one interval ends
             // and the next starts is the next one's: the stroke below it
-            // is drawn in that state.)
+            // is drawn in that state. txfix28: so is the stroke's first
+            // row, the one it starts below.)
             let mut on = ivs.iter().filter(|iv| iv.from <= r && r <= iv.to
-                && !(iv.to == r && r + 1 < rows.end && ivs.iter().any(|o| o.from == r))).peekable();
+                && !(iv.to == r && (r + 1 < rows.end || r == row) && ivs.iter().any(|o| o.from == r))).peekable();
             on.peek().is_some() && on.all(|iv| iv.state.reference_live == Some(false))
         })).then_some((arm_leg, direct))
     })
@@ -9050,10 +9095,17 @@ fn stroke_title_inner(
                     && targets.iter().all(|t| t.place.local == targets[0].place.local)
             });
         side.alternative_field = Some(&alternative_field);
-        let stale_holder = |loan: usize, holder: &PlaceId| if body.model.place_at(holder).is_some_and(|p| staged_at(p, row)) { Some(Vec::new()) }
+        let stale_holder = |loan: usize, holder: &PlaceId| if body.model.place_at(holder).is_some_and(|p| staged_on_leg(p, leg, row)) { Some(Vec::new()) }
             else { nll_keepers_instead(body, loan, holder, place, row, entering || through <= row)
             .map(|ks| ks.into_iter().map(PlaceId::local).collect::<Vec<_>>()) };
         side.stale_holder = Some(&stale_holder);
+        // (txfix28 C087: a holder given another reference on a later row of
+        // the stroke, `r = &b` under `let old = r;`, doesn't hold the loan
+        // on every row the stroke stands for; its single lifetime still
+        // keeps the place borrowed while it is in use.)
+        let repointed_in_stroke = |loan: usize, holder: &PlaceId| !holder_points_away(body, table, place, std::slice::from_ref(holder), &[loan], leg, row)
+            && (row + 1..through).any(|r| holder_points_away(body, table, place, std::slice::from_ref(holder), &[loan], leg, r));
+        side.repointed_in_stroke = Some(&repointed_in_stroke);
         let arm = !leg.is_empty();
         titles::planned_segment(
             rap,
@@ -9247,6 +9299,11 @@ fn join_reason_parts(name: &str, jc: &crate::facts::table::JoinCell, others_init
         // `n += 1` on every path: the assignment replaces its value; it
         // doesn't initialize it.)
         parts.push(format!("An assignment gives {n} a new value on every path that reaches this point"));
+    } else if jc.change.writes_on_all_paths && jc.change.entry_some_paths {
+        // (txfix28 C020: a place maybe moved where the branch starts, `if c
+        // { drop(k); }` above: on a path that skipped the move the
+        // assignment replaces the value k still holds, and drops it.)
+        parts.push(format!("An assignment gives {n} a value on every path that reaches this point: on paths where {n} had no value, it initializes {n}; on the others, it replaces the value {n} still held"));
     } else if jc.change.writes_on_all_paths {
         parts.push(format!("An assignment initializes {n} on every path that reaches this point"));
     } else if jc.change.wrote && others_init {
@@ -9297,8 +9354,8 @@ fn note_annotation_text(note: &BodyNote, typed: &ResourceAccessPoint) -> Option<
         BodyNote::ReslicedInPlace { lender, mutable, part } => {
             hm::event_dot_resliced_in_place(name, lender, *mutable, *part)
         }
-        BodyNote::DeadLoan { lender, borrower, repoint } => {
-            hm::event_dot_dead_loan_note(lender, borrower, *repoint)
+        BodyNote::DeadLoan { lender, borrower, repoint, unused_after, lent_on } => {
+            hm::event_dot_dead_loan_note(lender, borrower, *repoint, *unused_after, *lent_on)
         }
         BodyNote::ChainFailAssign { place, drops_old, rc_drop, path } => {
             let rc = if place.is_some() { None } else { (*rc_drop).or_else(|| typed.rc_drop()) };
@@ -9486,6 +9543,30 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
         },
         _ => None,
     });
+    // (txfix28 C069: what a copy reads, the static's whole value or a
+    // part of it, `ORIGIN.x` (MIR `copy ((*_1).0: i32)`), an element,
+    // `PRIMES[0]` (`copy (*_1)[_2]`), by the place's projection.)
+    let copied_part = |p: &Place<'tcx>, def: rustc_hir::def_id::DefId| -> String {
+        let mut path = name(def);
+        let mut element = false;
+        for j in 1..p.projection.len() {
+            let base = Place::ty_from(p.local, &p.projection[..j], body, tcx).ty;
+            match p.projection[j] {
+                ProjectionElem::Field(f, _) if !element => match base.kind() {
+                    rustc_middle::ty::Adt(adt, _) if adt.is_struct() => path = format!("{path}.{}", adt.non_enum_variant().fields[f].name),
+                    rustc_middle::ty::Tuple(_) => path = format!("{path}.{}", f.index()),
+                    _ => return format!("Part of {}'s value is copied", styled(&name(def))),
+                },
+                ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } if !element => element = true,
+                _ => return format!("Part of {}'s value is copied", styled(&name(def))),
+            }
+        }
+        match (p.projection.len(), element) {
+            (1, _) => format!("{}'s value is copied", styled(&name(def))),
+            (_, true) => format!("An element of {} is copied", styled(&path)),
+            _ => format!("{} is copied", styled(&path)),
+        }
+    };
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum StaticKind { Held(Local), Other, PlainAssign, Reassign }
     let mut out: Vec<(usize, rustc_hir::def_id::DefId, String, StaticKind)> = Vec::new();
@@ -9521,7 +9602,7 @@ fn static_statements<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_mid
             // (A copy into a binding, `let n = COUNT;`, is its transfer's,
             // stated with the static.)
             for p in reads.into_iter().filter(|_| !(user(a.0.local) && a.0.projection.is_empty())) {
-                if let Some(def) = through(p) { push(row, def, format!("{}'s value is copied", styled(&name(def))), StaticKind::Other); }
+                if let Some(def) = through(p) { push(row, def, copied_part(p, def), StaticKind::Other); }
             }
             if let Some(def) = through(&a.0) {
                 let n = name(def);
