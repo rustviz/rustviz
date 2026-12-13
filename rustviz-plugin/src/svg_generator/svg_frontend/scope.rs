@@ -586,7 +586,14 @@ pub(super) fn exit_text(
         return simple(format!("{scope}; no payload remains to drop (the selected variant has no fields)"), ClauseTag::NoPayloadRemains, false, true, ScopeDetail::WithSemicolon, false, false);
     }
     if end.empty_after_refinement {
-        return simple(format!("{scope}; no initialized resource remains to drop on this path"), ClauseTag::Normal, false, true, ScopeDetail::WithSemicolon, false, false);
+        // (r57k4 C714: nothing remains on any path that runs, but the
+        // compiled drop still tests a flag: the compiler also checks a path
+        // that never runs (`if flag { if flag {…} else { p = …; } }`), on
+        // which the place holds a value, as the scope ends say elsewhere.)
+        let flag = if end.flag {
+            format!(". Rust still tests a runtime drop flag here: the compiler also considers a path that never runs, on which {n} would hold a value")
+        } else { String::new() };
+        return simple(format!("{scope}; no initialized resource remains to drop on this path{flag}"), ClauseTag::Normal, false, true, ScopeDetail::WithSemicolon, false, false);
     }
     if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
         if let Some(partial) = &end.partial {

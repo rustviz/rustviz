@@ -2187,16 +2187,16 @@ pub fn state_arm_join(label: &str) -> String {
 pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String {
     let Some(mixed) = cell.mixed_init else { return state_maybe(name, cell.cause) };
     let moved = match (mixed.imaginary_move, mixed.whole_move) {
-        (true, true) => "also considers a move on an unreachable path",
-        (true, false) => "also considers a move of part of it on an unreachable path",
+        (true, true) => "also considers a path that never runs, on which it has no value",
+        (true, false) => "also considers a path that never runs, on which part of it has no value",
         (_, true) => "also considers paths on which it may have been moved out",
         (_, false) => "also considers paths on which part of it may have been moved out",
     };
     let me = styled_name_html(name);
     if !mixed.may_hold_value {
         let movement = match (mixed.imaginary_move, mixed.whole_move) {
-            (true, true) => "a move on an unreachable path",
-            (true, false) => "a partial move on an unreachable path",
+            (true, true) => "a path that never runs, on which it has no value",
+            (true, false) => "a path that never runs, on which part of it has no value",
             (_, true) => "moves",
             (_, false) => "partial moves",
         };
@@ -2344,7 +2344,11 @@ pub(crate) fn event_dot_partial_scope_drop_clauses(
 pub fn state_maybe(name: &str, cause: Option<&str>) -> String {
     let me = styled_name_html(name);
     match cause {
-        Some("imaginary") => format!("{me} still holds its value at runtime. The borrow checker considers a move on an unreachable path, so {me} can't be used here"),
+        // (r57k4 C5: the path only the borrow checker counts is where the
+        // place has no value: a move made only there, or an assignment it
+        // skips (`for _ in 0..3 { s = … }` after `s` was moved). The move
+        // itself can be on every path.)
+        Some("imaginary") => format!("{me} still holds its value at runtime. The borrow checker also considers a path that never runs, on which {me} has no value, so {me} can't be used here"),
         Some("moved") => format!("{me} may have been moved out, so it can't be used here"),
         Some("unassigned") => format!("{me} may have no value here because it hasn't been assigned on every path"),
         _ => format!("The borrow checker can't prove that {me} holds a value here"),
@@ -3336,14 +3340,21 @@ fn join_and(items: &[String]) -> String {
 #[expect(clippy::too_many_arguments, reason = "the join's facts")]
 pub fn event_dot_branch_merge_move_on_paths(
     my_name: &String, value: bool, mutable: bool, note: &DropNote, by_cond: Option<&str>,
-    cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool,
+    cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool, whole_moved: Option<&str>,
 ) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let reassigned = cell.and_then(|c| c.reassigned);
-    let again = if reassigned.is_some() { " until it's assigned again" }
-        else if mutable { " (until it's assigned again)" } else { "" };
+    // (`whole_moved`: a field whose binding was moved whole: assigning the
+    // field alone is rejected, E0382; the binding must be assigned again.)
+    let again = match whole_moved {
+        Some(whole) if reassigned.is_some() => format!(" until {} is assigned again", styled_name_html(whole)),
+        Some(whole) if mutable => format!(" (until {} is assigned again)", styled_name_html(whole)),
+        _ if reassigned.is_some() => " until it's assigned again".to_owned(),
+        _ if mutable => " (until it's assigned again)".to_owned(),
+        _ => String::new(),
+    };
     if cell.is_some_and(|c| c.cause == Some("imaginary")) {
-        return format!("{my_name_fmt} keeps its value at runtime. The borrow checker considers a move on an unreachable path, so {my_name_fmt} can't be used here{again}.");
+        return format!("{my_name_fmt} keeps its value at runtime. The borrow checker also considers a path that never runs, on which {my_name_fmt} has no value, so {my_name_fmt} can't be used here{again}.");
     }
     let partial = cell.is_some_and(|c| c.init == crate::facts::table::Init::Partly || c.unnamed_maybe);
     let moved = if partial {
@@ -3359,7 +3370,8 @@ pub fn event_dot_branch_merge_move_on_paths(
 
     let (holds, rest) = (note.holds.as_str(), note.after.as_str());
     if reassigned.is_some() {
-        out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old resource{holds}, that resource is dropped{rest} when {my_name_fmt} is assigned again."));
+        let assigned = whole_moved.map_or_else(|| my_name_fmt.clone(), |w| styled_name_html(w));
+        out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old resource{holds}, that resource is dropped{rest} when {assigned} is assigned again."));
     }
     if cell.is_some_and(|c| c.unwind_before_write) {
         out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the resource {my_name_fmt} still holds."));
@@ -4789,14 +4801,18 @@ pub(crate) fn mem_transfer(effect: crate::facts::call_wording::ReferenceArgument
 /// loop is left: at the exits drawn above it (`return`, `?`, a panic),
 /// or never. `owns`: it holds a resource that would be dropped; `moved`:
 /// the loop moves it, at one of those exits.
-pub fn event_dot_loop_runs_on(my_name: &str, owns: bool, exits: LoopExits, moved: bool) -> String {
+pub fn event_dot_loop_runs_on(my_name: &str, owns: bool, exits: LoopExits, moved: bool, overwritten: bool) -> String {
     let n = styled_name_html(my_name);
     let head = if owns {
         format!("{n} is still alive while the loop keeps running")
     } else {
         format!("{n} is still in scope while the loop keeps running")
     };
+    // (`overwritten`: an assignment in the loop also drops what it held,
+    // on a later pass.)
     match (exits, owns) {
+        (LoopExits::Dropping, true) if overwritten && moved => format!("{head}; it's moved or dropped at the exits above, or dropped by an assignment in the loop that gives {n} a new value"),
+        (LoopExits::Dropping, true) if overwritten => format!("{head}; what it holds is dropped at the exits above, or by an assignment in the loop that gives {n} a new value"),
         (LoopExits::Dropping, true) if moved => format!("{head}; it's moved or dropped only at the exits above"),
         (LoopExits::Dropping, true) => format!("{head}; it's dropped only at the exits above"),
         (LoopExits::Dropping, false) => format!("{head}; it goes out of scope only at the exits above"),
@@ -4863,9 +4879,11 @@ pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_back
 }
 
 // A `loop` (or an irrefutable `while let`) no back edge of which runs:
-// every pass leaves it, so the pass drawn is all of it.
+// no pass comes back to its start, so the pass drawn is all of it.
+// (r57k4 E3a: not "every path through its body leaves the loop": a path
+// can also stay in it for ever, an endless inner `loop`.)
 pub fn approx_note_loop_once() -> String {
-    "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)".to_owned()
+    "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)".to_owned()
 }
 
 /// Why a region never runs (`facts::notes::DeadCause`), with its panel row.

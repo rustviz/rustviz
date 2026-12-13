@@ -513,7 +513,7 @@ impl<'a> Ctx<'a> {
                         // (agg4, NEVER-FN: the called body says how it leaves.)
                         text.push_str(&format!(" The call {}, so the temporary is never dropped.", never_kind_words(*kind)));
                     } else if !cleanup.is_empty() && !closure {
-                        text.push_str(" If the call never ends or ends the program, the temporary is never dropped.");
+                        text.push_str(" If the call never ends, or ends the program without unwinding (as `std::process::exit` does), the temporary is never dropped.");
                     } else if t.needs_drop && before.is_some_and(has_value) && !closure {
                         text.push_str(" Whatever it holds is never dropped.");
                     }
@@ -591,7 +591,10 @@ impl<'a> Ctx<'a> {
                             format!("{call} doesn't return here, so the code after it never runs. If it panics, {clauses} as the panic unwinds; if it never ends or ends the program, {rest}")
                         } else {
                             let rest = if whole { format!("{n}'s {res} is never dropped") } else { rest };
-                            format!("{call} doesn't return here, so the code after it never runs. If it never ends or ends the program, {rest}")
+                            // (r57k4 C4: a panic also ends the program, but
+                            // unwinding drops what is held; only an end
+                            // without unwinding drops nothing.)
+                            format!("{call} doesn't return here, so the code after it never runs. If it never ends, or ends the program without unwinding (as `std::process::exit` does), {rest}")
                         }
                     }
                 };
@@ -702,7 +705,16 @@ impl<'a> Ctx<'a> {
                         });
                     // (lfQ: an empty `loop {}` has no exit of any kind.)
                     let exits = if lp.returns { LoopExits::Dropping } else if lp.empty { LoopExits::None } else { LoopExits::Other };
-                    lines.push(hm::event_dot_loop_runs_on(name, owns, exits, moved));
+                    // (r57k4 C1911: an assignment in the loop's body drops
+                    // what the place held, `lt = String::new();` on a later
+                    // pass: not only the exits drop it.)
+                    let overwritten = owns && self.place.boundaries.iter().any(|o| o.drops.iter().any(|d| d.at_reassign && d.how != DropHow::NothingToDrop
+                            && d.route == crate::facts::schema::DropRoute::Normal)
+                        && match (lp.head_at, self.body.model.boundary_pos(o)) {
+                            (Some(head), Some(pos)) => self.body.model.exec_order.in_loop(head.block, pos),
+                            _ => o.row >= lp.head && o.row <= lp.end,
+                        });
+                    lines.push(hm::event_dot_loop_runs_on(name, owns, exits, moved, overwritten));
                 }
             }
             _ => {}
@@ -5886,7 +5898,16 @@ impl<'a> Ctx<'a> {
         let exit_path = self.place.locals.iter().flat_map(|&local| self.body.scope_ends.for_place(local, name))
             .any(|end| runs_exit_end(self.body, self.place, b, end)
                 || b.structure == "fn_exit" && b.point.is_none() && leaves_scope(self.body, self.place, end)
-                    && b.route.as_ref().and_then(|r| r.written).is_some_and(|at| end.site.and_then(|site| self.body.exit_positions.get(&site)) == Some(&at)));
+                    && b.route.as_ref().and_then(|r| r.written).is_some_and(|at| end.site.and_then(|site| self.body.exit_positions.get(&site)) == Some(&at)))
+            // (r57k4 C772: the storage end of an exit's leg, beside the
+            // exit's own drop on that leg and row (`o?` leaving with `z`
+            // maybe assigned): the exit's dot states that scope end, with
+            // its path; a bare "z goes out of scope." would say it ends on
+            // the path that goes on too.)
+            || !b.effects.is_empty() && b.effects.iter().all(|e| *e == Fx::StorageDead) && b.drops.is_empty()
+                && self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.effects.contains(&Fx::Drop)
+                    && self.place.locals.iter().flat_map(|&local| self.body.scope_ends.for_place(local, name))
+                        .any(|end| runs_exit_end(self.body, self.place, o, end)));
         // (bk1 W1: a path that leaves the function through a call that never
         // returns, `assert_eq!`'s `assert_failed`, folded onto a lane where
         // the place's own scope ends later: that later end, MIR's
@@ -6196,7 +6217,18 @@ impl<'a> Ctx<'a> {
             } else if dropped_fact && (drop_how == Some(DropHow::DropsIfInit) || before.is_some_and(|p| p.init == "maybe") && drop_how != Some(DropHow::Drops) || flag_drop) {
                 let flag = if drop_how == Some(DropHow::DropsIfInit) || flag_drop { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
                 let note = self.drop_note_for(local);
-                lines.push(format!("{base}. Any initialized resource{} still held here is dropped{}{flag}.", note.holds, note.after));
+                // (r57k4 C307: a Box whose contents were moved out on every
+                // path that still holds it, `let _s = *b;` then `if c { b =
+                // Box::new(..); drop(b); }`: no path reaches here with its
+                // contents, so never "(including the String it holds)";
+                // what may be left is the emptied Box's allocation.)
+                if self.table.is_box(self.body.function, self.column_key().places)
+                    && scope_end.as_ref().is_some_and(|e| e.payload_moved && e.box_contents_need_drop.is_some()) {
+                    let hedge = hm::box_allocation_hedge(self.table.box_allocates(self.body.function, self.column_key().places));
+                    lines.push(format!("{base}. Its contents were moved out earlier, so the Box doesn't drop them; if {} still holds the Box (a runtime drop flag decides), only its heap allocation{hedge} is freed.", styled_name_html(name)));
+                } else {
+                    lines.push(format!("{base}. Any initialized resource{} still held here is dropped{}{flag}.", note.holds, note.after));
+                }
                 // Only set the drop triangle when a stroke reaches this dot or the wording
                 // names a runtime drop flag (matching `drop-without-value`'s rule).
                 if can_draw_drop { draw_drop = true; }
@@ -6753,7 +6785,7 @@ impl<'a> Ctx<'a> {
                 let text = never_kind_text(call, *kind, &n, Some((noun(self.rap), owned)));
                 if !lines.contains(&text) { lines.push(text); }
             } else if !*panics && !unwind_notes() && !drops.is_empty() && !path_end_said {
-                let text = format!("{} doesn't return here, so the code after it never runs. If it never ends or ends the program, nothing is dropped", styled_name_html(call));
+                let text = format!("{} doesn't return here, so the code after it never runs. If it never ends, or ends the program without unwinding (as `std::process::exit` does), nothing is dropped", styled_name_html(call));
                 if !lines.contains(&text) { lines.push(text); }
             }
             let written = *panics && *checked != Some("panics") || macro_fail;
@@ -6817,7 +6849,7 @@ impl<'a> Ctx<'a> {
                         format!("{called} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {clauses} here")
                     } else {
                         let rest = if owned { format!("{n}'s {res} is never dropped") } else { format!("whatever {n} still holds is never dropped") };
-                        format!("{called} doesn't return here, so the code after it never runs. If it never ends or ends the program, {rest}")
+                        format!("{called} doesn't return here, so the code after it never runs. If it never ends, or ends the program without unwinding (as `std::process::exit` does), {rest}")
                     }
                 } else if macro_fail {
                     format!("On the path where {called} panics, the code after it never runs. {n} holds no resource to drop")

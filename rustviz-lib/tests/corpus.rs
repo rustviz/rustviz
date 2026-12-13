@@ -10540,7 +10540,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "u.0 is the owner of the resource",
             "u.1 is the owner of the resource",
-            "u.1 is the owner of the resource. u.1 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so u.1 can't be used here",
+            "u.1 is the owner of the resource. u.1 still holds its value at runtime. The borrow checker also considers a path that never runs, on which u.1 has no value, so u.1 can't be used here",
             "x acquires ownership of a resource",
             "x goes out of scope. Its resource is dropped.",
             "Move from u.0 to x",
@@ -14193,7 +14193,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p was moved in at least one branch above, so it can't be used after the branches.",
             "p.a was moved in at least one branch above, so it can't be used after the branches.",
             "m was moved in at least one branch above, so it can't be used after the branches (until it's assigned again).",
-            "m.a was moved in at least one branch above, so it can't be used after the branches (until it's assigned again).",
+            // r57k4 C068: m was moved whole, so `m.a = …` alone is E0382
+            // ("assign to part of moved value: `m`"); only assigning m helps.
+            "m.a was moved in at least one branch above, so it can't be used after the branches (until m is assigned again).",
         ],
         must_not_contain: &[
             "p was moved in at least one branch above, so it can't be used after the branches (until",
@@ -19030,7 +19032,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "f goes out of scope. No resource is dropped. f was moved or dropped on every path through the conditional that reaches this point."
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to g. At the entry to the borrow checker's imaginary path, g is the owner of the resource"
             // agg3 (DEAD-JOIN, D46.2): the join is g's scope end (the `if let` is the tail), so its scope-end mark says it
-            "g still holds its value at runtime. The borrow checker considers a move on an unreachable path, so g can't be used here",
+            "g still holds its value at runtime. The borrow checker also considers a path that never runs, on which g has no value, so g can't be used here",
             "g goes out of scope. Its resource is dropped.",
             "Move from p to x",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2; MOVE.R1): "q's resource is moved into the temporary tuple (p, q)"
@@ -19039,13 +19041,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R1,R2): "q goes out of scope. No resource is dropped. q was moved while evaluating the scrutinee, before the pattern matched."
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to r. At the entry to the borrow checker's imaginary path, r is the owner of the resource"
             // agg3 (DEAD-JOIN, D46.2): the join is r's scope end (the `if let` is the tail), so its scope-end mark says it
-            "r still holds its value at runtime. The borrow checker considers a move on an unreachable path, so r can't be used here",
+            "r still holds its value at runtime. The borrow checker also considers a path that never runs, on which r has no value, so r can't be used here",
             "r goes out of scope. Its resource is dropped.",
             "Move from s1 to y",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; MOVEIN.R1,R2): "y acquired ownership of a resource in the matching arm, which always runs"
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "s1 goes out of scope. No resource is dropped: s1 was moved or dropped in every branch above that reaches this point."
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to s2. At the entry to the borrow checker's imaginary path, s2 is the owner of the resource"
-            "s2 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so s2 can't be used here",
+            "s2 still holds its value at runtime. The borrow checker also considers a path that never runs, on which s2 has no value, so s2 can't be used here",
             "s2 goes out of scope. Its resource is dropped.",
             "y goes out of scope. Its resource is dropped.",
             // agg3: retired as g's, r's and s2's same sentence was (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to h. At the entry to the borrow checker's imaginary path, h is the owner of the resource"
@@ -24175,7 +24177,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=t goes out of scope. Its resource is dropped.",
             "=u goes out of scope. Its resource is dropped.",
             "=m goes out of scope. Its resource is dropped.",
-            "If it never ends or ends the program, u's resource is never dropped",
+            "If it never ends, or ends the program without unwinding (as `std::process::exit` does), u's resource is never dropped",
         ],
     },
     // #1194: a variable moved (or given a value) on some paths only got
@@ -27981,8 +27983,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "o may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and o still holds its old resource (including the String it holds, if any), that resource is dropped when o is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource o still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "e may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and e still holds its old resource (including the String it holds, if any), that resource is dropped when e is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource e still holds."
-            // D57 (agg1): migrated; the fact is stated in current words; was "p keeps its value at runtime. The borrow checker considers a move on an unreachable path, so p can't be used here (until it's assigned again)."
-            "p still holds its value at runtime. The borrow checker considers a move on an unreachable path, so p can't be used here",
+            // D57 (agg1): migrated; the fact is stated in current words; was "p keeps its value at runtime. The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here (until it's assigned again)."
+            "p still holds its value at runtime. The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and b still holds its old resource (including the String it holds, if any), that resource is dropped when b is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource b still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "a may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and a still holds its old resource (including the String it holds, if any), that resource is dropped when a is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource a still holds. If execution reaches the end of a's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g may have been moved above, so it can't be used after the match until it's assigned again. If the assignment runs and g still holds its old resource (including the String it holds, if any), that resource is dropped when g is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource g still holds. If execution reaches the end of g's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
@@ -29992,9 +29994,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to at_entry. At the entry to the borrow checker's imaginary path, at_entry holds a copyable value"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP): "This temporary (String, String) is dropped when the block of this `if let` ends (its pattern matched), and with it whatever the pattern didn't move out of it"
             // agg3 (DEAD-JOIN, D46.2): the join is kept's scope end, so its scope-end mark says it
-            "kept still holds its value at runtime. The borrow checker considers a move on an unreachable path, so kept can't be used here",
+            "kept still holds its value at runtime. The borrow checker also considers a path that never runs, on which kept has no value, so kept can't be used here",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; PART.R1,R2,R3): "The borrow checker treats partial as possibly moved here, so partial can't be used here"
-            "partial.1 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so partial.1 can't be used here",
+            "partial.1 still holds its value at runtime. The borrow checker also considers a path that never runs, on which partial.1 has no value, so partial.1 can't be used here",
             // D57 (agg1): migrated; the fact is stated in current words; was "The `if let` pattern always matches. When the matching arm yields a value, the let binding gives that value to result after the conditional"
             "This branch's value owns a resource; it is stored in result after the branches join",
         ],
@@ -30033,7 +30035,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "known_bugs/1595_struct_arm_parts_moved",
         must_contain: &[
             // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to de. At the entry to the borrow checker's imaginary path, de is the owner of the resource. After t..."
-            "de.a still holds its value at runtime. The borrow checker considers a move on an unreachable path, so de.a can't be used here",
+            "de.a still holds its value at runtime. The borrow checker also considers a path that never runs, on which de.a has no value, so de.a can't be used here",
         ],
         must_not_contain: &["de.a isn't moved in any of the branches above"],
     },
@@ -31177,13 +31179,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // first pass; with the `break` it runs exactly once.
     TooltipExpect {
         name: "const_range_loop_enters",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
         must_not_contain: &["may not run at all"],
     },
     TooltipExpect {
         name: "const_range_loop_enters_second",
         must_contain: &[
-            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)",
             "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
         ],
         must_not_contain: &["may not run at all"],
@@ -31196,7 +31198,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "inclusive_range_loop_enters",
         must_contain: &[
-            "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)",
+            "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)",
             "s goes out of scope. No resource is dropped: its value was moved out earlier. Rust still tests a runtime drop flag here",
         ],
         must_not_contain: &["may not run at all", "s may have been moved out"],
@@ -31211,19 +31213,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // { ..; break; } else { break; } }` (while_both_break) both enter.
     TooltipExpect {
         name: "one_line_join_below_1392",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
         must_not_contain: &["may not run at all"],
     },
     // CR22: first_iteration's `for _ in 0..2 { s = String::new(); break; }`
     // assigns s on its one pass.
     TooltipExpect {
         name: "issue_1909_review_drop",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
         must_not_contain: &["may not run at all"],
     },
     TooltipExpect {
         name: "loop_break_join_1296",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)"],
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
         must_not_contain: &["may not run at all"],
     },
     // crfix3 (CR24): the dot's own local decides "at the end of each
@@ -31389,7 +31391,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // and merges with "(on the If path)" for the same note.
     TooltipExpect {
         name: "edition2024/temporary_drop_if_let_no_else",
-        must_contain: &["On the If path and the path where ok && let Some(_) = boxed() is false: (temporary 3), the temporary created by boxed(), is dropped here."],
+        // (r57k4 C719: the path where `ok` is false never calls boxed(), and
+        // it reaches this drop's block too: the drop is hedged.)
+        must_contain: &["On the If path and the path where ok && let Some(_) = boxed() is false: (temporary 3), the temporary created by boxed(), is dropped here if it was created (a path that never creates it also reaches this point)."],
         must_not_contain: &["On the If and Else paths: (temporary 3)", "is dropped here (on the path where the condition is false)."],
     },
     // ─── intR10 (merge) ───────────────────────────────────────────────
@@ -33322,6 +33326,51 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[],
         must_not_contain: &["s is immutably borrowed while the guard"],
     },
+    // r57k4 (round 4, drops and scopes). One pin per fixed class; each
+    // `must_not_contain` is the false text the base (intR57, 3ecc9062) printed.
+    // C1 (C068): `m.a = …` after a join where m was moved whole is E0382
+    // "assign to part of moved value: `m`": only assigning m itself helps.
+    TooltipExpect {
+        name: "assigned_again_value_join_841",
+        must_contain: &["m.a was moved in at least one branch above, so it can't be used after the branches (until m is assigned again)."],
+        must_not_contain: &["m.a was moved in at least one branch above, so it can't be used after the branches (until it's assigned again)."],
+    },
+    // C2a (C716): the else body after `if let Ok(_) = make_res(1) && …` is
+    // also reached by a path that never called make_res(1) (MIR: a path
+    // from the start avoids the temporary's assignment and its drop).
+    TooltipExpect {
+        name: "edition2024/scrutinee_temp_split_chain_1386",
+        must_contain: &["(temporary), the temporary created by make_res(1), is dropped here if it was created (a path that never creates it also reaches this point)"],
+        must_not_contain: &["=(temporary), the temporary created by make_res(1), is dropped here"],
+    },
+    // C3 (C1911): lt is given a new value inside the loop, which drops what
+    // it held there; "dropped only at the exits" was false.
+    TooltipExpect {
+        name: "rv3_issues/1784_try_before_loop_assign",
+        must_contain: &["lt is still alive while the loop keeps running; what it holds is dropped at the exits above, or by an assignment in the loop that gives lt a new value"],
+        must_not_contain: &["lt is still alive while the loop keeps running; it's dropped only at the exits above"],
+    },
+    // C4 (C381): a call that ends the program by unwinding (a panic) drops
+    // s4; only a non-unwinding end (`std::process::exit`) skips the drop.
+    TooltipExpect {
+        name: "closure_never_call_1562",
+        must_contain: &["g doesn't return here, so the code after it never runs. If it never ends, or ends the program without unwinding (as `std::process::exit` does), s4's resource is never dropped"],
+        must_not_contain: &["If it never ends or ends the program"],
+    },
+    // C5 (C1081): what the borrow checker adds is a path that never runs,
+    // on which s has no value; the old words called it a move.
+    TooltipExpect {
+        name: "issue_1909_range_init",
+        must_contain: &["s still holds its value at runtime. The borrow checker also considers a path that never runs, on which s has no value, so s can't be used here"],
+        must_not_contain: &["The borrow checker considers a move on an unreachable path"],
+    },
+    // E3a (C1186): the inner loop at L71 can spin forever with s live, so
+    // not every path through the outer body leaves it; none comes back.
+    TooltipExpect {
+        name: "loop_runs_on_1057",
+        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
+        must_not_contain: &["every path through its body leaves the loop"],
+    },
 ];
 
 // nrfix4 (CR48, D46): a call's result that no mark receives is said on
@@ -33771,7 +33820,7 @@ fn failed_guard_body_events_are_checked_only_even_on_the_guards_row_1935() {
     }
     let join = rv_elements(&timeline, "s@L15:dot:branch_join");
     let [(_, title, ..)] = join.as_slice() else { panic!("{join:?}") };
-    assert!(title.contains("s still holds its value at runtime. The borrow checker considers a move on an unreachable path"), "{title}");
+    assert!(title.contains("s still holds its value at runtime. The borrow checker also considers a path that never runs"), "{title}");
     let assignments = rv_elements(&timeline, "z@L13:dot:");
     assert!(assignments.iter().any(|(_, title, ..)| title.contains("z acquires ownership of a new resource; its previous resource is dropped")), "{assignments:?}");
     // lfM (D39): the dead region's note reads "Some of the code on L13 never
@@ -34857,7 +34906,7 @@ fn correlated_paths_do_not_make_a_move_definite_1902() {
     check_review_tip(&svg, "s@L8:dot:branch_join", &[
         "s may have no value here",
         "the borrow checker considers never assigned it",
-        "a move on an unreachable path",
+        "a path that never runs, on which it has no value",
     ], &["a move leaves it unusable on other paths", "s has no value here"]);
 }
 
@@ -34870,7 +34919,7 @@ fn an_imaginary_move_keeps_the_skipped_assignment_history_1902() {
         "s may have no value here",
         "the borrow checker considers never assigned it",
         "It can still hold a value at runtime.",
-        "considers a move on an unreachable path",
+        "considers a path that never runs",
     ], &["s still holds its value at runtime", "s has no value here"]);
 }
 
@@ -40381,7 +40430,7 @@ fn single_source_text_port_pins_1966() {
             &["x's resource is mutably borrowed, so it cannot access the resource"]),
         // borrowck_maybe on unreachable-path move
         ("or_pattern_different_places", "t.1", Some(5),
-            &["t.1 still holds its value at runtime.", "The borrow checker considers a move on an unreachable path"],
+            &["t.1 still holds its value at runtime.", "The borrow checker also considers a path that never runs"],
             &["t.1 may have been moved out, so it can't be used here"]),
         // Unassigned cause (deletes had_value heuristic that claimed "moved out")
         ("maybe_moved_returned_1037", "w", Some(74),
@@ -42953,12 +43002,12 @@ fn owner_titles_explain_cell_qualifiers() {
         ("pair", 8, 9, "pair.word was moved out", "its other fields still can"),
         ("pair", 8, 9, "pair.count is mutably borrowed by r", "its other fields still can"),
         ("pair", 14, 16, "pair.1 still holds its value at runtime", "pair.1 may have been"),
-        ("pair", 14, 16, "move on an unreachable path", "its other fields still can"),
+        ("pair", 14, 16, "a path that never runs", "its other fields still can"),
         ("pair", 20, 21, "r holds a shared borrow", "owner of the resource"),
         // E0381, with no move from `value` on either path.
         ("value", 32, 34, "unreachable path that skips the assignment", "move"),
     ] {
-        if (want == "pair.1 still holds its value at runtime" || want == "move on an unreachable path") {
+        if (want == "pair.1 still holds its value at runtime" || want == "a path that never runs") {
             assert_owner_title(snippet, "pair.1", 15, 16, None, want, forbidden);
         } else {
             assert_owner_title(snippet, var, from, until, None, want, forbidden);
@@ -49567,8 +49616,8 @@ fn loop_notes_sit_on_each_loops_first_dot() {
     // (no back edge runs, #1467) also gets its note, which says it never
     // runs a second pass (the teaching contract's "at most once"); on a row
     // of a loop inside it, the note names it. The default draws none there.
-    let once = "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)";
-    let once_outer = "(RustViz draws one pass through the loop at L17, and it never runs a second: every path through its body leaves the loop.)";
+    let once = "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)";
+    let once_outer = "(RustViz draws one pass through the loop at L17, and it never runs a second: no path through its body comes back to its start.)";
     let mut one_pass: Vec<(&str, &[&str])> = vec![(declares, &["for w in words.iter() {", "while let Some(top) = stack.pop() {"])];
     let mut nested: Vec<(&str, &[&str])> = vec![
         (plain, &["while total < 100 {", "total += 1;"]),
@@ -51673,7 +51722,7 @@ fn maybe_moved_join_stays_on_its_row_1460() {
     // considers the move edge of the second test and rejects a use.
     check_review_tip(&tl, "p@L79:dot:branch_join",
         // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
-        &[retired("p keeps its value at runtime."), "The borrow checker considers a move on an unreachable path, so p can't be used here"],
+        &[retired("p keeps its value at runtime."), "The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here"],
         &["p was moved in at least one branch above", "when p is assigned again"]);
 }
 
@@ -52476,19 +52525,19 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
             // `spin`'s loops forever, said definitely from the callee's MIR.)
             for (id, call, n) in [("s1@L21:dot:", "fail", "s1"), ("s5@L72:dot:", "die", "s5"), ("s8@L94:dot:", "fail", "s8")] {
                 check_review_tip(&tl, id, &[&format!("{call} doesn't return here, so the code after it never runs"),
-                    &format!("If it never ends or ends the program, {n}'s resource is never dropped")],
+                    &format!("If it never ends, or ends the program without unwinding (as `std::process::exit` does), {n}'s resource is never dropped")],
                     &[&format!("{n} goes out of scope"), "is dropped here"]);
             }
             for (id, call, how, n) in [("s2@L34:dot:", "quit", "it ends the program", "s2"), ("s3@L46:dot:", "spin", "it loops forever", "s3")] {
                 check_review_tip(&tl, id, &[&format!("`{call}` never returns: {how}, so the code after it never runs and {n}'s resource is never dropped")],
-                    &[&format!("{n} goes out of scope"), "is dropped here", "If it never ends or ends the program", "At L"]);
+                    &[&format!("{n} goes out of scope"), "is dropped here", "If it never ends, or ends the program without unwinding (as `std::process::exit` does)", "At L"]);
             }
             check_review_tip(&tl, "s6@L81:dot:", &["On the path that calls fail() at L81: fail doesn't return here",
                 "s6's resource is never dropped"], &["s6 goes out of scope", "is dropped here"]);
             // (intR16: agg4's statement under rgap2's path lead-in, said once:
             // the home pass doesn't add a second copy beside it.)
             check_review_tip(&tl, "s7@L87:dot:", &["On the path that calls spin() at L87: `spin` never returns: it loops forever",
-                "s7's resource is never dropped"], &["s7 goes out of scope", "is dropped here", "If it never ends or ends the program"]);
+                "s7's resource is never dropped"], &["s7 goes out of scope", "is dropped here", "If it never ends, or ends the program without unwinding (as `std::process::exit` does)"]);
             for (_, tip, ..) in rv_elements(&tl, "s7@L87:dot:") {
                 assert!(tip.matches("never returns: it loops forever").count() <= 1, "s7@L87: said twice: {tip}");
             }
@@ -54938,7 +54987,7 @@ fn unwind_drop_keeps_loan_1884() {
     for name in ["guard", "text"] {
         let tip = tooltip_of_id(&svg, &format!("{name}@L39:dot:")).unwrap();
         assert!(tip.contains("without running any destructor") && !tip.contains("Its resource is dropped"), "{tip}");
-        assert!(tip.contains(&format!("so {name}'s resource is never dropped")) && !tip.contains("If it never ends or ends the program"), "{tip}");
+        assert!(tip.contains(&format!("so {name}'s resource is never dropped")) && !tip.contains("If it never ends, or ends the program without unwinding (as `std::process::exit` does)"), "{tip}");
     }
     // The reference field holds nothing to drop, and the program still ends.
     let tip = tooltip_of_id(&svg, "guard.0@L39:dot:").unwrap();
@@ -59163,7 +59212,7 @@ fn temp_review_cleanup_follows_each_propagating_edge() {
     check_review_tip(&svg, "(temporary)@L61:dot:owner_go_out_of_scope", &[
         "this call never returns",
         "kept this temporary alive past the end of its statement",
-        "If the call never ends or ends the program, the temporary is never dropped",
+        "If the call never ends, or ends the program without unwinding (as `std::process::exit` does), the temporary is never dropped",
     ], &["unwinds", "If f panics"]);
     let json = render_with_env("rv3_temporary_review", &[("RV_UNWIND_NOTES", "1")]);
     check_review_tip(json["timeline_panel"].as_str().unwrap(), "(temporary)@L61:dot:owner_go_out_of_scope",
@@ -59917,7 +59966,7 @@ fn dashed_leg_of_an_assigned_variable_is_not_called_empty_yet() {
         // The range is nonempty, but MIR checks its initial exhaustion
         // edge. The probe reading s before the second if is E0382.
         check_review_tip(&svg, row, &["still holds its value at runtime",
-            "considers a move on an unreachable path", "s can't be used here"], &["no value yet"]);
+            "considers a path that never runs", "s can't be used here"], &["no value yet"]);
     }
 }
 
@@ -62411,7 +62460,7 @@ fn branchless_merge_marks_say_why_not_that_a_conditional_ends() {
         // (`let ((x, _) | (_, x)) = u;`: the second alternative can't match,
         // but borrowck counts its move of u.1: `drop(u.1)` after is E0382.)
         ("or_pattern_let_different_places", "u.1@L3:dot:branch_join",
-            "u.1 still holds its value at runtime. The borrow checker considers a move on an unreachable path, so u.1 can't be used here"),
+            "u.1 still holds its value at runtime. The borrow checker also considers a path that never runs, on which u.1 has no value, so u.1 can't be used here"),
         // (`if let Some(a) = y && { z = a; .. } {} else {`: the else is
         // entered with z moved, y None, or reassigned: `drop(z)` there is E0382.)
         ("edition2024/chain_assigns_moved_603", "z@L7:dot:branch_join", "z may have been moved out, so it can't be used here"),
@@ -73221,7 +73270,7 @@ fn lfc_never_returning_calls_keep_unwind_drops_to_the_option() {
     }
     assert!(found.is_empty(), "{} unwind notes shown by default:\n  {}", found.len(), found.join("\n  "));
     let svg = run_with_local_backend("never_fn_call_1553").timeline_panel_string();
-    check_review_tip(&svg, "s@L14:dot:", &["fail doesn't return here, so the code after it never runs. If it never ends or ends the program, s's resource is never dropped"], &["If it panics", "unwinds"]);
+    check_review_tip(&svg, "s@L14:dot:", &["fail doesn't return here, so the code after it never runs. If it never ends, or ends the program without unwinding (as `std::process::exit` does), s's resource is never dropped"], &["If it panics", "unwinds"]);
     let json = render_with_env("never_fn_call_1553", &[("RV_UNWIND_NOTES", "1")]);
     let svg = json["timeline_panel"].as_str().unwrap();
     check_review_tip(svg, "s@L14:dot:", &["If it panics, s's resource is dropped as the panic unwinds"], &[]);
@@ -79882,7 +79931,7 @@ fn first_long(v: Vec<String>, o: Option<usize>) -> Option<usize> {
 #[test]
 fn txfix27_a_call_that_can_panic_first_doesnt_loop_forever() {
     let svg = run_with_local_backend("rv3_temporary_review").timeline_panel_string();
-    check_review_tip(&svg, "(temporary)@L66:dot", &["If the call never ends or ends the program, the temporary is never dropped"],
+    check_review_tip(&svg, "(temporary)@L66:dot", &["If the call never ends, or ends the program without unwinding (as `std::process::exit` does), the temporary is never dropped"],
         &["The call loops forever, so the temporary is never dropped"]);
     // (Control: `fn spin() -> ! { loop {} }` can't unwind; its `loop`'s
     // `falseUnwind` edge is the borrow checker's only.)

@@ -9033,6 +9033,25 @@ fn stroke_title_inner(
         cells.iter().any(|&(partly, _)| partly) && cells.iter().any(|&(partly, own)| !partly && own)
     };
     let entry_maybe = inner_join_maybe || entry_join_maybe(body, table, place, leg, row, lane_of);
+    // (r57k4 C1: a stroke that starts on a join's row, `'blk: { if c {
+    // break 'blk; } s = p.a; }` at the block's end, is read from the cell
+    // of the one way in that falls through (the edge into the join, after
+    // the move). The cell before the stroke's end, past the join with no
+    // effect of the place's in between, has the parts the `break` path
+    // kept as maybe-moved, as the field's own column and the join's dot
+    // say: those are maybe-moved on the whole stroke.)
+    // (Not where the stroke ends on a loop's row: the cell there is the
+    // next pass's head, which a pass that went round also enters.)
+    let end_maybe: Vec<String> = obs.and_then(|o| o.cell.ok())
+        .filter(|c| !entering && through > row && !body.model.loop_rows.contains(&through) && titles::has_partial_move(c))
+        .and_then(|c| {
+            let pt = place.cell_before.get(&(leg.clone(), through))?;
+            let end = table.row_plan_cell(body.function, place_column(body, place), *pt)?.cell.ok()?;
+            let (parts, end_parts) = (c.parts.as_ref()?, end.parts.as_ref()?);
+            (end.place == c.place).then(|| parts.moved.iter()
+                .filter(|m| end_parts.maybe.contains(m) && !end_parts.moved.contains(m)).cloned().collect())
+        })
+        .unwrap_or_default();
     let hedged: Option<crate::facts::table::Cell> = obs.and_then(|o| o.cell.ok()).filter(|c| entry_maybe && titles::has_partial_move(c)).map(|c| {
         let mut c = c.clone();
         c.may = true;
@@ -9045,7 +9064,18 @@ fn stroke_title_inner(
         }
         c
     });
-    let obs = match (&hedged, obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
+    let end_hedged: Option<crate::facts::table::Cell> = obs.and_then(|o| o.cell.ok()).filter(|_| hedged.is_none() && !end_maybe.is_empty()).map(|c| {
+        let mut c = c.clone();
+        if let Some(parts) = c.parts.as_mut() {
+            parts.moved.retain(|m| !end_maybe.contains(m));
+            parts.maybe.extend(end_maybe.iter().cloned());
+            parts.maybe.sort();
+            parts.maybe.dedup();
+        }
+        c
+    });
+    let unhedged = obs.and_then(|o| o.cell.ok());
+    let obs = match (hedged.as_ref().or(end_hedged.as_ref()), obs) { (Some(c), Some(o)) => Some(o.with_cell(c)), (_, o) => o };
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from(loan.kind) == LoanKind::Unique));
     // An uninterrupted exclusive stroke can span a move of the
@@ -9208,7 +9238,9 @@ fn stroke_title_inner(
     // A stroke can span a break target with no separate join mark.
     // If the elaborated drop still tests a field marked moved at
     // the start, that move describes only paths through this point.
-    if let Some(c) = obs.and_then(|o| o.cell.ok()).filter(|c| c.init == crate::facts::table::Init::Partly) {
+    // (Read from the stroke's own cell, before `end_hedged` made the
+    // fields the break path keeps maybe-moved: this says which.)
+    if let Some(c) = (if end_hedged.is_some() { unhedged } else { obs.and_then(|o| o.cell.ok()) }).filter(|c| c.init == crate::facts::table::Init::Partly) {
         if let Some(parts) = c.parts.as_ref().filter(|parts| !parts.moved.is_empty() && parts.maybe.is_empty()) {
             let places = &body.model.sites.places[place.place_ix.0 as usize].typed;
             if let Some(drop) = table.partial_drop(body.function, places, through, c.place.local, None)
@@ -10476,6 +10508,10 @@ impl<'a> Ctx<'a> {
             DropHow::Drops | DropHow::NothingToDrop => format!("{subject}, is dropped{here}"),
         };
         if d.flag { text.push_str(if d.how == DropHow::DropsRest { "; a runtime drop flag decides what still needs dropping" } else { " (a runtime drop flag decides)" }); }
+        // (r57k4 C2a: the code after this drop is also reached on a path
+        // that never created the temporary, a let chain's earlier test
+        // failing: the drop runs only where it was created.)
+        if d.bypassed { text.push_str(" if it was created (a path that never creates it also reaches this point)"); }
         if d.generic { text.push_str(" if its concrete type needs drop"); }
         if d.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
         if d.extended { text.push_str(". A let binding extended its lifetime beyond its statement"); }
@@ -10507,7 +10543,12 @@ impl<'a> Ctx<'a> {
         let at_exit = |d: &&crate::facts::draw_model::DropRecord| self.place.boundaries.iter().any(|o| o.structure == "fn_exit"
             && d.id.occurrence.exit.is_some() && segment_location(o.point) == d.id.occurrence.exit);
         if !records.is_empty() && records.iter().all(at_exit) { return None; }
+        // (r57k4 C2a: a dot that also states the temporary's creation is
+        // on a path that created it; no hedge there.)
+        let created_here = self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
         for d in records.into_iter().filter(|d| !at_exit(d)) {
+            let unhedged;
+            let d = if created_here && d.bypassed { unhedged = crate::facts::draw_model::DropRecord { bypassed: false, ..(*d).clone() }; &unhedged } else { d };
             let text = self.temporary_drop_text(t, d, qualified);
             self.stated_effects.borrow_mut().push(d.id.clone());
             if !lines.contains(&text) { lines.push(text); }
@@ -10875,6 +10916,13 @@ impl<'a> Ctx<'a> {
         let at_row = || ivs.iter().filter(|iv| iv.from == b.row);
         let Some(after) = at_row().filter(|iv| breaks_here && iv.state.partial && has_value(&iv.state)).last().or_else(|| at_row().last()).or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
         if !(before.state.init == "own" && !before.state.partial || further) || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
+        // (r57k4 C302: an arm's leg whose first interval, on the row the
+        // arm forks, is the state before that row's move (`if let P { a:
+        // ref r, b } = *bq`, the pattern moving `bq.b`): the leg it forks
+        // from already has the place partly moved on that row, and states
+        // the move there. Nothing is moved out on this row.)
+        if !further && self.place.legs.iter().any(|(l, ivs)| l != &b.leg && b.leg.starts_with(l)
+            && ivs.iter().any(|iv| iv.from >= before.from && iv.from < b.row && iv.state.partial && has_value(&iv.state))) { return Vec::new(); }
         let at = b.at;
         // (PART.R3: the other parts the same statements move, `let (a, b) =
         // pair;`: the projected moves of this place later in the boundary's
@@ -11421,12 +11469,20 @@ impl<'a> Ctx<'a> {
     fn drops_nothing_after_join(&self, branch: Option<&BranchId>, row: usize, runtime: bool) -> bool {
         let Some(lane) = branch.and_then(|key| self.place.plan.branches.get(key)?.lane.clone()) else { return false };
         let (local, name) = (self.column_key().local(), self.rap.name());
-        let lane_at = |o: &ModelBoundary| crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true);
         let here: Vec<&ModelBoundary> = self.place.boundaries.iter().filter(|o| o.row == row && o.after_join.as_ref() == Some(&lane)).collect();
         let nothing = |o: &&ModelBoundary| self.body.drops.how(local, name, o).or_else(|| self.body.drops.end(local, name, o.at)
             .and_then(|e| (e.effect == crate::facts::ScopeDrop::Empty).then_some(DropHow::NothingToDrop))) == Some(DropHow::NothingToDrop);
         if !here.is_empty() { return here.iter().any(nothing); }
-        if !runtime { return false; }
+        runtime && self.next_end_drops_nothing(branch, row)
+    }
+
+    /// Whether the place's first boundaries after the join at `row` (on the
+    /// join's lane) are scope ends or drops, every one of which drops
+    /// nothing: no path out of the join reaches them holding a resource.
+    fn next_end_drops_nothing(&self, branch: Option<&BranchId>, row: usize) -> bool {
+        let Some(lane) = branch.and_then(|key| self.place.plan.branches.get(key)?.lane.clone()) else { return false };
+        let (local, name) = (self.column_key().local(), self.rap.name());
+        let lane_at = |o: &ModelBoundary| crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true);
         let join_at = branch.and_then(|key| self.body.model.branch_joins.get(key).copied());
         let after = |o: &&ModelBoundary| o.after_join.is_none() && lane_at(o) == lane
             && match (join_at, self.body.model.boundary_pos(o)) {
@@ -11527,8 +11583,24 @@ impl<'a> Ctx<'a> {
                     // unwind note, off unless `RV_UNWIND_NOTES=1`.)
                     let mut cell = cell.clone();
                     cell.unwind_before_write &= unwind_notes();
-                    hm::event_dot_branch_merge_move_on_paths(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
-                        change.moved, change.moves_on_all_paths)
+                    // (r57k4 C1: where the scope end after the join drops
+                    // nothing, every path into it having moved what needs
+                    // dropping (`Err(self)` in one arm, both fields in the
+                    // other), no "if the branch that ran didn't move it
+                    // … it is dropped there": that path doesn't exist.)
+                    let nothing_after = self.next_end_drops_nothing(branch.map(crate::facts::draw_model::branch_key).as_ref(), row);
+                    // (r57k4 C068: a field whose whole binding was moved, `eat(m)`
+                    // for `m.a`: rustc rejects assigning the field alone
+                    // (E0382, "assign to part of moved value"); only a new
+                    // value for the binding makes it usable again.)
+                    let whole_moved = self.binding_of_field().filter(|_| self.column_key().places.iter().all(|p| !p.projection.is_empty()))
+                        .filter(|_| branch.is_some_and(|b| {
+                            let roots: Vec<PlaceId> = self.column_key().places.iter().map(|p| PlaceId::local(p.local)).collect();
+                            self.table.join_cell(self.body.function.body, b, &roots)
+                                .is_some_and(|root| matches!(root.cell.init, Init::Maybe | Init::Moved))
+                        }));
+                    hm::event_dot_branch_merge_move_on_paths(name, self.rap.holds_value() || nothing_after, self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
+                        change.moved, change.moves_on_all_paths, whole_moved.as_deref())
                 }
             } else if cell.init == Init::Maybe && cell.cause == Some("unassigned") && jc.runtime_init == Some(Init::Own)
                 && !self.rap.is_ref() && !titles::has_partial_move(cell) {
