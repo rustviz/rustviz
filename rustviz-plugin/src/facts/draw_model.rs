@@ -4173,6 +4173,10 @@ pub(crate) struct PlaceModel {
     /// (Not in `RV3_SINGLE_DUMP`'s JSON: a tuple key isn't a JSON key.)
     #[serde(skip)]
     pub contents: BTreeMap<(Leg, usize), Option<Vec<ReferenceTarget>>>,
+    /// Narrower, runtime-proven alternatives at a checked join. The
+    /// lifetime covering another loan need not be a use of its referent.
+    #[serde(skip)]
+    pub runtime_targets: BTreeMap<(Leg, usize), Vec<ReferenceTarget>>,
     #[serde(skip)]
     pub carried_contents: BTreeMap<(Leg, usize), Vec<StoredReference>>,
     #[serde(skip)]

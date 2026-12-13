@@ -45,7 +45,13 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             let mine = !own.is_empty();
             let samples = if mine { own } else { later() };
             for sample in samples {
-                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&sample.leg), arguments: arguments.clone(), own: mine });
+                // Sample legs can be recorded from the inner arm out.
+                // State return paths in enclosing-branch order, retaining
+                // the recorded order for unrelated decisions.
+                let mut arms = sample.leg.clone();
+                arms.sort_by_key(|arm| tcx.hir_parent_id_iter(arm.branch)
+                    .filter(|id| sample.leg.iter().any(|a| a.branch == *id)).count());
+                out.push(ReturnPath { at, row: sample.row, leg: leg_label(&arms), arguments: arguments.clone(), own: mine });
             }
         }
     }

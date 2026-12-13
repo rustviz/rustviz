@@ -4925,12 +4925,16 @@ fn resolve_place_contents<'a, 'tcx>(
         }
         // (What the column can contain at these MIR points, from the
         // value flow, or why it isn't known.)
-        let resolve = |points: &[rustc_middle::mir::Location]| {
+        let resolve = |points: &[rustc_middle::mir::Location], checked: bool| {
             let mut targets = crate::facts::flow::ReferenceTargets::default();
             let mut raw = crate::facts::flow::Provenance::default();
             for &at in points {
-                targets.add(flow.at(at).reference_targets(column, at, &facts.call_relationships));
-                raw.add(flow.at(at).value(column, at, crate::facts::flow::Stop::Contents));
+                // Contents describe the checked state. Even when a constant
+                // switch has only one runtime successor, a reference from
+                // the other edge can still restrict access after the join.
+                let view = if checked { &flow.checked } else { flow.at(at) };
+                targets.add(view.reference_targets(column, at, &facts.call_relationships));
+                raw.add(view.value(column, at, crate::facts::flow::Stop::Contents));
             }
             let mut contents = Vec::new();
             // (A constant's data is a referent too, G5's "can refer to
@@ -4951,7 +4955,7 @@ fn resolve_place_contents<'a, 'tcx>(
             (why.map_or_else(|| Ok(contents), Err), targets, raw)
         };
         let mut contents: BTreeMap<_, _> = observations.iter().map(|(key, points)| {
-            let (contents, targets, raw) = resolve(points);
+            let (contents, targets, raw) = resolve(points, true);
             if debug().flow_dump {
                 eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
             }
@@ -4971,7 +4975,7 @@ fn resolve_place_contents<'a, 'tcx>(
             }
         }
         for (key, points) in staged {
-            if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
+            if let (Ok(targets), _, _) = resolve(&points, true) { contents.insert(key, Some(targets)); }
         }
         // (An or-pattern's alternatives each store the binding on one
         // row and leg, `(Some(ref x), _) | (_, Some(ref x))`: the row's
@@ -5005,7 +5009,7 @@ fn resolve_place_contents<'a, 'tcx>(
             if !alternatives { continue; }
             let points: Vec<_> = ats.iter().filter_map(|&at| point_location(body, SegmentPoint::After(at))).collect();
             if points.len() != ats.len() { continue; }
-            if let (Ok(targets), _, _) = resolve(&points) {
+            if let (Ok(targets), _, _) = resolve(&points, true) {
                 contents.insert(key.clone(), Some(targets));
                 model.alternative_stores.insert(key);
             }
@@ -5038,7 +5042,7 @@ fn resolve_place_contents<'a, 'tcx>(
             .collect();
         for (key, points) in merged {
             if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
-            if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
+            if let (Ok(targets), _, _) = resolve(&points, true) { contents.insert(key, Some(targets)); }
         }
         // (vfix14a2, NC7: a trunk row whose code leaves it only into a
         // join, an arm's `} else {` going on past the `if`, is observed
@@ -5064,7 +5068,20 @@ fn resolve_place_contents<'a, 'tcx>(
             .collect();
         for (key, next) in into_join {
             if !matches!(contents.get(&key), Some(Some(_))) || model.alternative_stores.contains(&key) { continue; }
-            if let (Ok(targets), _, _) = resolve(&next) { contents.insert(key, Some(targets)); }
+            if let (Ok(targets), _, _) = resolve(&next, true) { contents.insert(key, Some(targets)); }
+        }
+        // Only a strict subset at the same observation can narrow a
+        // last-use explanation. Never narrow a merged store or arm entry
+        // using a different sample.
+        for (key, points) in &observations {
+            let Some(Some(all)) = contents.get(key) else { continue };
+            if all.len() < 2 || model.alternative_stores.contains(key) { continue; }
+            if let Ok(actual) = resolve(points, false).0 {
+                if actual.len() < all.len() && actual.iter().all(|t| all.contains(t))
+                    && resolve(points, true).0.as_ref() == Ok(all) {
+                    model.runtime_targets.insert(key.clone(), actual);
+                }
+            }
         }
         model.contents = contents;
     }

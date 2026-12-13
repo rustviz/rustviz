@@ -212,6 +212,7 @@ struct ColState<'a> {
     at: BTreeMap<(Leg, usize), DotEntry>,
     slot_stores: BTreeMap<(Leg, usize), Vec<(String, LineMeta)>>,
     slot_hold_ids: BTreeMap<(Leg, usize), BTreeSet<usize>>,
+    slot_conditions: BTreeMap<(Leg, usize), Option<String>>,
     slot_stored_refs: BTreeMap<(Leg, usize), Vec<crate::facts::draw_model::StoredReference>>,
     exit_drops: BTreeMap<(Leg, usize), Vec<crate::facts::ScopeEnd>>,
     members: BTreeMap<(Leg, usize), Vec<&'a ModelBoundary>>,
@@ -235,6 +236,7 @@ impl<'a> ColState<'a> {
             at: BTreeMap::new(),
             slot_stores: BTreeMap::new(),
             slot_hold_ids: BTreeMap::new(),
+            slot_conditions: BTreeMap::new(),
             slot_stored_refs: BTreeMap::new(),
             exit_drops: BTreeMap::new(),
             members: BTreeMap::new(),
@@ -764,6 +766,17 @@ fn qualify_and_record_boundary_dot<'a>(
     let shared_path = !b.arms.is_empty() && (place.boundaries.iter().any(|other|
         other.row == b.row && cc.text_lane_at(&other.leg, other.row) == b.after_join.clone().unwrap_or_else(|| cc.text_lane_at(&b.leg, b.row))
             && b.arms.iter().any(|a| other.arms.iter().any(|o| a.branch == o.branch && a.index != o.index) || arm_test(other, a)))
+        // A skipped body has no sibling code. The fork itself is
+        // shared with the skip edge even when only one arm acts here.
+        // MIR separates dropping the old value and storing its
+        // replacement. Both sides of that overwrite need the same
+        // qualifier when they share the arm's dot.
+        || (events.contains(&"move") && b.effects.contains(&Fx::Move)
+                || b.drops.iter().any(|d| d.at_reassign)
+                || (b.effects.contains(&Fx::Init) || events.contains(&"acquire")) && place.boundaries.iter().any(|o|
+                    o.leg == b.leg && o.row == b.row && o.drops.iter().any(|d| d.at_reassign)))
+            && b.arms.iter().any(|a| a.index == 0 && !forked.contains(&a.branch) && body.branches.get(&a.branch).is_some_and(|(fork, _)| *fork == Some(b.row))
+            && body.arm_labels.get(&a.branch).and_then(|v| v.get(1)).is_some_and(|l| crate::svg_generator::data::no_else_case(l).is_some()))
         || b.arms.iter().any(|a| plan.get(&a.branch).is_some_and(|pb| {
             let on = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi);
             let sibling_code = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo == b.row && hi == b.row || lo < b.row && b.row < hi);
@@ -900,6 +913,7 @@ fn qualify_and_record_boundary_dot<'a>(
             }
         }
     }
+    let mut slot_condition = None;
     // CR23: the effects of a part of an `if`'s condition that runs
     // only once an earlier part was true or false (`s.value == "a"`
     // in `if y.len() < 10 && s.value == "a"`) say so: no arm's
@@ -912,6 +926,9 @@ fn qualify_and_record_boundary_dot<'a>(
         if let (Some(words), true) = (chain.first(), chain.len() == 1 && !acting.is_empty()
             && acting.iter().all(|o| body.condition_parts.contains_key(&o.id.occurrence.at))) {
             let cond_q = cond_part_qual(words);
+            // The lender and its loan note are appended after the
+            // assignment clauses. They describe this same store.
+            slot_condition = Some((*words).clone());
             let exit = b.at.and_then(|at| ctx.exit_conditions.borrow().get(&at).cloned());
             metas.resize(lines.len(), LineMeta::default());
             for (line, meta) in lines.iter_mut().zip(&mut metas) {
@@ -1007,6 +1024,13 @@ fn qualify_and_record_boundary_dot<'a>(
         }
     } else { (lane, None) };
     if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
+    if !slot_store.is_empty() || !hold_ids.is_empty() || !stored_refs.is_empty() {
+        // Several stores may share a mark. Only a common condition
+        // can qualify the combined contents and holder statements.
+        cs.slot_conditions.entry((lane.clone(), b.row))
+            .and_modify(|old| { if *old != slot_condition { *old = None; } })
+            .or_insert(slot_condition);
+    }
     if !slot_store.is_empty() { slot_stores.entry((lane.clone(), b.row)).or_insert(slot_store); }
     if !hold_ids.is_empty() { slot_hold_ids.entry((lane.clone(), b.row)).or_default().extend(hold_ids); }
     if !stored_refs.is_empty() {
@@ -3188,7 +3212,7 @@ fn fold_floating_dots_and_emit_pending_dots(
     let pending_dots = &mut rs.pending_dots;
     let floating_ends = &mut rs.floating_ends;
     let strokes = &rs.strokes;
-    let ColState { mut at, mut slot_stores, mut slot_hold_ids, mut slot_stored_refs, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
+    let ColState { mut at, mut slot_stores, mut slot_hold_ids, slot_conditions, mut slot_stored_refs, exit_drops, members, drawn_spans, prep_ends, .. } = cs;
     let scope_only = |e: &DotEntry| !e.drop && e.mark.is_none() && !e.events.is_empty()
         && e.events.iter().all(|ev| matches!(*ev, "ref_go_out_of_scope" | "owner_go_out_of_scope" | "exit_path_scope_end"));
     let reached = |lane: &Leg, row: usize| drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, q)| p <= row && row <= q))
@@ -3300,11 +3324,15 @@ fn fold_floating_dots_and_emit_pending_dots(
         for end in moved.stated_ends { if !target.stated_ends.contains(&end) { target.stated_ends.push(end); } }
     }
     let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
+    let qualify_store = |key: &(Leg, usize), mut meta: LineMeta| {
+        if let Some(Some(words)) = slot_conditions.get(key) { meta.qualifiers.push(cond_part_qual(words)); }
+        meta
+    };
     for (key, store) in std::mem::take(&mut slot_stores) {
         if let Some(entry) = at.get_mut(&key) {
             // An existing init/reassignment sentence already states
             // the store; it does not state the new reference's lender.
-            for (line, meta) in store { entry.add_line_meta(line, None, meta); }
+            for (line, meta) in store { entry.add_line_meta(line, None, qualify_store(&key, meta)); }
         }
     }
     for (key, ids) in std::mem::take(&mut slot_hold_ids) {
@@ -3342,11 +3370,12 @@ fn fold_floating_dots_and_emit_pending_dots(
                         rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
             }).collect();
             if !names.is_empty() {
+                let meta = qualify_store(&key, LineMeta::default());
                 entry.add_line_meta(
                     format!("The borrow checker keeps {} borrowed while {} is in use",
                         and_list(&names.into_iter().collect::<Vec<_>>()), styled_name_html(rap.name())),
                     None,
-                    LineMeta::default(),
+                    meta,
                 );
             }
         }
@@ -3363,7 +3392,7 @@ fn fold_floating_dots_and_emit_pending_dots(
             }).collect();
             if !clauses.is_empty() {
                 for line in &mut entry.lines { *line = line.replace(titles::REFERENCES_UNKNOWN, ""); }
-                entry.add_line_meta(clauses.join(". "), None, LineMeta::default());
+                entry.add_line_meta(clauses.join(". "), None, qualify_store(&key, LineMeta::default()));
             }
         }
     }
@@ -4276,6 +4305,21 @@ fn collect_body_region_and_margin_entries(
         if identity.effects.is_empty() { identity.origin("value_transfer_without_effect_id"); }
         let value = if *payload == "value" { format!("the value it takes out of {}", styled_name_html(written)) }
             else { format!("the {payload} of {}", styled_name_html(written)) };
+        // A payload can be extracted before a later `?` aborts the
+        // expression. Qualify receipt at the call or proven return store,
+        // not at extraction. Only combine unanimous destinations.
+        let stores: BTreeSet<_> = body.model.transfers.iter()
+            .filter(|t| t.returned && recs.iter().any(|r| r.at == Some(t.at)))
+            .filter_map(|t| t.proof.final_at).collect();
+        let receipt = to.and_then(Endpoint::call_at).or_else(||
+            (stores.len() == 1).then(|| *stores.first().unwrap()));
+        let success = match receipt.and_then(|at| body.try_success.get(&at)) {
+            Some(labels) if labels.len() > 1 => {
+                let tests: Vec<_> = labels.iter().map(|l| format!("the {}", l.trim_start_matches("successful "))).collect();
+                format!("If {} succeed", and_list(&tests))
+            }
+            _ => "If the `?` succeeds".to_owned(),
+        };
         let text = match to {
             // (A copy goes in, the `?`'s value stays where it is.)
             _ if copy => {
@@ -4284,9 +4328,9 @@ fn collect_body_region_and_margin_entries(
                     Some(t) if t.is_caller() => "the caller".to_owned(),
                     Some(t) => styled_name_html(&endpoint_shown(&body.model, t).unwrap_or_default()),
                 };
-                format!("If the `?` succeeds, {receiver} receives a copy of {value}")
+                format!("{success}, {receiver} receives a copy of {value}")
             }
-            _ => format!("If the `?` succeeds, {value} is moved {into}"),
+            _ => format!("{success}, {value} is moved {into}"),
         };
         let mut clause = MarginClause::new(MarginKind::Drop, text);
         // (The census's transfer of that value into the call or to
