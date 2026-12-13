@@ -4824,7 +4824,7 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
                 destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
                 how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
                 source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None,
+                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false,
             });
         }
         out.push((ai, tries));
@@ -8758,9 +8758,16 @@ fn stroke_maybe_cause(
 /// same destination on the same row and path, and only the one that
 /// matches runs.
 fn alternative_move_at(body: &SingleBody, at: rustc_middle::mir::Location) -> bool {
+    // (r57k1 F10: alternatives of a pattern, never an `if`'s arms, and
+    // on separate alternatives, neither running before the other: a move
+    // after the alternatives join, `One(x) | Two(x, _) => drop(x)`, runs
+    // whichever matches.)
     let transfers = &body.model.transfers;
-    transfers.iter().any(|t| t.alternative && t.at == at && transfers.iter()
-        .any(|u| u.alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination))
+    let reach = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| body.model.exec_order.acyclic_reaches(
+        crate::facts::draw_model::exec::ExecPos::from(a), crate::facts::draw_model::exec::ExecPos::from(b));
+    transfers.iter().any(|t| t.pattern_alternative && t.at == at && transfers.iter()
+        .any(|u| u.pattern_alternative && u.at != at && u.row == t.row && u.leg == t.leg && u.destination == t.destination
+            && !reach(u.at, t.at) && !reach(t.at, u.at)))
 }
 
 /// lv1 item 3: the latest move of a part of `place` at or above `row` (by
@@ -11025,18 +11032,28 @@ impl<'a> Ctx<'a> {
                 self.body.model.endpoint_wording(f) == from
             }
         };
-        let conditions: BTreeSet<_> = self.body.model.arrow_records.iter()
+        let moves: Vec<_> = self.body.model.arrow_records.iter()
             .filter(|r| match &r.arrow {
                 Arrow::Move { from: f, row, .. } if at.is_some() && r.at == at => *row == b.row && (matches_from(f) || r.from_columns.iter().any(|c| c == from)),
                 Arrow::Move { from: f, row, .. } => at.is_none() && matches_from(f) && *row == b.row,
                 _ => false,
-            })
-            .map(|r| r.condition.clone()).collect();
+            }).collect();
+        let conditions: BTreeSet<_> = moves.iter().map(|r| r.condition.clone()).collect();
+        // (r57k1 F10: the alternative of the move itself, by its records'
+        // MIR locations, not of what else this dot's boundary does: a
+        // binding an or-pattern's alternatives make, then moved whichever
+        // matched, `One(x) | Two(x, _) => drop(x)`.)
+        let move_ats: Vec<_> = moves.iter().filter_map(|r| r.at).collect();
+        // (No move record at the boundary: its own transfer out of this
+        // place, an alternative's binding, `(Some(x), _) | (_, Some(x))`
+        // moving t.0's payload.)
+        let own_transfer = || b.at.is_some_and(|at| self.body.model.transfers.iter().any(|t| t.at == at && t.source_side && self.place.locals.contains(&t.local)));
+        let alternative = if move_ats.is_empty() { self.alternative_move(b) && own_transfer() } else { move_ats.iter().all(|&a| alternative_move_at(self.body, a)) };
         match (conditions.len(), conditions.first()) {
             (1, Some(Some((place, value)))) => format!("When {} is {value}: {line}", styled_name_html(place)),
             // (N4: an alternative with no test of its own to name,
             // `(Some(x), _) | (_, Some(x))`: it moves only where it matches.)
-            _ if self.alternative_move(b) => format!("{line}, depending on which alternative of the pattern matches"),
+            _ if alternative => format!("{line}, depending on which alternative of the pattern matches"),
             _ => line,
         }
     }

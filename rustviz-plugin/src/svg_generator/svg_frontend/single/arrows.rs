@@ -1583,6 +1583,21 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     Some(PreparedArrow { id, from, to, moved })
 }
 
+/// The components of `call`'s arguments the arrow's records put their
+/// value or reference into, by the source-side transfers with the same
+/// effect (`push((&b, &c))`: field 0 of the argument passed to push()), as
+/// (source, component) phrases in HTML. Empty: each record's value is an
+/// argument itself, or no transfer says.
+fn argument_components(body: &SingleBody, recs: &[&crate::facts::draw_model::ArrowRecord], call: rustc_middle::mir::Location) -> BTreeSet<(String, String)> {
+    recs.iter().filter_map(|r| {
+        let effect = r.effect.as_ref()?;
+        body.model.transfers.iter().find(|t| t.source_side && t.proof.final_at == Some(call)
+            && t.proof.argument.is_some() && !t.proof.destination_component.is_empty()
+            && t.proof.effects.contains(effect))
+            .map(|t| (t.source_phrase.to_html(), t.destination_phrase.to_html()))
+    }).collect()
+}
+
 /// Stage 3d (non-release): constructs the `GivenArrow` (Move, Copy, StaticBorrow, or
 /// MutableBorrow) and records any loan/title metadata for move, return, copy, and borrow arrows.
 fn build_transfer_or_borrow_event<'b>(
@@ -1614,14 +1629,7 @@ fn build_transfer_or_borrow_event<'b>(
     // the same borrow effect and call operand as the source dot.
     let argument_part = || {
         let Arrow::Borrow { holder, .. } = arrow else { return None };
-        let call = holder.call_at()?;
-        let parts: BTreeSet<_> = recs.iter().filter_map(|r| {
-            let effect = r.effect.as_ref()?;
-            body.model.transfers.iter().find(|t| t.source_side && t.proof.final_at == Some(call)
-                && t.proof.argument.is_some() && !t.proof.destination_component.is_empty()
-                && t.proof.effects.contains(effect))
-                .map(|t| (t.source_phrase.to_html(), t.destination_phrase.to_html()))
-        }).collect();
+        let parts = argument_components(body, recs, holder.call_at()?);
         (!parts.is_empty()).then(|| crate::svg_generator::data::ImplicitRef::ArgumentParts(parts.into_iter().collect()))
     };
     let reference_arguments = &mut st.reference_arguments;
@@ -2514,6 +2522,14 @@ fn build_arrow_override_title<'b>(
             (GivenArrow::Copy { .. }, true) => format!("A copy of {src}, converted with {}, is put into {} and becomes part of the value passed to {callee}", styled_name_html("as"), label.to_html()),
             _ => format!("{src}'s value is moved into {} and becomes part of the value passed to {callee}", label.to_html()),
         });
+    } else if let (Some(parts), GivenArrow::Move { .. } | GivenArrow::Copy { .. }) = (to_ep.call_at().filter(|_| to_fn && !from_fn && !staged && !unique)
+        .map(|call| argument_components(body, recs, call)).filter(|p| !p.is_empty()), &ev) {
+        // (r57k1 A1: into a component of an aggregate MIR builds for the
+        // argument, through a branch value or nested aggregates,
+        // `take_opt(Some(if c { g } else { h }))`: the component, by the
+        // transfer the source's dot states, never the call as receiver.)
+        let verb = if matches!(ev, GivenArrow::Copy { .. }) { "Copy" } else { "Move" };
+        titles.insert(id, parts.iter().map(|(src, part)| format!("{verb} from {src} to {part}")).collect::<Vec<_>>().join(". "));
     } else if let (true, GivenArrow::Move { .. } | GivenArrow::Copy { .. }) = (alternative, &ev) {
         let (from_ty, to_ty) = ev.endpoints();
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);

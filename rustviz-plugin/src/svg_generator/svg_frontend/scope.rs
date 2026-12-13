@@ -48,6 +48,10 @@ pub(crate) struct DropFacts {
     /// (the `?`'s early return) instead of passing it to the call, by the
     /// move's location: there the call never starts.
     call_skipped: BTreeSet<Location>,
+    /// r57k1 A1: the reads whose value reaches a call as the whole
+    /// argument (value flow), even through an aggregate MIR builds and
+    /// takes apart, `drop((left, right).0)`, by the read's location.
+    whole_arguments: BTreeSet<Location>,
 }
 
 /// D49 (lfG2): a value moved into a staged temporary (a tuple, struct,
@@ -163,6 +167,13 @@ impl DropFacts {
             }
         }
         let dominators = body.basic_blocks.dominators();
+        let whole_arguments: BTreeSet<Location> = facts.value_flow.transfers.iter().filter_map(|(read, destinations)| {
+            let whole = destinations.iter().filter_map(|d| match d {
+                crate::facts::value_flow::ResultDestination::Argument(_, _, _, path) => Some(path.as_ref().is_some_and(Vec::is_empty)),
+                _ => None,
+            }).reduce(|a, b| a && b)?;
+            whole.then_some(read.site.at)
+        }).collect();
         let mut known_moves = BTreeMap::new();
         let mut into_aggregate = BTreeSet::new();
         let mut into_built_moves = BTreeMap::new();
@@ -178,7 +189,10 @@ impl DropFacts {
                     && (r.staged_binding.is_some() || r.staged_branch_result)))) {
                 preparing.insert((local, name.clone()));
             }
-            if aggregate { into_aggregate.insert((local, name.clone())); }
+            // (r57k1 A1: a value moved into an aggregate and taken back
+            // out whole for the call, `drop((left, right).0)`: value flow
+            // traces it to the argument itself, not a part of it.)
+            if aggregate && !whole_arguments.contains(moved_at) { into_aggregate.insert((local, name.clone())); }
             if let Some(built) = into_built(tcx, body, *moved_at) { into_built_moves.insert((local, name.clone()), built); }
             // (D19: an operand an overloaded operator takes by value moves
             // into the expression as written, not into its trait method.)
@@ -337,6 +351,7 @@ impl DropFacts {
         Self {
             residuals,
             call_skipped,
+            whole_arguments,
             next,
             assigned,
             temps,
@@ -418,6 +433,12 @@ impl DropFacts {
     /// normal route drops before the call starts (`call_skipped`).
     pub(super) fn call_may_not_start(&self, at: Location) -> bool {
         self.call_skipped.contains(&at)
+    }
+
+    /// r57k1 A1: the value read at `at` reaches its call as the whole
+    /// argument, `drop((left, right).0)` (`whole_arguments`).
+    pub(super) fn whole_argument(&self, at: Location) -> bool {
+        self.whole_arguments.contains(&at)
     }
 
     /// `moved`, when the place's one move site is known.

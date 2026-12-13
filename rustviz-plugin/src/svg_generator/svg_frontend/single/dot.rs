@@ -1765,6 +1765,19 @@ impl<'a> Ctx<'a> {
                         .cloned();
                     let pointee = || format!("(not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" });
                     let reference = if self.rap.is_mutref() { "mutable reference" } else { "immutable reference" };
+                    // (r57k1 A1: moved into an aggregate MIR builds for a
+                    // call's argument, `take((h, 1))`, `drop((x, guard))`,
+                    // `take_opt(Some(if c { g } else { h }))`: by the
+                    // source-side transfer at this move, the value goes into
+                    // that aggregate, never to the call itself; its transfer
+                    // line names the component.)
+                    let into_argument_part = b.at.and_then(|at| self.body.model.transfers.iter().find(|t| t.at == at && t.source_side
+                        && t.how == "move" && t.proof.argument.is_some() && self.place.locals.contains(&t.local)
+                        && !t.proof.destination_component.is_empty()))
+                        .and_then(|t| crate::facts::draw_model::transfers::Built::innermost(&t.proof.destination_component))
+                        .map(|built| built.noun_phrase().to_html());
+                    let into_part_of_argument = aggregate_phrase.as_ref().map(PlacePhrase::to_html).or_else(|| into_argument_part.clone())
+                        .filter(|_| !b.at.is_some_and(|at| self.body.drops.whole_argument(at)));
                     lines.push(match (to.as_deref(), folded) {
                         // (D46.2: a move in code that never runs, past a
                         // constant switch: the borrow checker still checks
@@ -1812,6 +1825,10 @@ impl<'a> Ctx<'a> {
                             hm::staged_binding_move(&format!("{n}'s {reference} (not the {} it points to) is moved into", if self.rap.points_to_copy() { "value" } else { "resource" }),
                                 &to, staged_pattern(self.body, sb), sb.init)
                         }
+                        (_, None) if into_argument_part.is_some() && aggregate_phrase.is_none() && partial_move.is_none() && staged_to.is_none() => {
+                            let into = into_argument_part.clone().expect("guarded");
+                            if self.rap.is_ref() { format!("{n}'s {reference} is moved to {into} {}", pointee()) } else { format!("{n}'s {res} is moved to {into}") }
+                        }
                         // (Where the reference went, when an arrow record or
                         // its move fact says.)
                         (Some(t), None) if self.rap.is_ref() && !to_caller && (exact_destination.is_some() || fact_move.is_some_and(|i| i.from == *name)) =>
@@ -1823,6 +1840,12 @@ impl<'a> Ctx<'a> {
                                     pointee()),
                             },
                         _ if self.rap.is_ref() => hm::event_dot_ref_moved(name, to_caller, self.rap.points_to_copy(), self.rap.is_mutref()),
+                        // (r57k1 A1: into an aggregate passed to drop,
+                        // `drop((x, guard))`: drop gets the tuple, and x is
+                        // moved to it, said below; the tuple's transfer line
+                        // names the component.)
+                        (Some("drop") | Some("std::mem::drop"), None) if into_part_of_argument.is_some() =>
+                            hm::event_dot_move_into_part_dropped(name, into_part_of_argument.as_deref().expect("guarded"), self.rap.holds_value(), &self.rap.drop_note()),
                         (Some("drop") | Some("std::mem::drop"), None) => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
                         (_, None) if (!to_caller || !moves_whole) && partial_move.is_some() => {
                             let (record, to) = partial_move.unwrap();
@@ -1999,6 +2022,16 @@ impl<'a> Ctx<'a> {
                     }
                     _ => None,
                 });
+                // (r57k1 F10: what the copies read, by MIR: data behind
+                // the reference, `ps[0].y` for `ps: &[P]`, or a part of the
+                // column's value, `xs[0]`, never the whole column.)
+                let through_deref = !copied.is_empty() && copied.iter().all(|p| p.projection.first() == Some(&crate::facts::schema::EndProjection::Deref));
+                let part_copied = !copied.is_empty() && copied.iter().all(|p| !p.projection.is_empty());
+                // (Its transfers to the caller on this row: a value read
+                // through the reference, `ps[0].y`, not a reference.)
+                let returned_here: Vec<_> = self.body.model.transfers.iter().filter(|t| t.source_side && t.returned && t.row == b.row
+                    && self.place.locals.contains(&t.local)).collect();
+                let value_returned = !returned_here.is_empty() && returned_here.iter().all(|t| !t.reference && t.how == "copy");
                 if source || deref_copy {
                     events.push("duplicate");
                     if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
@@ -2012,6 +2045,11 @@ impl<'a> Ctx<'a> {
                         let dest = styled_name_html(dest);
                         let dest = if *passed { format!("the closure passed to {dest}") } else { format!("closure {dest}") };
                         lines.push(format!("{n}'s value is copied into {dest}; {n} can still be used"));
+                    } else if self.rap.is_ref() && to_caller && (through_deref || value_returned) {
+                        // (r57k1 F10: what the reference points to is copied
+                        // and returned, `ps[0].y` for `ps: &[P]`, not a
+                        // reference.)
+                        lines.push(format!("A value {n} points to is copied to the caller"));
                     } else if self.rap.is_ref() && to_caller {
                         push_meta(lines, metas, hm::event_dot_copy_ref_to_caller(name), LineMeta::kind(StmtKind::RefReturnedFrom { holder: name.clone() }));
                     } else if let Some(into) = self.body.model.arrow_records.iter().filter(|r| b.at.is_some() && r.at == b.at)
@@ -2055,6 +2093,8 @@ impl<'a> Ctx<'a> {
                     } else {
                         lines.push(if self.rap.is_ref() {
                             hm::event_dot_ref_copied(name, self.rap.points_to_copy())
+                        } else if to_caller && part_copied {
+                            format!("Part of {n}'s value is copied")
                         } else if to_caller {
                             hm::event_dot_copy_to_caller(name)
                         } else {
@@ -3409,7 +3449,7 @@ impl<'a> Ctx<'a> {
                                     LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place, }));
                             }
                         }
-                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, place } => {
+                        crate::svg_generator::data::ImplicitRef::Receiver { autoref, place, written } => {
                             if let Some(c) = &callee {
                                 let how = if mutable { "mutable" } else { "shared" };
                                 // (CALL: a loan of the data behind the reference
@@ -3452,7 +3492,10 @@ impl<'a> Ctx<'a> {
                                             p.starts_with('*') && p.trim_start_matches('*') == name.as_str()))
                                         .unwrap_or_else(|| name.clone());
                                     let receiver = styled_name_html(&receiver_plain);
-                                    (format!("{receiver} is passed to {} by {how} reference (as self, implicitly borrowed)", styled_name_html(c)),
+                                    // (r57k1 F3: a borrow the student wrote,
+                                    // `(&mut s).push_str(..)`, isn't implicit.)
+                                    let note = if *written { " (as self)" } else { " (as self, implicitly borrowed)" };
+                                    (format!("{receiver} is passed to {} by {how} reference{note}", styled_name_html(c)),
                                         StmtKind::MethodPass { place: receiver_plain, call: crate::expr_visitor_utils::display_text(c), through: false })
                                 };
                                 push_meta(lines, metas, line, LineMeta::kind(kind));

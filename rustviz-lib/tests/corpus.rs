@@ -23192,8 +23192,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "y goes out of scope. No resource is dropped.",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; MOVE.R1,R3): "Move from e to push"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; MOVE.R1,R3): "Move from f to push"
-            "Move from g to take_opt",
-            "Move from h to take_opt",
+            // r57k1 A1: g and h go into the Some value MIR builds for the argument (`_24 = Option::<String>::Some(move _25)`, `take_opt(move _24)`).
+            "Move from g to the Some payload of the argument passed to take_opt()",
+            "Move from h to the Some payload of the argument passed to take_opt()",
             // `Some(match o { Some(x) => x, None => d })` returned by wrap.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; MOVE.R3): "x's resource is moved to the caller"
             "x goes out of scope. No resource is dropped.",
@@ -23203,6 +23204,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // x / y were passed on, not dropped at the arm's end.
             "=x goes out of scope. Its resource is dropped.",
             "=y goes out of scope. Its resource is dropped.",
+            // r57k1 A1: the base's text, the call named as g's receiver.
+            "=Move from g to take_opt",
+            "=Move from h to take_opt",
+            "g's resource is moved to take_opt",
             // a / b / e / f / g / h were never drawn as moved.
             "a goes out of scope. Its resource is dropped here only if a still holds it",
             "e goes out of scope. Its resource is dropped here only if e still holds it",
@@ -23391,10 +23396,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (DROP.R2; INIT.R1): "The selected branch produces a result. The assignment stores it in _w.s after the branches join."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "d is moved into the branch result. The assignment to _t.0 takes place after the branches join."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g is moved into the branch result. The assignment to _w.s takes place after the branches join."
-            "Move from h to take",
+            // r57k1 A1: h goes into field 0 of the tuple passed to take (`_5 = (move _6, const 1_i32)`, `take(move _5)`).
+            "Move from h to field 0 of the argument passed to take()",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; MOVE.R1,R3): "Move from k to push"
         ],
         must_not_contain: &[
+            // r57k1 A1: the base's text.
+            "=Move from h to take",
+            "h's resource is moved to take.",
             "_t.0 acquired ownership of a resource (in all branches above)",
             "_w.s acquired ownership of a resource (in all branches above)",
             "Move from d to _t.0",
@@ -25211,7 +25220,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "a reference to o[1..], reborrowed through o, is returned to the caller; the data it points to is not copied"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "a reference into rr (from trim), reborrowed through rr, is returned to the caller; the data it points to is not copied"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER): "a reference into hv (from first), reborrowed through hv, is returned to the caller; the data it points to is not copied"
-            "A shared reference through t is passed to take_pair. take_pair may read through it",
+            // r57k1 A1: the reference is field 0 of the tuple in the Some value passed (`_4 = (move _5, const 1_i32)`, `_3 = Some(move _4)`, `take_pair(move _3)`).
+            "A shared reference to *t goes into field 0 of the Some payload of the argument passed to take_pair(). take_pair may read through the reference",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s1 to q1.0: pair's signature gives the tuple it returns the same lifetime as its argument"
             "If q1.0 holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; INIT.R1,R2; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from s2 to q2.0: pair_owned's signature gives the tuple it returns the same lifetime as its argument"
@@ -25236,6 +25246,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If x2 holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access to the data behind v",
         ],
         must_not_contain: &[
+            // r57k1 A1: the base's text.
+            "A shared reference through t is passed to take_pair",
             "=x's immutable borrow ends",
             "=c's immutable borrow ends",
             "=g's immutable borrow ends",
@@ -70699,8 +70711,10 @@ fn census_skips_undrawn_and_aggregate_copies_are_stated_fx9() {
         failed.push("1760 val: the `?` payload's borrow must still be owed (known gap)".to_owned());
     }
     for (fixture, var, line, has, not) in [
-        ("rv3_issues/1732_extend_mixed_tuple", "r", 6, "r's reference is copied into a tuple, part of what is passed to extend", "r's resource is copied"),
-        ("aggregate_operand_loans_1657", "carried", 123, "the copy is part of what is passed to push", "carried's resource"),
+        // (r57k1 A1: the copy's own transfer names the component, and that
+        // the reference, not its data, is copied.)
+        ("rv3_issues/1732_extend_mixed_tuple", "r", 6, "Copy from r to field 0 of element 0 of the argument passed to extend(). The reference itself is transferred", "r's resource is copied"),
+        ("aggregate_operand_loans_1657", "carried", 123, "Copy from carried to field 0 of the argument passed to push(). The reference itself is transferred", "carried's resource"),
         ("copy_sources_and_returns", "bound", 37, "bound's value is copied; the copy is part of what is passed to payload", "moved"),
     ] {
         let texts = tr3_texts(&tr3_marks(fixture), "dot", var, line);
@@ -74612,7 +74626,9 @@ fn typed_holder_end_does_not_name_a_replaced_constant() {
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let reads: Vec<_> = doc.descendants().filter_map(|node| node.attribute("data-tooltip-text"))
         .map(common::contract::clean)
-        .filter(|tip| tip.contains("Copy from slot to assert_eq!"))
+        // (r57k1 A1: slot is copied into the tuple the student wrote,
+        // `assert_eq!((result, slot), ..)`: `_13 = (move _14, move _15)`.)
+        .filter(|tip| tip.contains("Copy from slot to field 1 of a tuple passed to assert_eq!"))
         .collect();
     assert_eq!(reads.len(), 2, "both same-name locals reach their own assertion");
     for tip in reads {
@@ -80130,4 +80146,128 @@ fn txfix29_receipt_in_one_arm_names_its_path() {
     let svg = run_with_local_backend("field_repoint_call_alternatives").timeline_panel_string();
     check_review_tip(&svg, "h.r@L11:dot", &["On the If path: the value being prepared for field r of h receives the value returned by pick"],
         &["The value being prepared for field r of h receives the value returned by pick"]);
+}
+
+// r57k1 (tri57 round 1, Astra v5 on intR57). Each pin's `must_not_contain`
+// is the base's text; each was checked against rustc MIR in the round's
+// report.
+
+// A1 (C008, C1370, C1771, C1809, C1810, C1854, C1969, C276): a reference
+// MIR puts into an aggregate built for the argument, through a branch value
+// or nested aggregates, is a component of the argument, never the argument:
+// `saved.push((if flag { carried } else { &b }, &c))` builds
+// `_10 = (move _11, move _14)` and calls `push(move _9, move _10)`;
+// `v.extend([(&a, &mut b)])` passes the array `[(_, _)]` by value.
+#[test]
+fn r57k1_reference_in_an_argument_aggregate_is_a_component() {
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    check_review_tip(&svg, "b@L123:call", &["A shared reference to b goes into field 0 of the argument passed to push()"],
+        &["b is passed to push by shared reference"]);
+    let svg = run_with_local_backend("rv3_issues/1689_extend_mixed_tuple").timeline_panel_string();
+    check_review_tip(&svg, "a@L5:call", &["A shared reference to a goes into field 0 of element 0 of the argument passed to extend()"],
+        &["a is passed to extend by shared reference"]);
+    check_review_tip(&svg, "b@L5:call", &["A mutable reference to b goes into field 1 of element 0 of the argument passed to extend()"],
+        &["b is passed to extend by mutable reference"]);
+}
+
+// A1 (C007, C862, C1148): `for (x, y) in [(&e, &g)]` calls
+// `<[(&String, &String); 1] as IntoIterator>::into_iter(move _112)`: the
+// array is passed by value, and &e is field 0 of its element 0.
+#[test]
+fn r57k1_reference_inside_what_a_for_loop_iterates_over() {
+    let svg = run_with_local_backend("literal_holds_refs_1433").timeline_panel_string();
+    check_review_tip(&svg, "e@L23:call", &["goes into field 0 of element 0 of the value the for loop iterates over"],
+        &["e is passed to the for loop's iterator by shared reference"]);
+    check_review_tip(&svg, "e@L14:call", &["goes into element 0 of the value the for loop iterates over"],
+        &["e is passed to the for loop's iterator by shared reference"]);
+    // (Control: a copy into a range, `for i in 0..n`, stays a copy into the
+    // loop's iterator, which holds it.)
+    let tips = timeline_tooltips(&run_with_local_backend("for_var_range").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("n's value is copied into the for loop's iterator")), "{tips:?}");
+}
+
+// A1 (C1005, C1516, C2390, C997): a tuple or struct the student wrote inside
+// a macro call, `vec![(&m, &n)]` (`_6 = (move _7, move _8)` before vec!'s
+// own code), `assert_eq!(.., Some(&b))`: the macro gets that value, not the
+// reference.
+#[test]
+fn r57k1_reference_in_a_written_aggregate_inside_a_macro() {
+    let svg = run_with_local_backend("holder_tuple_literal_1459").timeline_panel_string();
+    check_review_tip(&svg, "m@L54:dot", &["Field 0 of a tuple passed to vec! receives a shared reference to m"],
+        &["• vec! receives a shared reference to m"]);
+    let svg = run_with_local_backend("write_through_element_ref").timeline_panel_string();
+    check_review_tip(&svg, "z@L27:dot", &["Field r of a Holder value passed to vec! receives a mutable reference to z"],
+        &["• vec! receives a mutable reference to z"]);
+    let svg = run_with_local_backend("holder_occupancy_q_occ").timeline_panel_string();
+    check_review_tip(&svg, "b@L16:call", &["A shared reference to b goes into the Some payload of a Some value passed to assert_eq!"],
+        &["b is passed to assert_eq! by shared reference"]);
+}
+
+// A1 (C336, C409): `take_opt(Some(if c { g } else { h }))` moves g into
+// `_25`, then `_24 = Option::<String>::Some(move _25)` and
+// `take_opt(move _24)`: g goes into a Some value, not to take_opt.
+#[test]
+fn r57k1_move_into_an_argument_aggregate() {
+    let svg = run_with_local_backend("call_arg_branch_value_1174").timeline_panel_string();
+    check_review_tip(&svg, "g@L25:dot", &["On the If path: g's resource is moved to a Some value",
+        "Move from g to the Some payload of the argument passed to take_opt()"], &["g's resource is moved to take_opt"]);
+    let tips = timeline_tooltips(&run_with_local_backend("conditional_literal_ctor_part_1267").timeline_panel_string());
+    assert!(tips.iter().any(|t| t == "Move from h to field 0 of the argument passed to take()"), "{tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("Move from h to take") && !t.contains("take()") || t.contains("h's resource is moved to take")), "{tips:?}");
+}
+
+// A1 (C530, C1674, C1873): `drop((x, guard))` builds `_12 = (move _13, move
+// _14)` and calls `drop::<(String, Guard)>(move _12)`: x goes into the
+// tuple, which drop drops. `drop((left, right).0)` (C390) passes left's
+// String itself, `_26 = move (_27.0)`: there drop drops it directly.
+#[test]
+fn r57k1_move_into_an_aggregate_drop_takes() {
+    let svg = run_with_local_backend("drop_exit_sites_1904").timeline_panel_string();
+    check_review_tip(&svg, "x@L20:dot", &["x's resource is moved to a tuple; drop drops the value it is part of, and with it x's resource"],
+        &["x's resource is moved into drop, which drops it"]);
+    let svg = run_with_local_backend("rv3_issues/1745_drop_of_temp_vec").timeline_panel_string();
+    check_review_tip(&svg, "s@L3:dot", &["drop drops the value it is part of, and with it s's resource"],
+        &["s's resource is moved into drop, which drops it"]);
+    let svg = run_with_local_backend("cn1_census_producers").timeline_panel_string();
+    check_review_tip(&svg, "left@L27:dot", &["left's resource is moved into drop, which drops it"], &["drop drops the value it is part of"]);
+    check_review_tip(&svg, "left@L28:dot", &["its value was moved to drop at L27"], &["its value became part of the value passed to drop"]);
+}
+
+// F3 (C1271, C1273): `(&mut s).push_str("!")` writes the borrow
+// (`_4 = &mut _1`); only the reborrow `_3 = &mut (*_4)` is the compiler's.
+#[test]
+fn r57k1_written_receiver_borrow_isnt_implicit() {
+    let svg = run_with_local_backend("method_addrof_receiver").timeline_panel_string();
+    check_review_tip(&svg, "s@L10:dot", &["s is passed to push_str by mutable reference (as self)"], &["implicitly borrowed"]);
+    check_review_tip(&svg, "s@L11:dot", &["s is passed to push_str by mutable reference (as self, implicitly borrowed)"], &[]);
+    let svg = run_with_local_backend("method_autoref_receiver").timeline_panel_string();
+    check_review_tip(&svg, "s@L10:dot", &["s is passed to is_empty by shared reference (as self)"], &["implicitly borrowed"]);
+}
+
+// F10 (C1614, C1925): `fn first_y(ps: &[Pt]) -> i32 { ps[0].y }` returns
+// `_0 = copy ((*_1)[_2].1: i32)`, no reference; `pick(xs: [&i32; 2])`
+// returns `Some(&*xs[0])`, never xs.
+#[test]
+fn r57k1_returned_part_is_not_the_whole() {
+    let svg = run_with_local_backend("return_nested_place").timeline_panel_string();
+    check_review_tip(&svg, "ps@L40:dot", &["A value ps points to is copied to the caller"], &["A reference from ps is returned to the caller"]);
+    let svg = run_with_local_backend("rv3_issues/1797_aggregate_arg").timeline_panel_string();
+    check_review_tip(&svg, "xs@L1:dot", &["Part of xs's value is copied"], &["xs's value is copied to the caller"]);
+}
+
+// F10 (C1620, C1982): "depending on which alternative of the pattern
+// matches" only for a pattern's alternatives, `(Some(x), _) | (_, Some(x))`,
+// each moving out of its own place; not an `if`'s arms (`if c { &PRIMES }
+// else { &ODDS }`), nor a move after the alternatives join (`One(x) |
+// Two(x, _) => drop(x)`: MIR's bb4 and bb5 both `goto -> bb6`, where x is
+// passed to drop).
+#[test]
+fn r57k1_alternatives_of_a_pattern_only() {
+    let tips = timeline_tooltips(&run_with_local_backend("return_static_ref").timeline_panel_string());
+    assert!(!tips.iter().any(|t| t.contains("depending on which alternative of the pattern matches")), "{tips:?}");
+    let svg = run_with_local_backend("rv3_temporary_places").timeline_panel_string();
+    check_review_tip(&svg, "x@L85:dot", &["x's resource is moved into drop, which drops it"], &["depending on which alternative of the pattern matches"]);
+    // (Control: each alternative moves its own part.)
+    let tips = timeline_tooltips(&run_with_local_backend("or_pattern_if_let_different_values_else").timeline_panel_string());
+    assert!(tips.iter().any(|t| t.contains("is moved to x, depending on which alternative of the pattern matches")), "{tips:?}");
 }
