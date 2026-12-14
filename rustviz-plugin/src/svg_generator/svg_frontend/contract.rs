@@ -1284,6 +1284,10 @@ fn end_path_requirements(&self, body: &SingleBody, end: &crate::facts::draw_mode
     // an end placed inside its selected arm is already located by that row.
     let shared_boundary = self.with_index(body.function.body, |ix|
         ix.evidence.decision_rows.get(&end.occurrence.at) == Some(&m.line)).unwrap_or(false);
+    if end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::IteratorExhausted) {
+        m.required.push(req("G3", kind, "end_path", &["iterator", "exhausted"]));
+        return;
+    }
     // (F2: a guard's false edge is named by the guard, never by the arm
     // whose guard it is: that arm is the path not taken.)
     if let Some(words) = end.path.as_ref().filter(|p| p.kind == crate::facts::draw_model::PathKind::TestFails).and_then(|p| p.words.as_deref()) {
@@ -2824,7 +2828,11 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // (txfix8 item 1: a copy of a reference passed by value, `r.into_iter()`'s
     // implicit `&*r`: no call took a borrow; its end is no teaching fact.)
     let by_value = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|i| i.by_value_argument);
-    let status = if !runs { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
+    // The edge can run without this loan (None), but the issuing
+    // constructor forces a different successor (Some). Keep the
+    // effect in the census. It has no runtime release to describe.
+    let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_by_variant);
+    let status = if !runs || excluded { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
         else if by_value { "exempt:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }
         else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };

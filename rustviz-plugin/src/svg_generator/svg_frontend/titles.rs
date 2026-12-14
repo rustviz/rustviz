@@ -891,6 +891,14 @@ pub(crate) fn owner_loan_title(
             true,
             false,
         );
+    } else if exclusive && exact_holder.is_some_and(|h| holder_rap(h).is_some_and(|r| r.is_closure()))
+        && holder_id.is_some_and(|p| loans.iter().any(|parent| table.loans(fn_line).any(|(_, child)|
+            child.kind == crate::facts::schema::FactBorrowKind::Shared && child.direct_holders.contains(p)
+                && child.made_through.contains(&parent.loan)))) {
+        let me = styled_name_html(name);
+        let closure = styled_name_html(exact_holder.unwrap_or_default());
+        let noun = if value_noun { "value" } else { "resource" };
+        format!("{me}'s {noun} stays mutably borrowed while closure {closure} holds a shared reborrow. {me} can't be used until the mutable borrow ends")
     } else if exclusive {
         hover_messages::state_lent_out(
             name,

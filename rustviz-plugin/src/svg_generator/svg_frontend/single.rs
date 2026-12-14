@@ -4215,7 +4215,10 @@ fn merge_single_dot_lines(
     }
     drop_redundant_held_lines(&mut items);
     if let Some(i) = items.iter().position(|(_, m)| m.trailing_note) {
-        let (note, nmeta) = items.remove(i);
+        let (mut note, nmeta) = items.remove(i);
+        if !nmeta.qualifiers.is_empty() {
+            if let Some(rest) = note.strip_prefix("On this path ") { note = rest.to_owned(); }
+        }
         match items.as_mut_slice() {
             [(only, ometa)] => {
                 if ometa.clauses.is_empty() { ometa.clauses = vec![Clause::new(only.trim_end().trim_end_matches('.'))]; }
@@ -4352,6 +4355,10 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
         return Some(PathQualifier::from_arm_label(&leg_labels.join(" / "), esc));
     }
     let (alone, after, is_branch_on) = match path.kind {
+        PathKind::IteratorExhausted => {
+            let label = "If the loop's iterator is exhausted";
+            return Some(PathQualifier::phrase(label, label, false));
+        }
         PathKind::LoopExit => ("On the path that leaves the loop", "where it leaves the loop", true),
         PathKind::LoopPass => ("On the path that runs the loop's body", "where it runs the loop's body", true),
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches", false),
@@ -4393,7 +4400,7 @@ fn on_end_path_meta(body: &SingleBody, table: &StateTable, end: &crate::facts::d
         text = format!("{}. {extra}", text.trim_end_matches('.'));
     }
     match end_path_qualifier(body, end, row) {
-        Some(q) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails | crate::facts::draw_model::PathKind::LoopBreak)) => meta.qualifiers.push(q),
+        Some(q) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::IteratorExhausted | crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails | crate::facts::draw_model::PathKind::LoopBreak)) => meta.qualifiers.push(q),
         None if end.conditional && !in_macro(end) => meta.qualifiers.push(PathQualifier::branch_on("On an outgoing branch", "On an outgoing branch", true)),
         _ => {}
     }
@@ -4580,6 +4587,8 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
     Some(match why {
         EndWhy::Region(r) => region_line(r, going_on),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if column.contains(&h.id()) => return None,
+        EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.raw_slots.contains(&h.id().local) =>
+            format!("The borrow checker tracks this borrow until {}'s last use here.", shown_holder(&h.name)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) => match holder_points_elsewhere(body, end, &h.id(), row) {
             Some(targets) => format!("{} refers to {}, but its one lifetime also covers this borrow, so the borrow ends with {}'s last use here.",
                 shown_holder(&h.name), targets.join(" or "), styled_name_html(&h.name)),
@@ -9801,6 +9810,8 @@ fn note_annotation_text(note: &BodyNote, typed: &ResourceAccessPoint) -> Option<
         BodyNote::ReslicedInPlace { lender, mutable, part } => {
             hm::event_dot_resliced_in_place(name, lender, *mutable, *part)
         }
+        BodyNote::DeadLoan { lender, borrower, repoint: None, other_branch: false, .. } =>
+            format!("By this write, {}'s borrow of {} is already over. The reference is no longer used.", styled_name_html(borrower), styled_name_html(lender)),
         BodyNote::DeadLoan { lender, borrower, repoint, unused_after, lent_on, .. } => {
             hm::event_dot_dead_loan_note(lender, borrower, *repoint, *unused_after, *lent_on)
         }

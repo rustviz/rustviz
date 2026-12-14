@@ -3919,7 +3919,7 @@ pub fn event_dot_chain_fail_use(
         FailPath::Else => "the else branch runs",
         FailPath::Guard(_) => "matching goes on with the next pattern",
     };
-    let mut out = if uses.iter().any(|u| u.call_receiver) {
+    let mut out = if uses.iter().any(|u| u.call_receiver) || definite && uses.iter().any(|u| u.binding && !u.definite) {
         // The receiver and other uses may occur on different iterations of
         // a guard or on disjoint paths through its condition.
         let mut descriptions = Vec::new();
@@ -4347,7 +4347,7 @@ pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value
 /// &string2)`): the borrow checker kept each borrowed until the holder's
 /// last use. This is a restriction on the lender, not proof of which
 /// reference reached the holder at run time.
-pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool) -> String {
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool, via_call: bool) -> String {
     // (`lender` is the place as words, already styled.)
     let holder = styled_name_html(holder);
     let end = if downgraded {
@@ -4357,6 +4357,9 @@ pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, 
     } else {
         format!("The {kind} borrow of {lender} ends")
     };
+    if conditional && via_call {
+        return format!("{end}. The borrow checker includes {lender} among the possible sources of {holder}. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}");
+    }
     format!("{end}. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 

@@ -1308,6 +1308,14 @@ fn attach_column_returns_and_release_notes(
             && note.ends.iter().all(|&i| place.locals.iter().any(|local|
                 body.scope_end_sites.get(local).is_some_and(|sites| sites.contains(&body.model.ends[i].occurrence.at))));
         let main_kind = if reserved || scope_reborrow_kill { StmtKind::Plain } else { main_kind };
+        // A single conditional release mark can end distinct loans
+        // of one lender. The source span labels the already resolved
+        // loan, it never selects one.
+        let site = info.filter(|i| note.ends.iter().any(|&idx| {
+            let end = &body.model.ends[idx];
+            body.model.ends.iter().any(|e| e.loan != i.loan && e.borrowed == end.borrowed
+                && e.occurrence == end.occurrence && (e.issued_on_some_paths || end.issued_on_some_paths))
+        })).map(|i| format!(" made at L{}:C{}", crate::row_space::shown_line(&i.line), i.col)).unwrap_or_default();
         let main_clauses = if reserved {
             crate::svg_generator::hover_messages::reservation_ends(&target, reserving_call.as_deref(), &kind).into_iter().map(Clause::new).collect()
         } else if scope_reborrow_kill {
@@ -1342,9 +1350,9 @@ fn attach_column_returns_and_release_notes(
         } else {
             vec![
                 Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
-                    format!("{whose}{kind} borrow of {target} ends here on the paths where it was made, so that loan no longer restricts access.")
+                    format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it was made, so that loan no longer restricts access.")
                 } else {
-                    format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")
+                    format!("{whose}{kind} borrow of {target}{site} ends, so that loan no longer restricts access.")
                 }),
                 Clause::new("Ending the borrow does not move the borrowed data."),
             ]
@@ -2558,6 +2566,7 @@ fn emit_lane_span_segments(
                         let held = title.contains("The borrow checker keeps ") && title.contains(" borrowed while ");
                         let lent = title.contains(" stays borrowed while ") && title.contains(" are in use")
                             || title.contains(" borrowed by closure ")
+                            || title.contains(" stays mutably borrowed while closure ")
                             || title.contains(" borrowed by the `for` loop's iterator");
                         if (other || held || lent) && part_state == *state {
                             if let Some(cell) = stroke_cell(body, &vd.state_table, place, lane, p, state,

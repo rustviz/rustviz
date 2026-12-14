@@ -2314,7 +2314,7 @@ fn build_release_event<'b>(
                 let val = if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
                 let conditional = ends.iter().any(|e| e.issued_on_some_paths);
                 crate::svg_generator::hover_messages::possible_lender_end_title(
-                    &from_name, kind, &lender_html, val, conditional, downgraded_end)
+                    &from_name, kind, &lender_html, val, conditional, downgraded_end, !info.via_call.is_empty())
             });
         // (bkfix2 9: no "On this path" where the holder is
         // given a value only by this loan, `Message::Write(s)`
@@ -2362,10 +2362,17 @@ fn build_release_event<'b>(
             // Distinct issues for the same lender still prove the
             // lender. A loop or a conditional overwrite can instead
             // bring a reference to a different place to this release.
-            && held.iter().filter_map(|&loan| vd.state_table.loan(body.function, loan))
+            && (held.iter().filter_map(|&loan| vd.state_table.loan(body.function, loan))
                 .any(|other| other.whole.is_disjoint(&info.whole) && !other.whole.is_empty())
             && holder_places.iter().any(|p| ends.iter().any(|e| e.holders.iter().any(|h|
                 h.place.id() == *p && h.carried_on_some_paths && (h.reassigned_here || h.proven))))
+                // A field can instead hold a temporary from a sibling
+                // arm. That temporary has no lender column of its own.
+                || ends.iter().any(|end| end.issued_on_some_paths)
+                    && vd.state_table.loans(body.function).any(|(_, alt)| alt.source == LoanSource::Temporary
+                        && info.direct_holders.intersection(&alt.direct_holders).any(|p| !p.projection.is_empty())
+                        && info.issuance_path.iter().any(|a| alt.issuance_path.iter().any(|b|
+                            a.switch == b.switch && a.successor != b.successor))))
             && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p))) {
             let h = styled_name_html(&from_name);
             let l = styled_name_html(&to.name());

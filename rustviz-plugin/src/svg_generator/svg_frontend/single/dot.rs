@@ -2249,6 +2249,18 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    // An or-pattern can initialize the same binding from different
+    // fields of one scrutinee. Both alternatives match the pattern.
+    fn alternate_projection(&self, k: usize) -> bool {
+        let Some(i) = self.table.loan(self.body.function, k) else { return false };
+        !i.issuance_path.is_empty() && !i.direct_holders.is_empty()
+            && self.table.loans(self.body.function).any(|(_, alt)|
+                i.lender_local.is_some() && i.lender_local == alt.lender_local && i.lender_place != alt.lender_place
+                    && !i.direct_holders.is_disjoint(&alt.direct_holders)
+                    && i.issuance_path.iter().any(|a| alt.issuance_path.iter().any(|b|
+                        a.switch == b.switch && a.successor != b.successor)))
+    }
+
     /// Stage 4e: handles `Fx::Borrow` by scanning row borrows/holds, emitting each
     /// lend's clauses via four sub-stages, and emitting held-borrow/fallback clauses.
     fn dot_effect_borrow(&self, di: &DotInput<'a>, ds: &mut DotState) {
@@ -2258,6 +2270,15 @@ impl<'a> Ctx<'a> {
             let Some(by_out) = self.dot_borrow_lend_resolve_by(di, ds, &scan, &holder, kind, &lend_loans, &spec) else { continue };
             let first = ds.lines.len();
             self.dot_borrow_lend_primary_clause(di, ds, &scan, &holder, kind, target, value_type, &lend_loans, &spec, &by_out);
+            if ds.lines.len() > first && lend_loans.len() == 1 && lend_loans.iter().any(|&k| self.alternate_projection(k)) {
+                if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
+                    ds.lines[first] = format!("{subject} in this alternative; {effect}");
+                } else {
+                    ds.lines[first].push_str(" in this alternative");
+                }
+                ds.metas.resize(ds.lines.len(), LineMeta::default());
+                ds.metas[first].kind = StmtKind::Plain;
+            }
             if let (Some(reg), Some(l)) = (&self.body.claims, di.local) {
                 if ds.lines.len() > first {
                     ds.metas.resize(ds.lines.len(), LineMeta::default());
@@ -3804,6 +3825,9 @@ impl<'a> Ctx<'a> {
                             StmtKind::RefBorrows { holder: name.clone(), mutable: false, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
                         (None, _) => (format!("{n} holds a {} reference", if mutable && !(self.rap.is_ref() && !self.rap.is_mutref()) { "mutable" } else { "shared" }), StmtKind::Plain),
                     };
+                    let (line, kind) = if temporary.as_ref().is_some_and(|(k, _)| self.alternate_projection(*k)) {
+                        (format!("{line} in this alternative"), StmtKind::Plain)
+                    } else { (line, kind) };
                     let mut meta = LineMeta::kind(kind);
                     if let (Some(reg), Some(local), Some((k, _))) = (&self.body.claims, local, temporary) {
                         meta.loan_token(reg.loan(&self.body.model, b, None, *k, BorrowClaim::Received, local, n));
@@ -3909,7 +3933,7 @@ impl<'a> Ctx<'a> {
             // (A folded end is stated by its note, on the end's own
             // row. The same sample drawn on another row, a loop exit
             // drawn at the loop's closing row, still states it.)
-            if end.folded && b.row == end.row { continue; }
+            if end.excluded_by_variant || end.folded && b.row == end.row { continue; }
             let end_lines: Vec<(String, LineMeta)> = Vec::new();
             let holder = end.holders.iter().find(|h| self.owns(&h.place));
             // (Also a loan of a field reached through this reference,
@@ -4593,6 +4617,21 @@ impl<'a> Ctx<'a> {
                     // `Some(&mut s)`, holds the loan, it is its own: "This".)
                     .filter(|_| !info.is_some_and(|i| i.direct_holders.iter().any(|h| self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h)
                         || self.place.locals.contains(&h.local))));
+                // When the same column carries several loans, "this
+                // borrow" cannot tell the student which one ended.
+                let lender = lender.or_else(|| {
+                    if !b.ends.iter().any(|&i| {
+                        let other = &self.body.model.ends[i];
+                        other.loan != end.loan && other.borrowed != end.borrowed
+                            && (other.issued_on_some_paths || end.issued_on_some_paths)
+                            && other.occurrence == end.occurrence
+                    }) { return None; }
+                    match &end.lender {
+                        Some(Lender::Column(l @ Endpoint::Place(_))) if info?.projected.is_none() =>
+                            Some(styled_name_html(self.body.model.endpoint_wording(l))),
+                        _ => None,
+                    }
+                });
                 let s1 = match lender {
                     Some(l) if end.issued_on_some_paths => format!("On paths where this{word} borrow of {l} was made, it ends here; that loan no longer restricts access."),
                     None if end.issued_on_some_paths => format!("On paths where this{word} borrow was made, it ends here; that loan no longer restricts access."),
@@ -4627,7 +4666,15 @@ impl<'a> Ctx<'a> {
                     && end.continuing.is_empty() && end.later_continuing.is_empty() && !end.continuing_iterator;
                 // (bkfix 10: the hand-off not where another holder's own
                 // mark on this row states it, Book c6_11's `self` beside `s`.)
-                if !callers_only && !end.holders.iter().any(|h| marked_holder(h) && h.last_use == Some(b.row)) {
+                // An untracked reborrow can flow around a loop to an
+                // initially empty slot. Before its issue there is no
+                // definite reference here whose use could stop.
+                let before_issue = !self.place.locals.is_disjoint(&end.empty_at_entry)
+                    && info.is_some_and(|i| i.source == LoanSource::Untracked && end.issued_on_some_paths
+                        && i.issue.zip(end.occurrence.successor).is_some_and(|(at, next)|
+                            next.block == at.block && next.statement_index < at.statement_index))
+                    && end.continuing.is_empty() && end.later_continuing.is_empty() && !end.continuing_iterator;
+                if !before_issue && !callers_only && !end.holders.iter().any(|h| marked_holder(h) && h.last_use == Some(b.row)) {
                     events.push("borrow_end");
                     // (lfO: in plain words, never "A holder stops keeping this
                     // loan live; the loan continues through another holder".)
@@ -5030,6 +5077,11 @@ impl<'a> Ctx<'a> {
                 push_end_kind(&mut end_lines,
                     format!("{} is no longer {} borrowed", styled_name_html(&part), if mutable { "mutably" } else { "immutably" }),
                     StmtKind::NoLongerBorrowed { place: crate::expr_visitor_utils::display_text(&part), mutable, call: end.call_return.clone() });
+            } else if end.issued_on_some_paths && end.occurrence.successor.is_some_and(|next|
+                info.and_then(|i| i.issue).is_some_and(|issue| next.block == issue.block && next.statement_index < issue.statement_index)) {
+                // On entry to a loop arm this can be the first visit.
+                let kind = if mutable { "mutable" } else { "shared" };
+                push_end_plain(&mut end_lines, format!("This {kind} borrow of {n} ends here on the paths where it was made, so that loan no longer restricts access."));
             } else {
                 push_end_kind(&mut end_lines,
                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
@@ -5191,7 +5243,12 @@ impl<'a> Ctx<'a> {
                         Some(construct) => with_code_spans(&construct),
                         None => styled_name_html(&call),
                     };
-                    push_end_plain(&mut end_lines, format!("This is the end of the borrow {took} took."));
+                    let text = if end.pending_argument {
+                        format!("The temporary borrow used to prepare the argument ends here. The reborrow is passed to {took}.")
+                    } else {
+                        format!("This is the end of the borrow {took} took.")
+                    };
+                    push_end_plain(&mut end_lines, text);
                 }
             }
             // (The loan ends on this path but is lent again where
@@ -5385,16 +5442,31 @@ impl<'a> Ctx<'a> {
                 let alternatives = b.ends.iter().map(|&i| &self.body.model.ends[i]).any(|other|
                     other.loan != end.loan && other.borrowed != end.borrowed && other.holders.iter().any(|h| self.owns(&h.place)));
                 let plain_end = [hm::event_dot_static_return(name), hm::event_dot_mut_return(name), format!("{n}'s borrow ends here")];
-                let kind_word = match end.kind { LoanKind::Shared => "an immutable ", LoanKind::Mutable => "a mutable ", _ => "a " };
+                let (article, kind) = match end.kind { LoanKind::Shared => ("an", "immutable "), LoanKind::Mutable => ("a", "mutable "), _ => ("a", "") };
+                let holder_end = || {
+                    if end.conditional || end.qualify_path {
+                        format!("Any {kind}borrow of {lender} that {n} still holds ends here")
+                    } else if end.issued_on_some_paths {
+                        format!("On the paths that gave {n} {article} {kind}borrow of {lender}, that borrow ends here")
+                    } else {
+                        format!("On paths where {n} still holds {article} {kind}borrow of {lender}, that borrow ends here")
+                    }
+                };
                 for (text, lmeta) in &mut end_lines {
-                    if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
+                    // Killed already explains the slot write and why the
+                    // derived reference survives. Never call it a release
+                    // of that reference.
+                    if end.why.iter().any(|w| matches!(w, EndWhy::Killed(_, h, _) if self.owns(h))) && plain_end.contains(text) {
+                        *text = format!("The borrow checker stops tracking this loan through {lender}");
+                        lmeta.kind = StmtKind::Plain;
+                    } else if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
                         if some_paths || alternatives && text.contains("the mutable borrow it relies on ends")
                             && (self.rap.is_ref() || holder.is_some_and(|h| self.table.option_ref_copy(self.body.function, &h.place.id(), Some(end.row)) == Some(true))) {
                             if text.contains("the mutable borrow it relies on ends") {
                                 *text = format!("On paths where {n}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here because the reference is no longer used");
                             } else if plain_end.contains(text) {
-                                *text = format!("On the paths that gave {n} {kind_word}borrow of {lender}, that borrow ends here");
+                                *text = holder_end();
                             } else {
                                 text.push_str(&format!("; on the paths that gave {n} a borrow of {lender}, this is that borrow"));
                             }
@@ -5425,8 +5497,9 @@ impl<'a> Ctx<'a> {
                             // borrow it refers to.)
                             text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
                         } else if plain_end.contains(text) && (end.issued_on_some_paths || holder.is_some_and(|h| h.carried_on_some_paths)) {
-                            *text = format!("On the paths that gave {n} {kind_word}borrow of {lender}, that borrow ends here");
-                        } else if plain_end.contains(text) && self.rap.is_ref() && holder.is_some_and(|h| !h.proven && !h.held_before && !h.reassigned_here &&
+                            *text = holder_end();
+                        } else if plain_end.contains(text) && self.rap.is_ref() && holder.is_some_and(|h|
+                            end.raw_slots.contains(&h.place.id().local) || !h.proven && !h.held_before && !h.reassigned_here &&
                             (end.why.iter().any(|w| matches!(w, EndWhy::Region(_))) ||
                              alternatives && info.is_some_and(|i| i.direct_holders.contains(&h.place.id())))) {
                             // A previous value can keep a loan in the region
@@ -5581,6 +5654,16 @@ impl<'a> Ctx<'a> {
         // Which path the end is on, where the row doesn't show
         // it (G3): the model's path (`EndOccurrence::path`).
         for (text, mut emeta) in end_lines {
+            // The join's assignment is unconditional, its RHS need
+            // not be. Use the arm of the actual reborrow.
+            if end.issued_on_some_paths && end.holders.iter().any(|h| h.stores_loan && self.owns(&h.place))
+                && end.why.iter().any(|w| matches!(w, EndWhy::Overwritten(_))) {
+                if let Some(q) = info.and_then(|i| i.issue)
+                    .and_then(|at| self.place.boundaries.iter().find(|o| o.at == Some(at)))
+                    .and_then(|o| path_qualifier(self.body, &o.leg)) {
+                    emeta.qualifiers.push(q);
+                }
+            }
             // The loan comes from this exact end occurrence, never the
             // other loans which happen to be drawn on the same dot.
             if let (Some(reg), Some(l)) = (&self.body.claims, local) {
@@ -6683,6 +6766,12 @@ impl<'a> Ctx<'a> {
                     // On one line, the condition's row is that row.)
                     if matches!(note, BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::Else, .. })
                         && b.row < ann.line && b.structure != "fork" { continue; }
+                    // The note belongs to the actual write. A single
+                    // displayed row can contain both switch successors.
+                    if let BodyNote::DeadLoan { write, .. } = note {
+                        if self.place.boundaries.iter().any(|o| o.at == Some(*write) && o.leg != b.leg)
+                            && !self.place.boundaries.iter().any(|o| o.at == Some(*write) && o.leg == b.leg) { continue; }
+                    }
                     if let Some(text) = note_annotation_text(note, self.rap) {
                         if !lines.contains(&text) {
                             // (txfix23 C030: a note on what happens where this

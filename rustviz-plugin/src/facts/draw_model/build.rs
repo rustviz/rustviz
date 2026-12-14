@@ -5655,6 +5655,21 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
         let leg = canonical_sample_leg(&samples[end.sample], end.sample,
             &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
         end.leg = leg_label(&leg);
+        // A canonical display leg may include a test from the last
+        // loop body. On the iterator's None edge that test cannot run
+        // on this visit. Name the desugared break instead.
+        if let Some(id) = end.occurrence.successor.and_then(|to| crate::facts::iterator_exhaustion(tcx, body, to)) {
+            // The caller's reference continues past the loop. Its
+            // separate last-use statement already merges the exits.
+            if !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Exhausted(_)))
+                && !bctx.table.loop_long_loans(function).contains(&end.loan)
+                && bctx.table.loan(function, end.loan).is_some_and(|l| l.source != crate::facts::schema::LoanSource::Caller)
+                && leg.iter().any(|arm| tcx.hir_parent_iter(arm.branch).any(|(parent, _)| parent == id))
+                && matches!(body[end.occurrence.at.block].terminator().kind, rustc_middle::mir::TerminatorKind::FalseEdge { .. }) {
+                end.path = Some(PathId { branch: crate::facts::draw_model::branch_key(id), arm: 1,
+                    kind: PathKind::IteratorExhausted, words: None });
+            }
+        }
         // (G3: an end not on a switch edge, in an arm that shares its
         // row with a sibling, is on its innermost written arm's path.)
         if end.path.is_none() && end.qualify_path {

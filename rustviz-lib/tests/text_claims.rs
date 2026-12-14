@@ -636,7 +636,7 @@ fn fam1b_contributors_survive_layout() {
     let cases = [
         (
             "boxed_closure_drop_1107",
-            "p isn't used again",
+            "By this write, p's borrow of w is already over",
             "borrow.already_over",
             "p",
         ),
@@ -678,7 +678,7 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "closure_capture_through_ref",
-            "mutably borrowed by closure len",
+            "closure len holds a shared reborrow",
             "borrow.in_use",
             "s",
         ),
@@ -696,7 +696,7 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "rv3_issues/1803_letchain_bool_between_refs",
-            "condition lends x to a and b",
+            "If b was bound, it borrowed x by shared reference",
             "borrow.chain_origin",
             "x",
         ),

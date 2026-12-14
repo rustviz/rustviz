@@ -84,6 +84,7 @@ pub(crate) enum BodyNote {
         loan: usize,
         holder: Local,
         write: Location,
+        other_branch: bool,
         lender: String,
         borrower: String,
         repoint: Option<(usize, bool)>,
@@ -2799,6 +2800,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 line,
                 vec![SyntaxIngredient::Note(BodyNote::DeadLoan {
                     loan, holder, write: loc,
+                    other_branch: body.basic_blocks.iter().any(|bb| !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::SwitchInt { .. })),
                     lender: lender.clone(),
                     borrower: borrower.clone(),
                     repoint,
@@ -2814,6 +2816,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     line,
                     vec![SyntaxIngredient::Note(BodyNote::DeadLoan {
                         loan, holder, write: loc,
+                    other_branch: body.basic_blocks.iter().any(|bb| !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::SwitchInt { .. })),
                         lender,
                         borrower,
                         repoint,

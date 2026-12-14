@@ -223,6 +223,7 @@ pub(crate) enum PathKind {
     /// A loop's test leaves the loop (a `for` loop's `None`, a `while`
     /// condition that is false).
     LoopExit,
+    IteratorExhausted,
     /// A loop's test runs the loop's body.
     LoopPass,
     /// A `let … else`'s pattern matches, or doesn't (its `else` runs).
@@ -842,6 +843,68 @@ pub(crate) struct EndOccurrence {
     /// s.as_str() } else { "" };` ends s's loan where t is last used, on
     /// the paths that made it only.
     pub issued_on_some_paths: bool,
+    /// The issuing arm constructs a discriminant that excludes this edge.
+    #[serde(skip)]
+    pub excluded_by_variant: bool,
+    /// The successor call still needs the reference derived from this loan.
+    #[serde(skip)]
+    pub pending_argument: bool,
+    /// Fields of these Option locals may be absent on first entry.
+    #[serde(skip)]
+    pub empty_at_entry: BTreeSet<Local>,
+    /// Raw access invalidates a positive claim about the slot's contents.
+    #[serde(skip)]
+    pub raw_slots: BTreeSet<Local>,
+}
+
+/// Recognize an enum constructor followed by a direct jump to a tag
+/// test. Nothing can change the tag in between. A loop back into the
+/// test would need a new proof about the value on re-entry.
+fn excludes_issue<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, issue: Location, edge: Occurrence) -> Option<bool> {
+    use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
+    let next = edge.successor?;
+    let test = &body[edge.at.block];
+    let TerminatorKind::SwitchInt { discr, targets } = &test.terminator().kind else { return None };
+    if body.terminator_loc(edge.at.block) != edge.at { return None; }
+    let arm = &body[issue.block];
+    if !matches!(arm.terminator().kind, TerminatorKind::Goto { target } if target == edge.at.block) { return None; }
+    let quiet = |s: &rustc_middle::mir::Statement<'_>| matches!(s.kind,
+        StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::FakeRead(..)
+            | StatementKind::PlaceMention(..) | StatementKind::AscribeUserType(..) | StatementKind::Nop);
+    let mut statements = test.statements.iter().filter(|s| !quiet(s));
+    let StatementKind::Assign(a) = &statements.next()?.kind else { return None };
+    if statements.next().is_some() || Some(a.0) != discr.place() { return None; }
+    let Rvalue::Discriminant(place) = a.1 else { return None };
+    let local = place.as_local()?;
+    let StatementKind::Assign(store) = &arm.statements[issue.statement_index..].iter().rev()
+        .find(|s| !quiet(s))?.kind else { return None };
+    if store.0.as_local() != Some(local) { return None; }
+    let Rvalue::Aggregate(kind, _) = &store.1 else { return None };
+    let AggregateKind::Adt(id, variant, ..) = **kind else { return None };
+    let adt = tcx.adt_def(id);
+    if !adt.is_enum() { return None; }
+    let selected = targets.target_for_value(adt.discriminant_for_variant(tcx, variant).val);
+    if next.block == selected { return Some(false); }
+    let mut work = vec![selected];
+    let mut seen = BTreeSet::new();
+    while let Some(bb) = work.pop() {
+        if bb == edge.at.block { return None; }
+        if seen.insert(bb) { work.extend(body[bb].terminator().successors()); }
+    }
+    Some(true)
+}
+
+/// A coercion borrows a slot, then immediately reborrows through
+/// that temporary for a call. Only the first loan ends at this edge.
+fn pending_argument(body: &Body<'_>, issue: Location, at: Location) -> bool {
+    use rustc_middle::mir::{Rvalue, StatementKind};
+    if issue.block != at.block || issue.statement_index + 1 != at.statement_index
+        || at.statement_index + 1 != body[at.block].statements.len() { return false; }
+    let StatementKind::Assign(first) = &body[issue.block].statements[issue.statement_index].kind else { return false };
+    let StatementKind::Assign(arg) = &body[at.block].statements[at.statement_index].kind else { return false };
+    matches!(arg.1, Rvalue::Ref(_, _, p) if p.is_indirect() && first.0.as_local() == Some(p.local))
+        && matches!(&body[at.block].terminator().kind, TerminatorKind::Call { args, .. }
+            if args.iter().any(|a| a.node.place() == Some(arg.0)))
 }
 
 /// fubatch3 item 3: whether a two-phase loan's end at `at` is on a path that
@@ -1830,7 +1893,7 @@ pub(super) fn resolve<'tcx>(
     // (Nor a holder an end's sentences name: "val held this borrow".)
     let holders: Vec<EndHolder> = holders.into_iter().filter(|h| !crate::facts::places::question_mark_binding(body, Local::from_usize(h.place.local))).collect();
 
-    Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), holders, endpoint, lender,
+    Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from(info.kind), endpoint, lender,
         borrowed: borrowed.map(|p| PlaceId::new(tcx, p)),
         remaining, remaining_maybe, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
         rejoins: continuation.map(|c| c.at.iter().map(|&point| {
@@ -1847,7 +1910,37 @@ pub(super) fn resolve<'tcx>(
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
-        reserved_only: reserved_only(body, info, ev.occurrence.at),
+        excluded_by_variant: info.issue.and_then(|issue| excludes_issue(tcx, body, issue, ev.occurrence)).unwrap_or(false),
+        pending_argument: info.issue.is_some_and(|issue| pending_argument(body, issue, at)),
+        empty_at_entry: if info.source == LoanSource::Untracked {
+            let bb = rustc_middle::mir::START_BLOCK;
+            body[bb].statements.iter().enumerate().filter_map(|(statement_index, s)| {
+                let rustc_middle::mir::StatementKind::Assign(a) = &s.kind else { return None };
+                let l = a.0.as_local()?;
+                crate::facts::body::assigned_none(tcx, body, Location { block: bb, statement_index }, a.0, &a.1).then_some(l)
+            }).collect()
+        } else { BTreeSet::new() },
+        raw_slots: holders.iter().filter_map(|h| {
+            let local = h.place.id().local;
+            if !body.local_decls[local].ty.is_ref() { return None; }
+            // A write through the raw address can repoint the slot
+            // without a new MIR definition of the slot itself. Limit
+            // the caveat to the interval ending at this observation.
+            let issue = info.issue?;
+            if issue.block != at.block || issue.statement_index >= at.statement_index { return None; }
+            let mut pointers = BTreeSet::new();
+            for (i, stmt) in body[at.block].statements.iter().take(at.statement_index).enumerate() {
+                use rustc_middle::mir::{Rvalue, StatementKind};
+                let StatementKind::Assign(a) = &stmt.kind else { continue };
+                if a.0.is_indirect() && pointers.contains(&a.0.local) && i > issue.statement_index { return Some(local); }
+                if let Some(l) = a.0.as_local() {
+                    pointers.remove(&l);
+                    if matches!(a.1, Rvalue::RawPtr(_, p) if p.as_local() == Some(local)) { pointers.insert(l); }
+                }
+            }
+            None
+        }).collect(),
+        holders, reserved_only: reserved_only(body, info, ev.occurrence.at),
         issued_on_some_paths: issued_on_some_paths(body, info, ev.occurrence.at, ctx.runs) })
 }
 

@@ -125,7 +125,11 @@ pub fn counterexamples() {
     // A universal at the reborrow is false. On the failure arm the
     // format arguments borrow _2 again before panic_fmt, without Return.
     let src = include_str!("../../../../rustviz-plugin/tests/let_else_borrow_ends_in_else_1573.rs");
-    expect(src, &record(9, "panics_in_else", 2, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
+    expect(
+        src,
+        &record(9, "panics_in_else", 2, "s", "bb0[1]", "maybe"),
+        Some("bb1[5]"),
+    );
     expect(src, &record(10, "if_panics", 2, "s", "bb0[1]", "maybe"), Some("bb2[6]"));
     // C2205. At the borrow supplying look_ref, ry is already a direct
     // holder. No narrowing rescues y. The later use of ry itself is final.
@@ -229,10 +233,26 @@ fn staged_drop(c:bool,input:String) { let a=if c {let s=input;s} else {input}; d
         ),
         // NLL bb1[3] moves _5 into _3. Its pending Drop can interrupt
         // the path, but only the normal edge reaches the joining ForLet.
-        ("staged_drop", "init.staged", "a", 3, "AfterNormal(bb1[3])", "Before(bb1[4])", true),
+        (
+            "staged_drop",
+            "init.staged",
+            "a",
+            3,
+            "AfterNormal(bb1[3])",
+            "Before(bb1[4])",
+            true,
+        ),
         // Even with possible later unwinds, a normal return missing
         // the completion (here the observation starts too late) fails.
-        ("staged_drop", "init.staged", "a", 3, "AfterNormal(bb4[1])", "Before(bb4[4])", false),
+        (
+            "staged_drop",
+            "init.staged",
+            "a",
+            3,
+            "AfterNormal(bb4[1])",
+            "Before(bb4[4])",
+            false,
+        ),
     ] {
         let b = bodies.iter().find(|b| b.mir.function == name).unwrap();
         let (text, family, predicate, kind, mark) = match template {
@@ -304,7 +324,13 @@ pub fn implicit_exits() {
     // The successful checked paths loop. Only the failure exit can
     // witness _11 = &_3 at bb1[5] on a finished path.
     let src = include_str!("../../fixtures/text_claims/implicit.rs");
-    for (body, function) in [(3, "bound"), (4, "overflow"), (5, "divide"), (7, "uninhabited"), (8, "no_return")] {
+    for (body, function) in [
+        (3, "bound"),
+        (4, "overflow"),
+        (5, "divide"),
+        (7, "uninhabited"),
+        (8, "no_return"),
+    ] {
         expect(src, &record(body, function, 3, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
     }
     // In rows, 0 < 1 at bb0[21] and bb1[11]. The zero in the
@@ -319,8 +345,16 @@ pub fn unwind_exits() {
     for (src, function, local) in [
         (include_str!("../../fixtures/text_claims/scan_vec.rs"), "scan_vec", 2),
         (include_str!("../../fixtures/text_claims/index_vec.rs"), "index_vec", 3),
-        (include_str!("../../fixtures/text_claims/unwrap_none.rs"), "unwrap_none", 3),
-        (include_str!("../../fixtures/text_claims/closure_assert.rs"), "closure_assert", 3),
+        (
+            include_str!("../../fixtures/text_claims/unwrap_none.rs"),
+            "unwrap_none",
+            3,
+        ),
+        (
+            include_str!("../../fixtures/text_claims/closure_assert.rs"),
+            "closure_assert",
+            3,
+        ),
     ] {
         expect(src, &record(3, function, local, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
     }
@@ -329,10 +363,30 @@ pub fn unwind_exits() {
 pub fn drop_exits() {
     // _3 = &mut (*_2) is followed by copy (*_2) before the Drop on c.
     for (src, read, drop_at, replace) in [
-        (include_str!("../../fixtures/text_claims/drop_scope.rs"), "bb1[3]", (1, 8), false),
-        (include_str!("../../fixtures/text_claims/drop_temporary.rs"), "bb1[2]", (1, 5), false),
-        (include_str!("../../fixtures/text_claims/drop_destructure.rs"), "bb1[4]", (2, 6), false),
-        (include_str!("../../fixtures/text_claims/drop_reassign.rs"), "bb1[2]", (1, 8), true),
+        (
+            include_str!("../../fixtures/text_claims/drop_scope.rs"),
+            "bb1[3]",
+            (1, 8),
+            false,
+        ),
+        (
+            include_str!("../../fixtures/text_claims/drop_temporary.rs"),
+            "bb1[2]",
+            (1, 5),
+            false,
+        ),
+        (
+            include_str!("../../fixtures/text_claims/drop_destructure.rs"),
+            "bb1[4]",
+            (2, 6),
+            false,
+        ),
+        (
+            include_str!("../../fixtures/text_claims/drop_reassign.rs"),
+            "bb1[2]",
+            (1, 8),
+            true,
+        ),
     ] {
         expect(src, &record(3, "probe", 2, "s", "bb0[1]", "maybe"), Some(read));
         // A later FalseUnwind could also witness the read. Pin the
@@ -498,14 +552,14 @@ fn fam1b_call_return() {
 #[test]
 fn fam1m_guarded_release() {
     // _12 = &mut _2 at bb3[7] issues bw1 in '?4. It includes
-    // bb3[8] and bb5[6], but not bb8[0] (pattern failure).
+    // bb3[8] and bb5[6]. Only None reaches bb8, bypassing bb3.
     let src = include_str!("../../../../rustviz-plugin/tests/rv3_issues/1750_if_arms_mixed_kinds.rs");
     for text in [
         "On paths where this mutable borrow was made, it ends here; that loan no longer restricts access.",
         "On paths where this mutable borrow of b was made, it ends here.",
         "The mutable borrow of b ends here on the paths where it was made, so that loan no longer restricts access.",
     ] {
-        for (from, to, failed) in [("bb5[6]", "bb8[0]", 0), ("bb3[7]", "bb3[8]", 1)] {
+        for (from, to, failed) in [("bb5[6]", "bb8[0]", 1), ("bb3[7]", "bb3[8]", 1)] {
             let v = loan_record(
                 3,
                 "main",
@@ -586,5 +640,89 @@ fn fam1m_constant_projection() {
         } else {
             assert_eq!(n.failed, 1);
         }
+    }
+}
+
+#[test]
+fn fam1c_reborrow_store() {
+    // Either _67 = &mut (*_63) or _67 = &mut (*_71) reaches
+    // _66 = &mut (*_67); _63 = move _66. Only the former is self.
+    let src = include_str!("../../../../rustviz-plugin/tests/assign_branch_keeps_ref_1430.rs");
+    for (arm, failed) in [("", 1), ("On the Else path", 0)] {
+        let mut v = loan_record(
+            3,
+            "main",
+            63,
+            "m",
+            23,
+            63,
+            "bb36[1]",
+            Some(("bb37[2]", "bb37[3]")),
+            "borrow.end",
+            "End",
+            "m now holds the reborrow through its previous reference.",
+        );
+        if !arm.is_empty() {
+            restrict(&mut v, arm);
+        }
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts["borrow.end"];
+        assert_eq!((n.tested, n.failed), (1, failed), "{arm} {:?}", n.skips);
+    }
+}
+
+#[test]
+fn fam1c_surviving_reference() {
+    // The write through _1 kills bw0. AddWithOverflow reads (*_3).
+    let src = include_str!("../../../../rustviz-plugin/tests/rv3_write_targets.rs");
+    for (text,failed) in [("kept's mutable borrow ends; this is the borrow of the data behind slot.",1),
+        ("Giving *slot another reference ends the borrow checker's loan of the data behind *slot, but kept still holds its reference and uses it later: what *slot pointed to stays borrowed through kept.",0)] {
+        let v=loan_record(13,"nested_slot_repoint",3,"kept",0,1,"bb0[1]",Some(("bb0[5]","bb0[6]")),"borrow.end","End",text);
+        let result=run(src,&v,&panel(&v)).unwrap();
+        let n=&result.counts["borrow.end"];
+        assert_eq!((n.tested,n.failed),(1,failed),"{text} {:?}",n.skips);
+    }
+}
+
+#[test]
+fn fam1c_empty_first_visit() {
+    let src = include_str!("../../../../rustviz-plugin/tests/rv3_facts_review_1854.rs");
+    // _2 .. _7 all start at None. bb7 reads them before &_1.
+    for (h, i) in [(2, 17), (3, 13), (4, 9), (5, 5), (6, 1), (7, 0)] {
+        let before = if i == 0 {
+            "bb4[3]".to_owned()
+        } else {
+            format!("bb7[{i}]")
+        };
+        let after = if i == 0 {
+            "bb7[0]".to_owned()
+        } else {
+            format!("bb7[{}]", i + 1)
+        };
+        let mut v=loan_record(26,"chain",h,&format!("o{}",h-1),3,1,"bb7[22]",Some((&before,&after)),
+            "borrow.continues","Continues","A reference here is no longer used, but the borrow checker still tracks the borrow: the data behind r0 stays borrowed.");
+        v["records"][0]["claims"][0]["kind"] = json!("State");
+        v["records"][0]["claims"][0]["subject"]["origin"] = Value::Null;
+        if i == 0 {
+            restrict(&mut v, "On the path that runs the loop's body");
+        }
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts["borrow.continues"];
+        assert_eq!((n.tested, n.failed), (1, 1), "{h} {:?}", n.skips);
+    }
+}
+
+#[test]
+fn fam1c_iterator_receiver() {
+    let src = include_str!("../../../../rustviz-plugin/tests/if_exit_borrow_end.rs");
+    // Two different into_iter moves initialize _9 and _38. Each is
+    // borrowed at its own next call, including the final iteration.
+    for (k, issue) in [(0, "bb7[5]"), (6, "bb23[4]")] {
+        let mut v = loan_record(3, "main", 1, "v", k, 1, issue, None, "borrow.continues", "Continues",
+            "The for loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a break, until the iterator's last use.");
+        v["records"][0]["claims"][0]["kind"] = json!("State");
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts["borrow.continues"];
+        assert_eq!((n.tested, n.failed), (1, 0), "{k} {:?}", n.skips);
     }
 }
