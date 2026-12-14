@@ -175,6 +175,7 @@ fn copy(input:u32) { let target=input; drop(target); }
 fn owners(input:String) { let a=input; drop(a); }
 fn staged(c:bool) { let a=if c {1} else {2}; drop(a); }
 fn generation(mut input:&i32,other:&'static i32){let r=&*input; input=other; let s=&*input;}
+fn staged_drop(c:bool,input:String) { let a=if c {let s=input;s} else {input}; drop(a); }
 "#;
     // The reassignment at [5] separates the read at [1] from [8].
     expect(src, &record(7, "generation", 1, "input", "bb0[1]", "yes"), None);
@@ -205,6 +206,12 @@ fn generation(mut input:&i32,other:&'static i32){let r=&*input; input=other; let
             "Before(bb3[4])",
             false,
         ),
+        // NLL bb1[3] moves _5 into _3. Its pending Drop can interrupt
+        // the path, but only the normal edge reaches the joining ForLet.
+        ("staged_drop", "init.staged", "a", 3, "AfterNormal(bb1[3])", "Before(bb1[4])", true),
+        // Even with possible later unwinds, a normal return missing
+        // the completion (here the observation starts too late) fails.
+        ("staged_drop", "init.staged", "a", 3, "AfterNormal(bb4[1])", "Before(bb4[4])", false),
     ] {
         let b = bodies.iter().find(|b| b.mir.function == name).unwrap();
         let (text, family, predicate, kind, mark) = match template {
@@ -257,7 +264,7 @@ fn generation(mut input:&i32,other:&'static i32){let r=&*input; input=other; let
             c["window"] = json!("Throughout");
         }
         if template == "init.staged" {
-            c["completion"] = json!("bb3[1]");
+            c["completion"] = json!(if name == "staged_drop" { "bb4[1]" } else { "bb3[1]" });
         }
         let r = surface::Record::deserialize(&*r).unwrap();
         let c = &r.claims[0];

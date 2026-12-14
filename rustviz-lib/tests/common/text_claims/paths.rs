@@ -729,6 +729,13 @@ impl Graph<'_> {
                 if (failed || matches!(m.steps[&term].flag.as_str(), "return" | "diverges"))
                     && st.started && (!obs.drawn || st.stopped)
                 {
+                    // A staged sentence promises storage *after* the
+                    // join. An interruption before ForLet witnesses
+                    // neither answer. Still require a positive witness,
+                    // and count a normal return bypassing the join.
+                    if init && !st.finished && (failed || m.steps[&term].flag == "diverges") {
+                        continue;
+                    }
                     if moved && !st.finished {
                         // An unwind can leave no opportunity to use a
                         // replacement. Keep looking for a counterexample

@@ -538,3 +538,58 @@ unwind_exit!(b7_drop_scope, "drop_scope", 50);
 unwind_exit!(b7_drop_temporary, "drop_temporary", 65);
 unwind_exit!(b7_drop_destructure, "drop_destructure", 64);
 unwind_exit!(b7_drop_reassign, "drop_reassign", 64);
+
+// The dot still explains the reborrow. When the switch cannot be named
+// there or another body can read s, retain the original existential.
+macro_rules! keep_last_use {
+    ($test:ident, $src:literal, $ordinal:literal, $point:literal) => {
+        #[test]
+        fn $test() {
+            let src = include_str!(concat!("fixtures/text_claims/", $src, ".rs"));
+            let rv = render_mode(src, false, true, false, "default");
+            let r = timeline_claim(&rv, $ordinal);
+            let c = &r["claims"][0];
+            assert_eq!(c["witness"], $point);
+            assert_eq!(r["text"], "On some paths from here, this is the last use of this reference in s.");
+            assert!(c["computed"].is_null(), "{c}");
+        }
+    };
+}
+
+// shadow_flag tests _6 (other), not the parameter _1 visible at the dot.
+// alias and inner copy an argument into a different user binding.
+// hidden tests _1, but at the dot flag resolves to _6.
+keep_last_use!(b8_shadow, "shadow_flag", 93, "Point(At(bb0[1]))");
+keep_last_use!(b8_alias, "guard_identity", 280, "Point(At(bb0[1]))");
+keep_last_use!(b8_inner, "guard_identity", 301, "Point(At(bb0[1]))");
+keep_last_use!(b8_hidden, "guard_identity", 325, "Point(At(bb0[6]))");
+
+// Both capture _5 = &_3. Polling on Some can print s after r's creation.
+keep_last_use!(b8_async_block, "async_capture", 172, "Point(At(bb0[7]))");
+keep_last_use!(b8_async_closure, "async_closure", 182, "Point(At(bb1[4]))");
+
+#[test]
+fn b8_visible() {
+    // _5 = copy _1 directly tests the visible parameter. Only true rereads s.
+    let src = include_str!("fixtures/text_claims/guard_identity.rs");
+    let rv = render_mode(src, false, true, false, "default");
+    let r = timeline_claim(&rv, 262);
+    assert_eq!(r["claims"][0]["witness"], "Point(At(bb0[1]))");
+    assert_eq!(r["text"], "If flag is false: This is the last use of this reference in s.");
+}
+
+#[test]
+fn b8_init_after_join() {
+    // _3 = move _5, then a pre-elaboration Drop of _5. The join's
+    // ForLet observes the live _3. replace leaves a separate String
+    // to drop in _14 before the join for _10 in the other program.
+    for (rv, ordinal) in [
+        (contract_fixture!("branch_value_local_994"), 94),
+        (contract_fixture!("geometry_1907/rv3_1907_2711_23_arrow_along_leg"), 105),
+    ] {
+        let c = at_ordinal(&rv, ordinal);
+        assert_eq!(c["template"], "init.staged");
+        assert_eq!(c["audit"], "supported", "{c}");
+        assert_eq!(c["support"]["maybe"], serde_json::json!([]));
+    }
+}

@@ -427,7 +427,7 @@ impl Inventory {
                             qualified,
                             guard.is_some(),
                             ambiguous,
-                            |g| super::timeline_panel::single::guard_words(b, facts, g),
+                            |g, home| super::timeline_panel::single::guard_words(b, facts, g, home),
                         );
                         if compute && kind == "dot" && panel == "timeline" && group.len() == 1 && !ambiguous
                             && facts.cfgs[claims::View::Runtime as usize].as_ref().is_some_and(|cfg| !cfg.captured(q.local))

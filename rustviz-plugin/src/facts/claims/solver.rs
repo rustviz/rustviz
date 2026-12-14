@@ -655,6 +655,7 @@ fn product_on<M: Monitor>(
                 }
                 n.end |= match state {
                     State::Done(b) => b,
+                    State::Live(_) if diverges && !m.observes_interruption() => continue,
                     State::Live(s) => verdict(m.at_end(&s)),
                 };
             }
@@ -1309,7 +1310,7 @@ mod cost {
             returns: false,
             diverges: false,
             assertion: None,
-            nameable: false,
+            guard: None,
             call: false,
             switch: None,
             cases: vec![],

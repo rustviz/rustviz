@@ -5573,11 +5573,11 @@ fn copied_reference_text(body: &SingleBody, y: &str, y_local: rustc_middle::mir:
 /// Translate only a uniquely committed MIR outcome. An intermediate
 /// guard in legs_and_rows::guard_edges is still evaluating the
 /// condition. Its successor must have its own condition wording.
-pub(crate) fn guard_words(body: &SingleBody, facts: &crate::facts::BodyFacts, guard: crate::facts::claims::Guard) -> Option<String> {
+pub(crate) fn guard_words(body: &SingleBody, facts: &crate::facts::BodyFacts, guard: crate::facts::claims::Guard, home: &crate::facts::claims::MarkWitness) -> Option<String> {
     use crate::facts::claims::{BranchValue, Epoch, Guard, View};
     let Guard::Edge { epoch: Epoch::Outside, at, value: value @ (BranchValue::Case(_) | BranchValue::Otherwise) } = guard else { return None };
     let cfg = facts.cfgs[View::Runtime as usize].as_ref()?;
-    if cfg.loop_at(at).is_some() || !cfg.nameable(at) {return None}
+    if cfg.loop_at(at).is_some() {return None}
     let (_,target) = cfg.successors(at).find(|e| e.0 == value)?;
     if cfg.successors(at).filter(|e| e.1 == target).count() != 1 {return None}
     let mut choices = facts.switches.iter().filter(|x| x.edge.switch == at && x.edge.successor == target.block);
@@ -5597,7 +5597,17 @@ pub(crate) fn guard_words(body: &SingleBody, facts: &crate::facts::BodyFacts, gu
         if body.path_labels.values().flatten().filter(|l| *l == label).count() != 1 {return None}
         PathQualifier::from_arm_label(label, styled_name_html)
     };
-    Some(render_qualifiers_head(&[qualifier]))
+    // Check the exact displayed slot against the MIR binding at every
+    // home of the dot. Do not extract identifiers from compound tests.
+    let printed = match &qualifier {
+        PathQualifier::NoElse(NoElseKind::CondExprFalse { plain, .. }) => Some(plain.as_str()),
+        PathQualifier::Phrase { plain_key, kind: super::super::statement::PhraseKind::ChainTest, .. } =>
+            Some(plain_key.strip_prefix("If ")?.strip_suffix(" is true")?),
+        PathQualifier::Phrase { plain_key, .. } if plain_key != "If the pattern matches"
+            && plain_key != "If the pattern doesn't match" => return None,
+        _ => None,
+    };
+    cfg.nameable(at, home, printed).then(|| render_qualifiers_head(&[qualifier]))
 }
 
 fn path_qualifier(body: &SingleBody, leg: &Leg) -> Option<PathQualifier> {

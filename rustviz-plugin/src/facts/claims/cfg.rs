@@ -36,13 +36,51 @@ pub(super) struct Block {
     pub diverges: bool,
     /// Assert has a normal successor as well as a possible panic.
     pub assertion: Option<(Input, bool)>,
-    pub nameable: bool,
+    pub guard: Option<GuardSource>,
     pub call: bool,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
     /// Switch dependencies still observable at entry, before a kill.
     pub live: BTreeSet<Local>,
 }
+#[derive(Debug)]
+pub(super) enum GuardSource {
+    Pattern,
+    Argument { name: String, hidden: BTreeSet<Location> },
+}
+
+// Only direct parameter tests can supply a variable name. Follow rustc's
+// lexical scopes, including nested blocks whose bindings have gone out of
+// scope by the time the switch runs. Usually there is no shadow at all.
+fn argument_guard(body: &mir::Body<'_>, arg: Local) -> Option<GuardSource> {
+    let mut bindings = body.var_debug_info.iter().filter(|v| {
+        matches!(v.value, mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(arg))
+    });
+    let binding = bindings.next()?;
+    if bindings.next().is_some() || binding.source_info.scope != mir::OUTERMOST_SOURCE_SCOPE {
+        return None;
+    }
+    let shadows: Vec<_> = body.var_debug_info.iter()
+        .filter(|v| v.name == binding.name && !std::ptr::eq(*v, binding))
+        .map(|v| v.source_info.scope)
+        .collect();
+    let mut hidden = BTreeSet::new();
+    if !shadows.is_empty() {
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            for statement_index in 0..=data.statements.len() {
+                let at = Location { block, statement_index };
+                let scope = body.source_info(at).scope;
+                if std::iter::successors(Some(scope), |&s| body.source_scopes[s].parent_scope)
+                    .any(|s| shadows.contains(&s))
+                {
+                    hidden.insert(at);
+                }
+            }
+        }
+    }
+    Some(GuardSource::Argument { name: binding.name.to_string(), hidden })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum Input {
     Scalar(Local),
@@ -257,7 +295,8 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                 St::StorageDead(l) | St::StorageLive(l) => effect.kill.push(*l),
                 St::Assign(a) => {
                     if let Rvalue::Aggregate(kind, args) = &a.1 {
-                        if matches!(**kind, mir::AggregateKind::Closure(..)) {
+                        use mir::AggregateKind::{Closure, Coroutine, CoroutineClosure};
+                        if matches!(**kind, Closure(..) | Coroutine(..) | CoroutineClosure(..)) {
                             captures.extend(args.iter().filter_map(|op| op.place().map(|p| p.local)));
                         }
                     }
@@ -393,7 +432,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                     || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
                 diverges: i == 0 && runtime_exit(&term.kind, body.return_ty().is_never()),
                 assertion: if i == 0 { assertion } else { None },
-                nameable: false,
+                guard: None,
                 call: matches!(term.kind, Term::Call { .. }),
                 steps: steps.clone(),
                 exits,
@@ -423,13 +462,20 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                 Input::Scalar(l) if !excluded.contains(&l) => {
                     let Some(&Some(next)) = origins.get(&l) else { break };
                     if next == src {
-                        block.nameable = l.index() <= body.arg_count && l.index() != 0;
+                        if l.index() <= body.arg_count && l.index() != 0 {
+                            block.guard = argument_guard(body, l);
+                        }
+                        break;
+                    }
+                    // A copy through another binding preserves value,
+                    // not identity (even for `let flag = flag;`).
+                    if body.local_decls[l].is_user_variable() {
                         break;
                     }
                     src = next;
                 }
                 Input::Tag(_) | Input::Projected(_) => {
-                    block.nameable = true;
+                    block.guard = Some(GuardSource::Pattern);
                     break;
                 }
                 _ => break,
@@ -597,8 +643,16 @@ impl Cfg {
     pub(crate) fn captured(&self, local: Local) -> bool {
         self.0.captured.contains(&local)
     }
-    pub(crate) fn nameable(&self, at: Location) -> bool {
-        self.0.block(at).nameable
+    pub(crate) fn nameable(&self, at: Location, home: &MarkWitness, printed: Option<&str>) -> bool {
+        match &self.0.block(at).guard {
+            Some(GuardSource::Pattern) => printed.is_none(),
+            Some(GuardSource::Argument { name, hidden }) => {
+                printed.is_none_or(|word| word == name)
+                    && !hidden.contains(&at)
+                    && (hidden.is_empty() || solver::observations(home).iter().all(|o| !hidden.contains(&o.start.at())))
+            }
+            None => false,
+        }
     }
     /// Locations in the original borrowck body, including intra-block edges.
     pub fn successors(&self, at: Location) -> impl Iterator<Item = (BranchValue, Location)> + '_ {

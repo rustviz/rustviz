@@ -229,6 +229,12 @@ impl Monitor for Owner<'_> {
         }
         Step::Continue((has, replacing || writes && e.call))
     }
+    // "After the branches join" and "when the block ends" describe
+    // normal completion. Unwinding before ForLet never observes that
+    // event. A normal return bypassing it is still a counterexample.
+    fn observes_interruption(&self) -> bool {
+        self.completion.is_none()
+    }
     fn at_end(&self, _: &Self::S) -> bool {
         self.completion.is_none()
     }
@@ -524,7 +530,7 @@ impl Audit {
         qualified: bool,
         guard: bool,
         ambiguous: bool,
-        words: impl Fn(Guard) -> Option<String>,
+        words: impl Fn(Guard, &MarkWitness) -> Option<String>,
     ) -> (Value, phrase::Form) {
         let (template, pred, window) = q.template.frozen();
         let mut marks = q.marks.clone();
@@ -641,7 +647,7 @@ impl Audit {
             "evidence":evidence,"audit":class,"selected":selected,"exhausted":exhausted
         });
         let form = if computed() && last_use && class != "unassessed" && !incomplete {
-            phrase::phrase(&s, &pred, words)
+            phrase::phrase(&s, &pred, |g| words(g, &home))
         } else {
             phrase::Form::Suppress
         };

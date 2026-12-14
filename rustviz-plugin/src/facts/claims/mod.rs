@@ -765,6 +765,11 @@ pub trait Monitor {
         true
     }
     fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S>;
+    /// Does a non-normal Runtime exit witness a still-pending claim?
+    /// Completed verdicts and normal returns are always retained.
+    fn observes_interruption(&self) -> bool {
+        true
+    }
     fn at_end(&self, s: &Self::S) -> bool;
 }
 
