@@ -65,6 +65,33 @@ impl rustc_driver::Callbacks for Dump {
                 for (bb, block) in body.basic_blocks.iter_enumerated() {
                     for (i, stmt) in block.statements.iter().enumerate() {
                         if let StatementKind::Assign(boxed) = &stmt.kind {
+                            if matches!(boxed.1, Rvalue::Ref(..)) && !stmt.source_info.span.from_expansion() {
+                                let start = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.lo());
+                                writeln!(p.0, "L {} {i} L{}:C{}", bb.index(), start.line, start.col.0 + 1).unwrap();
+                            }
+                            // Field numbers are MIR indices. Preserve them even
+                            // when another operand is a literal with no Place.
+                            match &boxed.1 {
+                                Rvalue::Aggregate(kind, items) if matches!(**kind, AggregateKind::Tuple)
+                                    || matches!(**kind, AggregateKind::Adt(id, ..) if tcx.adt_def(id).is_struct()) =>
+                                {
+                                    for (field, op) in items.iter_enumerated() {
+                                        if let Some(l) = op.place().and_then(|p| p.as_local()) {
+                                            writeln!(p.0, "A {} {i} {} {}", bb.index(), field.index(), l.index()).unwrap();
+                                        }
+                                    }
+                                }
+                                Rvalue::Discriminant(place) | Rvalue::Ref(_, _, place) => {
+                                    if let [ProjectionElem::Field(field, _)] = &place.projection[..] {
+                                        let name = body.local_decls[place.local].ty.ty_adt_def()
+                                            .filter(|adt| adt.is_struct())
+                                            .map(|adt| adt.non_enum_variant().fields[*field].name.to_string())
+                                            .unwrap_or_else(|| field.index().to_string());
+                                        writeln!(p.0, "J {} {i} {} {name}", bb.index(), field.index()).unwrap();
+                                    }
+                                }
+                                _ => {}
+                            }
                             // Scalar assignments and enum constructors. Record
                             // the actual discriminant, not the variant ordinal.
                             let value = match &boxed.1 {

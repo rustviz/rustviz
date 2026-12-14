@@ -55,6 +55,12 @@ pub(super) fn advance(b: &Body, loans: &Roots, at: Loc, st: &mut State) {
 #[derive(Clone, Default, Hash, PartialEq, Eq)]
 struct Visit {
     issued: bool,
+    // A mutable loan of the holder itself can let a callee replace
+    // its contents. A mutable reborrow of *h alone cannot change h.
+    addresses: BTreeSet<u32>,
+    escaped: bool,
+    sibling_origin: Option<Loc>,
+    bypass: bool,
     alternate: bool,
     closed: bool,
     mutable: bool,
@@ -62,6 +68,9 @@ struct Visit {
     shared: BTreeSet<u32>,
     field: Option<u32>,
     replaced: bool,
+    // Reborrows of *h taken while h still designates this lender.
+    // Later argument evaluation can overwrite h without changing them.
+    reserved: BTreeSet<u32>,
     last_store: Option<Loc>,
     // Positive provenance only. Forget calls, unknown values and joins
     // within aggregates, rather than inferring a lender from a debug name.
@@ -73,6 +82,253 @@ struct Visit {
     outcome: Option<&'static str>,
     choices: BTreeMap<Loc, u32>,
     inputs: BTreeMap<u32, u32>,
+}
+
+// Only a normal SwitchInt edge is executable. A falseEdge's
+// imaginary target identifies the failed pattern, never a path by
+// itself. Require the matching arm to lead directly to this issue.
+fn pattern_switch(g: &Graph<'_>, issue: Loc) -> Option<(Loc, u32)> {
+    g.switches.iter().find_map(|(&at, s)| {
+        if !s.option || s.value.is_some() {
+            return None;
+        }
+        let shim = s.target(1)?;
+        let other = s.target(0)?;
+        (g.b.mir.imaginary.get(&shim) == Some(&other) && g.edges.get(&shim)?.1.as_slice() == [(issue.0, 0)])
+            .then_some((at, other))
+    })
+}
+
+// Two real assignments of distinct projected places to the same
+// reference binding immediately before a common join. A claim on
+// matching the pattern as a whole must cover both.
+fn sibling_origins(g: &Graph<'_>, issue: Loc) -> BTreeSet<Loc> {
+    let b = g.b;
+    let store = &b.mir.steps[&issue];
+    let Some(dst) = operand(store, "Store") else {
+        return BTreeSet::new();
+    };
+    let borrowed = |s: &Step| {
+        s.operands
+            .iter()
+            .find(|(_, r, _)| r.ends_with("Borrow"))
+            .map(|(l, _, p)| (*l, p.clone()))
+    };
+    let join = &g.edges[&issue.0].1;
+    b.borrows
+        .values()
+        .filter_map(|l| {
+            let alt = &b.mir.steps[&l.at];
+            (l.at.0 != issue.0
+                && join.len() == 1
+                && &g.edges.get(&l.at.0)?.1 == join
+                && operand(alt, "Store") == Some(dst)
+                && borrowed(alt)
+                    .zip(borrowed(store))
+                    .is_some_and(|((a, p), (b, q))| a == b && p != q))
+            .then_some(l.at)
+        })
+        .collect()
+}
+
+// These are implications about one loan, not assertions that it was
+// taken. A path on which a particular holder received that loan must
+// also have issued it. Prove the stronger release over all issuing paths.
+// A counterexample to that stronger statement alone cannot refute a
+// holder-qualified claim.
+#[derive(Clone, Copy, Debug)]
+struct Release<'a> {
+    holder: Option<&'a str>,
+    borrow: &'a str,
+}
+
+impl<'a> Release<'a> {
+    fn parse(text: &'a str) -> Option<Self> {
+        if let Some(head) =
+            text.strip_suffix(" ends here on the paths where it was made, so that loan no longer restricts access")
+        {
+            let (holder, borrow) = match head.split_once("'s ") {
+                Some((h, b)) => (Some(h), b),
+                None => (None, head.strip_prefix("the ").or_else(|| head.strip_prefix("The "))?),
+            };
+            return Some(Self { holder, borrow });
+        }
+        if let Some(head) = text
+            .strip_prefix("On the paths that gave ")
+            .and_then(|s| s.strip_suffix(", that borrow ends here"))
+        {
+            let (h, borrow) = head.split_once(" an ").or_else(|| head.split_once(" a "))?;
+            return Some(Self {
+                holder: Some(h),
+                borrow,
+            });
+        }
+        let condition = text.strip_prefix("On paths where ")?;
+        if let Some(head) = condition.strip_prefix("this ") {
+            let borrow = head
+                .strip_suffix(" was made, it ends here; that loan no longer restricts access")
+                .or_else(|| head.strip_suffix(" was made, it ends here"))?;
+            return Some(Self { holder: None, borrow });
+        }
+        if let Some((h, tail)) = condition.split_once(" holds this ") {
+            let (borrow, when) = tail.split_once(", it ends ")?;
+            if when == "here"
+                || when.starts_with("when ")
+                    && (when.ends_with(" is dropped")
+                        || when.ends_with(
+                            " is dropped: its destructor can use this reference before the replacement is installed",
+                        ))
+            {
+                return Some(Self {
+                    holder: Some(h),
+                    borrow,
+                });
+            }
+        }
+        let (h, tail) = condition.split_once("'s shared reference relies on the ")?;
+        let borrow = tail
+            .strip_suffix(", that borrow ends here")
+            .or_else(|| tail.strip_suffix(", that borrow ends here because the reference is no longer used"))?;
+        borrow.starts_with("mutable borrow of ").then_some(Self {
+            holder: Some(h),
+            borrow,
+        })
+    }
+
+    // Check the words against the independent issue, including its
+    // mutability. The holder may be a field of the local, and need
+    // not be the column on which the release is drawn.
+    fn matches(self, b: &Body, k: u32, base: u32) -> bool {
+        let (kind, place) = self
+            .borrow
+            .split_once(" of ")
+            .map_or((self.borrow, None), |(k, p)| (k, Some(p)));
+        let issue = &b.mir.steps[&b.borrows[&k].at];
+        let role = match kind {
+            "shared borrow" | "immutable borrow" => "SharedBorrow",
+            "mutable borrow" => "Borrow",
+            _ => return false,
+        };
+        issue.operands.iter().any(|(l, r, p)| {
+            *l == base
+                && r == role
+                && place.is_none_or(|place| {
+                    b.mir.names.get(l).is_some_and(|n| {
+                        issue
+                            .projection
+                            .as_ref()
+                            .map_or_else(|| place == n, |(_, field)| place == format!("{n}.{field}"))
+                            || p.contains('*') && place == format!("the data behind {n}")
+                    })
+                })
+        }) && self.holder.is_none_or(|h| {
+            let root = h.split('.').next().unwrap();
+            b.holders(k)
+                .iter()
+                .any(|i| b.mir.names.get(i).is_some_and(|n| n == root))
+        })
+    }
+}
+
+// A CFG bypass is not a concrete counterexample when its selector
+// contradicts a reaching constant, or depends on an opaque call. Replay
+// only negative witnesses. This refinement can withdraw a counterexample,
+// never certify the opposite: the walk may have merged other prefixes.
+fn branch_limit(g: &Graph<'_>, path: &[u32]) -> Option<&'static str> {
+    #[derive(Clone, Copy)]
+    enum Value {
+        Known(u128),
+        Opaque,
+        Projected,
+    }
+    let mut values = BTreeMap::new();
+    let mut fields = BTreeMap::<u32, BTreeMap<u32, Value>>::new();
+    let mut uncertainty = None;
+    for pair in path.windows(2) {
+        let bb = pair[0];
+        let term = g.edges[&bb].0;
+        for (&at, s) in g.b.mir.steps.range((bb, 0)..=term) {
+            if let Some(sw) = g.switches.get(&at) {
+                let l = operand(s, "Move").or_else(|| operand(s, "Copy"));
+                match l.and_then(|l| values.get(&l)) {
+                    Some(Value::Known(n))
+                        if u32::try_from(*n)
+                            .ok()
+                            .and_then(|v| sw.target(v))
+                            .is_some_and(|t| t != pair[1]) =>
+                    {
+                        return Some("counterexample contradicts reaching constant")
+                    }
+                    Some(Value::Opaque) => uncertainty = Some("counterexample depends on call result"),
+                    Some(Value::Projected) => return Some("unresolved projected discriminant"),
+                    _ => {}
+                }
+            }
+            let store = operand(s, "Store");
+            let source = s.stmt.split_once(" = ").and_then(|(_, rhs)| {
+                if rhs.starts_with("copy ") {
+                    operand(s, "Copy")
+                } else if rhs.starts_with("move ") {
+                    operand(s, "Move")
+                } else {
+                    None
+                }
+            });
+            let mut aggregate = source.and_then(|l| fields.get(&l).cloned());
+            let mut value = s
+                .value
+                .map(Value::Known)
+                .or_else(|| source.and_then(|l| values.get(&l).copied()));
+            if s.flag == "option" {
+                value = s
+                    .operands
+                    .iter()
+                    .find(|(_, r, _)| r == "Inspect")
+                    .and_then(|(l, _, p)| {
+                        if whole(p, *l) {
+                            return values.get(l).copied();
+                        }
+                        Some(
+                            s.projection
+                                .as_ref()
+                                .and_then(|(f, _)| fields.get(l)?.get(f).copied())
+                                .unwrap_or(Value::Projected),
+                        )
+                    });
+            } else if s.flag.starts_with("int ") && s.uses.iter().any(|l| matches!(values.get(l), Some(Value::Opaque)))
+            {
+                value = Some(Value::Opaque);
+            } else if !s.fields.is_empty() {
+                aggregate = Some(
+                    s.fields
+                        .iter()
+                        .filter_map(|&(i, l)| Some((i, *values.get(&l)?)))
+                        .collect(),
+                );
+            }
+            for (l, r, _) in &s.operands {
+                if matches!(
+                    r.as_str(),
+                    "Store" | "Call" | "Borrow" | "RawBorrow" | "SetDiscriminant" | "AsmOutput"
+                ) {
+                    values.remove(l);
+                    fields.remove(l);
+                }
+            }
+            if let Some(l) = store {
+                if let Some(v) = value {
+                    values.insert(l, v);
+                }
+                if let Some(fs) = aggregate {
+                    fields.insert(l, fs);
+                }
+            }
+            if let Some(l) = operand(s, "Call") {
+                values.insert(l, Value::Opaque);
+            }
+        }
+    }
+    uncertainty
 }
 
 pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
@@ -98,6 +354,90 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let Some(region) = b.regions.get(&loan.region) else {
         return Skip("no region");
     };
+    let issue = loan.at;
+    let dest = operand(&b.mir.steps[&issue], "Store");
+    let chain = c.template == "borrow.chain_origin";
+    let dead_note = c.template == "borrow.already_over";
+    let stroke = c.template == "borrow.in_use";
+    let received = c.template == "borrow.received";
+    if c.template == "borrow.other_path" {
+        return Skip("sibling span requires reborrow flow");
+    }
+    if stroke {
+        // A single shared reborrow moved into the displayed closure
+        // cannot be its claimed mutable capture. Only diagnose at the
+        // actual closure store, with no arm exclusions to resolve.
+        let [o] = obs else {
+            return Skip("compound holder span");
+        };
+        let at = o.start.at;
+        let s = &b.mir.steps[&at];
+        let shared = at.1.checked_sub(1).and_then(|i| b.mir.steps.get(&(at.0, i)));
+        if !o.arms.is_empty()
+            || !r.qualifier.is_empty()
+            || o.start.phase != Phase::AfterNormal
+            || !s.stmt.contains(" = {closure@")
+            || s.flag != "aggregate"
+            || !operand(s, "Store")
+                .and_then(|l| b.mir.names.get(&l))
+                .is_some_and(|n| r.text.contains(&format!("mutably borrowed by closure {n};")))
+            || s.operands
+                .iter()
+                .filter(|(_, r, _)| matches!(r.as_str(), "Move" | "Copy"))
+                .count()
+                != 1
+            || !shared.is_some_and(|t| {
+                operand(t, "Store").is_some_and(|l| operand(s, "Move") == Some(l))
+                    && t.operands
+                        .iter()
+                        .any(|(i, r, p)| r == "SharedBorrow" && Some(*i) == dest && p == &format!("(*_{i})"))
+            })
+        {
+            return Skip("holder span requires value flow");
+        }
+    }
+    // A 'before it can turn out false' assertion includes an earlier
+    // boolean test whose true edge reaches the binding via falseEdge
+    // and whose false edge goes directly to the same failure target.
+    let early = chain
+        .then(|| {
+            g.switches.iter().find_map(|(&at, s)| {
+                if !s.boolean || s.value.is_some() {
+                    return None;
+                }
+                let shim = s.target(1)?;
+                let other = s.target(0)?;
+                (b.mir.imaginary.get(&shim) == Some(&other) && g.edges.get(&shim)?.1.as_slice() == [(issue.0, 0)])
+                    .then_some((at, other))
+            })
+        })
+        .flatten();
+    if chain
+        && (early.is_none()
+            || !r.text.contains(" before it can turn out false")
+            || !r.qualifier.is_empty()
+            || !dest.and_then(|i| b.mir.names.get(&i)).is_some_and(|n| {
+                r.text
+                    .split_once(" before it can turn out false")
+                    .is_some_and(|(t, _)| t.ends_with(&format!(" and {n}")))
+            }))
+    {
+        return Skip("compound condition scope");
+    }
+    if dead_note
+        && (!r.text.contains(" isn't used again, so ")
+            || !r.text.ends_with("only on the other paths.")
+            || dest != Some(h)
+            || g.switches.len() > 1)
+    {
+        return Skip("write path scope");
+    }
+    let matching = r.qualifier == "If the pattern matches" && c.template == "borrow.origin";
+    let siblings = if matching || received && r.qualifier.is_empty() {
+        sibling_origins(g, issue)
+    } else {
+        BTreeSet::new()
+    };
     // A two-arm label ending in the wildcard covers both successors.
     // Require a unique binary switch and the same named destination on
     // the other path before diagnosing an over-broad source attribution.
@@ -111,22 +451,78 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let pattern = r
         .qualifier
         .strip_prefix("If ")
-        .and_then(|q| q.split_once(" matches Some("))
-        .map(|(_, tail)| format!("Some({tail}"));
+        .and_then(|q| {
+            q.split_once(" matches Some(")
+                .map(|(_, t)| (1, t))
+                .or_else(|| q.split_once(" doesn't match Some(").map(|(_, t)| (0, t)))
+        })
+        .map(|(value, tail)| (value, format!("Some({tail}")));
     let scope = g.scope(&r.qualifier, false).or_else(|| {
-        if exhaustive {
+        if exhaustive || matching && !siblings.is_empty() {
             return Some(Scope::default());
         }
-        if let Some(src) = &pattern {
+        if let Some((value, src)) = &pattern {
             let mut switches = g.switches.iter().filter(|(_, sw)| sw.option && &sw.source == src);
             let (&p, sw) = switches.next()?;
             if switches.next().is_some() {
                 return None;
             }
             return Some(Scope {
-                tests: vec![(p, sw.target(1)?)],
+                tests: vec![(p, sw.target(*value)?)],
                 ..Scope::default()
             });
+        }
+        // The two boolean outcomes together impose no restriction.
+        // Individual observations still have to complete.
+        if matches!(
+            r.qualifier.as_str(),
+            "On the If and Else paths" | "On the Else and If paths"
+        ) && g.switches.values().any(|s| s.boolean)
+        {
+            return Some(Scope::default());
+        }
+        // Validate a displayed branch directly at its MIR successor.
+        // For an early residual, require the falseEdge shim and the
+        // compiler's Break projection on its real continuation.
+        let on_edge = |o: &Obs| {
+            let Some(from) = o.start.via else {
+                return false;
+            };
+            let to = o.start.at.0;
+
+            match r.qualifier.as_str() {
+                "On an outgoing branch" => g.switches.contains_key(&from),
+                "On the If let path" => g
+                    .switches
+                    .get(&from)
+                    .is_some_and(|s| s.option && s.target(1) == Some(to)),
+                "On the None path" | "If the pattern doesn't match" => g
+                    .switches
+                    .get(&from)
+                    .is_some_and(|s| s.option && s.target(0) == Some(to)),
+                "On the path inside this macro invocation that panics" => {
+                    g.switches.contains_key(&from) && b.mir.steps[&g.edges[&to].0].flag == "diverges"
+                }
+                "If this match guard fails" => {
+                    g.switches
+                        .get(&from)
+                        .is_some_and(|s| s.boolean && s.target(0) == Some(to))
+                        && b.mir.imaginary.values().any(|&bb| g.edges[&to].1.contains(&(bb, 0)))
+                }
+                q if q.starts_with("On the early-return `?` at ")
+                    || q.starts_with("If the `?` at ") && q.ends_with(" returns early") =>
+                {
+                    b.mir.steps[&from].stmt.starts_with("falseEdge")
+                        && b.mir
+                            .steps
+                            .range(o.start.at..=g.edges[&to].0)
+                            .any(|(_, s)| s.stmt.contains(" as Break)"))
+                }
+                _ => false,
+            }
+        };
+        if obs.iter().all(on_edge) {
+            return Some(Scope::default());
         }
         // If an edge itself selects the asserted arm, other tests in
         // the function need not be disambiguated.
@@ -144,7 +540,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             })
             .then(Scope::default)
     });
-    let Some(scope) = scope.filter(|s| !s.except) else {
+    let Some(mut scope) = scope.filter(|s| !s.except) else {
         return Skip("unsupported loan qualifier");
     };
     let text = r
@@ -152,18 +548,80 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         .strip_prefix(&format!("{}: ", r.qualifier))
         .or_else(|| r.text.strip_prefix(&format!("{}, ", r.qualifier)))
         .unwrap_or(&r.text);
+    let text = if dead_note {
+        text.strip_prefix("On this path ").unwrap_or(text)
+    } else {
+        text
+    };
     let text = text.split(". ").next().unwrap().trim_end_matches('.');
     let text = text.split("; on the paths").next().unwrap();
-    if text.contains(", if ")
-        || text.contains("the borrow checker tracks")
-        || text.starts_with("If ")
-        || text.starts_with("On ")
-        || text.starts_with("When ")
-        || text.contains("on the paths")
-        || text.contains("could ")
-        || text.contains(" may ")
-        || text.contains(" or ")
-        || text.contains("can refer")
+    let text = text.strip_prefix("On this path, ").unwrap_or(text);
+    // "If the borrow written at ... is taken" restricts an origin
+    // assertion to this issue. Compare the printed position with its
+    // exact rustc span only after establishing the loan independently.
+    let text = if let Some((pos, body)) = text
+        .strip_prefix("If the borrow written at ")
+        .and_then(|s| s.split_once(" is taken, "))
+    {
+        if c.template != "borrow.origin" || b.mir.steps[&issue].written.as_deref() != Some(pos) {
+            return Skip("unmatched guarded issue");
+        }
+        body
+    } else {
+        text
+    };
+    let tracking = c.template == "borrow.end"
+        && text
+            .strip_prefix("The borrow checker no longer tracks the ")
+            .and_then(|s| s.split_once(" through "))
+            .is_some_and(|(borrow, h)| {
+                Release {
+                    holder: Some(h),
+                    borrow,
+                }
+                .matches(b, k, base)
+            });
+    let guard = (c.template == "borrow.end").then(|| Release::parse(text)).flatten();
+    if let Some(release) = guard {
+        if !release.matches(b, k, base) {
+            return Skip("guarded borrow identity");
+        }
+        if let Some((_, tail)) = text.split_once(", it ends when ") {
+            let Some((owner, _)) = tail.split_once(" is dropped") else {
+                return Skip("unknown drop wording");
+            };
+            if !obs.iter().all(|o| {
+                o.start.via.is_some_and(|at| {
+                    let step = &b.mir.steps[&at];
+                    let old = owner.strip_prefix("the old ");
+                    (old.is_none() || step.flag == "replace")
+                        && operand(step, "Drop")
+                            .and_then(|l| b.mir.names.get(&l))
+                            .map(String::as_str)
+                            == Some(old.unwrap_or(owner))
+                })
+            }) {
+                return Skip("unmatched holder drop");
+            }
+        }
+        // The observed edge itself can discharge a switch guard. In
+        // a loop its earlier and later visits need not take this arm.
+        scope
+            .tests
+            .retain(|&(at, to)| !obs.iter().all(|o| o.start.via == Some(at) && o.start.at.0 == to));
+    }
+    if guard.is_none()
+        && !stroke
+        && (text.contains(", if ")
+            || text.contains("the borrow checker tracks")
+            || text.starts_with("If ")
+            || text.starts_with("On ")
+            || text.starts_with("When ")
+            || text.contains("on the paths")
+            || text.contains("could ")
+            || text.contains(" may ")
+            || text.contains(" or ")
+            || text.contains("can refer"))
     {
         return Skip("embedded qualification");
     }
@@ -183,14 +641,51 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with([' ', '.', ',', ':', ';']))
         })
     });
+    // A "no longer" clause refers to the named lender. Check its
+    // loan's end and reject a release directly before issue. An
+    // anonymous call end needs the normal return of a MIR call.
+    let released = h == base
+        && lender.is_some_and(|name| {
+            ["", "'s resource", "'s value"].iter().any(|noun| {
+                ["mutably", "immutably"]
+                    .iter()
+                    .any(|kind| text == format!("{name}{noun} is no longer {kind} borrowed"))
+            })
+        });
+    if released && r.text.contains("single lifetime also covered") {
+        // A release at this edge cannot establish the extra assertion
+        // that the previous reference extended this loan.
+        return Skip("lifetime explanation");
+    }
+    let returned = text.starts_with("This borrow ends when ") && text.ends_with(" returns");
+    if returned
+        && !obs.iter().all(|o| {
+            o.start.via.is_some_and(|p| {
+                b.mir.steps[&p].operands.iter().any(|(_, r, _)| r == "Call") && g.edges[&p.0].1.contains(&o.start.at)
+            })
+        })
+    {
+        return Skip("no direct call return");
+    }
+    let call_end = text.starts_with("This is the end of the borrow ") && text.ends_with(" took");
+    let call_history = text.starts_with("this was the borrow ") || text.starts_with("This was the borrow ");
     let ok = match c.template.as_str() {
+        "borrow.chain_origin" | "borrow.already_over" | "borrow.in_use" => true,
+        "borrow.received" => text.contains(" borrows ") && text.contains("temporary created by"),
         "borrow.origin" => text.contains("borrowed by") && base == h,
         "borrow.end" => {
-            explicit
-                && (text.contains(" borrow ends") || text.contains(" ends") || text.contains("no longer used"))
-                && !text.starts_with("Assigning ")
+            tracking
+                || guard.is_some()
+                || explicit
+                    && (text.contains(" borrow ends") || text.contains(" ends") || text.contains("no longer used"))
+                    && !text.starts_with("Assigning ")
                 || text.contains("mutable borrow it relies on ends")
                 || text.starts_with("This mutable borrow ends")
+                || text.starts_with("This shared borrow ends")
+                || released
+                || returned
+                || call_end
+                || call_history
         }
         "borrow.held" => text.ends_with("held this borrow"),
         "borrow.stops" => text.contains("doesn't use") || text.contains("stops using"),
@@ -201,6 +696,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             text.contains("uses this borrow for the last time")
                 || text.contains("last use at L")
                 || text.contains("was last used at L")
+                || text.contains("the borrow ends with") && text.contains("one lifetime also covers")
         }
         _ => false,
     };
@@ -209,7 +705,24 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     }
     let carriers = b.holders(k);
     let carries = carriers.contains(&h);
-    let dest = operand(&b.mir.steps[&loan.at], "Store");
+
+    // The capture is made by moving the just-borrowed temporary
+    // into a closure aggregate. An unqualified origin on a common
+    // dot also has to hold on the normal sibling that skips creation.
+    let capture = c.template == "borrow.origin"
+        && r.qualifier.is_empty()
+        && b.mir.steps.get(&(issue.0, issue.1 + 1)).is_some_and(|s| {
+            s.flag == "aggregate"
+                && s.stmt.contains(" = {closure@")
+                && dest.is_some_and(|d| s.operands.iter().any(|(i, r, _)| *i == d && r == "Move"))
+                && operand(s, "Store")
+                    .and_then(|l| b.mir.names.get(&l))
+                    .is_some_and(|n| text.contains(&format!("borrowed by {n};")))
+        });
+    let bypass = if capture { pattern_switch(g, issue) } else { early };
+    if received && (dest != Some(h) || !carries) {
+        return Skip("indirect recipient");
+    }
     let recipient = if exhaustive && text.starts_with("The borrow written at ") {
         let names: Vec<_> = b
             .mir
@@ -239,6 +752,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             || text.contains("mutable borrow it relies on")
             || text.contains("points to holds")
             || field.is_some());
+    let retarget = text.contains("one lifetime also covers") && text.contains(" refers to ");
     let arrow = r.kind == "arrow" && named_holder && explicit;
     let through_other = c.template == "borrow.continues"
         && text.contains("through another reference")
@@ -277,9 +791,31 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let mut proof = None;
     for o in obs {
         let start = o.start;
-        if c.template != "borrow.origin" && start.via.is_none() {
+        if !received && !dead_note && !stroke && !chain && c.template != "borrow.origin" && start.via.is_none() {
             return Skip("missing release edge");
         }
+        if guard.is_some() && !start.via.is_some_and(|at| region.contains(&at)) {
+            return Skip("guarded release outside loan region");
+        }
+        // A mere permission at a join needn't imply that every
+        // route borrowed the named value. Diagnose a premature release
+        // only when this edge leads straight into that loan's issue.
+        let premature = released && start.at.0 == issue.0 && start.at.1 < issue.1;
+        let before_call = call_end
+            && start.via.is_some_and(|via| {
+                let arg = &b.mir.steps[&via];
+                let call = &b.mir.steps[&start.at];
+                call.operands.iter().any(|(_, r, _)| r == "Call")
+                    && operand(arg, "Store").is_some_and(|d| {
+                        call.operands
+                            .iter()
+                            .any(|(i, r, _)| *i == d && matches!(r.as_str(), "Move" | "Copy"))
+                    })
+                    && arg
+                        .operands
+                        .iter()
+                        .any(|(i, r, p)| Some(*i) == dest && r == "SharedBorrow" && p.contains('*'))
+            });
         // A compiler falseEdge shim is transparent. If a later switch
         // selects the shim, a named pattern alone also covers its
         // siblings. Demand an actual subsequent carrier use there.
@@ -304,6 +840,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             vec![],
         )]);
         let mut reached = false;
+        let mut boundary = None;
         while let Some((bb, via, mut v, mut path)) = todo.pop_front() {
             if !seen.insert((bb, via, v.clone())) {
                 continue;
@@ -329,8 +866,18 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     } else {
                         v.roots.get(&h)
                     };
-                    let wrong = h != base
-                        && (provenance || arrow && !v.issued && !v.alternate)
+                    let reserved_argument = start.via.is_some_and(|p| {
+                        let call = &b.mir.steps[&p];
+                        operand(call, "Call").is_some()
+                            && call
+                                .operands
+                                .iter()
+                                .any(|(i, role, place)| role == "Move" && whole(place, *i) && v.reserved.contains(i))
+                    });
+                    let wrong = !reserved_argument
+                        && guard.is_none()
+                        && h != base
+                        && (provenance || arrow && !v.issued && (!v.alternate || b.mir.refs.contains(&h)))
                         && origin.is_some_and(|i| *i != base && b.mir.names.contains_key(i))
                         && (explicit || text.contains("mutable borrow it relies on"))
                         && (!v.issued
@@ -344,10 +891,34 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                             && store.operands.iter().any(|(l, r, _)| *l == base && r == "Store")
                     });
                     let reason = match c.template.as_str() {
-                        "borrow.origin" if loan.at != at => return Skip("origin placement"),
-                        "borrow.origin" => "",
+                        "borrow.in_use" if v.live => "shared reborrow attributed as mutable",
+                        "borrow.in_use" => return Skip("unresolved capture"),
+                        "borrow.already_over" if v.live => "loan still live at write",
+                        "borrow.already_over" => "",
+                        "borrow.chain_origin" | "borrow.origin" | "borrow.received" if loan.at != at => {
+                            return Skip("origin placement")
+                        }
+                        "borrow.chain_origin" | "borrow.origin" | "borrow.received" => "",
+                        "borrow.end" if guard.is_some() && !v.issued => {
+                            // Not evidence of a release. A constant switch
+                            // can even make the issue unreachable. In that
+                            // case require an independent NLL boundary proof.
+                            "guard not taken"
+                        }
+                        "borrow.end" if before_call && v.issued => "coercion loan ended before call",
+                        _ if holder && v.escaped => return Skip("possible callee retarget through &mut"),
+                        "borrow.last_holder" if retarget => {
+                            let Some(name) = origin.and_then(|i| b.mir.names.get(i)) else {
+                                return Skip("unknown reaching reference");
+                            };
+                            if text.contains(&format!(" refers to {name},")) {
+                                return Skip("unresolved region holder");
+                            }
+                            "different referent at claimed last use"
+                        }
                         "borrow.end"
                             if arrow
+                                && guard.is_none()
                                 && text.contains("'s mutable borrow of ")
                                 && v.shared.contains(&h)
                                 && origin == Some(&base) =>
@@ -368,6 +939,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                             if !v.issued
                                 && !v.alternate
                                 && (explicit
+                                    || premature
                                     || implicit && !v.mutable
                                     || text.contains("mutable borrow it relies on")) =>
                         {
@@ -376,6 +948,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         _ if !v.issued => {
                             ambiguous = true;
                             ""
+                        }
+                        "borrow.end"
+                            if v.live && guard.is_some_and(|g| g.holder.is_some()) && origin != Some(&base) =>
+                        {
+                            return Skip("unresolved guarded holder")
                         }
                         "borrow.end" if v.live => "loan live at successor",
                         "borrow.end"
@@ -412,7 +989,15 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         v.last_store = v.last_store.or(start.via)
                     }
                 }
+                if siblings.contains(&at) {
+                    v.sibling_origin = Some(at);
+                }
                 if at == loan.at {
+                    // The same edge may be revisited after issue. Do not
+                    // let an earlier bypass mask a later live loan.
+                    if v.outcome == Some("guard not taken") {
+                        v.outcome = None;
+                    }
                     v.sibling = false
                 }
                 if v.sibling
@@ -443,6 +1028,18 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     && carries
                 {
                     v.used = true;
+                    // A merged qualifier covers both outcomes. Keep the
+                    // read as a witness even after StorageDead clears used.
+                    if dead_note
+                        && v.bypass
+                        && v.outcome.is_none()
+                        && matches!(
+                            r.qualifier.as_str(),
+                            "On the Else and If paths" | "On the If and Else paths"
+                        )
+                    {
+                        v.last_store = Some(at);
+                    }
                     if !v.closed
                         && v.outcome == Some("")
                         && matches!(c.template.as_str(), "borrow.last_holder" | "borrow.stops")
@@ -456,9 +1053,24 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     v.defined = s.defs.contains(&h);
                     v.used = false;
                 }
+                if holder && v.outcome.is_none() {
+                    v.escape(s, h);
+                }
                 if track && v.outcome.is_none() {
                     let target = recipient.unwrap_or(h);
                     let before = v.roots.get(&target).copied();
+                    if provenance && v.issued && field.is_none() {
+                        v.reserved.retain(|i| !s.defs.contains(i));
+                        if before == Some(base)
+                            && s.operands
+                                .iter()
+                                .any(|(i, r, p)| *i == h && r == "Borrow" && p == &format!("(*_{h})"))
+                        {
+                            if let Some(tmp) = operand(s, "Store") {
+                                v.reserved.insert(tmp);
+                            }
+                        }
+                    }
                     v.store(s, target, field);
                     if v.roots.get(&target).copied() != before || s.defs.contains(&target) {
                         v.replaced |= before.is_some() && v.issued;
@@ -471,29 +1083,77 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 && scope.tests.iter().all(|(p, t)| v.choices.get(p) == Some(t))
                 && scope.inputs.iter().all(|(l, t)| v.inputs.get(l) == Some(t))
             {
+                if b.mir.steps[term].flag == "return" {
+                    if !v.issued && v.bypass {
+                        v.outcome = Some(if chain {
+                            "later binding bypassed on condition failure"
+                        } else {
+                            "capture bypassed on normal branch"
+                        });
+                    }
+                    if !v.issued && v.sibling_origin.is_some() {
+                        v.outcome = Some("different projection on matching branch");
+                        v.last_store = v.sibling_origin;
+                    }
+                    if dead_note && v.issued {
+                        if g.switches.is_empty() && v.outcome == Some("") {
+                            v.outcome = Some("no other normal branch");
+                        } else if v.outcome.is_none() && v.last_store.is_some() {
+                            v.outcome = Some("holder read on other asserted branch");
+                        }
+                    }
+                }
                 if !v.issued && recipient.is_some_and(|i| v.roots.get(&i) == Some(&base)) {
                     v.outcome = Some("different origin on asserted arm");
                 }
                 if let Some(reason) = v.outcome {
-                    reached = true;
                     let msg = format!(
                         "bw{k} {} {} -> {} via {path:?}",
                         fmt(loan.at),
                         b.mir.steps[&loan.at].stmt,
                         start.label()
                     );
-                    if !reason.is_empty() {
+                    if reason == "guard not taken" {
+                        if let Some(pred) = start.via.filter(|_| !region.contains(&start.at)) {
+                            boundary = Some(format!(
+                                "conditional NLL boundary {} -> {} (bypass): {msg}",
+                                fmt(pred),
+                                fmt(start.at)
+                            ));
+                        }
+                    } else if !reason.is_empty() {
+                        // A release immediately before issue is a local edge
+                        // error. No competing reaching value is required.
+                        if !premature
+                            && matches!(
+                                reason,
+                                "issue bypassed"
+                                    | "different reaching lender"
+                                    | "capture bypassed on normal branch"
+                                    | "different projection on matching branch"
+                            )
+                        {
+                            if let Some(limit) = branch_limit(g, &path) {
+                                return Skip(limit);
+                            }
+                        }
                         let detail = v
                             .last_store
                             .map(|p| format!("; {} {}", fmt(p), b.mir.steps[&p].stmt))
                             .unwrap_or_default();
                         return Fail(format!("{reason}: {msg}{detail}"));
+                    } else {
+                        reached = true;
+                        proof.get_or_insert(msg);
                     }
-                    proof.get_or_insert(msg);
                 }
             }
             for &to in succ {
                 let mut next = v.clone();
+                next.bypass |= bypass == Some((*term, to.0));
+                if dead_note && g.switches.contains_key(term) {
+                    next.bypass = true;
+                }
                 if let Some((at, from)) = split {
                     if *term == at {
                         next.sibling = to != from
@@ -516,8 +1176,15 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             }
         }
         if !reached {
-            return Skip("no completed asserted release");
+            if let Some(edge) = boundary {
+                proof.get_or_insert(edge);
+            } else {
+                return Skip("no completed asserted release");
+            }
         }
+    }
+    if chain || stroke || dead_note {
+        return Skip("unproven compound assertion");
     }
     if ambiguous {
         return Skip("alternative or implicit loan");
@@ -526,6 +1193,27 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
 }
 
 impl Visit {
+    fn escape(&mut self, s: &Step, h: u32) {
+        let address = s.operands.iter().any(|(i, r, p)| {
+            r == "Borrow" && *i == h && !p.contains('*')
+                || matches!(r.as_str(), "Move" | "Copy" | "Borrow") && self.addresses.contains(i)
+        });
+        if address && s.operands.iter().any(|(_, r, _)| r == "Call") {
+            self.escaped = true;
+        }
+        for i in &s.defs {
+            self.addresses.remove(i);
+        }
+        if s.defs.contains(&h) {
+            self.escaped = false;
+        }
+        if address {
+            if let Some(i) = operand(s, "Store") {
+                self.addresses.insert(i);
+            }
+        }
+    }
+
     fn store(&mut self, s: &Step, h: u32, field: Option<usize>) {
         if let Some(f) = field {
             if s.defs.contains(&h) {
@@ -557,7 +1245,7 @@ impl Visit {
         let mut values = s
             .operands
             .iter()
-            .filter(|(_, role, _)| matches!(role.as_str(), "Move" | "Copy" | "Borrow" | "SharedBorrow"));
+            .filter(|(_, role, _)| matches!(role.as_str(), "Move" | "Copy" | "Borrow" | "SharedBorrow" | "RawBorrow"));
         let source = operand(s, "Move");
         let shared = s.operands.iter().any(|(_, role, _)| role == "SharedBorrow")
             || source.is_some_and(|i| self.shared.contains(&i));

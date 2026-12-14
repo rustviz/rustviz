@@ -67,6 +67,9 @@ pub struct Step {
     pub stmt: String,
     pub value: Option<u128>,
     pub flag: String,
+    pub fields: Vec<(u32, u32)>,
+    pub written: Option<String>,
+    pub projection: Option<(u32, String)>,
     pub may_unwind: bool,
     pub operands: Vec<(u32, String, String)>,
     pub defs: BTreeSet<u32>,
@@ -109,6 +112,9 @@ impl Mir {
             _ => {
                 let s = self.steps.entry((a, b)).or_default();
                 match tag {
+                    "A" => s.fields.push((num(f.next().unwrap()), num(f.next().unwrap()))),
+                    "L" => s.written = Some(rest(f)),
+                    "J" => s.projection = Some((num(f.next().unwrap()), rest(f))),
                     "C" => s.value = f.next().unwrap().parse().ok(),
                     "M" => s.stmt = rest(f),
                     "P" => {

@@ -81,6 +81,9 @@ pub(crate) enum BodyNote {
         part: bool,
     },
     DeadLoan {
+        loan: usize,
+        holder: Local,
+        write: Location,
         lender: String,
         borrower: String,
         repoint: Option<(usize, bool)>,
@@ -99,6 +102,7 @@ pub(crate) enum BodyNote {
         path: FailPath,
     },
     ChainFailUse {
+        loans: BTreeSet<usize>,
         uses: Vec<ChainUse>,
         definite: bool,
         path: FailPath,
@@ -2771,7 +2775,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             .into_results_cursor(body);
 
         for (x, place, site, line) in candidates {
-            let Some((loc, borrower, repoint, unused_after, lent_on)) =
+            let Some((loc, loan, holder, borrower, repoint, unused_after, lent_on)) =
                 self.dead_loan_at_write(&mut cursor, x, site, line)
             else {
                 continue;
@@ -2794,6 +2798,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 SyntaxEffectKind::Note,
                 line,
                 vec![SyntaxIngredient::Note(BodyNote::DeadLoan {
+                    loan, holder, write: loc,
                     lender: lender.clone(),
                     borrower: borrower.clone(),
                     repoint,
@@ -2808,6 +2813,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     SyntaxEffectKind::Note,
                     line,
                     vec![SyntaxIngredient::Note(BodyNote::DeadLoan {
+                        loan, holder, write: loc,
                         lender,
                         borrower,
                         repoint,
@@ -2825,7 +2831,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
         x: Local,
         site: Span,
         line: usize,
-    ) -> Option<(Location, String, Option<(usize, bool)>, bool, bool)> {
+    ) -> Option<(Location, usize, Local, String, Option<(usize, bool)>, bool, bool)> {
         let body = &self.bwf.body;
         let names = &self.facts.bindings.locals;
         let loc_span = |loc: Location| body.source_info(loc).span.source_callsite();
@@ -3120,7 +3126,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 (true, _, false, 1) => Some((*later.first()?, false)),
                 _ => continue,
             };
-            return Some((writes[0].0, borrower.clone(), repoint, unused_after && repoint.is_some_and(|(_, before)| !before), lent_on));
+            return Some((writes[0].0, b.index(), holder, borrower.clone(), repoint, unused_after && repoint.is_some_and(|(_, before)| !before), lent_on));
         }
         None
     }
@@ -3718,6 +3724,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                                 call_receiver,
                                 definite: effective_definite,
                             };
+                            effects.loans.entry(col.clone()).or_default().insert(*loan);
                             let entry = effects.uses.entry(col.clone()).or_insert((
                                 Vec::new(),
                                 false,
@@ -3777,6 +3784,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                         SyntaxEffectKind::Note,
                         fail_line,
                         vec![SyntaxIngredient::Note(BodyNote::ChainFailUse {
+                            loans: effects.loans[col].clone(),
                             uses: use_list.clone(),
                             definite: *definite,
                             path,
@@ -3811,6 +3819,7 @@ struct ChainFailEffects {
     any_assigned: BTreeSet<String>,
     ref_reassigned: BTreeSet<String>,
     moved_places: BTreeSet<String>,
+    loans: BTreeMap<String, BTreeSet<usize>>,
     uses: BTreeMap<String, (Vec<ChainUse>, bool, bool, bool)>,
 }
 

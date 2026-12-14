@@ -3629,6 +3629,12 @@ impl LineMeta {
         }
     }
     fn flatten_into(&mut self, line: &mut String, new_line: String) {
+        // A single intact statement prefixed with the matching-path
+        // condition still has exactly one home. Do not extend this to
+        // combined or rewritten clauses.
+        let intact = self.clauses.is_empty() && self.qualifiers.is_empty()
+            && new_line.strip_prefix("If the pattern matches: ")
+                .is_some_and(|body| body.trim_end_matches('.') == line.trim_end_matches('.'));
         *line = new_line;
         self.qualifiers.clear();
         self.leg_qualifier = false;
@@ -3637,7 +3643,7 @@ impl LineMeta {
             self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@'))
                     .map(|t| crate::svg_generator::svg_frontend::statement::unranged(t)));
         }
-        for token in self.tokens.iter_mut().filter(|t| t.starts_with('@')) {
+        for token in self.tokens.iter_mut().filter(|t| !intact && t.starts_with('@')) {
             *token = crate::svg_generator::svg_frontend::statement::unranged(token);
         }
         self.clauses.clear();
@@ -9795,14 +9801,14 @@ fn note_annotation_text(note: &BodyNote, typed: &ResourceAccessPoint) -> Option<
         BodyNote::ReslicedInPlace { lender, mutable, part } => {
             hm::event_dot_resliced_in_place(name, lender, *mutable, *part)
         }
-        BodyNote::DeadLoan { lender, borrower, repoint, unused_after, lent_on } => {
+        BodyNote::DeadLoan { lender, borrower, repoint, unused_after, lent_on, .. } => {
             hm::event_dot_dead_loan_note(lender, borrower, *repoint, *unused_after, *lent_on)
         }
         BodyNote::ChainFailAssign { place, drops_old, rc_drop, path } => {
             let rc = if place.is_some() { None } else { (*rc_drop).or_else(|| typed.rc_drop()) };
             hm::event_dot_chain_fail_assign(place.as_ref().unwrap_or(name), *drops_old, rc, *path)
         }
-        BodyNote::ChainFailUse { uses, definite, path, is_ref, points_to_copy } => {
+        BodyNote::ChainFailUse { uses, definite, path, is_ref, points_to_copy, .. } => {
             hm::event_dot_chain_fail_use(name, uses, *definite, *path, *is_ref, *points_to_copy)
         }
         BodyNote::LoopExitKept { reassigned } => {

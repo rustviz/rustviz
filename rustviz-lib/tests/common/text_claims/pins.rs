@@ -344,3 +344,247 @@ pub fn drop_exits() {
         assert_eq!(drop.flag == "replace", replace);
     }
 }
+
+// The synthetic producer reports support in each case. The independent
+// checks must instead follow the MIR in the existing source fixtures.
+fn loan_record(
+    body: u32,
+    function: &str,
+    binding: u32,
+    slot: &str,
+    loan: u32,
+    base: u32,
+    issue: &str,
+    edge: Option<(&str, &str)>,
+    template: &str,
+    pred: &str,
+    text: &str,
+) -> Value {
+    let mut v = record(body, function, binding, slot, issue, "yes");
+    let r = &mut v["records"][0];
+    r["text"] = json!(text);
+    r["range"] = json!([0, text.len()]);
+    let c = &mut r["claims"][0];
+    c["template"] = json!(template);
+    c["predicate"] = json!(format!("Borrow({pred})"));
+    c["subject"] = json!({"binding":binding,"loan":loan,"issue":issue,"origin":{"local":base}});
+    if let Some((p, q)) = edge {
+        c["witness"] = json!(format!("Edge({p}, {q})"));
+        c["evidence"][0]["at"] = json!(format!("Before({q})"));
+        c["evidence"][0]["incoming"] = json!(p);
+    }
+    v
+}
+
+#[test]
+fn fam1b_callee_can_retarget() {
+    // _19 = &mut _7, then IndexMut and put. In put, (*_2) = move _4
+    // stores v through right. A local reaching assignment cannot certify it.
+    let src = include_str!("../../../../rustviz-plugin/tests/rv3_issues/1756_setter_two_destinations.rs");
+    for (k, at) in [(0, "bb3[1]"), (1, "bb6[1]")] {
+        let v = loan_record(
+            5,
+            "main",
+            7,
+            "right",
+            k,
+            1,
+            at,
+            Some(("bb21[4]", "bb22[0]")),
+            "borrow.stops",
+            "Stops",
+            "The borrow ended here; its holder right doesn't use it again on this path.",
+        );
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let count = &result.counts["borrow.stops"];
+        assert_eq!(count.skips.get("possible callee retarget through &mut"), Some(&1));
+    }
+}
+
+#[test]
+fn fam1b_conditional_capture() {
+    // bb6 has a normal route through bb10 bypassing _11 = &mut _1
+    // and _10 = {closure ...} in bb8. The concrete as_ref is opaque.
+    let src = include_str!("../../../../rustviz-plugin/tests/closure_in_one_line_arm_1420.rs");
+    let v = loan_record(
+        7,
+        "mutable_capture",
+        1,
+        "v",
+        1,
+        1,
+        "bb8[4]",
+        None,
+        "borrow.origin",
+        "Origin",
+        "v's resource is mutably borrowed by c; v can't be used while the borrow is live.",
+    );
+    let result = run(src, &v, &panel(&v)).unwrap();
+    assert_eq!(
+        result.counts["borrow.origin"]
+            .skips
+            .get("counterexample depends on call result"),
+        Some(&1)
+    );
+
+    // Retain the bypass check with an actual Option argument. None
+    // takes bb0 -> bb4 and skips _6 = &mut _2 at bb2[4].
+    let src = "pub fn capture(o: Option<i32>) {
+        let mut v = 0;
+        if let Some(_x) = o { let mut c = || v += 1; c(); }
+    }";
+    let v = loan_record(
+        3,
+        "capture",
+        2,
+        "v",
+        0,
+        2,
+        "bb2[4]",
+        None,
+        "borrow.origin",
+        "Origin",
+        "v's value is mutably borrowed by c; v can't be used while the borrow is live.",
+    );
+    let result = run(src, &v, &panel(&v)).unwrap();
+    assert!(result
+        .violations
+        .iter()
+        .any(|e| e.4.contains("capture bypassed on normal branch")));
+}
+
+#[test]
+fn fam1b_call_return() {
+    // bb4[4] borrows w into _15, consumed at bb4[5]. On its normal
+    // return to bb5 this borrow is over. At the call it is still live.
+    let src = include_str!("../../../../rustviz-plugin/tests/boxed_closure_drop_1107.rs");
+    for text in [
+        "w's resource is no longer mutably borrowed.",
+        "This borrow ends when push returns.",
+    ] {
+        let v = loan_record(
+            10,
+            "through_ref_dropped",
+            1,
+            "w",
+            2,
+            1,
+            "bb4[4]",
+            Some(("bb4[5]", "bb5[0]")),
+            "borrow.end",
+            "End",
+            text,
+        );
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let count = &result.counts["borrow.end"];
+        assert_eq!((count.tested, count.failed), (1, 0));
+    }
+    let early = loan_record(
+        10,
+        "through_ref_dropped",
+        1,
+        "w",
+        2,
+        1,
+        "bb4[4]",
+        Some(("bb4[4]", "bb4[5]")),
+        "borrow.end",
+        "End",
+        "w's resource is no longer mutably borrowed.",
+    );
+    assert_eq!(run(src, &early, &panel(&early)).unwrap().counts["borrow.end"].failed, 1);
+}
+
+#[test]
+fn fam1m_guarded_release() {
+    // _12 = &mut _2 at bb3[7] issues bw1 in '?4. It includes
+    // bb3[8] and bb5[6], but not bb8[0] (pattern failure).
+    let src = include_str!("../../../../rustviz-plugin/tests/rv3_issues/1750_if_arms_mixed_kinds.rs");
+    for text in [
+        "On paths where this mutable borrow was made, it ends here; that loan no longer restricts access.",
+        "On paths where this mutable borrow of b was made, it ends here.",
+        "The mutable borrow of b ends here on the paths where it was made, so that loan no longer restricts access.",
+    ] {
+        for (from, to, failed) in [("bb5[6]", "bb8[0]", 0), ("bb3[7]", "bb3[8]", 1)] {
+            let v = loan_record(
+                3,
+                "main",
+                6,
+                "h",
+                1,
+                2,
+                "bb3[7]",
+                Some((from, to)),
+                "borrow.end",
+                "End",
+                text,
+            );
+            let result = run(src, &v, &panel(&v)).unwrap();
+            let n = &result.counts["borrow.end"];
+            assert_eq!((n.tested, n.failed), (1, failed), "{text} {:?}", n.skips);
+        }
+    }
+}
+
+#[test]
+fn fam1m_holder_guard() {
+    // bb6[3] assigns _7 = &mut _1. The receiver _9 = &mut (*_7)
+    // is reserved at bb6[7], before bb6[13] retargets _7. push
+    // consumes _9 at bb7[1]. '?2 ends on return to bb8.
+    let src = include_str!("../../../../rustviz-plugin/tests/nrfix2_twophase_repoint.rs");
+    for text in [
+        "On the paths that gave q a mutable borrow of a, that borrow ends here.",
+        "On paths where q holds this mutable borrow of a, it ends here.",
+        "q's mutable borrow ends; this is the borrow of a.",
+    ] {
+        let v = loan_record(
+            7,
+            "main",
+            7,
+            "q",
+            0,
+            1,
+            "bb6[3]",
+            Some(("bb7[1]", "bb8[0]")),
+            "borrow.end",
+            "End",
+            text,
+        );
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts["borrow.end"];
+        assert_eq!((n.tested, n.failed), (1, 0), "{text} {:?}", n.skips);
+    }
+}
+
+#[test]
+fn fam1m_constant_projection() {
+    // Both tuple operands are Some. Only bb12 can supply x. bb11
+    // would require field 0 to be None, contradicting bb1[0].
+    let src = include_str!("../../../../rustviz-plugin/tests/or_pattern_let_else_ref_different_places.rs");
+    for (loan, issue, field) in [(5, "bb12[1]", 0), (0, "bb11[1]", 1)] {
+        let text = format!(
+            "t.{field}'s resource is immutably borrowed by x; t.{field} is read-only while the borrow is live."
+        );
+        let mut v = loan_record(
+            3,
+            "main",
+            1,
+            "t",
+            loan,
+            1,
+            issue,
+            None,
+            "borrow.origin",
+            "Origin",
+            &text,
+        );
+        restrict(&mut v, "If the pattern matches");
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts["borrow.origin"];
+        if field == 0 {
+            assert_eq!(n.skips.get("counterexample contradicts reaching constant"), Some(&1));
+        } else {
+            assert_eq!(n.failed, 1);
+        }
+    }
+}

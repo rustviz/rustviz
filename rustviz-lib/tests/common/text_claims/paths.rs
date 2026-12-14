@@ -327,6 +327,9 @@ fn words(c: &Claim, slot: &str, r: &surface::Record) -> Result<String, &'static 
                     }
                 } else if t == old {
                     ok = true
+                } else if c.template == "last_use.one" && t.strip_prefix("If the pattern matches: ") == Some(&old) {
+                    condition = "If the pattern matches".into();
+                    ok = true
                 }
             }
             if c.computed.is_none()&&c.template=="last_use.path"&&["shared","mutable"].iter().any(|k|["function","closure"].iter().any(|f|
