@@ -359,7 +359,7 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
         name: "str8_closure_defined_above_call",
         must_contain: &[
             "Closure len captures a shared reference to s",
-            "len's immutable borrow ends; this is the borrow of s",
+            "len's immutable borrow ends; the borrow checker tracks a borrow of s",
             "Closure append captures a mutable reference to s",
             "This borrow ends when append returns",
         ],

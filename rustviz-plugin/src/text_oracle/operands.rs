@@ -274,6 +274,11 @@ pub fn operands<'tcx>(
         }
     }
     let exposure = alias::Exposures::collect(tcx, body);
+    for (local, issues) in &exposure.identity.origins {
+        for issue in issues {
+            writeln!(p.0, "DERIVED {} {} {}", issue.block.index(), issue.statement_index, local.index()).unwrap();
+        }
+    }
     for at in exposure.indirect.keys() {
         writeln!(p.0, "Y {} {}", at.block.index(), at.statement_index).unwrap();
     }

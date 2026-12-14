@@ -1856,7 +1856,7 @@ fn missing_convention(j: &Judged, m: &(String, String, String, Vec<String>)) -> 
             named.iter().any(|t| args.iter().any(|a| t.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '"')).any(|w| w == a)))
                 .then_some("row_target")
         }
-        "REL.R2" if fact == "name" && says(&["held this borrow", "isn't used while it holds", "uses this borrow", "end of the borrow"]) => Some("release_names_variable"),
+        "REL.R2" if fact == "name" && says(&["held this borrow", "tracks this loan through ", "includes this loan among the possible sources of ", "isn't used while it holds", "uses this borrow", "end of the borrow"]) => Some("release_names_variable"),
         "REL.H1" if fact == "name" && says(&["this is the borrow of", "the borrow checker tracks a borrow of", "'s immutable borrow of ", "'s mutable borrow of ", "'s shared borrow of "]) => Some("holder_end_names_owner"),
         "REASSIGN.R1" if says(&["goes out of scope here"]) => Some("reassign_stated_on_trunk_dot"),
         "CENSUS.DROP" if j.info.iter().any(|i| i == "owed:no_body_model") => Some("drop_in_unmodelled_fn"),

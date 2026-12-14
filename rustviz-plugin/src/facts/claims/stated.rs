@@ -456,7 +456,7 @@ impl Registry {
                 let l = f.loan_origin(id)?;
                 l.trace.place.as_ref()?;
                 if matches!(pred, fam1::P::Held | fam1::P::LastHolderUse | fam1::P::Stops)
-                    && self.transfers.references.exposure.at.contains_key(&q.local) {
+                    && !l.issue.is_some_and(|at| self.transfers.references.proves(&PlaceId::local(q.local), at)) {
                     return None;
                 }
                 Some(solve(f, d, &loans::Check(l, q.local, pred), Budget::default()))

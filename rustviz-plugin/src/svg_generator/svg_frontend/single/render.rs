@@ -1478,7 +1478,12 @@ fn attach_column_returns_and_release_notes(
                 held.dedup();
                 if !held.is_empty() {
                     let who = held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                    let (text, mut meta) = apply_cond(format!("{who} held this borrow."), StmtKind::Plain);
+                    let issue = vd.state_table.loan(body.function, end.loan).and_then(|i| i.issue);
+                    let known = issue.is_some_and(|issue| end.holders.iter().all(|h|
+                        body.flow.references.proves_read(&h.place.id(), issue, h.last_at)));
+                    let reason = if known { format!("{who} held this borrow.") }
+                        else { format!("The borrow checker includes this loan among the possible sources of {who}.") };
+                    let (text, mut meta) = apply_cond(reason, StmtKind::Plain);
                     for h in &end.holders {
                         tag(&mut meta,end,P::Held,h.place.id().local,&h.place.name);
                     }

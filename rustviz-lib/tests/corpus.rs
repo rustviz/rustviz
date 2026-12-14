@@ -1004,7 +1004,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Closure f captures: s (immutably borrowed)",
             "f's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             // D39/D57: migrated (template insert); was "f's immutable borrow ends"
-            "f's immutable borrow ends; this is the borrow of s",
+            "f's immutable borrow ends; the borrow checker tracks a borrow of s here",
             "s's resource is no longer immutably borrowed",
             "f goes out of scope",
             // Borrow-only closure → f owns the closure value but
@@ -1067,7 +1067,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Closure f captures: s (mutably borrowed)",
             "f's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             // D39/D57: migrated (template insert); was "f's mutable borrow ends"
-            "f's mutable borrow ends; this is the borrow of s",
+            "f's mutable borrow ends; the borrow checker tracks a borrow of s here",
             "s's resource is no longer mutably borrowed",
             "f goes out of scope",
             "f owns a closure",
@@ -4686,7 +4686,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // Q7 (P2-1b, ends from the facts): q (a copy of x.part) and x are read on the same row; rustc ends the loan at x, so x.part gives s back and q's own borrow ends.
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3): "If x.part holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // D39/D57: migrated (template insert); was "q's immutable borrow ends"
-            "q's immutable borrow ends; this is the borrow of s",
+            "q's immutable borrow ends; the borrow checker tracks a borrow of s here",
             "Immutable borrow from s to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one",
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1): "Mutable borrow from k to w: w holds the borrows its argument holds: s and k, and both stay borrowed while w is in use; w isn't a reference, but its value holds one"
             // agg1 (B, PATH-NAME, fixed): y.e.part's reference came with the
@@ -7312,7 +7312,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C3,R1,R2): "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // Q7 (P2-1b, ends from the facts): refs is last used where r copies its element; r gives s back.
             // txfix10a: `r` (copied from `refs[0]` via `Index::index`) is the live holder at L5, not `refs`.
-            "r's immutable borrow ends; this is the borrow of s",
+            "r's immutable borrow ends; the borrow checker tracks a borrow of s here",
         ],
         must_not_contain: &[
             "refs's shared borrow of s ends",
@@ -9613,7 +9613,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (WRITE.R1): "the value x points to is modified through *x"
             // D39/D57: migrated (template insert); was "x's mutable borrow ends"
-            "x's mutable borrow ends; this is the borrow of v",
+            "x's mutable borrow ends; the borrow checker tracks a borrow of v here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1): "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
             // D39/D57: retired; covered by the contract census (WRITE.R1): "the value y points to is modified through *y"
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.C2,C3): "If y holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v"
@@ -9975,7 +9975,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.0."
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.1."
             // D39/D57: migrated (template insert); was "x's immutable borrow ends"
-            "x's immutable borrow ends; this is the borrow of t.0",
+            "x's immutable borrow ends; the borrow checker tracks a borrow of t.0 here",
             "t.0 goes out of scope. Its resource is dropped as part of t.",
             "t.1 goes out of scope. Its resource is dropped as part of t.",
         ],
@@ -10001,7 +10001,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker treats t.1 as immutably borrowed here, even though the alternative that takes the borrow never runs, so t.1 is read-only here",
             "t.1's resource is mutably borrowed by push_str; t.1 can't be used while the borrow is live",
             // D39/D57: migrated (template insert); was "x's immutable borrow ends"
-            "x's immutable borrow ends; this is the borrow of t.0",
+            "x's immutable borrow ends; the borrow checker tracks a borrow of t.0 here",
         ],
         must_not_contain: &[
             "x immutably borrows t.0 or t.1, whichever alternative of the pattern matches",
@@ -10022,7 +10022,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker treats t.1 as exclusively borrowed here, even though the alternative that takes the borrow never runs, so t.1 can't be used here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "x's borrow ends here. The borrow checker releases its restriction on t.0."
             // D39/D57: migrated (template insert); was "x's mutable borrow ends"
-            "x's mutable borrow ends; this is the borrow of t.0",
+            "x's mutable borrow ends; the borrow checker tracks a borrow of t.0 here",
             "t.0's resource is immutably borrowed by println!; t.0 is read-only while the borrow is live",
         ],
         must_not_contain: &[
@@ -11938,7 +11938,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Closure returned from keep to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1): "If g holds a borrow affecting s, that borrow ends here. It no longer restricts access to s"
             // D39/D57: migrated (template insert); was "g's immutable borrow ends"
-            "g's immutable borrow ends; this is the borrow of s",
+            "g's immutable borrow ends; the borrow checker tracks a borrow of s here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R3; OWN.C5): "Mutable borrow from t to h: h holds the closure keep_mut returned, which mutably borrows t, so t stays borrowed while h is in use"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "t's resource is mutably borrowed by h; t can't be used while the borrow is live"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "h is bound to the closure keep_mut returned, which borrows: t (mutably)"
@@ -17344,7 +17344,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Immutable borrow from t1 to refs"
             "If refs holds a shared borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
             // D39/D57: migrated (template insert); was "el's mutable borrow ends"
-            "el's mutable borrow ends; this is the borrow of refs",
+            "el's mutable borrow ends; the borrow checker tracks a borrow of refs here",
         ],
         must_not_contain: &[
             "so r can only read it",
@@ -17809,7 +17809,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // x's own column keeps its texts.
             // D39/D57: retired; covered by the contract census (WRITE.R1): "the value x points to is modified through *x"
             // D39/D57: migrated (template insert); was "x's mutable borrow ends"
-            "x's mutable borrow ends; this is the borrow of v",
+            "x's mutable borrow ends; the borrow checker tracks a borrow of v here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1; LEND.R1,R2,R3): "v's resource is mutably borrowed by x; v can't be used while the borrow is live"
         ],
         must_not_contain: &[
@@ -18647,7 +18647,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C2,C3,H1,H2,R1,R2): "v's mutable borrow ends"
             // D39/D57: retired; covered by the contract census (WRITE.R1): "the value x points to is modified through *x"
             // D39/D57: migrated (template insert); was "x's mutable borrow ends"
-            "x's mutable borrow ends; this is the borrow of the data behind v",
+            "x's mutable borrow ends; the borrow checker tracks a borrow of the data behind v here",
         ],
         must_not_contain: &[
             "v's resource is modified through x",
@@ -22767,11 +22767,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // and after both arms moved u said it "may have been moved".
         must_contain: &[
             // D39/D57: migrated (template insert); was "x's immutable borrow ends"
-            "x's immutable borrow ends; this is the borrow of t",
+            "x's immutable borrow ends; the borrow checker tracks a borrow of t here",
             // D39/D57: migrated (template insert); was "y's immutable borrow ends"
-            "y's immutable borrow ends; this is the borrow of t",
+            "y's immutable borrow ends; the borrow checker tracks a borrow of t here",
             // D39/D57: migrated (template insert); was "z's immutable borrow ends"
-            "z's immutable borrow ends; this is the borrow of t",
+            "z's immutable borrow ends; the borrow checker tracks a borrow of t here",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u goes out of scope. No resource is dropped: u was moved or dropped in every branch above."
         ],
         must_not_contain: &[
@@ -23706,7 +23706,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; HOLD.R1,R2; REF.R1,R2): "r's reference is captured (moved) by closure f; the data it points to is not moved"
             // D39/D57: migrated (template insert); was "f's mutable borrow ends"
-            "f's mutable borrow ends; this is the borrow of s",
+            "f's mutable borrow ends; the borrow checker tracks a borrow of s here",
             "If f holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s. Ending the borrow doesn't move the resource",
             "f owns a closure",
             "Closure g captures: t (moved)",
@@ -25060,12 +25060,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (HOLD.R1,R2): "Immutable reborrow from first to i.p"
             // D39/D57: retired; covered by the contract census (HOLD.R1,R2): "i.p holds an immutable reference; it can read the borrowed value"
             // D39/D57: migrated (template insert); was "i.p's immutable borrow ends"
-            "i.p's immutable borrow ends; this is the borrow of the data behind first",
+            "i.p's immutable borrow ends; the borrow checker tracks a borrow of the data behind first here",
             // D39/D57: migrated (template insert); was "t.0's immutable borrow ends"
-            "t.0's immutable borrow ends; this is the borrow of n4",
+            "t.0's immutable borrow ends; the borrow checker tracks a borrow of n4 here",
             // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; REL.R1): "i5.p's immutable borrow ends"
             // D39/D57: migrated (template insert); was "j6.p's immutable borrow ends"
-            "j6.p's immutable borrow ends; this is the borrow of the data behind i6.p",
+            "j6.p's immutable borrow ends; the borrow checker tracks a borrow of the data behind i6.p here",
             // The field reborrows through first, and the underlying
             // restriction on n ends once the field's reborrow is unused.
             // D39/D57: retired; covered by the contract census (REL.H1,R1): "If i.p holds a shared borrow affecting n, that borrow ends here. It no longer restricts access to n"
@@ -26469,7 +26469,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "v's resource is immutably borrowed by _x; v is read-only while the borrow is live"
             "v's resource is no longer immutably borrowed",
             // D39/D57: migrated (template insert); was "_x's immutable borrow ends"
-            "_x's immutable borrow ends; this is the borrow of v",
+            "_x's immutable borrow ends; the borrow checker tracks a borrow of v here",
             "t's resource is moved into drop, which drops it",
         ],
         must_not_contain: &[],
@@ -26554,7 +26554,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // where the borrow ends while it was still mutably borrowed.
         must_contain: &[
             // D39/D57: migrated (template insert); was "h.r's mutable borrow ends"
-            "h.r's mutable borrow ends; this is the borrow of s",
+            "h.r's mutable borrow ends; the borrow checker tracks a borrow of s here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r2's mutable borrow ends"
             // (txfix18 C072: r2 is `&String` from `downgrade(&mut s)`: it
             // holds a shared reference, not the mutable borrow; was "On this
@@ -27746,7 +27746,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // lfG1 (K10): migrated from the hedge "If o holds …": o's value can carry no loan but this one (the facts' holders), so the end is stated; was "If o holds a mutable borrow affecting u, that borrow ends here. It no longer restricts access to u"
             "o's mutable borrow of u ends. This borrow no longer restricts access to u",
             // D39/D57: migrated (template insert); was "o's mutable borrow ends"
-            "o's mutable borrow ends; this is the borrow of u",
+            "o's mutable borrow ends; the borrow checker tracks a borrow of u here",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,R1): "If pr holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; G3; REL.C2,C3,R1): "If pr holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b"
             "v goes out of scope. Its resource is dropped (including every String it holds).",
@@ -29331,7 +29331,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; LEND.R1,R2,R3): "Mutable borrow from s4 to o4: Some's signature gives the value it returns the same lifetime as its argument; o4 isn't a reference, but its value holds one"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; LEND.R1,R2,R3): "s5's resource is mutably borrowed by o5; s5 can't be used while the borrow is live"
             // D39/D57: migrated (template insert); was "vr's mutable borrow ends"
-            "vr's mutable borrow ends; this is the borrow of s",
+            "vr's mutable borrow ends; the borrow checker tracks a borrow of s here",
         ],
         must_not_contain: &[
             "Mutable borrow from s to vr, stored in vr by push",
@@ -29718,7 +29718,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // holds v17, so no give-back).
         must_contain: &[
             // D39/D57: migrated (template insert); was "x17's immutable borrow ends"
-            "x17's immutable borrow ends; this is the borrow of v17",
+            "x17's immutable borrow ends; the borrow checker tracks a borrow of v17 here",
         ],
         must_not_contain: &["x17's shared borrow of v17 ends"],
     },
@@ -32620,7 +32620,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "fubatch1_rt23_mem_swap_references",
         must_contain: &[
             "r2's shared borrow of a ends. This borrow no longer restricts access to a",
-            "r2 uses this borrow for the last time here",
+            "The borrow checker tracks this loan through r2's last use here",
             "b's resource is no longer immutably borrowed. The borrow checker kept it borrowed until r2's last use, because r2's single lifetime also covered the reference r2 held before",
             "r1 holds an immutable reference; it can read the borrowed resource. r1 is a shared reference to b",
             "r2 holds an immutable reference; it can read the borrowed resource. r2 is a shared reference to a",
@@ -37422,7 +37422,8 @@ fn is_end_qualifier(line: &str) -> bool {
     let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || q.starts_with("If ") && q.ends_with(" is false"))
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
-    line.starts_with("The borrow checker keeps this loan live until ") && line.ends_with(" has changed.")
+    line.starts_with("The borrow checker keeps this loan live until ")
+        || line.starts_with("The borrow checker tracks this loan through ") && line.contains("'s last use ")
         || line.starts_with("The borrow checker includes this loan among the possible sources of ")
         || line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
         || line.starts_with("The borrow ended here; ")
@@ -37492,6 +37493,7 @@ fn lifecycle_clause_is(line: &str, text: &str) -> bool {
     let capital = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
     line.strip_prefix(text).or_else(|| line.strip_prefix(capital.as_str())).is_some_and(|rest| rest.is_empty() || rest == "."
         || rest.starts_with("; this is the borrow of ")
+        || rest.starts_with("; the borrow checker tracks a borrow of ")
         // (lfE, single: the note's further sentences, of the same effect.)
         || rest.starts_with(". ")
         || rest.starts_with(" The continued loan borrows "))
@@ -37781,7 +37783,7 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
     // iterator took after the head's `next()` (its result is tied to the
     // iterator): the iterator's use at the head is not the last. The mark
     // names the iterator as the loan's holder.)
-    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "The `for` loop's iterator held this borrow."]);
+    let loop_ends = dots_with_all(&timeline, &["On the If path: v's resource is no longer immutably borrowed", "The borrow checker includes this loan among the possible sources of the `for` loop's iterator."]);
     assert!(dots_with_all(&timeline, &["ended after the `for` loop's iterator's last use at"]).is_empty(), "the iterator's head use named as the last");
     for row in [code_row_y(&code, "if v.len() > 1 {"), code_row_y(&code, "if d.len() > 1 {")] {
         assert!(loop_ends.iter().any(|p| p.1 > row - 1.0 && p.1 < row + 20.0), "missing iterator release at {row}: {loop_ends:?}");
@@ -40942,7 +40944,7 @@ fn issue_1935_slice_releases_follow_the_issuing_loan() {
     for (holder, row, arm, projected) in [("x3", "8", "9 11", "x3 is a shared reference to an element of v"),
         ("rest", "10", "12 16", "rest is a shared reference to data within v")] {
         let release = retired("The shared borrow of v ends here. This borrow no longer restricts access to v.");
-        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[projected, release, &format!("{holder}'s immutable borrow ends; this is the borrow of v")], &[]);
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[projected, release, &format!("{holder}'s immutable borrow ends; the borrow checker tracks a borrow of v")], &[]);
         let projected = format!("{holder} isn't used while it holds this borrow, so the borrow ends right away");
         let pos = |name, clause: &str| {
             let dots = drawn_clauses(&svg, name, row);
@@ -42876,7 +42878,7 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
     assert!(ends[0].0.contains("static_die") && ends[0].1.contains("only if the pattern matches"), "{ends:?}");
     check_review_tip(&nested, "head@L12:dot:",
         &["only if the pattern matches", "head is a shared reference to an element of v",
-            "head's immutable borrow ends; this is the borrow of v"],
+            "head's immutable borrow ends; the borrow checker tracks a borrow of v"],
         &["head's shared borrow of v ends"]);
 }
 
@@ -51373,7 +51375,7 @@ fn array_of_moved_mut_params_ends_on_one_dot() {
         // MIR ends the reborrows through b/c here; a's caller loan
         // continues. Their clauses share one dot, not one loan end.
         check_review_tip(&tl, &format!("k@L{line}:dot:"),
-            &["this is the borrow of the data behind b", "this is the borrow of the data behind c", "caller's borrow continues"],
+            &["the borrow checker tracks a borrow of the data behind b", "the borrow checker tracks a borrow of the data behind c", "caller's borrow continues"],
             &["a's mutable borrow ends"]);
     }
 }
@@ -52394,11 +52396,11 @@ fn loan_ends_before_conflicting_use_1529_1516() {
         "v@L41:dot:static_lend+static_reacquire+mutable_lend+mutable_reacquire").unwrap_or_default();
     let at41 = |t: &str| v41.find(t).unwrap_or_else(|| panic!("{t}: {v41}"));
     assert!(at41("v's resource is no longer immutably borrowed") < at41("On the If let path: v's resource is mutably borrowed by the indexing v[0]; v can't be used while the borrow is live.")
-        && at41("mutably borrowed by the indexing v[0]") < at41("m held this borrow"), "{v41}");
+        && at41("mutably borrowed by the indexing v[0]") < at41("possible sources of m"), "{v41}");
     let at = |t: &str| v35.find(t).unwrap_or_else(|| panic!("{t}: {v35}"));
     assert!(at("v's resource is no longer immutably borrowed") < at("v's resource is mutably borrowed by last_mut; v can't be used while the borrow is live")
         && at("v's resource is mutably borrowed by last_mut") < at("v is passed to last_mut by mutable reference (as self, implicitly borrowed)")
-        && at("v is passed to last_mut by mutable reference") < at("m2 held this borrow"), "{v35}");
+        && at("v is passed to last_mut by mutable reference") < at("possible sources of m2"), "{v35}");
     // The shared reference is copied for String::from. Its last use and
     // the store both belong to L42, with distinct marks in MIR order.
     let svg = run_with_local_backend("write_after_reborrow_1516").timeline_panel_string();
@@ -53321,7 +53323,7 @@ fn mir_review_slice_bindings_end_once_before_return() {
     assert!(rest_later.iter().all(|(_, _, tip)| !tip.contains("rest's immutable borrow ends")
         && !tip.contains("still has no value")), "{rest_later:?}");
     let ends = drawn_clauses(&svg, "x", "5");
-    assert_eq!(ends.iter().filter(|(_, _, tip)| tip.contains("x's immutable borrow ends; this is the borrow of v")).count(), 1);
+    assert_eq!(ends.iter().filter(|(_, _, tip)| tip.contains("x's immutable borrow ends; the borrow checker tracks a borrow of v")).count(), 1);
     assert!(!ends.iter().any(|(_, _, tip)| tip.contains("x's shared borrow of v ends") || tip.contains("still has no value")));
 }
 
@@ -54141,7 +54143,7 @@ fn review_named_sequential_field_ends() {
         && (t.contains(" ends") || t.contains("neither stays borrowed") || t.contains("none of them stays borrowed"))).map(|(_, _, t)| t.as_str()).collect();
     assert_eq!(ends.len(), 3, "{ends:?}");
     for expected in ["The borrow checker considers s and t possible sources for the earlier reference in h.r; neither stays borrowed through h.r after this",
-        "h.r's immutable borrow ends; this is the borrow of t", "h.r's immutable borrow ends; this is the borrow of u"] {
+        "h.r's immutable borrow ends; the borrow checker tracks a borrow of t", "h.r's immutable borrow ends; the borrow checker tracks a borrow of u"] {
         assert!(ends.iter().any(|t| t.contains(expected)), "{expected}: {ends:?}");
     }
     assert!(!ends.iter().any(|t| t.contains("this is the borrow of s")), "{ends:?}");
@@ -54406,7 +54408,7 @@ fn lfo_crowded_marks_state_each_role_once_and_fields_are_code() {
         ("book/c6_11_enum_method", "s@L10:dot:", 5, &["s is a shared reference to the caller's value", "borrow ends when println! returns",
             "s's immutable borrow ends; this is the borrow of the data behind self", "s goes out of scope"][..]),
         ("book/c8_03_vec_get_match", "third₂@L5:dot:", 6, &["third₂ is a shared reference to an element of v", "third₂ is bound to a copyable value",
-            "This borrow ends when println! returns", "third₂'s immutable borrow ends; this is the borrow of v", "third₂ goes out of scope"][..]),
+            "This borrow ends when println! returns", "third₂'s immutable borrow ends; the borrow checker tracks a borrow of v", "third₂ goes out of scope"][..]),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let marks = rv_elements(&svg, id);
@@ -54537,7 +54539,7 @@ fn same_field_same_lender_has_two_returns_1888() {
     // lfM (R10, D57): migrated wording. "h.r's immutable borrow ends; this is
     // the borrow of t" states the same fact as the old "h.r's immutable
     // borrow of t ends" (the end of h.r's loan of t, after the last install).
-    assert!(clauses[last_install + 1..].iter().any(|(_, _, tip)| tip.contains("h.r's immutable borrow ends; this is the borrow of t")), "{clauses:?}");
+    assert!(clauses[last_install + 1..].iter().any(|(_, _, tip)| tip.contains("h.r's immutable borrow ends; the borrow checker tracks a borrow of t")), "{clauses:?}");
     // lfM (R1 inverse): h.r is known to have held &s until the first store
     // on L5 replaced it (s>h.r on L4 is its only install); h's lifetime keeps
     // s borrowed to the second store (D2). So the end is stated as that, not
@@ -55732,7 +55734,7 @@ fn enum_payload_holder_at_early_return_1884() {
     // the data it borrowed" is retired: the contract's drop fact is what is
     // dropped (refs's resource), which is stated (single renderer).
     check_review_tip(&svg, "refs@L52:dot:", &["If the function returns through the `return` at L52, refs goes out of scope here; refs's resource is dropped here",
-        "If the pattern doesn't match, the mutable borrow of refs ends", "it4 uses this borrow for the last time here",
+        "If the pattern doesn't match, the mutable borrow of refs ends", "the borrow checker tracks this loan through it4's last use here",
         retired("Its resource is dropped, but not the data it borrowed")], &[]);
 }
 
@@ -58302,9 +58304,9 @@ fn fieldless_sibling_returns_cover_both_mir_calls_1884() {
     // (geo7a2, D48: the `return` path's statements are on the mark that
     // ends its stub, the fall-through's on the line's own dot.)
     check_review_tip(&svg, "s@L6:dot:static_reacquire", &["On the If let path:", "This borrow ends when see returns",
-        "r uses this borrow for the last time here"], &["On the If path,"]);
+        "The borrow checker tracks this loan through r's last use here"], &["On the If path,"]);
     check_review_tip(&svg, "s@L6:dot:exit_path_drop", &["On the If path, the shared borrow of s ends",
-        "On the If path, r uses this borrow for the last time here"], &["On the If let path"]);
+        "On the If path, the borrow checker tracks this loan through r's last use here"], &["On the If let path"]);
     // On Some the reference is copied out of value on L5. None has no
     // payload, so that handoff is the only one from the aggregate; single
     // states it on value's dot (no value>s arrow: the reference is copied
@@ -63432,7 +63434,7 @@ fn single_release_stays_on_its_cfg_successor() {
             &[&format!("{lender}'s resource is no longer immutably borrowed")]);
         let borrow = if kind == "mutable_die" { "mutable" } else { "immutable" };
         check_review_tip(&svg, &format!("{holder}@L{last}:dot:"),
-            &[&if fixture == "match_guard_let_chain" { format!("borrow ends; this is the borrow of {lender}") }
+            &[&if fixture == "match_guard_let_chain" { format!("borrow ends; the borrow checker tracks a borrow of {lender}") }
                 else { format!("{holder}'s {borrow} borrow ends") }], &[]);
         check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[],
             &[&format!("{holder}'s {borrow} borrow ends")]);
@@ -64575,7 +64577,7 @@ fn single_book_occupancy_and_capture_types_q_occ() {
         assert!(!text.contains(forbidden), "{fixture}: {text}");
         if fixture == "book/c13_10_iter_next" {
             let end = rv_elements(&svg, "v1_iter@L5:dot:").into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
-            assert!(end.contains("v1_iter's immutable borrow ends; this is the borrow of v1") && end.contains("no longer mutably borrowed"), "{end}");
+            assert!(end.contains("v1_iter's immutable borrow ends; the borrow checker tracks a borrow of v1") && end.contains("no longer mutably borrowed"), "{end}");
             assert!(!end.contains("v1_iter's mutable borrow ends"), "{end}");
         }
     }
@@ -65081,7 +65083,7 @@ fn single_release_occurrences_use_the_exact_edge() {
     // (txfix8 item 3: `rb = &mut n` at L58 and rb read at L60 (`println!("{}",
     // rb)` reads n's reference through rb): n's L58 use isn't the loan's last;
     // rustc keeps z borrowed to L60. The end names n as whose borrow it was.)
-    assert!(text.contains("n held this borrow."), "{text}");
+    assert!(text.contains("The borrow checker includes this loan among the possible sources of n."), "{text}");
     assert!(!text.contains("ended after n's last use at L58"), "{text}");
     assert!(!rv_elements(&svg, "n>z@L60:").iter().any(|(id, ..)| id.contains(":arrow:")), "an arrow acts from a dead holder");
     // MIR reads r again only on the If successor. Its copy into q before
@@ -65995,7 +65997,7 @@ fn single_l1_mixed_deref_end_uses_the_resolved_lender() {
     let rv = run_with_local_backend(fixture);
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "x@L3:dot:",
-        &["caller's borrow continues", "x's immutable borrow ends; this is the borrow of the data behind v"], &[]);
+        &["caller's borrow continues", "x's immutable borrow ends; the borrow checker tracks a borrow of the data behind v"], &[]);
     let contract = &rv.facts().unwrap()["contract"];
     let ends = contract["marks"].as_array().unwrap().iter()
         .filter(|m| m["elem"] == "dot" && m["var"] == "x" && m["line"] == 3)
@@ -67907,8 +67909,8 @@ fn single_ends1_end_reasons_and_paths() {
         ("book/c10_01_largest_generic", "largest@L4:dot:", &["This borrow ends when the comparison item > largest has been evaluated"],
             &["On an outgoing branch, largest's", "largest's immutable borrow ends"]),
         // A loop's test: where it leaves the loop, where it runs the body.
-        ("deref_write_ends_borrow", "it@L9:dot:", &["On the path that leaves the loop: it's mutable borrow ends; this is the borrow of v",
-            "On the path that leaves the loop: This borrow was last used at L7 by it on this path."], &["On an outgoing branch"]),
+        ("deref_write_ends_borrow", "it@L9:dot:", &["On the path that leaves the loop: it's mutable borrow ends; the borrow checker tracks a borrow of v",
+            "On the path that leaves the loop: The borrow checker tracks this loan through it's last use at L7 on this path."], &["On an outgoing branch"]),
         ("ctor_cond_assign_holder_1470", "a@L67:dot:", &["On the path that runs the loop's body: a's resource is no longer immutably borrowed"], &["On an outgoing branch"]),
         // A `let … else` that doesn't match, inside an `else` arm.
         ("nested_let_else_1935", "o@L5:dot:static_reacquire", &["On the Else path, if the pattern doesn't match: o's resource is no longer immutably borrowed"],
@@ -68573,14 +68575,14 @@ fn single_mf5_path_true_ends_holders_alternatives_depth_scope_ends() {
     let svg = run_with_local_backend("borrow_end_other_path").timeline_panel_string();
     check_review_tip(&svg, "x@L9:dot:", &["On the If path: x's value is no longer immutably borrowed",
         "c's borrow stops restricting x only until the paths join"], &[CARRIER, "constrains this loan"]);
-    check_review_tip(&svg, "c@L9:dot:", &["On the If path: c's immutable borrow ends; this is the borrow of x"], &[CARRIER]);
+    check_review_tip(&svg, "c@L9:dot:", &["On the If path: c's immutable borrow ends; the borrow checker tracks a borrow of x"], &[CARRIER]);
     check_review_tip(&svg, "x@L12:dot:", &["x is borrowed again: on another path that reaches the join, c still carries this borrow"], &[]);
     let svg = run_with_local_backend("rv3_issues/1732_ref_to_one_of_two_holders").timeline_panel_string();
     check_review_tip(&svg, "a@L11:dot:", &["On the Else path: a's resource is no longer mutably borrowed",
         "a is borrowed again: on another path that reaches the join, rx still carries this borrow"], &[CARRIER]);
     let svg = run_with_local_backend("rv3_issues/1747_holder_overwritten_if").timeline_panel_string();
     check_review_tip(&svg, "a@L6:dot:", &["On the If path: a's resource is no longer immutably borrowed"], &[CARRIER]);
-    check_review_tip(&svg, "hold.r@L6:dot:", &["On the If path: hold.r's immutable borrow ends; this is the borrow of a"], &[CARRIER]);
+    check_review_tip(&svg, "hold.r@L6:dot:", &["On the If path: hold.r's immutable borrow ends; the borrow checker tracks a borrow of a"], &[CARRIER]);
     check_review_tip(&svg, "a@L8:dot:", &["a is borrowed again: on another path that reaches the join, hold still carries this borrow"], &[]);
     let svg = run_with_local_backend("branch_extended_temp_1397").timeline_panel_string();
     check_review_tip(&svg, "s@L216:dot:", &["s's resource is no longer immutably borrowed"], &[CARRIER, "paths join"]);
@@ -70195,8 +70197,8 @@ fn single_xc1_store_through_call_result_t003() {
 #[test]
 fn single_xc1_returned_reference_holder_ends() {
     let svg = run_with_local_backend("return_ref_param_whole").timeline_panel_string();
-    check_review_tip(&svg, "r@L12:dot:", &["r's immutable borrow ends; this is the borrow of s", "This is the last use of this reference in r"], &[]);
-    check_review_tip(&svg, "s@L12:dot:", &["s's resource is no longer immutably borrowed", "r uses this borrow for the last time here"], &[]);
+    check_review_tip(&svg, "r@L12:dot:", &["r's immutable borrow ends; the borrow checker tracks a borrow of s", "This is the last use of this reference in r"], &[]);
+    check_review_tip(&svg, "s@L12:dot:", &["s's resource is no longer immutably borrowed", "The borrow checker tracks this loan through r's last use here"], &[]);
     assert!(common::svg::has_id(&svg, "r>s@L12:arrow:static_die", true), "return_ref_param_whole: no release arrow from r to s");
 }
 
@@ -70207,16 +70209,16 @@ fn single_xc1_reference_to_call_temporary_holder_ends_1155() {
     // shared reference of its own: it is a `&mut`.)
     check_review_tip(&svg, "it@L18:dot:", &["The value it points to holds the immutable borrow of v; that borrow ends with it's last use here"],
         &["it's immutable borrow ends"]);
-    check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "it uses this borrow for the last time here"], &[]);
+    check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "The borrow checker tracks this loan through it's last use here"], &[]);
     assert!(common::svg::has_id(&svg, "it>v@L18:arrow:static_die", true), "borrow_call_result_no_drop_1155: no release arrow from it to v");
 }
 
 #[test]
 fn single_xc1_reborrow_through_call_ends_not_the_mutable_loan_1596() {
     let svg = run_with_local_backend("known_bugs/1596_downgraded_arm_loan").timeline_panel_string();
-    check_review_tip(&svg, "third@L38:dot:", &["third's immutable borrow ends; this is the borrow of the data behind copy"],
+    check_review_tip(&svg, "third@L38:dot:", &["third's immutable borrow ends; the borrow checker tracks a borrow of the data behind copy"],
         &["this is the borrow of data.", "data's resource is no longer"]);
-    check_review_tip(&svg, "copy@L38:dot:", &["third no longer borrows the resource copy points to", "third uses this borrow for the last time here"], &[]);
+    check_review_tip(&svg, "copy@L38:dot:", &["third no longer borrows the resource copy points to", "The borrow checker tracks this loan through third's last use here"], &[]);
     assert!(rv_elements(&svg, "data@L38:dot:").is_empty(), "1596: data stays mutably borrowed at L38 (copy carries its loan to L40)");
     assert!(common::svg::has_id(&svg, "third>copy@L38:arrow:static_die", true) && !svg.contains("third>data@"),
         "1596: third releases the reborrow of *copy, never data");
@@ -70441,7 +70443,7 @@ fn single_intj_static_data_is_never_kept_borrowed_d34() {
         }
     }
     check_review_tip(&svg, "count@L7:dot:", &["The borrow checker keeps map borrowed while count is in use"], &[]);
-    check_review_tip(&svg, "count@L8:dot:", &["count's mutable borrow ends; this is the borrow of map", "This is the last use of this reference in count"], &[]);
+    check_review_tip(&svg, "count@L8:dot:", &["count's mutable borrow ends; the borrow checker tracks a borrow of map", "This is the last use of this reference in count"], &[]);
     check_review_tip(&svg, "word@L7:dot:", &["This is the last use of this reference in word"], &[]);
     check_review_tip(&svg, "text@L4:dot:", &["text is a shared reference to", "hello world wonderful world"], &[]);
 }
@@ -72979,7 +72981,7 @@ fn tr2_a_wildcard_parameter_states_the_callers_argument() {
 #[test]
 fn tr2_an_end_on_an_arm_path_names_its_holder() {
     let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
-    check_review_tip(&svg, "s2@L53:dot:", &["On the [] path, vr held this borrow."], &[]);
+    check_review_tip(&svg, "s2@L53:dot:", &["On the [] path, the borrow checker includes this loan among the possible sources of vr."], &[]);
     let svg = run_with_local_backend("assign_branch_ref_arms_1393").timeline_panel_string();
     check_review_tip(&svg, "b@L16:dot:", &["On the Else path, this was the borrow len took."], &[]);
 }
@@ -74926,7 +74928,7 @@ fn typed_holder_end_keeps_both_repeated_guard_instances() {
     let output = render_with_env("aggregate_hold_end_1941", &[("RV3_CONTRACT", "0")]);
     let svg = output["timeline_panel"].as_str().unwrap();
     check_review_tip(svg, "copy@L155:dot:static_lend+static_die+static_reacquire",
-        &["copy's immutable borrow ends; this is the borrow of a",
+        &["copy's immutable borrow ends; the borrow checker tracks a borrow of a",
           "This is the last use of this value in copy on this path"],
         &["a's value is moved"]);
     check_review_tip(svg, "copy>a@L155:arrow:static_die",
@@ -77340,7 +77342,7 @@ fn trim1_drops_redundant_held_this_borrow() {
     // Control: borrow_end_nll rb@L60 names n only as lender of rb's borrow, not
     // as holder of z's borrow, so "For the mutable borrow of z made at L55: n held this borrow." stays.
     cn2_pin("borrow_end_nll", "rb@L60:dot",
-        &["For the mutable borrow of z made at L55: n held this borrow."],
+        &["For the mutable borrow of z made at L55: the borrow checker includes this loan among the possible sources of n."],
         &[]);
     // "while m is in use" already names m on edition2024/rv3_1955_13 v@L15.
     let rv1955 = run_with_local_backend("edition2024/rv3_1955_13").timeline_panel_string();
@@ -77368,7 +77370,7 @@ fn trim1_drops_redundant_for_the_borrow_prefixes() {
     let adapter = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
     check_review_tip(&adapter, "a@L22:dot:",
         &["When the iterator runs out of items, the `for` loop's borrow of the data behind a ends.",
-          "This borrow was last used at L20 by a on this path; the caller's value stays borrowed."],
+          "The borrow checker tracks this loan through a's last use at L20 on this path; the caller's value stays borrowed."],
         &["For the caller's mutable borrow:"]);
     // Loans distinguished by holder name (r1 vs r2) on the same lender s.
     let c4_06 = run_with_local_backend("book/c4_06_nll_shared_then_mut").timeline_panel_string();
@@ -77410,10 +77412,10 @@ fn txfix10a_2_refs_vec_literal_names_copied_ref_r_not_refs() {
     let svg = run_with_local_backend("refs_vec_literal").timeline_panel_string();
     check_review_tip(&svg, "s@L5:dot:",
         &["s's resource is no longer immutably borrowed.",
-          "r uses this borrow for the last time here."],
+          "The borrow checker tracks this loan through r's last use here."],
         &["its holder refs doesn't use it again"]);
     check_review_tip(&svg, "r@L5:dot:",
-        &["r's immutable borrow ends; this is the borrow of s."],
+        &["r's immutable borrow ends; the borrow checker tracks a borrow of s here."],
         &[]);
     assert!(rv_elements(&svg, "refs@L5:dot:").is_empty(), "refs already ended at L4");
     assert!(rv_elements(&svg, "refs>s@L5:arrow:").is_empty(), "r releases s at L5, not refs");
@@ -77426,7 +77428,7 @@ fn txfix10a_3_boxed_closure_borrow_drop_supersedes_earlier_self_read() {
     // the last use of the borrow `g` keeps.
     let svg = run_with_local_backend("boxed_closure_borrow_1104").timeline_panel_string();
     check_review_tip(&svg, "g@L23:dot:",
-        &["g's immutable borrow ends; this is the borrow of self.n.",
+        &["g's immutable borrow ends; the borrow checker tracks a borrow of self.n here.",
           "g stops using its reference derived from the caller's borrow; the caller's borrow continues at least until the call returns."],
         &["last used at L21 by self"]);
 }
@@ -77469,10 +77471,10 @@ fn txfix10a_6_reborrow_explicit_deref_into_call_some_and_field_arg() {
     // (one lender, not `r or r.name`).
     let svg = run_with_local_backend("reborrow_explicit_deref_into_call_1332").timeline_panel_string();
     check_review_tip(&svg, "o@L40:dot:",
-        &["o's immutable borrow ends; this is the borrow of the data behind r."],
+        &["o's immutable borrow ends; the borrow checker tracks a borrow of the data behind r here."],
         &["o holds no reference to the data behind r"]);
     check_review_tip(&svg, "w@L65:dot:",
-        &["w's immutable borrow ends; this is the borrow of r.name."],
+        &["w's immutable borrow ends; the borrow checker tracks a borrow of r.name here."],
         &["w can refer to r or r.name"]);
 }
 
@@ -77825,7 +77827,7 @@ fn txfix11_hol2_c004_borrow_struct_field_reborrow_and_region_end() {
         &["hold's value is no longer mutably borrowed"]);
     cn2_pin("borrow_struct_moved_holder", "p@L84:dot:",
         &["The borrow checker kept it borrowed until other's last use",
-          "hold held this borrow."],
+          "The borrow checker includes this loan among the possible sources of hold."],
         &["The borrow ended after hold's last use at L83"]);
 }
 
@@ -79180,7 +79182,7 @@ fn txfix20_borrow_made_on_some_paths_is_hedged() {
         &["t's immutable borrow ends; this is the borrow of s", "f's immutable borrow ends; this is the borrow of v"]);
     cn2_pin("guard_stores_borrow_1769", "guard_refs@L18:dot",
         &["On the paths that gave guard_refs an immutable borrow of guard_t, that borrow ends here",
-          "guard_refs's immutable borrow ends; this is the borrow of a"],
+          "guard_refs's immutable borrow ends; the borrow checker tracks a borrow of a"],
         &["guard_refs's immutable borrow ends; this is the borrow of guard_t"]);
     cn2_pin("one_line_cond_events", "x@L12:dot",
         &["On the paths that gave x an immutable borrow of t, that borrow ends here"],
@@ -79860,7 +79862,7 @@ fn txfix23_borrowed_by_through_temporary() {
 fn txfix23_box_contents_lender() {
     let svg = run_with_local_backend("rv3_issues/1686_b_break_outer_box_deref_loan").timeline_panel_string();
     check_review_tip(&svg, "r2@L10:dot",
-        &["this is the borrow of the contents of b"], &["this is the borrow of b."]);
+        &["the borrow checker tracks a borrow of the contents of b here"], &["this is the borrow of b.", "tracks a borrow of b here"]);
 }
 
 #[test]
@@ -80783,7 +80785,7 @@ fn r57k2_b1_dead_loan_note_for_a_repoint_never_read() {
 #[test]
 fn r57k2_b1_held_on_the_paths_that_gave_it() {
     let svg = run_with_local_backend("field_write_in_arm_end_659").timeline_panel_string();
-    check_review_tip(&svg, "t3@L38:dot", &["o3.inner.r held this borrow on the paths that gave it this borrow."],
+    check_review_tip(&svg, "t3@L38:dot", &["The borrow checker includes this loan among the possible sources of o3.inner.r."],
         &["o3.inner.r held this borrow."]);
 }
 
@@ -81077,7 +81079,7 @@ fn sp1_columnless_statements_are_on_their_own_mark() {
 #[test]
 fn sp4_a_holder_stored_once_held_no_earlier_reference() {
     let svg = run_with_local_backend("shapes/cr_n11_ctor_call").timeline_panel_string();
-    check_review_tip(&svg, "w.0@L13:dot", &["r2.0 uses this borrow for the last time here"],
+    check_review_tip(&svg, "w.0@L13:dot", &["The borrow checker tracks this loan through r2.0's last use here"],
         &["r2's single lifetime also covered the reference r2 held before"]);
     let svg = run_with_local_backend("known_bugs/1689_kept_field_loans").timeline_panel_string();
     forbid_on(&svg, "element@L140:dot", &["tuple's single lifetime also covered the reference tuple held before"]);
@@ -81257,7 +81259,7 @@ fn b7_oracle_drop_exits() {
 fn fam1_release_wording() {
     let cases = [
         // Only None reaches the failed pattern. Some passes both loans to the success arm.
-        ("rv3_issues/1750_if_arms_mixed_kinds", "m uses this borrow for the last time here",
+        ("rv3_issues/1750_if_arms_mixed_kinds", "The borrow checker tracks this loan through m's last use here",
             "On paths where this mutable borrow was made, it ends here"),
         // The overwrite can drop H(&a) or H(&b), depending on the short circuit.
         ("rv3_1916_drop_holder_short_circuit_release", "On paths where h.0 still holds an immutable borrow of b, that borrow ends here",
@@ -81343,7 +81345,7 @@ fn fam1c_wording() {
         assert!(transfers.any(|t| t.iter().all(|line| !line.contains("still tracks the borrow"))), "{copy}");
     }
     for name in ["known_bugs/1750_mixed_arm_holder", "rv3_issues/1750_if_arms_mixed_kinds"] {
-        check(name, &["m uses this borrow for the last time here"], &[
+        check(name, &["The borrow checker tracks this loan through m's last use here"], &[
             "If the pattern doesn't match: On paths where this shared borrow was made",
             "If the pattern doesn't match: On paths where this mutable borrow was made"]);
     }
@@ -81517,10 +81519,10 @@ review_pin!(merge_tuple_field, "struct_from_call_unread_field_1355", "d9@L18:dot
 
 // _6 = &_3 before store_second. Only (*_2) changes in the callee.
 review_pin!(merge_slot_before, "known_bugs/call_slot_transfers_1898", "a@L27:dot:",
-    ["second held this borrow through init before the call", "first still points to a", "possible sources of second"],
+    ["second held this borrow through init before the call", "the call leaves first unchanged", "possible sources of second"],
     ["second held this borrow.", "first uses this borrow for the last time here"]);
 review_pin!(merge_slot_after, "known_bugs/call_slot_transfers_1898", "b@L27:dot:",
-    ["second now points to q, which points to b", "possible sources of second"],
+    ["stores a reference to q in second. q points to b", "possible sources of second"],
     ["first uses this borrow for the last time here"]);
 
 // The temporary receives a move and Some receives a reborrow of its pointee.
@@ -81565,7 +81567,7 @@ review_pin!(proof_argument_alias, "proof_argument_alias", "h.r@L14:dot:",
     ["returns the first argument", "returns the second argument"]);
 // (*_7) = move _14 installs &b after the call, before ptr::eq.
 review_pin!(proof_slot_alias, "proof_slot_alias", "a@L15:dot:",
-    ["On the path inside this macro invocation that panics", "borrow checker", "second now points to q, which points to b", "second held this borrow through init before the call"],
+    ["On the path inside this macro invocation that panics", "borrow checker", "stores a reference to q in second. q points to b", "second held this borrow through init before the call"],
     ["first still points to a", "first uses its own borrow", "first uses this borrow"]);
 // Both successors of the inner test run AddWithOverflow before testing i > 2.
 review_pin!(proof_loop_exit, "proof_loop_exit", "a@L8:dot:",
@@ -81631,10 +81633,10 @@ review_pin!(alias_d_copy, "alias_d_copy", "d8@L12:dot:",
 review_pin!(alias_d_later, "alias_d_later", "d8@L12:dot:",
     ["C18: d8.a uses this borrow", "uses the other argument's reference"], ["C23: d8.a uses this borrow"]);
 review_pin!(alias_d_repeat, "alias_d_repeat", "d8@L12:dot:",
-    ["C22: d8.a uses this borrow", "uses the other argument's reference"],
+    ["two fills this field from its first argument", "tracks this loan through d8.a's last use here"],
     ["This mark tracks borrowing", "C27: d8.a uses this borrow"]);
 review_pin!(alias_d_repeat_lender, "alias_d_repeat", "x@L12:dot:",
-    ["uses the other argument's reference"], ["This mark tracks borrowing"]);
+    ["two fills this field from its first argument"], ["This mark tracks borrowing", "d8.a uses this borrow"]);
 
 // The later loan only reaches x. At the print, its region may still be
 // live even though d8 was already initialized when the loan was issued.
@@ -81658,3 +81660,40 @@ review_pin!(alias_d_forward, "alias_d_via", "x@L13:dot:",
 // Keeping both loans live cannot show a handoff from _old to x.
 review_pin!(alias_d_replace, "alias_d_replace", "_old@L13:dot:",
     ["borrow checker still tracks the borrow"], ["the borrow goes on through another reference"]);
+
+// Each final ptr::eq checks b except Cell::replace, which returns a.
+// Check the release on the lender AND the disambiguation on r itself.
+macro_rules! identity_pin {
+    ($case:ident, $lender:literal, $row:literal, $wrong:literal) => {
+        #[test]
+        fn $case() {
+            let svg = render_cell(stringify!($case)).unwrap().timeline_panel_string();
+            let must_not_contain = &["r uses this borrow for the last time here.", "r held this borrow."];
+            forbid_on(&svg, concat!($lender, "@L", $row, ":dot:"), must_not_contain);
+            check_review_tip(&svg, concat!("r@L", $row, ":dot:"), &["borrow"],
+                &[concat!("this is the borrow of ", $wrong, "."), concat!("r's shared borrow of ", $wrong, " ends")]);
+        }
+    };
+}
+
+identity_pin!(identity_cell_set, "a", "7", "a");
+identity_pin!(identity_cell_ptr, "a", "8", "a");
+identity_pin!(identity_array, "a", "7", "a");
+identity_pin!(identity_vec, "a", "7", "a");
+identity_pin!(identity_cell_replace, "b", "6", "b");
+identity_pin!(identity_field, "a", "8", "a");
+identity_pin!(identity_tuple, "a", "7", "a");
+identity_pin!(identity_second, "a", "6", "a");
+// Dropping x keeps its loans live after the comparison. There is no
+// release on r's column at L7. Check the copy and the restriction on both lenders.
+review_pin!(identity_boxed, "identity_boxed", "r@L6:dot:",
+    ["Copy from *x to r", "keeps a and b borrowed"], ["r is a shared reference to a"]);
+identity_pin!(identity_swap, "a", "9", "a");
+identity_pin!(identity_replace, "a", "8", "a");
+identity_pin!(identity_take, "a", "9", "a");
+identity_pin!(identity_insert, "a", "6", "a");
+identity_pin!(identity_raw, "a", "8", "a");
+identity_pin!(identity_setter, "a", "10", "a");
+identity_pin!(identity_phase, "a", "12", "a");
+identity_pin!(identity_loop, "a", "12", "a");
+identity_pin!(identity_closure, "a", "9", "a");

@@ -2926,15 +2926,19 @@ pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surf
         .is_some_and(|at| m.indirect.contains(&at)) {
         return true;
     }
+    let issue_at = c.subject.issue.as_deref().and_then(witness::loc);
+    let proved = issue_at.is_some_and(|at| m.derived.contains(&(h, at)));
     if c.template == "borrow.continues" {
         // A restriction ("stays borrowed") does not identify a holder.
         // A handoff does. Its continuing slot can differ from h, which
         // names the outgoing reference. Without an independent destination
         // witness, reject a possibly exposed handoff anywhere on this path.
         if r.text.contains("through another reference") {
-            return m.exposed.keys().copied().any(exposed);
+            return !proved || !issue_at.is_some_and(|at| m.derived.iter().any(|&(l, origin)|
+                l != h && origin == at && m.names.contains_key(&l) && !exposed(l)))
+                || m.exposed.keys().copied().any(exposed);
         }
-        return r.text.contains("after passing it to") && exposed(h);
+        return r.text.contains("after passing it to") && (!proved || exposed(h));
     }
     if c.template.starts_with("last_use.") {
         return m.refs.contains(&h) && exposed(h);
@@ -2985,22 +2989,32 @@ pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surf
     if exposed(h) || dst.is_some_and(exposed) {
         return true;
     }
-    if matches!(c.template.as_str(), "borrow.last_holder" | "borrow.held") {
-        if let Some(issue) = c.subject.issue.as_deref().and_then(witness::loc) {
-            let mut defs = m
-                .steps
-                .iter()
-                .filter(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == h));
-            if let Some((&def, s)) = defs.next() {
-                if s.local_call.is_some() && defs.next().is_none() && !reaches(g, issue.0, def.0, None) {
-                    return true;
-                }
-            }
-        }
+    // A use witness plus region membership proves liveness only. Require
+    // the *same issue* at the holder, including for an end which names
+    // the stored lender. The caller-copy monitor proves a conditional
+    // read of a parameter, without identifying a concrete issue.
+    match c.template.as_str() {
+        "borrow.last_holder" if issue_at.is_none() && matches!(obs, [o] if caller_copy(g,h,o,&r.text).is_some()) => false,
+        "borrow.last_holder" | "borrow.held" => !proved,
+        // Receipt is the store itself. Other match arms can assign the same
+        // local without changing what this particular Ref installed.
+        "borrow.received" => dst != Some(h) || !issue.is_some_and(|s| s.operation == "ref"
+            && s.dest.as_ref().is_some_and(|d| d.1 == "_")) || !obs.iter().all(|o| Some(o.start.at) == issue_at),
+        "borrow.stops" => !proved && !matches!(obs, [o] if c.subject.loan.filter(|k|g.b.borrows.contains_key(k)).is_some_and(|k|
+            loop_stop(g,o,k,h,&r.text).is_some() || projected_stop(g,o,k,h,&r.text).is_some())),
+        // The receiver of a two-phase call can be reserved before
+        // reassignment. Require the exact issue at the consumed argument,
+        // and a direct reborrow of h. The caller's current h is irrelevant.
+        "borrow.end" if r.text.contains("this is the borrow of ") => !proved && !obs.iter().all(|o| {
+            let Some(call) = o.start.via.and_then(|p| m.steps.get(&p)) else {return false};
+            call.operation.starts_with("call:") && dst == Some(h) && call.inputs.iter().any(|arg|
+                arg.mode == "move" && arg.path == "_" && issue_at.is_some_and(|at| m.derived.contains(&(arg.local,at)))
+                && m.steps.values().any(|s| s.operation=="ref" && s.dest.as_ref().is_some_and(|d|d.0==arg.local)
+                    && matches!(s.inputs.as_slice(),[i] if i.mode=="mut" && i.local==h && i.path=="_*")))
+        }),
+        "borrow.end" if m.refs.contains(&h)
+            && c.subject.loan.and_then(|k| g.b.borrows.get(&k)).and_then(|l| l.base) != Some(h)
+            && m.names.get(&h).is_some_and(|name| r.text.starts_with(&format!("{name}'s "))) => !proved,
+        _ => false,
     }
-    // Lifetime ties between two parameters do not select the actual
-    // return value. An independent argument witness is required.
-    matches!(c.template.as_str(), "borrow.last_holder" | "borrow.held")
-        && dst != Some(h)
-        && counterexamples::installed_result(m, h)
 }

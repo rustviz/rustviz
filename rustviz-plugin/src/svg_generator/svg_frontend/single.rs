@@ -4441,7 +4441,8 @@ fn drop_redundant_held_lines(items: &mut Vec<(String, LineMeta)>) {
 
     fn parse_held(text: &str, rendered: &str) -> Option<(String, String)> {
         if text.starts_with("For the ") || rendered.contains("For the ") { return None; }
-        let r_before = rendered.strip_suffix(" held this borrow.")?;
+        let r_before = rendered.strip_suffix(" held this borrow.")
+            .or_else(|| rendered.strip_prefix("The borrow checker includes this loan among the possible sources of ")?.strip_suffix('.'))?;
         let (cond, who) = if let Some((q, w)) = rsplit_outside_spans(r_before, ": ") {
             (q, w)
         } else if r_before.starts_with("If ") || r_before.starts_with("On ") {
@@ -4467,6 +4468,7 @@ fn drop_redundant_held_lines(items: &mut Vec<(String, LineMeta)>) {
                 || other.contains(&format!(" by {p_lc} on this path"))
                 || other.contains(&format!("after {p_lc}'s last use"))
                 || other.contains(&format!("until {p_lc}'s last use"))
+                || other.contains(&format!("through {p_lc}'s last use"))
                 || other.contains(&format!("{p} uses this borrow for the last time here"))
                 || other.contains(&format!("its holder {p_lc} doesn't use it again"))
                 || other.contains(&format!("its holder, {p_lc}, doesn't use it again"))
@@ -4593,7 +4595,7 @@ fn slot_reason(body: &SingleBody, at: Location, issue: Location, h: &crate::fact
         if (local == r.untouched && !r.original_stable) || (local == r.slot && !r.slot_stable) {
             let mut reason = format!("The borrow checker tracks this borrow until here, even if the reference in {} has changed.", name(local)?);
             if r.slot_stable && !held && [r.before.0, r.after.0].contains(&issue) {
-                reason.push_str(&format!(" {} now points to {}, which points to {}.", name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
+                reason.push_str(&format!(" The call stores a reference to {} in {}. {} points to {}.", name(r.after.1)?, name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
             }
             return Some(reason);
         }
@@ -4601,14 +4603,14 @@ fn slot_reason(body: &SingleBody, at: Location, issue: Location, h: &crate::fact
             return Some(format!("{} held this borrow through {} before the call.", name(r.slot)?, name(r.before.1)?));
         }
         if !held && h.id().local == r.untouched && issue == r.original.0 {
-            return Some(format!("{} uses its own borrow of {} for the last time here.", name(r.untouched)?, name(r.original.1)?));
+            return Some(format!("The borrow checker tracks the borrow of {} until {}'s last use here.", name(r.original.1)?, name(r.untouched)?));
         }
         if !held && h.id().local == r.untouched && (issue == r.before.0 || issue == r.after.0) {
             if !r.slot_stable {
-                return Some(format!("{} still points to {}. The borrow checker tracks this borrow until here.", name(r.untouched)?, name(r.original.1)?));
+                return Some(format!("The call leaves {} unchanged. The borrow checker tracks this borrow until here.", name(r.untouched)?));
             }
-            return Some(format!("{} still points to {}. {} now points to {}, which points to {}.",
-                name(r.untouched)?, name(r.original.1)?, name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
+            return Some(format!("The call leaves {} unchanged and stores a reference to {} in {}. {} points to {}.",
+                name(r.untouched)?, name(r.after.1)?, name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
         }
     }
     None
@@ -4648,13 +4650,22 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                         format!("at L{line} on this path"),
                     _ => "here".to_owned(),
                 };
+                if let Some(source) = body.flow.reference_source(&body.model, local, at) {
+                    return Some(format!("The borrow checker keeps this loan live until {holder}'s last use {when}. {source}."));
+                }
                 return Some(format!("The borrow checker keeps this loan live until {holder}'s last use {when}, even if the reference in {holder} has changed."));
             }
             if !matches!(why, EndWhy::Held(_)) && refs.other_input.contains(&(h.id(), issue)) {
                 return Some(format!("The read of {} uses the other argument's reference. The borrow checker tracks both argument loans until here.", shown_holder(&h.name)));
             }
+
         }
     }
+    let proved = |place: &crate::facts::PlaceId| table.loan(body.function, end.loan)
+        .and_then(|i| i.issue).is_some_and(|issue| {
+            let read = end.holders.iter().find(|x| x.place.id() == *place).and_then(|x| x.last_at);
+            body.flow.references.proves_read(place, issue, read)
+        });
     let going_on = end.reason != EndReason::LoanEnds;
     let continues = if end.lender.as_ref().is_some_and(Lender::is_caller) { "the caller's value stays borrowed" } else { "the borrow continues" };
     // (A last use on another row than this mark's is stated by its line;
@@ -4711,10 +4722,22 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             // through r there.)
             None if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
                 format!("{} uses this borrow for the last time here on the paths where it holds it.", shown_holder(&h.name)),
+            None if !proved(&h.id()) => {
+                let source = if let Some((call, input)) = body.flow.references.field_inputs.get(&h.id()) {
+                    format!(" {call} fills this field from its {} argument.", if *input == 0 { "first" } else { "second" })
+                } else {
+                    body.flow.reference_source(&body.model, h.id().local, end.occurrence.at)
+                        .map(|s| format!(" {s}.")).unwrap_or_default()
+                };
+                format!("The borrow checker tracks this loan through {}'s last use here.{source}", by_holder(&h.name))
+            }
             None => format!("{} uses this borrow for the last time here.", shown_holder(&h.name)),
         },
         // (The holder's last use of this borrow, not of the place: it can
         // be given another value and used again.)
+        EndWhy::LastUsedAt(h, line) if (going_on || column.contains(&h.id())) && !proved(&h.id()) =>
+            format!("The borrow checker tracks this loan through {} last use at L{} on this path{}.", holder_possessive(&h.name), crate::row_space::shown_line(line),
+                if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::LastUsedAt(h, line) if going_on => format!("This borrow was last used at L{} by {} on this path; {continues}.", crate::row_space::shown_line(line), by_holder(&h.name)),
         EndWhy::LastUsedAt(h, line) if column.contains(&h.id()) => format!("This borrow was last used at L{} by {} on this path.", crate::row_space::shown_line(line), styled_name_html(&h.name)),
         // (bkfix 13: when it ended, after its holder's last use, never
@@ -4750,9 +4773,11 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         EndWhy::Held(h) if holder_points_elsewhere(body, end, &h.id(), row).is_some() && !holder_ever_held(end, &h.id()) => return None,
         EndWhy::Held(h) if table.loan(body.function, end.loan).is_some_and(|l|
             !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id()) && l.via_call.contains(&h.id())) =>
-            format!("The borrow checker includes this loan among the possible sources of {}.", shown_holder(&h.name)),
+            format!("The borrow checker includes this loan among the possible sources of {}.", by_holder(&h.name)),
         EndWhy::Held(h) if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
             format!("{} held this borrow on the paths that gave it this borrow.", shown_holder(&h.name)),
+        EndWhy::Held(h) if !proved(&h.id()) =>
+            format!("The borrow checker includes this loan among the possible sources of {}.", by_holder(&h.name)),
         EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
@@ -8893,7 +8918,7 @@ fn exposed_rows(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel,
 }
 
 fn uncertain_lender(rap: &ResourceAccessPoint, lenders: &BTreeSet<String>) -> String {
-    format!("{} may hold a {} reference to {} or to another target after a write through an alias",
+    format!("{} may hold a {} reference to {}",
         styled_name_html(rap.name()), if rap.is_mutref() { "mutable" } else { "shared" },
         lenders.iter().cloned().collect::<Vec<_>>().join(" or "))
 }
@@ -8924,7 +8949,7 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
             let mut targets = titles::reference_target_labels(&component.targets);
             targets.extend(titles::reference_target_labels(&in_arms(component)));
             if exposed_rows(body, place, leg, row..through) {
-                return format!("The reference stored in {} may refer to {} or to another target after a write through an alias", component.component.to_html(), targets.into_iter().collect::<Vec<_>>().join(" or "));
+                return format!("The reference stored in {} may refer to {}", component.component.to_html(), targets.into_iter().collect::<Vec<_>>().join(" or "));
             }
             // (txfix14: data moved out since the reference was stored,
             // `drop(z)`: the reference no longer refers to it; using it

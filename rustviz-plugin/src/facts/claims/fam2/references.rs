@@ -123,9 +123,12 @@ fn closed_write(b: &Body<'_>, slot: Local, borrow: Location, writes: &[Location]
 #[derive(Default)]
 pub(crate) struct References {
     // A read of the result field doesn't use this argument's loan.
+    pub selected_input: BTreeSet<(PlaceId, Location)>,
     pub other_input: BTreeSet<(PlaceId, Location)>,
+    pub field_inputs: BTreeMap<PlaceId, (String, usize)>,
     pub selections: BTreeMap<Location, (String, usize, Local)>,
     pub replacements: Vec<Replacement>,
+    changes: BTreeMap<Local, Vec<(Location, String, bool)>>,
     // A mutable alias can supply a different input. Neither the result
     // nor its later read identifies which argument loan was installed.
     pub exposure: crate::holders::Exposures,
@@ -145,6 +148,41 @@ pub(crate) struct Replacement {
 }
 
 impl References {
+    pub(crate) fn proves(&self, holder: &PlaceId, issue: Location) -> bool {
+        self.selected_input.contains(&(holder.clone(), issue))
+            || holder.projection.is_empty()
+                && self
+                    .exposure
+                    .identity
+                    .origins
+                    .get(&holder.local)
+                    .is_some_and(|origins| origins.contains(&issue))
+    }
+
+    pub(crate) fn proves_read(
+        &self,
+        holder: &PlaceId,
+        issue: Location,
+        at: Option<Location>,
+    ) -> bool {
+        if self.proves(holder, issue) {
+            return true;
+        }
+        let Some(at) = at else { return false };
+        let mut path = Vec::new();
+        for p in &holder.projection {
+            let crate::facts::schema::EndProjection::Field(i) = p else {
+                return false;
+            };
+            path.push(*i);
+        }
+        self.exposure
+            .identity
+            .reads
+            .get(&(holder.local, path, at))
+            .is_some_and(|s| s.contains(&issue))
+    }
+
     pub(crate) fn exposed(&self, m: &BodyModel, local: Local, at: Location) -> bool {
         self.exposure
             .at
@@ -162,6 +200,170 @@ impl References {
 }
 
 impl Operands {
+    // Diagnostics only. Follow the actual operands to the source of a
+    // snapshot. A call name describes an operation, never its semantics.
+    pub(crate) fn reference_source(
+        &self,
+        m: &BodyModel,
+        mut local: Local,
+        mut before: Location,
+    ) -> Option<String> {
+        let mut seen = BTreeSet::new();
+        let mut operation = None;
+        while seen.insert(local) {
+            if let Some(changes) = self.references.changes.get(&local) {
+                if let Some((_, what, mutable)) = changes.iter().rev().find(|(at, _, _)| {
+                    *at != before
+                        && m.exec_order.dominates(*at, before)
+                        && !self.defs(local).any(|d| {
+                            d != *at
+                                && m.exec_order.dominates(*at, d)
+                                && m.exec_order.dominates(d, before)
+                        })
+                }) {
+                    let slot = m.place_wording(&PlaceId::local(local))?;
+                    if *mutable {
+                        return Some(format!("{what} had mutable access to {slot}"));
+                    }
+                    return Some(format!(
+                        "{what} may have changed the reference stored in {slot}"
+                    ));
+                }
+            }
+            let Some(at) = self.unique(local) else { break };
+            if !m.exec_order.dominates(at, before) {
+                break;
+            }
+            let event = &self[&at];
+            let identity = &self.references.exposure.identity;
+            if identity.indexed.contains(&local) {
+                return Some("The reference was copied from an indexed element".into());
+            }
+            if let Some(call) = identity.calls.get(&local) {
+                if !identity.origins.contains_key(&local) {
+                    break;
+                }
+                operation.get_or_insert_with(|| {
+                    format!("The reference comes through the call to {call}")
+                });
+                if let [(_, p, ..)] = event.inputs.as_slice() {
+                    if event.arity != 1 {
+                        break;
+                    }
+                    local = p.local;
+                    before = at;
+                    continue;
+                }
+            }
+            let [(_, p, ..)] = event.inputs.as_slice() else {
+                break;
+            };
+            if event.call || event.aggregate.is_some() {
+                break;
+            }
+            before = at;
+            local = p.local;
+        }
+        operation
+    }
+
+    fn possible_changes<'tcx>(&self, tcx: TyCtxt<'tcx>, b: &Body<'tcx>, out: &mut References) {
+        let mut addresses = BTreeMap::new();
+        let mut pointers = BTreeMap::new();
+        for &block in b.basic_blocks.reverse_postorder() {
+            let bb = &b[block];
+            for (statement_index, s) in bb.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &s.kind else {
+                    continue;
+                };
+                if a.0.is_indirect() {
+                    if let Some(&slot) = pointers.get(&a.0.local) {
+                        if let Some(name) = b.var_debug_info.iter().find_map(|d| match d.value {
+                            VarDebugInfoContents::Place(p) if p.as_local() == Some(a.0.local) => {
+                                Some(d.name)
+                            }
+                            _ => None,
+                        }) {
+                            out.changes.entry(slot).or_default().push((
+                                Location {
+                                    block,
+                                    statement_index,
+                                },
+                                format!("The write through {name}"),
+                                false,
+                            ));
+                        }
+                    }
+                }
+                let Some(dst) = a.0.as_local() else { continue };
+                if self.unique(dst).is_none() {
+                    continue;
+                }
+                match a.1 {
+                    Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) if !p.is_indirect() => {
+                        addresses.insert(dst, p.local);
+                        if matches!(a.1, Rvalue::RawPtr(..)) {
+                            pointers.insert(dst, p.local);
+                        }
+                    }
+                    Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref] => {
+                        if let Some(&l) = addresses.get(&p.local) {
+                            addresses.insert(dst, l);
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            let TerminatorKind::Call {
+                func,
+                args,
+                destination,
+                ..
+            } = &bb.terminator().kind
+            else {
+                continue;
+            };
+            let at = b.terminator_loc(block);
+            let Some(name) = func
+                .const_fn_def()
+                .and_then(|(id, _)| tcx.opt_item_name(id))
+            else {
+                continue;
+            };
+            for arg in args {
+                let Some(local) = arg.node.place().and_then(|p| p.as_local()) else {
+                    continue;
+                };
+                let Some(&slot) = addresses.get(&local) else {
+                    continue;
+                };
+                if b.local_decls[slot].ty.is_closure() {
+                    continue;
+                }
+                let ty = b.local_decls[local].ty;
+                if ty.is_mutable_ptr()
+                    || ty.is_raw_ptr()
+                    || ty.builtin_deref(true).is_some_and(|t| {
+                        !tcx.erase_and_anonymize_regions(t)
+                            .is_freeze(tcx, b.typing_env(tcx))
+                    })
+                {
+                    out.changes.entry(slot).or_default().push((
+                        at,
+                        format!("The call to {name}"),
+                        ty.is_mutable_ptr() && !ty.is_raw_ptr(),
+                    ));
+                    if args.len() == 1
+                        && self.unique(destination.local) == Some(at)
+                        && b.local_decls[destination.local].ty.is_raw_ptr()
+                    {
+                        pointers.insert(destination.local, slot);
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn later_than_result(&self, m: &BodyModel, local: Local, issue: Location) -> bool {
         self.unique(local).is_some_and(|d| {
             self[&d].call && m.exec_order.dominates(d, issue) && !m.exec_order.can_reach(issue, d)
@@ -259,6 +461,8 @@ impl Operands {
             ..Default::default()
         };
 
+        self.possible_changes(tcx, b, &mut out);
+
         // The state table already has a definition at a resolved slot
         // write (including mem::swap). Keep teaching that new definition.
         // It cannot prove a winner or certify a read via region membership.
@@ -298,7 +502,10 @@ impl Operands {
             }
             let at = b.terminator_loc(block);
 
-            if args.len() == 3
+            let cert = &out.exposure.identity;
+            let repeated = cert.cycles.contains(&block);
+            if !repeated
+                && args.len() == 3
                 && args
                     .iter()
                     .filter(|a| a.node.ty(b, tcx).is_mutable_ptr())
@@ -315,56 +522,27 @@ impl Operands {
             if args.len() != 2 || !args.iter().all(|a| a.node.ty(b, tcx).is_ref()) {
                 continue;
             }
-            let arg = |i: usize| {
-                self.argument(
-                    tcx,
-                    b,
-                    args.get(i)?.node.place()?.as_local()?,
-                    &out.exposure,
-                )
-            };
-            let (Some(x), Some(y)) = (arg(0), arg(1)) else {
-                if b.local_decls[dst].ty.is_ref()
-                    && args.iter().all(|a| !a.node.ty(b, tcx).is_mutable_ptr())
-                {
-                    for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
-                        if self.installed_call(store) == Some(at) {
-                            if let Some(p) = &e.dest {
-                                out.uncertain_stores.insert(store, p.clone());
-                            }
-                        }
-                    }
-                }
+            if args.iter().any(|a| {
+                let ty = a.node.ty(b, tcx);
+                ty.is_mutable_ptr()
+                    || ty.builtin_deref(true).is_none_or(|t| {
+                        !tcx.erase_and_anonymize_regions(t)
+                            .is_freeze(tcx, b.typing_env(tcx))
+                    })
+            }) {
                 continue;
+            }
+            let arg = |i: usize| {
+                let local = args.get(i)?.node.place()?.as_local()?;
+                let (issues, place) = self.argument(tcx, b, local, &out.exposure)?;
+                // The summary selects an argument. It cannot establish
+                // the provenance of that argument, even with one store.
+                (!issues.is_empty() && issues.is_subset(cert.origins.get(&local)?))
+                    .then_some((issues, place))
             };
-
-            if b.local_decls[dst].ty.is_ref() {
-                let winner = self.selection(tcx, b, def, [&x.1, &y.1]);
-                for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
-                    if self.installed_call(store) != Some(at) {
-                        continue;
-                    }
-                    let Some(p) = &e.dest else { continue };
-                    if let Some(i) = winner {
-                        if self.values().filter(|e| e.dest.as_ref() == Some(p)).count() != 1 {
-                            continue;
-                        }
-                        let inputs = [&x.0, &y.0];
-                        for issue in inputs[1 - i].difference(inputs[i]) {
-                            out.other_input.insert((p.clone(), *issue));
-                        }
-                    } else {
-                        out.uncertain_stores.insert(store, p.clone());
-                    }
-                }
-                if let Some(i) = winner {
-                    out.selections.insert(
-                        at,
-                        (tcx.item_name(def).to_string(), i, [&x.1, &y.1][i].local),
-                    );
-                }
-            } else if self.unique(dst) == Some(at)
-                && !out.exposure.at.contains_key(&dst)
+            if !b.local_decls[dst].ty.is_ref()
+                && self.unique(dst) == Some(at)
+                && !cert.blocked.contains(&dst)
                 && !self.values().any(|e| {
                     e.dest
                         .as_ref()
@@ -397,13 +575,87 @@ impl Operands {
                         {
                             continue;
                         }
+                        if repeated {
+                            // A summary of the callee, never the identity
+                            // of a value carried around the loop.
+                            out.field_inputs
+                                .insert(p.clone(), (tcx.item_name(def).to_string(), *index));
+                            continue;
+                        }
+                        let (Some(x), Some(y)) = (arg(0), arg(1)) else {
+                            continue;
+                        };
                         // Exclude the common suffix: a shared ancestor
                         // belongs to both inputs, the reborrows do not.
                         let args = [&x.0, &y.0];
+                        out.selected_input
+                            .extend(args[*index].iter().map(|&issue| (p.clone(), issue)));
                         for issue in args[1 - index].difference(args[*index]) {
                             out.other_input.insert((p.clone(), *issue));
                         }
                     }
+                }
+            }
+            if repeated || !b.local_decls[dst].ty.is_ref() {
+                continue;
+            }
+            let (Some(x), Some(y)) = (arg(0), arg(1)) else {
+                if b.local_decls[dst].ty.is_ref()
+                    && args.iter().all(|a| !a.node.ty(b, tcx).is_mutable_ptr())
+                {
+                    for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
+                        if self.installed_call(store) == Some(at) {
+                            if let Some(p) = &e.dest {
+                                out.uncertain_stores.insert(store, p.clone());
+                            }
+                        }
+                    }
+                }
+                continue;
+            };
+
+            if b.local_decls[dst].ty.is_ref() {
+                let winner = self.selection(tcx, b, def, [&x.1, &y.1]);
+                for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
+                    if self.installed_call(store) != Some(at) {
+                        continue;
+                    }
+                    let Some(p) = &e.dest else { continue };
+                    if let Some(i) = winner {
+                        if cert.cycles.contains(&store.block)
+                            || cert.blocked.contains(&p.local)
+                            || !p
+                                .projection
+                                .iter()
+                                .all(|p| matches!(p, EndProjection::Field(_)))
+                            || self.iter().any(|(&site, e)| {
+                                site != store
+                                    && e.dest.as_ref().is_some_and(|q| {
+                                        (p.contains(q) || q.contains(p))
+                                            && (!site.dominates(store, b.basic_blocks.dominators())
+                                                || cert.cycles.contains(&site.block))
+                                    })
+                            })
+                        {
+                            continue;
+                        }
+                        let inputs = [&x.0, &y.0];
+                        if !out.exposure.at.contains_key(&p.local) {
+                            out.selected_input
+                                .extend(inputs[i].iter().map(|&issue| (p.clone(), issue)));
+                        }
+                        for issue in inputs[1 - i].difference(inputs[i]) {
+                            out.other_input.insert((p.clone(), *issue));
+                        }
+                    } else {
+                        out.uncertain_stores.insert(store, p.clone());
+                    }
+                }
+                if let Some(i) = winner {
+                    out.selections.insert(
+                        at,
+                        (tcx.item_name(def).to_string(), i, [&x.1, &y.1][i].local),
+                    );
                 }
             }
         }

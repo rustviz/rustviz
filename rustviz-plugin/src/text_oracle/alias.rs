@@ -1,5 +1,7 @@
 //! A negative test only. Shared by the two rustc invocations. Never use
 //! absence of an exposure as evidence of the identity of a loan.
+#[path = "identity.rs"]
+mod identity;
 use rustc_middle::{
     mir::{visit::*, *},
     ty::TyCtxt,
@@ -8,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct Exposures {
+    pub(crate) identity: identity::Identity,
     pub(crate) at: BTreeMap<Local, BTreeSet<Location>>,
     /// Issues used as the RHS of a reference store through a raw
     /// pointer or multiple dereferences. The pointer is not the holder.
@@ -200,6 +203,7 @@ impl Exposures {
                 }
             }
         }
+        out.identity = identity::Identity::collect(tcx, body, &out);
         out
     }
 }

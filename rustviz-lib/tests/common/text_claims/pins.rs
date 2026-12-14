@@ -1272,3 +1272,30 @@ pub fn reserve(mut x: Vec<usize>) { x.push(x.len()); }
         );
     }
 }
+
+// Replay the two assertions on the old panels. Pointer equality in the
+// fixtures checks the runtime referent. The MIR issues below are the
+// opposite loans, including the new argument to replace (which returns
+// the old value). The region still reaches the read on every example.
+#[test]
+fn identity_rejects_unproved_reads() {
+    for (src, local, loan, base, issue, from, to) in [
+        (include_str!("../../../../rustviz-plugin/tests/identity_cell_set.rs"), 9, 0, 1, "bb0[8]", "bb3[5]", "bb3[6]"),
+        (include_str!("../../../../rustviz-plugin/tests/identity_cell_ptr.rs"), 10, 0, 1, "bb0[8]", "bb3[5]", "bb3[6]"),
+        (include_str!("../../../../rustviz-plugin/tests/identity_array.rs"), 9, 0, 1, "bb0[8]", "bb2[6]", "bb2[7]"),
+        (include_str!("../../../../rustviz-plugin/tests/identity_vec.rs"), 11, 0, 1, "bb1[1]", "bb5[7]", "bb5[8]"),
+        (include_str!("../../../../rustviz-plugin/tests/identity_cell_replace.rs"), 5, 2, 2, "bb1[7]", "bb2[7]", "bb2[8]"),
+    ] {
+        let wrong = if base == 1 { "a" } else { "b" };
+        let end = format!("r's immutable borrow ends; this is the borrow of {wrong}.");
+        for (template, predicate, text) in [
+            ("borrow.last_holder", "LastHolderUse", "r uses this borrow for the last time here."),
+            ("borrow.end", "End", end.as_str()),
+        ] {
+            let v = loan_record(3, "main", local, "r", loan, base, issue, Some((from, to)), template, predicate, text);
+            let result = run(src, &v, &panel(&v)).unwrap();
+            let c = &result.counts[template];
+            assert_eq!(c.skips.get("reference identity unproven"), Some(&1), "{src} {text} tested {}, {:?}", c.tested, c.skips);
+        }
+    }
+}

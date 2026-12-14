@@ -5424,8 +5424,8 @@ impl<'a> Ctx<'a> {
                     let partly = end.issued_on_some_paths && info.is_some_and(|i| i.source == LoanSource::Untracked) || held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
                     let uncertain = end.holders.iter().any(|h| {
                         let p = h.place.id();
-                        self.body.flow.references.exposed(&self.body.model, p.local, end.occurrence.at)
-                            && !info.is_some_and(|l| l.direct_holders.contains(&p))
+                        !info.and_then(|i| i.issue).is_some_and(|issue|
+                            self.body.flow.references.proves_read(&p, issue, h.last_at))
                     });
                     push_end_plain(&mut end_lines, if uncertain {
                         format!("The borrow checker includes this loan among the possible sources of {who}.")
@@ -5743,6 +5743,9 @@ impl<'a> Ctx<'a> {
                             // A previous value can keep a loan in the region
                             // without supplying the holder's current reference.
                             *text = format!("The borrow checker no longer tracks the {} borrow of {lender} through {n}", if end.kind.exclusive() { "mutable" } else { "shared" });
+                        } else if holder.is_some_and(|h| !info.and_then(|i| i.issue)
+                            .is_some_and(|issue| self.body.flow.references.proves_read(&h.place.id(), issue, h.last_at))) {
+                            text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
                         } else {
                             text.push_str(&format!("; this is the borrow of {lender}"));
                         }

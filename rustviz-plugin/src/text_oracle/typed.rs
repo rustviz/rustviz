@@ -11,6 +11,7 @@ pub struct Mir {
     pub ref_types: BTreeMap<u32, String>,
     pub resource: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
+    pub derived: BTreeSet<(u32, Loc)>,
     pub indirect: BTreeSet<Loc>,
     pub exposed: BTreeMap<u32, BTreeSet<Loc>>,
     pub bools: BTreeSet<u32>,
@@ -95,6 +96,9 @@ impl Mir {
                     self.resource.insert(a);
                 }
                 self.ref_types.insert(a, rest(f));
+            }
+            "DERIVED" => {
+                self.derived.insert((num(f.next().unwrap()), (a, b)));
             }
             "Y" => {
                 self.indirect.insert((a, b));
