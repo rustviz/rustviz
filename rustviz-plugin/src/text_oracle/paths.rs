@@ -889,6 +889,14 @@ impl Graph<'_> {
 }
 
 pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
+    let result = judge_claim(graph, c, obs, r, slot);
+    if matches!(result, Verdict::Pass(_)) && fam1::uncertain_identity(graph, c, obs, r) {
+        return Verdict::Skip("reference identity unproven");
+    }
+    result
+}
+
+fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
     use Verdict::*;
     let m = &graph.b.mir;
     if c.function != m.function {

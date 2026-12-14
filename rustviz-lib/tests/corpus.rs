@@ -37422,7 +37422,9 @@ fn is_end_qualifier(line: &str) -> bool {
     let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || q.starts_with("If ") && q.ends_with(" is false"))
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
-    line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
+    line.starts_with("The borrow checker keeps this loan live until ") && line.ends_with(" has changed.")
+        || line.starts_with("The borrow checker includes this loan among the possible sources of ")
+        || line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
         || line.starts_with("The borrow ended here; ")
         // (bkfix 13: `EndWhy::LastUsedAt`, "The borrow ended after h's last use at L4 on this path.")
         || line.starts_with("The borrow ended after ")
@@ -81588,3 +81590,71 @@ review_pin!(proof_selected_branch, "aggregate_hold_end_1941", "a@L86:dot:",
 review_pin!(proof_selected_overwrite, "aggregate_hold_end_1941", "a@L104:dot:",
     ["If this borrow is selected", "until copy's last use here", "tracks the tuple copy as a whole"],
     ["copy uses this borrow"]);
+
+// The panic edge reads first, but only second received &init. The
+// assignment through the second parameter never copies it into first.
+review_pin!(alias_d_redirect, "alias_d_redirect", "init@L14:dot:",
+    ["even if the reference in first has changed"], ["first uses this borrow"]);
+review_pin!(alias_d_stable, "known_bugs/call_slot_transfers_1898", "init@L27:dot:",
+    ["borrow checker"], ["first uses this borrow"]);
+// No assignment gives second the separate loan issued for first.
+review_pin!(alias_d_original, "proof_slot_alias", "a@L15:dot:",
+    ["second held this borrow through init before the call"], ["second held this borrow."]);
+review_pin!(alias_d_other, "alias_d_other", "a@L15:dot:",
+    ["possible sources of second"], ["second held this borrow.", "first still points to a"]);
+review_pin!(alias_d_slot_raw, "alias_d_slot_raw", "a@L16:dot:",
+    ["even if the reference in first has changed"], ["second held this borrow.", "first still points to a"]);
+review_pin!(alias_d_slot_capture, "alias_d_slot_capture", "a@L16:dot:",
+    ["even if the reference in first has changed"], ["second held this borrow.", "first still points to a"]);
+
+// All three executions print "tallest". The mutable alias can change
+// the first input. There is no exhaustive pair of named lenders.
+review_pin!(alias_d_nested, "alias_d_nested", "h.r@L17:dot:",
+    ["may have changed"], ["h.r can refer to s or s2"]);
+review_pin!(alias_d_capture, "alias_d_capture", "h.r@L16:dot:",
+    ["may have changed"], ["h.r can refer to s or s2"]);
+review_pin!(alias_d_raw, "alias_d_raw", "h.r@L16:dot:",
+    ["may have changed"], ["s and x possible sources for h.r", "h.r can refer to s or s2"]);
+// FakeRead(ForLet) is the only mention of the pointer between its
+// definition and StorageDead. "longer" beats "abc".
+review_pin!(alias_d_unused, "alias_d_unused", "h.r@L14:dot:",
+    ["returns the first argument, &s2"], ["returns the second argument"]);
+// The two strings tie, so the false edge returns argument two.
+review_pin!(alias_d_tie, "alias_d_tie", "h@L16:dot:",
+    ["uses the other argument's reference", "of s made at L15: h.r uses this borrow"],
+    ["of s2 made at L15: h.r uses this borrow"]);
+
+// Only the first parameter feeds field zero. Copying x, changing x
+// later or making a new pair each iteration cannot reverse the fields.
+review_pin!(alias_d_copy, "alias_d_copy", "d8@L12:dot:",
+    ["C18: d8.a uses this borrow", "uses the other argument's reference"], ["C23: d8.a uses this borrow"]);
+review_pin!(alias_d_later, "alias_d_later", "d8@L12:dot:",
+    ["C18: d8.a uses this borrow", "uses the other argument's reference"], ["C23: d8.a uses this borrow"]);
+review_pin!(alias_d_repeat, "alias_d_repeat", "d8@L12:dot:",
+    ["C22: d8.a uses this borrow", "uses the other argument's reference"],
+    ["This mark tracks borrowing", "C27: d8.a uses this borrow"]);
+review_pin!(alias_d_repeat_lender, "alias_d_repeat", "x@L12:dot:",
+    ["uses the other argument's reference"], ["This mark tracks borrowing"]);
+
+// The later loan only reaches x. At the print, its region may still be
+// live even though d8 was already initialized when the loan was issued.
+review_pin!(alias_d_snapshot, "alias_d_later", "s@L12:dot:",
+    ["This loan began after the call returned"], ["L11: d8 uses this borrow"]);
+// v receives the post-write value, which cannot be inferred from x's
+// original binding. The executable assertion checks the result against t.
+review_pin!(alias_d_via, "alias_d_via", "v@L13:dot:",
+    ["may hold a shared reference"], ["v is a shared reference to s2"]);
+
+// *_8 = move _10 stores the reborrow of &_2 through a raw pointer.
+// **z writes x, not the outer reference m.
+review_pin!(alias_d_raw_origin, "alias_d_raw", "t@L14:dot:",
+    ["reference written through p"], ["borrowed by p"]);
+review_pin!(alias_d_nested_origin, "alias_d_nested", "t@L15:dot:",
+    ["reference written through z"], ["reference stored in m through z"]);
+review_pin!(alias_d_forward, "alias_d_via", "x@L13:dot:",
+    ["may have changed which reference was passed"], ["after passing it to v; the borrow continues"]);
+
+// replace returns the old reference. It writes the new one into x.
+// Keeping both loans live cannot show a handoff from _old to x.
+review_pin!(alias_d_replace, "alias_d_replace", "_old@L13:dot:",
+    ["borrow checker still tracks the borrow"], ["the borrow goes on through another reference"]);

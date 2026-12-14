@@ -37,6 +37,89 @@ impl<'tcx> Visitor<'tcx> for SlotUses {
     }
 }
 
+// The state table knows the new contents of a resolved slot store.
+// Use that definition for lender labels only if the address cannot also
+// escape to an unmodelled writer. This never authorizes an oracle PASS.
+struct WriteUses {
+    pointer: Local,
+    sites: BTreeSet<Location>,
+    closed: bool,
+}
+
+impl<'tcx> Visitor<'tcx> for WriteUses {
+    fn visit_statement(&mut self, s: &Statement<'tcx>, at: Location) {
+        if !matches!(s.kind, StatementKind::FakeRead(..)) {
+            self.super_statement(s, at);
+        }
+    }
+    fn visit_place(&mut self, p: &Place<'tcx>, cx: PlaceContext, at: Location) {
+        if p.local == self.pointer && cx.is_use() && !self.sites.contains(&at) {
+            // A read of the pointee cannot change the slot.
+            self.closed &= p.is_indirect()
+                && (!cx.is_mutating_use() && !cx.is_address_of()
+                // Writing **p changes the referent, not the reference in *p.
+                || p.projection.starts_with(&[ProjectionElem::Deref, ProjectionElem::Deref]));
+        }
+    }
+}
+
+fn closed_write(b: &Body<'_>, slot: Local, borrow: Location, writes: &[Location]) -> bool {
+    let Some(s) = b[borrow.block].statements.get(borrow.statement_index) else {
+        return false;
+    };
+    let StatementKind::Assign(a) = &s.kind else {
+        return false;
+    };
+    if !matches!(a.1, Rvalue::Ref(_, BorrowKind::Mut {..}, p) if p.local == slot && !p.is_indirect())
+    {
+        return false;
+    }
+    let Some(pointer) = a.0.as_local() else {
+        return false;
+    };
+    // Follow only whole reborrows into a local, including the
+    // temporaries rustc passes to swap and replace. Check all their
+    // uses too. Never allow a returned pointer or an aggregate escape.
+    let mut todo = vec![(pointer, borrow)];
+    let mut seen = BTreeSet::new();
+    while let Some((pointer, def)) = todo.pop() {
+        if pointer == RETURN_PLACE || !seen.insert(pointer) {
+            return false;
+        }
+        let mut uses = WriteUses {
+            pointer,
+            sites: writes.iter().copied().collect(),
+            closed: true,
+        };
+        uses.sites.insert(def);
+        for (block, bb) in b.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in bb.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &s.kind else {
+                    continue;
+                };
+                if matches!(a.1,Rvalue::Ref(_,BorrowKind::Mut {..},p)
+                    if p.local == pointer && p.projection.as_slice()==[ProjectionElem::Deref])
+                {
+                    let Some(next) = a.0.as_local() else {
+                        return false;
+                    };
+                    let at = Location {
+                        block,
+                        statement_index,
+                    };
+                    uses.sites.insert(at);
+                    todo.push((next, at));
+                }
+            }
+        }
+        uses.visit_body(b);
+        if !uses.closed {
+            return false;
+        }
+    }
+    true
+}
+
 #[derive(Default)]
 pub(crate) struct References {
     // A read of the result field doesn't use this argument's loan.
@@ -45,7 +128,8 @@ pub(crate) struct References {
     pub replacements: Vec<Replacement>,
     // A mutable alias can supply a different input. Neither the result
     // nor its later read identifies which argument loan was installed.
-    unstable_inputs: BTreeSet<Local>,
+    pub exposure: crate::holders::Exposures,
+    pub exact_writes: BTreeSet<Local>,
     pub uncertain_stores: BTreeMap<Location, PlaceId>,
 }
 
@@ -61,6 +145,13 @@ pub(crate) struct Replacement {
 }
 
 impl References {
+    pub(crate) fn exposed(&self, m: &BodyModel, local: Local, at: Location) -> bool {
+        self.exposure
+            .at
+            .get(&local)
+            .is_some_and(|points| points.iter().any(|&p| m.exec_order.can_reach(p, at)))
+    }
+
     pub(crate) fn uncertain_result(&self, m: &BodyModel, holder: &PlaceId, at: Location) -> bool {
         self.uncertain_stores.iter().any(|(&store, p)| {
             p.local == holder.local
@@ -71,10 +162,21 @@ impl References {
 }
 
 impl Operands {
+    pub(crate) fn later_than_result(&self, m: &BodyModel, local: Local, issue: Location) -> bool {
+        self.unique(local).is_some_and(|d| {
+            self[&d].call && m.exec_order.dominates(d, issue) && !m.exec_order.can_reach(issue, d)
+        }) && !self.values().any(|e| {
+            e.dest
+                .as_ref()
+                .is_some_and(|p| p.local == local && !p.projection.is_empty())
+        })
+    }
+
     // After an indirect reassignment, the initial loan may still be
     // live in the region without being the reference the holder uses.
     pub(crate) fn exposed_input(&self, p: &PlaceId, issue: Location) -> bool {
-        self.references.unstable_inputs.contains(&p.local)
+        self.references.exposure.at.contains_key(&p.local)
+            && !self.references.uncertain_stores.is_empty()
             && self.get(&issue).and_then(|e| e.dest.as_ref()) == Some(p)
     }
 
@@ -94,7 +196,7 @@ impl Operands {
         tcx: TyCtxt<'tcx>,
         b: &Body<'tcx>,
         mut local: Local,
-        unstable: &mut BTreeSet<Local>,
+        exposure: &crate::holders::Exposures,
     ) -> Option<(BTreeSet<Location>, PlaceId)> {
         let mut issues = BTreeSet::new();
         let mut seen = BTreeSet::new();
@@ -102,11 +204,32 @@ impl Operands {
             // A single definition does not exclude a later store through
             // &mut local (including a store in another function). Require
             // this separately at *every* step, including coercion inputs.
-            if !stored_once(b, local) {
-                unstable.insert(local);
+            // The actual argument already includes exposures propagated
+            // through earlier copies. A later alias of the source cannot
+            // retroactively change an argument snapshot.
+            if seen.len() == 1 && exposure.at.contains_key(&local) {
                 return None;
             }
             let at = self.unique(local)?;
+            if local.index() <= b.arg_count
+                || self.values().any(|e| {
+                    e.dest
+                        .as_ref()
+                        .is_some_and(|p| p.local == local && !p.projection.is_empty())
+                })
+            {
+                return None;
+            }
+            let event = &self[&at];
+            if !event.call && event.aggregate.is_none() {
+                if let [(_, src, Kind::Copy | Kind::Move, Some(_))] = event.inputs.as_slice() {
+                    if !src.projection.is_empty() {
+                        return None;
+                    }
+                    local = src.local;
+                    continue;
+                }
+            }
             if let Some(arg) = direct_holders::std_deref_argument(tcx, b, at) {
                 local = arg.as_local()?;
                 continue;
@@ -115,7 +238,10 @@ impl Operands {
                 return None;
             };
             issues.insert(at);
-            if p.projection != [EndProjection::Deref] || p.local.index() <= b.arg_count {
+            if p.projection != [EndProjection::Deref]
+                || p.local.index() <= b.arg_count
+                || self.unique(p.local).is_none()
+            {
                 return Some((issues, p.clone()));
             }
             local = p.local;
@@ -128,8 +254,26 @@ impl Operands {
         tcx: TyCtxt<'tcx>,
         b: &Body<'tcx>,
     ) -> References {
-        let mut out = References::default();
+        let mut out = References {
+            exposure: crate::holders::Exposures::collect(tcx, b),
+            ..Default::default()
+        };
 
+        // The state table already has a definition at a resolved slot
+        // write (including mem::swap). Keep teaching that new definition.
+        // It cannot prove a winner or certify a read via region membership.
+        if !out.exposure.at.is_empty() {
+            let writes = crate::facts::slot_writes::slot_writes(tcx, b);
+            for (&local, sites) in &out.exposure.at {
+                let defs = writes.writing(local);
+                if sites.len() == 1
+                    && !defs.is_empty()
+                    && closed_write(b, local, *sites.first().unwrap(), &defs)
+                {
+                    out.exact_writes.insert(local);
+                }
+            }
+        }
         for (block, data) in b.basic_blocks.iter_enumerated() {
             let TerminatorKind::Call {
                 func,
@@ -161,7 +305,7 @@ impl Operands {
                     .count()
                     == 2
             {
-                if let Some(rep) = self.replacement(tcx, b, at, def) {
+                if let Some(rep) = self.replacement(tcx, b, at, def, &out.exposure) {
                     out.replacements.push(rep);
                 }
             }
@@ -171,13 +315,12 @@ impl Operands {
             if args.len() != 2 || !args.iter().all(|a| a.node.ty(b, tcx).is_ref()) {
                 continue;
             }
-            let mut unstable = BTreeSet::new();
-            let mut arg = |i: usize| {
+            let arg = |i: usize| {
                 self.argument(
                     tcx,
                     b,
                     args.get(i)?.node.place()?.as_local()?,
-                    &mut unstable,
+                    &out.exposure,
                 )
             };
             let (Some(x), Some(y)) = (arg(0), arg(1)) else {
@@ -187,7 +330,6 @@ impl Operands {
                     for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
                         if self.installed_call(store) == Some(at) {
                             if let Some(p) = &e.dest {
-                                out.unstable_inputs.extend(&unstable);
                                 out.uncertain_stores.insert(store, p.clone());
                             }
                         }
@@ -197,13 +339,40 @@ impl Operands {
             };
 
             if b.local_decls[dst].ty.is_ref() {
-                if let Some(i) = self.selection(tcx, b, def, [&x.1, &y.1]) {
+                let winner = self.selection(tcx, b, def, [&x.1, &y.1]);
+                for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
+                    if self.installed_call(store) != Some(at) {
+                        continue;
+                    }
+                    let Some(p) = &e.dest else { continue };
+                    if let Some(i) = winner {
+                        if self.values().filter(|e| e.dest.as_ref() == Some(p)).count() != 1 {
+                            continue;
+                        }
+                        let inputs = [&x.0, &y.0];
+                        for issue in inputs[1 - i].difference(inputs[i]) {
+                            out.other_input.insert((p.clone(), *issue));
+                        }
+                    } else {
+                        out.uncertain_stores.insert(store, p.clone());
+                    }
+                }
+                if let Some(i) = winner {
                     out.selections.insert(
                         at,
                         (tcx.item_name(def).to_string(), i, [&x.1, &y.1][i].local),
                     );
                 }
-            } else if x.1 == y.1 && stored_once(b, dst) {
+            } else if self.unique(dst) == Some(at)
+                && !out.exposure.at.contains_key(&dst)
+                && !self.values().any(|e| {
+                    e.dest
+                        .as_ref()
+                        .is_some_and(|p| p.local == dst && !p.projection.is_empty())
+                })
+            {
+                // The same definition may execute in each loop iteration.
+                // Require a fresh whole result and no other field writes.
                 let fields: BTreeSet<_> = self
                     .values()
                     .flat_map(|e| &e.inputs)
@@ -250,6 +419,7 @@ impl Operands {
         b: &Body<'tcx>,
         call: Location,
         def: rustc_hir::def_id::DefId,
+        exposure: &crate::holders::Exposures,
     ) -> Option<Replacement> {
         let callee = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
         if callee.basic_blocks.len() != 1
@@ -333,7 +503,7 @@ impl Operands {
         };
         let (untouched, first_stable) = slot(other)?;
         let (slot, second_stable) = slot(dest)?;
-        let (_, src) = self.argument(tcx, b, argument(source)?, &mut BTreeSet::new())?;
+        let (_, src) = self.argument(tcx, b, argument(source)?, exposure)?;
         let q = src.local;
         let (issue, target) = direct(q)?;
         let (_, init) = direct(slot)?;

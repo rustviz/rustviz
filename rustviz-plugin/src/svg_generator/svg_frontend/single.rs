@@ -4627,8 +4627,30 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                 return Some(text);
             }
         }
-        if let EndWhy::LastUse(h, _) = why {
-            if body.flow.references.other_input.contains(&(h.id(), issue)) {
+        if let EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) | EndWhy::Held(h) = why {
+            let refs = &body.flow.references;
+            let at = end.occurrence.at;
+            let local = h.id().local;
+            if body.flow.later_than_result(&body.model,local,issue) && !refs.exposure.at.contains_key(&local) {
+                return Some(format!("The borrow checker keeps this loan live until {}'s last use here. This loan began after the call returned.", shown_holder(&h.name)));
+            }
+            let direct_history = matches!(why, EndWhy::Held(_)) && table.loan(body.function,end.loan)
+                .is_some_and(|l| l.direct_holders.contains(&h.id()));
+            if refs.exposed(&body.model, local, at) && !direct_history
+                && !(matches!(why, EndWhy::LastUse(..)) && end.raw_slots.contains(&local))
+                && !refs.exact_writes.contains(&local) {
+                let holder = shown_holder(&h.name);
+                if matches!(why, EndWhy::Held(_)) {
+                    return Some(format!("The borrow checker includes this loan among the possible sources of {holder}."));
+                }
+                let when = match why {
+                    EndWhy::LastUsedAt(_, line) | EndWhy::LastUse(_, line) | EndWhy::Named(_, line) if *line != row =>
+                        format!("at L{line} on this path"),
+                    _ => "here".to_owned(),
+                };
+                return Some(format!("The borrow checker keeps this loan live until {holder}'s last use {when}, even if the reference in {holder} has changed."));
+            }
+            if !matches!(why, EndWhy::Held(_)) && refs.other_input.contains(&(h.id(), issue)) {
                 return Some(format!("The read of {} uses the other argument's reference. The borrow checker tracks both argument loans until here.", shown_holder(&h.name)));
             }
         }
@@ -8742,14 +8764,18 @@ fn field_keeper(body: &SingleBody, holder: &str, places: &[PlaceId], row: usize)
 
 /// tr2: how a lend names the reference `deref_store_targets` finds: "the
 /// reference stored in z through q", "… in an element of refs through el".
-fn deref_store_words(body: &SingleBody, holders: &[PlaceId], row: usize) -> Option<String> {
+fn deref_store_words(body: &SingleBody, holders: &[PlaceId], row: usize, indirect: bool) -> Option<String> {
     // A field reached through a reference is named by field_keeper. This
     // sentence describes replacing the whole referent, e.g. `*el = &t`.
     if !holders.iter().all(|p| p.projection.last() == Some(&crate::facts::EndProjection::Deref)) { return None; }
     let (base, targets) = deref_store_targets(body, holders, row)?;
     let owned: Vec<crate::facts::draw_model::ReferenceTarget> = targets.into_iter().cloned().collect();
     let labels = titles::reference_target_labels(&owned);
-    Some(format!("the reference stored in {} through {}", labels.into_iter().collect::<Vec<_>>().join(" or "), styled_name_html(&base)))
+    let label = labels.into_iter().collect::<Vec<_>>().join(" or ");
+    if indirect {
+        return Some(format!("the reference written through {} using the pointer in {label}", styled_name_html(&base)));
+    }
+    Some(format!("the reference stored in {label} through {}", styled_name_html(&base)))
 }
 
 /// txfix14: whether the data a stored reference refers to has been moved
@@ -8843,6 +8869,35 @@ fn stored_targets_within(body: &SingleBody, component: &crate::facts::schema::En
     out
 }
 
+// A span may cross an indirect write. Use the compiler points of
+// its observations, including the sites of a whole bracket.
+fn exposed_span(body: &SingleBody, local: rustc_middle::mir::Local, sites: &crate::facts::draw_model::SpanSites) -> bool {
+    if body.flow.references.exact_writes.contains(&local) {return false}
+    let Some(aliases) = body.flow.references.exposure.at.get(&local) else { return false };
+    sites.from.iter().chain(&sites.through).chain(&sites.to).any(|&id|
+        body.model.sites.resolved_point(id).is_none_or(|pt|
+            aliases.iter().any(|&at| body.model.exec_order.can_reach(at, pt))))
+}
+
+fn exposed_rows(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, rows: std::ops::Range<usize>) -> bool {
+    let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
+    typed.iter().any(|p| {
+        if body.flow.references.exact_writes.contains(&p.local) {return false}
+        let Some(aliases) = body.flow.references.exposure.at.get(&p.local) else {return false};
+        let Some(lane) = place.plan.lanes.get(leg) else {return true};
+        lane.spans.iter().filter(|s| s.from < rows.end && s.to > rows.start).any(|span|
+            rows.clone().filter_map(|row| span.cell_at(row)).any(|cell|
+                body.model.sites.resolved_point(cell.site).is_none_or(|pt|
+                    aliases.iter().any(|&at| body.model.exec_order.can_reach(at, pt)))))
+    })
+}
+
+fn uncertain_lender(rap: &ResourceAccessPoint, lenders: &BTreeSet<String>) -> String {
+    format!("{} may hold a {} reference to {} or to another target after a write through an alias",
+        styled_name_html(rap.name()), if rap.is_mutref() { "mutable" } else { "shared" },
+        lenders.iter().cloned().collect::<Vec<_>>().join(" or "))
+}
+
 fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, leg: &Leg, row: usize, through: usize) -> Option<String> {
     let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
     let mut clauses = Vec::new();
@@ -8868,6 +8923,9 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
         clauses.extend(stored.iter().map(|component| {
             let mut targets = titles::reference_target_labels(&component.targets);
             targets.extend(titles::reference_target_labels(&in_arms(component)));
+            if exposed_rows(body, place, leg, row..through) {
+                return format!("The reference stored in {} may refer to {} or to another target after a write through an alias", component.component.to_html(), targets.into_iter().collect::<Vec<_>>().join(" or "));
+            }
             // (txfix14: data moved out since the reference was stored,
             // `drop(z)`: the reference no longer refers to it; using it
             // would be an error, E0505.)
@@ -9872,6 +9930,7 @@ fn stroke_title_inner(
     let own_rows = rows.clone().any(|r| reference_contents_at(place, leg, r).is_some());
     let title = match (if own_rows { None } else { span_lenders(body, table, place, rap, leg, row, state) })
         .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)).or_else(observed) {
+        Some(lenders) if exposed_rows(body, place, leg, rows.clone()) => format!("{title}. {}", uncertain_lender(rap, &lenders)),
         Some(lenders) => format!("{title}. {}", titles::reference_lender_title(rap, &lenders)),
         // (A reference's stroke says which kind it is, REF.R1, where its
         // other clauses don't: "y is mutably borrowed by z" doesn't.)

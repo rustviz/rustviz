@@ -3218,7 +3218,14 @@ impl<'a> Ctx<'a> {
             Some(words) if named_holder => by.with_plain(" ").with(words),
             _ => by,
         };
-        let stored_through = (iterated.is_none() && copied.is_none()).then(|| deref_store_words(self.body, &self.body.model.arrow_records.iter().filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), b.row)).flatten();
+        let stored_through = (iterated.is_none() && copied.is_none()).then(|| {
+            let indirect = lend_loans.iter().any(|&id| self.table.loan(self.body.function, id)
+                .and_then(|l| l.issue).is_some_and(|at| self.body.flow.references.exposure.indirect.contains_key(&at)));
+            let holders = self.body.model.arrow_records.iter()
+                .filter(|r| r.loan.is_some_and(|id| lend_loans.contains(&id)) && arrow_row(&r.arrow) == b.row)
+                .filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>();
+            deref_store_words(self.body, &holders, b.row, indirect)
+        }).flatten();
         Some(LendByOut { lend_anns, by, said_iterator, copied: copied.cloned(), guard, keeper_via, stored_through })
     }
 
@@ -3267,7 +3274,19 @@ impl<'a> Ctx<'a> {
         let metas = &mut ds.metas;
         let lend_at = lines.len();
         let mut lend_through: Option<bool> = None;
-        if let Some(by) = stored_through {
+        // The address used to store a shared reference need not be
+        // the place receiving it. Name the write, not a guessed holder.
+        let indirect = lend_loans.iter().find_map(|&id| {
+            let at = self.table.loan(self.body.function, id)?.issue?;
+            let pointer = self.body.flow.references.exposure.indirect.get(&at)?;
+            self.body.model.place_wording(&PlaceId::local(*pointer))
+        });
+        if let Some(pointer) = indirect.filter(|_| stored_through.is_none() && !mutable && !self.rap.is_ref()) {
+            let what = if self.rap.holds_value() { "value" } else { "resource" };
+            let access = if self.interior_or_generic() { hm::shared_borrow_interior_clause(n) }
+                else { format!("{n} is read-only while the borrow is live") };
+            lines.push(format!("{n}'s {what} is immutably borrowed by the reference written through {}. {access}", styled_name_html(pointer)));
+        } else if let Some(by) = stored_through {
             if self.rap.is_ref() {
                 // A store through another reference can itself reborrow
                 // through several dereferences, just like a direct lend.
@@ -4359,7 +4378,9 @@ impl<'a> Ctx<'a> {
                     let subject = if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") };
                     let call_field = info.is_some_and(|i| i.via_call.iter().any(|p|
                         !p.projection.is_empty() && holder_places.contains(p)));
-                    let text = if call_field && referents == possible {
+                    let text = if holder_places.iter().any(|p| self.body.flow.references.exposed(&self.body.model, p.local, end.occurrence.at)) {
+                        format!("A write through an alias may have changed which reference {n} holds. The borrow checker stops tracking loans of {} through {n} here", possible.join(" and "))
+                    } else if call_field && referents == possible {
                         let installed = info.and_then(|i| i.issue).is_some_and(|issue|
                             self.body.flow.installs_call_loan(end.occurrence.at, issue));
                         let reference = if earlier && !installed { format!("the earlier reference in {n}") } else { n.clone() };
@@ -4510,7 +4531,13 @@ impl<'a> Ctx<'a> {
                 // (`let rb2 = &mut rb;` passes rb nothing: that end is
                 // `EndReason::BorrowedBy`, txfix13 item 5; intR46 removed
                 // txfix12's renderer-side copy of the same test.)
-                push_end_plain(&mut end_lines, format!("{n} stops using {what} after passing it to {to}; the borrow continues."));
+                let uncertain = self.place.locals.iter().any(|&l|
+                    self.body.flow.references.exposed(&self.body.model, l, end.occurrence.at));
+                push_end_plain(&mut end_lines, if uncertain {
+                    format!("{n} stops using {what} after passing it to {to} while the borrow checker still tracks the loan. A write through an alias may have changed which reference was passed.")
+                } else {
+                    format!("{n} stops using {what} after passing it to {to}; the borrow continues.")
+                });
             }
             // (txfix13 item 5: `let q = &mut z` borrows z itself; z keeps
             // its reference, and q can reach it, `**q`.)
@@ -4807,7 +4834,9 @@ impl<'a> Ctx<'a> {
                                 format!("{n} is no longer used on this path")
                             };
                             let continuation = goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default();
-                            if end.continuing.is_empty() && !end.continuing_iterator && end.later_continuing.is_empty() {
+                            let uncertain = end.continuing.iter().chain(&end.later_continuing).any(|p|
+                                self.body.flow.references.exposed(&self.body.model, p.id().local, end.occurrence.at));
+                            if uncertain || end.continuing.is_empty() && !end.continuing_iterator && end.later_continuing.is_empty() {
                                 format!("{subject}, but the borrow checker still tracks the borrow{continuation}")
                             } else {
                                 format!("{subject}, but the borrow goes on through another reference{continuation}")
@@ -5336,7 +5365,14 @@ impl<'a> Ctx<'a> {
                     // on some paths only, by MIR value flow (`if c {
                     // o3.inner = mk(&t3); }`): it held it on those paths.)
                     let partly = end.issued_on_some_paths && info.is_some_and(|i| i.source == LoanSource::Untracked) || held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
-                    push_end_plain(&mut end_lines, if partly { format!("{who} held this borrow on the paths that gave it this borrow.") }
+                    let uncertain = end.holders.iter().any(|h| {
+                        let p = h.place.id();
+                        self.body.flow.references.exposed(&self.body.model, p.local, end.occurrence.at)
+                            && !info.is_some_and(|l| l.direct_holders.contains(&p))
+                    });
+                    push_end_plain(&mut end_lines, if uncertain {
+                        format!("The borrow checker includes this loan among the possible sources of {who}.")
+                    } else if partly { format!("{who} held this borrow on the paths that gave it this borrow.") }
                         else { format!("{who} held this borrow.") });
                     if let (Some(reg), [h], Some((_, meta))) = (&self.body.claims, end.holders.as_slice(), end_lines.last_mut()) {
                         meta.tokens.push(reg.loan(&self.body.model, b, Some(end), end.loan, BorrowClaim::Held, h.place.id().local, &h.place.name));

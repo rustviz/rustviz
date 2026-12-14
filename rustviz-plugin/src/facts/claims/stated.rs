@@ -455,6 +455,10 @@ impl Registry {
             Loan(id, pred) => {
                 let l = f.loan_origin(id)?;
                 l.trace.place.as_ref()?;
+                if matches!(pred, fam1::P::Held | fam1::P::LastHolderUse | fam1::P::Stops)
+                    && self.transfers.references.exposure.at.contains_key(&q.local) {
+                    return None;
+                }
                 Some(solve(f, d, &loans::Check(l, q.local, pred), Budget::default()))
             }
             LastUse | SomeLastUse | OneLastUse => self.borrow(f, d, q),

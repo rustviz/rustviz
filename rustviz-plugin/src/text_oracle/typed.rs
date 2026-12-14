@@ -7,6 +7,8 @@ pub struct Mir {
     pub names: BTreeMap<u32, String>,
     pub guards: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
+    pub indirect: BTreeSet<Loc>,
+    pub exposed: BTreeMap<u32, BTreeSet<Loc>>,
     pub bools: BTreeSet<u32>,
     pub imaginary: BTreeMap<u32, u32>,
     pub steps: BTreeMap<Loc, Step>,
@@ -75,6 +77,12 @@ impl Mir {
                 self.id = Some(a);
                 self.args = b;
                 self.function = rest(f);
+            }
+            "Y" => {
+                self.indirect.insert((a, b));
+            }
+            "X" => {
+                self.exposed.entry(num(f.next().unwrap())).or_default().insert((a, b));
             }
             "T" => {
                 if b != 0 {

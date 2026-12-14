@@ -676,8 +676,10 @@ fn qualify_and_record_boundary_dot<'a>(
             if b.parent_store && lines.is_empty() {
                 slot_store.push((format!("{} is given {} reference", styled_name_html(rap.name()), if another { "another" } else { "a" }), LineMeta::default()));
             }
-            let title = titles::reference_lender_title(rap, &lenders);
-            let meta = if lenders.len() == 1 {
+            let exposed = b.at.is_some_and(|at| place.locals.iter().any(|&l|
+                body.flow.references.exposed(&body.model, l, at) && !body.flow.references.exact_writes.contains(&l)));
+            let title = if exposed { uncertain_lender(rap, &lenders) } else { titles::reference_lender_title(rap, &lenders) };
+            let meta = if lenders.len() == 1 && !exposed {
                 let target_html = lenders.first().unwrap().clone();
                 let initially_plain = match targets.as_slice() {
                     [t] if t.caller && !t.element && !t.within && t.reborrow.is_none() => Some(t.place.name.clone()),
@@ -699,7 +701,10 @@ fn qualify_and_record_boundary_dot<'a>(
                     Some(format!("Here {} returns the {arg} argument, {}", styled_name_html(callee), styled_name_html(&format!("&{name}"))))
                 });
             let candidates = b.at.is_some_and(|store| body.flow.references.uncertain_stores.contains_key(&store));
-            let title = if candidates && lenders.len() == 2 {
+            let title = if candidates && b.at.is_some_and(|store| body.flow.references.uncertain_stores.get(&store)
+                .is_some_and(|p| body.flow.references.exposed(&body.model, p.local, store))) {
+                format!("Both arguments are possible sources for {}. A write through an alias may have changed the input reference", styled_name_html(rap.name()))
+            } else if candidates && lenders.len() == 2 {
                 format!("The borrow checker considers {} possible sources for {}", lenders.iter().cloned().collect::<Vec<_>>().join(" and "), styled_name_html(rap.name()))
             } else { title };
             slot_store.push((choice.unwrap_or(title), meta));
@@ -2879,7 +2884,9 @@ fn draw_column_entry_and_exit_slants(
                         .then(|| reference_lenders_over(body, &vd.state_table, place, rap, &parent, *row..*row + 1, &body_cols)).flatten();
                     return match at_fork {
                         Some(ls) => {
-                            let lender = titles::reference_lender_title(rap, &ls);
+                            let lender = if exposed_rows(body,place,lane,*row..*row+1) {
+                                uncertain_lender(rap, &ls)
+                            } else { titles::reference_lender_title(rap, &ls) };
                             if own.contains(&lender) { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &own) }
                             else { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &format!("{}. {}", own.trim_end_matches('.'), crate::svg_generator::svg_frontend::statement::upper_first_plain(&lender))) }
                         }
@@ -3438,7 +3445,8 @@ fn flush_column_lines_and_runs(
         let mark = if recording { stroke_mark(true, body_ix, hash, &Leg::default(), source_line(r1), source_line(r2), None, None) } else { String::new() };
         if !plan_only {
             append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state,
-                lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &format!("{}{mark}", span_identity(body_ix, &sites)), &rctx.column_ids);
+                lenders.as_ref().map(|ls| if body.model.sites.places[place.place_ix.0 as usize].typed.iter()
+                    .any(|p| exposed_span(body, p.local, &sites)) { uncertain_lender(rap, ls) } else { titles::reference_lender_title(rap, ls) }).as_deref(), &format!("{}{mark}", span_identity(body_ix, &sites)), &rctx.column_ids);
         }
     };
     for (r1, y1, r2, y2, state, rows, sites) in std::mem::take(&mut trunk_runs) {

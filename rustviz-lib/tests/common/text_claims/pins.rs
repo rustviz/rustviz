@@ -1009,3 +1009,28 @@ fn unused_reference_requires_the_actual_store_and_region_cut() {
         assert_eq!((count.tested, count.failed), (expected, 0));
     }
 }
+
+#[test]
+fn alias_d_redirect_does_not_use_sibling_loan() {
+    // Recheck the old panel even when the renderer stops emitting it.
+    // _6 = &_3 (second = &init). _5 gets &_1 then the reborrow of &_2.
+    let src = include_str!("../../../../rustviz-plugin/tests/alias_d_redirect.rs");
+    let mut v = loan_record(5, "main", 5, "first", 3, 3, "bb0[16]", Some(("bb2[0]", "bb4[0]")),
+        "borrow.last_holder", "LastHolderUse", "first uses this borrow for the last time here.");
+    restrict(&mut v, "On the path inside this macro invocation that panics");
+    let result = run(src, &v, &panel(&v)).unwrap();
+    let count = &result.counts["borrow.last_holder"];
+    assert_eq!(count.skips.get("reference identity unproven"), Some(&1), "tested {}, skipped {:?}", count.tested, count.skips);
+}
+
+#[test]
+fn alias_d_loan_after_snapshot() {
+    // The second &_1 is issued in bb4, after the call returning _3.
+    // The store through &mut x cannot supply either field of _3.
+    let src = include_str!("../../../../rustviz-plugin/tests/alias_d_later.rs");
+    let v = loan_record(9, "main", 3, "d8", 1, 1, "bb4[9]", Some(("bb6[4]", "bb7[0]")),
+        "borrow.last_holder", "LastHolderUse", "d8 uses this borrow for the last time here.");
+    let result = run(src, &v, &panel(&v)).unwrap();
+    let count = &result.counts["borrow.last_holder"];
+    assert_eq!(count.skips.get("reference identity unproven"), Some(&1), "tested {}, skipped {:?}", count.tested, count.skips);
+}

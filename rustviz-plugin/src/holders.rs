@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "text_oracle/operands.rs"]
 mod operands;
+pub(crate) use operands::alias::Exposures;
 pub mod typed {
     use super::Loc;
     use std::collections::{BTreeMap, BTreeSet};

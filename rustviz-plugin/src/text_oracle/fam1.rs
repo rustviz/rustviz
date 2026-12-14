@@ -2901,3 +2901,106 @@ impl Visit {
         }
     }
 }
+
+// A live region includes loans of sibling slots. It is not proof of a
+// particular reference, even if the candidate binding itself was read.
+// Apply the veto after checking for independent counterexamples, so we
+// never turn an actual contradiction into a skip.
+pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record) -> bool {
+    let m = &g.b.mir;
+    let h = c.subject.binding;
+    let exposed = |l| {
+        m.exposed.get(&l).is_some_and(|sites| {
+            sites.iter().any(|&p| {
+                obs.iter().any(|o| {
+                    let at = o.start.at;
+                    p.0 == at.0 && p <= at
+                        || g.edges
+                            .get(&p.0)
+                            .is_some_and(|(_, edges)| edges.iter().any(|e| reaches(g, e.0, at.0, None)))
+                })
+            })
+        })
+    };
+    if c.template == "borrow.origin" && c.subject.issue.as_deref().and_then(witness::loc)
+        .is_some_and(|at| m.indirect.contains(&at)) {
+        return true;
+    }
+    if c.template == "borrow.continues" {
+        // A restriction ("stays borrowed") does not identify a holder.
+        // A handoff does. Its continuing slot can differ from h, which
+        // names the outgoing reference. Without an independent destination
+        // witness, reject a possibly exposed handoff anywhere on this path.
+        if r.text.contains("through another reference") {
+            return m.exposed.keys().copied().any(exposed);
+        }
+        return r.text.contains("after passing it to") && exposed(h);
+    }
+    if c.template.starts_with("last_use.") {
+        return m.refs.contains(&h) && exposed(h);
+    }
+    if !matches!(
+        c.template.as_str(),
+        "borrow.last_holder"
+            | "borrow.held"
+            | "borrow.stops"
+            | "borrow.received"
+            | "borrow.in_use"
+            | "borrow.end"
+            | "borrow.chain_origin"
+            | "borrow.origin"
+    ) {
+        return false;
+    }
+    let issue = c
+        .subject
+        .issue
+        .as_deref()
+        .and_then(witness::loc)
+        .and_then(|at| m.steps.get(&at));
+    let dst = issue.and_then(|s| s.dest.as_ref()).map(|d| d.0);
+    // The dedicated proofs for lifetime tracking, possible sources and
+    // no later access do not identify a runtime loan. Their exact wording
+    // and witnesses have already been checked by judge.
+    if let [o] = obs {
+        if c.template == "borrow.stops" && exposed_constant(g, h, o, &r.text).is_some() {
+            return false;
+        }
+        if matches!(c.template.as_str(), "borrow.held" | "borrow.end") {
+            if let Some(k) = c.subject.loan.filter(|k| g.b.borrows.contains_key(k)) {
+                if possible_source(g, o, h, k, r).is_some() {
+                    return false;
+                }
+            }
+        }
+    }
+    if matches!(c.template.as_str(),"borrow.last_holder" | "borrow.end") && m.names.get(&h).is_some_and(|n|
+        (r.text.starts_with("The borrow checker tracks ") || r.text.starts_with("If this borrow is selected, the borrow checker tracks "))
+            && r.text.ends_with(&format!("until {n}'s last use here."))
+        || r.text.ends_with(&format!("until the last use of the current reference in {n}, because the same lifetime also covered the earlier reference."))) {
+        return false;
+    }
+    // A later change of the source cannot change a snapshot. Exposures
+    // that can reach the copy have already propagated to its destination.
+    if exposed(h) || dst.is_some_and(exposed) {
+        return true;
+    }
+    if matches!(c.template.as_str(), "borrow.last_holder" | "borrow.held") {
+        if let Some(issue) = c.subject.issue.as_deref().and_then(witness::loc) {
+            let mut defs = m
+                .steps
+                .iter()
+                .filter(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == h));
+            if let Some((&def, s)) = defs.next() {
+                if s.local_call.is_some() && defs.next().is_none() && !reaches(g, issue.0, def.0, None) {
+                    return true;
+                }
+            }
+        }
+    }
+    // Lifetime ties between two parameters do not select the actual
+    // return value. An independent argument witness is required.
+    matches!(c.template.as_str(), "borrow.last_holder" | "borrow.held")
+        && dst != Some(h)
+        && counterexamples::installed_result(m, h)
+}

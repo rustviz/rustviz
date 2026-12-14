@@ -1,3 +1,5 @@
+#[path = "alias.rs"]
+pub(crate) mod alias;
 use rustc_middle::mir::{visit::*, *};
 use std::fmt::Write;
 
@@ -213,6 +215,15 @@ pub fn operands<'tcx>(
         body.arg_count,
         tcx.def_path_str(id)
     ));
+    let exposure = alias::Exposures::collect(tcx, body);
+    for at in exposure.indirect.keys() {
+        writeln!(p.0, "Y {} {}", at.block.index(), at.statement_index).unwrap();
+    }
+    for (l, sites) in exposure.at {
+        for at in sites {
+            writeln!(p.0, "X {} {} {}", at.block.index(), at.statement_index, l.index()).unwrap();
+        }
+    }
     for (l, d) in body.local_decls.iter_enumerated() {
         writeln!(
             p.0,
