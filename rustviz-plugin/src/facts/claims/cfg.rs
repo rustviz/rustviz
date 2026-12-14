@@ -31,12 +31,15 @@ pub(super) struct Block {
     pub steps: Arc<[Effect]>,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     pub returns: bool,
+    /// A diverging terminator accepted only in a body without a normal exit.
+    pub stub_end: bool,
+    pub call: bool,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
     /// Switch dependencies still observable at entry, before a kill.
     pub live: BTreeSet<Local>,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum Input {
     Scalar(Local),
     Tag(Local),
@@ -75,12 +78,18 @@ fn input(op: &Operand<'_>) -> Option<Input> {
 /// by a boolean switch. Normalize to (bits XOR sign) < limit.
 #[derive(Debug)]
 pub(super) struct Bound {
-    pub local: Local,
+    pub operand: Input,
     pub sign: u128,
     pub limit: u128,
     pub less: bool,
 }
-fn bound(body: &mir::Body<'_>, bb: BasicBlock, flag: Local) -> Option<Bound> {
+fn bound<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &mir::Body<'tcx>,
+    bb: BasicBlock,
+    flag: Local,
+    scalar: &mut impl FnMut(mir::Place<'tcx>) -> Option<Input>,
+) -> Option<Bound> {
     use mir::BinOp::*;
     let St::Assign(pair) = &body[bb].statements.last()?.kind else {
         return None;
@@ -91,15 +100,15 @@ fn bound(body: &mir::Body<'_>, bb: BasicBlock, flag: Local) -> Option<Bound> {
     let Rvalue::BinaryOp(op, args) = &pair.1 else {
         return None;
     };
-    let (local, value, reverse) = match (&args.0, &args.1) {
-        (Operand::Copy(p), c) => (p.as_local()?, input(c)?, false),
-        (c, Operand::Copy(p)) => (p.as_local()?, input(c)?, true),
+    let (place, value, reverse) = match (&args.0, &args.1) {
+        (Operand::Copy(p), c) => (*p, input(c)?, false),
+        (c, Operand::Copy(p)) => (*p, input(c)?, true),
         _ => return None,
     };
     let Input::Literal(n) = value else {
         return None;
     };
-    let sign = match body.local_decls[local].ty.kind() {
+    let sign = match place.ty(&body.local_decls, tcx).ty.kind() {
         ty::Int(ty::IntTy::I8) => 128,
         ty::Uint(ty::UintTy::U8) | ty::Char => 0,
         _ => return None,
@@ -111,7 +120,7 @@ fn bound(body: &mir::Body<'_>, bb: BasicBlock, flag: Local) -> Option<Bound> {
         (Ge, false) | (Le, true) => (false, false),
         _ => return None,
     };
-    Some(Bound { local, sign, limit: (n ^ sign) + u128::from(inclusive), less })
+    Some(Bound { operand: scalar(place)?, sign, limit: (n ^ sign) + u128::from(inclusive), less })
 }
 
 /// The switch operand and its whole-local copy/discriminant sources form a
@@ -121,7 +130,9 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
     // Borrowck locals contain inference regions. They are irrelevant
     // to inhabitedness and cannot enter a stable-hashed rustc query.
     let variants = |t: ty::Ty<'tcx>| -> Option<Arc<[u128]>> {
-        let ty::Adt(def, args) = *tcx.erase_and_anonymize_regions(t).kind() else { return None };
+        let ty::Adt(def, args) = *tcx.erase_and_anonymize_regions(t).kind() else {
+            return None;
+        };
         if !def.is_enum() {
             return None;
         }
@@ -135,6 +146,11 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
         )
     };
     let mut projected = vec![];
+    // Intern exact MIR places only for adjacent range comparisons. No
+    // projected identity enters the copy or discriminant equivalence classes.
+    let mut fields = std::collections::HashMap::new();
+    let bytes: Arc<[u128]> = (0..=255).collect();
+    let mut char_fields = vec![];
     let mut excluded = BTreeSet::new();
     let mut bounds = BTreeMap::new();
     // One representative per equivalence class of char tests. Split
@@ -183,19 +199,38 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
         let mut switch = None;
         let edges: Vec<_> = match &term.kind {
             Term::SwitchInt { discr, targets } => {
-                switch = input(discr);
+                let mut scalar = |p: mir::Place<'tcx>| {
+                    if let Some(l) = p.as_local() {
+                        return Some(Input::Scalar(l));
+                    }
+                    let domain = match p.ty(&body.local_decls, tcx).ty.kind() {
+                        ty::Bool => Arc::from([0, 1]),
+                        ty::Uint(ty::UintTy::U8) | ty::Int(ty::IntTy::I8) => bytes.clone(),
+                        ty::Char => Arc::from([]), // filled after collecting all split points
+                        _ => return None,
+                    };
+                    Some(Input::Projected(*fields.entry(p).or_insert_with(|| {
+                        if domain.is_empty() {
+                            char_fields.push(projected.len());
+                        }
+                        projected.push(domain);
+                        projected.len() - 1
+                    })))
+                };
+                switch = input(discr).or_else(|| scalar(discr.place()?));
+                if discr.ty(&body.local_decls, tcx).is_char() {
+                    for (v, _) in targets.iter() {
+                        chars.extend([v, v + 1]);
+                    }
+                }
                 if let Some(Input::Scalar(l)) = switch {
                     tracked.insert(l);
-                    if body.local_decls[l].ty.is_char() {
-                        for (v, _) in targets.iter() {
-                            chars.extend([v, v + 1]);
+                    if let Some(test) = bound(tcx, body, bb, l, &mut scalar) {
+                        if let Input::Scalar(local) = test.operand {
+                            tracked.insert(local);
                         }
-                    }
-                    if let Some(test) = bound(body, bb, l) {
-                        tracked.insert(test.local);
-                        if body.local_decls[test.local].ty.is_char() {
-                            chars.insert(test.limit);
-                        }
+                        // Redundant byte split points are harmless.
+                        chars.insert(test.limit);
                         bounds.insert(bb, test);
                     }
                 }
@@ -228,7 +263,17 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                 .collect();
             let cases = edges.iter().filter_map(|(v, _)| if let Case(x) = v { Some(*x) } else { None }).collect();
             graph.push(Block {
-                returns: matches!(term.kind, Term::Return),
+                returns: matches!(term.kind, Term::Return)
+                    || matches!(term.kind, Term::TailCall { .. }) && !body.return_ty().is_never(),
+                stub_end: i == 0
+                    && match term.kind {
+                        Term::Call { target: None, destination, .. } => {
+                            destination.ty(&body.local_decls, tcx).ty.is_never()
+                        }
+                        Term::TailCall { .. } => body.return_ty().is_never(),
+                        _ => false,
+                    },
+                call: matches!(term.kind, Term::Call { .. }),
                 steps: steps.clone(),
                 exits,
                 switch,
@@ -254,8 +299,10 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
     let empty = body
         .args_iter()
         .any(|l| tcx.erase_and_anonymize_regions(body.local_decls[l].ty).is_privately_uninhabited(tcx, env));
-    let bytes: Arc<[u128]> = (0..=255).collect();
     let scalars: Arc<[u128]> = chars.into_iter().filter(|&n| char::from_u32(n as u32).is_some()).collect();
+    for i in char_fields {
+        projected[i] = scalars.clone();
+    }
     let tags = tracked
         .iter()
         .filter_map(|&l| {
@@ -270,6 +317,23 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
         .collect();
     tracked.retain(|l| !excluded.contains(l));
     let [mut runtime, borrowck] = blocks;
+    // Decide the exception once for the whole real CFG, never per
+    // observation or suffix. A returning tail call is also a normal exit.
+    if runtime.iter().any(|b| b.stub_end) {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![mir::START_BLOCK];
+        while let Some(bb) = todo.pop() {
+            if seen.insert(bb) {
+                if runtime[bb.index()].returns {
+                    for block in &mut runtime {
+                        block.stub_end = false;
+                    }
+                    break;
+                }
+                todo.extend(runtime[bb.index()].exits.iter().map(|e| e.1));
+            }
+        }
+    }
     // Compute backwards through copies as well as around loops. The
     // switch reads its operand before a move kills it.
     loop {
@@ -278,8 +342,8 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             let b = &runtime[i];
             let mut live: BTreeSet<_> =
                 b.exits.iter().flat_map(|(_, t)| runtime[t.index()].live.iter().copied()).collect();
-            if let Some(test) = bounds.get(&BasicBlock::from_usize(i)) {
-                live.insert(test.local);
+            if let Some(Bound { operand: Input::Scalar(l), .. }) = bounds.get(&BasicBlock::from_usize(i)) {
+                live.insert(*l);
             }
             for (j, e) in b.steps.iter().enumerate().rev() {
                 let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v));

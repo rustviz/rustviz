@@ -99,7 +99,7 @@ pub enum MarkWitness {
     /// on the place. Needed when paths merge before the target.
     Route {
         from: SegmentPoint,
-        avoid: BTreeSet<Location>,
+        avoid: BTreeSet<SegmentPoint>,
         at: Cut,
     },
 }
@@ -108,7 +108,10 @@ pub enum MarkWitness {
 /// A loop with a reachable exit eventually exits. Infinite traces supply
 /// neither evidence nor uncertainty. No path continues past a call without
 /// a return edge or a loop without an exit. This is not an arithmetic
-/// termination proof. Borrowck retains its own pending-cycle semantics.
+/// termination proof. Return and returning TailCall are normal ends.
+/// Only when neither is reachable in the real CFG, a terminal call
+/// returning ! also ends a path, without an AfterNormal notification.
+/// Borrowck retains its own pending-cycle semantics.
 ///
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary
 /// edges and MIR unwind successors into cleanup, including paths ending
@@ -161,27 +164,90 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
         _ => None,
     }
 }
-fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
-    use SegmentPoint::*;
+fn effect(model: &BodyModel, id: SiteId) -> Option<&super::draw_model::EffectId> {
+    match model.sites.get(id).origin {
+        SiteOrigin::Effect { effect, .. }
+        | SiteOrigin::Structural {
+            effect: Some(effect), ..
+        } => Some(&model.effect_ids.get(effect.0 as usize)?.0),
+        _ => None,
+    }
+}
+/// Single source of dot homes. Even a non-effect Before sample has
+/// its output after successful execution. A stroke runs from exactly
+/// DotOutput(from) to DotInput(to), with other inputs as competitors.
+fn dots(model: &BodyModel, id: SiteId) -> Option<[Cut; 3]> {
+    use super::draw_model::EffectKind;
+    use Cut::*;
     let p = point(model, id)?;
-    let effect = matches!(
-        model.sites.get(id).origin,
-        SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }
-    );
-    Some(match p {
-        After(l) => Cut::AfterNormal(l),
-        Before(l) if effect && out => Cut::AfterNormal(l),
-        Before(l) => Cut::Before(l),
-        Edge { from, .. } if effect && !out => Cut::Before(from),
-        Edge { from, to } => Cut::OnEdge(from, to),
-    })
+    let e = effect(model, id);
+    let (at, out) = match p {
+        SegmentPoint::After(l) => return Some([AfterNormal(l); 3]),
+        SegmentPoint::Before(l) => (l, AfterNormal(l)),
+        SegmentPoint::Edge { from, to } => {
+            let edge = OnEdge(from, to);
+            if e.is_none_or(|e| matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd)) {
+                return Some([edge; 3]);
+            }
+            (from, edge)
+        }
+    };
+    // MIR Call writes its destination only on success. An Init can
+    // lack occurrence.successor even when the call has an unwind edge.
+    let result = e.is_some_and(|e| e.role == EffectKind::Init)
+        && model.arrival_cfgs[View::Borrowck as usize].as_ref().is_some_and(|cfg| {
+            let b = cfg.0.block(at);
+            b.call && at.statement_index + 1 == b.steps.len()
+        });
+    Some([Before(at), if result { out } else { At(at) }, out])
+}
+fn boundary(model: &BodyModel, id: SiteId, out: bool) -> Option<Cut> {
+    Some(dots(model, id)?[if out { 2 } else { 0 }])
+}
+fn witness_at(c: Cut) -> MarkWitness {
+    match c {
+        Cut::OnEdge(a, b) => MarkWitness::Edge(a, b),
+        _ => MarkWitness::Point(c),
+    }
+}
+/// The source supersedes a coincident effect. An edge release is
+/// later than After(from), but coincides with an Edge source/target.
+/// An effect at the receiving instruction is still ahead of that edge.
+fn route_step(
+    start: SegmentPoint,
+    stops: &BTreeSet<SegmentPoint>,
+    target: Cut,
+    on: bool,
+    at: Location,
+    value: BranchValue,
+    to: Location,
+) -> bool {
+    use SegmentPoint::*;
+    let edge = Edge { from: at, to };
+    if start == edge {
+        return true;
+    }
+    if stops.contains(&edge) && target != Cut::OnEdge(at, to) {
+        return false;
+    }
+    let normal = value.normal();
+    if start == After(at) && normal {
+        return true;
+    }
+    if normal && stops.contains(&After(at)) {
+        return false;
+    }
+    start == Before(at) || on && at != target.at() && !stops.contains(&Before(at))
 }
 /// Follow the source until the next effect on this place or the target.
 /// Propagate both possibilities, including paths bypassing the source.
 /// An incoming edge shared after a merge needs the extra path condition.
 fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<MarkWitness> {
     use SegmentPoint::*;
-    let start = point(model, source)?;
+    let start = match point(model, source)? {
+        Before(l) if dots(model, source)?[1] == Cut::AfterNormal(l) => After(l),
+        p => p,
+    };
     let dst = target.at();
     let src = match start {
         Before(l) | After(l) => l,
@@ -200,13 +266,12 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
         .sites
         .of_place(model.sites.get(source).place)
         .filter_map(|s| {
-            if let SiteOrigin::Effect { effect, .. } = s.origin {
-                let at = model.effect_ids[effect.0 as usize].0.occurrence.at;
-                if at != src && at != dst {
-                    return Some(at);
-                }
-            }
-            None
+            effect(model, s.id)?;
+            Some(match dots(model, s.id)?[1] {
+                Cut::OnEdge(from, to) => Edge { from, to },
+                Cut::AfterNormal(l) => After(l),
+                Cut::Before(l) | Cut::At(l) => Before(l),
+            })
         })
         .collect();
     let mut todo = vec![(rustc_middle::mir::START_BLOCK.start_location(), false)];
@@ -217,12 +282,7 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
             continue;
         }
         for (value, to) in cfg.successors(at) {
-            let selected = match start {
-                Edge { from, to: next } => at == from && to == next,
-                Before(l) => at == l,
-                After(l) => at == l && value.normal(),
-            };
-            let live = selected || on && at != dst && !stops.contains(&at);
+            let live = route_step(start, &stops, target, on, at, value, to);
             if to == dst && target.incoming().is_none_or(|l| l == at) {
                 reaches[live as usize].insert(at);
             }
@@ -247,41 +307,12 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
     }
 }
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
-    use super::draw_model::EffectKind;
     use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
     use MarkRef::*;
-    use SegmentPoint::*;
     Some(match mark {
-        DotInput(s) | DotEffect(s) | DotOutput(s) => match point(model, s)? {
-            Edge { from, to } => match (&model.sites.get(s).origin, mark) {
-                (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotInput(_)) => {
-                    MarkWitness::Point(Cut::Before(from))
-                }
-                (
-                    SiteOrigin::Effect { effect, .. }
-                    | SiteOrigin::Structural {
-                        effect: Some(effect), ..
-                    },
-                    DotEffect(_),
-                ) if matches!(
-                    model.effect_ids[effect.0 as usize].0.role,
-                    EffectKind::BorrowEnd | EffectKind::HoldEnd
-                ) =>
-                {
-                    MarkWitness::Edge(from, to)
-                }
-                (SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }, DotEffect(_)) => {
-                    MarkWitness::Point(Cut::At(from))
-                }
-                _ => MarkWitness::Edge(from, to),
-            },
-            After(l) => MarkWitness::Point(Cut::AfterNormal(l)),
-            Before(l) => MarkWitness::Point(match mark {
-                DotInput(_) => Cut::Before(l),
-                DotOutput(_) => Cut::AfterNormal(l),
-                _ => Cut::At(l),
-            }),
-        },
+        DotInput(s) => witness_at(boundary(model, s, false)?),
+        DotEffect(s) => witness_at(dots(model, s)?[1]),
+        DotOutput(s) => witness_at(boundary(model, s, true)?),
         Arrival { site, incoming } => {
             let e = model.sites.edges.get(incoming.0 as usize)?;
             if e.to != site || e.role == FlowRole::Derived {
@@ -289,14 +320,10 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             }
             let target = boundary(model, site, false)?;
             if e.role == FlowRole::Within {
-                if matches!(model.sites.get(site).origin, SiteOrigin::Effect { .. }) {
-                    // The effect owns the occurrence. An input move happens
-                    // at the call, a release can belong to just one exit.
+                if effect(model, site).is_some() {
                     locate(model, DotEffect(site), view)?
-                } else if let Cut::OnEdge(a, b) = target {
-                    MarkWitness::Edge(a, b)
                 } else {
-                    MarkWitness::Point(target)
+                    witness_at(target)
                 }
             } else {
                 arrival(model, model.arrival_cfgs[view as usize].as_ref()?, e.from, target)?
@@ -443,6 +470,9 @@ pub type BitSet = BTreeSet<usize>;
 pub struct Support {
     pub atoms: Vec<Atom>,
     pub yes: BitSet,
+    /// Both verdicts are possible in the modeled control flow. This
+    /// licenses only “may”, never “on some runs” or a concrete example.
+    /// Borrowck speaks only through checker_asserts.
     pub maybe: BitSet,
     pub no: BitSet,
     pub unknown: BitSet,
@@ -461,6 +491,11 @@ pub struct Support {
 /// Maximum interned nodes and total queued suffixes per observation.
 /// Includes root labels and duplicate enqueue attempts. On label
 /// overflow the entire observation is unknown, without a partial split.
+/// With fewer nodes than the default, Runtime uses the bounded product
+/// alone. Otherwise a separate completion index (default node allowance,
+/// charged per MIR step and exit) can prune dead suffixes and settle
+/// sticky answers early. Index overflow falls back to the same product.
+/// Thus a tighter budget can lose precision even on a short prefix.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub nodes: usize,
@@ -503,7 +538,7 @@ pub enum Step<S> {
 ///   (the current location), at Before/At as the predecessor if retained.
 /// * Gate verdicts on phase. A Yes/No in Before sticks to every later
 ///   selection. Neither verdict can establish that a span qualifies.
-/// * Keep at_end invariant around every pending selected cycle. Debug
+/// * In Borrowck keep at_end invariant around pending selected cycles. Debug
 ///   builds assert this. Borrowck uses it as the cycle verdict.
 /// * Request incoming edges via needs_via on the post-step state, before
 ///   the successor is interned, including for pending call destinations.
@@ -664,15 +699,14 @@ impl Predicate {
         }
     }
 }
-/// Missing providers give no evidence. An empty slot_referents result
-/// means unresolved, never a proof that the slot has no referent. There
-/// is no PlaceId for an unknown target. Do not invent a self-reference.
+/// Missing providers give no evidence. For slot_referents, None means
+/// unresolved and Some(vec![]) means there is no referent.
 pub struct ClaimProviders {
     pub transfer_support: fn(&BodyFacts, &BodyModel, TransferId, MarkRef, View) -> Support,
     pub transfer_provenance: fn(&BodyFacts, &BodyModel, TransferId) -> (Subject, Subject, Vec<Evidence>),
     /// The model supplies the body id and the number of incoming observations.
     pub binding_visible: fn(&BodyFacts, &BodyModel, Local, MarkRef, View) -> Support,
-    pub slot_referents: fn(&BodyFacts, &BodyModel, PlaceId, MarkRef, View) -> Vec<(PlaceId, Support)>,
+    pub slot_referents: fn(&BodyFacts, &BodyModel, PlaceId, MarkRef, View) -> Option<Vec<(PlaceId, Support)>>,
 }
 impl Default for ClaimProviders {
     fn default() -> Self {
@@ -680,7 +714,7 @@ impl Default for ClaimProviders {
             transfer_support: |f, m, _, mark, v| Support::missing(&domain(f, m, mark, v, Window::At)),
             transfer_provenance: |_, _, _| (Subject::Unknown, Subject::Unknown, vec![]),
             binding_visible: |f, m, _, mark, v| Support::missing(&domain(f, m, mark, v, Window::At)),
-            slot_referents: |_, _, _, _, _| vec![],
+            slot_referents: |_, _, _, _, _| None,
         }
     }
 }

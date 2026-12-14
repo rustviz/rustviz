@@ -618,7 +618,7 @@ fn model_witnesses() {
             assert_eq!(witness(&model, stroke).1, MarkWitness::Union(vec![]));
             assert_eq!(
                 endpoint_span(&model, first, second),
-                MarkWitness::Span { from: vec![Cut::Before(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
+                MarkWitness::Span { from: vec![Cut::AfterNormal(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
             );
             let (i, at) = model.arrow_records.iter().enumerate().find_map(|(i, r)| Some((i, r.at?))).unwrap();
             assert_eq!(witness(&model, MarkRef::Arrow(ArrowId(i as u32))).1, MarkWitness::Edge(loc(0, 1), loc(1, 0)));
@@ -662,4 +662,5 @@ mod round3;
 mod round4;
 mod round5;
 mod round6;
+mod round7;
 mod traces;

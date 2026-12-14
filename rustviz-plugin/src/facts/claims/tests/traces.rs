@@ -27,10 +27,18 @@ impl Action {
         self.write == Some(l) || self.outputs.contains(&l)
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Value {
     Bits(u128),
     Source(Local),
+    Load(usize, Scalar),
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Scalar {
+    Bool,
+    Byte,
+    Signed,
+    Char,
 }
 
 impl<'tcx> Visitor<'tcx> for Action {
@@ -83,11 +91,12 @@ fn operand(op: &Operand<'_>) -> Option<Value> {
 pub(super) struct Block {
     pub len: usize,
     pub returns: bool,
+    pub stub_end: bool,
     pub cleanup: bool,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     test: Option<Value>,
     cases: Vec<u128>,
-    compare: Option<(Local, mir::BinOp, u128, bool)>,
+    compare: Option<(Value, mir::BinOp, u128, bool)>,
 }
 pub(super) struct Graph {
     pub blocks: Vec<Block>,
@@ -143,6 +152,29 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     let mut actions = BTreeMap::new();
     let mut excluded = BTreeSet::new();
     let mut blocks = vec![];
+    let mut loads = Vec::new();
+    let mut load = |p: mir::Place<'tcx>| {
+        if let Some(l) = p.as_local() {
+            return Some(Value::Source(l));
+        }
+        let t = p.ty(&body.local_decls, tcx).ty;
+        let kind = if t.is_char() {
+            Scalar::Char
+        } else if t.is_bool() {
+            Scalar::Bool
+        } else if t == tcx.types.i8 {
+            Scalar::Signed
+        } else if t == tcx.types.u8 {
+            Scalar::Byte
+        } else {
+            return None;
+        };
+        let id = loads.iter().position(|q| *q == p).unwrap_or_else(|| {
+            loads.push(p);
+            loads.len() - 1
+        });
+        Some(Value::Load(id, kind))
+    };
     for (bb, b) in body.basic_blocks.iter_enumerated() {
         for (i, s) in b.statements.iter().enumerate() {
             let at = loc(bb.index(), i);
@@ -208,7 +240,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         }
         actions.insert(at, a);
         let mut block = Block {
-            returns: matches!(term.kind, Term::Return),
+            returns: match term.kind {
+                Term::Return => true,
+                Term::TailCall { .. } => !body.local_decls[mir::RETURN_PLACE].ty.is_never(),
+                _ => false,
+            },
+            stub_end: false,
             cleanup: b.is_cleanup,
             len: at.statement_index + 1,
             exits: vec![],
@@ -217,7 +254,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             test: None,
         };
         if let Term::SwitchInt { discr, targets } = &term.kind {
-            block.test = operand(discr);
+            block.test = operand(discr).or_else(|| load(discr.place()?));
             if let (Some(Value::Source(flag)), Some(st)) = (block.test, b.statements.last()) {
                 if let St::Assign(pair) = &st.kind {
                     if let Rvalue::BinaryOp(op, args) = &pair.1 {
@@ -225,8 +262,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                             && matches!(op, mir::BinOp::Le | mir::BinOp::Lt | mir::BinOp::Ge | mir::BinOp::Gt)
                         {
                             block.compare = match (&args.0, &args.1) {
-                                (Operand::Copy(x), c) => x.as_local().zip(operand(c)).map(|(x, c)| (x, c, false)),
-                                (c, Operand::Copy(x)) => x.as_local().zip(operand(c)).map(|(x, c)| (x, c, true)),
+                                (Operand::Copy(x), c) => load(*x).zip(operand(c)).map(|(x, c)| (x, c, false)),
+                                (c, Operand::Copy(x)) => load(*x).zip(operand(c)).map(|(x, c)| (x, c, true)),
                                 _ => None,
                             }
                             .and_then(|(l, v, rev)| {
@@ -279,6 +316,17 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                 prev[t.index()].push(b);
                 todo.push(t)
             }
+        }
+    }
+    if view == View::Runtime && !reachable.iter().any(|b| blocks[b.index()].returns) {
+        for &bb in &reachable {
+            let block = &mut blocks[bb.index()];
+            block.stub_end = block.exits.is_empty()
+                && match body[bb].terminator().kind {
+                    Term::Call { destination, .. } => destination.ty(&body.local_decls, tcx).ty.is_never(),
+                    Term::TailCall { .. } => true,
+                    _ => false,
+                };
         }
     }
     let mut dom = vec![reachable.clone(); blocks.len()];
@@ -339,7 +387,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     // rv3_facts_review_1854) cannot prevent repetition of a control path.
     let mut relevant = BTreeSet::new();
     let mut pending: Vec<_> = blocks.iter().filter_map(|b| b.test).collect();
-    pending.extend(blocks.iter().filter_map(|b| b.compare.map(|c| Value::Source(c.0))));
+    pending.extend(blocks.iter().filter_map(|b| b.compare.map(|c| c.0)));
     while let Some(v) = pending.pop() {
         if let Value::Source(k) = v {
             if relevant.insert(k) {
@@ -357,6 +405,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
 pub(super) struct Env {
     slots: BTreeMap<Local, usize>,
     symbols: Vec<Constraint>,
+    comparison: Option<(Value, Constraint)>,
 }
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Constraint {
@@ -391,9 +440,13 @@ impl Env {
             }
         }
         self.symbols.push(Constraint {
-            chars: matches!(v,Value::Source(l) if g.characters.contains(&l)).then_some((0, 0x110000)),
+            chars: (matches!(v,Value::Source(l) if g.characters.contains(&l))
+                || matches!(v, Value::Load(_, Scalar::Char)))
+            .then_some((0, 0x110000)),
             possible: match v {
                 Value::Source(l) => g.finite.get(&l).cloned(),
+                Value::Load(_, Scalar::Bool) => Some(BTreeSet::from([0, 1])),
+                Value::Load(_, Scalar::Byte | Scalar::Signed) => Some((0..256).collect()),
                 _ => None,
             },
             exact: if let Value::Bits(n) = v { Some(n) } else { None },
@@ -407,6 +460,9 @@ impl Env {
         }
         let mut env = self.clone();
         let b = &g.blocks[bb.index()];
+        // Preserve just the previous comparison across a block
+        // containing only the next compare and its switch.
+        let previous = env.comparison.take().filter(|_| b.len == 2);
         for i in 0..b.len {
             let a = &g.actions[&loc(bb.index(), i)];
             let rhs = a.set.map(|v| env.symbol(g, v)).or_else(|| {
@@ -435,9 +491,14 @@ impl Env {
                 if let Some((l, op, n, rev)) = b.compare {
                     use mir::BinOp::*;
                     let truth = c.exact.or_else(|| c.possible.as_ref()?.first().copied())? != 0;
-                    let x = env.symbol(g, Value::Source(l));
+                    let x = env.symbol(g, l);
                     let x = &mut env.symbols[x];
-                    if g.characters.contains(&l) {
+                    if let Some((_, prior)) = previous.as_ref().filter(|(p, _)| *p == l) {
+                        *x = prior.clone();
+                    }
+                    if matches!(l, Value::Source(k) if g.characters.contains(&k))
+                        || matches!(l, Value::Load(_, Scalar::Char))
+                    {
                         let (lo, hi) = x.chars.get_or_insert((0, 0x110000));
                         let upper = matches!(op, Lt | Le) ^ rev;
                         let closed = matches!(op, Le | Ge);
@@ -448,7 +509,9 @@ impl Env {
                         }
                     } else if let Some(opts) = &mut x.possible {
                         let num = |n: u128| {
-                            if g.signed.contains(&l) {
+                            if matches!(l,Value::Source(k) if g.signed.contains(&k))
+                                || matches!(l, Value::Load(_, Scalar::Signed))
+                            {
                                 n as i8 as i16
                             } else {
                                 n as i16
@@ -464,6 +527,9 @@ impl Env {
                                 _ => unreachable!(),
                             }) == truth
                         });
+                    }
+                    if matches!(l, Value::Load(..)) || matches!(l, Value::Source(k) if g.excluded.contains(&k)) {
+                        env.comparison = Some((l, x.clone()));
                     }
                     if !x.viable() {
                         return None;
@@ -484,7 +550,7 @@ impl Env {
                 }
             }
         }
-        let mut canonical = Self::default();
+        let mut canonical = Self { comparison: env.comparison, ..Self::default() };
         let mut ids = BTreeMap::new();
         for (k, id) in env.slots {
             if !g.relevant.contains(&k) {

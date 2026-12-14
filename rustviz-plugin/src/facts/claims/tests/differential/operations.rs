@@ -193,10 +193,10 @@ pub(super) fn audit(f: &BodyFacts, g: &Graph, paths: &[Path], entry: &Domain, st
         names
             .into_iter()
             .flat_map(|gs| {
-                kinds.iter().enumerate().map(move |(index, pred)| {
+                kinds.iter().map(move |pred| {
                     let prefix = s.can_name(pred, &gs, false);
                     let complement = s.can_name(pred, &gs, true);
-                    if index >= 2 && g.view == View::Borrowck {
+                    if g.view == View::Borrowck {
                         assert!(!prefix && !complement)
                     }
                     (prefix, complement, gs.clone())

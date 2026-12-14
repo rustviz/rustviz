@@ -155,8 +155,8 @@ pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &
                 {
                     continue;
                 }
-                if let Route { from, avoid, .. } = &d.witness {
-                    if !on_route(p, i, *from, avoid) {
+                if let Route { from, avoid, at } = &d.witness {
+                    if !on_route(p, i, *from, avoid, *at) {
                         continue;
                     }
                 }
@@ -184,7 +184,7 @@ pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &
 
 /// Derive expected boundaries directly from the arena. A stand-alone
 /// sample already carries a side; an effect has a separate successful exit.
-fn site(m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]> {
+fn site(access: &Accesses, m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]> {
     let origin = &m.sites.get(s).origin;
     let instruction = |l, output| [Point(Cut::Before(l)), Point(Cut::At(l)), output];
     let p = match *origin {
@@ -197,6 +197,9 @@ fn site(m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]> {
             let mut cuts = instruction(o.at, o.successor.map_or(Point(Cut::AfterNormal(o.at)), |to| Edge(o.at, to)));
             use crate::facts::draw_model::EffectKind;
             if o.successor.is_some() && matches!(effect.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) {
+                return Some(std::array::from_fn(|_| cuts[2].clone()));
+            }
+            if effect.role == EffectKind::Init && access[&o.at].call {
                 cuts[1] = cuts[2].clone()
             }
             return Some(cuts);
@@ -227,17 +230,31 @@ pub(super) fn arrow(r: &crate::facts::draw_model::ArrowRecord, w: &MarkWitness) 
         assert_eq!(w, &Point(Cut::At(at)), "arrow instruction")
     }
 }
-fn on_route(p: &Path, i: usize, from: SegmentPoint, avoid: &BTreeSet<Location>) -> bool {
+fn on_route(p: &Path, i: usize, from: SegmentPoint, avoid: &BTreeSet<SegmentPoint>, target: Cut) -> bool {
+    use SegmentPoint::*;
+    // Read the actual tape backwards, latest boundary first.
     for j in (0..i).rev() {
         let (l, v) = p.steps[j];
-        if match from {
-            SegmentPoint::Before(a) => a == l,
-            SegmentPoint::After(a) => a == l && !matches!(v, Imaginary | Unwind | CoroutineDrop),
-            SegmentPoint::Edge { from, to } => from == l && p.steps[j + 1].0 == to,
-        } {
+        let next = p.steps[j + 1].0;
+        let edge = Edge { from: l, to: next };
+        if from == edge {
             return true;
         }
-        if l == p.steps[i].0 || avoid.contains(&l) {
+        if avoid.contains(&edge) && target != Cut::OnEdge(l, next) {
+            return false;
+        }
+        if !matches!(v, Imaginary | Unwind | CoroutineDrop) {
+            if from == After(l) {
+                return true;
+            }
+            if avoid.contains(&After(l)) {
+                return false;
+            }
+        }
+        if from == Before(l) {
+            return true;
+        }
+        if l == p.steps[i].0 || avoid.contains(&Before(l)) {
             return false;
         }
     }
@@ -260,13 +277,36 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
     let mut queries = vec![];
     let mut after = false;
     let mut call = false;
+    let mut release = false;
+    let mut result = false;
     for s in &m.sites.sites {
-        let Some([a, b, c]) = site(m, s.id) else {
+        let Some([a, b, c]) = site(a, m, s.id) else {
             stats.unresolved_dots += 3;
             continue;
         };
         let ds = [get(DotInput(s.id)), get(DotEffect(s.id)), get(DotOutput(s.id))];
         assert_eq!(ds.each_ref().map(|d| d.witness.clone()), [a, b, c], "site {:?}", s.origin);
+        // An edge release no longer has a Before input. Probe its
+        // single shared home on the first such effect in this view.
+        // A result Init can have no explicit occurrence successor.
+        if !release && matches!(s.origin, SiteOrigin::Effect { .. } | SiteOrigin::Structural { effect: Some(_), .. }) {
+            if let Edge(from, to) = ds[0].witness {
+                let block = &g.blocks[from.block.index()];
+                let present = if from.statement_index + 1 == block.len {
+                    block.exits.iter().any(|e| e.1.start_location() == to)
+                } else {
+                    from.successor_within_block() == to
+                };
+                if present {
+                    queries.push((9, ds[0].clone()));
+                    release = true;
+                }
+            }
+        }
+        if !result && matches!((&ds[0].witness, &ds[1].witness), (Point(Cut::Before(_)), Point(Cut::AfterNormal(_)))) {
+            queries.push((9, ds[1].clone()));
+            result = true;
+        }
         let extra = match (&ds[0].witness, &ds[2].witness) {
             (Point(Cut::AfterNormal(_)), _) if !after => {
                 after = true;
@@ -288,7 +328,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         .sites
         .iter()
         .filter_map(|s| {
-            let Point(Cut::At(l)) = site(m, s.id)?[1] else {
+            let Point(Cut::At(l)) = site(a, m, s.id)?[1] else {
                 return None;
             };
             Some((s.id, l))
@@ -305,12 +345,19 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         if e.role != crate::facts::draw_model::sites::FlowRole::Within {
             continue;
         }
-        let Some([input, effect, _]) = site(m, e.to) else {
+        let Some([input, effect, _]) = site(a, m, e.to) else {
             stats.unresolved_arrivals += 1;
             continue;
         };
         let d = get(Arrival { site: e.to, incoming: e.id });
-        let expected = if matches!(m.sites.get(e.to).origin, SiteOrigin::Effect { .. }) { effect } else { input };
+        let expected = if matches!(
+            m.sites.get(e.to).origin,
+            SiteOrigin::Effect { .. } | SiteOrigin::Structural { effect: Some(_), .. }
+        ) {
+            effect
+        } else {
+            input
+        };
         assert_eq!(d.witness, expected, "within");
         if !within {
             queries.push((7, d));
@@ -349,7 +396,8 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         // the place, independently of the producer's CFG traversal.
         if let Arrival { site: dst, incoming } = d.mark {
             let src = m.sites.get(m.sites.edges[incoming.0 as usize].from);
-            if let (Some([_, _, out]), Some([Point(Cut::Before(target)), _, _])) = (site(m, src.id), site(m, dst)) {
+            if let (Some([_, _, out]), Some([Point(Cut::Before(target)), _, _])) = (site(a, m, src.id), site(a, m, dst))
+            {
                 let from = match src.origin {
                     SiteOrigin::Mir { point, .. }
                     | SiteOrigin::Point { point, .. }
@@ -366,10 +414,17 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                         .iter()
                         .filter(|s| s.place == src.place)
                         .filter_map(|s| {
-                            if let SiteOrigin::Effect { effect, .. } = s.origin {
-                                Some(m.effect_ids[effect.0 as usize].0.occurrence.at)
-                            } else {
-                                None
+                            if !matches!(
+                                s.origin,
+                                SiteOrigin::Effect { .. } | SiteOrigin::Structural { effect: Some(_), .. }
+                            ) {
+                                return None;
+                            }
+                            match site(a, m, s.id)?[1] {
+                                Edge(from, to) => Some(SegmentPoint::Edge { from, to }),
+                                Point(Cut::At(l)) => Some(SegmentPoint::Before(l)),
+                                Point(Cut::AfterNormal(l)) => Some(SegmentPoint::After(l)),
+                                _ => None,
                             }
                         })
                         .collect();
@@ -378,10 +433,12 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                             if p.steps[i].0 != target {
                                 continue;
                             }
-                            let expected = on_route(p, i, from, &blocked);
+                            let expected = on_route(p, i, from, &blocked, Cut::Before(target));
                             let actual = match &d.witness {
                                 Edge(a, b) => (*a, *b) == (p.steps[i - 1].0, target),
-                                Route { from, avoid, at } => *at == Cut::Before(target) && on_route(p, i, *from, avoid),
+                                Route { from, avoid, at } => {
+                                    *at == Cut::Before(target) && on_route(p, i, *from, avoid, *at)
+                                }
                                 _ => continue,
                             };
                             assert_eq!(actual, expected, "sequence {from:?} {target:?}");
@@ -409,16 +466,12 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                     continue;
                 }
             };
-            let idx = usize::from(matches!(
-                m.sites.get(left).origin,
-                SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. }
-            )) * 2;
             let expected = |cut| match cut {
                 Cut::OnEdge(a, b) => Edge(a, b),
                 c => Point(c),
             };
-            assert_eq!(site(m, left).unwrap()[idx], expected(start));
-            assert_eq!(site(m, right).unwrap()[0], expected(stop));
+            assert_eq!(site(a, m, left).unwrap()[2], expected(start));
+            assert_eq!(site(a, m, right).unwrap()[0], expected(stop));
             // Reconstruct competitors from the drawn lane's other
             // endpoints, independent of the supplied witness exclusions.
             let mut blockers = Vec::new();
@@ -426,7 +479,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 if id == left || id == right {
                     continue;
                 }
-                let Some([input, _, _]) = site(m, id) else {
+                let Some([input, _, _]) = site(a, m, id) else {
                     continue;
                 };
                 let c = match input {

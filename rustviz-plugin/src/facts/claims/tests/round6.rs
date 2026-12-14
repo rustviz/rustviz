@@ -136,7 +136,7 @@ fn uniform_refine() {
     })
 }
 
-fn typed(name: &str, bb: usize, paths: usize, reader: bool) {
+pub(super) fn typed(name: &str, bb: usize, paths: usize, reader: bool) {
     let mut found = false;
     compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
         if f.func != name {

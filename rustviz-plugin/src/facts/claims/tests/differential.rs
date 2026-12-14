@@ -177,7 +177,7 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
             p.steps.push((loc(bb.index(), i), Normal))
         }
         if b.exits.is_empty() {
-            if g.view == View::Runtime && !b.returns {
+            if g.view == View::Runtime && !b.returns && !b.stub_end {
                 continue;
             }
             if extended {
@@ -747,7 +747,38 @@ fn field_read(g: &Graph, p: &Path, i: usize, l: Local, field: &[usize]) -> bool 
 fn mixed_prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard]) -> bool {
     prefixes(g, join, l, seed, guards, None)
 }
-fn prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard], definite: Option<bool>) -> bool {
+// The last writer is fixed on arrival, but a Runtime prefix only
+// witnesses it if the same symbolic store can reach an accepted end.
+fn completes(g: &Graph, i: usize, env: &Env) -> bool {
+    if g.view == View::Borrowck {
+        return true;
+    }
+    let mut pending = vec![(i, env.clone())];
+    let mut seen = BTreeSet::new();
+    while let Some((id, state)) = pending.pop() {
+        if !seen.insert((id, state.clone())) {
+            continue;
+        }
+        let block = &g.blocks[id];
+        if block.returns || block.stub_end {
+            return true;
+        }
+        for &(v, to) in &block.exits {
+            if let Some(next) = state.block(g, BasicBlock::from_usize(id), v) {
+                pending.push((to.index(), next));
+            }
+        }
+    }
+    false
+}
+pub(super) fn prefixes(
+    g: &Graph,
+    join: Location,
+    l: Local,
+    seed: Location,
+    guards: &[Guard],
+    definite: Option<bool>,
+) -> bool {
     assert_eq!(join.statement_index, 0);
     let mut tests = BTreeMap::new();
     for &guard in guards {
@@ -778,7 +809,7 @@ fn prefixes(g: &Graph, join: Location, l: Local, seed: Location, guards: &[Guard
         if !seen.insert((i, matched, yes, env.clone())) {
             continue;
         }
-        if i == join.block.index() && matched == tests.len() {
+        if i == join.block.index() && matched == tests.len() && completes(g, i, &env) {
             if let Some(expected) = definite {
                 assert_eq!(yes, expected, "sliced contradiction {join:?} {seed:?} {guards:?}");
             }

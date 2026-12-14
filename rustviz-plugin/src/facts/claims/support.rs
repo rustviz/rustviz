@@ -228,12 +228,12 @@ impl Support {
     /// A prefix needs a positive instance, and must hold even on atoms
     /// where a named test was bypassed. Complements need complete verdicts.
     /// This test covers the entire support, including every observation.
-    /// Borrowck restrictions and permissions require checker_asserts.
-    pub fn can_name(&self, pred: &Predicate, guards: &[Guard], complement: bool) -> bool {
+    /// Every Borrowck predicate is refused. Only checker_asserts can speak.
+    pub fn can_name(&self, _pred: &Predicate, guards: &[Guard], complement: bool) -> bool {
         let Some((_, d)) = &self.origin else {
             return false;
         };
-        if d.view == View::Borrowck && matches!(pred.kind(), PredKind::Permission | PredKind::Restriction) {
+        if d.view == View::Borrowck {
             return false;
         }
         if complement && (!self.maybe.is_empty() || !self.unknown.is_empty()) {
@@ -259,6 +259,8 @@ impl Support {
     }
     /// Borrowck conclusions join all histories at a cut. Only their reasons
     /// can use the path labels. Empty observations authorize no assertion.
+    /// Permission is point-only. Throughout (including every stroke)
+    /// is refused even with uniform yes support.
     pub fn checker_asserts(&self, obs: u32, pred: &Predicate) -> bool {
         let Some((cfg, d)) = &self.origin else {
             return false;
@@ -295,7 +297,7 @@ impl Support {
         match pred.kind() {
             PredKind::Restriction => ids.any(|i| self.yes.contains(&i) || self.maybe.contains(&i)),
             PredKind::Permission => {
-                if !ids.all(|i| self.yes.contains(&i)) {
+                if o.span || d.window != Window::At || !ids.all(|i| self.yes.contains(&i)) {
                     return false;
                 }
                 if members.iter().any(|(j, q)| {

@@ -28,7 +28,7 @@ struct Value {
     tags: Option<std::sync::Arc<[u128]>>,
 }
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
-struct KnownConsts(BTreeMap<Local, Value>);
+struct KnownConsts(BTreeMap<Local, Value>, Option<(Input, Arc<[u128]>)>);
 impl KnownConsts {
     fn retain(&mut self, keep: impl Fn(Local) -> bool) {
         self.0.retain(|k, v| {
@@ -71,6 +71,12 @@ impl KnownConsts {
         let b = g.block(l);
         let e = &b.steps[l.statement_index];
         let mut next = self.clone();
+        // Projection and address-exposed range tests can constrain the
+        // next comparison of this same place, but only across a bare
+        // comparison + switch. Never propagate through a write or call.
+        if l.statement_index + 2 != b.steps.len() || !g.bounds.contains_key(&l.block) {
+            next.1 = None;
+        }
         if let Some(op) = b.switch.filter(|_| l.statement_index + 1 == b.steps.len()) {
             let mut value = self.read(op, g);
             if let Some(i) = value.equals {
@@ -103,7 +109,12 @@ impl KnownConsts {
                 next.record(value);
             }
             if let Some(test) = g.bounds.get(&l.block) {
-                let mut x = self.read(Input::Scalar(test.local), g);
+                let mut x = self.read(test.operand, g);
+                if let Some((op, tags)) = &self.1 {
+                    if *op == test.operand {
+                        x.tags = Some(tags.clone());
+                    }
+                }
                 let truth = match v {
                     Case(n) => n != 0,
                     Otherwise => b.cases.contains(&0),
@@ -123,7 +134,11 @@ impl KnownConsts {
                     if possible.is_empty() {
                         return None;
                     }
-                    x.tags = Some(possible.into());
+                    let narrowed: Arc<[u128]> = possible.into();
+                    if x.members.is_empty() {
+                        next.1 = Some((test.operand, narrowed.clone()));
+                    }
+                    x.tags = Some(narrowed);
                     x.excludes.clear();
                     next.record(x);
                 }
@@ -151,7 +166,7 @@ impl KnownConsts {
 pub(super) struct Obs {
     pub start: Cut,
     pub incoming: Option<Location>,
-    pub route: Option<(SegmentPoint, BTreeSet<Location>)>,
+    pub route: Option<(SegmentPoint, BTreeSet<SegmentPoint>)>,
     pub stops: Vec<Cut>,
     pub span: bool,
     avoid: Vec<Cut>,
@@ -174,12 +189,10 @@ impl Obs {
         let Some((p, avoid)) = &self.route else {
             return false;
         };
-        let enter = match *p {
-            SegmentPoint::Edge { from, to: t } => from == at && t == to,
-            SegmentPoint::Before(l) => l == at,
-            SegmentPoint::After(l) => l == at && v.normal(),
-        };
-        enter || on && !avoid.contains(&at) && at != self.start.at()
+        let target = self
+            .incoming
+            .map_or(self.start, |from| Cut::OnEdge(from, self.start.at()));
+        route_step(*p, avoid, target, on, at, v, to)
     }
 }
 pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
@@ -288,7 +301,7 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
         let (bb, mut known) = entries[i].clone();
         let block = &g.blocks[bb.index()];
         remaining = remaining.checked_sub(block.steps.len())?;
-        if block.returns {
+        if block.returns || block.stub_end {
             todo.push(i)
         }
         let mut at = bb.start_location();
@@ -528,7 +541,7 @@ fn product_on<M: Monitor>(
                 };
                 n.edges.push(ArcStep { to: id, value, select });
             }
-            if active && terminal && (!(after || g.runtime) || g.block(at).returns) {
+            if active && terminal && (g.block(at).returns || !after && (!g.runtime || g.block(at).stub_end)) {
                 if pending && !after_stop && g.block(at).returns && excluded(Cut::AfterNormal(at)) {
                     continue;
                 }
@@ -585,10 +598,10 @@ fn product_on<M: Monitor>(
             todo.extend(pred[i].iter().copied());
         }
         if component.len() > 1 || pred[root].contains(&root) {
-            debug_assert_ne!(mask, YES | NO, "at_end must be invariant around a pending cycle");
             // Only finite exits seed the Runtime fixpoint. In particular
             // replay cannot use a hit (or its absence) on a rejected span.
             if !g.runtime {
+                debug_assert_ne!(mask, YES | NO, "at_end must be invariant around a pending cycle");
                 for i in component {
                     nodes[i].cycle = if mask == (YES | NO) { UNKNOWN } else { mask };
                 }
@@ -1155,6 +1168,8 @@ mod cost {
             steps: Arc::from([cfg::Effect::default()]),
             exits: exits.into_iter().map(|(v, b)| (v, BasicBlock::from_usize(b))).collect(),
             returns: false,
+            stub_end: false,
+            call: false,
             switch: None,
             cases: vec![],
             live: BTreeSet::new(),
