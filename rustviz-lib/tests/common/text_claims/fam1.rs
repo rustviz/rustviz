@@ -1158,8 +1158,10 @@ fn projected_stop(g: &Graph<'_>, o: &Obs, k: u32, h: u32, text: &str) -> Option<
     }
     let at = o.start.at;
     let read = |p: Loc, s: &Step| s.uses.contains(&h) && !b.fake_reads.contains(&p);
-    if let Some(field) = text
-        .strip_prefix("If this borrow is still live, it ends here. If ")?
+    // A holder dot can state the conditional end separately from the stop.
+    let stop = text.strip_prefix("If this borrow is still live, it ends here. ").unwrap_or(text);
+    if let Some(field) = stop
+        .strip_prefix("If ")?
         .strip_suffix(" held this borrow, it doesn't use it again on this path.")
     {
         // Reads after a fresh aggregate store belong to a new
@@ -2108,6 +2110,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let preparing = text == "The temporary borrow used to prepare the argument ends here";
     let current = b.mir.names.get(&h).is_some_and(|n| {
         text == format!("The borrow checker tracks this borrow until the last use of the current reference in {n} here")
+            || r.text.ends_with(&format!(". The borrow checker kept it borrowed until the last use of the current reference in {n}, because the same lifetime also covered the earlier reference."))
     });
     let until = current
         || b.mir

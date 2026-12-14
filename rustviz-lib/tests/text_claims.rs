@@ -826,8 +826,8 @@ fn fam2_wording_at_mir_operands() {
         ("known_bugs/1823_shared_ref_of_mut_siblings",740,"id by shared reference","id by mutable reference"),
         ("arm_ref_binding_passed_on_1327",64,"arm borrowing t1 would pass","t1 is passed to show"),
         // _37 = move _38, _33 = &mut (*_37), Some(move _33).
-        ("cond_holder_local_ref_1475",801,"Rust moves r, then stores a fresh mutable borrow","r's mutable reference is moved to"),
-        ("ctor_cond_ref_value_1472",646,"Rust moves ru, then stores a fresh mutable borrow","ru's mutable reference is moved to"),
+        ("cond_holder_local_ref_1475",801,"Rust moves r into a temporary and stores a fresh mutable reborrow","r's mutable reference is moved to"),
+        ("ctor_cond_ref_value_1472",646,"Rust moves ru into a temporary and stores a fresh mutable reborrow","ru's mutable reference is moved to"),
         ("exit_maybe_moved_1194",596,"success value of `?`","Move from bar to t"),
         ("fx5_try_in_heads",116,"copy of the success value","receives the value last() returns"),
         ("rv3_custom_try_value_flow",67,"output of applying `?` to pending is moved into the return value for the caller","takes out of pending"),
@@ -878,4 +878,43 @@ fn fam2_wording_at_mir_operands() {
         if !found || forbidden {wrong.push((program,ordinal,found,forbidden));}
     }
     assert!(wrong.is_empty(),"{} incorrect marks: {wrong:?}",wrong.len());
+}
+
+// Change the result without changing the method signature, argument
+// positions or the length tie. In the second case compare UTF-8 bytes.
+#[test]
+fn merge_result_branch_controls() {
+    let src = include_str!("../../rustviz-plugin/tests/edition2024/progen_1968_6607_field_release_on_sibling_leg.rs")
+        .replace("longest", "pick_by_size");
+    for (input, expected, forbidden) in [
+        (src.replace("a.len() > b.len()", "a.len() >= b.len()"), "first argument, &s2", "second argument"),
+        (src.replace("\"hey\"", "\"éé\""), "first argument, &s2", "second argument"),
+        (src.replace("{ a } else { b }", "{ b } else { a }"), "first argument, &s2", "second argument"),
+    ] {
+        let rv = render(&input, true, false, false);
+        let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+        let choices: Vec<_> = records.iter().filter_map(|r| r["text"].as_str())
+            .filter(|t| t.starts_with("Here pick_by_size returns the ")).collect();
+        assert_eq!(choices.len(), 1);
+        assert!(choices[0].contains(expected) && !choices[0].contains(forbidden), "{choices:?}");
+    }
+}
+
+// The duplicate arguments still issue separate loans. Switching the
+// return operands changes the loan actually read without changing
+// either the holder field or the address that it points at.
+#[test]
+fn merge_swapped_return_fields() {
+    let src = include_str!("../../rustviz-plugin/tests/struct_from_call_unread_field_1355.rs")
+        .replace("Two { a: c, b: d }", "Two { a: d, b: c }")
+        .replace("{ (c, d) }", "{ (d, c) }");
+    let rv = render(&src, true, false, false);
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    for (field, used, unused) in [("d8.a", "L11:C22", "L11:C18"), ("d9.0", "L17:C23", "L17:C19")] {
+        let last = format!("{field} uses this borrow for the last time here");
+        let has = |s: &str| records.iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains(s)));
+        assert!(has(&format!("{used}: {last}")));
+        assert!(has(&format!("{unused}: the read of {field} uses the other argument's reference")));
+        assert!(!has(&format!("{unused}: {last}")));
+    }
 }

@@ -688,7 +688,17 @@ fn qualify_and_record_boundary_dot<'a>(
                     target_html, initially_plain, is_caller: targets.iter().all(|t| t.caller),
                 })
             } else { LineMeta::default() };
-            slot_store.push((title, meta));
+            // A uniquely determined return refines the checker's candidate
+            // set. Attach it to this store, not to other calls with the same inputs.
+            let choice = b.at.and_then(|at| body.flow.installed_call(at))
+                .and_then(|call| body.flow.references.selections.get(&call))
+                .filter(|_| lenders.len() == 2 && !place.alternative_stores.contains(&(b.leg.clone(), b.row)))
+                .and_then(|(callee, i, local)| {
+                    let name = body.model.place_wording(&PlaceId::local(*local))?;
+                    let arg = if *i == 0 { "first" } else { "second" };
+                    Some(format!("Here {} returns the {arg} argument, {}", styled_name_html(callee), styled_name_html(&format!("&{name}"))))
+                });
+            slot_store.push((choice.unwrap_or(title), meta));
         }
         let reference_store = body.writes.iter().any(|(w, _)|
             Some(w.site.at) == b.at && w.column == *rap.name() && place.locals.contains(&w.local));
@@ -3604,7 +3614,16 @@ fn fold_floating_dots_and_emit_pending_dots(
         if let Some(entry) = at.get_mut(&key) {
             // An existing init/reassignment sentence already states
             // the store; it does not state the new reference's lender.
-            for (line, meta) in store { entry.add_line_meta(line, None, qualify_store(&key, meta)); }
+            for (line, meta) in store {
+                // When a release already names these exact candidates for
+                // the current reference, don't repeat them as a runtime choice.
+                let name = styled_name_html(rap.name());
+                if let Some(pair) = line.strip_prefix(&format!("{name} can refer to ")) {
+                    let checker = format!("The borrow checker considers {} possible sources for {name};", pair.replace(" or ", " and "));
+                    if entry.lines.iter().any(|l| l.starts_with(&checker)) { continue; }
+                }
+                entry.add_line_meta(line, None, qualify_store(&key, meta));
+            }
         }
     }
     for (key, ids) in std::mem::take(&mut slot_hold_ids) {

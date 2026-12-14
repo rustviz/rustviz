@@ -1193,6 +1193,7 @@ impl<'a> Ctx<'a> {
                     ds.events.push("acquire");
                     let same_loan = di.before_cell.zip(di.after_cell).is_some_and(|(old, new)|
                         !old.holds.is_empty() && old.holds == new.holds);
+                    if ds.lines.contains(&format!("{n} is assigned a new reference")) { continue; }
                     ds.lines.push(if !same_loan && di.before.is_some_and(|p| p.init == "own") {
                         format!("{n} is given another reference")
                     } else {
@@ -1668,7 +1669,7 @@ impl<'a> Ctx<'a> {
                     if reborrow {
                         let Some((_,dest))=line.split_once(" is moved to ") else {continue};
                         let dest=dest.split_once(" (not the ").map_or(dest,|x|x.0);
-                        ds.lines[i]=format!("Rust moves {n}, then stores a fresh mutable borrow in {dest}. The data it points to stays in place");
+                        ds.lines[i]=payload_move(n, dest);
                     }
                     FlowClaim::StoredInto{from:src.clone(),place:place.clone(),copy:false,reborrow}
                 } else {continue}
@@ -4743,11 +4744,14 @@ impl<'a> Ctx<'a> {
                     other.loan != end.loan && other.borrowed == end.borrowed && other.occurrence == end.occurrence
                         && !other.issued_on_some_paths && !other.excluded_issue
                 })).map(|i| format!(" made at L{}:C{}", crate::row_space::shown_line(&i.line), i.col)).unwrap_or_default();
+                let partial = end.why.iter().any(|why| matches!(why, EndWhy::Dead(h)
+                    if !h.projection.is_empty() && end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths)));
                 let s1 = match lender {
                     Some(l) if end.issued_on_some_paths => format!("On paths where this{word} borrow of {l} was made, it ends here; that loan no longer restricts access."),
                     None if end.issued_on_some_paths => format!("On paths where this{word} borrow was made, it ends here; that loan no longer restricts access."),
-                    Some(l) if end.ended_earlier => format!("The{word} borrow of {l}{site} ends here if it is still live; that loan no longer restricts access."),
+                    Some(l) if end.ended_earlier || partial => format!("The{word} borrow of {l}{site} ends here if it is still live; that loan no longer restricts access."),
                     Some(l) => format!("The{word} borrow of {l}{site} ends here; that loan no longer restricts access."),
+                    None if partial => format!("This{word} borrow ends here if it is still live; that loan no longer restricts access."),
                     None => format!("This{word} borrow ends here; that loan no longer restricts access."),
                 };
                 let s2 = "Ending the borrow does not move the borrowed data.".to_owned();
@@ -5259,6 +5263,11 @@ impl<'a> Ctx<'a> {
                             if !line.ends_with('.') { line.push('.'); }
                             line.push(' ');
                             line.push_str(&text);
+                            if let Some(h) = end.region_holder.as_ref().filter(|h| end.raw_slots.contains(&h.local)) {
+                                if let Some(reason) = end.why.iter().find(|w| matches!(w, EndWhy::LastUse(p, _) if p.id() == *h)) {
+                                    lmeta.absorb_claims(&self.borrow_reason_meta(b, end, reason, StmtKind::Plain));
+                                }
+                            }
                             lmeta.kind = StmtKind::Plain;
                         }
                         None => end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))),
@@ -5396,7 +5405,14 @@ impl<'a> Ctx<'a> {
                     whose = end.holders.iter().filter(|h| h.live || h.proven).filter_map(|h| shown(&h.place.name))
                         .collect::<BTreeSet<_>>().into_iter().collect();
                 }
+                let order = &self.body.model.exec_order;
+                let zero_visits = info.and_then(|i| i.issue).is_some_and(|issue|
+                    order.loops.iter().any(|lp| order.before_loop(lp.head, issue)
+                        && order.in_loop(lp.head, end.occurrence.at)
+                        && end.occurrence.successor.is_some_and(|to| order.in_loop(lp.head, to) && !order.dominates(to, end.occurrence.at))
+                        && end.why.iter().any(|w| matches!(w, EndWhy::Dead(h) if !h.projection.is_empty()))));
                 push_end_plain(&mut end_lines, match whose.as_slice() {
+                    _ if zero_visits => format!("At loop exit the borrow checker still allows for zero iterations, when {n} would still be borrowed."),
                     [one] => format!("{}'s borrow stops restricting {n} only until the paths join.", styled_name_html(one)),
                     _ => format!("This borrow stops restricting {n} only until the paths join."),
                 });
@@ -5686,7 +5702,10 @@ impl<'a> Ctx<'a> {
                         continue;
                     }
                 }
-                let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
+                let Some((mut text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
+                if matches!(why, EndWhy::Dead(_)) && end_lines.iter().any(|(l,_)| l.contains("that loan no longer restricts access.")) {
+                    text = text.trim_start_matches("If this borrow is still live, it ends here. ").to_owned();
+                }
                 let lu_holder = match why {
                     EndWhy::LastUse(h, line) if *line == b.row => Some(h.name.clone()),
                     _ => None,

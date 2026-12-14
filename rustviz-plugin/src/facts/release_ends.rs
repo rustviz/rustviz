@@ -2101,7 +2101,7 @@ fn caller_loan_tied_to_result<'tcx>(bwf: &BodyWithBorrowckFacts<'tcx>, param: Op
 /// assigning it or a part of it, or a call returning into it), which no
 /// path reaches twice (its block is in no cycle), and it isn't a
 /// parameter: it never holds an earlier value.
-fn stored_once(body: &Body<'_>, local: rustc_middle::mir::Local) -> bool {
+pub(in crate::facts) fn stored_once(body: &Body<'_>, local: rustc_middle::mir::Local) -> bool {
     use rustc_middle::mir::{StatementKind, TerminatorKind};
     if local.index() <= body.arg_count { return false; }
     let mut sites = Vec::new();

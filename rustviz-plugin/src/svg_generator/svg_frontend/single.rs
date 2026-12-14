@@ -4584,6 +4584,27 @@ fn holder_ever_held(end: &crate::facts::draw_model::EndOccurrence, holder: &crat
     end.holders.iter().filter(|h| h.place.id() == *holder).all(|h| h.ever_carried || h.proven || !h.proofs.is_empty())
 }
 
+// A mutable slot argument may be unchanged even when its lifetime
+// includes another argument's loan. Use the actual store, including
+// the shared reference through which the old slot reached its lender.
+fn slot_reason(body: &SingleBody, at: Location, issue: Location, h: &crate::facts::schema::EndPlace, held: bool) -> Option<String> {
+    let name = |l| body.model.place_wording(&PlaceId::local(l)).map(styled_name_html);
+    for r in &body.flow.references.replacements {
+        if !h.projection.is_empty() || !body.model.exec_order.dominates(r.call, at) { continue; }
+        if held && h.id().local == r.slot && issue == r.before.0 {
+            return Some(format!("{} held this borrow through {} before the call.", name(r.slot)?, name(r.before.1)?));
+        }
+        if !held && h.id().local == r.untouched && issue == r.original.0 {
+            return Some(format!("{} uses its own borrow of {} for the last time here.", name(r.untouched)?, name(r.original.1)?));
+        }
+        if !held && h.id().local == r.untouched && (issue == r.before.0 || issue == r.after.0) {
+            return Some(format!("{} still points to {}. {} now points to {}, which points to {}.",
+                name(r.untouched)?, name(r.original.1)?, name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
+        }
+    }
+    None
+}
+
 /// REL.C3's clause for one reason an end is here (`EndWhy`), on a mark of
 /// `column`: what the holder did, the call that returned, or the borrow
 /// checker's region (D2). Where the loan goes on (a holder stops, a
@@ -4591,6 +4612,18 @@ fn holder_ever_held(end: &crate::facts::draw_model::EndOccurrence, holder: &crat
 /// last use on its own row is its dot's own clause.
 fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw_model::EndOccurrence, column: &[crate::facts::PlaceId], row: usize) -> Option<String> {
     use crate::facts::draw_model::{EndReason, EndWhy};
+    if let Some(issue) = table.loan(body.function, end.loan).and_then(|i| i.issue) {
+        if let EndWhy::LastUse(h, _) | EndWhy::Held(h) = why {
+            if let Some(text) = slot_reason(body, end.occurrence.at, issue, h, matches!(why, EndWhy::Held(_))) {
+                return Some(text);
+            }
+        }
+        if let EndWhy::LastUse(h, _) = why {
+            if body.flow.references.other_input.contains(&(h.id(), issue)) {
+                return Some(format!("The read of {} uses the other argument's reference. The borrow checker tracks both argument loans until here.", shown_holder(&h.name)));
+            }
+        }
+    }
     let going_on = end.reason != EndReason::LoanEnds;
     let continues = if end.lender.as_ref().is_some_and(Lender::is_caller) { "the caller's value stays borrowed" } else { "the borrow continues" };
     // (A last use on another row than this mark's is stated by its line;
@@ -4609,6 +4642,10 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             && table.loans(body.function).any(|(_, i)| i.source == LoanSource::Untracked && !i.issuance_path.is_empty()
                 && i.holders.contains(&h.id())) =>
             format!("If {} holds a reference derived from the caller's borrow, this is its last use of that reference.", shown_holder(&h.name)),
+        // The raw slot's region clause already explains this last use.
+        EndWhy::LastUse(h, _) if !going_on && end.raw_slots.contains(&h.id().local)
+            && end.region_holder.as_ref() == Some(&h.id())
+            && end.why.iter().any(|w| matches!(w, EndWhy::Region(_))) => return None,
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.raw_slots.contains(&h.id().local) =>
             format!("The borrow checker tracks this borrow until the last use of the current reference in {} here.", shown_holder(&h.name)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) => match holder_points_elsewhere(body, end, &h.id(), row) {
@@ -4670,7 +4707,8 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
         // (hfix1 C1: a struct's or array's field the same way.)
-        EndWhy::TupleWhole(_, tuple, is_tuple) => format!("The borrow checker keeps this borrow while {t} is in use, because it tracks {}{t} as a whole.",
+        EndWhy::TupleWhole(h, tuple, is_tuple) => format!("{} borrow checker keeps this borrow while {t} is in use, because it tracks {}{t} as a whole.",
+            if end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths) { "If this borrow is selected, the" } else { "The" },
             if *is_tuple { "the tuple " } else { "" }, t = styled_name_html(tuple)),
         // (Where the loan goes on, a caller's, the iterator's last use is
         // its holder's stop, D14: said by its line.)
@@ -5397,6 +5435,10 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     rendered_line(&text, &meta)
 }
 
+fn payload_move(source: &str, dest: &str) -> String {
+    format!("Rust moves {source} into a temporary and stores a fresh mutable reborrow in {dest}. The data it points to stays in place")
+}
+
 fn transfer_title_meta(
     body: &SingleBody,
     transfer: &crate::facts::draw_model::transfers::Transfer,
@@ -5448,7 +5490,7 @@ fn transfer_title_meta(
             .as_ref()
             .is_some_and(|src| body.flow.payload_reborrow(stores[0], src));
     let base_text = match transfer.how {
-        "move" if reborrow => format!("{source}'s reference moves into a temporary to prepare the reborrow for {}", transfer.destination_phrase.to_html()),
+        "move" if reborrow => payload_move(&source, &transfer.destination_phrase.to_html()),
         "move" if transfer.staged && transfer.source_side && !transfer.alternative && leg.is_empty() && body.flow.alternative_field(&stores) =>
             format!("Move from {source} to {destination} on one pattern alternative"),
         "constant" if body.model.place_at(&PlaceId::local(transfer.local)).is_some_and(|p|
@@ -5541,7 +5583,7 @@ fn transfer_title_meta(
     // occurrence's execution path is qualified below.
     let hedge = transfer.alternative && transfer.proof.selected_by.is_some() && transfer.how != "constant";
     let mut clauses = vec![Clause::new(base_text.clone())];
-    if transfer.reference { clauses.push(Clause::new("The reference itself is transferred; the data it points to is not copied")); }
+    if transfer.reference && !reborrow { clauses.push(Clause::new("The reference itself is transferred; the data it points to is not copied")); }
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = static_item { clauses.push(Clause::new(format!("{} is a static: it lives for the whole program and is never dropped", styled_name_html(item)))); }
     if reborrow {
@@ -5552,10 +5594,7 @@ fn transfer_title_meta(
                 to: None,
                 callee: None,
             };
-            clauses[0]
-                .tokens
-                .0
-                .push(reg.flow(&body.model, pred, from.local, [transfer.at], source.clone(), leg));
+            meta.tokens.push(reg.flow(&body.model, pred, from.local, [transfer.at], source.clone(), leg));
         }
     }
     if clauses.len() > 1 { meta.clauses = clauses; }

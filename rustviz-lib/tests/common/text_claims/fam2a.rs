@@ -59,7 +59,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     query.indexed_label = t.contains("[_] is modified through");
     query.alternate_store =
         obs.len() > 1 && (t.contains(" gets the block's value: ") || t.contains(" gets the loop's value: "));
-    if t.contains(" payload of ") && !query.result_payload && !t.contains(" moves into a temporary to prepare the reborrow for ") && !matches!(query.flow, Flow::StoredInto { .. })
+    let payload_reborrow = t.starts_with(&format!("Rust moves {slot} into a temporary and stores a fresh mutable reborrow in "))
+        && t.ends_with(". The data it points to stays in place");
+    if t.contains(" payload of ") && !query.result_payload && !payload_reborrow && !matches!(query.flow, Flow::StoredInto { .. })
         || t.contains(" to field ")
         || t.starts_with("Move from field ")
         || t.starts_with("Copy from field ")
@@ -132,7 +134,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             t.starts_with("Move from ")
                 || t.starts_with("Part of ") && (t.contains(" is moved to ") || t.ends_with(" is moved out to build an argument"))
                 || t.contains(" is part of ") && t.ends_with(" is moved with it")
-                || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow for "))
+                || payload_reborrow
                 || t.contains("A move out of this binding can be followed by a move back into it")
                 || t.contains(" is moved to ") && t.contains(", as part of ")
         }
@@ -143,7 +145,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 || t.starts_with("The pattern binding ") && t.contains(" would copy ")
                 || t.contains(" is copied to ") && t.contains(", as part of ")
         }
-        Flow::StoredInto {reborrow:true,..}=> t.starts_with(&format!("Rust moves {slot}, then stores a fresh mutable borrow in ")) || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow")),
+        Flow::StoredInto {reborrow:true,..}=> payload_reborrow,
         Flow::StoredInto { .. } => {
             t.contains(" is moved to ") || t.starts_with("Move from ") || t.starts_with("Copy from ")
         }

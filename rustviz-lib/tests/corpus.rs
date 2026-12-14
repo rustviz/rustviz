@@ -54255,7 +54255,7 @@ fn review_replacing_a_literal_ends_its_slot_value_at_the_store() {
     let _ = tip;
     assert!(tooltip_of_id(&svg, "o.a>o.a@L41:arrow:static_die").is_none());
     assert!(tooltip_of_id(&svg, "o.a>o.a@L42:arrow:static_die").is_none());
-    check_review_tip(&svg, "o.a@L41:dot:acquire", &["o.a is given another reference"], &[]);
+    check_review_tip(&svg, "o.a@L41:dot:acquire", &["o.a is assigned a new reference"], &["o.a is given another reference"]);
 }
 
 #[test]
@@ -74641,7 +74641,7 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     let tl = run_with_local_backend("assign_branch_reborrow_holder_1482").timeline_panel_string();
     // (hfix1 C1: rustc tracks the tuple t as a whole, so t.1's use at L104
     // keeps t.0's loan live: it didn't end after t.0's last use at L103.)
-    check_review_tip(&tl, "t@L104:dot:", &["The borrow checker keeps this borrow while t is in use, because it tracks the tuple t as a whole"], &["ended after its last use at L103"]);
+    check_review_tip(&tl, "t@L104:dot:", &["If this borrow is selected, the borrow checker keeps this borrow while t is in use, because it tracks the tuple t as a whole"], &["ended after its last use at L103"]);
     // (Control: a loan the holder's lifetime kept, D2, does end at the
     // region's end, where the mark says why.)
     let tl = run_with_local_backend("borrow_end_nll").timeline_panel_string();
@@ -81349,7 +81349,7 @@ fn fam1c_wording() {
     check("rv3_v2_reference_contents", &["The borrow checker includes b among the possible sources of incomplete"], &[]);
     // The second assignment is indirect. The region can persist after
     // the slot no longer points at b.
-    check("repoint_review", &["tracks this borrow until the last use of the current reference in r here", "no longer tracks the shared borrow of b through r"],
+    check("repoint_review", &["kept it borrowed until the last use of the current reference in r, because", "no longer tracks the shared borrow of b through r"],
         &["r refers to b, but its one lifetime also covers this borrow"]);
     check("borrow_ends_at_condition_exit_1525", &["If the loop's iterator is exhausted, the shared borrow of o ends"],
         &["If x3.is_empty() is false, the shared borrow of o ends"]);
@@ -81442,7 +81442,7 @@ fn fam1d_wording() {
         check(name, &["when field 0 is Some", "when field 0 is None and field 1 is Some"], &["in this alternative"]);
     }
     check("rv3_part_loan_arms", &["p.a's resource is mutably borrowed by r;", "p.b's resource is mutably borrowed by r;"], &["in this alternative"]);
-    check("repoint_review", &["last use of the current reference in r here"], &["tracks this borrow until r's last use here"]);
+    check("repoint_review", &["last use of the current reference in r, because"], &["tracks this borrow until r's last use here"]);
     // No second trip into this arm. Keep the actual issuance.
     for (name, lender) in [("fubatch4_cond_assign_ref_loop_slant", "s"),
         ("shapes/cr_o18_loop_later", "b"), ("shapes/str8_loop_repoint_bottom_read_top", "b")] {
@@ -81467,4 +81467,82 @@ fn fam1d_wording() {
     check("rv3_call_holders", &["among the possible sources of right"], &[]);
     check("write_through_mut_ref_to_ref_897", &["A mutable borrow of s can change which reference it holds"], &[]);
     assert!(errors.is_empty(), "{errors:#?}");
+}
+
+// The installed panel is the oracle surface. Keep negatives local to
+// the mark, since a different issue on that same row can have a last use.
+macro_rules! review_pin {
+    ($test:ident, $name:literal, $mark:literal, [$($yes:literal),+], [$($no:literal),+]) => {
+        #[test]
+        fn $test() {
+            let svg = render_cell($name).unwrap().timeline_panel_string();
+            let must_not_contain = &[$($no),+];
+            check_review_tip(&svg, $mark, &[$($yes),+], must_not_contain);
+        }
+    };
+}
+
+// The comparison is strict. Both From<&str> inputs are three bytes,
+// so the false successor copies _2. The caller's second input is &s.
+review_pin!(merge_result_tie, "edition2024/progen_1968_6607_field_release_on_sibling_leg", "h.r@L15:dot:",
+    ["longest returns the second argument, &s", "s and s2 possible sources for h.r"],
+    ["h.r can refer to s or s2", "h.r is given another reference."]);
+// Unlike the literal case, call_rhs receives unknown lengths.
+review_pin!(merge_result_unknown, "known_bugs/1604_field_two_lender_repoint", "h.r@L80:dot:",
+    ["assigned a new reference", "possible sources for the earlier reference in h.r", "possible sources for h.r"],
+    ["h.r is given another reference.", "h.r can refer to s or t", "returns the second argument"]);
+
+// Two { a: move _3, b: move _4 } and (move _3, move _4) preserve
+// argument order. &(_72.1), &(_2.0) and &(_2.0) read only one slot.
+review_pin!(merge_second_field, "borrow_through_aggregate_1340", "d8@L137:dot:",
+    ["read of d8.b uses the other argument's reference", "L134:C23: d8.b uses this borrow for the last time here"],
+    ["L134:C18: d8.b uses this borrow for the last time here"]);
+review_pin!(merge_first_field, "struct_from_call_unread_field_1355", "d8@L12:dot:",
+    ["read of d8.a uses the other argument's reference", "L11:C18: d8.a uses this borrow for the last time here"],
+    ["L11:C22: d8.a uses this borrow for the last time here"]);
+review_pin!(merge_tuple_field, "struct_from_call_unread_field_1355", "d9@L18:dot:",
+    ["read of d9.0 uses the other argument's reference", "L17:C19: d9.0 uses this borrow for the last time here"],
+    ["L17:C23: d9.0 uses this borrow for the last time here"]);
+
+// _6 = &_3 before store_second. Only (*_2) changes in the callee.
+review_pin!(merge_slot_before, "known_bugs/call_slot_transfers_1898", "a@L27:dot:",
+    ["second held this borrow through init before the call", "first still points to a", "possible sources of second"],
+    ["second held this borrow.", "first uses this borrow for the last time here"]);
+review_pin!(merge_slot_after, "known_bugs/call_slot_transfers_1898", "b@L27:dot:",
+    ["second now points to q, which points to b", "possible sources of second"],
+    ["first uses this borrow for the last time here"]);
+
+// The temporary receives a move and Some receives a reborrow of its pointee.
+review_pin!(merge_move_r, "cond_holder_local_ref_1475", "r@L27:dot:",
+    ["Rust moves r into a temporary and stores a fresh mutable reborrow in the Some payload of y2", "The data it points to stays in place"],
+    ["r's reference moves into a temporary", "Rust moves r, then"]);
+review_pin!(merge_move_ru, "ctor_cond_ref_value_1472", "ru@L59:dot:",
+    ["Rust moves ru into a temporary and stores a fresh mutable reborrow in the Some payload of yu", "The data it points to stays in place"],
+    ["ru's reference moves into a temporary", "Rust moves ru, then"]);
+
+// next returns None without running the replacement. In alternatives
+// the other arm clears the String before the tuple even exists.
+review_pin!(merge_zero_visits, "rv3_issues/1747_holder_overwritten_loop", "a@L7:dot:",
+    ["still allows for zero iterations", "If hold.r held this borrow"], ["only until the paths join"]);
+review_pin!(merge_selection, "aggregate_hold_end_1941", "copy@L86:dot:",
+    ["L73: if this borrow is selected", "L74: if this borrow is selected", "tracks the tuple copy as a whole"],
+    ["L73: the borrow checker keeps this borrow", "L74: the borrow checker keeps this borrow"]);
+review_pin!(merge_current, "repoint_review", "a@L74:dot:",
+    ["last use of the current reference in r, because the same lifetime also covered the earlier reference"],
+    ["tracks this borrow until the last use of the current reference in r here"]);
+
+#[test]
+fn merge_partial_ends() {
+    // These arms can read the integer sibling without reading the reference.
+    for (name, marks) in [
+        ("field_write_in_arm_end_659", &["o@L19:dot:", "o2@L29:dot:", "o3@L38:dot:", "o4@L48:dot:"][..]),
+        ("skip_field_move_fresh_loop_1869", &["o@L14:dot:"]),
+        ("skip_field_move_guards_1869", &["o@L13:dot:", "o@L24:dot:", "o@L35:dot:"]),
+    ] {
+        let svg = render_cell(name).unwrap().timeline_panel_string();
+        for mark in marks {
+            let must_not_contain = &["If this borrow is still live, it ends here."];
+            check_review_tip(&svg, mark, &["ends here if it is still live", "held this borrow, it doesn't use it again"], must_not_contain);
+        }
+    }
 }
