@@ -31,8 +31,8 @@ pub(super) struct Block {
     pub steps: Arc<[Effect]>,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     pub returns: bool,
-    /// A diverging terminator accepted only in a body without a normal exit.
-    pub stub_end: bool,
+    /// A finished path, with no AfterNormal observation.
+    pub diverges: bool,
     pub call: bool,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
@@ -50,6 +50,52 @@ pub(super) enum Input {
 pub(super) struct Effect {
     pub kill: Vec<Local>,
     pub assign: Option<(Local, Input)>,
+    pub compare: Option<(Local, Comparison)>,
+}
+
+/// Compare in the actual integer width. Evaluate before the instruction
+/// kills its moved operands. Unknown wide values need no enumeration.
+#[derive(Debug)]
+pub(super) struct Comparison {
+    pub src: Input,
+    op: mir::BinOp,
+    sign: u128,
+    bits: u128,
+    reverse: bool,
+}
+impl Comparison {
+    fn new<'a>(op: mir::BinOp, pair: &(Operand<'a>, Operand<'a>)) -> Option<Self> {
+        use mir::BinOp::*;
+        if !matches!(op, Eq | Ne | Lt | Le | Gt | Ge) {
+            return None;
+        }
+        let (place, c, reverse) = match pair {
+            (x, Operand::Constant(c)) => (input(x)?, c, false),
+            (Operand::Constant(c), x) => (input(x)?, c, true),
+            _ => return None,
+        };
+        let ty = c.const_.ty();
+        if !ty.is_integral() {
+            return None;
+        }
+        let value = c.const_.try_to_scalar_int()?;
+        let sign = if ty.is_signed() { 1 << (value.size().bits() - 1) } else { 0 };
+        Some(Self { src: place, op, sign, bits: value.to_bits(value.size()), reverse })
+    }
+    pub fn test(&self, n: u128) -> bool {
+        use mir::BinOp::*;
+        let (a, b) = (n ^ self.sign, self.bits ^ self.sign);
+        let (a, b) = if self.reverse { (b, a) } else { (a, b) };
+        match self.op {
+            Eq => a == b,
+            Ne => a != b,
+            Lt => a < b,
+            Le => a <= b,
+            Gt => a > b,
+            Ge => a >= b,
+            _ => unreachable!(),
+        }
+    }
 }
 impl<'tcx> Visitor<'tcx> for Effect {
     fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
@@ -125,7 +171,7 @@ fn bound<'tcx>(
 
 /// The switch operand and its whole-local copy/discriminant sources form a
 /// finite typed universe. No bit reinterpretation, casts or arithmetic.
-pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option<Cfg>; 4] {
+pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option<Cfg>; 4] {
     let env = body.typing_env(tcx);
     // Borrowck locals contain inference regions. They are irrelevant
     // to inhabitedness and cannot enter a stable-hashed rustc query.
@@ -177,6 +223,10 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                             Some(Input::Projected(projected.len() - 1))
                         }),
                         Rvalue::Use(op) => input(op),
+                        Rvalue::BinaryOp(op, pair) => {
+                            effect.compare = a.0.as_local().zip(Comparison::new(*op, pair));
+                            None
+                        }
                         Rvalue::Aggregate(k, _) => match **k {
                             mir::AggregateKind::Adt(id, v, ..) if tcx.adt_def(id).is_enum() => {
                                 Some(Input::Literal(tcx.adt_def(id).discriminant_for_variant(tcx, v).val))
@@ -265,7 +315,7 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             graph.push(Block {
                 returns: matches!(term.kind, Term::Return)
                     || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
-                stub_end: i == 0
+                diverges: i == 0
                     && match term.kind {
                         Term::Call { target: None, destination, .. } => {
                             destination.ty(&body.local_decls, tcx).ty.is_never()
@@ -285,6 +335,11 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
     loop {
         let n = tracked.len();
         for step in blocks[0].iter().flat_map(|b| b.steps.iter()) {
+            if let Some((dst, Comparison { src: Input::Scalar(src), .. })) = &step.compare {
+                if tracked.contains(dst) {
+                    tracked.insert(*src);
+                }
+            }
             if let Some((dst, Input::Tag(src) | Input::Scalar(src))) = step.assign {
                 if tracked.contains(&dst) {
                     tracked.insert(src);
@@ -317,23 +372,6 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
         .collect();
     tracked.retain(|l| !excluded.contains(l));
     let [mut runtime, borrowck] = blocks;
-    // Decide the exception once for the whole real CFG, never per
-    // observation or suffix. A returning tail call is also a normal exit.
-    if runtime.iter().any(|b| b.stub_end) {
-        let mut seen = BTreeSet::new();
-        let mut todo = vec![mir::START_BLOCK];
-        while let Some(bb) = todo.pop() {
-            if seen.insert(bb) {
-                if runtime[bb.index()].returns {
-                    for block in &mut runtime {
-                        block.stub_end = false;
-                    }
-                    break;
-                }
-                todo.extend(runtime[bb.index()].exits.iter().map(|e| e.1));
-            }
-        }
-    }
     // Compute backwards through copies as well as around loops. The
     // switch reads its operand before a move kills it.
     loop {
@@ -346,7 +384,8 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
                 live.insert(*l);
             }
             for (j, e) in b.steps.iter().enumerate().rev() {
-                let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v));
+                let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v))
+                    .or_else(|| e.compare.as_ref().and_then(|(dst, test)| live.contains(dst).then_some(test.src)));
                 for k in &e.kill {
                     live.remove(k);
                 }

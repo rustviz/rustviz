@@ -177,7 +177,7 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
             p.steps.push((loc(bb.index(), i), Normal))
         }
         if b.exits.is_empty() {
-            if g.view == View::Runtime && !b.returns && !b.stub_end {
+            if g.view == View::Runtime && !b.returns && !b.diverges {
                 continue;
             }
             if extended {
@@ -534,7 +534,7 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                             {
                                 let action = &a[&next];
                                 if action.reads.iter().any(|k| *k == l || aliases.get(k) == Some(&Some(l))
-                                    && !(distance == 0 && e.temporary && e.write == Some(*k))) {
+                                    && !(e.handoff == Some(next) && distance + 1 == next.statement_index.saturating_sub(at.statement_index) && e.write == Some(*k))) {
                                     used = true;
                                     break;
                                 }
@@ -761,7 +761,7 @@ fn completes(g: &Graph, i: usize, env: &Env) -> bool {
             continue;
         }
         let block = &g.blocks[id];
-        if block.returns || block.stub_end {
+        if block.returns || block.diverges {
             return true;
         }
         for &(v, to) in &block.exits {

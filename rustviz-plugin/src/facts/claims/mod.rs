@@ -29,7 +29,7 @@ pub(crate) fn enabled() -> bool {
 pub(crate) mod phrase;
 mod solver;
 mod support;
-pub(super) use cfg::freeze;
+pub(crate) use cfg::freeze;
 pub use cfg::Cfg;
 #[allow(unused_imports)]
 pub use solver::solve;
@@ -122,14 +122,12 @@ pub enum MarkWitness {
         at: Cut,
     },
 }
-/// Runtime claims concern modeled, normally completing control flow.
-/// Calls follow their MIR return edge even if the callee might spin.
-/// A loop with a reachable exit eventually exits. Infinite traces supply
-/// neither evidence nor uncertainty. No path continues past a call without
-/// a return edge or a loop without an exit. This is not an arithmetic
-/// termination proof. Return and returning TailCall are normal ends.
-/// Only when neither is reachable in the real CFG, a terminal call
-/// returning ! also ends a path, without an AfterNormal notification.
+/// Runtime counts every finished path. Return and returning TailCall
+/// finish normally. Panic, abort, process::exit and other calls returning
+/// ! finish without AfterNormal, even when another path returns. Everything
+/// executed up to and including that terminator counts in either direction.
+/// Calls with a normal edge take it. Only infinite traces supply neither
+/// evidence nor uncertainty. A loop with a reachable exit eventually exits.
 /// Borrowck retains its own pending-cycle semantics.
 ///
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary
@@ -449,8 +447,17 @@ pub(crate) fn segment(model: &BodyModel, left: SiteId, right: SiteId, leg: Leg) 
 fn wraps(cfg: &Cfg, start: Cut, stop: Cut) -> bool {
     let (a, b) = (start.at(), stop.at());
     if a.block == b.block {
-        return a.statement_index > b.statement_index
-            || a == b && (!matches!(stop, Cut::AfterNormal(_)) || matches!(start, Cut::AfterNormal(_)));
+        if a != b {
+            return a.statement_index > b.statement_index;
+        }
+        // An incoming edge and the receiving input coincide. A different
+        // predecessor cannot arrive at the same instruction on this visit.
+        return match (start, stop) {
+            (Cut::AfterNormal(_), _) => true,
+            (Cut::OnEdge(x, _), Cut::OnEdge(y, _)) => x != y,
+            (_, Cut::OnEdge(..)) => true,
+            _ => false,
+        };
     }
     let g = &cfg.0;
     let reaches = |src: BasicBlock, dst: BasicBlock, forward: bool| {
@@ -484,13 +491,7 @@ fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, 
     };
     let l = lanes(model).nth(lane.0 as usize)?;
     let run = l.spans.iter().find(|s| s.sites.from == Some(from) && s.sites.to == Some(to))?;
-    if from == to {
-        return None;
-    }
     let (left, right, leg) = piece.map_or((from, to, &run.leg), |(a, b, leg)| (*a, *b, leg));
-    if left == right {
-        return None;
-    }
     let starts = endpoints(model, left, 2, view)?;
     let stops = endpoints(model, right, 0, view)?;
     let mut arms = vec![];
@@ -519,12 +520,16 @@ fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, 
     }
     let mut runs = vec![];
     for start in starts {
-        // Before and OnEdge notify at the same position. Reject a
-        // backwards interval even when its arena ids differ, or a
-        // different predecessor arrives there in the next iteration.
+        // A zero-length stroke samples the state once. Keep a drawn
+        // domain if collapsing it would discard an arm restriction.
         let cfg = model.arrival_cfgs[view as usize].as_ref()?;
         let to: Vec<_> = stops.iter().copied().filter(|&stop| !wraps(cfg, start, stop)).collect();
-        if !to.is_empty() {
+        let coincident = to.len() == 1 && start.notification() == to[0].notification();
+        if coincident && arms.iter().all(|group| group.iter().any(|&(a,b,chosen)| {
+            chosen && start == Cut::OnEdge(a,b)
+        })) {
+            runs.push(witness_at(start));
+        } else if !to.is_empty() {
             runs.push(MarkWitness::DrawnSpan { from: start, to, avoid: avoid.clone(), arms: arms.clone() });
         }
     }
@@ -584,7 +589,23 @@ pub fn witness(model: &BodyModel, mark: MarkRef) -> (BodyId, MarkWitness) {
 }
 pub fn domain(_facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, window: Window) -> Domain {
     let witness = locate(model, mark, view).unwrap_or(MarkWitness::Union(vec![]));
+    let window = if matches!(mark, MarkRef::Stroke { .. }) { stroke_window(window, &witness) } else { window };
     Domain { body: model.body_id.clone(), mark, view, window, witness }
+}
+
+fn stroke_window(window: Window, home: &MarkWitness) -> Window {
+    fn punctual(w: &MarkWitness) -> bool {
+        match w {
+            MarkWitness::Point(_) | MarkWitness::Edge(..) => true,
+            MarkWitness::Union(ws) => !ws.is_empty() && ws.iter().all(punctual),
+            _ => false,
+        }
+    }
+    if window == Window::Throughout && punctual(home) {
+        Window::At
+    } else {
+        window
+    }
 }
 
 /// Natural loop identified by its dominating header.

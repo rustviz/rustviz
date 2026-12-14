@@ -3028,8 +3028,13 @@ fn collect_params_and_continuations<'a, 'tcx>(
     // D9: a parameter has no storage statements. Its scope ends where
     // the function returns, on the line of the `return` terminator (the
     // closing brace), with no drop for a Copy value or a reference.
+    let returns_to_caller = |kind: &TerminatorKind<'_>| {
+        matches!(kind, TerminatorKind::Return)
+            || matches!(kind, TerminatorKind::TailCall { .. })
+                && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, body.typing_env(tcx))
+    };
     let mut return_rows: Vec<usize> = body.basic_blocks.iter().filter(|data| !data.is_cleanup
-        && matches!(data.terminator().kind, TerminatorKind::Return)).map(|data| bctx.line_of(data.terminator().source_info.span)).collect();
+        && returns_to_caller(&data.terminator().kind)).map(|data| bctx.line_of(data.terminator().source_info.span)).collect();
     return_rows.sort_unstable();
     return_rows.dedup();
     // A static the function uses is drawn with it and never dropped: its
@@ -3121,7 +3126,7 @@ fn collect_params_and_continuations<'a, 'tcx>(
             let exits: Vec<usize> = param_end_rows.iter().copied().filter(|&row| {
                 let returns: Vec<_> = body.basic_blocks.iter_enumerated()
                     .filter(|&(bb, data)| !data.is_cleanup && !never_returning.after.contains(&bb)
-                        && matches!(data.terminator().kind, TerminatorKind::Return)
+                        && returns_to_caller(&data.terminator().kind)
                         && bctx.line_of(data.terminator().source_info.span) == row && !dropped_before(bb))
                     .map(|(bb, _)| body.terminator_loc(bb)).collect();
                 if returns.is_empty() { return false; }

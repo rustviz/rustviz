@@ -173,7 +173,14 @@ fn replacement(q: &Request, visible: &str, form: &claims::phrase::Form, qualifie
             Prefix(words) if !qualified => (format!("{}: {base}.", words.join(", and ")), "Conditional"),
             Complement(words) if !qualified => {
                 let conditions: Vec<_> = words.iter().map(|s| lower_first_plain(s)).collect();
-                (format!("{base}, except {}.", conditions.join(" and ")), "Conditional")
+                let exception = match conditions.as_slice() {
+                    [one] => one.clone(),
+                    [path, test] if path.starts_with("on ") => {
+                        format!("{path} when {}", test.strip_prefix("if ")?)
+                    }
+                    _ => return None,
+                };
+                (format!("{base}, except {exception}."), "Conditional")
             }
             _ => return None,
         };
@@ -272,27 +279,52 @@ impl Inventory {
                 if segments.is_empty() {
                     segments.push(Seg::default());
                 }
-                // Only recover a caller clause in the direct LastUse
-                // family when this same dot subsumed its loan's direct
-                // assertion. A sibling's displaced id remains unranged.
-                let direct: std::collections::BTreeSet<_> = segments
-                    .iter()
-                    .flat_map(|s| &s.tokens)
-                    .filter_map(|t| {
-                        let (b, i) = t.strip_prefix('@')?.split_once(':')?;
-                        let body = b.parse::<u32>().ok()?;
-                        let q = bodies
-                            .iter()
-                            .find(|x| x.function.body.index.as_u32() == body)?
-                            .claims
-                            .as_ref()?
-                            .get(i.parse().ok()?);
-                        let SourceUse::Direct(loan) = q.source_use? else {
-                            return None;
-                        };
-                        Some((body, q.local, loan))
-                    })
-                    .collect();
+                // A typed CallerHoldEnd can subsume a LastUseIn even
+                // though carry_claims cannot match their wording. Move
+                // an unranged token only onto its unique surviving proof
+                // for the very same loan, binding and read locations.
+                let request = |t: &str| {
+                    let (b, i) = t.strip_prefix('@')?.split_once(':')?;
+                    let body = b.parse::<u32>().ok()?;
+                    let reg = bodies.iter().find(|x| x.function.body.index.as_u32() == body)?.claims.as_ref()?;
+                    Some((body, reg.get(i.parse().ok()?)))
+                };
+                let mut direct = std::collections::BTreeSet::new();
+                let mut callers = vec![];
+                for (index, seg) in segments.iter().enumerate() {
+                    for (body, q) in seg.tokens.iter().filter_map(|t| request(t)) {
+                        match q.source_use {
+                            Some(SourceUse::Direct(loan)) => {
+                                direct.insert((body, q.local, loan));
+                            }
+                            Some(SourceUse::Caller(loan)) if !seg.text.is_empty() => {
+                                callers.push((index, body, loan, q));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if !callers.is_empty() {
+                    let mut carried = vec![];
+                    for seg in segments.iter().filter(|s| s.text.is_empty()) {
+                        let [id] = seg.tokens.as_slice() else { continue };
+                        let Some((body, q)) = request(id) else { continue };
+                        let mut targets = callers.iter().filter(|(_, b, loan, c)| {
+                            body == *b && q.source_use == Some(SourceUse::Direct(*loan))
+                                && q.template == c.template && q.local == c.local && !q.marks.is_empty()
+                                && q.marks == c.marks && q.slot == c.slot && q.qualifier == c.qualifier
+                        });
+                        if let Some((index, ..)) = targets.next() {
+                            if targets.next().is_none() {
+                                carried.push((*index, id.clone()));
+                            }
+                        }
+                    }
+                    for (index, id) in &carried {
+                        segments[*index].tokens.push(id.clone());
+                    }
+                    segments.retain(|s| !s.text.is_empty() || !carried.iter().any(|(_, id)| s.tokens.as_slice() == std::slice::from_ref(id)));
+                }
                 let mut covered = vec![];
                 let mut records = vec![];
                 let mut replacements = vec![];

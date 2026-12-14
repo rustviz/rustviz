@@ -557,10 +557,20 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
             };
             let d = get(Stroke { lane: LaneId(i as u32), from: left, to: right });
             let (start, stops) = match &d.witness {
+                Point(_) | Edge(..) => {
+                    let source = stroke_site(a, m, g, left, true).unwrap();
+                    let end = stroke_site(a, m, g, right, false).unwrap();
+                    assert_eq!(source, d.witness);
+                    assert!(end == source || matches!((source, end), (Edge(_, v), Point(Cut::Before(w))) if v == w));
+                    if stroke.is_none() {
+                        stroke = Some(d);
+                    }
+                    continue;
+                }
                 DrawnSpan { from, to, .. } => (*from, to.clone()),
                 Union(ws) if !ws.is_empty() => {
                     for w in ws {
-                        let DrawnSpan { from: Cut::OnEdge(a, b), .. } = w else { panic!("unexpected join: {w:?}") };
+                        let (DrawnSpan { from: Cut::OnEdge(a, b), .. } | Edge(a,b)) = w else { panic!("unexpected join: {w:?}") };
                         assert!(g.blocks[a.block.index()].exits.iter().any(|e| e.1.start_location() == *b));
                     }
                     if stroke.is_none() {
@@ -749,9 +759,10 @@ pub(super) fn phases(f: &BodyFacts, a: &Accesses, g: &Graph, paths: &[Path], sta
                     p.steps.iter().chain(p.cycle.into_iter().flat_map(|c| &p.steps[c..])).enumerate()
                 {
                     let e = &g.actions[&pos];
-                    let handoff = if j == after && after > first {
-                        let prev = &g.actions[&p.steps[j - 1].0];
-                        prev.write.filter(|_| prev.temporary && prev.address == Some(read))
+                    let handoff = if j >= after && after > first {
+                        let prev = &g.actions[&p.steps[after - 1].0];
+                        prev.write.filter(|_| prev.handoff == Some(pos) && prev.address == Some(read)
+                            && j+1-after == pos.statement_index.saturating_sub(p.steps[after-1].0.statement_index))
                     } else {
                         None
                     };

@@ -73,12 +73,12 @@ fn no_unregistered_exit() {
     });
 }
 #[test]
-fn no_self_span() {
+fn self_entry_samples_abi() {
     round3::model("takes", |_, m| {
         let run = &mut m.places.values_mut().flat_map(|p| p.plan.lanes.values_mut()).next().unwrap().spans[0];
         let from = run.sites.from.unwrap();
         run.sites.to = Some(from);
-        assert_eq!(witness(m, MarkRef::Stroke { lane: LaneId(0), from, to: from }).1, Union(vec![]));
+        assert_eq!(witness(m, MarkRef::Stroke { lane: LaneId(0), from, to: from }).1, Point(Cut::Before(loc(0, 0))));
     });
 }
 
@@ -95,7 +95,7 @@ fn false_arm() {
             let piece = segment(&m, SiteId(116), SiteId(170), leg);
             assert!(matches!(stroke(&m,mark,View::Runtime,Some(&piece)),Some(DrawnSpan{from:Cut::Before(l),to,..})
             if l == loc(2,1) && to == [Cut::OnEdge(l,loc(5,0))]));
-            expect(&solve(f, &d, &Hit(loc(3, 1), Phase::Inside), Budget::default()), vec![], vec![vec![]]);
+            expect(&solve(f, &d, &Hit(loc(3, 1), Phase::Inside), Budget::default()), vec![], vec![vec![edge(0, 2, Case(0))]]);
         },
     );
 }

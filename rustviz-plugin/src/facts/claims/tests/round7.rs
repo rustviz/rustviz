@@ -241,12 +241,13 @@ fn assertion() {
     fixture("", "assertion", |f, _| {
         expect(
             &solve(f, &point_at(f, loc(0, 1)), &Hit(loc(3, 4), Phase::After), Budget::default()),
-            vec![vec![]],
-            vec![],
+            vec![vec![edge(1, 4, Otherwise)]],
+            vec![vec![edge(1, 4, Case(0))]],
         );
-        assert!(solve(f, &point_at(f, loc(2, 1)), &Hit(loc(2, 1), Phase::Inside), Budget::default()).atoms.is_empty());
+        let at = loc(2, 1);
+        expect(&solve(f, &point_at(f, at), &Hit(at, Phase::Inside), Budget::default()), vec![vec![]], vec![]);
     });
-    paths("assertion", 1);
+    paths("assertion", 2);
 }
 fn stub(name: &str) {
     fixture("", name, |f, _| {

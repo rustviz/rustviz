@@ -81,6 +81,9 @@ impl Registry {
         requests.push(q);
         format!("@{}:{}", id.0.def_index(), id.1)
     }
+    pub(crate) fn requested(&self) -> bool {
+        !self.requests.borrow().is_empty()
+    }
     pub(crate) fn get(&self, id: u32) -> Request {
         self.requests.borrow()[id as usize].clone()
     }
@@ -575,6 +578,7 @@ impl Audit {
             }
         }
         let home = union(homes);
+        let window = stroke_window(window, &home);
         let before = self.meter.remaining();
         let s = if let Some(&mark) = marks.first() {
             let dom = Domain { body: m.body_id.clone(), mark, view: View::Runtime, window, witness: home.clone() };
@@ -597,9 +601,7 @@ impl Audit {
             || !s.unknown.is_empty()
             || (0..solver::observations(&home).len()).any(|i| !s.atoms.iter().any(|a| a.obs == i as u32));
         let (class, selected) =
-            if ambiguous || guard || last_use && incomplete || q.template == OneLastUse && s.yes.is_empty() {
-                // Normal completion suffices for an existential. Its absence
-                // cannot exclude a panic path or establish a contradiction.
+            if ambiguous || guard || last_use && incomplete {
                 ("unassessed", vec![])
             } else if missing {
                 ("unresolved_mark", vec![])

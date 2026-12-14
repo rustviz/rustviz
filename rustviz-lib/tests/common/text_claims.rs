@@ -121,6 +121,8 @@ impl Claim {
             }
             _ => return Err("unsupported v1 template".into()),
         };
+        let point_stroke = site == "stroke" && !obs.is_empty() && obs.iter().all(|o| o.stops.is_empty());
+        let window = if point_stroke { "At" } else { window };
         require(
             self.id
                 .split_once(':')
@@ -147,7 +149,7 @@ impl Claim {
         require(self.marks.iter().all(|mark| witness::mark(mark, site)), "wrong mark")?;
         require(
             obs.iter().all(|o| {
-                if site == "stroke" {
+                if site == "stroke" && !point_stroke {
                     !o.stops.is_empty()
                 } else {
                     o.stops.is_empty()
@@ -342,22 +344,15 @@ type Cause = (&'static str, usize, &'static [usize]);
 const RANGE: &str =
     "model limit: opaque Iterator::next admits immediate None for 0..2; retire with a proof of non-emptiness";
 const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
-    (
-        "assert_macro_args_817",
-        "last_use.one",
-        9,
-        (
-            "fam-1: no last use on normal completion with debug assertions enabled",
-            0,
-            &[61],
-        ),
-    ),
+    // #61 has a modeled positive witness via bb13 -> bb15 (panic)
+    // before bb16 tests cfg!(debug_assertions). The intraprocedural
+    // model cannot prove compare_strings(r1, r2) always returns true.
     (
         "assert_macro_args_817",
         "last_use.one",
         10,
         (
-            "fam-1: no last use on normal completion with debug assertions enabled",
+            "fam-1: bb17 packs _60 on both continuations with debug assertions enabled",
             0,
             &[68],
         ),
@@ -420,6 +415,9 @@ const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
         27,
         (RANGE, 0, &[142, 143, 148, 149]),
     ),
+    // The now-resolved join at bb31 includes bb15 on n != 0.
+    // Immediate None at bb6 bypasses the assignment to t in the loop.
+    ("loop_maybe_init_nested_assign_1514", "owns", 28, (RANGE, 0, &[127])),
     (
         "rv3_issues/1704_fnonce_field_and_arg_reassign",
         "moved.unusable",

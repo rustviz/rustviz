@@ -691,3 +691,32 @@ fn tail_void(c: bool, d: bool, x: i32) -> Void {
     touch(x);
     std::process::exit(2)
 }
+
+fn multi_format(h: &i32, b: &i32) {
+    println!("{} {}", h, b);
+}
+fn compare_ints() {
+    let n = 3;
+    if n > 5 {
+        touch(1);
+    }
+    let neg = -6i16;
+    if -4i16 <= neg {
+        touch(2);
+    }
+    let wide = 65537u64;
+    if wide == 1 {
+        touch(3);
+    }
+}
+fn assertion_args(a: &i32, b: &i32) {
+    touch(*a);
+    assert_eq!(a, b);
+}
+fn mixed_exit(c: bool, x: i32) {
+    touch(x);
+    if c {
+        touch(x);
+        std::process::exit(3);
+    }
+}

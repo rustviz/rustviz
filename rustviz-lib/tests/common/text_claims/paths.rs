@@ -1,6 +1,9 @@
 //! Explore the product of the compiler CFG and a small, finite state per
 //! observation. A visited state has the same possible suffixes. Keep walking
-//! even after a counterexample until an actual Return licenses the trace.
+//! even after a counterexample until the path finishes. Returns and
+//! returning tail calls count, as do panic, abort, process::exit and other
+//! calls returning ! (without an AfterNormal cut). Ordinary calls follow
+//! their return edge. Infinite suffixes cannot witness either answer.
 use super::*;
 use holders::typed::{Mir, Step};
 use std::collections::{HashSet, VecDeque};
@@ -20,8 +23,37 @@ fn fmt(l: Loc) -> String {
 
 // Unique, non-aliased definitions. An input, second assignment, call
 // destination, projected write or address escape makes the value unknown.
-// Lookup follows only direct copies/moves and discriminant extraction.
-fn constants(m: &Mir) -> BTreeMap<u32, u32> {
+// Follow copies, moves, discriminants and typed comparisons with literals.
+fn comparison(flag: &str, values: &BTreeMap<u32, u128>) -> Option<u128> {
+    let mut parts = flag.strip_prefix("int ")?.split_whitespace();
+    let op = parts.next()?;
+    let src = parts.next()?;
+    let x = match src.strip_prefix('c') {
+        Some(bits) => bits.parse().ok()?,
+        None => *values.get(&src.parse::<u32>().ok()?)?,
+    };
+    let y = parts.next()?.parse::<u128>().ok()?;
+    let width = parts.next()?.parse::<u32>().ok()?;
+    let mut order = if width == 0 {
+        x.cmp(&y)
+    } else {
+        let signed = |v: u128| ((v << (128 - width)) as i128) >> (128 - width);
+        signed(x).cmp(&signed(y))
+    };
+    if parts.next()? == "true" {
+        order = order.reverse();
+    }
+    Some(match op {
+        "Le" => order.is_le(),
+        "Lt" => order.is_lt(),
+        "Gt" => order.is_gt(),
+        "Ge" => order.is_ge(),
+        "Eq" => order.is_eq(),
+        "Ne" => order.is_ne(),
+        _ => return None,
+    } as u128)
+}
+fn constants(m: &Mir) -> BTreeMap<u32, u128> {
     let mut definitions = BTreeMap::new();
     for s in m.steps.values() {
         for (l, k, p) in &s.operands {
@@ -57,7 +89,7 @@ fn constants(m: &Mir) -> BTreeMap<u32, u32> {
             };
             if let Some(value) = s
                 .value
-                .and_then(|v| u32::try_from(v).ok())
+                .or_else(|| comparison(&s.flag, &values))
                 .or_else(|| source.and_then(|i| values.get(&i).copied()))
             {
                 values.insert(l, value);
@@ -79,7 +111,7 @@ struct Switch {
     input: Option<u32>,
 }
 impl Switch {
-    fn parse(m: &Mir, at: Loc, s: &Step, constants: &BTreeMap<u32, u32>) -> Option<Self> {
+    fn parse(m: &Mir, at: Loc, s: &Step, constants: &BTreeMap<u32, u128>) -> Option<Self> {
         let (op, targets) = s.stmt.strip_prefix("switchInt(")?.split_once(") -> [")?;
         let cases = targets
             .strip_suffix("];")?
@@ -101,7 +133,7 @@ impl Switch {
         let value = match op {
             "const true" => Some(1),
             "const false" => Some(0),
-            _ => local.and_then(|l| constants.get(&l).copied()),
+            _ => local.and_then(|l| u32::try_from(*constants.get(&l)?).ok()),
         };
         let input = match def {
             Some(step) if step.stmt.starts_with(&format!("_{} = copy ", local?)) => operand(step, "Copy"),
@@ -296,13 +328,23 @@ impl Graph<'_> {
         }
         scope.except = condition.starts_with("except ");
         let cond = condition.trim_start_matches("except ");
-        for term in cond.split(" and ") {
+        // A second test narrows a single exception. Reject the ambiguous
+        // "except ... and if ..." form even when its atoms happen to agree.
+        let terms: Vec<_> = if scope.except {
+            if cond.contains(" and ") {
+                return None;
+            }
+            cond.split(" when ").collect()
+        } else {
+            cond.split(", and ").collect()
+        };
+        for term in terms {
             let mut choices = self.switches.iter().filter_map(|(&at, s)| {
                 let v = match term {
                     "On the If path" | "on the If path" if s.boolean => 1,
                     "On the Else path" if s.boolean => 0,
-                    "If the pattern matches" if s.option && s.source.starts_with("Some(") => 1,
-                    "If the pattern doesn't match" | "if the pattern doesn't match"
+                    "If the pattern matches" | "the pattern matches" if s.option && s.source.starts_with("Some(") => 1,
+                    "If the pattern doesn't match" | "if the pattern doesn't match" | "the pattern doesn't match"
                         if s.option && s.source.starts_with("Some(") =>
                     {
                         0
@@ -426,11 +468,11 @@ impl State {
             // A fresh unnamed temporary consumed by the same source
             // expression is one use. Check actual rustc spans, not rows.
             let origin = m.steps[&start].span;
-            let same = origin.0 < origin.1 && origin == s.span;
+            let same = at == (start.0, start.1 + 1) && origin.0 < origin.1 && origin == s.span;
             let packed = s.flag == "aggregate"
                 && s.expansion
-                && s.origin.0 <= m.steps[&start].origin.0
-                && m.steps[&start].origin.1 <= s.origin.1
+                && s.origin.0 <= origin.0
+                && origin.1 <= s.origin.1
                 && s.operands.iter().any(|(v, k, _)| v == i && k == "Move");
             !(self.handoff == Some(*i) && (same || packed))
         })
@@ -537,6 +579,9 @@ impl Graph<'_> {
                     cut.at == at && cut.phase == phase && cut.via.is_none_or(|from| incoming == Some(from))
                 };
                 for phase in [Phase::Before, Phase::At, Phase::AfterNormal] {
+                    if phase == Phase::AfterNormal && s.flag == "diverges" {
+                        continue;
+                    }
                     let start = matches(obs.start, phase);
                     let mut prefix = None;
                     states.retain_mut(|st| {
@@ -579,6 +624,15 @@ impl Graph<'_> {
                         if owns && st.started && !st.stopped && !st.live {
                             st.bad.get_or_insert(at);
                         }
+                        // Arrival on an edge and Before at its target share
+                        // one cut. Do not wait for the next loop iteration.
+                        if first && (owns || init) && (obs.stops.is_empty()
+                            || obs.stops.iter().any(|&cut| matches(cut, phase))) {
+                            if !st.arms.iter().all(|&v| v) {
+                                return false;
+                            }
+                            st.stopped = true;
+                        }
                         if phase == Phase::At {
                             if moved && st.started && !first && !st.finished {
                                 if s.uses.contains(&l) && !s.stmt.starts_with("FakeRead(") {
@@ -601,7 +655,9 @@ impl Graph<'_> {
                                 if s.defs.contains(&l) {
                                     st.finished = true;
                                 }
-                                st.handoff = None;
+                                if st.handoff.is_some_and(|i| s.uses.contains(&i) || s.defs.contains(&i)) || at == term {
+                                    st.handoff = None;
+                                }
                             }
                             if !st.finished && !end && (!owns || !st.stopped) {
                                 st.update(m, at, l, last, moved);
@@ -622,7 +678,7 @@ impl Graph<'_> {
                 }
             }
             for st in states {
-                if m.steps[&term].flag == "return" && st.started && (!obs.drawn || st.stopped) {
+                if matches!(m.steps[&term].flag.as_str(), "return" | "diverges") && st.started && (!obs.drawn || st.stopped) {
                     if moved && !st.finished {
                         return Err("unprobed replacement usability");
                     }
@@ -691,7 +747,7 @@ impl Graph<'_> {
             }
         }
         if !reached {
-            return Err("no normal observation");
+            return Err("no finished observation");
         }
         // B3 may have an empty partition for an arm pruned by
         // stronger value reasoning. Without that denominator, never pass.

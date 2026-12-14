@@ -68,7 +68,8 @@ fn demo(c:bool, s:String) {
     assert!(contract["timeline_panel"].as_str().unwrap().contains(" data-rv-claim="));
     // The ABI input and first sample coincide at bb0[0]. That
     // segment cannot borrow evidence from the later joined run.
-    assert_eq!(at_ordinal(&contract, 11)["audit"], "unresolved_mark");
+    assert_eq!(at_ordinal(&contract, 11)["witness"], "Point(Before(bb0[0]))");
+    assert_eq!(at_ordinal(&contract, 11)["audit"], "supported");
     assert_eq!(at_ordinal(&contract, 15)["audit"], "supported");
     // s is still live after the join, both results reach the ForLet completion,
     // the move into take goes via a temporary, and r has storage death
@@ -171,7 +172,8 @@ fn b2_book_join() {
     let rv = contract_fixture!("book/c8_03_vec_get_match");
     let c = at_ordinal(&rv, 5);
     assert_eq!(c["template"], "owns");
-    assert_eq!(c["audit"], "unresolved_mark");
+    assert_eq!(c["witness"], "Union([Edge(bb12[6], bb15[0]), Edge(bb14[3], bb15[0])])");
+    assert_eq!(c["audit"], "supported");
 }
 
 #[test]
@@ -213,13 +215,15 @@ fn b2_holder_handoff() {
 }
 
 #[test]
-fn b2_panic_existential() {
-    // The debug_assert! failure ends this path before the next use.
+fn b4_panic_existential() {
+    // bb13 can reach panic in bb15 before the next r1 use. This is
+    // independent of the dead cfg!(debug_assertions) edge in bb16.
+    // The second claim has no positive path (bb17 packs _60).
     let rv = contract_fixture!("assert_macro_args_817");
     for i in [61, 68] {
         let c = at_ordinal(&rv, i);
         assert_eq!(c["template"], "last_use.one");
-        assert_eq!(c["audit"], "unassessed");
+        assert_eq!(c["audit"], if i == 61 { "supported" } else { "contradicted" });
     }
 }
 
@@ -324,27 +328,27 @@ fn b3_computed_gate() {
     assert_eq!(rec["claims"][0]["computed"]["force"],"Universal");
     let rv=render_mode(include_str!("../../rustviz-plugin/tests/assert_macro_args_817.rs"),false,true,false,"last_use");
     for i in [61,68] {
-        assert_eq!(at_ordinal(&rv,i)["audit"],"unassessed");
+        assert_eq!(at_ordinal(&rv,i)["audit"], if i == 61 { "supported" } else { "contradicted" });
         assert!(at_ordinal(&rv,i)["computed"].is_null());
     }
 }
 
 #[test]
-fn b3_computed_guards() {
+fn b4_constant_switch() {
     // bb1[15] switches on n > 5. bb2 consumes m, bb4 only reads r.
     let src = include_str!("../../rustviz-plugin/tests/move_in_diverging_arm_reborrow_1537.rs");
     let rv = render_mode(src, false, true, false, "last_use");
-    let text = |rv: &Value, index: usize| {
-        rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
-            .find(|r| r["panel"] == "timeline" && r["ordinal"] == index && r["claims"][0]["template"] == "last_use.some")
-            .unwrap()["text"].as_str().unwrap().to_owned()
-    };
-    assert_eq!(text(&rv, 85), "If n > 5 is false: This is the last use of this reference in m.");
+    // _4 = const 3_i32, _7 = copy _4, _6 = Gt(move _7, const 5_i32).
+    assert_eq!(timeline_claim(&rv, 85)["text"], "This is the last use of this reference in m.");
+}
+
+#[test]
+fn b4_complement() {
     // The only later s read follows both c and the None branch (bb2).
     let src = include_str!("../../rustviz-plugin/tests/let_else_borrow_ends_in_else_1573.rs");
     let rv = render_mode(src, false, true, false, "last_use");
-    assert_eq!(text(&rv, 665),
-        "This is the last use of this reference in s, except on the If path and if the pattern doesn't match.");
+    assert_eq!(timeline_claim(&rv, 665)["text"],
+        "This is the last use of this reference in s, except on the If path when the pattern doesn't match.");
 }
 
 #[test]
@@ -358,4 +362,84 @@ fn b3_stroke_pieces() {
         .map(|c| c["witness"].as_str().unwrap()).collect();
     assert!(ends.iter().any(|w| w.contains("to: [Before(bb4[21])]")));
     assert!(ends.iter().any(|w| w.contains("from: AfterNormal(bb5[0]), to: [Before(bb5[4])]")));
+}
+
+fn timeline_claim(rv: &Value, ordinal: usize) -> &Value {
+    rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .find(|r| r["panel"] == "timeline" && r["ordinal"] == ordinal && r["claims"][0]["template"] == "last_use.some").unwrap()
+}
+
+#[test]
+fn b4_before_panic() {
+    let src = include_str!("../../rustviz-plugin/tests/let_else_borrow_ends_in_else_1573.rs");
+    let rv = render_mode(src, false, true, false, "last_use");
+    // bb1[5] _9 = &_2 and bb2[6] _12 = &_2 precede panic_fmt.
+    for i in [693, 714] {
+        let c = at_ordinal(&rv, i);
+        assert_ne!(c["computed"]["force"], "Universal");
+        assert_eq!(c["support"]["no"].as_array().unwrap().len(), 1);
+        assert_eq!(c["support"]["yes"].as_array().unwrap().len(), 1);
+        assert_ne!(timeline_claim(&rv, i)["text"], "This is the last use of this reference in s.");
+    }
+}
+
+#[test]
+fn b4_entry_point() {
+    // The ABI initializes name before bb0[0] StorageLive(_2).
+    let rv = contract_fixture!("process_exit_no_drops_1172");
+    let c = at_ordinal(&rv, 17);
+    assert_eq!(c["witness"], "Point(Before(bb0[0]))");
+    assert_eq!(c["audit"], "supported");
+}
+
+#[test]
+fn b4_arm_edge() {
+    // bb1[6] -> bb2[0] carries s into the If arm.
+    let rv = contract_fixture!("arm_call_borrow_end_no_blank_row");
+    let c = at_ordinal(&rv, 5);
+    assert_eq!(c["witness"], "Edge(bb1[6], bb2[0])");
+    assert_eq!(c["audit"], "supported");
+}
+
+#[test]
+fn b4_arm_proof() {
+    // bb0[3] Otherwise reaches bb1. _5 = move _3 has not executed yet.
+    let rv = contract_fixture!("assign_branch_value_1006");
+    let c = at_ordinal(&rv, 48);
+    assert_eq!(c["audit"], "supported");
+    assert!(c["support"]["atoms"][0]["guards"][0].as_str().unwrap().contains("bb0[3], value: Otherwise"));
+}
+
+#[test]
+fn b4_caller_subsumes_same_read() {
+    // Both explanations name the copy of the parameter into _3.
+    let rv = contract_fixture!("array_elem_mut_ref_1319");
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    let mut n = 0;
+    for r in records.iter().filter(|r| r["ordinal"] == 148 && r["panel"] == "timeline") {
+        for c in r["claims"].as_array().unwrap() {
+            if c["template"] == "last_use.path" {
+                assert_eq!(c["witness"], "Point(At(bb0[2]))");
+                assert_eq!(c["audit"], "supported");
+                assert!(r["range"].is_array());
+                assert!(r["text"].as_str().unwrap().contains("caller's shared reference"));
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(n, 2);
+}
+
+#[test]
+fn b4_coalesced_loop_stroke() {
+    // Vec::new at bb0[1] executes once. The loop starts at bb3[0],
+    // and each iteration defines a fresh item via must_use at bb6[3].
+    // Keep the one-time and repeated runs separate even on one stroke.
+    let rv = contract_fixture!("fub3_break_return");
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    let homes: Vec<_> = records.iter().filter(|r| r["panel"] == "timeline" && r["ordinal"] == 15)
+        .flat_map(|r| r["claims"].as_array().unwrap()).filter(|c| c["template"] == "owns")
+        .map(|c| c["witness"].as_str().unwrap()).collect();
+    assert!(homes.iter().any(|w| w.contains("from: AfterNormal(bb0[1]), to: [Before(bb3[0])]")));
+    assert!(homes.iter().any(|w| w.contains("from: AfterNormal(bb6[3]), to: [Before(bb7[5])]")));
 }

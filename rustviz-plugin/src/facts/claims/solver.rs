@@ -147,7 +147,12 @@ impl KnownConsts {
         if !e.kill.is_empty() {
             next.retain(|k| !e.kill.contains(&k));
         }
-        if let Some((dst, src)) = e.assign.filter(|(d, _)| g.tracked.contains(d)) {
+        let assignment = e.assign.or_else(|| {
+            let (dst, test) = e.compare.as_ref()?;
+            let n = self.read(test.src, g).equals?;
+            Some((*dst, Input::Literal(test.test(n) as u128)))
+        });
+        if let Some((dst, src)) = assignment.filter(|(d, _)| g.tracked.contains(d)) {
             let mut value = self.read(src, g);
             value.members.retain(|k| !e.kill.contains(k));
             // The destination has its own finite type even when src
@@ -341,7 +346,7 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
         let block = &g.blocks[bb.index()];
         if !charge(g,block.steps.len()) { return None; }
         remaining = remaining.checked_sub(block.steps.len())?;
-        if block.returns || block.stub_end {
+        if block.returns || block.diverges {
             todo.push(i)
         }
         let mut at = bb.start_location();
@@ -616,7 +621,7 @@ fn product_on<M: Monitor>(
                 };
                 n.edges.push(ArcStep { to: id, value, select });
             }
-            if active && terminal && (g.block(at).returns || !after && (!g.runtime || g.block(at).stub_end)) {
+            if active && terminal && (g.block(at).returns || !after && (!g.runtime || g.block(at).diverges)) {
                 if obs.drawn && (after || pending) && !(pending && after_stop && g.block(at).returns
                     && k.entered.count_ones() as usize == obs.arms.len()) {
                     continue;
@@ -1149,7 +1154,34 @@ pub fn solve<M: Monitor>(facts: &BodyFacts, dom: &Domain, m: &M, budget: Budget)
             out.push(id,vec![],UNKNOWN);
             continue;
         };
+        let first = out.atoms.len();
         emit(&p, cfg, o, id, &mut out);
+        // Uniform answers need no decision tree, but the drawn domain
+        // itself can imply a switch outcome. Only one distinct chosen
+        // edge with a unique switch value proves a guard.
+        if matches!(dom.mark, MarkRef::Stroke { .. }) && !p.cutoff {
+            let arms = o.arms.iter().filter_map(|group| {
+                let mut chosen = group.iter().filter(|e| e.2);
+                let &(a, b, _) = chosen.next()?;
+                chosen.all(|e| (e.0, e.1) == (a, b)).then_some((a, b))
+            });
+            for (at, to) in arms.chain(o.incoming.map(|a| (a, o.start.at()))) {
+                if cfg.loop_at(at).is_some() {
+                    continue;
+                }
+                let mut edges = cfg.successors(at).filter(|e| e.1 == to);
+                if let Some((value @ (Case(_) | Otherwise), _)) = edges.next() {
+                    if edges.next().is_none() {
+                        let guard = Guard::Edge { epoch: Epoch::Outside, at, value };
+                        for atom in &mut out.atoms[first..] {
+                            if !atom.guards.contains(&guard) {
+                                atom.guards.push(guard);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -1254,7 +1286,7 @@ mod cost {
             steps: Arc::from([cfg::Effect::default()]),
             exits: exits.into_iter().map(|(v, b)| (v, BasicBlock::from_usize(b))).collect(),
             returns: false,
-            stub_end: false,
+            diverges: false,
             call: false,
             switch: None,
             cases: vec![],
@@ -1360,6 +1392,7 @@ mod cost {
         g.blocks[0].steps = Arc::from([cfg::Effect {
             kill: vec![e],
             assign: Some((e, Input::Scalar(x))),
+            compare: None,
         }]);
         let next = KnownConsts::default().advance(&g, entry().start.at(), Normal).unwrap();
         assert_eq!(next.read(Input::Tag(e), &g).tags, g.tags.get(&e).cloned());

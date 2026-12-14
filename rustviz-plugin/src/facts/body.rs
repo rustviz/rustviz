@@ -2613,7 +2613,7 @@ pub fn body_facts<'tcx>(
     };
     let _ = &residual_sites;
     BodyFacts {
-        cfgs: if cfg!(test) || super::claims::enabled() { super::claims::freeze(tcx, body) } else { Default::default() },
+        cfgs: if cfg!(test) { super::claims::freeze(tcx, body) } else { Default::default() },
         claim_guards: arms.guard_edges.iter().map(|&(e,b,_)| (e,super::draw_model::branch_key(b))).collect(),
         nll_rows,
         borrowed_result: !regions_of(body.return_ty()).is_empty(),

@@ -317,8 +317,9 @@ fn b1_marks() {
             22,
             loc(1, 5),
             2,
-            vec![vec![edge(1, 15, Otherwise)]],
-            vec![vec![edge(1, 15, Case(0))]],
+            // _4 = 3, so Gt(move _7, const 5_i32) cannot take bb2.
+            vec![],
+            vec![vec![]],
         ),
     ] {
         real_marks(path, name, |f, a, m| {
@@ -689,3 +690,4 @@ fn render_meter_is_shared() {
 
 mod b2;
 mod b3;
+mod b4;

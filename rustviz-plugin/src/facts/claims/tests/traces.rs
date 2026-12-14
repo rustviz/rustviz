@@ -15,9 +15,10 @@ pub(super) struct Action {
     pub write: Option<Local>,
     pub dead: Option<Local>,
     pub address: Option<Local>,
-    pub temporary: bool,
+    pub handoff: Option<Location>,
     kills: BTreeSet<Local>,
     set: Option<Value>,
+    cmp: Option<(mir::BinOp, Value, Value, Option<u64>)>,
     projected: Option<BTreeSet<u128>>,
 }
 impl Action {
@@ -92,7 +93,7 @@ fn operand(op: &Operand<'_>) -> Option<Value> {
 pub(super) struct Block {
     pub len: usize,
     pub returns: bool,
-    pub stub_end: bool,
+    pub diverges: bool,
     pub cleanup: bool,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     test: Option<Value>,
@@ -192,14 +193,34 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                     a.set = match &pair.1 {
                         Rvalue::Ref(_, kind, p) => {
                             a.address = p.as_local();
-                            let next = b.statements.get(i + 1).map_or(b.terminator().source_info, |n| n.source_info);
-                            let origin = s.source_info.span;
-                            let packed = next.span.from_expansion() && next.span.source_callsite().contains(origin)
-                                && b.statements.get(i+1).is_some_and(|n| matches!(&n.kind,
-                                    St::Assign(pair) if matches!(&pair.1, Rvalue::Aggregate(_, args)
-                                        if args.iter().any(|op| matches!(op, Operand::Move(p) if p.as_local() == a.write)))));
-                            a.temporary = !origin.is_dummy() && (origin == next.span || packed)
-                                && a.write.is_some_and(|l| l.index() > body.arg_count && !body.local_decls[l].is_user_variable());
+                            // Independently find the first consumer of this
+                            // compiler temporary in the same straight-line block.
+                            if let Some(w) = a.write.filter(|l| l.index() > body.arg_count && !body.local_decls[*l].is_user_variable()) {
+                                let origin = s.source_info.span;
+                                for j in i + 1..=b.statements.len() {
+                                    let pos = loc(bb.index(), j);
+                                    let mut uses = Action::default();
+                                    let packed = if let Some(stmt) = b.statements.get(j) {
+                                        if matches!(stmt.kind, St::StorageDead(l) | St::StorageLive(l) if l == w) {
+                                            break;
+                                        }
+                                        uses.visit_statement(stmt, pos);
+                                        matches!(&stmt.kind, St::Assign(pair) if matches!(&pair.1, Rvalue::Aggregate(_, args)
+                                            if args.iter().any(|op| matches!(op, Operand::Move(p) if p.as_local() == Some(w)))))
+                                    } else {
+                                        uses.visit_terminator(b.terminator(),pos);
+                                        false
+                                    };
+                                    if uses.reads.contains(&w) || uses.kills.contains(&w) {
+                                        let span = body.source_info(pos).span;
+                                        if !origin.is_dummy() && (j == i+1 && origin == span ||
+                                            packed && span.from_expansion() && span.source_callsite().contains(origin)) {
+                                            a.handoff = Some(pos);
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
                             if matches!(kind, mir::BorrowKind::Mut { .. }) {
                                 excluded.insert(p.local);
                             }
@@ -210,6 +231,20 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                             None
                         }
                         Rvalue::Use(op) => operand(op),
+                        Rvalue::BinaryOp(op, args) => {
+                            use mir::BinOp::*;
+                            if matches!(op, Eq | Ne | Lt | Le | Gt | Ge) {
+                                if let (Operand::Constant(c), _) | (_, Operand::Constant(c)) = &**args {
+                                    if c.const_.ty().is_integral() {
+                                        if let Some((x,y)) = operand(&args.0).zip(operand(&args.1)) {
+                                            let width = c.const_.ty().is_signed().then(|| c.const_.try_to_scalar_int().unwrap().size().bits());
+                                            a.cmp = Some((*op,x,y,width));
+                                        }
+                                    }
+                                }
+                            }
+                            None
+                        }
                         Rvalue::Aggregate(kind, _) => {
                             if let mir::AggregateKind::Adt(id, v, ..) = **kind {
                                 let def = tcx.adt_def(id);
@@ -258,7 +293,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                 Term::TailCall { .. } => !tcx.erase_and_anonymize_regions(body.local_decls[mir::RETURN_PLACE].ty).is_privately_uninhabited(tcx, env),
                 _ => false,
             },
-            stub_end: false,
+            diverges: false,
             cleanup: b.is_cleanup,
             len: at.statement_index + 1,
             exits: vec![],
@@ -331,12 +366,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             }
         }
     }
-    if view == View::Runtime && !reachable.iter().any(|b| blocks[b.index()].returns) {
+    if view == View::Runtime {
         for &bb in &reachable {
             let block = &mut blocks[bb.index()];
-            block.stub_end = block.exits.is_empty()
+            block.diverges = block.exits.is_empty()
                 && match body[bb].terminator().kind {
-                    Term::Call { destination, .. } => destination.ty(&body.local_decls, tcx).ty.is_never(),
+                    Term::Call { destination, target: None, .. } => destination.ty(&body.local_decls, tcx).ty.is_never(),
                     Term::TailCall { .. } => body.return_ty().is_never(),
                     _ => false,
                 };
@@ -401,6 +436,9 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     let mut relevant = BTreeSet::new();
     let mut pending: Vec<_> = blocks.iter().filter_map(|b| b.test).collect();
     pending.extend(blocks.iter().filter_map(|b| b.compare.map(|c| c.0)));
+    for (_, x, y, _) in actions.values().filter_map(|a| a.cmp) {
+        pending.extend([x,y]);
+    }
     while let Some(v) = pending.pop() {
         if let Value::Source(k) = v {
             if relevant.insert(k) {
@@ -478,7 +516,24 @@ impl Env {
         let previous = env.comparison.take().filter(|_| b.len == 2);
         for i in 0..b.len {
             let a = &g.actions[&loc(bb.index(), i)];
-            let rhs = a.set.map(|v| env.symbol(g, v)).or_else(|| {
+            let cmp = a.cmp.and_then(|(op, x, y, width)| {
+                use mir::BinOp::*;
+                let mut exact = |v| {
+                    let i = env.symbol(g, v);
+                    env.symbols[i].exact
+                };
+                let (x,y) = (exact(x)?, exact(y)?);
+                let order = if let Some(w) = width {
+                    let signed = |v: u128| ((v << (128-w)) as i128) >> (128-w);
+                    signed(x).cmp(&signed(y))
+                } else { x.cmp(&y) };
+                Some(Value::Bits(match op {
+                    Lt => order.is_lt(), Le => order.is_le(), Gt => order.is_gt(),
+                    Ge => order.is_ge(), Eq => order.is_eq(), Ne => order.is_ne(),
+                    _ => unreachable!(),
+                } as u128))
+            });
+            let rhs = a.set.or(cmp).map(|v| env.symbol(g, v)).or_else(|| {
                 let possible = a.projected.clone()?;
                 env.symbols.push(Constraint { possible: Some(possible), ..Constraint::default() });
                 Some(env.symbols.len() - 1)

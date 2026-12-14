@@ -87,6 +87,28 @@ impl rustc_driver::Callbacks for Dump {
                             if let Some(v) = value {
                                 writeln!(p.0, "C {} {i} {v}", bb.index()).unwrap();
                             }
+                            // Preserve typed integer operands for independent
+                            // constant evaluation, including signed comparisons.
+                            if let Rvalue::BinaryOp(op, pair) = &boxed.1 {
+                                let comparison = match &**pair {
+                                    (x, Operand::Constant(c)) => Some((x, c, false)),
+                                    (Operand::Constant(c), x) => Some((x, c, true)),
+                                    _ => None,
+                                };
+                                if let Some((x, c, rev)) = comparison
+                                    && c.const_.ty().is_integral()
+                                    && let Some(v) = c.const_.try_to_scalar_int()
+                                {
+                                    let width = if c.const_.ty().is_signed() { v.size().bits() } else { 0 };
+                                    let src = match x {
+                                        Operand::Constant(c) => c.const_.try_to_scalar_int().map(|v| format!("c{}", v.to_bits_unchecked())),
+                                        _ => x.place().and_then(|p| p.as_local()).map(|l| l.index().to_string()),
+                                    };
+                                    if let Some(src) = src {
+                                        writeln!(p.0, "F {} {i} int {op:?} {src} {} {width} {rev}", bb.index(), v.to_bits_unchecked()).unwrap();
+                                    }
+                                }
+                            }
                             let flag = match &boxed.1 {
                                 Rvalue::Aggregate(..) => "aggregate",
                                 Rvalue::Discriminant(place)
@@ -113,6 +135,12 @@ impl rustc_driver::Callbacks for Dump {
                     let flag = match &block.terminator().kind {
                         TerminatorKind::Drop { replace: true, .. } => "replace",
                         TerminatorKind::Return => "return",
+                        TerminatorKind::Call { target: None, destination, .. }
+                            if destination.ty(body, tcx).ty.is_never() => "diverges",
+                        TerminatorKind::TailCall { .. } if body.return_ty().is_never() => "diverges",
+                        TerminatorKind::TailCall { .. }
+                            if !tcx.erase_and_anonymize_regions(body.return_ty())
+                                .is_privately_uninhabited(tcx, body.typing_env(tcx)) => "return",
                         TerminatorKind::FalseEdge {
                             imaginary_target, ..
                         } => {

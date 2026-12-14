@@ -2517,15 +2517,21 @@ fn emit_lane_span_segments(
                                 runs.push(span.sites.from.zip(span.sites.to).map(|(a,b)| (a,b,span.leg.clone())));
                             }
                             for (_,leg,from,to) in span.pieces.iter().filter(|(row,..)| (p..q).contains(row)) {
-                                if let (Some(Some((_,tail,prev))), Some(a), Some(b)) = (runs.last_mut(), *from, *to) {
-                                    if leg == prev && (a == *tail || defs(a).is_some_and(|d| Some(d) == defs(*tail))) {
+                                if let (Some(Some((head,tail,prev))), Some(a), Some(b)) = (runs.last_mut(), *from, *to) {
+                                    // Even a shared endpoint can be the store
+                                    // that starts a different value's run.
+                                    let changed = defs(*head).zip(defs(a)).is_some_and(|(x,y)| x != y);
+                                    if !changed && leg == prev && (a == *tail || defs(a).is_some_and(|d| Some(d) == defs(*tail))) {
                                         *tail = b;
                                         continue;
                                     }
                                 }
                                 runs.push(from.zip(*to).map(|(a,b)| (a,b,leg.clone())));
                             }
-                            if runs.is_empty() {runs.push(None)}
+                            // cuts are sorted and deduplicated. Equal MIR
+                            // endpoints still have a piece and become a point
+                            // in stroke(). Preserve missing planner sites.
+                            if runs.is_empty() { runs.push(None) }
                             let tokens = runs.into_iter().map(|segment| reg.record(&body.model, ClaimRequest {
                                 source_use: None,
                                 segment: segment.map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),

@@ -155,8 +155,12 @@ impl Monitor for Used<'_> {
         let e = &self.0[&at];
         // Lowering a reborrow, format argument or closure capture can
         // consume its own fresh holder. Exempt only that operand on
-        // the first instruction after selection. Keep the alias live.
+        // its first consumption. Other arguments may be prepared in
+        // between. Never cross a terminator or a redefinition.
         let handoff = s.2.and_then(|(prev, l)| {
+            if at.block != prev.block {
+                return None;
+            }
             let origin = self.0[&prev].span?;
             let consumer = e.span?;
             // A formatting expansion packs its borrowed arguments into
@@ -166,7 +170,7 @@ impl Monitor for Used<'_> {
                 && e.moved.contains(&l)
                 && consumer.from_expansion()
                 && consumer.source_callsite().contains(origin);
-            (!origin.is_dummy() && (origin == consumer || packed)).then_some(l)
+            (!origin.is_dummy() && (at == prev.successor_within_block() && origin == consumer || packed)).then_some(l)
         });
         if ph == Phase::After
             && (e.reads.contains(&self.1) || e.reads.intersection(&aliases).any(|&l| Some(l) != handoff))
@@ -190,7 +194,10 @@ impl Monitor for Used<'_> {
             }
         }
         let handoff = e.write.filter(|_| ph == Phase::Inside && e.temporary && e.address == Some(self.1));
-        Step::Continue((aliases, None, handoff.map(|l| (at, l))))
+        let pending = s.2.filter(|&(prev, l)| {
+            prev.block == at.block && !e.reads.contains(&l) && e.write != Some(l) && e.dead != Some(l)
+        });
+        Step::Continue((aliases, None, handoff.map(|l| (at, l)).or(pending)))
     }
     fn at_end(&self, _: &Self::S) -> bool {
         false

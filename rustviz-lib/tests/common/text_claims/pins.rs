@@ -101,6 +101,11 @@ pub fn counterexamples() {
             expect(&src, &record(body, f, l, slot, later, "yes"), None);
         }
     }
+    // A universal at the reborrow is false. On the failure arm the
+    // format arguments borrow _2 again before panic_fmt, without Return.
+    let src = include_str!("../../../../rustviz-plugin/tests/let_else_borrow_ends_in_else_1573.rs");
+    expect(src, &record(9, "panics_in_else", 2, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
+    expect(src, &record(10, "if_panics", 2, "s", "bb0[1]", "maybe"), Some("bb2[6]"));
     // C2205. At the borrow supplying look_ref, ry is already a direct
     // holder. No narrowing rescues y. The later use of ry itself is final.
     let src = include_str!("../../../../rustviz-plugin/tests/stored_borrow_sharers_974.rs");
