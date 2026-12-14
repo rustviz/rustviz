@@ -63,7 +63,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
-use std::process::Command;
 
 pub const HOLDER_CHECKS: &[(&str, &str)] = &[
     ("holder-last-use",
@@ -102,7 +101,8 @@ pub const KNOWN_HOLDER_FAILURES: &[(&str, &str, u32, &str, &str, &str)] = &[
 
 // ─── rustc's NLL facts ──────────────────────────────────────────────
 
-type Loc = (u32, u32);
+pub mod typed;
+pub type Loc = (u32, u32);
 
 #[derive(Debug, Clone)]
 struct Borrow {
@@ -116,6 +116,7 @@ struct Borrow {
 
 #[derive(Debug, Default)]
 pub struct Body {
+    pub mir: typed::Mir,
     name: String,
     /// Each statement's source lines; a macro's point: the range of lines
     /// around it. `None`: unknown.
@@ -137,30 +138,45 @@ pub struct Body {
     uses: HashMap<Loc, HashSet<u32>>,
     /// `FakeRead`s: a `let`'s check of its own binding, not a read of it.
     fake_reads: HashSet<Loc>,
-    succ: HashMap<Loc, Vec<Loc>>,
+    pub succ: HashMap<Loc, Vec<Loc>>,
     pred: HashMap<Loc, Vec<Loc>>,
 }
 
 const FILE: &str = "rv_orc2.rs";
 
+const FLAGS: &[&str] = &["--edition", "2024", "--crate-type", "lib", "--emit=metadata", "-A", "warnings",
+        "--crate-name", "rv_orc2", "-C", "debug-assertions=on", "-C", "overflow-checks=on",
+        "-Zdump-mir=nll", "-Zdump-mir-dir=mir", "-Zdump-mir-graphviz=no", "-Zidentify-regions",
+        "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage", "-Znll-facts", "-Znll-facts-dir=facts", FILE];
+
+pub fn cache_key(src: &str) -> (u64, String) {
+    let tc = super::oracle::toolchain();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("rv-orc2-4", FLAGS, typed::DRIVER, tc, super::oracle::rustc_version(), src).hash(&mut h);
+    let hash = h.finish();
+    (hash, format!("orc2-{hash:016x}{:08x}", src.len()))
+}
+
 /// The NLL facts of every body of `src`, cached.
 pub fn nll_bodies(src: &str) -> Result<Vec<Body>, String> {
     let tc = super::oracle::toolchain();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    ("rv-orc2-3", tc.as_str(), super::oracle::rustc_version(), src).hash(&mut h);
-    let key = format!("orc2-{:016x}{:08x}", h.finish(), src.len());
+    let (hash, key) = cache_key(src);
     let dir = super::oracle::cache_dir();
     let cached = dir.join(format!("{key}.txt"));
     if let Ok(text) = std::fs::read_to_string(&cached) {
         return Ok(parse_extract(&text));
     }
+    // Both corpus oracles can miss the same cache entry concurrently.
+    static LOCKS: [std::sync::Mutex<()>; 128] = [const { std::sync::Mutex::new(()) }; 128];
+    let _guard = LOCKS[hash as usize % LOCKS.len()].lock().unwrap();
+    if let Ok(text) = std::fs::read_to_string(&cached) {
+        return Ok(parse_extract(&text));
+    }
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     std::fs::write(tmp.path().join(FILE), src).map_err(|e| e.to_string())?;
-    let out = Command::new("rustc")
-        .args(["--edition", "2024", "--crate-type", "lib", "--emit=metadata", "-A", "warnings",
-               "--crate-name", "rv_orc2", "-C", "debug-assertions=on", "-C", "overflow-checks=on",
-               "-Zdump-mir=nll", "-Zdump-mir-dir=mir", "-Zdump-mir-graphviz=no", "-Zidentify-regions",
-               "-Znll-facts", "-Znll-facts-dir=facts", FILE])
+    std::fs::create_dir(tmp.path().join("typed")).map_err(|e| e.to_string())?;
+    let out = typed::compiler(&tc)?
+        .args(FLAGS)
         .current_dir(tmp.path())
         .env("RUSTUP_TOOLCHAIN", &tc)
         .env_remove("CARGO_TARGET_DIR")
@@ -247,6 +263,11 @@ fn extract(dir: &Path, src: &str) -> Result<String, String> {
         let key = f.strip_prefix("rv_orc2.").and_then(|r| r.strip_suffix(".-------.nll.0.mir")).ok_or(format!("dump name {f}"))?;
         let text = std::fs::read_to_string(dir.join("mir").join(&f)).map_err(|e| e.to_string())?;
         out.push_str(&format!("@ {key}\n"));
+        if let Ok(extra) = std::fs::read_to_string(dir.join("typed").join(key)) {
+            for row in extra.lines() {
+                out.push_str(&format!("+ {row}\n"));
+            }
+        }
         let mut sec = "";
         let mut blk: Option<u32> = None;
         let mut idx = 0u32;
@@ -346,6 +367,7 @@ fn extract(dir: &Path, src: &str) -> Result<String, String> {
                 None => out.push_str(&format!("L {bb} {idx} - -\n")),
             }
             let stmt = t.split("//").next().unwrap_or("").trim();
+            out.push_str(&format!("+ M {bb} {idx} {}\n", t.split(" // ").next().unwrap().trim_end()));
             if stmt.starts_with("FakeRead(") {
                 out.push_str(&format!("Z {bb} {idx}\n"));
             }
@@ -398,6 +420,13 @@ fn extract(dir: &Path, src: &str) -> Result<String, String> {
             }
         }
         let drop_read: HashSet<u32> = rows("drop_of_var_derefs_origin").iter().filter_map(|r| r.first().and_then(|v| num_after(v, "_"))).collect();
+        for (tag, file) in [("D", "var_defined_at"), ("U", "var_used_at")] {
+            for r in rows(file) {
+                if let (Some(v), Some((_, (bb, i)))) = (r.first().and_then(|v| num_after(v, "_")), r.get(1).and_then(|p| point(p))) {
+                    out.push_str(&format!("+ {tag} {bb} {i} {v}\n"));
+                }
+            }
+        }
         let mut uses = Vec::new();
         for r in rows("var_used_at") {
             uses.push(r);
@@ -451,6 +480,7 @@ fn parse_extract(text: &str) -> Vec<Body> {
             _ => {
                 let Some(b) = b.as_mut() else { continue };
                 match f[0] {
+                    "+" => b.mir.ingest(&line[2..]),
                     "L" => {
                         b.locs.insert((n(1), n(2)));
                         if f[3] != "-" {

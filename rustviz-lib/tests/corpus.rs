@@ -81147,3 +81147,51 @@ fn geo12_return_of_owned_value_forks_its_lane() {
     assert!((trunk_x - cx).abs() > 5.0, "the move dot is off the line that goes on (dot x {cx}, line x {trunk_x})");
     assert!(marks.iter().any(|(id, _)| id.starts_with("s@L6:dot:owner_go_out_of_scope")), "s is dropped at the end of pick on the other path");
 }
+
+/// Check the actual panels in this process's mode. Run once more with
+/// RV3_CLAIMS_COMPUTED=last_use to audit the opt-in substitutions. Never
+/// change that process-wide flag under the concurrently running tests.
+#[test]
+fn corpus_text_claims_hold() {
+    if !rv3_oracle_on() { return; }
+    let start = std::time::Instant::now();
+    let mut names = property_snippets();
+    // B3's sentence ledger also includes issue repros and shapes. Omit
+    // the two intentional plugin refusals pinned in shapes.rs.
+    for dir in ["rv3_issues", "shapes"] {
+        for entry in fs::read_dir(corpus_dir().join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.extension().is_some_and(|ext| ext == "rs") { continue; }
+            let name = format!("{dir}/{}", path.file_stem().unwrap().to_str().unwrap());
+            if matches!(name.as_str(), "shapes/cr_p06_async" | "shapes/cr_p09_user_macro") { continue; }
+            if env::var("RV_INVARIANTS_ONLY").is_ok_and(|v| !v.split(',').any(|p| !p.is_empty() && name.starts_with(p))) { continue; }
+            names.push(name);
+        }
+    }
+    names.sort();
+    names.dedup();
+    prerender(names.iter().map(String::as_str));
+    let rendered = start.elapsed();
+    let checks = par_map(&names, |name| {
+        let rv = render_cell(name)?;
+        common::text_claims::check(name, &read_corpus(name), &rv.facts().ok_or("no facts envelope")?["text_claims"],
+            &rv.code_panel_string(), &rv.timeline_panel_string())
+    });
+    eprintln!("text oracle elapsed {:?} including {:?} rendering, computed {:?}", start.elapsed(), rendered, env::var("RV3_CLAIMS_COMPUTED").ok());
+    common::text_claims::report(&names, checks);
+}
+
+#[test]
+fn text_oracle_counterexamples() {
+    common::text_claims::pins::counterexamples();
+}
+
+#[test]
+fn text_oracle_mutations() {
+    common::text_claims::pins::mutations();
+}
+
+#[test]
+fn text_oracle_other_predicates() {
+    common::text_claims::pins::other_predicates();
+}

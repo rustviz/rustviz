@@ -1,0 +1,170 @@
+//! Standalone pinned-nightly compiler driver. Tap the input to borrowck
+//! before it is stolen. Join to the NLL files by rustc's exact dump key.
+#![feature(rustc_private)]
+extern crate rustc_driver;
+extern crate rustc_interface;
+extern crate rustc_middle;
+use rustc_middle::mir::{visit::*, *};
+use std::fmt::Write;
+
+struct Places(String);
+
+impl<'tcx> Visitor<'tcx> for Places {
+    fn visit_place(&mut self, p: &Place<'tcx>, cx: PlaceContext, at: Location) {
+        let role = match cx {
+            PlaceContext::NonMutatingUse(k) => format!("{k:?}"),
+            PlaceContext::MutatingUse(k) => format!("{k:?}"),
+            PlaceContext::NonUse(_) => return,
+        };
+        writeln!(
+            self.0,
+            "P {} {} {} {role} {:?}",
+            at.block.index(),
+            at.statement_index,
+            p.local.index(),
+            p
+        )
+        .unwrap();
+    }
+}
+
+struct Dump;
+impl rustc_driver::Callbacks for Dump {
+    fn config(&mut self, cfg: &mut rustc_interface::interface::Config) {
+        cfg.override_queries = Some(|_, providers| {
+            providers.queries.mir_promoted = |tcx, id| {
+                let result = (rustc_interface::DEFAULT_QUERY_PROVIDERS
+                    .queries
+                    .mir_promoted)(tcx, id);
+                let body = &*result.0.borrow();
+                let key = tcx.def_path(id.to_def_id()).to_filename_friendly_no_crate();
+                let mut p = Places(format!(
+                    "H {} {} {}\n",
+                    id.local_def_index.as_u32(),
+                    body.arg_count,
+                    tcx.def_path_str(id)
+                ));
+                for (l, d) in body.local_decls.iter_enumerated() {
+                    writeln!(
+                        p.0,
+                        "T {} {} {}",
+                        l.index(),
+                        d.ty.is_ref() as u8,
+                        d.ty.is_bool() as u8
+                    )
+                    .unwrap();
+                }
+                for info in &body.var_debug_info {
+                    if let VarDebugInfoContents::Place(place) = info.value
+                        && place.projection.is_empty()
+                    {
+                        writeln!(p.0, "N {} {}", place.local.index(), info.name).unwrap();
+                    }
+                }
+                for (bb, block) in body.basic_blocks.iter_enumerated() {
+                    for (i, stmt) in block.statements.iter().enumerate() {
+                        if let StatementKind::Assign(boxed) = &stmt.kind {
+                            // Scalar assignments and enum constructors. Record
+                            // the actual discriminant, not the variant ordinal.
+                            let value = match &boxed.1 {
+                                Rvalue::Use(Operand::Constant(c), ..) => {
+                                    c.const_.try_to_scalar_int().map(|n| n.to_bits_unchecked())
+                                }
+                                Rvalue::Aggregate(kind, _) => match **kind {
+                                    AggregateKind::Adt(def, variant, ..)
+                                        if tcx.adt_def(def).is_enum() =>
+                                    {
+                                        Some(
+                                            tcx.adt_def(def)
+                                                .discriminant_for_variant(tcx, variant)
+                                                .val,
+                                        )
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            if let Some(v) = value {
+                                writeln!(p.0, "C {} {i} {v}", bb.index()).unwrap();
+                            }
+                            let flag = match &boxed.1 {
+                                Rvalue::Aggregate(..) => "aggregate",
+                                Rvalue::Discriminant(place)
+                                    if place.ty(body, tcx).ty.ty_adt_def().is_some_and(|adt| {
+                                        Some(adt.did()) == tcx.lang_items().option_type()
+                                    }) =>
+                                {
+                                    "option"
+                                }
+                                _ => "",
+                            };
+                            if !flag.is_empty() {
+                                writeln!(p.0, "F {} {i} {flag}", bb.index()).unwrap();
+                            }
+                        }
+                        p.visit_statement(
+                            stmt,
+                            Location {
+                                block: bb,
+                                statement_index: i,
+                            },
+                        );
+                    }
+                    let flag = match &block.terminator().kind {
+                        TerminatorKind::Drop { replace: true, .. } => "replace",
+                        TerminatorKind::Return => "return",
+                        TerminatorKind::FalseEdge {
+                            imaginary_target, ..
+                        } => {
+                            writeln!(p.0, "I {} {}", bb.index(), imaginary_target.index()).unwrap();
+                            ""
+                        }
+                        _ => "",
+                    };
+                    if !flag.is_empty() {
+                        writeln!(p.0, "F {} {} {flag}", bb.index(), block.statements.len())
+                            .unwrap();
+                    }
+                    p.visit_terminator(block.terminator(), body.terminator_loc(bb));
+                    for i in 0..=block.statements.len() {
+                        let at = Location {
+                            block: bb,
+                            statement_index: i,
+                        };
+                        let span = body.source_info(at).span;
+                        let call = span.source_callsite();
+                        let snippet = if i == block.statements.len()
+                            && matches!(block.terminator().kind, TerminatorKind::SwitchInt { .. })
+                        {
+                            tcx.sess
+                                .source_map()
+                                .span_to_snippet(span)
+                                .unwrap_or_default()
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        } else {
+                            String::new()
+                        };
+                        writeln!(
+                            p.0,
+                            "S {} {i} {} {} {} {} {} {snippet}",
+                            bb.index(),
+                            span.lo().0,
+                            span.hi().0,
+                            call.lo().0,
+                            call.hi().0,
+                            span.from_expansion() as u8
+                        )
+                        .unwrap();
+                    }
+                }
+                std::fs::write(format!("typed/{key}"), p.0).unwrap();
+                result
+            };
+        });
+    }
+}
+fn main() {
+    rustc_driver::run_compiler(&std::env::args().collect::<Vec<_>>(), &mut Dump);
+}

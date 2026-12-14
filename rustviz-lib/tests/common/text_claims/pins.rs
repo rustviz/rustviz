@@ -1,0 +1,268 @@
+//! The producer is deliberately absent. Records below use rustc's
+//! LocalDefId, local and location numbers on the pinned nightly.
+use super::*;
+use serde_json::json;
+
+fn record(body: u32, function: &str, l: u32, slot: &str, at: &str, bucket: &str) -> Value {
+    let text = format!("This is the last use of this reference in {slot} on this path.");
+    let mut c = json!({
+        "body":body,"function":function,"id":format!("{body}:1"),"template":"last_use.path",
+        "family":"Borrow","predicate":"Borrow(LastUse)","kind":"EventAtMark","subject":{"binding":l},
+        "marks":["DotEffect(SiteId(1))"],"witness":format!("Point(At({at}))"),
+        "view":"Runtime","window":"At","stated":{"force":"Universal","asserted":[]},
+        "support":{"atoms":[{"obs":0,"guards":[]}],"yes":[],"no":[],"maybe":[],"unknown":[],"cutoffs":0,"invalid":0},
+        "evidence":[{"at":format!("At({at})"),"obs":0,"local":l,"atoms":[0],"incoming":null}],
+        "selected":[0],"audit":"supported","exhausted":false
+    });
+    c["support"][bucket] = json!([0]);
+    json!({"version":1,"errors":[],"carriers":{"dot":1},"unbound":{},"records":[{
+        "panel":"timeline","target":"test","part":null,"ordinal":0,"clause":0,"kind":"dot",
+        "text":text,"range":[0,text.len()],"qualifier":"","qualifier_range":null,
+        "slots":[{"text":slot,"range":null}],"claims":[c]
+    }]})
+}
+fn restrict(v: &mut Value, qual: &str) {
+    let r = &mut v["records"][0];
+    r["qualifier"] = json!(qual);
+    r["qualifier_range"] = json!([0, qual.len()]);
+    r["range"] = json!([qual.len() + 2, qual.len() + 2 + r["text"].as_str().unwrap().len()]);
+    r["claims"][0]["stated"] = json!({"force":"Conditional","asserted":[[[1,0]]]});
+}
+fn panel(v: &Value) -> String {
+    let r = &v["records"][0];
+    let q = r["qualifier"].as_str().unwrap();
+    let prefix = if q.is_empty() { String::new() } else { format!("{q}: ") };
+    let text = r["text"].as_str().unwrap();
+    let id = r["claims"][0]["id"].as_str().unwrap();
+    format!(
+        r#"<svg><circle data-rv-id="test" data-rv-kind="dot" data-rv-line="1" data-tooltip-text="{prefix}{text}" data-rv-claim="{id}"/></svg>"#
+    )
+}
+fn run(src: &str, v: &Value, svg: &str) -> Result<Run, String> {
+    check("pin", src, v, "<svg/>", svg)
+}
+fn expect(src: &str, v: &Value, counterexample: Option<&str>) {
+    let result = run(src, v, &panel(v)).unwrap();
+    let n = &result.counts["last_use.path"];
+    assert_eq!(n.tested, 1, "skips {:?}", n.skips);
+    assert_eq!(
+        n.failed,
+        usize::from(counterexample.is_some()),
+        "{:?}",
+        result.violations
+    );
+    if let Some(why) = counterexample {
+        let witness = &result.violations[0].4;
+        assert!(witness.contains(why), "{witness}");
+        eprintln!("caught {witness}");
+    }
+}
+
+pub fn counterexamples() {
+    let cases = [
+        (
+            "edition2024/progen_1906_2711_37_event_on_dead_column",
+            4,
+            "run",
+            2,
+            "m",
+            "bb0[1]",
+            "bb10[1]",
+            "If flag is true",
+        ),
+        (
+            "let_else_borrow_ends_in_else_1573",
+            8,
+            "in_an_arm",
+            3,
+            "s",
+            "bb0[1]",
+            "bb2[5]",
+            "If c is false",
+        ),
+        (
+            "rv3_issues/1695_mut_read_then_oneline_if",
+            3,
+            "run",
+            3,
+            "r",
+            "bb1[6]",
+            "bb5[2]",
+            "On the If path",
+        ),
+    ];
+    for (name, body, f, l, slot, at, later, qual) in cases {
+        let src = std::fs::read_to_string(format!("../rustviz-plugin/tests/{name}.rs")).unwrap();
+        let mut v = record(body, f, l, slot, at, "maybe");
+        expect(&src, &v, Some(later));
+        restrict(&mut v, qual);
+        expect(&src, &v, None);
+        if name.starts_with("rv3_issues/") {
+            expect(&src, &record(body, f, l, slot, later, "yes"), None);
+        }
+    }
+    // C2205. At the borrow supplying look_ref, ry is already a direct
+    // holder. No narrowing rescues y. The later use of ry itself is final.
+    let src = include_str!("../../../../rustviz-plugin/tests/stored_borrow_sharers_974.rs");
+    expect(src, &record(9, "main", 103, "y", "bb31[16]", "no"), Some("bb32[10]"));
+    expect(src, &record(9, "main", 104, "ry", "bb32[10]", "yes"), None);
+}
+
+pub fn mutations() {
+    let src = include_str!("../../../../rustviz-plugin/tests/rv3_issues/1695_mut_read_then_oneline_if.rs");
+    let wide = record(3, "run", 3, "r", "bb1[6]", "maybe");
+    let mut narrow = wide.clone();
+    restrict(&mut narrow, "On the If path");
+    expect(src, &narrow, None);
+    expect(src, &wide, Some("bb5[2]"));
+    let control = record(3, "run", 3, "r", "bb5[2]", "yes");
+    let svg = panel(&control);
+    expect(src, &control, None);
+    let invalid = |v: &Value, svg: &str, reason: &str| {
+        let Err(e) = run(src, v, svg) else {
+            panic!("accepted {reason}")
+        };
+        assert!(e.contains(reason), "{e}");
+        eprintln!("caught {e}");
+    };
+    let mut v = control.clone();
+    v["records"][0]["claims"][0]["support"]["yes"] = json!([]);
+    v["records"][0]["claims"][0]["support"]["no"] = json!([0]);
+    expect(src, &v, Some("atom 0"));
+    let mut v = control.clone();
+    v["records"][0]["claims"][0]["evidence"][0]["atoms"] = json!([]);
+    invalid(&v, &svg, "evidence");
+    invalid(&control, &svg.replace("last use", "next use"), "visible text");
+    let mut v = control.clone();
+    v["records"][0]["claims"][0]["predicate"] = json!("Drop(ScopeEnd)");
+    invalid(&v, &svg, "predicate");
+    let mut v = control.clone();
+    v["version"] = json!(2);
+    invalid(&v, &svg, "version");
+    let mut v = control.clone();
+    v["records"] = json!([control["records"][0], control["records"][0]]);
+    invalid(&v, &svg, "duplicate");
+    invalid(&control, &svg.replace("3:1", "3:2"), "orphan");
+    let mut v = control.clone();
+    v["records"][0]["claims"][0]["stated"]["force"] = json!("Existential");
+    expect(src, &v, Some("force mismatch"));
+    let mut v = control.clone();
+    v["records"][0]["text"] = json!("This is the next use of this reference in r on this path.");
+    expect(src, &v, Some("unrecognized sentence"));
+    let mut v = control;
+    v["records"][0]["claims"][0]["witness"] = json!("Point(Before(bb5[2]))");
+    invalid(&v, &svg, "evidence");
+    if std::env::var_os("RV_INVARIANTS_ONLY").is_none() {
+        let entry = ("demo", "owns", 1, ("example", 0, &[9usize][..]));
+        let key = ("demo".to_owned(), "owns".to_owned(), 1, 9, 0);
+        let names = ["demo".to_owned()];
+        assert!(verify_list(&names, &mut vec![key.clone()], &[entry]).is_ok());
+        assert!(verify_list(&names, &mut vec![], &[entry]).is_err());
+        assert!(verify_list(&names, &mut vec![key.clone()], &[]).is_err());
+        assert!(verify_list(&[], &mut vec![], &[entry]).is_err());
+        assert!(verify_list(&names, &mut vec![key], &[entry, entry]).is_err());
+    }
+}
+
+pub fn other_predicates() {
+    let src = r#"fn transfer(input:String) { let target=input; drop(target); }
+fn copy(input:u32) { let target=input; drop(target); }
+fn owners(input:String) { let a=input; drop(a); }
+fn staged(c:bool) { let a=if c {1} else {2}; drop(a); }
+fn generation(mut input:&i32,other:&'static i32){let r=&*input; input=other; let s=&*input;}
+"#;
+    // The reassignment at [5] separates the read at [1] from [8].
+    expect(src, &record(7, "generation", 1, "input", "bb0[1]", "yes"), None);
+    let bodies = holders::nll_bodies(src).unwrap();
+    for (name, template, slot, l, at, stop, expected) in [
+        ("transfer", "moved", "input", 1, "At(bb0[1])", "", true),
+        ("copy", "moved", "input", 1, "At(bb0[1])", "", false),
+        ("owners", "owns", "a", 2, "AfterNormal(bb0[1])", "Before(bb0[5])", true),
+        ("owners", "owns", "a", 2, "AfterNormal(bb0[1])", "Before(bb0[6])", false),
+        ("owners", "scope_end", "a", 2, "At(bb2[0])", "", true),
+        // drop(_2) is a drop obligation, not the end of the binding.
+        ("owners", "scope_end", "a", 2, "At(bb1[3])", "", false),
+        (
+            "staged",
+            "init.staged",
+            "a",
+            2,
+            "AfterNormal(bb1[0])",
+            "Before(bb3[1])",
+            true,
+        ),
+        (
+            "staged",
+            "init.staged",
+            "a",
+            2,
+            "AfterNormal(bb3[1])",
+            "Before(bb3[4])",
+            false,
+        ),
+    ] {
+        let b = bodies.iter().find(|b| b.mir.function == name).unwrap();
+        let (text, family, predicate, kind, mark) = match template {
+            "moved" => (
+                "Move from input",
+                "Transfer",
+                "Transfer(Moved(TransferId(0)))",
+                "arrow",
+                "Arrow(ArrowId(0))",
+            ),
+            "scope_end" => (
+                "a goes out of scope",
+                "Drop",
+                "Drop(ScopeEnd)",
+                "dot",
+                "DotEffect(SiteId(1))",
+            ),
+            "owns" => (
+                "a is the owner of the resource",
+                "State",
+                "State(Owns)",
+                "line",
+                "Stroke { lane: LaneId(0), from: SiteId(0), to: SiteId(1) }",
+            ),
+            _ => (
+                "it is stored in a after the branches join",
+                "Staging",
+                "Staging(Init { staged: true })",
+                "line",
+                "Stroke { lane: LaneId(0), from: SiteId(0), to: SiteId(1) }",
+            ),
+        };
+        let mut v = record(b.mir.id.unwrap(), name, l, slot, "bb0[0]", "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(text);
+        r["kind"] = json!(kind);
+        let c = &mut r["claims"][0];
+        c["kind"] = json!(if template == "owns" { "State" } else { "EventAtMark" });
+        c["family"] = json!(family);
+        c["predicate"] = json!(predicate);
+        c["marks"] = json!([mark]);
+        c["template"] = json!(template);
+        c["evidence"][0]["at"] = json!(at);
+        c["witness"] = json!(if stop.is_empty() {
+            format!("Point({at})")
+        } else {
+            format!("DrawnSpan {{ from: {at}, to: [{stop}], avoid: [], arms: [] }}")
+        });
+        if !stop.is_empty() {
+            c["window"] = json!("Throughout");
+        }
+        if template == "init.staged" {
+            c["completion"] = json!("bb3[1]");
+        }
+        let r = surface::Record::deserialize(&*r).unwrap();
+        let c = &r.claims[0];
+        let obs = witness::parse(&c.witness).unwrap();
+        c.validate(&obs, kind).unwrap();
+        let verdict = paths::judge(&paths::Graph::new(b), c, &obs, &r, slot);
+        eprintln!("{name} {template} {at} to {stop}: {verdict:?}");
+        assert!(matches!(
+            (expected, verdict),
+            (true, Verdict::Pass(_)) | (false, Verdict::Fail(_))
+        ));
+    }
+}
