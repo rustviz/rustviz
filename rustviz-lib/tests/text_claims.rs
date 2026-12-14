@@ -249,10 +249,13 @@ fn b2_no_projected_prefix() {
 fn b3_place_mention() {
     // Reassigning x before let _ = *a gives E0506, "borrow later used here".
     let rv = contract_fixture!("aggregate_alias_1657");
-    let c = at_ordinal(&rv, 53);
-    assert_eq!(c["witness"], "Point(At(bb0[24]))");
-    // _7 = &(*_3) was packed into _5. bb0[27] still moves _5.
-    assert_eq!(c["audit"], "contradicted");
+    // bb0[24] mentions *_3, but _7 = &(*_3) was packed into _5.
+    // bb0[27] still moves _5. The new sentence only concerns direct
+    // access and must not assert LastUse over all rooted carriers.
+    assert!(rv["timeline_panel"].as_str().unwrap().contains("directly through"));
+    assert!(!rv["facts"]["text_claims"]["records"].as_array().unwrap().iter().any(|r|
+        r["panel"] == "timeline" && r["ordinal"] == 53 &&
+        r["claims"].as_array().unwrap().iter().any(|c| c["template"] == "last_use.path")));
 }
 
 #[test]

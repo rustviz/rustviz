@@ -2312,12 +2312,9 @@ fn build_release_event<'b>(
                     else if of_ref_var { crate::facts::place_wording::reference_slot(&styled_name_html(&to.name())) }
                     else { styled_name_html(&to.name()) };
                 let val = if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
-                if downgraded_end {
-                    let h = styled_name_html(&from_name);
-                    format!("The mutable borrow of {lender_html} that {h}'s shared reference relies on ends. The borrow checker kept {lender_html} borrowed because {h} could refer to it. This borrow no longer restricts access to {lender_html}. Ending the borrow doesn't move the {val}")
-                } else {
-                    crate::svg_generator::hover_messages::possible_lender_end_title(&from_name, kind, &lender_html, val)
-                }
+                let conditional = ends.iter().any(|e| e.issued_on_some_paths);
+                crate::svg_generator::hover_messages::possible_lender_end_title(
+                    &from_name, kind, &lender_html, val, conditional, downgraded_end)
             });
         // (bkfix2 9: no "On this path" where the holder is
         // given a value only by this loan, `Message::Write(s)`
@@ -2361,6 +2358,20 @@ fn build_release_event<'b>(
             titles.insert(id, title);
         } else if let Some(title) = possible_title {
             titles.insert(id, title);
+        } else if info.projected.is_none() && !behind && !of_ref_var && !part_lend
+            // Distinct issues for the same lender still prove the
+            // lender. A loop or a conditional overwrite can instead
+            // bring a reference to a different place to this release.
+            && held.iter().filter_map(|&loan| vd.state_table.loan(body.function, loan))
+                .any(|other| other.whole.is_disjoint(&info.whole) && !other.whole.is_empty())
+            && holder_places.iter().any(|p| ends.iter().any(|e| e.holders.iter().any(|h|
+                h.place.id() == *p && h.carried_on_some_paths && (h.reassigned_here || h.proven))))
+            && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p))) {
+            let h = styled_name_html(&from_name);
+            let l = styled_name_html(&to.name());
+            let kind = crate::svg_generator::hover_messages::loan_kind_word(info).map_or(String::new(), |k| format!(" {k}"));
+            let value = if crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
+            titles.insert(id, format!("On paths where {h} holds this{kind} borrow of {l}, it ends here. This borrow no longer restricts access to {l}. Ending the borrow doesn't move the {value}"));
         } else if info.runs && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p))) && (ends.len() == 1 || !definite) && !(definite && part_lend) {
             // (txfix18 C072: a holder of a shared reference made from a
             // mutable borrow, `let k = r;` with `r: &String = &mut a`, holds

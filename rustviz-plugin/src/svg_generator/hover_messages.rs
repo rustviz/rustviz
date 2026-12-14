@@ -4345,12 +4345,19 @@ pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value
 /// D78: the end of a loan the holder's region contains beside others,
 /// one of several lenders it could refer to (`longest(&string1,
 /// &string2)`): the borrow checker kept each borrowed until the holder's
-/// last use, so the end is definite, and says why the lender stayed
-/// borrowed.
-pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str) -> String {
+/// last use. This is a restriction on the lender, not proof of which
+/// reference reached the holder at run time.
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool) -> String {
     // (`lender` is the place as words, already styled.)
     let holder = styled_name_html(holder);
-    format!("{holder}'s {kind} borrow of {lender} ends. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
+    let end = if downgraded {
+        format!("On paths where {holder}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here")
+    } else if conditional {
+        format!("On paths where this {kind} borrow of {lender} was made, it ends here")
+    } else {
+        format!("The {kind} borrow of {lender} ends")
+    };
+    format!("{end}. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 
 /// An end arrow is anchored on the lender's column. Only an identified

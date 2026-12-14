@@ -3795,6 +3795,7 @@ impl DotEntry {
         loans: &BTreeSet<usize>,
         position: &dyn Fn(usize) -> Option<String>,
         same_holders: &dyn Fn(&BTreeSet<usize>, &BTreeSet<usize>) -> bool,
+        alternative: &dyn Fn(&BTreeSet<usize>) -> bool,
     ) {
         let rendered = rendered_line(&line, &meta);
         let label = |set: &BTreeSet<usize>| set.iter().next().and_then(|&l| position(l));
@@ -3828,6 +3829,7 @@ impl DotEntry {
         // (Only loans that one holder takes in turn: where another holder
         // is the other loan's, the text is not about both.)
         if same.iter().any(|&i| !same_holders(&self.loan_lines[i].1, loans)) { return; }
+        let conditional = same.iter().any(|&i| alternative(&self.loan_lines[i].1));
         for &i in &same {
             // (The first loan's clause gets its qualifier now.)
             if let Some(at) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
@@ -3837,7 +3839,7 @@ impl DotEntry {
                     } else {
                         self.lines[at].clone()
                     };
-                    self.lines[at] = loan_sentence(&old, &body);
+                    self.lines[at] = loan_sentence(&old, &body, conditional);
                     self.metas[at].clauses.clear();
                     self.metas[at].kind = StmtKind::Plain;
                 }
@@ -3848,7 +3850,7 @@ impl DotEntry {
         } else {
             line
         };
-        let qualified = loan_sentence(&new, &body);
+        let qualified = loan_sentence(&new, &body, conditional);
         meta.clauses.clear();
         meta.kind = StmtKind::Plain;
         let qualified_rendered = rendered_line(&qualified, &meta);
@@ -3864,7 +3866,7 @@ impl DotEntry {
 /// D25: a loan's clause with the loan's source position as its subject
 /// ("The borrow written at L109:C9 keeps `s` borrowed while `held` is in
 /// use"). Never a prefix and a colon before another full sentence.
-fn loan_sentence(at: &str, line: &str) -> String {
+fn loan_sentence(at: &str, line: &str, conditional: bool) -> String {
     let site = format!("The borrow written at {at}");
     if let Some(rest) = line.strip_prefix("This borrow ends") { return format!("{site} ends{rest}"); }
     if let Some(rest) = line.strip_prefix("The borrow checker keeps ") { return format!("{site} keeps {rest}"); }
@@ -3873,6 +3875,9 @@ fn loan_sentence(at: &str, line: &str) -> String {
     for kind in ["immutably", "mutably"] {
         if let Some((place, rest)) = line.split_once(&format!(" is {kind} borrowed by ")) {
             let place = place.strip_prefix("The ").map_or(place.to_owned(), |p| format!("the {p}"));
+            if conditional {
+                return format!("If the borrow written at {at} is taken, {place} is {kind} borrowed by {rest}");
+            }
             return format!("{site} makes {place} {kind} borrowed by {rest}");
         }
     }
@@ -4640,7 +4645,13 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             let old = if *reassign { "the old " } else { "" };
             let kind = if end.kind.exclusive() { "mutable" } else { "shared" };
             let of = match &end.lender { Some(Lender::Column(l @ Endpoint::Place(_))) => format!(" of {}", body.model.endpoint_phrase(l).to_html()), _ => String::new() };
-            let mut text = format!("{}{h_name}'s {kind} borrow{of} ends when {old}{d} is dropped", if *reassign { "The old " } else { "" });
+            // Dropping the container does not identify the reaching
+            // reference, including when the drop precedes replacement.
+            let mut text = if end.issued_on_some_paths || end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths) {
+                format!("On paths where {h_name} holds this {kind} borrow{of}, it ends when {old}{d} is dropped")
+            } else {
+                format!("{}{h_name}'s {kind} borrow{of} ends when {old}{d} is dropped", if *reassign { "The old " } else { "" })
+            };
             if *reassign { text.push_str(": its destructor can use this reference before the replacement is installed"); }
             if *flag { text.push_str(&format!(". Rust tracks whether {d} still holds the old value with a runtime drop flag")); }
             if going_on { text.push_str(&format!("; {continues}")); }

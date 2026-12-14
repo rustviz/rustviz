@@ -648,7 +648,9 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     let LoansData { loans, evs, .. } = loans_data;
     // Keep the borrowck cursor and Polonius origin membership at MIR
     // points. In particular, do not restrict carriers to named locals.
-    if let (Some(t), Some(f), true) = (table, pfacts, cfg!(test) || crate::facts::claims::enabled()) {
+    // Default last-use wording also needs the carrier trace. Keep the
+    // evidence identical whether or not a claim sidecar was requested.
+    if let (Some(t), Some(f)) = (table, pfacts) {
         let indices: BTreeMap<_, _> = loans.iter().enumerate().map(|(i, l)| (l.loan, i)).collect();
         for (i, (at, data)) in bwf.borrow_set.location_map().iter().enumerate() {
             let place = data.borrowed_place();

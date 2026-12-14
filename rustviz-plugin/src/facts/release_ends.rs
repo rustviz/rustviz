@@ -55,6 +55,9 @@ pub(crate) struct EndHolder {
     /// v.iter()`: the iterator it points to holds v's loan), not as the
     /// reference the loan made or one derived from it.
     pub through_referent: bool,
+    /// An indirect store reaches this iterator item's reference slot.
+    #[serde(skip)]
+    pub item_written: bool,
     /// mf7: a store every path to the end runs gave the holder another
     /// reference (`Fact::Repoint`), and no fact proves it holds this loan.
     pub repointed_away: bool,
@@ -1446,7 +1449,10 @@ fn evaluate_end_holder<'tcx>(
             &|l: Location| tcx.row_of(body.source_info(l).span.source_callsite()).0));
     let carried_on_some_paths = info.issue.zip(mir_place(tcx, body, &PlaceId { local, projection: place.projection.clone() }))
         .is_some_and(|(issue, slot)| issue != at && ctx.flow.flow.carries_on_some_paths(slot, at, issue, crate::facts::flow::Stop::Contents));
-    EndHolder { place, proofs, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
+    let item_written = ev.continuing_iterator.is_some() && place.projection.is_empty()
+        && ctx.flow.flow.definitions_at(Place::from(local), SegmentPoint::Before(at)).is_ok_and(|defs|
+            defs.iter().any(|(_, kind)| *kind == crate::facts::flow::DefKind::Through));
+    EndHolder { place, proofs, item_written, live: available, contained_reference: contained, last_use, last_use_runtime_only, last_at, proven, reassigned_here, stores_loan, held_before,
         before: CellRef::Point(before), after: CellRef::Point(ctx.after), through_referent: false, repointed_away: repointed_away || rewritten,
         unused_store: false, contents, rewritten, superseded: false, ever_carried, carried_on_some_paths, read_on_other_paths, later_read_arms, lent_itself_after }
 }
@@ -2160,12 +2166,22 @@ fn nll_killed<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, holders: &[EndHolder], why: Vec<
     let Some(r_name) = ctx.facts.bindings.locals.get(&r) else { return why };
     let Some(to) = ctx.ev.occurrence.successor else { return why };
     // (The statement that kills it: on the end's edge.)
-    let kills = |at: Location| match ctx.body[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
-        Some(StatementKind::Assign(a)) if a.0.local == r && a.0.projection.is_empty() => Some(false),
-        Some(StatementKind::StorageDead(l)) if *l == r => Some(true),
+    let binding = || EndPlace { local: r.index(), projection: Vec::new(), name: r_name.clone(), phrase: None };
+    let kill = |at: Location| match &ctx.body[at.block].statements.get(at.statement_index)?.kind {
+        StatementKind::StorageDead(l) if *l == r => Some((binding(), true)),
+        // For a reborrow of **slot the write to *slot kills the loan
+        // through that reference, just as assigning r kills one of *r.
+        StatementKind::Assign(a) if a.0.local == r && borrowed.projection.starts_with(a.0.projection)
+            && matches!(borrowed.projection.get(a.0.projection.len()), Some(rustc_middle::mir::ProjectionElem::Deref)) => {
+            let through = if a.0.projection.is_empty() { binding() } else {
+                let (name, _) = resolved_place_label(ctx.tcx, ctx.body, ctx.facts, a.0)?;
+                EndPlace::new(ctx.tcx, a.0, name)
+            };
+            Some((through, false))
+        }
         _ => None,
     };
-    let Some(scope) = kills(ctx.at).or_else(|| kills(to)) else { return why };
+    let Some((through, scope)) = kill(ctx.at).or_else(|| kill(to)) else { return why };
     let Some(nll) = crate::facts::nll_uses::NllUses::new(ctx.bwf) else { return why };
     if nll.issue(ctx.loan).is_none() { return why; }
     let flows = nll.holders(ctx.loan);
@@ -2176,8 +2192,7 @@ fn nll_killed<'tcx>(ctx: &ResolveCtx<'_, 'tcx>, holders: &[EndHolder], why: Vec<
         if !(dead || h.live) || !flows.contains(&local) { continue; }
         if nll.next_uses(ctx.body, to, local).is_empty() { continue; }
         out.retain(|w| !matches!(w, EndWhy::Dead(p) if *p == h.place));
-        let through = EndPlace { local: r.index(), projection: Vec::new(), name: r_name.clone(), phrase: None };
-        out.push(EndWhy::Killed(through, h.place.clone(), scope));
+        out.push(EndWhy::Killed(through.clone(), h.place.clone(), scope));
     }
     out
 }

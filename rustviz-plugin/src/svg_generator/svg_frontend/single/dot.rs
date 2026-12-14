@@ -348,6 +348,21 @@ impl<'a> Ctx<'a> {
                     template=ClaimTemplate::LastUse;
                     let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
                     meta.qualifiers.extend(qualifier);
+                    // A borrow of the binding or one of its projections can
+                    // still be used through a different carrier. Only commit
+                    // to the direct read in that case.
+                    let direct = self.rap.is_ref() && self.column_key().local().is_some_and(|local|
+                        end.holders.iter().filter(|h| h.place.id().local == local).filter_map(|h| h.last_at).any(|read|
+                            self.table.loans(self.body.function).any(|(_, loan)|
+                                loan.trace.place.as_ref().is_some_and(|p| p.local == local)
+                                && loan.issue != Some(read) && loan.trace.live.contains(&read)
+                                && loan.trace.uses.keys().any(|&at| self.body.model.exec_order.strictly_acyclic_reaches(read, at)))));
+                    if direct {
+                        // This narrower statement makes no LastUse claim about
+                        // aliases, and cannot be upgraded by computed LastUse.
+                        push_meta(&mut lines, &mut metas, format!("This is the last use of this reference directly through {n} on this path."), meta);
+                        continue;
+                    }
                     push_meta(&mut lines, &mut metas, format!("This is the last use of this {what} in {n} on this path."), meta);
                 } else {
                     template=ClaimTemplate::OneLastUse;
@@ -4238,11 +4253,25 @@ impl<'a> Ctx<'a> {
                                 Some(Lender::Deref(l @ Endpoint::Place(_))) => format!(" of the data behind {}", styled_name_html(self.body.model.endpoint_wording(l))),
                                 _ => String::new(),
                             };
-                            (format!("The value {n} points to holds the {} borrow{lender}; that borrow ends with {n}'s last use here",
-                                if mutable { "mutable" } else { "immutable" }), StmtKind::Plain)
+                            let kind = if mutable { "mutable" } else { "immutable" };
+                            let replaced = info.and_then(|i| i.issue).is_some_and(|issue| self.body.writes.iter().any(|(w, _)|
+                                w.local == holder.place.id().local && w.whole_referent
+                                && self.body.model.exec_order.between(issue, w.site.at, end.occurrence.at)));
+                            let text = if replaced {
+                                format!("The borrow checker tracks the {kind} borrow{lender} until {n}'s last use here")
+                            } else {
+                                format!("The value {n} points to holds the {kind} borrow{lender}; that borrow ends with {n}'s last use here")
+                            };
+                            (text, StmtKind::Plain)
                         }
                         LoanKind::Mutable | LoanKind::Shared if overwritten.is_some() && !downgraded =>
-                            (format!("The {} borrow of {} ends", if mutable { "mutable" } else { "immutable" }, overwritten.unwrap_or_default()), StmtKind::Plain),
+                            (if holder.stores_loan {
+                                // The assignment kills the loan through the old slot, but
+                                // the RHS is itself the reborrow of that slot's referent.
+                                format!("{n} now holds the reborrow through its previous reference")
+                            } else {
+                                format!("The {} borrow of {} ends", if mutable { "mutable" } else { "immutable" }, overwritten.unwrap_or_default())
+                            }, StmtKind::Plain),
                         LoanKind::Unique => (format!("{n}'s unique borrow ends here"), StmtKind::Plain),
                         // (r57k2 B1: a shared reference made from this
                         // mutable borrow on some paths only, `if flag {
@@ -4366,6 +4395,9 @@ impl<'a> Ctx<'a> {
                 format!("{n} stops using {what}; {}.", goes_on(end).map(|g| g.replacen("the borrow continues", "the shared borrow its type also carries continues", 1))
                     .unwrap_or_else(|| "the shared borrow its type also carries continues".to_owned())),
                 StmtKind::HolderStopsRef { holder: name.clone() }),
+            // The iterator keeps its borrow independently of which
+            // reference the loop variable now contains (said below).
+            EndReason::HolderStopsUsing if holder.item_written => {}
             // (r57k2 C387: a holder borrowed itself, `let g = || f();`
             // capturing f by reference: it doesn't stop; what borrows it
             // reads its reference later.)
@@ -4557,6 +4589,8 @@ impl<'a> Ctx<'a> {
                     .filter(|_| !info.is_some_and(|i| i.direct_holders.iter().any(|h| self.body.model.sites.places[self.place.place_ix.0 as usize].typed.contains(h)
                         || self.place.locals.contains(&h.local))));
                 let s1 = match lender {
+                    Some(l) if end.issued_on_some_paths => format!("On paths where this{word} borrow of {l} was made, it ends here; that loan no longer restricts access."),
+                    None if end.issued_on_some_paths => format!("On paths where this{word} borrow was made, it ends here; that loan no longer restricts access."),
                     Some(l) => format!("The{word} borrow of {l} ends here; that loan no longer restricts access."),
                     None => format!("This{word} borrow ends here; that loan no longer restricts access."),
                 };
@@ -4600,8 +4634,12 @@ impl<'a> Ctx<'a> {
                             } else {
                                 format!("{n} is no longer used on this path")
                             };
-                            format!("{subject}, but the borrow goes on through another reference{}",
-                                goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default())
+                            let continuation = goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default();
+                            if end.continuing.is_empty() && !end.continuing_iterator && end.later_continuing.is_empty() {
+                                format!("{subject}, but the borrow checker still tracks the borrow{continuation}")
+                            } else {
+                                format!("{subject}, but the borrow goes on through another reference{continuation}")
+                            }
                         },
                         StmtKind::HandoffContinues);
                 }
@@ -5336,17 +5374,21 @@ impl<'a> Ctx<'a> {
                 // only, `let t = if c { s.as_str() } else { "" };`: on the
                 // other paths the holder never borrowed the lender, so
                 // which borrow ends is said for the paths that made it.)
-                // (Not where the end is said on a path of its own, "If the
-                // loop ended with break &e:", which names the path that
-                // made it.)
+                // A release edge can identify the exit without identifying
+                // which value was in the slot before the overwrite.
                 let some_paths = end.issued_on_some_paths && end.path.is_none() && !end.qualify_path;
+                let alternatives = b.ends.iter().map(|&i| &self.body.model.ends[i]).any(|other|
+                    other.loan != end.loan && other.borrowed != end.borrowed && other.holders.iter().any(|h| self.owns(&h.place)));
                 let plain_end = [hm::event_dot_static_return(name), hm::event_dot_mut_return(name), format!("{n}'s borrow ends here")];
                 let kind_word = match end.kind { LoanKind::Shared => "an immutable ", LoanKind::Mutable => "a mutable ", _ => "a " };
                 for (text, lmeta) in &mut end_lines {
                     if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        if some_paths {
-                            if plain_end.contains(text) {
+                        if some_paths || alternatives && text.contains("the mutable borrow it relies on ends")
+                            && (self.rap.is_ref() || holder.is_some_and(|h| self.table.option_ref_copy(self.body.function, &h.place.id(), Some(end.row)) == Some(true))) {
+                            if text.contains("the mutable borrow it relies on ends") {
+                                *text = format!("On paths where {n}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here because the reference is no longer used");
+                            } else if plain_end.contains(text) {
                                 *text = format!("On the paths that gave {n} {kind_word}borrow of {lender}, that borrow ends here");
                             } else {
                                 text.push_str(&format!("; on the paths that gave {n} a borrow of {lender}, this is that borrow"));
@@ -5377,6 +5419,14 @@ impl<'a> Ctx<'a> {
                             // refer to either, so this end isn't "the"
                             // borrow it refers to.)
                             text.push_str(&format!("; the borrow checker tracks a borrow of {lender} here"));
+                        } else if plain_end.contains(text) && (end.issued_on_some_paths || holder.is_some_and(|h| h.carried_on_some_paths)) {
+                            *text = format!("On the paths that gave {n} {kind_word}borrow of {lender}, that borrow ends here");
+                        } else if plain_end.contains(text) && self.rap.is_ref() && holder.is_some_and(|h| !h.proven && !h.held_before && !h.reassigned_here &&
+                            (end.why.iter().any(|w| matches!(w, EndWhy::Region(_))) ||
+                             alternatives && info.is_some_and(|i| i.direct_holders.contains(&h.place.id())))) {
+                            // A previous value can keep a loan in the region
+                            // without supplying the holder's current reference.
+                            *text = format!("The borrow checker no longer tracks the {} borrow of {lender} through {n}", if end.kind.exclusive() { "mutable" } else { "shared" });
                         } else {
                             text.push_str(&format!("; this is the borrow of {lender}"));
                         }

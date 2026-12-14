@@ -1089,7 +1089,18 @@ fn qualify_and_record_boundary_dot<'a>(
                 }).filter_map(|(id, _)| match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
             .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info| registered_places(vd, body.function.body, rap).iter().any(|p| info.columns.contains(p))))
             .collect();
-        if loans.len() == 1 { entry.add_loan_line(l, key, meta, &loans, &position, &same_holders); } else { entry.add_line_meta(l, key, meta); }
+        if loans.len() == 1 {
+            // Two issues on mutually exclusive arms can share a mark
+            // and a recipient. Their source positions aren't universal.
+            let alternative = |other: &BTreeSet<usize>| {
+                let issue = |set: &BTreeSet<usize>| vd.state_table.loan(body.function, *set.first()?)?.issue;
+                issue(other).zip(issue(&loans)).is_some_and(|(x, y)| {
+                    let order = &body.model.exec_order;
+                    !order.can_reach(x, y) && !order.can_reach(y, x)
+                })
+            };
+            entry.add_loan_line(l, key, meta, &loans, &position, &same_holders, &alternative);
+        } else { entry.add_line_meta(l, key, meta); }
     }
     entry.drop |= draw_drop;
     entry.at.extend(b.at);
@@ -1219,6 +1230,16 @@ fn attach_column_returns_and_release_notes(
         // arm; a macro's own branch has no label.)
         let paths: BTreeSet<Option<String>> = note.ends.iter().map(|&i| {
             let end = &body.model.ends[i];
+            // A matching pattern doesn't imply that a later ? returned
+            // early. The residual arm owns this release's successor.
+            if let Some(exit) = body.model.exit_points.iter().find(|x|
+                x.kind == crate::facts::draw_model::ExitKind::Try
+                && x.target == crate::facts::draw_model::exits::ExitTarget::Return
+                && end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::Chain)
+                && end.occurrence.successor.is_some_and(|to| x.own.iter().any(|loc| loc.block == to.block && loc.statement_index >= to.statement_index))) {
+                let (line, col) = exit.written;
+                return Some(format!("If the `?` at L{}:C{col} returns early", crate::row_space::shown_line(line)));
+            }
             end_path_words(body, end, end.row).or_else(|| leg_arms(&end.leg).into_iter().rev()
                 .find_map(|(branch, arm)| body.path_labels.get(&branch)?.get(arm).cloned())
                 .map(|label| crate::svg_generator::hover_messages::on_arm_path(&label, crate::svg_generator::hover_messages::escape_tooltip_name)))
@@ -1320,7 +1341,11 @@ fn attach_column_returns_and_release_notes(
             clauses
         } else {
             vec![
-                Clause::new(format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")),
+                Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
+                    format!("{whose}{kind} borrow of {target} ends here on the paths where it was made, so that loan no longer restricts access.")
+                } else {
+                    format!("{whose}{kind} borrow of {target} ends, so that loan no longer restricts access.")
+                }),
                 Clause::new("Ending the borrow does not move the borrowed data."),
             ]
         };
