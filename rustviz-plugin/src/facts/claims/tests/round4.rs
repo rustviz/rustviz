@@ -14,9 +14,20 @@ fn span(f: &BodyFacts, start: Cut, to: Vec<Cut>) -> Domain {
 fn reentry() {
     fixture("", "reentry", |f, _| {
         let d = span(f, Cut::AfterNormal(loc(2, 0)), vec![Cut::Before(loc(4, 3))]);
-        // bb6 always returns to the start. Its borrow is on a different stroke.
+        // bb6 reaches FalseUnwind before restarting. A plain span
+        // can end there, but a drawn stroke must reach the real stop.
+        let drawn = Domain {
+            witness: DrawnSpan {
+                from: Cut::AfterNormal(loc(2, 0)),
+                to: vec![Cut::Before(loc(4, 3))],
+                avoid: vec![],
+                arms: vec![],
+            },
+            ..d.clone()
+        };
         for a in [loc(6, 5), loc(6, 7)] {
-            expect(&solve(f, &d, &Hit(a, Phase::Inside), Budget::default()), vec![], vec![vec![]]);
+            mixed(&solve(f, &d, &Hit(a, Phase::Inside), Budget::default()));
+            expect(&solve(f, &drawn, &Hit(a, Phase::Inside), Budget::default()), vec![], vec![vec![]]);
         }
     })
 }
@@ -128,7 +139,8 @@ fn expanded_recurrence() {
         let e = loc(6, 5);
         let src = point_at(f, e);
         let s = solve(f, &src, &Hit(e, Phase::Inside), Budget::default());
-        expect(&s.rebase(f, &src, &point_at(f, loc(1, 0)), &Predicate::Borrow(fam1::P::LastUse)), vec![vec![]], vec![]);
+        // Both loop headers can finish before x = 1.
+        mixed(&s.rebase(f, &src, &point_at(f, loc(1, 0)), &Predicate::Borrow(fam1::P::LastUse)));
     })
 }
 #[test]

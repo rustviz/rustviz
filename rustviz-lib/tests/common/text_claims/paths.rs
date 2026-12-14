@@ -2,7 +2,7 @@
 //! observation. A visited state has the same possible suffixes. Keep walking
 //! even after a counterexample until the path finishes. Returns and
 //! returning tail calls count, as do targetless calls, ! tail
-//! calls, noreturn asm and failed asserts (without AfterNormal). Calls
+//! calls and noreturn asm (without AfterNormal). All terminators
 //! that can unwind also finish at At, independently of the normal edge.
 //! Infinite suffixes cannot witness either answer.
 use super::*;
@@ -17,6 +17,12 @@ fn operand(step: &Step, role: &str) -> Option<u32> {
     step.operands
         .iter()
         .find_map(|(l, k, p)| (k == role && whole(p, *l)).then_some(*l))
+}
+// Terminator results are committed only on normal completion.
+fn destinations(step: &Step) -> impl Iterator<Item = u32> + '_ {
+    step.operands.iter().filter_map(|(l, k, p)| {
+        (matches!(k.as_str(), "Call" | "AsmOutput") && whole(p, *l)).then_some(*l)
+    })
 }
 fn fmt(l: Loc) -> String {
     format!("bb{}[{}]", l.0, l.1)
@@ -200,19 +206,18 @@ impl<'a> Graph<'a> {
                     succ.retain(|l| l.0 == real)
                 }
             }
-            if s.flag == "may_unwind" {
-                panic_exits.insert(at);
-            }
+            let mut may_fail = s.may_unwind;
             if let Some(test) = s.flag.strip_prefix("assert ") {
                 let (expected, input) = test.split_once(' ').unwrap();
                 let value = s.value.or_else(|| constants.get(&input.parse::<u32>().ok()?).copied());
                 let passes = value.map(|n| (n != 0) == (expected == "true"));
-                if passes != Some(true) {
-                    panic_exits.insert(at);
-                }
+                may_fail &= passes != Some(true);
                 if passes == Some(false) {
                     succ.clear();
                 }
+            }
+            if may_fail {
+                panic_exits.insert(at);
             }
             edges.insert(at.0, (at, succ));
         }
@@ -417,7 +422,7 @@ impl State {
         // Moves take effect at the call. Only the returning state gets
         // the new value, after the possible failure has been recorded.
         let written = operand(s, "Store");
-        let defines = |i: &u32| s.defs.contains(i) && operand(s, "Call") != Some(*i);
+        let defines = |i: &u32| s.defs.contains(i) && !destinations(s).any(|d| d == *i);
         let borrow = s
             .operands
             .iter()
@@ -602,7 +607,6 @@ impl Graph<'_> {
                 let matches = |cut: Cut, phase| {
                     cut.at == at && cut.phase == phase && cut.via.is_none_or(|from| incoming == Some(from))
                 };
-                let destination = operand(s, "Call");
                 for phase in [Phase::Before, Phase::At, Phase::AfterNormal] {
                     // Snapshot after At, before applying any successful
                     // edge observations to the continuing states.
@@ -612,7 +616,7 @@ impl Graph<'_> {
                     if phase == Phase::AfterNormal && s.flag == "diverges" {
                         continue;
                     }
-                    if let (Phase::AfterNormal, Some(dst)) = (phase, destination) {
+                    for dst in destinations(s).filter(|_| phase == Phase::AfterNormal) {
                         for st in &mut states {
                             st.aliases.remove(&dst);
                             st.carried.remove(&dst);
@@ -696,7 +700,7 @@ impl Graph<'_> {
                                     st.bad = Some(at);
                                     st.finished = true;
                                 }
-                                if s.defs.contains(&l) && destination != Some(l) {
+                                if s.defs.contains(&l) && !destinations(s).any(|d| d == l) {
                                     st.finished = true;
                                 }
                                 if st.handoff.is_some_and(|i| s.uses.contains(&i) || s.defs.contains(&i)) || at == term {

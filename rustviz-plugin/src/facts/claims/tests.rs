@@ -712,33 +712,44 @@ mod b2;
 mod b3;
 mod b4;
 
+// The first instruction on the normal successor distinguishes the
+// two finishes even if that successor leads to a FalseUnwind loop.
+fn exit_cuts(f: &BodyFacts, at: Location, normal: Location, can_fail: bool) {
+    let next = Hit(normal, Phase::After);
+    for budget in [Budget::default(), Budget { nodes: 1000, labels: 1000 }] {
+        let point = point_at(f, at);
+        expect(&solve(f, &point, &Hit(at, Phase::Inside), budget), vec![vec![]], vec![]);
+        let reaches = solve(f, &point, &next, budget);
+        if can_fail {
+            mixed(&reaches);
+        } else {
+            expect(&reaches, vec![vec![]], vec![]);
+        }
+        // Selecting AfterNormal excludes the failure, even when At
+        // has a path that finishes before reaching the next block.
+        expect(&solve(f, &after_call(f, at), &next, budget), vec![vec![]], vec![]);
+    }
+}
+
 #[test]
 fn b5_assert_cuts() {
-    // Both checks lead only to an infinite loop on success. Only
-    // checked_index admits a failure at the assert (i >= 1).
+    // Only checked_index admits failure at the assert (i >= 1).
     for (name, can_fail) in [("checked_index", true), ("safe_index", false)] {
-        fixture("", name, |f, _| {
-            let at = loc(0, 7);
-            let hit = Hit(at, Phase::Inside);
-            let mut d = point_at(f, at);
-            let s = solve(f, &d, &hit, Budget::default());
-            expect(&s, if can_fail { vec![vec![]] } else { vec![] }, vec![]);
-            d.witness = MarkWitness::Point(Cut::AfterNormal(at));
-            expect(&solve(f, &d, &hit, Budget::default()), vec![], vec![]);
-        });
+        fixture("", name, |f, _| exit_cuts(f, loc(0, 7), loc(1, 0), can_fail));
     }
 }
 
 #[test]
 fn b6_unwind_cuts() {
-    // drop(move _5) -> [return: bb2, unwind: bb7]. Only the
-    // non-normal finish counts here. bb2 leads to a call-free loop.
+    // Explicit drop(move _5) -> [return: bb2, unwind: bb7].
     fixture("inline_exit_nested_body", "outer::inner", |f, _| {
-        let at = loc(1, 5);
-        let hit = Hit(at, Phase::Inside);
-        for budget in [Budget::default(), Budget { nodes: 1000, labels: 1000 }] {
-            expect(&solve(f, &point_at(f, at), &hit, budget), vec![vec![]], vec![]);
-            expect(&solve(f, &after_call(f, at), &hit, budget), vec![], vec![]);
-        }
+        exit_cuts(f, loc(1, 5), loc(2, 0), true);
     });
+}
+
+#[test]
+fn b7_drop_cuts() {
+    // Implicit drop(_1) -> [return: bb3, unwind: bb5]. No loop
+    // or other terminator between the drop and the return.
+    fixture("", "takes", |f, _| exit_cuts(f, loc(2, 3), loc(3, 0), true));
 }

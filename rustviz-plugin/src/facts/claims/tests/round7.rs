@@ -224,14 +224,17 @@ fn paths(name: &str, n: usize) {
         let g = traces::read(tcx, b, View::Runtime);
         assert_eq!(differential::enumerate(&g).unwrap().len(), n);
         if name == "sliced" {
-            assert!(differential::prefixes(&g, loc(3, 0), Local::from_usize(2), loc(2, 0), &[], Some(true)));
+            // The looping arm can finish at bb5, so both stores reach
+            // the join with a finite suffix. Only bb2 reaches return.
+            assert!(differential::prefixes(&g, loc(3, 0), Local::from_usize(2), loc(2, 0), &[], None));
+            assert!(differential::prefixes(&g, loc(7, 0), Local::from_usize(2), loc(2, 0), &[], Some(true)));
         }
     });
     assert!(found)
 }
 #[test]
 fn sliced_suffix() {
-    paths("sliced", 1)
+    paths("sliced", 5) // return plus a FalseUnwind on each of four visits
 }
 #[test]
 fn read_tail() {

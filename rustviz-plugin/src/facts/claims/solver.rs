@@ -74,7 +74,7 @@ impl KnownConsts {
         }
         Some((self.read(input, g).equals? != 0) == expected)
     }
-    // A call can finish here even with a feasible normal successor.
+    // A terminator can finish here even with a feasible normal successor.
     // Use the pre-edge state for both reachability and the monitor.
     fn can_exit_at(&self, g: &Graph, at: Location) -> bool {
         let b = g.block(at);

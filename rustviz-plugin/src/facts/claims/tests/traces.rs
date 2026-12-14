@@ -375,15 +375,19 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     if view == View::Runtime {
         for &bb in &reachable {
             let block = &mut blocks[bb.index()];
-            block.diverges = match body[bb].terminator().kind {
-                Term::Call { target: None, .. } | Term::Assert { .. } => true,
-                Term::Call { unwind, .. } => matches!(
-                    unwind,
-                    mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_) | mir::UnwindAction::Continue
-                ),
-                Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
+            let term = &body[bb].terminator().kind;
+            let can_unwind = matches!(
+                term.unwind(),
+                Some(mir::UnwindAction::Continue | mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_))
+            );
+            block.diverges = match term {
+                Term::Call { target, .. } => target.is_none() || can_unwind,
+                Term::InlineAsm { options, .. } => can_unwind || options.contains(rustc_ast::InlineAsmOptions::NORETURN),
+                Term::Assert { .. } | Term::FalseUnwind { .. } | Term::Drop { .. } => can_unwind,
                 Term::TailCall { .. } => body.return_ty().is_never(),
-                _ => false,
+                Term::Return | Term::Unreachable | Term::Goto { .. } | Term::SwitchInt { .. }
+                | Term::UnwindResume | Term::UnwindTerminate(_) | Term::FalseEdge { .. }
+                | Term::Yield { .. } | Term::CoroutineDrop => false,
             };
         }
     }

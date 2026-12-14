@@ -97,7 +97,10 @@ fn diamonds_refine() {
 fn early_done() {
     fixture("", "early", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 1)), &Used(a, Local::from_usize(1)), Budget::default());
-        // Every completing path tests c, including those killing x early. False never reads x.
+        // bb1 can finish before either kill or leave. Once the loop
+        // exits the test of c is mandatory, and false never reads x.
+        mixed(&s);
+        let s = solve(f, &point_at(f, loc(7, 0)), &Used(a, Local::from_usize(1)), Budget::default());
         assert!(s.no.iter().any(|&i| s.atoms[i].guards.contains(&edge(7, 3, Case(0)))), "{:?}", s.atoms);
     })
 }
@@ -114,11 +117,12 @@ fn indirect_latch() {
     fixture("", "carbon", |f, _| {
         let s = solve(f, &point_at(f, loc(7, 0)), &Hit(loc(2, 0), Phase::After), Budget::default());
         let lp = LoopId(loc(1, 0).block);
-        expect(
-            &s,
-            vec![vec![Guard::Edge { epoch: Epoch::In(lp, Visit::Current), at: loc(7, 0), value: Case(0) }]],
-            vec![vec![Guard::LatchExit { lp, visit: Visit::Current, at: loc(7, 0), value: Otherwise }]],
-        );
+        // Returning to bb1 need not reach bb2. The header can unwind.
+        let again = Guard::Edge { epoch: Epoch::In(lp, Visit::Current), at: loc(7, 0), value: Case(0) };
+        let exit = Guard::LatchExit { lp, visit: Visit::Current, at: loc(7, 0), value: Otherwise };
+        assert_eq!(s.atoms.len(), 2);
+        assert!(s.maybe.iter().any(|&i| s.atoms[i].guards == [again]));
+        assert!(s.no.iter().any(|&i| s.atoms[i].guards == [exit]));
     })
 }
 #[test]

@@ -8,9 +8,12 @@ fn counted_lane() {
         let at = loc(0, 2);
         let src = point_at(f, at);
         let dst = Domain {
-            witness: LaneSpan {
+            // Require a real stop. A pending lane alone can now
+            // end at bb1 without ever reaching the avoided block.
+            witness: DrawnSpan {
                 from: Cut::At(loc(0, 0)),
-                to: Cut::Before(loc(5, 0)),
+                to: vec![Cut::Before(loc(5, 0))],
+                arms: vec![],
                 avoid: vec![Cut::Before(loc(4, 0))],
             },
             window: Window::Throughout,
@@ -200,9 +203,14 @@ fn no_result_cuts() {
 
 #[test]
 fn infinite_suffix_is_not_a_witness() {
-    fixture("", "partial_spin", |f, a| {
+    // Model a genuinely exitless suffix by replacing the synthetic
+    // unwind with just its normal continuation, before building caches.
+    round3::model("partial_spin", |f, _| {
+        let graph = std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap();
+        assert!(graph.blocks[3].diverges);
+        graph.blocks[3].diverges = false;
         let d = after_call(f, loc(0, 3));
-        let used = Used(a, Local::from_usize(1));
+        let used = Hit(loc(5, 4), Phase::After);
         // Both the cached and the fully expanded path must ignore
         // the non-returning arm, including an early sticky hit on it.
         for budget in [Budget::default(), Budget { nodes: 1000, labels: 1000 }] {

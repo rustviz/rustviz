@@ -173,6 +173,35 @@ fn bound<'tcx>(
     Some(Bound { operand: scalar(place)?, sign, limit: (n ^ sign) + u128::from(inclusive), less })
 }
 
+/// Freeze the possible non-normal Runtime finish for both the finite
+/// continuation index and the monitor product. Assert feasibility is
+/// checked against the incoming values in KnownConsts::can_exit_at.
+fn runtime_exit(term: &Term<'_>, returns_never: bool) -> bool {
+    use mir::UnwindAction::{Cleanup, Continue, Terminate, Unreachable};
+    match term {
+        Term::Call { target: None, .. } => true,
+        Term::InlineAsm { options, .. } if options.contains(rustc_ast::InlineAsmOptions::NORETURN) => true,
+        Term::TailCall { .. } => returns_never,
+        Term::Call { unwind, .. }
+        | Term::Drop { unwind, .. }
+        | Term::Assert { unwind, .. }
+        | Term::InlineAsm { unwind, .. }
+        | Term::FalseUnwind { unwind, .. } => match unwind {
+            Cleanup(_) | Terminate(_) | Continue => true,
+            Unreachable => false,
+        },
+        Term::Goto { .. }
+        | Term::SwitchInt { .. }
+        | Term::UnwindResume
+        | Term::UnwindTerminate(_)
+        | Term::Return
+        | Term::Unreachable
+        | Term::Yield { .. }
+        | Term::CoroutineDrop
+        | Term::FalseEdge { .. } => false,
+    }
+}
+
 /// The switch operand and its whole-local copy/discriminant sources form a
 /// finite typed universe. No bit reinterpretation, casts or arithmetic.
 pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option<Cfg>; 4] {
@@ -362,16 +391,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
             graph.push(Block {
                 returns: matches!(term.kind, Term::Return)
                     || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
-                diverges: i == 0
-                    && match term.kind {
-                        Term::Assert { .. } => true,
-                        Term::Call { target, unwind, .. } => {
-                            target.is_none() || !matches!(unwind, mir::UnwindAction::Unreachable)
-                        }
-                        Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
-                        Term::TailCall { .. } => body.return_ty().is_never(),
-                        _ => false,
-                    },
+                diverges: i == 0 && runtime_exit(&term.kind, body.return_ty().is_never()),
                 assertion: if i == 0 { assertion } else { None },
                 nameable: false,
                 call: matches!(term.kind, Term::Call { .. }),

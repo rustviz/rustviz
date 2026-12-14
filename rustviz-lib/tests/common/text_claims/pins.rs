@@ -297,3 +297,22 @@ pub fn unwind_exits() {
         expect(src, &record(3, function, local, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
     }
 }
+
+pub fn drop_exits() {
+    // _3 = &mut (*_2) is followed by copy (*_2) before the Drop on c.
+    for (src, read, drop_at, replace) in [
+        (include_str!("../../fixtures/text_claims/drop_scope.rs"), "bb1[3]", (1, 8), false),
+        (include_str!("../../fixtures/text_claims/drop_temporary.rs"), "bb1[2]", (1, 5), false),
+        (include_str!("../../fixtures/text_claims/drop_destructure.rs"), "bb1[4]", (2, 6), false),
+        (include_str!("../../fixtures/text_claims/drop_reassign.rs"), "bb1[2]", (1, 8), true),
+    ] {
+        expect(src, &record(3, "probe", 2, "s", "bb0[1]", "maybe"), Some(read));
+        // A later FalseUnwind could also witness the read. Pin the
+        // actual Drop independently, including the replacement bit.
+        let bodies = holders::nll_bodies(src).unwrap();
+        let probe = bodies.iter().find(|b| b.mir.function == "probe").unwrap();
+        let drop = &probe.mir.steps[&drop_at];
+        assert!(drop.may_unwind);
+        assert_eq!(drop.flag == "replace", replace);
+    }
+}

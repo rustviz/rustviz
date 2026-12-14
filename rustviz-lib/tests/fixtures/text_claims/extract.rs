@@ -133,14 +133,16 @@ impl rustc_driver::Callbacks for Dump {
                             },
                         );
                     }
-                    let flag = match &block.terminator().kind {
+                    // Keep unwind independent of the other metadata. A
+                    // replacement Drop, for example, has both properties.
+                    let term = &block.terminator().kind;
+                    if matches!(term.unwind(), Some(UnwindAction::Cleanup(_) | UnwindAction::Continue | UnwindAction::Terminate(_))) {
+                        writeln!(p.0, "W {} {}", bb.index(), block.statements.len()).unwrap();
+                    }
+                    let flag = match term {
                         TerminatorKind::Drop { replace: true, .. } => "replace",
                         TerminatorKind::Return => "return",
                         TerminatorKind::Call { target: None, .. } => "diverges",
-                        TerminatorKind::Call {
-                            unwind: UnwindAction::Cleanup(_) | UnwindAction::Terminate(_) | UnwindAction::Continue,
-                            ..
-                        } => "may_unwind",
                         TerminatorKind::InlineAsm { options, .. }
                             if options.contains(rustc_ast::InlineAsmOptions::NORETURN) => "diverges",
                         TerminatorKind::Assert { cond, expected, .. } => {
@@ -166,7 +168,18 @@ impl rustc_driver::Callbacks for Dump {
                             writeln!(p.0, "I {} {}", bb.index(), imaginary_target.index()).unwrap();
                             ""
                         }
-                        _ => "",
+                        TerminatorKind::Goto { .. }
+                        | TerminatorKind::SwitchInt { .. }
+                        | TerminatorKind::UnwindResume
+                        | TerminatorKind::UnwindTerminate(_)
+                        | TerminatorKind::Unreachable
+                        | TerminatorKind::Drop { .. }
+                        | TerminatorKind::Call { .. }
+                        | TerminatorKind::TailCall { .. }
+                        | TerminatorKind::Yield { .. }
+                        | TerminatorKind::CoroutineDrop
+                        | TerminatorKind::FalseUnwind { .. }
+                        | TerminatorKind::InlineAsm { .. } => "",
                     };
                     if !flag.is_empty() {
                         writeln!(p.0, "F {} {} {flag}", bb.index(), block.statements.len())

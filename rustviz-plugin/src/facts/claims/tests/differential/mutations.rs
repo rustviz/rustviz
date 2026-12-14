@@ -181,7 +181,12 @@ fn span_through_reentry() {
         let start = loc(2, 0);
         let mut d = point_at(f, start);
         d.window = Window::Throughout;
-        d.witness = MarkWitness::Span { from: vec![Cut::AfterNormal(start)], to: vec![Cut::Before(loc(4, 3))] };
+        d.witness = MarkWitness::DrawnSpan {
+            from: Cut::AfterNormal(start),
+            to: vec![Cut::Before(loc(4, 3))],
+            avoid: vec![],
+            arms: vec![],
+        };
         let mut s = solve(f, &d, &Hit(loc(6, 5), Phase::Inside), Budget::default());
         // Contaminate the direct A->B answer with the previous A->C->A.
         s.yes.append(&mut s.no);
@@ -230,8 +235,8 @@ fn unqualified_release() {
     })
 }
 #[test]
-#[should_panic(expected = "missing mixed witnesses")]
-fn repeat_inner_backedge() {
+#[should_panic(expected = "contradiction at")]
+fn ignore_inner_unwind() {
     case("resets", View::Runtime, |f, _, g, paths| {
         let at = loc(6, 5);
         let src = point_at(f, at);
@@ -242,10 +247,14 @@ fn repeat_inner_backedge() {
             &dst,
             &Predicate::Borrow(fam1::P::LastUse),
         );
-        s.maybe.append(&mut s.yes);
+        // Wrongly require x = 1 even on an unwind in the inner loop.
+        s.yes.append(&mut s.maybe);
         let mut seen = vec![0; s.atoms.len()];
         for p in paths {
-            let i = p.steps.iter().position(|x| x.0 == loc(1, 0)).unwrap();
+            let Some(i) = p.steps.iter().position(|x| x.0 == loc(1, 0)) else { continue };
+            if !p.steps.iter().any(|x| x.0 == loc(3, 0)) {
+                continue;
+            }
             let yes = p.steps[i..].iter().any(|x| x.0 == at);
             seen[verify(g, p, i, 0, &s, yes)] |= if yes { 1 } else { 2 };
         }
@@ -381,9 +390,9 @@ fn premature_restart() {
             ..point_at(f, call)
         };
         let mut s = solve(f, &d, &round5::Instruction(call), Budget::default());
-        s.no.append(&mut s.yes);
+        s.no.append(&mut s.maybe);
         for p in paths {
-            let i = p.steps.iter().position(|x| x.0 == call).unwrap();
+            let Some(i) = p.steps.iter().position(|x| x.0 == call) else { continue };
             if p.steps[i].1 == Unwind {
                 continue; // no AfterNormal observation to mutate
             }
@@ -412,8 +421,38 @@ fn lost_later_no() {
 #[should_panic(expected = "missing mixed witnesses")]
 fn abstract_cycle_as_negative() {
     case("counted", View::Runtime, |f, a, g, paths| {
-        let mut s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
+        // Require the drawn stop. A header unwind cannot witness this
+        // segment, and the post-loop read follows every real stop.
+        let d = Domain {
+            window: Window::Throughout,
+            witness: MarkWitness::DrawnSpan {
+                from: Cut::At(loc(0, 2)),
+                to: vec![Cut::Before(loc(4, 0))],
+                avoid: vec![],
+                arms: vec![],
+            },
+            ..point_at(f, loc(0, 2))
+        };
+        let mut s = solve(f, &d, &Used(a, Local::from_usize(1)), Budget::default());
         s.maybe.append(&mut s.yes);
+        let mut seen = vec![0; s.atoms.len()];
+        for p in paths {
+            if let Some(i) = p.steps.iter().position(|x| x.0 == loc(4, 0)) {
+                let hit = p.steps[i..].iter().any(|x| g.actions[&x.0].reads.contains(&Local::from_usize(1)));
+                seen[verify(g, p, 2, 0, &s, hit)] |= if hit { 1 } else { 2 };
+            }
+        }
+        complete(&s, &seen, &mut Stats::default());
+    })
+}
+
+#[test]
+#[should_panic(expected = "contradiction at")]
+fn ignore_counted_unwind() {
+    case("counted", View::Runtime, |f, a, g, paths| {
+        let mut s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
+        // Wrongly require the post-loop read on a header unwind.
+        s.yes.append(&mut s.maybe);
         let mut seen = vec![0; s.atoms.len()];
         for p in paths.iter().filter(|p| p.cycle.is_none()) {
             let hit = p.steps[3..].iter().any(|x| g.actions[&x.0].reads.contains(&Local::from_usize(1)));

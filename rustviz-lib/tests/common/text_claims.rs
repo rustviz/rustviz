@@ -343,7 +343,28 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
 type Cause = (&'static str, usize, &'static [usize]);
 const RANGE: &str =
     "model limit: opaque Iterator::next admits immediate None for 0..2; retire with a proof of non-emptiness";
+// Runtime counts even pre-elaboration drops as possible exits. These
+// arm-local Strings have moved into the result before their Drop.
+// ElaborateDrops replaces each such Drop with a goto, but the NLL
+// model admits a path that never reaches the joining ForLet.
+const MOVED_DROP: &str = "model limit: unwind of a moved-out branch local before ForLet";
 const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
+    ("branch_value_local_994", "init.staged", 10, (MOVED_DROP, 0, &[94, 95, 96])),
+    ("branch_value_local_994", "init.staged", 27, (MOVED_DROP, 0, &[183, 184, 185])),
+    ("branch_value_local_994", "init.staged", 48, (MOVED_DROP, 0, &[370, 371, 372])),
+    ("edition2024/rv3_1969_00108", "init.staged", 25, (MOVED_DROP, 0, &[183, 184, 185])),
+    ("nfix1_mixed_mut_header", "init.staged", 8, (MOVED_DROP, 0, &[123, 124, 127])),
+    ("nfix1_mixed_mut_header", "init.staged", 13, (MOVED_DROP, 0, &[140, 141, 148])),
+    ("nfix1_neon_p11_shadow_mut", "init.staged", 9, (MOVED_DROP, 0, &[111, 112, 115])),
+    ("nfix1_neon_p11_shadow_mut", "init.staged", 14, (MOVED_DROP, 0, &[128, 129, 136])),
+    // Here drop(_14) survives elaboration. mem::replace has left an
+    // empty String in s3. Runtime does not inspect its drop glue.
+    (
+        "geometry_1907/rv3_1907_2711_23_arrow_along_leg",
+        "init.staged",
+        10,
+        ("model limit: drop of s3 after replace can unwind before s4's ForLet", 0, &[105, 106]),
+    ),
     // #61 has a modeled positive witness via bb13 -> bb15 (panic)
     // before bb16 tests cfg!(debug_assertions). The intraprocedural
     // model cannot prove compare_strings(r1, r2) always returns true.

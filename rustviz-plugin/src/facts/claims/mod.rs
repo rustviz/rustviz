@@ -123,13 +123,15 @@ pub enum MarkWitness {
     },
 }
 /// Runtime counts every finished path. Return and returning TailCall
-/// finish normally. A failed Assert, targetless call (including panic,
-/// abort and process::exit), noreturn asm or ! tail call
-/// finishes without AfterNormal, even when another path returns. Everything
-/// executed up to and including that terminator counts in either direction.
-/// A Call with Cleanup, Terminate or Continue as its unwind action can
-/// likewise finish at At, without a destination write or AfterNormal.
-/// Its normal continuation remains a separate path. Unreachable unwind
+/// finish normally. Targetless calls (including panic, abort and
+/// process::exit), noreturn asm and ! tail calls finish at At.
+/// Every terminator with a Cleanup, Terminate or Continue unwind action
+/// also admits a finish at At. This covers Call, Drop, Assert (when
+/// failure is feasible), InlineAsm and even borrowck's synthetic
+/// FalseUnwind. This is a conservative convention, not evidence that
+/// the program can actually panic. Operands count, but there is no
+/// destination write, AfterNormal or traversal of cleanup on that path.
+/// The normal continuation remains a separate path. Unreachable unwind
 /// adds no exit. Even on the way into or around an infinite loop, each
 /// such finite prefix counts. A suffix with no possible exit cannot witness
 /// either answer.

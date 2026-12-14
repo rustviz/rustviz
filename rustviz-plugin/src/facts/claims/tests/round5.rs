@@ -72,7 +72,8 @@ fn inclusive_next_at() {
             ..point_at(f, call)
         };
         let s = solve(f, &d, &Instruction(call), Budget::default());
-        assert!(!s.yes.is_empty() && !s.no.is_empty(), "{:?}", s.atoms);
+        // The backedge can finish at bb1 or reach the next At.
+        assert_eq!((s.maybe.len(), s.no.len(), s.atoms.len()), (1, 1, 2));
     })
 }
 #[test]
@@ -104,14 +105,15 @@ fn checker_naming() {
 fn counted_cycle() {
     fixture("", "counted", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
-        expect(&s, vec![vec![]], vec![]);
+        // Even a loop with no arithmetic checks has a FalseUnwind.
+        mixed(&s);
     })
 }
 #[test]
 fn counted_checked_cycle() {
     fixture("", "counted_checked", |f, a| {
-        // Start after the first touch returns so only the overflow
-        // assertion can interrupt the loop before the second use.
+        // After the first touch returns, both the loop header and
+        // the overflow assertion can interrupt the loop.
         // The model cannot relate the overflow flag to i < 3.
         let d = after_call(f, loc(0, 3));
         mixed(&solve(f, &d, &Used(a, Local::from_usize(1)), Budget::default()));

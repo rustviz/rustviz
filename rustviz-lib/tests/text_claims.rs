@@ -531,3 +531,10 @@ unwind_exit!(b6_scan_vec, "scan_vec", 59);
 unwind_exit!(b6_index_vec, "index_vec", 61);
 unwind_exit!(b6_unwrap_none, "unwrap_none", 59);
 unwind_exit!(b6_closure_assert, "closure_assert", 88);
+
+// On c, the Bomb constructor reads *s before its implicit destructor
+// panics. Only normal completion would reach the loop.
+unwind_exit!(b7_drop_scope, "drop_scope", 50);
+unwind_exit!(b7_drop_temporary, "drop_temporary", 65);
+unwind_exit!(b7_drop_destructure, "drop_destructure", 64);
+unwind_exit!(b7_drop_reassign, "drop_reassign", 64);

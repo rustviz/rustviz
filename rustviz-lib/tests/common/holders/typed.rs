@@ -67,6 +67,7 @@ pub struct Step {
     pub stmt: String,
     pub value: Option<u128>,
     pub flag: String,
+    pub may_unwind: bool,
     pub operands: Vec<(u32, String, String)>,
     pub defs: BTreeSet<u32>,
     pub uses: BTreeSet<u32>,
@@ -116,6 +117,7 @@ impl Mir {
                         s.operands.push((l, role, rest(f)));
                     }
                     "F" => s.flag = rest(f),
+                    "W" => s.may_unwind = true,
                     "D" => {
                         s.defs.insert(num(f.next().unwrap()));
                     }
