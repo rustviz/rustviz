@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use BranchValue::*;
 #[derive(Default)]
 pub(crate) struct Access {
+    pub(super) span: Option<rustc_span::Span>,
+    pub(super) aggregate: bool,
+    pub(super) from_move: Option<Local>,
     pub(super) moved: BTreeSet<Local>,
     pub(super) partial: BTreeSet<Local>,
     pub(super) storage_dead: Option<Local>,
@@ -66,10 +69,21 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
         for (i, s) in b.statements.iter().enumerate() {
             let at = Location { block: bb, statement_index: i };
             let e = map.entry(at).or_default();
+            e.span = Some(s.source_info.span);
             match &s.kind {
+                // A mention requires the reference to be live, even
+                // though the wildcard does not read the pointee.
+                St::PlaceMention(p) => {
+                    e.reads.insert(p.local);
+                    e.visit_statement(s, at);
+                }
                 St::Assign(a) => {
                     e.visit_statement(s, at);
                     e.write = a.0.as_local();
+                    e.aggregate = matches!(a.1, mir::Rvalue::Aggregate(..));
+                    if let mir::Rvalue::Use(mir::Operand::Move(p)) = &a.1 {
+                        e.from_move = p.as_local();
+                    }
                     if let mir::Rvalue::Ref(_, _, p) = a.1 {
                         e.address = p.as_local();
                         e.temporary = e
@@ -89,6 +103,7 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
         }
         let at = body.terminator_loc(bb);
         let e = map.entry(at).or_default();
+        e.span = Some(b.terminator().source_info.span);
         e.visit_terminator(b.terminator(), at);
         if let Term::Drop { place, target, .. } = b.terminator().kind {
             e.dropped = place.as_local();
@@ -113,7 +128,7 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
 /// alias, drop glue, or loan-liveness claims.
 pub(super) struct Used<'a>(pub(super) &'a Accesses, pub(super) Local);
 impl Monitor for Used<'_> {
-    type S = (BTreeSet<Local>, Option<(Location, bool)>, Option<Local>);
+    type S = (BTreeSet<Local>, Option<(Location, bool)>, Option<(Location, Local)>);
     fn needs_via(&self, s: &Self::S) -> bool {
         s.1.is_some()
     }
@@ -141,7 +156,20 @@ impl Monitor for Used<'_> {
         // Lowering a reborrow, format argument or closure capture can
         // consume its own fresh holder. Exempt only that operand on
         // the first instruction after selection. Keep the alias live.
-        if ph == Phase::After && (e.reads.contains(&self.1) || e.reads.intersection(&aliases).any(|&l| Some(l) != s.2))
+        let handoff = s.2.and_then(|(prev, l)| {
+            let origin = self.0[&prev].span?;
+            let consumer = e.span?;
+            // A formatting expansion packs its borrowed arguments into
+            // a tuple. Its generated instruction points into the macro
+            // definition, while the borrow points to the argument.
+            let packed = e.aggregate
+                && e.moved.contains(&l)
+                && consumer.from_expansion()
+                && consumer.source_callsite().contains(origin);
+            (!origin.is_dummy() && (origin == consumer || packed)).then_some(l)
+        });
+        if ph == Phase::After
+            && (e.reads.contains(&self.1) || e.reads.intersection(&aliases).any(|&l| Some(l) != handoff))
         {
             return Step::Yes;
         }
@@ -162,7 +190,7 @@ impl Monitor for Used<'_> {
             }
         }
         let handoff = e.write.filter(|_| ph == Phase::Inside && e.temporary && e.address == Some(self.1));
-        Step::Continue((aliases, None, handoff))
+        Step::Continue((aliases, None, handoff.map(|l| (at, l))))
     }
     fn at_end(&self, _: &Self::S) -> bool {
         false

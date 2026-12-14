@@ -192,7 +192,14 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                     a.set = match &pair.1 {
                         Rvalue::Ref(_, kind, p) => {
                             a.address = p.as_local();
-                            a.temporary = a.write.is_some_and(|l| l.index() > body.arg_count && !body.local_decls[l].is_user_variable());
+                            let next = b.statements.get(i + 1).map_or(b.terminator().source_info, |n| n.source_info);
+                            let origin = s.source_info.span;
+                            let packed = next.span.from_expansion() && next.span.source_callsite().contains(origin)
+                                && b.statements.get(i+1).is_some_and(|n| matches!(&n.kind,
+                                    St::Assign(pair) if matches!(&pair.1, Rvalue::Aggregate(_, args)
+                                        if args.iter().any(|op| matches!(op, Operand::Move(p) if p.as_local() == a.write)))));
+                            a.temporary = !origin.is_dummy() && (origin == next.span || packed)
+                                && a.write.is_some_and(|l| l.index() > body.arg_count && !body.local_decls[l].is_user_variable());
                             if matches!(kind, mir::BorrowKind::Mut { .. }) {
                                 excluded.insert(p.local);
                             }
@@ -219,6 +226,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                         }
                         _ => None,
                     };
+                }
+                St::PlaceMention(p) => {
+                    a.reads.insert(p.local);
+                    a.visit_statement(s, at);
                 }
                 St::Intrinsic(_) => a.visit_statement(s, at),
                 _ => {}

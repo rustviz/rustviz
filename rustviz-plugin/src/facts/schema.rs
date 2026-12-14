@@ -1960,6 +1960,10 @@ impl ScopeEnds {
         // Effect identity is additive renderer metadata. Preserve the
         // existing coalescing of otherwise identical scope descriptions.
         if let Some(existing) = ends.iter_mut().find(|existing| {
+            // Avoid copying large sets for distinct exit points.
+            if end.site != existing.site || end.row != existing.row || end.inputs != existing.inputs {
+                return false;
+            }
             let mut candidate = end.clone();
             candidate.effect_locations = existing.effect_locations.clone();
             candidate == **existing

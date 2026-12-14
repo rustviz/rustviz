@@ -272,7 +272,9 @@ fn fill_unobserved_observations(obs: &mut [Observation], dead: &[usize], arena: 
         if points[i].1.is_none() { continue; }
         let of = source.map(|j| obs[j].site);
         let route = arena.get(obs[i].site).route;
+        let home = obs[i].site;
         obs[i].site = arena.derived(place, "fill", of, route, obs[i].row);
+        arena.fill_homes.insert(obs[i].site, home);
         obs[i].state = points[i].1.clone();
     }
 }
@@ -4030,6 +4032,8 @@ impl Serialize for BranchId {
 // Keep the established presentation traversal order, without using formatted
 // ids as keys. Decimal digits compare lexically; equality is the compiler id.
 fn decimal_order(a: u64, b: u64) -> std::cmp::Ordering {
+    // Fixed-width decimal keys sort numerically.
+    if a == b || a.checked_ilog10() == b.checked_ilog10() { return a.cmp(&b); }
     fn digits(mut n: u64) -> ([u8; 20], usize) {
         let mut out = [0; 20];
         let mut start = 20;
@@ -5117,7 +5121,7 @@ fn at_target<'p>(ps: &'p [Observation], end: usize, after: usize, merge_sites: &
 /// drawn on the lane holds a value in use entering the row, every cell
 /// drawn on the lane between holds one, and no stroke of the place is drawn
 /// between.
-fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBoundary], cells: &cells::PlaceCells,
+fn scope_end_runs(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBoundary], cells: &cells::PlaceCells,
     branches: &BTreeMap<BranchId, PlaceBranch>, points: &BTreeMap<Leg, Vec<Observation>>) {
     // (The rows of the place's scope-end cleanups: a drop, a scope end or a
     // storage end, and nothing else.)
@@ -5128,7 +5132,10 @@ fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBound
         && cells::drawn_lane_of(branches, &path.arms(), row) == *lane).map(|(_, c)| c).collect() };
     let holds = |p: &Option<Permission>| p.as_ref().is_none_or(live_value);
     // (The rows a join or a loop's end is drawn on.)
-    let joins: BTreeSet<usize> = boundaries.iter().filter(|b| matches!(b.structure, "join" | "loop_end")).map(|b| b.row).collect();
+    let mut joins: BTreeMap<usize, Vec<SiteId>> = BTreeMap::new();
+    for b in boundaries.iter().filter(|b| matches!(b.structure, "join" | "loop_end")) {
+        joins.entry(b.row).or_default().extend(&b.sites);
+    }
     for (lane, l) in lanes.iter_mut() {
         let mut added = Vec::new();
         for &row in &ends {
@@ -5141,7 +5148,7 @@ fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBound
             let held_at = |f: usize| l.spans.iter().any(|o| o.from < o.to && o.to == f && live_value(&o.state))
                 || branches.values().any(|pb| pb.divides() && pb.lane.as_ref() == Some(lane) && (pb.join == Some(f) || pb.compiler_join == Some(f)))
                 || on_lane(lane, f).iter().any(|c| c.after.as_ref().is_some_and(live_value));
-            let Some(from) = joins.range(..row).next_back().copied().filter(|&f| held_at(f)) else { continue };
+            let Some((&from, sources)) = joins.range(..row).next_back().filter(|&(&f, _)| held_at(f)) else { continue };
             let prev_to = l.spans.iter().filter(|o| o.from < o.to && o.to <= from).max_by_key(|o| o.to).and_then(|o| o.sites.to);
             let entering = on_lane(lane, row).iter().any(|c| c.before.as_ref().is_some_and(live_value));
             let between = (from + 1..row).all(|r| on_lane(lane, r).iter().all(|c| holds(&c.before) && holds(&c.after)));
@@ -5152,9 +5159,20 @@ fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBound
             let Some((leg, obs)) = points.iter().flat_map(|(leg, ps)| ps.iter().map(move |o| (leg, o)))
                 .find(|(leg, o)| o.row == row && o.state.as_ref().is_some_and(live_value) && lane_of(branches, leg, row, true) == *lane) else { continue };
             let Some(state) = obs.state.clone() else { continue };
+            // Keep the geometric parent, but start its claim at the
+            // actual join of the cleanup leg. The preceding painted
+            // run can stop before the branch that assigns this value.
+            let inputs: BTreeSet<_> = sources.iter().copied().filter(|&id|
+                matches!(arena.get(id).origin, SiteOrigin::Control { role: "join", point: Some(_), .. })
+            ).collect();
+            let start = match inputs.len() {
+                1 => inputs.first().copied(),
+                0 => l.spans.iter().find(|o| o.from < o.to && o.to == from).and_then(|o| o.sites.to),
+                _ => None,
+            };
             added.push(LaneSpan { from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
                 sites: SpanSites { from: prev_to, to: Some(obs.site), through: Vec::new(), rules: vec!["scope_end"] },
-                jump: false, pieces: vec![], row_sites: vec![(from, obs.site)], cells: Vec::new() });
+                jump: false, pieces: vec![(from, leg.clone(), start, Some(obs.site))], row_sites: vec![(from, obs.site)], cells: Vec::new() });
         }
         if !added.is_empty() {
             l.spans.extend(added);

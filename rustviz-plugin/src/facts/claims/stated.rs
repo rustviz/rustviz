@@ -14,6 +14,7 @@ pub(crate) enum Template {
     SomeLastUse,
     OneLastUse,
     Moved(TransferId),
+    Unusable,
     Owns,
     ScopeEnd,
     Init(Option<Location>),
@@ -33,6 +34,7 @@ impl Template {
                 Predicate::Borrow(fam1::P::LastUse),
                 Window::At,
             ),
+            Unusable => (Transfer, "moved.unusable", Predicate::Transfer(fam2::P::UnusableAfterCall), Window::At),
             Moved(t) => (Transfer, "moved", Predicate::Transfer(fam2::P::Moved(t)), Window::At),
             Owns => (State, "owns", Predicate::State(fam3::P::Owns), Window::Throughout),
             ScopeEnd => (Drop, "scope_end", Predicate::Drop(fam4::P::ScopeEnd), Window::At),
@@ -42,9 +44,18 @@ impl Template {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceUse {
+    Direct(usize),
+    Caller(usize),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Request {
     pub template: Template,
+    /// The loan the direct producer is explaining, or the caller
+    /// sentence that subsumed it after merging the dot's arms.
+    pub source_use: Option<SourceUse>,
     pub local: Local,
     pub marks: Vec<MarkRef>,
     pub segment: Option<(SiteId, SiteId, Leg)>,
@@ -61,6 +72,9 @@ impl Registry {
     pub(crate) fn new(body: &mir::Body<'_>) -> Option<Self> {
         enabled().then(|| Self { access: access::accesses(body), args: body.arg_count, requests: Default::default() })
     }
+    pub(crate) fn is_call(&self, arrow: &draw_model::ArrowRecord) -> bool {
+        arrow.at.is_some_and(|at| self.access[&at].call)
+    }
     pub(crate) fn record(&self, model: &BodyModel, q: Request) -> String {
         let mut requests = self.requests.borrow_mut();
         let id = ClaimId(model.body_id.clone(), requests.len() as u32);
@@ -69,6 +83,58 @@ impl Registry {
     }
     pub(crate) fn get(&self, id: u32) -> Request {
         self.requests.borrow()[id as usize].clone()
+    }
+    // EndHolder is per release route. The boundary may be folded with
+    // an earlier use (e.g. a pattern length test before its bindings).
+    // Resolve the holder's actual final MIR read on this route, never
+    // the first effect at the displayed dot or a nearby source row.
+    pub(crate) fn last_use(
+        &self,
+        m: &BodyModel,
+        local: Local,
+        end: &draw_model::EndOccurrence,
+        template: Template,
+        slot: &str,
+        qualifier: Option<String>,
+        source: SourceUse,
+    ) -> String {
+        let mut marks = Vec::new();
+        let mut complete = true;
+        for h in end.holders.iter().filter(|h| h.place.id().local == local) {
+            let place = h.place.id();
+            let Some(at) = h.last_at else {
+                complete = false;
+                break;
+            };
+            let found = m.sites.sites.iter().find(|s| {
+                matches!(s.origin, SiteOrigin::Mir { point: SegmentPoint::Before(l), .. } if l == at)
+                    && m.sites.places[s.place.0 as usize].typed.contains(&place)
+            });
+            let Some(site) = found else {
+                complete = false;
+                break;
+            };
+            let mark = MarkRef::DotEffect(site.id);
+            if !marks.contains(&mark) {
+                marks.push(mark)
+            }
+        }
+        if !complete {
+            marks.clear()
+        }
+        self.record(
+            m,
+            Request {
+                template,
+                local,
+                marks,
+                source_use: Some(source),
+                segment: None,
+                leg: end.leg.clone(),
+                slot: slot.into(),
+                qualifier,
+            },
+        )
     }
     pub(crate) fn dot(
         &self,
@@ -85,7 +151,6 @@ impl Registry {
             let mark = MarkRef::DotEffect(s);
             let w = witness(m, mark).1;
             let chosen = match (&w, template) {
-                (MarkWitness::Point(Cut::At(l)), LastUse | OneLastUse | SomeLastUse) => Some(*l) == b.at,
                 (MarkWitness::Point(c), ScopeEnd) => {
                     self.access.get(&c.at()).is_some_and(|a| a.storage_dead == Some(local) || a.returns)
                         || effect(m, s).is_some_and(|e| e.role == draw_model::EffectKind::ScopeEnd)
@@ -98,7 +163,16 @@ impl Registry {
         }
         self.record(
             m,
-            Request { template, local, marks, segment: None, leg: leg.clone(), slot: slot.into(), qualifier },
+            Request {
+                template,
+                local,
+                marks,
+                source_use: None,
+                segment: None,
+                leg: leg.clone(),
+                slot: slot.into(),
+                qualifier,
+            },
         )
     }
 }
@@ -166,35 +240,56 @@ struct Move<'a> {
     sources: BTreeSet<Location>,
 }
 impl Monitor for Move<'_> {
-    type S = bool;
-    fn init(&self) -> bool {
+    // The moved value, not the binding, reaches the consumer. StorageDead
+    // of the source or its reinitialization cannot revoke a temporary.
+    type S = Option<Local>;
+    fn at_end(&self, _: &Self::S) -> bool {
         false
     }
-    fn needs_via(&self, _: &bool) -> bool {
+    fn init(&self) -> Self::S {
+        None
+    }
+    fn needs_via(&self, _: &Self::S) -> bool {
         false
     }
-    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
-        let mut moved = *s;
-        if let Cut::At(at) = cut {
-            let a = &self.access[&at];
-            if self.sources.contains(&at) && a.moved.contains(&self.local) {
-                moved = true
-            } else if a.dead == Some(self.local) || a.write == Some(self.local) {
-                moved = false
-            }
-        }
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let Cut::At(at) = cut else { return Step::Continue(*s) };
+        let a = &self.access[&at];
+        let direct = self.sources.contains(&at) && a.moved.contains(&self.local);
+        let carried = s.is_some_and(|l| a.moved.contains(&l));
         if ph == Phase::Inside {
-            if moved {
-                Step::Yes
-            } else {
-                Step::No
-            }
-        } else {
-            Step::Continue(moved)
+            return if direct || carried { Step::Yes } else { Step::No };
         }
+        if a.from_move.is_some_and(|l| direct && l == self.local || Some(l) == *s) {
+            return Step::Continue(a.write);
+        }
+        Step::Continue(s.filter(|&l| !carried && a.write != Some(l) && a.dead != Some(l) && !a.outputs.contains(&l)))
     }
-    fn at_end(&self, _: &bool) -> bool {
+}
+
+// "can't be used after it" concerns the binding. A later use of a
+// replacement is a counterexample. Stop at the end of this storage epoch.
+struct UnusableAfter<'a>(&'a Accesses, Local);
+impl Monitor for UnusableAfter<'_> {
+    type S = ();
+    fn init(&self) {}
+    fn needs_via(&self, _: &()) -> bool {
         false
+    }
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, _: &()) -> Step<()> {
+        if let (Phase::After, Cut::At(at)) = (ph, cut) {
+            let a = &self.0[&at];
+            if a.reads.contains(&self.1) {
+                return Step::No;
+            }
+            if a.dead == Some(self.1) {
+                return Step::Yes;
+            }
+        }
+        Step::Continue(())
+    }
+    fn at_end(&self, _: &()) -> bool {
+        true
     }
 }
 
@@ -253,6 +348,7 @@ impl Registry {
     fn dispatch(&self, f: &BodyFacts, m: &BodyModel, d: &Domain, q: &Request) -> Option<Support> {
         match q.template {
             LastUse | SomeLastUse | OneLastUse => self.borrow(f, d, q),
+            Unusable => Some(solve(f, d, &UnusableAfter(&self.access, q.local), Budget::default())),
             Moved(t) => self.transfer(f, d, self.provenance(m, q, t)?),
             ScopeEnd => self.scope(f, d, q),
             Init(completion) => self.staging(f, d, q, completion?),
@@ -281,8 +377,16 @@ impl Registry {
                 return None;
             }
             let at = r.at?;
-            if r.source_place.as_ref().is_some_and(|p| p.local == q.local) || self.access[&at].moved.contains(&q.local)
-            {
+            sources.extend(r.source_stores.iter().copied().filter(|l| self.access[l].moved.contains(&q.local)));
+            // A break value can go straight to the call's MIR operand
+            // without a separate drawn source arrow.
+            if self.access[&at].call {
+                sources.extend(self.access.iter().filter_map(|(&loc, a)| {
+                    (a.from_move == Some(q.local) && a.write.is_some_and(|l| self.access[&at].moved.contains(&l)))
+                        .then_some(loc)
+                }));
+            }
+            if self.access[&at].moved.contains(&q.local) {
                 sources.insert(at);
             }
         }
@@ -395,7 +499,7 @@ pub(crate) const LIMIT: usize = 160_000;
 pub(crate) struct Audit {
     pub meter: Arc<Meter>,
     pub exhausted: usize,
-    cache: BTreeMap<String, Value>,
+    cache: BTreeMap<String, (Value, phrase::Form)>,
 }
 impl Audit {
     pub(crate) fn new(f: &crate::facts::CrateFacts) -> Self {
@@ -417,7 +521,8 @@ impl Audit {
         qualified: bool,
         guard: bool,
         ambiguous: bool,
-    ) -> Value {
+        words: impl Fn(Guard) -> Option<String>,
+    ) -> (Value, phrase::Form) {
         let (template, pred, window) = q.template.frozen();
         let mut marks = q.marks.clone();
         let mut legs = if qualified { vec![q.leg.clone()] } else { vec![] };
@@ -425,6 +530,7 @@ impl Audit {
         for item in group {
             if item.template != q.template
                 || item.local != q.local
+                || item.source_use != q.source_use
                 || item.slot != q.slot
                 || ambiguous
                 || item.segment != q.segment
@@ -482,15 +588,24 @@ impl Audit {
         };
         let exhausted = !missing && self.meter.remaining() == 0 && (before == 0 || s.cutoffs != 0);
         self.exhausted += usize::from(exhausted);
-        let (class, selected) = if ambiguous || guard || q.template == OneLastUse {
-            // Runtime prunes panic ends. Borrowck includes imaginary
-            // edges, so it cannot prove an existential runtime path.
-            ("unassessed", vec![])
-        } else if missing {
-            ("unresolved_mark", vec![])
-        } else {
-            judge(f, &s, &st)
-        };
+        let last_use = matches!(q.template, LastUse | OneLastUse | SomeLastUse);
+        let incomplete = missing
+            || s.atoms.is_empty()
+            || s.cutoffs != 0
+            || s.invalid != 0
+            || s.irreducible != 0
+            || !s.unknown.is_empty()
+            || (0..solver::observations(&home).len()).any(|i| !s.atoms.iter().any(|a| a.obs == i as u32));
+        let (class, selected) =
+            if ambiguous || guard || last_use && incomplete || q.template == OneLastUse && s.yes.is_empty() {
+                // Normal completion suffices for an existential. Its absence
+                // cannot exclude a panic path or establish a contradiction.
+                ("unassessed", vec![])
+            } else if missing {
+                ("unresolved_mark", vec![])
+            } else {
+                judge(f, &s, &st)
+            };
         let mut evidence = vec![];
         // Re-solve on the final union, so indices always refer to the
         // transported partition, never the source observation numbers.
@@ -523,8 +638,13 @@ impl Audit {
             "support":{"atoms":atoms,"yes":s.yes,"no":s.no,"maybe":s.maybe,"unknown":s.unknown,"cutoffs":s.cutoffs,"invalid":s.invalid},
             "evidence":evidence,"audit":class,"selected":selected,"exhausted":exhausted
         });
-        self.cache.insert(key, v.clone());
-        v
+        let form = if computed() && last_use && class != "unassessed" && !incomplete {
+            phrase::phrase(&s, &pred, words)
+        } else {
+            phrase::Form::Suppress
+        };
+        self.cache.insert(key, (v.clone(), form.clone()));
+        (v, form)
     }
 }
 

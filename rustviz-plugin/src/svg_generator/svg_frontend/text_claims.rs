@@ -9,7 +9,7 @@ use super::{
 use crate::facts::{
     claims::{
         self,
-        stated::{Audit, Request, LIMIT},
+        stated::{Audit, Request, SourceUse, LIMIT},
     },
     CrateFacts,
 };
@@ -144,6 +144,103 @@ fn read_segs(value: &str) -> Vec<Seg> {
         .collect()
 }
 
+struct Change {
+    old: String,
+    new: String,
+    force: &'static str,
+}
+
+/// Only standalone producer sentences can change. In particular a
+/// collapsed caller explanation also promises that a loan continues.
+fn replacement(q: &Request, visible: &str, form: &claims::phrase::Form, qualified: bool) -> Option<Change> {
+    use super::statement::{escape_xml_attr, lower_first_plain};
+    use claims::{phrase::Form::*, stated::Template::*};
+    for what in ["reference", "value"] {
+        let base = format!("This is the last use of this {what} in {}", q.slot);
+        let old = match q.template {
+            LastUse => format!("{base} on this path."),
+            SomeLastUse => format!("On some paths from here, {}.", lower_first_plain(&base)),
+            OneLastUse => format!("{base} on one control-flow path."),
+            _ => return None,
+        };
+        if raw(&old) != visible {
+            continue;
+        }
+        // Keep any hoisted orientation exactly where it was. Never
+        // combine it with a different condition on the same sentence.
+        let (new, force) = match form {
+            Universal => (format!("{base}."), if qualified { "Conditional" } else { "Universal" }),
+            Prefix(words) if !qualified => (format!("{}: {base}.", words.join(", and ")), "Conditional"),
+            Complement(words) if !qualified => {
+                let conditions: Vec<_> = words.iter().map(|s| lower_first_plain(s)).collect();
+                (format!("{base}, except {}.", conditions.join(" and ")), "Conditional")
+            }
+            _ => return None,
+        };
+        return Some(Change { old: escape_xml_attr(&old), new: escape_xml_attr(&new), force });
+    }
+    None
+}
+
+/// Commit all edits to a title atomically. Require a unique XML slice
+/// and the same visible range. Rebase every neighboring byte offset,
+/// including qualifiers and slots, or leave the original intact.
+fn rewrite(xml: &str, text: &str, records: &mut Vec<Value>, changes: Vec<(usize, Change)>) -> Option<String> {
+    let mut output = xml.to_owned();
+    let mut plain = text.to_owned();
+    let mut updated = records.clone();
+    for (index, change) in changes {
+        let [start, end]: Range = serde_json::from_value(updated[index]["range"].clone()).ok()?;
+        let [a, b] = locate(&output, &change.old)?;
+        let new = raw(&change.new);
+        if plain.get(start..end)? != raw(&change.old) {
+            return None;
+        }
+        output.replace_range(a..b, &change.new);
+        plain.replace_range(start..end, &new);
+        if raw(&output) != plain {
+            return None;
+        }
+        let delta = new.len() as isize - (end - start) as isize;
+        let shift = |v: &mut Value| -> Option<()> {
+            if v.is_null() {
+                return Some(());
+            }
+            let [a, b]: Range = serde_json::from_value(v.clone()).ok()?;
+            if a >= end {
+                *v = json!([a.checked_add_signed(delta)?, b.checked_add_signed(delta)?]);
+            } else if b > start {
+                return None;
+            }
+            Some(())
+        };
+        for (i, r) in updated.iter_mut().enumerate() {
+            shift(&mut r["qualifier_range"])?;
+            if i == index {
+                r["range"] = json!([start, start + new.len()]);
+                r["text"] = json!(new);
+                let c = &mut r["claims"][0];
+                c["computed"] = json!({"old":raw(&change.old),"force":change.force});
+                c["stated"]["force"] = json!(change.force);
+                c["selected"] = c["support"]["yes"].clone();
+                c["audit"] = json!("supported");
+                for slot in r["slots"].as_array_mut()? {
+                    slot["range"] = json!(locate(&new, slot["text"].as_str()?).map(|[a, b]| [start + a, start + b]));
+                }
+            } else {
+                shift(&mut r["range"])?;
+                if let Some(slots) = r["slots"].as_array_mut() {
+                    for slot in slots {
+                        shift(&mut slot["range"])?;
+                    }
+                }
+            }
+        }
+    }
+    *records = updated;
+    Some(output)
+}
+
 #[derive(Default)]
 struct Inventory {
     records: Vec<Value>,
@@ -159,8 +256,8 @@ impl Inventory {
             return strip_private(svg);
         };
         let contract = std::env::var_os("RV3_CONTRACT").is_some_and(|s| s == "1");
-        let mut output = String::with_capacity(svg.len());
-        let mut last = 0;
+        let mut edits = Vec::new();
+        let compute = claims::computed();
         let mut ordinal = 0;
         for node in doc.descendants().filter(|n| n.is_element()) {
             let carrier = node.attribute("data-tooltip-text");
@@ -175,8 +272,30 @@ impl Inventory {
                 if segments.is_empty() {
                     segments.push(Seg::default());
                 }
+                // Only recover a caller clause in the direct LastUse
+                // family when this same dot subsumed its loan's direct
+                // assertion. A sibling's displaced id remains unranged.
+                let direct: std::collections::BTreeSet<_> = segments
+                    .iter()
+                    .flat_map(|s| &s.tokens)
+                    .filter_map(|t| {
+                        let (b, i) = t.strip_prefix('@')?.split_once(':')?;
+                        let body = b.parse::<u32>().ok()?;
+                        let q = bodies
+                            .iter()
+                            .find(|x| x.function.body.index.as_u32() == body)?
+                            .claims
+                            .as_ref()?
+                            .get(i.parse().ok()?);
+                        let SourceUse::Direct(loan) = q.source_use? else {
+                            return None;
+                        };
+                        Some((body, q.local, loan))
+                    })
+                    .collect();
                 let mut covered = vec![];
                 let mut records = vec![];
+                let mut replacements = vec![];
                 for seg in segments {
                     let guard = seg.tokens.iter().find_map(|s| s.strip_prefix("@guard:"));
                     let qualifier = raw(guard.unwrap_or(&seg.qualifier));
@@ -187,13 +306,28 @@ impl Inventory {
                         if !seen.insert(t) {
                             continue;
                         }
-                        let Some((b, i)) = t.strip_prefix('@').and_then(|s| s.split_once(':')) else { continue };
-                        let (Ok(b), Ok(i)) = (b.parse::<u32>(), i.parse::<u32>()) else { continue };
-                        let Some(body) = bodies.iter().find(|x| x.function.body.index.as_u32() == b) else { continue };
+                        let Some((b, i)) = t.strip_prefix('@').and_then(|s| s.split_once(':')) else {
+                            continue;
+                        };
+                        let (Ok(b), Ok(i)) = (b.parse::<u32>(), i.parse::<u32>()) else {
+                            continue;
+                        };
+                        let Some(body) = bodies.iter().find(|x| x.function.body.index.as_u32() == b) else {
+                            continue;
+                        };
                         let Some(reg) = body.claims.as_ref() else { continue };
-                        let Some(facts) = f.bodies.iter().find(|x| x.def_id == body.function.body) else { continue };
+                        let Some(facts) = f.bodies.iter().find(|x| x.def_id == body.function.body) else {
+                            continue;
+                        };
                         let q = reg.get(i);
-                        if matches!(q.template, claims::stated::Template::Moved(_)) && kind != rv_attrs::ARROW {
+                        if let Some(SourceUse::Caller(loan)) = q.source_use {
+                            if !direct.contains(&(b, q.local, loan)) {
+                                continue;
+                            }
+                        }
+                        if matches!(q.template, claims::stated::Template::Moved(_) | claims::stated::Template::Unusable)
+                            && kind != rv_attrs::ARROW
+                        {
                             continue;
                         }
                         if !ids.contains(&t[1..].to_string()) {
@@ -203,13 +337,26 @@ impl Inventory {
                     }
                     let body = raw(&seg.text);
                     let r = if group.iter().any(|x| matches!(x.4.template, claims::stated::Template::Moved(_))) {
-                        // The move producer names a complete operand before
-                        // its destination. A parent is not a projection and
-                        // a field separator is not terminal punctuation.
-                        locate(&text, &body).filter(|&[_, end]| {
-                            let rest = &text[end..];
-                            rest.starts_with(" to ") || rest.starts_with(" into ")
-                        })
+                        let slot = raw(&group[0].4.slot);
+                        let capture = format!("Closure capture (move) from {slot}");
+                        let source = format!("Move from {slot}");
+                        let block = format!("{slot} is moved into");
+                        let call = format!("{block} the call");
+                        // Match complete producer fragments, including
+                        // capitalization changes after path prefixing.
+                        let found = [&source, &capture, &call, &block].into_iter().find_map(|fragment| {
+                            let [a, b] = clause(&text, fragment)?;
+                            let rest = &text[b..];
+                            let valid = if fragment == &block {
+                                rest.starts_with(' ') && !rest.starts_with(" the call and ")
+                            } else if fragment == &call {
+                                rest.starts_with(" and ")
+                            } else {
+                                rest.starts_with(" to ") || rest.starts_with(" into ")
+                            };
+                            valid.then_some([a, b])
+                        });
+                        found
                     } else if body.is_empty() && group.is_empty() {
                         Some([0, text.len()])
                     } else {
@@ -226,14 +373,19 @@ impl Inventory {
                     let mut bound = vec![];
                     let qualified = !qualifier.is_empty();
                     for &(b, reg, facts, i, ref q) in &group {
-                        let requests: Vec<Request> = group.iter()
-                            .filter(|x| std::ptr::eq(reg,x.1) && x.4.template == q.template && x.4.local == q.local)
-                            .map(|x| x.4.clone()).collect();
-                        let ambiguous = r.is_none() || qualified && (qr.is_none() || requests.iter().any(|q| q.qualifier.is_none()));
+                        let requests: Vec<Request> = group
+                            .iter()
+                            .filter(|x| std::ptr::eq(reg, x.1) && x.4.template == q.template && x.4.local == q.local)
+                            .map(|x| x.4.clone())
+                            .collect();
+                        let ambiguous = r.is_none()
+                            || qualified && (qr.is_none() || requests.iter().any(|q| q.qualifier.is_none()));
                         let slot = raw(&q.slot);
-                        let sr = r.and_then(|[start, _]| locate(slice, &slot).map(|[a, b]| [a + start, b + start]));
+                        let sr = r
+                            .filter(|_| q.template != claims::stated::Template::Unusable)
+                            .and_then(|[start, _]| locate(slice, &slot).map(|[a, b]| [a + start, b + start]));
                         slots.push(json!({"text":slot,"range":sr}));
-                        bound.push(audit.claim(
+                        let (claim, form) = audit.claim(
                             reg,
                             facts,
                             &b.model,
@@ -243,7 +395,14 @@ impl Inventory {
                             qualified,
                             guard.is_some(),
                             ambiguous,
-                        ));
+                            |g| super::timeline_panel::single::guard_words(b, facts, g),
+                        );
+                        if compute && kind == "dot" && panel == "timeline" && group.len() == 1 && !ambiguous {
+                            if let Some(change) = replacement(q, slice, &form, qualified) {
+                                replacements.push((records.len(), change));
+                            }
+                        }
+                        bound.push(claim);
                     }
                     if bound.is_empty() {
                         *self.unbound.entry(kind.into()).or_default() += 1;
@@ -261,6 +420,13 @@ impl Inventory {
                     }
                     end = end.max(b);
                 }
+                if !replacements.is_empty() {
+                    let attr = node.attribute_node("data-tooltip-text").unwrap();
+                    let range = attr.range_value();
+                    if let Some(new) = rewrite(&svg[range.clone()], &text, &mut records, replacements) {
+                        edits.push((range, new));
+                    }
+                }
                 for (index, mut record) in records.into_iter().enumerate() {
                     record["panel"] = json!(panel);
                     record["target"] = json!(target);
@@ -274,12 +440,18 @@ impl Inventory {
             }
             if let Some(attr) = node.attribute_node("data-rv-claim") {
                 let range = attr.range();
-                output.push_str(&svg[last..range.start - 1]);
-                if contract && !ids.is_empty() {
-                    output.push_str(&format!("{KEY}{}\"", ids.join(" ")))
-                }
-                last = range.end;
+                let value =
+                    if contract && !ids.is_empty() { format!("{KEY}{}\"", ids.join(" ")) } else { String::new() };
+                edits.push((range.start - 1..range.end, value));
             }
+        }
+        edits.sort_by_key(|(range, _)| range.start);
+        let mut output = String::with_capacity(svg.len());
+        let mut last = 0;
+        for (r, value) in edits {
+            output.push_str(&svg[last..r.start]);
+            output.push_str(&value);
+            last = r.end;
         }
         output.push_str(&svg[last..]);
         output

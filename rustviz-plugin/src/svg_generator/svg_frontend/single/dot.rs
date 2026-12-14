@@ -349,7 +349,7 @@ impl<'a> Ctx<'a> {
                     if self.column_key().places.iter().all(|p| p.projection.is_empty()) {
                         let label = (!meta.qualifiers.is_empty() && leg_named && labelled())
                             .then(|| render_qualifiers_head(&meta.qualifiers));
-                        meta.tokens.push(reg.dot(&self.body.model, b, local, template, &n, &end.leg, label));
+                        meta.tokens.push(reg.last_use(&self.body.model, local, end, template, &n, label, SourceUse::Direct(end.loan)));
                     }
                 }
 
@@ -5183,6 +5183,13 @@ impl<'a> Ctx<'a> {
                     format!("{n}'s last use of the caller's {kind_word}reference in this {}; the caller's borrow continues {}",
                         if self.body.closure_frame.is_some() { "closure" } else { "function" }, self.body.caller_borrow_lasts()),
                     StmtKind::CallerHoldEnd { holder: name.clone(), last_use: true });
+                // A collapsed caller explanation carries its own proof.
+                // It need not share the other arm's last-read occurrence.
+                if let (Some(reg), Some(l), Some((_, meta))) = (&self.body.claims, local, end_lines.last_mut()) {
+                    if holder.is_some_and(|h| h.place.id().projection.is_empty() && h.place.id().local == l) {
+                        meta.tokens.push(reg.last_use(&self.body.model,l,end,ClaimTemplate::LastUse,n,None,SourceUse::Caller(end.loan)));
+                    }
+                }
             } else if holder.is_some_and(|h| (h.live || h.proven) && !self.holds_local_loan_too(end, &h.place.id())) {
                 push_end_kind(&mut end_lines,
                     format!("{n} stops using its reference derived from the caller's borrow; the caller's borrow continues {}", self.body.caller_borrow_lasts()),

@@ -79,7 +79,7 @@ pub(crate) enum DerefTarget {
     Indirect,
 }
 
-use crate::facts::claims::stated::{Registry, Request as ClaimRequest, Template as ClaimTemplate};
+use crate::facts::claims::stated::{Registry, Request as ClaimRequest, SourceUse, Template as ClaimTemplate};
 use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
@@ -2208,12 +2208,14 @@ fn whole_part_transfers(body: &SingleBody, cols: &BodyColumns<'_>, field: &Place
     // (Only a whole transfer that holds on every path through its row: one
     // an or-pattern's alternative makes, "When t.0 is false: Move from t.1
     // to y", carries its fields only then, and its own arrow says when.)
-    body.model.arrows.iter().filter(|a| body.model.records_of(a).all(|r| r.condition.is_none() && r.alternative.is_none()))
-    .filter_map(|a| match a {
-        Arrow::Copy { from, to, row } => Some((from, to, *row, true)),
-        Arrow::Move { from, to, row } => Some((from, to, *row, false)),
+    // A carried field requires a strict projection. Check the expensive
+    // path condition only for transfers that could carry this place.
+    if field.projection.is_empty() { return Vec::new(); }
+    body.model.arrows.iter().filter_map(|a| match a {
+        Arrow::Copy { from, to, row } => Some((a, from, to, *row, true)),
+        Arrow::Move { from, to, row } => Some((a, from, to, *row, false)),
         _ => None,
-    }).filter_map(|(from, to, row, copy)| {
+    }).filter_map(|(arrow, from, to, row, copy)| {
         let from_p = body.model.endpoint_column(from)?;
         let to_p = body.model.endpoint_column(to)?;
         if !drawn(from_p) || !drawn(to_p) || from_p == to_p { return None; }
@@ -2222,7 +2224,8 @@ fn whole_part_transfers(body: &SingleBody, cols: &BodyColumns<'_>, field: &Place
         if !matches!(suffix.first(), Some(crate::facts::schema::EndProjection::Field(_))) { return None; }
         let mut dest = to_p.clone();
         dest.projection.extend_from_slice(suffix);
-        drawn(&dest).then(|| (from_p.clone(), dest, row, copy))
+        (drawn(&dest) && body.model.records_of(arrow).all(|r| r.condition.is_none() && r.alternative.is_none()))
+            .then(|| (from_p.clone(), dest, row, copy))
     }).collect()
 }
 
@@ -2452,7 +2455,11 @@ fn add_stroke_note(
             .into_iter()
             .enumerate()
             .map(|(i, text)| {
-                let mut tokens: Vec<_> = tokens.iter().filter(|t| i == 0 || !t.starts_with('@')).cloned().collect();
+                let mut tokens: Vec<_> = tokens.iter().filter(|t| i == 0 || !t.starts_with('@')).map(|t| {
+                    if !clauses.is_empty() && t.starts_with('@') {
+                        crate::svg_generator::svg_frontend::statement::unranged(t)
+                    } else { t.clone() }
+                }).collect();
                 if let Some(c) = clauses.get(i) {
                     tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
                 }
@@ -4145,7 +4152,15 @@ fn exit_scope_subsumed(lines: Vec<(String, LineMeta)>) -> Vec<(String, LineMeta)
 
 /// S5: adds `from`'s statement tokens to `into` (a line merged into it).
 fn absorb_tokens(into: &mut Vec<String>, from: &[String]) {
-    for t in from { if !into.contains(t) { into.push(t.clone()); } }
+    for t in from {
+        // Raw absorption (subsumption, notes) has no proposition
+        // mapping. Only absorb_claims can preserve a matched range.
+        if into.contains(t) { continue; }
+        let token = if t.starts_with('@') {
+            crate::svg_generator::svg_frontend::statement::unranged(t)
+        } else { t.clone() };
+        if !into.contains(&token) { into.push(token); }
+    }
 }
 
 /// S4: merge a single dot's ordered, structured lines via `statement::serialize_tooltip_tagged`.
@@ -5553,6 +5568,36 @@ fn copied_reference_text(body: &SingleBody, y: &str, y_local: rustc_middle::mir:
         }
         _ => format!("Copy from {ys} to {xs}; {xs} refers to the same data as {ys}"),
     }
+}
+
+/// Translate only a uniquely committed MIR outcome. An intermediate
+/// guard in legs_and_rows::guard_edges is still evaluating the
+/// condition. Its successor must have its own condition wording.
+pub(crate) fn guard_words(body: &SingleBody, facts: &crate::facts::BodyFacts, guard: crate::facts::claims::Guard) -> Option<String> {
+    use crate::facts::claims::{BranchValue, Epoch, Guard, View};
+    let Guard::Edge { epoch: Epoch::Outside, at, value: value @ (BranchValue::Case(_) | BranchValue::Otherwise) } = guard else { return None };
+    let cfg = facts.cfgs[View::Runtime as usize].as_ref()?;
+    if cfg.loop_at(at).is_some() {return None}
+    let (_,target) = cfg.successors(at).find(|e| e.0 == value)?;
+    if cfg.successors(at).filter(|e| e.1 == target).count() != 1 {return None}
+    let mut choices = facts.switches.iter().filter(|x| x.edge.switch == at && x.edge.successor == target.block);
+    let exit = choices.next()?;
+    if choices.next().is_some() {return None}
+    let branch = crate::facts::draw_model::branch_key(exit.branch?);
+    if body.macro_branches.contains(&branch) { return None }
+    let qualifier = if facts.claim_guards.contains(&(exit.edge,branch)) {
+        // A chain part is nameable only at its exclusive entry.
+        if facts.switches.iter().filter(|x| x.edge.successor == target.block).count() != 1 {return None}
+        cond_part_qual(body.condition_parts.get(&target).or_else(||body.chain_parts.get(&target))?)
+    } else {
+        let index = exit.arm?;
+        if facts.switches.iter().filter(|x| x.branch == exit.branch && x.arm == Some(index)).count() != 1 {return None}
+        let label = body.path_labels.get(&branch)?.get(index)?;
+        // Reused arm labels cannot distinguish different tests.
+        if body.path_labels.values().flatten().filter(|l| *l == label).count() != 1 {return None}
+        PathQualifier::from_arm_label(label, styled_name_html)
+    };
+    Some(render_qualifiers_head(&[qualifier]))
 }
 
 fn path_qualifier(body: &SingleBody, leg: &Leg) -> Option<PathQualifier> {
@@ -10261,6 +10306,7 @@ fn append_drop_note_meta(dots: &mut [SingleDot], index: usize, text: &str, ident
             Some(i) => if !tokens.is_empty() || !meta.tokens.is_empty() {
                 if d.metas.len() <= i { d.metas.resize(i + 1, LineMeta::default()); }
                 absorb_tokens(&mut d.metas[i].tokens, &tokens);
+                d.metas[i].absorb_claims(&meta);
                 absorb_tokens(&mut d.metas[i].tokens, &meta.tokens);
             },
             None => {

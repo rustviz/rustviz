@@ -19,10 +19,14 @@ use std::collections::BTreeSet;
 mod access;
 mod cfg;
 pub(crate) mod stated;
+pub(crate) fn computed() -> bool {
+    std::env::var_os("RV3_CLAIMS_COMPUTED").is_some_and(|v| v == "last_use")
+}
 pub(crate) fn enabled() -> bool {
-    ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
+    computed() || ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
 }
 
+pub(crate) mod phrase;
 mod solver;
 mod support;
 pub(super) use cfg::freeze;
@@ -265,6 +269,9 @@ fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<V
                 Some(vec![Cut::Before(*at)])
             }
         }
+        SiteOrigin::Derived { rule: "fill", .. } if model.sites.fill_homes.contains_key(&id) => {
+            endpoints(model, model.sites.fill_homes[&id], side, view)
+        }
         SiteOrigin::Derived { .. } if model.sites.arrivals.contains_key(&id) => {
             endpoints(model, model.sites.arrivals[&id], side, view)
         }
@@ -446,29 +453,27 @@ fn wraps(cfg: &Cfg, start: Cut, stop: Cut) -> bool {
             || a == b && (!matches!(stop, Cut::AfterNormal(_)) || matches!(start, Cut::AfterNormal(_)));
     }
     let g = &cfg.0;
-    if g.loops.is_empty() {
-        return false;
-    }
-    let mut seen = BTreeSet::new();
-    let mut todo = vec![(a.block, false)];
-    let mut around = false;
-    while let Some((bb, back)) = todo.pop() {
-        if !seen.insert((bb, back)) {
-            continue;
-        }
-        if bb == b.block {
-            if !back {
-                return false;
+    let reaches = |src: BasicBlock, dst: BasicBlock, forward: bool| {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![src];
+        while let Some(bb) = todo.pop() {
+            if bb == dst {
+                return true;
             }
-            around = true;
-            continue;
+            if !seen.insert(bb) {
+                continue;
+            }
+            for &(_, next) in &g.blocks[bb.index()].exits {
+                if !forward || !g.loops.get(&LoopId(next)).is_some_and(|members| members.contains(&bb)) {
+                    todo.push(next);
+                }
+            }
         }
-        for &(_, dst) in &g.blocks[bb.index()].exits {
-            let latch = g.loops.get(&LoopId(dst)).is_some_and(|members| members.contains(&bb));
-            todo.push((dst, back || latch));
-        }
-    }
-    around
+        false
+    };
+    // Disjoint arms have an empty domain. A required backedge or
+    // a stop strictly preceding the start is a reversed interval.
+    !reaches(a.block, b.block, true) && (reaches(b.block, a.block, false) || reaches(a.block, b.block, false))
 }
 
 /// Segment endpoints refer to planner observations, not inferred source
@@ -518,12 +523,12 @@ fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, 
         // backwards interval even when its arena ids differ, or a
         // different predecessor arrives there in the next iteration.
         let cfg = model.arrival_cfgs[view as usize].as_ref()?;
-        if stops.iter().any(|&stop| wraps(cfg, start, stop)) {
-            return None;
+        let to: Vec<_> = stops.iter().copied().filter(|&stop| !wraps(cfg, start, stop)).collect();
+        if !to.is_empty() {
+            runs.push(MarkWitness::DrawnSpan { from: start, to, avoid: avoid.clone(), arms: arms.clone() });
         }
-        runs.push(MarkWitness::DrawnSpan { from: start, to: stops.clone(), avoid: avoid.clone(), arms: arms.clone() });
     }
-    Some(union(runs))
+    (!runs.is_empty()).then(|| union(runs))
 }
 
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
@@ -828,6 +833,7 @@ pub mod fam2 {
     #[derive(Debug)]
     pub enum P {
         Moved(super::TransferId),
+        UnusableAfterCall,
         AssignedBy(super::DefKey),
     }
 }
@@ -874,7 +880,7 @@ impl Predicate {
             Self::State(fam3::P::Restricted) => PredKind::Restriction,
             Self::State(fam3::P::Permitted) => PredKind::Permission,
             Self::Borrow(fam1::P::LastUse)
-            | Self::Transfer(fam2::P::Moved(_))
+            | Self::Transfer(fam2::P::Moved(_) | fam2::P::UnusableAfterCall)
             | Self::Drop(_)
             | Self::Staging(fam5::P::Init { .. }) => PredKind::EventAtMark,
             _ => PredKind::State,

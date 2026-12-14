@@ -266,7 +266,7 @@ fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool)
         if rule == "path_end" && !output {
             return None;
         }
-        id = m.sites.arrivals.get(&id).copied().unwrap_or(parent);
+        id = m.sites.fill_homes.get(&id).or_else(|| m.sites.arrivals.get(&id)).copied().unwrap_or(parent);
     }
     match m.sites.get(id).origin {
         SiteOrigin::Structural { what: "fn_entry" | "fn_entry_field", effect: None } => {
@@ -277,9 +277,11 @@ fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool)
             let [p] = m.sites.places[s.place.0 as usize].typed.as_slice() else {
                 return None;
             };
-            let ret = *m.sites.exits.get(&(p.local, s.preferred_row))?.first()?;
-            assert!(g.blocks[ret.block.index()].returns);
-            Some(Point(Cut::Before(ret)))
+            let exits = m.sites.exits.get(&(p.local, s.preferred_row))?;
+            Some(union(exits.iter().map(|&ret| {
+                assert!(g.blocks[ret.block.index()].returns);
+                Point(Cut::Before(ret))
+            }).collect()))
         }
         _ => {
             let sides = site(a, m, id)?;
@@ -357,6 +359,11 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
     let mut release = false;
     let mut result = false;
     for s in &m.sites.sites {
+        if matches!(s.origin, SiteOrigin::Structural { what: "fn_exit", effect: None }) {
+            if let Some(expected) = stroke_site(a, m, g, s.id, false) {
+                assert_eq!(get(DotInput(s.id)).witness, expected);
+            }
+        }
         let Some([a, b, c]) = site(a, m, s.id) else {
             stats.unresolved_dots += 3;
             continue;
@@ -549,8 +556,8 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 continue;
             };
             let d = get(Stroke { lane: LaneId(i as u32), from: left, to: right });
-            let (start, stop) = match &d.witness {
-                DrawnSpan { from, to, .. } => (*from, to[0]),
+            let (start, stops) = match &d.witness {
+                DrawnSpan { from, to, .. } => (*from, to.clone()),
                 Union(ws) if !ws.is_empty() => {
                     for w in ws {
                         let DrawnSpan { from: Cut::OnEdge(a, b), .. } = w else { panic!("unexpected join: {w:?}") };
@@ -561,8 +568,8 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                     }
                     continue;
                 }
-                Span { from, to } => (from[0], to[0]),
-                LaneSpan { from, to, .. } => (*from, *to),
+                Span { from, to } => (from[0], to.clone()),
+                LaneSpan { from, to, .. } => (*from, vec![*to]),
                 _ => {
                     stats.unresolved_strokes += 1;
                     continue;
@@ -572,8 +579,15 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 Cut::OnEdge(a, b) => Edge(a, b),
                 c => Point(c),
             };
-            assert_eq!(stroke_site(a, m, g, left, true).unwrap(), expected(start));
-            assert_eq!(stroke_site(a, m, g, right, false).unwrap(), expected(stop));
+            let source = stroke_site(a, m, g, left, true).unwrap();
+            if let (Cut::OnEdge(pred, at), Point(Cut::Before(input))) = (start, &source) {
+                assert_eq!(at,*input);
+                assert!(g.blocks[pred.block.index()].exits.iter().any(|e| e.1.start_location() == at));
+            } else {
+                assert_eq!(source, expected(start));
+            }
+            let end = stroke_site(a, m, g, right, false).unwrap();
+            assert_eq!(end, union(stops.iter().copied().map(expected).collect()));
             // Reconstruct competitors from the drawn lane's other
             // endpoints, independent of the supplied witness exclusions.
             let mut blockers = Vec::new();
@@ -584,13 +598,13 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 let Some(input) = stroke_site(a, m, g, id, false) else {
                     continue;
                 };
-                let c = match input {
-                    Point(c) => c,
-                    Edge(a, b) => Cut::OnEdge(a, b),
-                    _ => unreachable!(),
-                };
-                if c != start && c != stop && !blockers.contains(&c) {
-                    blockers.push(c)
+                let mut inputs = vec![];
+                starts(&input, &mut inputs);
+                for (c, pred, _) in inputs {
+                    let c = pred.map_or(c, |p| Cut::OnEdge(p, c.at()));
+                    if c != start && !stops.contains(&c) && !blockers.contains(&c) {
+                        blockers.push(c)
+                    }
                 }
             }
             let actual = match &d.witness {

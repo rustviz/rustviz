@@ -3311,6 +3311,7 @@ fn finalize_arrow_event_and_notes<'b>(
                         .cloned()
                         .unwrap_or_default();
                     let q = ClaimRequest {
+                        source_use: None,
                         segment: None,
                         template: ClaimTemplate::Moved(TransferId(first)),
                         local: source.local,
@@ -3319,16 +3320,37 @@ fn finalize_arrow_event_and_notes<'b>(
                         slot: styled_name_html(&from_name),
                         qualifier: qualifier.clone(),
                     };
-                    text_claims::attach(
-                        identity,
-                        &[crate::svg_generator::svg_frontend::statement::Seg {
-                            tokens: vec![reg.record(&body.model, q)],
-                            qualifier: qualifier.unwrap_or_default(),
-                            // Only the explicit source proposition is ranged.
-                            // Custom titles without this producer fragment remain unassessed.
-                            text: format!("Move from {}", styled_name_html(&from_name)),
-                        }],
-                    );
+                    // Attribute the actual producer variant. A prefix of
+                    // a projected source (e.g. pair in pair.0) never
+                    // qualifies. The call also makes a separate future
+                    // assertion about this binding.
+                    let slot = &q.slot;
+                    let call = format!("{slot} is moved into the call");
+                    let future = "can't be used after it";
+                    let title = titles.get(&id).map(String::as_str).unwrap_or_default();
+                    let by_value = title.contains(&format!("{call} and {future}"));
+                    let fragment = if by_value {
+                        call
+                    } else if title.contains(&format!("{slot} is moved into ")) {
+                        format!("{slot} is moved into")
+                    } else {
+                        format!("Move from {slot}")
+                    };
+                    use crate::svg_generator::svg_frontend::statement::Seg;
+                    let mut segments = vec![Seg {
+                        tokens: vec![reg.record(&body.model, q.clone())],
+                        qualifier: qualifier.clone().unwrap_or_default(),
+                        text: fragment,
+                    }];
+                    if by_value {
+                        let mut suffix = q;
+                        suffix.template = ClaimTemplate::Unusable;
+                        suffix.marks.retain(|mark| matches!(mark, MarkRef::Arrow(i)
+                            if reg.is_call(&body.model.arrow_records[i.0 as usize])));
+                        segments.push(Seg {tokens:vec![reg.record(&body.model,suffix)],
+                            qualifier:qualifier.unwrap_or_default(), text:future.to_owned()});
+                    }
+                    text_claims::attach(identity,&segments);
                 }
             }
         }

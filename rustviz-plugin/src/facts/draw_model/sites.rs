@@ -206,6 +206,10 @@ pub(crate) struct SiteArena {
     pub arm_edges: BTreeMap<(BranchId, usize), Vec<(Location, Location)>>,
     #[serde(skip)]
     pub arrivals: BTreeMap<SiteId, SiteId>,
+    /// Filling an unobserved cell copies a state but keeps the
+    /// destination observation's own compiler point.
+    #[serde(skip)]
+    pub fill_homes: BTreeMap<SiteId, SiteId>,
     #[serde(skip)]
     pub exit_inputs: BTreeMap<SiteId, SiteId>,
     pub places: Vec<DrawPlace>,

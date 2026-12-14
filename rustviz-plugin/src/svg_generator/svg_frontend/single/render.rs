@@ -2507,16 +2507,27 @@ fn emit_lane_span_segments(
                             // Index the actual winning runs selected by lane_plan.
                             // A geometric split inside one run retains that run's
                             // cuts. Never search for a nearby MIR source line.
-                            let segment = if span.pieces.is_empty() {
-                                span.sites.from.zip(span.sites.to).map(|(a,b)| (a,b,span.leg.clone()))
-                            } else {
-                                let mut covered = span.pieces.iter().filter(|(row,..)| (p..q).contains(row));
-                                covered.next().and_then(|first| {
-                                    let last = covered.next_back().unwrap_or(first);
-                                    Some((first.2?, last.3?, first.1.clone()))
-                                })
-                            };
-                            let q = ClaimRequest {
+                            // Equal permissions can hide a new reaching
+                            // definition. Keep one physical stroke and
+                            // separate proof obligations at every change.
+                            let sites = &body.model.sites;
+                            let defs = |id| sites.get(id).value.as_ref()?.definitions.as_ref().ok();
+                            let mut runs: Vec<Option<(_,_,Leg)>> = Vec::new();
+                            if span.pieces.is_empty() {
+                                runs.push(span.sites.from.zip(span.sites.to).map(|(a,b)| (a,b,span.leg.clone())));
+                            }
+                            for (_,leg,from,to) in span.pieces.iter().filter(|(row,..)| (p..q).contains(row)) {
+                                if let (Some(Some((_,tail,prev))), Some(a), Some(b)) = (runs.last_mut(), *from, *to) {
+                                    if leg == prev && (a == *tail || defs(a).is_some_and(|d| Some(d) == defs(*tail))) {
+                                        *tail = b;
+                                        continue;
+                                    }
+                                }
+                                runs.push(from.zip(*to).map(|(a,b)| (a,b,leg.clone())));
+                            }
+                            if runs.is_empty() {runs.push(None)}
+                            let tokens = runs.into_iter().map(|segment| reg.record(&body.model, ClaimRequest {
+                                source_use: None,
                                 segment: segment.map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),
                                 template,
                                 local: subject.local,
@@ -2524,11 +2535,11 @@ fn emit_lane_span_segments(
                                 leg: lane.clone(),
                                 slot: styled_name_html(rap.name()),
                                 qualifier: qualifier.clone(),
-                            };
+                            })).collect();
                             text_claims::attach(
                                 &mut claim_attr,
                                 &[crate::svg_generator::svg_frontend::statement::Seg {
-                                    tokens: vec![reg.record(&body.model, q)],
+                                    tokens,
                                     qualifier: qualifier.unwrap_or_default(),
                                     text,
                                 }],

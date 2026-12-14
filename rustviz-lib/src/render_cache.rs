@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn the_key_has_the_plugins_env_and_not_the_harness() {
-        for k in ["RV3_FACTS", "RV3_CONTRACT", "RV3_ORACLE", "RV_UNWIND_NOTES", "RUSTVIZ_DEBUG_LOG", "RUSTUP_TOOLCHAIN", "RUSTFLAGS"] {
+        for k in ["RV3_CLAIMS_COMPUTED", "RV3_FACTS", "RV3_CONTRACT", "RV3_ORACLE", "RV_UNWIND_NOTES", "RUSTVIZ_DEBUG_LOG", "RUSTUP_TOOLCHAIN", "RUSTFLAGS"] {
             assert!(in_key(k), "{k}");
         }
         for k in ["RV_RENDER_CACHE_DIR", "RV_RUNNER", "RV_BOOK_JOBS", "PATH", "HOME", "CARGO_HOME", "TMPDIR"] {

@@ -2211,7 +2211,7 @@ fn trim_loop_exit_lanes_and_finalize(
     // geo7c: scope-end runs before geo7b's loop-exit-start pass, so a
     // scope-end run never re-introduces a mid-air stroke starting on an
     // unmarked row inside a loop (`loop_back_edge_move_992` `u@L86-87`).
-    scope_end_runs(&mut lanes, &boundaries, &cells, &plan_branches, &lane_points);
+    scope_end_runs(arena, &mut lanes, &boundaries, &cells, &plan_branches, &lane_points);
     // geo7b (item 2): the line past a loop starts on the first row past
     // it, where the loop's exits land, never inside the loop. A stroke
     // that starts on a row of the loop after its head (up to its closing

@@ -620,7 +620,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             changed = false;
             for &block in &order {
                 let Some(state) = flow.entry.get(&block).cloned() else { continue };
-                let out = flow.through_statements(block, state, usize::MAX);
+                let out = flow.through_statements(block, state, usize::MAX, None);
                 for next in successors(block) {
                     let mut out = out.clone();
                     if let (Some(&def), TerminatorKind::Call { target: Some(t), .. }) =
@@ -642,7 +642,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     }
 
     /// The reaching state after the statements before `upto` in `block`.
-    fn through_statements(&self, block: BasicBlock, mut state: BTreeSet<Reach>, upto: usize) -> BTreeSet<Reach> {
+    fn through_statements(&self, block: BasicBlock, mut state: BTreeSet<Reach>, upto: usize, only: Option<Local>) -> BTreeSet<Reach> {
         for (statement_index, st) in self.body.basic_blocks[block].statements.iter().enumerate().take(upto) {
             match st.kind {
                 StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
@@ -650,7 +650,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 }
                 _ => {
                     for &def in self.made.get(&Location { block, statement_index }).into_iter().flatten() {
-                        self.apply(&mut state, def);
+                        if only.is_none_or(|l| self.defs[def].place.local == l) { self.apply(&mut state, def); }
                     }
                 }
             }
@@ -689,8 +689,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// The definitions that supply `place`'s value at `at`, or why none
     /// do completely.
     fn supplying(&self, place: Place<'tcx>, at: Location) -> Result<Vec<usize>, Unknown> {
-        let Some(entry) = self.entry.get(&at.block) else { return Err(Unknown::NoDefinition) };
-        let state = self.through_statements(at.block, entry.clone(), at.statement_index);
+        let state = self.state_before(at, place.local)?;
         let mut out = Vec::new();
         for (d, holes) in state {
             let def = &self.defs[d];
@@ -714,14 +713,14 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     pub(crate) fn definitions_at(&self, place: Place<'tcx>, point: super::SegmentPoint) -> Result<Vec<(Location, DefKind)>, Unknown> {
         use super::SegmentPoint as P;
         let state = match point {
-            P::Before(at) => self.state_before(at)?,
+            P::Before(at) => self.state_before(at, place.local)?,
             P::After(at) if at.statement_index < self.body.basic_blocks[at.block].statements.len() =>
-                self.state_before(Location { block: at.block, statement_index: at.statement_index + 1 })?,
+                self.state_before(Location { block: at.block, statement_index: at.statement_index + 1 }, place.local)?,
             P::After(at) => match runtime_successors(self.tcx, self.body, at.block)[..] {
-                [next] => self.state_on_edge(at.block, next)?,
+                [next] => self.state_on_edge(at.block, next, place.local)?,
                 _ => return Err(Unknown::NoDefinition),
             },
-            P::Edge { from, to } => self.state_on_edge(from.block, to.block)?,
+            P::Edge { from, to } => self.state_on_edge(from.block, to.block, place.local)?,
         };
         let mut out: Vec<(Location, DefKind)> = state.into_iter().map(|(d, _)| &self.defs[d])
             .filter(|def| def.place.local == place.local && !self.disjoint(&def.place, &place))
@@ -731,16 +730,18 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         if out.is_empty() { Err(Unknown::NoDefinition) } else { Ok(out) }
     }
 
-    fn state_before(&self, at: Location) -> Result<BTreeSet<Reach>, Unknown> {
+    // apply() never changes a definition of another local. Project the
+    // fixed point before replay, including the holes of each definition.
+    fn state_before(&self, at: Location, local: Local) -> Result<BTreeSet<Reach>, Unknown> {
         let entry = self.entry.get(&at.block).ok_or(Unknown::NoDefinition)?;
-        Ok(self.through_statements(at.block, entry.clone(), at.statement_index))
+        let state = entry.iter().filter(|(d, _)| self.defs[*d].place.local == local).cloned().collect();
+        Ok(self.through_statements(at.block, state, at.statement_index, Some(local)))
     }
 
     /// The reaching state on the edge from `block`'s terminator to `next`
     /// (the fixed point's own transfer for that edge).
-    fn state_on_edge(&self, block: BasicBlock, next: BasicBlock) -> Result<BTreeSet<Reach>, Unknown> {
-        let entry = self.entry.get(&block).ok_or(Unknown::NoDefinition)?;
-        let mut out = self.through_statements(block, entry.clone(), usize::MAX);
+    fn state_on_edge(&self, block: BasicBlock, next: BasicBlock, local: Local) -> Result<BTreeSet<Reach>, Unknown> {
+        let mut out = self.state_before(self.body.terminator_loc(block), local)?;
         if let (Some(&def), TerminatorKind::Call { target: Some(t), .. }) =
             (self.returns.get(&block), &self.body.basic_blocks[block].terminator().kind)
         {
