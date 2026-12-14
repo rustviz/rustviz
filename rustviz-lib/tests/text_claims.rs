@@ -650,25 +650,25 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "edition2024/progen_1906_edge_holders",
-            "For the caller's shared borrow: last uses",
+            "If last holds a reference derived from the caller's borrow",
             "borrow.last_holder",
             "last",
         ),
         (
             "holder_field_last_used_in_arm_1496",
-            "Its line goes on because on another path h.r",
+            "the shared reference h.r holds here is not used again. Its line goes on because the borrow checker still tracks",
             "borrow.other_path",
             "h.r",
         ),
         (
             "reassign_co_lender_shared_1493",
-            "b2 stays borrowed while r2 and x2",
+            "b2 stays borrowed while any of these holders still uses a borrow of it: r2 and x2",
             "borrow.in_use",
             "b2",
         ),
         (
             "rv3_issues/1708_field_repoint_other_ref_borrows_lender",
-            "s stays borrowed while h and other",
+            "s stays borrowed while any of these holders still uses a borrow of it: h and other",
             "borrow.in_use",
             "s",
         ),
@@ -686,7 +686,7 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "iter_on_mut_ref_1059",
-            "s's resource is mutably borrowed by the `for` loop's iterator",
+            "s's resource stays mutably borrowed during iteration",
             "borrow.in_use",
             "s",
         ),
@@ -826,7 +826,8 @@ fn fam2_wording_at_mir_operands() {
         ("known_bugs/1823_shared_ref_of_mut_siblings",740,"id by shared reference","id by mutable reference"),
         ("arm_ref_binding_passed_on_1327",64,"arm borrowing t1 would pass","t1 is passed to show"),
         // _37 = move _38, _33 = &mut (*_37), Some(move _33).
-        ("cond_holder_local_ref_1475",801,"mutable reborrow through r's reference","r's mutable reference is moved to"),
+        ("cond_holder_local_ref_1475",801,"Rust moves r, then stores a fresh mutable borrow","r's mutable reference is moved to"),
+        ("ctor_cond_ref_value_1472",646,"Rust moves ru, then stores a fresh mutable borrow","ru's mutable reference is moved to"),
         ("exit_maybe_moved_1194",596,"success value of `?`","Move from bar to t"),
         ("fx5_try_in_heads",116,"copy of the success value","receives the value last() returns"),
         ("rv3_custom_try_value_flow",67,"output of applying `?` to pending is moved into the return value for the caller","takes out of pending"),
@@ -837,7 +838,8 @@ fn fam2_wording_at_mir_operands() {
         ("shared_ref_holding_mut_loan_1122",135,"shared reborrow","Move from the value returned by unwrap"),
         ("borrow_through_chain_1266",33,"mutable reborrow","Move from the value returned by unwrap"),
         // The MIR destination is (*_55), not _55. Other stores likewise target the pointee.
-        ("get_mut_write_861",116,"place assigned through the temporary reference","into the temporary created by names"),
+        ("get_mut_write_861",116,"moves into names[0]","temporary reference"),
+        ("place_without_column",28,"moves into the name field of the last element of v","temporary reference"),
         ("p4_note_review",208,"borrowed value is modified through *guard","resource is modified through *guard"),
         ("p4_reference_segments",645,"value at *middle is modified through middle","value last points to"),
         ("rv3_iterator_item_1972",433,"Ok payload of result is modified through mutable_item","result[_] is modified"),
@@ -849,13 +851,18 @@ fn fam2_wording_at_mir_operands() {
         // Two predecessor stores. The alternative field-copy pattern need never match.
         ("one_line_arm_rows_1187",134,"to x on one branch","to x."),
         ("or_pattern_join_review",58,"for x on one pattern alternative","for x."),
-        ("or_pattern_struct_different_places",166,"would copy c.0.0 to z.0","is copied to z.0"),
+        ("or_pattern_struct_different_places",166,"would copy c.0.0 to z.0. Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
+        ("or_pattern_struct_different_places",169,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
+        ("or_pattern_struct_different_places",175,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
+        ("or_pattern_struct_different_places",178,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
         ("value_not_resource_1163",232,"On the If path: p.a is part of p","• p.a is part of p"),
         // No move out in conditional. The other function restores c before the call test.
         ("edition2024/progen_1906_restored_closure",129,"skips its initialization","A move takes the closure out"),
         ("edition2024/progen_1906_restored_closure",112,"a move back into it","A move takes the closure out"),
-        ("rv3_closure_review",228,"If they finish, the call takes","f is called here"),
-        ("rv3_issues/1704_fnonce_field_and_arg_reassign",9,"assigns a new value to f","can't be used after it"),
+        ("rv3_closure_review",228,"An early exit skips the call","unless it is reinitialized"),
+        ("issue_1909_review_closure",49,"You can't use the moved closure again","unless it is reinitialized"),
+        ("move_evaluation_review",85,"You can't use the moved closure again","unless it is reinitialized"),
+        ("rv3_issues/1704_fnonce_field_and_arg_reassign",9,"in the argument makes f usable again","so the binding can be used again"),
     ] {
         let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests").join(format!("{program}.rs"));
         let rv=render(&fs::read_to_string(path).unwrap(),true,false,false);

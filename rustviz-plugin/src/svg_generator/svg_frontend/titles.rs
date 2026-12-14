@@ -856,6 +856,10 @@ pub(crate) fn owner_loan_title(
         .filter(|parent| parent != name)
     {
         hover_messages::state_lent_with_parent(name, &parent, exact_holder, exclusive, read_only)
+    } else if iterator && exclusive && loans.iter().all(|l| table.loan(fn_line, l.loan).is_some_and(|i|
+        i.direct_holders.iter().any(|p| columns.column_for_place(fn_line.body, p).is_some_and(|r| r.is_mutref())))) {
+        let me = styled_name_html(name);
+        format!("{me}'s resource stays mutably borrowed during iteration. While the iterator or a reference it yielded keeps the borrow live, {me} can't be used")
     } else if iterator && loans.iter().any(|l| table.iterator_restricts(fn_line, l)) {
         let me = styled_name_html(name);
         if exclusive {
@@ -913,7 +917,15 @@ pub(crate) fn owner_loan_title(
         // explanations and the duration clause, but don't assert sharing.
         hover_messages::state_maybe_shared(name, exact_holder, value_noun, read_only, true)
     } else if let Some((holders, exact)) = &several_holders {
-        hover_messages::state_shared_by_several(name, holders, *exact, value_noun)
+        if !exact && loans.iter().any(|l| table.loan(fn_line, l.loan).is_some_and(|i|
+            !i.issuance_path.is_empty() || i.via_call.iter().any(|p| !p.projection.is_empty()))) {
+            let names = holders.iter().map(|h| Some(styled_name_html(h))).collect::<Vec<_>>();
+            format!("{}. {} stays borrowed while any of these holders still uses a borrow of it: {}",
+                hover_messages::state_partial_privilege(name, value_noun), styled_name_html(name),
+                hover_messages::place_list(&names, "and"))
+        } else {
+            hover_messages::state_shared_by_several(name, holders, *exact, value_noun)
+        }
     } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {
         // (A sentence's start: "The `Iter` returned by …", CR26.)
         let phrase = phrase.strip_prefix("the ").map_or_else(|| phrase.to_owned(), |rest| format!("The {rest}"));

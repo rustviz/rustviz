@@ -1142,6 +1142,8 @@ fn emit_row_fact_arrows<'a, 'tcx>(
     let statics = &bctx.scan.statics;
     let sample_of = &bctx.scan.sample_of;
     let MatchedRowFact { found, id, row, end } = matched;
+    // An infeasible release cannot supply a give-back arrow either.
+    if end.is_some_and(|i| st.end_occurrences[i].excluded_issue) { return; }
     let stored_through = &mut st.stored_through;
     let arrows = &mut st.arrows;
     let arrow_records = &mut st.arrow_records;

@@ -66,6 +66,12 @@ fn transfers<'tcx>(
         ty::Adt(adt, _) if adt.is_enum() => "enum",
         _ => "value",
     };
+    if let [ProjectionElem::Deref, ProjectionElem::Field(field,_)] = &dest.projection[..]
+        && let Some(adt) = body.local_decls[dest.local].ty.builtin_deref(true).and_then(|ty| ty.ty_adt_def())
+        && adt.is_struct()
+    {
+        writeln!(out, "FIELD {bb} {i} {}", adt.non_enum_variant().fields[*field].name).unwrap();
+    }
     let mut operation = String::from("other");
     let mut operand = |n: usize, op: &Operand<'tcx>, upvar: Option<Ty<'tcx>>| {
         let mode = match op {
@@ -73,6 +79,11 @@ fn transfers<'tcx>(
             Operand::Move(_) => "move",
             _ => "constant",
         };
+        if let Operand::Constant(c) = op && c.const_.ty().is_integral()
+            && let Some(v) = c.const_.try_to_scalar_int()
+        {
+            writeln!(out, "INT {bb} {i} {n} {}", v.to_bits_unchecked()).unwrap();
+        }
         let (l, path) = op
             .place()
             .map(|p| (p.local.index(), projection(p)))
@@ -250,6 +261,18 @@ impl rustc_driver::Callbacks for Dump {
                                 }
                                 _ => {}
                             }
+                            // Establish Range by compiler identity before
+                            // exporting integer bits for the loop checker.
+                            if let Rvalue::Aggregate(kind, items) = &boxed.1
+                                && let AggregateKind::Adt(id, ..) = **kind
+                                && Some(id) == tcx.lang_items().range_struct()
+                                && let [Operand::Constant(lo), Operand::Constant(hi)] = items.raw.as_slice()
+                                && lo.const_.ty().is_integral()
+                                && let Some(a) = lo.const_.try_to_scalar_int()
+                                && let Some(b) = hi.const_.try_to_scalar_int()
+                            {
+                                writeln!(p.0, "RANGE {} {i} {} {}", bb.index(), a.to_bits_unchecked(), b.to_bits_unchecked()).unwrap();
+                            }
                             // Scalar assignments and enum constructors. Record
                             // the actual discriminant, not the variant ordinal.
                             let value = match &boxed.1 {
@@ -326,6 +349,9 @@ impl rustc_driver::Callbacks for Dump {
                     }
                     if let TerminatorKind::Call { destination, .. } = term {
                         transfers(&mut p.0, tcx, body, body.terminator_loc(bb), *destination, None);
+                    }
+                    if let TerminatorKind::SwitchInt { discr: Operand::Copy(place), .. } = term {
+                        writeln!(p.0, "TEST {} {} {} {}", bb.index(), block.statements.len(), place.local.index(), projection(*place)).unwrap();
                     }
                     let flag = match term {
                         TerminatorKind::Drop { replace: true, .. } => "replace",

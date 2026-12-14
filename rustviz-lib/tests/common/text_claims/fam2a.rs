@@ -28,7 +28,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         return Skip("unstated endpoint");
     }
     let staged_call =
-        matches!(query.flow, Flow::Called { .. }) && t.contains("If they finish, the call takes that value by move");
+        matches!(query.flow, Flow::Called { .. }) && t.contains("An early exit skips the call");
     query.alternative = staged_call
         || t.ends_with(" on one branch")
         || t.ends_with(" on one pattern alternative")
@@ -66,10 +66,26 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     {
         return Skip("component wording");
     }
+    if let Flow::Copied { to: Some(dest), .. } = query.flow {
+        if t.starts_with("The pattern binding ") {
+            let expected = missed_copies(g, query.root, dest, obs);
+            let actual = t.split_once(". Neither ").map(|(_, tail)| format!("Neither {tail}"));
+            if expected != actual {
+                return Fail(format!("constant pattern outcomes disagree: {expected:?}"));
+            }
+        }
+    }
+    if let Flow::Derived { relation: fam2b::Relation::Through, .. } = query.flow {
+        if let Some((_, target)) = t.split_once(" moves into ") {
+            if obs.is_empty() || obs.iter().any(|o| slice_destination(m, &m.steps[&o.start.at]).as_deref() != Some(target)) {
+                return Fail(format!("no matching write to {target}"));
+            }
+        }
+    }
     let literal = match &query.flow {
         Flow::Derived {relation,..} => match relation {
             fam2b::Relation::Reborrow(mutable)=>t.starts_with(&format!("{slot} receives a {} reborrow through the reference returned by ", if *mutable {"mutable"}else{"shared"})),
-            fam2b::Relation::Through=>t.starts_with("When this operand is evaluated, the value returned by ") && t.contains(" is moved into the place assigned through the temporary reference returned by "),
+            fam2b::Relation::Through=>t.starts_with("When this operand is evaluated, the value returned by ") && (t.contains(" is moved into the place assigned through the temporary reference returned by ") || t.contains(" moves into ")),
             fam2b::Relation::Wrapped=>t.contains(", Some containing the value returned by ") || t.ends_with("is moved out as part of the closure's return value"),
             fam2b::Relation::Success=>t.contains("the success value of `?` applied to the result of ") || t.starts_with("If the `?` succeeds, the output of applying `?` to ") && t.ends_with(" is moved into the return value for the caller"),
             fam2b::Relation::ShortCircuit(v)=>t.contains(&format!(", {v} if the expression short-circuits, otherwise the value returned by ")),
@@ -80,7 +96,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             t.starts_with(&format!("A {kind} reference derived from {slot} goes into the argument passed to ")) ||
                 t.starts_with(&format!("The arm borrowing {slot} would pass a {kind} reference to "))
         },
-        Flow::Replaced{..}=>t==format!("{slot} is moved into a temporary for the call. The argument assigns a new value to {slot}. The call consumes the original value, so the binding can be used again"),
+        Flow::Replaced{..}=>t==format!("{slot} is moved into a temporary for the call. Assigning a new closure to {slot} in the argument makes {slot} usable again. The call consumes the original closure"),
         Flow::PassedByRef { mutable, callee, .. } => {
             let Some(name) = m
                 .steps
@@ -127,7 +143,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 || t.starts_with("The pattern binding ") && t.contains(" would copy ")
                 || t.contains(" is copied to ") && t.contains(", as part of ")
         }
-        Flow::StoredInto {reborrow:true,..}=> t.starts_with(&format!("A mutable reborrow through {slot}'s reference goes into ")) || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow")),
+        Flow::StoredInto {reborrow:true,..}=> t.starts_with(&format!("Rust moves {slot}, then stores a fresh mutable borrow in ")) || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow")),
         Flow::StoredInto { .. } => {
             t.contains(" is moved to ") || t.starts_with("Move from ") || t.starts_with("Copy from ")
         }
@@ -137,7 +153,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 || t.contains(" is replaced through ")
         }
         Flow::Called { .. } => t == format!("{slot} is called here")
-            || t==format!("{slot} is moved into a temporary before the arguments are evaluated. If they finish, the call takes that value by move. The binding can't be used again unless it is reinitialized"),
+            || t==format!("{slot} moves before the arguments are evaluated. An early exit skips the call. Otherwise the call consumes the closure. You can't use the moved closure again"),
     };
     if !literal {
         return Skip("different transfer wording");
@@ -478,4 +494,70 @@ fn prepared_argument(g: &Graph<'_>, issue: Loc, call: Loc, root: u32, mutable: b
         }
     }
     proof.map(Pass).unwrap_or(Skip("no argument receipt"))
+}
+
+// Reconstruct the destination independently, starting at the write,
+// not at the temporary's label. Require unique definitions throughout.
+fn definition(m: &Mir, local: u32) -> Option<&Step> {
+    let mut defs = m.steps.values().filter(|s| s.dest.as_ref().is_some_and(|d| d.0 == local && d.1 == "_"));
+    let s = defs.next()?;
+    defs.next().is_none().then_some(s)
+}
+
+fn slice_destination(m: &Mir, store: &Step) -> Option<String> {
+    let (dst, path, _) = store.dest.as_ref()?;
+    let unwrap = definition(m, *dst)?;
+    if !unwrap.operation.ends_with("::unwrap") || unwrap.inputs.first()?.ty != "option" {
+        return None;
+    }
+    let select = definition(m, unwrap.inputs[0].local)?;
+    let reborrow = definition(m, select.inputs.first()?.local)?;
+    let [slice] = reborrow.inputs.as_slice() else { return None };
+    let deref = definition(m, slice.local)?;
+    if slice.path != "_*" || !deref.operation.ends_with("::DerefMut::deref_mut") || !deref.stmt.contains("<std::vec::Vec<") {
+        return None;
+    }
+    let receiver = definition(m, deref.inputs.first()?.local)?;
+    let name = m.names.get(&operand(receiver, "Borrow")?)?;
+    let element = if select.operation.ends_with("::get_mut") {
+        format!("{name}[{}]", select.literals.get(&1)?)
+    } else if select.operation.ends_with("::last_mut") {
+        format!("the last element of {name}")
+    } else {
+        return None;
+    };
+    if path == "_*" {
+        Some(element)
+    } else {
+        Some(format!("the {} field of {element}", store.field_name.as_ref()?))
+    }
+}
+
+// Check that both real copies require successful comparisons, and
+// evaluate the discriminating tuple fields from rustc's literal operands.
+fn missed_copies(g: &Graph<'_>, root: u32, dest: u32, obs: &[Obs]) -> Option<String> {
+    let m = &g.b.mir;
+    let tuple = definition(m, root)?;
+    let mut arms = BTreeMap::new();
+    for (at, sw) in &g.switches {
+        let Some((l, path)) = &m.steps[at].tested_place else { continue };
+        if *l != root { continue; }
+        let (outer, inner) = path.strip_prefix("_.")?.split_once('.')?;
+        let part = tuple.inputs.get(outer.parse::<usize>().ok()?)?;
+        let value = *definition(m, part.local)?.literals.get(&inner.parse::<usize>().ok()?)?;
+        if sw.cases.len() != 2 { return None }
+        let fail = *sw.cases.get("otherwise")?;
+        let (label, yes) = sw.cases.iter().find(|(k,_)| *k != "otherwise")?;
+        let [(copy, _)] = g.edges.get(yes)?.1.as_slice() else {return None};
+        if !obs.iter().any(|o| o.start.at.0 == *copy && operand(&m.steps[&o.start.at], "Store") == Some(dest)) {
+            return None;
+        }
+        let want = label.parse::<u128>().ok()?;
+        if value == want {return None}
+        arms.insert(at.0, (fail, value, want));
+    }
+    if arms.len() != 2 || obs.len() != 2 {return None}
+    let &(next, x, want) = arms.values().find(|(next, ..)| arms.contains_key(next))?;
+    let &(_, y, second) = arms.get(&next)?;
+    (want == second).then_some(format!("Neither {x} nor {y} matches {want}. Nothing is copied to {}", m.names.get(&dest)?))
 }

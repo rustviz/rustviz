@@ -1143,6 +1143,9 @@ pub struct LoanInfo {
     /// decisions on other source rows. The row-local edge above is for layout.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub issuance_path: Vec<SwitchEdge>,
+    /// Option tuple fields tested by the switches selecting this issue.
+    #[serde(skip)]
+    pub(crate) option_tests: BTreeMap<usize, bool>,
     pub loan: usize,
     /// "borrow": a borrow borrowck tracks (its `BorrowIndex`) of a user
     /// place. The others restrict no column (`columns` is empty, no `lent`

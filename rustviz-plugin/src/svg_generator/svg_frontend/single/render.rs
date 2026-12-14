@@ -1824,7 +1824,12 @@ fn attach_column_writes_and_owner_notes(
             }
             let text=if copy && body.flow.defs(to.local).count()>1 && from.projection.len()==1
                 && body.flow.alternative_copy(to.local,&from) {
-                format!("The pattern binding {} from {} would copy {} to {}",styled_name_html(body.model.place_wording(&PlaceId::local(to.local)).unwrap_or("")),styled_name_html(from_word),styled_name_html(rap.name()),styled_name_html(to_word))
+                let binding = styled_name_html(body.model.place_wording(&PlaceId::local(to.local)).unwrap_or(""));
+                let copy = format!("The pattern binding {binding} from {} would copy {} to {}", styled_name_html(from_word), styled_name_html(rap.name()), styled_name_html(to_word));
+                match body.flow.missed.get(&(from.local, to.local)) {
+                    Some([a, b, pattern]) => format!("{copy}. Neither {a} nor {b} matches {pattern}. Nothing is copied to {binding}"),
+                    None => copy,
+                }
             } else {format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word))};
             entry.add_line_meta(text, None,meta);
         }
@@ -2610,6 +2615,8 @@ fn emit_lane_span_segments(
                         let held = title.contains("The borrow checker keeps ") && title.contains(" borrowed while ");
                         let lent = title.contains(" stays borrowed while ") && title.contains(" are in use")
                             || title.contains(" borrowed by closure ")
+                            || title.contains(" stays borrowed while any of these holders ")
+                            || title.contains(" stays mutably borrowed during iteration")
                             || title.contains(" stays mutably borrowed while closure ")
                             || title.contains(" borrowed by the `for` loop's iterator");
                         if (other || held || lent) && part_state == *state {

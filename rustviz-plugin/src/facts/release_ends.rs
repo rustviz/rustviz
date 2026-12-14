@@ -794,6 +794,10 @@ pub(crate) struct EndOccurrence {
     /// Those joins: the row, and the written branch whose join it is.
     pub rejoins: Vec<Rejoin>,
     pub region_holder: Option<PlaceId>,
+    /// A whole-holder replacement drop separates this issue from the
+    /// later use. The previous value need not share its lifetime.
+    #[serde(skip)]
+    pub region_replaced: bool,
     pub fieldless: Option<EndPlace>,
     pub call_return: Option<String>,
     /// The fact's loop iterator keeps the loan live past this holder.
@@ -843,9 +847,12 @@ pub(crate) struct EndOccurrence {
     /// s.as_str() } else { "" };` ends s's loan where t is last used, on
     /// the paths that made it only.
     pub issued_on_some_paths: bool,
-    /// The issuing arm constructs a discriminant that excludes this edge.
+    /// Some predecessor leaves the borrowck scope before this join.
     #[serde(skip)]
-    pub excluded_by_variant: bool,
+    pub ended_earlier: bool,
+    /// The issuing arm and the asserted end are incompatible.
+    #[serde(skip)]
+    pub excluded_issue: bool,
     /// The successor call still needs the reference derived from this loan.
     #[serde(skip)]
     pub pending_argument: bool,
@@ -857,15 +864,78 @@ pub(crate) struct EndOccurrence {
     pub raw_slots: BTreeSet<Local>,
 }
 
+/// Walk backwards up to the most recent issue. Borrowck's may-set
+/// can contain the loan again after a join even if a predecessor left
+/// scope. Check the intervening points, not just the release edge.
+fn earlier_end(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
+    let Some(issue) = info.issue else { return false };
+    if !info.trace.live.contains(&at) { return false; }
+    let mut todo = vec![at];
+    let mut seen = BTreeSet::new();
+    while let Some(end) = todo.pop() {
+        if !seen.insert(end.block) { continue; }
+        let first = if end.block == issue.block && issue.statement_index <= end.statement_index {
+            issue.statement_index + 1
+        } else { 0 };
+        if (first..=end.statement_index).any(|statement_index| !info.trace.live.contains(&Location { statement_index, ..end })) {
+            return true;
+        }
+        if first != 0 { continue; }
+        for &pred in &body.basic_blocks.predecessors()[end.block] {
+            if !runs.contains(&pred) || body[pred].is_cleanup { continue; }
+            if matches!(body[pred].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+                | TerminatorKind::FalseUnwind { real_target, .. } if real_target != end.block) { continue; }
+            todo.push(body.terminator_loc(pred));
+        }
+    }
+    false
+}
+
+/// The issuing block is entered on one boolean outcome and goes
+/// directly to a retest of the same local. Neither copy can observe
+/// an intervening write or a different loop iteration.
+fn opposite_retest(body: &Body<'_>, issue: Location, edge: Occurrence) -> Option<bool> {
+    let to = edge.successor?.block;
+    let [pred] = body.basic_blocks.predecessors()[issue.block].as_slice() else { return None };
+    if !matches!(body[issue.block].terminator().kind, TerminatorKind::Goto { target } if target == edge.at.block) { return None; }
+    let test = |bb: rustc_middle::mir::BasicBlock, target| {
+        let block = &body.basic_blocks[bb];
+        let TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind else { return None };
+        let StatementKind::Assign(a) = &block.statements.last()?.kind else { return None };
+        if discr.place()? != a.0 || targets.target_for_value(0) == targets.target_for_value(1) { return None; }
+        let Rvalue::Use(Operand::Copy(p)) = a.1 else { return None };
+        let l = p.as_local()?;
+        if !body.local_decls[l].ty.is_bool() || a.0.local == l { return None; }
+        Some((l, targets.target_for_value(1) == target))
+    };
+    let (l, selected) = test(*pred, issue.block)?;
+    if test(edge.at.block, to)? != (l, !selected) { return None; }
+    if [issue.block, edge.at.block].iter().flat_map(|&bb| &body[bb].statements)
+        .any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == l || a.0.is_indirect())) { return None; }
+    let mut todo: Vec<_> = body[edge.at.block].terminator().successors().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(bb) = todo.pop() {
+        if bb == edge.at.block { return None; }
+        if seen.insert(bb) { todo.extend(body[bb].terminator().successors()); }
+    }
+    Some(true)
+}
+
 /// Recognize an enum constructor followed by a direct jump to a tag
 /// test. Nothing can change the tag in between. A loop back into the
 /// test would need a new proof about the value on re-entry.
 fn excludes_issue<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, issue: Location, edge: Occurrence) -> Option<bool> {
     use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
     let next = edge.successor?;
+    if edge.at != body.terminator_loc(edge.at.block) { return None; }
+    if next.block == issue.block && next.statement_index < issue.statement_index
+        && body.basic_blocks.predecessors()[issue.block].as_slice() == [edge.at.block] {
+        return crate::facts::runtime::single_range_arm(tcx, body, edge.at.block, next.block);
+    }
+    if opposite_retest(body, issue, edge) == Some(true) { return Some(true); }
     let test = &body[edge.at.block];
     let TerminatorKind::SwitchInt { discr, targets } = &test.terminator().kind else { return None };
-    if body.terminator_loc(edge.at.block) != edge.at { return None; }
+
     let arm = &body[issue.block];
     if !matches!(arm.terminator().kind, TerminatorKind::Goto { target } if target == edge.at.block) { return None; }
     let quiet = |s: &rustc_middle::mir::Statement<'_>| matches!(s.kind,
@@ -1906,11 +1976,23 @@ pub(super) fn resolve<'tcx>(
             }
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
+        region_replaced: info.issue.zip(info.region_holder.as_ref().map(|p| p.local)
+            .or_else(|| why_holders.iter().find(|h| h.rewritten).map(|h| Local::from_usize(h.place.local))))
+            .is_some_and(|(issue, holder)| {
+            let dom = body.basic_blocks.dominators();
+            body.basic_blocks.iter_enumerated().any(|(bb, block)| {
+                let TerminatorKind::Drop { place, target, replace: true, .. } = block.terminator().kind else { return false };
+                place.as_local() == Some(holder)
+                    && dom.dominates(issue.block, bb) && dom.dominates(bb, at.block)
+                    && dom.dominates(target, at.block) && at.block != bb
+            })
+        }),
         fieldless: ev.fieldless_operand.clone(), call_return: written_call.or(call_return),
         qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
-        excluded_by_variant: info.issue.and_then(|issue| excludes_issue(tcx, body, issue, ev.occurrence)).unwrap_or(false),
+        ended_earlier: earlier_end(body, info, at, runs),
+        excluded_issue: info.issue.and_then(|issue| excludes_issue(tcx, body, issue, ev.occurrence)).unwrap_or(false),
         pending_argument: info.issue.is_some_and(|issue| pending_argument(body, issue, at)),
         empty_at_entry: if info.source == LoanSource::Untracked {
             let bb = rustc_middle::mir::START_BLOCK;

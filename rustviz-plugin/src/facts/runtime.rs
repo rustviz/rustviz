@@ -117,7 +117,7 @@ pub(super) fn enter_nonempty_ranges<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx
         .filter_map(|(bb, _)| range_entry(tcx, env, body, bb))
         .collect();
     let mut copies = BTreeMap::<_, Vec<_>>::new();
-    for (entry, head, next, test, some) in entries {
+    for RangeEntry { entry, head, next, test, some, .. } in entries {
         let blocks = body.basic_blocks_mut();
         let Some(head) = head else {
             blocks[test].terminator_mut().kind = TerminatorKind::Goto { target: some };
@@ -141,9 +141,19 @@ pub(super) fn enter_nonempty_ranges<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx
     copies
 }
 
+struct RangeEntry {
+    entry: BasicBlock,
+    head: Option<BasicBlock>,
+    next: BasicBlock,
+    test: BasicBlock,
+    some: BasicBlock,
+    iterator: rustc_middle::mir::Local,
+    bounds: Option<std::ops::Range<u128>>,
+}
+
 fn range_entry<'tcx>(
     tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, body: &Body<'tcx>, construct: BasicBlock,
-) -> Option<(BasicBlock, Option<BasicBlock>, BasicBlock, BasicBlock, BasicBlock)> {
+) -> Option<RangeEntry> {
     let lang = tcx.lang_items();
     let data = &body.basic_blocks[construct];
     let TerminatorKind::Call { func, args, destination, target: Some(entry), .. } = &data.terminator().kind else { return None };
@@ -198,7 +208,7 @@ fn range_entry<'tcx>(
         TerminatorKind::Goto { target: head } => {
             let data = &body.basic_blocks[head];
             match data.terminator().kind {
-                TerminatorKind::Goto { target: next } if data.statements.is_empty() => (Some(head), next),
+                TerminatorKind::Goto { target: next } | TerminatorKind::FalseUnwind { real_target: next, .. } if data.statements.is_empty() => (Some(head), next),
                 TerminatorKind::Call { .. } if body.basic_blocks.predecessors()[head].as_slice() == [*entry] => (None, head),
                 _ => return None,
             }
@@ -232,5 +242,93 @@ fn range_entry<'tcx>(
     let some = lang.option_some_variant()?;
     let (variant, _) = adt.variants().iter_enumerated().find(|(_, v)| v.def_id == some)?;
     let some = targets.target_for_value(adt.discriminant_for_variant(tcx, variant).val);
-    Some((*entry, head, next, *test, some))
+    // For bounded enumeration only. Decline negative-to-positive
+    // wraparound and inclusive overflow, preserving the entry proof.
+    let bounds = hi.checked_add(u128::from(inclusive))
+        .filter(|&end| lo < end && end - lo <= 64).map(|end| lo..end);
+    Some(RangeEntry { entry: *entry, head, next, test: *test, some, iterator: iterator.as_local()?, bounds })
+}
+
+/// Is this successor selected at most once in the entire body? Follow
+/// the Some payload through copies to a comparison with an integer
+/// literal. Require a single straight-line path from Some to the test,
+/// an unexposed iterator, and no path back to its construction.
+pub(super) fn single_range_arm<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switch: BasicBlock, target: BasicBlock,
+) -> Option<bool> {
+    use rustc_middle::mir::{BinOp, Local};
+    let TerminatorKind::SwitchInt { discr, targets } = &body[switch].terminator().kind else { return None };
+    let cmp = discr.place()?.as_local()?;
+    let StatementKind::Assign(test) = &body[switch].statements.last()?.kind else { return None };
+    if test.0.as_local()? != cmp { return None; }
+    let Rvalue::BinaryOp(op, pair) = &test.1 else { return None };
+    let (operand, Operand::Constant(c)) = &**pair else { return None };
+    let value = c.const_.try_to_scalar_int()?;
+    let sign = if c.const_.ty().is_signed() { 1 << (value.size().bits() - 1) } else { 0 };
+    let rhs = value.to_bits(value.size()) ^ sign;
+    let mut input = operand.place()?.as_local()?;
+    let preds = body.basic_blocks.predecessors();
+    let mut bb = switch;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut chain = vec![];
+    let (item, some) = 'trace: loop {
+        if !seen.insert(bb) { return None; }
+        for st in body[bb].statements.iter().rev() {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            if a.0.local != input { continue; }
+            let Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) = a.1 else { return None };
+            chain.push(input);
+            if matches!(p.projection.as_slice(), [ProjectionElem::Downcast(..), ProjectionElem::Field(f, _)] if f.index() == 0) {
+                break 'trace (p.local, bb);
+            }
+            input = p.as_local()?;
+        }
+        let [prev] = preds[bb].as_slice() else { return None };
+        bb = *prev;
+    };
+    let mut tags = preds[some].iter().filter(|&&p| !matches!(body[p].terminator().kind,
+        TerminatorKind::FalseEdge { real_target, .. } if real_target != some));
+    let tag = tags.next()?;
+    if tags.next().is_some() { return None; }
+    let (construct, range) = body.basic_blocks.indices().find_map(|bb| {
+        let r = range_entry(tcx, body.typing_env(tcx), body, bb)?;
+        (r.some == some && r.test == *tag).then_some((bb, r))
+    })?;
+    if !matches!(body[range.next].terminator().kind, TerminatorKind::Call { destination, .. }
+        if destination.as_local() == Some(item)) { return None; }
+    let head = range.head?;
+    if preds[range.next].as_slice() != [head] || !body.basic_blocks.dominators().dominates(range.entry, head) { return None; }
+    let mut work: Vec<_> = preds[construct].to_vec();
+    seen.clear();
+    while let Some(p) = work.pop() {
+        if p == construct { return None; }
+        if seen.insert(p) { work.extend(&preds[p]); }
+    }
+    // A second definition or a mutable escape could change the
+    // iteration value. Only the receiver of next may borrow the range.
+    let protected = |l: Local| chain.contains(&l) || l == item || l == range.iterator;
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        for (i, st) in data.statements.iter().enumerate() {
+            if let StatementKind::Assign(a) = &st.kind {
+                if let Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) = a.1 {
+                    if protected(p.local) && !(p.local == range.iterator && block == range.next && i + 2 == data.statements.len()) {
+                        return None;
+                    }
+                }
+                if a.0.local == range.iterator && block != range.entry || a.0.local == item { return None; }
+            }
+        }
+        if matches!(data.terminator().kind, TerminatorKind::Call { destination, .. }
+            if protected(destination.local) && block != range.next) { return None; }
+    }
+    let mut hits = 0;
+    for n in range.bounds? {
+        let selected = match op {
+            BinOp::Eq => n ^ sign == rhs,
+            BinOp::Gt => n ^ sign > rhs,
+            _ => return None,
+        };
+        hits += usize::from(targets.target_for_value(u128::from(selected)) == target);
+    }
+    Some(hits == 1)
 }

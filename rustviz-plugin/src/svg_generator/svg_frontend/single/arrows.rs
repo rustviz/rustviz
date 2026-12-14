@@ -952,7 +952,12 @@ fn resolve_arrow_dots_and_types<'b>(
             };
             let how = if rec.is_some_and(|r| r.copy_value == Some(true)) { "copied" } else { "moved" };
             let title = if how=="moved" && origin.is_none() && rec.and_then(|r|r.at).is_some_and(|at|body.flow.indirect_store(at)) {
-                format!("When this operand is evaluated, {value} is moved into the place assigned through the temporary reference returned by {}",styled_name_html(what))
+                let target = rec.and_then(|r| r.at).and_then(|at|
+                    body.flow.slice_destination(&body.model, at, styled_name_html));
+                match target {
+                    Some(place) => format!("When this operand is evaluated, {value} moves into {place}"),
+                    None => format!("When this operand is evaluated, {value} is moved into the place assigned through the temporary reference returned by {}", styled_name_html(what)),
+                }
             } else {
                 format!("When this operand is evaluated, {value} is {how} into the temporary created by {}", styled_name_html(what))
             };
@@ -3191,9 +3196,9 @@ fn finalize_arrow_event_and_notes<'b>(
     {
         let n = styled_name_html(&from_name);
         let title = if bypass {
-            format!("{n} is moved into a temporary before the arguments are evaluated. If they finish, the call takes that value by move. The binding can't be used again unless it is reinitialized")
+            format!("{n} moves before the arguments are evaluated. An early exit skips the call. Otherwise the call consumes the closure. You can't use the moved closure again")
         } else if replaced {
-            format!("{n} is moved into a temporary for the call. The argument assigns a new value to {n}. The call consumes the original value, so the binding can be used again")
+            format!("{n} is moved into a temporary for the call. Assigning a new closure to {n} in the argument makes {n} usable again. The call consumes the original closure")
         } else {
             format!("{n} is called here. The call takes {n} by value: {n} is moved into the call and can't be used after it")
         };

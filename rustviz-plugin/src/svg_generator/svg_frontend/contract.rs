@@ -2660,9 +2660,15 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // where the final SVG has that statement, `homes_from_svg`.)
         if let Some((temp, stmt)) = r.destination_temp.as_ref().zip(home_stmt.as_ref()) {
             if let Some(source) = body.temp_sources.get(&temp.local) {
+                // A store through a temporary reference names the actual
+                // pointee when the entire Vec projection is known.
+                let args = match r.at.and_then(|at| body.flow.slice_destination(&body.model, at, str::to_owned)) {
+                    Some(place) => vec![callee.clone(), place],
+                    None => vec![callee.clone(), "temporary".to_owned(), source.clone()],
+                };
                 targets.push(FoldTarget { var: String::new(), line: None, mark: None, home: None, stmt: Some(stmt.clone()), facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
-                    Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_all", args: vec![callee.clone(), "temporary".to_owned(), source.clone()] },
+                    Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_all", args },
                 ] });
             }
         }
@@ -2831,7 +2837,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // The edge can run without this loan (None), but the issuing
     // constructor forces a different successor (Some). Keep the
     // effect in the census. It has no runtime release to describe.
-    let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_by_variant);
+    let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_issue);
     let status = if !runs || excluded { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
         else if by_value { "exempt:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }

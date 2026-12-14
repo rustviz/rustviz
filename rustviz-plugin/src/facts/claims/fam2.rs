@@ -136,6 +136,8 @@ pub(crate) struct Event {
 /// wording decision depend on whether an audit was requested.
 #[derive(Default)]
 pub(crate) struct Operands {
+    pub(crate) missed: BTreeMap<(Local, Local), [u128; 3]>,
+    slice_stores: BTreeMap<Location, (Local, Option<u128>, Option<String>)>,
     events: BTreeMap<Location, Event>,
     pub(crate) guards: BTreeSet<Local>,
     pub(crate) local_iter: BTreeSet<Location>,
@@ -148,6 +150,7 @@ impl std::ops::Deref for Operands {
     }
 }
 mod wording;
+mod places;
 pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
     let mut out = Operands::default();
     for (l, d) in b.local_decls.iter_enumerated() {
@@ -240,6 +243,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             map.insert(b.terminator_loc(block), e);
         }
     }
+    out.places(tcx, b);
     out
 }
 

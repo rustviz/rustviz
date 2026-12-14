@@ -64,7 +64,7 @@ impl Operands {
         self.iter()
             .filter_map(move |(&at, e)| (e.dest.as_ref() == Some(&PlaceId::local(l))).then_some(at))
     }
-    fn unique(&self, l: Local) -> Option<Location> {
+    pub(super) fn unique(&self, l: Local) -> Option<Location> {
         let mut it = self.defs(l);
         let at = it.next()?;
         it.next().is_none().then_some(at)
@@ -122,6 +122,29 @@ impl Operands {
         };
         (p.local == l && p.projection.last() == Some(&EndProjection::Deref)).then_some(p)
     }
+    // A field can be assigned the very call result whose loan ends
+    // at that store. Follow the actual reborrows on both sides of the
+    // call, so a second call with the same sources remains distinct.
+    pub(crate) fn installs_call_loan(&self, store: Location, issue: Location) -> bool {
+        let Some(write) = self.get(&store) else { return false };
+        let [(_, tmp, Kind::Move | Kind::Copy, _)] = write.inputs.as_slice() else {return false};
+        let Some(at) = self.unique(tmp.local) else {return false};
+        let [(_, result, Kind::Mutable | Kind::Shared, _)] = self[&at].inputs.as_slice() else {return false};
+        let Some(call) = self.unique(result.local) else {return false};
+        self[&call].call && self[&call].inputs.iter().any(|(_, arg, ..)| {
+            self.unique(arg.local).is_some_and(|a| matches!(self[&a].inputs.as_slice(),
+                [(_, src, Kind::Mutable | Kind::Shared, _)] if src.projection == [EndProjection::Deref]
+                    && self.unique(src.local) == Some(issue)))
+        })
+    }
+
+    pub(crate) fn writes_deref_result(&self, call: Location) -> bool {
+        self.get(&call).and_then(|e| e.dest.as_ref()).is_some_and(|p| {
+            p.projection.is_empty() && self.values().any(|e| e.dest.as_ref().is_some_and(|dst|
+                dst.local == p.local && dst.projection == [EndProjection::Deref]))
+        })
+    }
+
     pub(crate) fn indirect_store(&self, at: Location) -> bool {
         self.get(&at)
             .and_then(|e| e.dest.as_ref())
