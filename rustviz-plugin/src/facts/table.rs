@@ -1711,7 +1711,7 @@ pub(super) mod tests {
                 part_behind_reference: None,
                 private_fields: Default::default(),
                 issued_on: None,
-                issuance_path: vec![],
+                issuance_path: vec![], option_tests: Default::default(),
                 loan: 0,
                 line: 3,
                 col: 5,

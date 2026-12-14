@@ -2566,6 +2566,8 @@ fn emit_lane_span_segments(
                         let held = title.contains("The borrow checker keeps ") && title.contains(" borrowed while ");
                         let lent = title.contains(" stays borrowed while ") && title.contains(" are in use")
                             || title.contains(" borrowed by closure ")
+                            || title.contains(" stays borrowed while any of these holders ")
+                            || title.contains(" stays mutably borrowed during iteration")
                             || title.contains(" stays mutably borrowed while closure ")
                             || title.contains(" borrowed by the `for` loop's iterator");
                         if (other || held || lent) && part_state == *state {

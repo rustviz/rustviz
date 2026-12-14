@@ -329,6 +329,22 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
                     && p.projection.as_slice() == [ProjectionElem::Deref, ProjectionElem::Deref]))
         });
         let reference_phrase = cx.names.phrase(tcx, body, written);
+        let path = issuance_path(*loc);
+        let option_tests = path.iter().filter_map(|edge| {
+            let block = &body[edge.switch.block];
+            let TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind else { return None };
+            let StatementKind::Assign(tag) = &block.statements.last()?.kind else { return None };
+            if discr.place()? != tag.0 { return None; }
+            let Rvalue::Discriminant(place) = tag.1 else { return None };
+            let [ProjectionElem::Field(field, ty)] = place.projection.as_slice() else { return None };
+            let TyKind::Adt(adt, _) = ty.kind() else { return None };
+            if place.local != bp.local || !matches!(body.local_decls[bp.local].ty.kind(), TyKind::Tuple(_))
+                || Some(adt.did()) != tcx.lang_items().option_type() { return None; }
+            let mut selected = adt.variants().iter_enumerated()
+                .filter(|(v, _)| targets.target_for_value(adt.discriminant_for_variant(tcx, *v).val) == edge.successor);
+            let (_, v) = selected.next()?;
+            selected.next().is_none().then_some((field.index(), Some(v.def_id) == tcx.lang_items().option_some_variant()))
+        }).collect();
         loans.push(LoanInfo {
             trace: Default::default(),
             place_words: BTreeMap::new(),
@@ -337,7 +353,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
             borrow_target: Some(crate::facts::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
             issued_on: cx.rows.edge_at(*loc),
-            issuance_path: issuance_path(*loc),
+            issuance_path: path, option_tests,
             lender_local: Some(bp.local),
             lender_place: Some(PlaceId::new(tcx, written)),
             reference_label: reference_phrase.as_ref().map(crate::facts::place_wording::PlacePhrase::to_plain),
@@ -544,6 +560,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             issue: u.at,
             issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
+            option_tests: Default::default(),
             lender_local: u.place.map(|p| p.local).or(u.param),
             lender_place: u.place.map(|p| PlaceId::new(tcx, p)),
             reference_label: reference_phrase.as_ref().map(crate::facts::place_wording::PlacePhrase::to_plain),

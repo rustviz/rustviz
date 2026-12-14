@@ -30,7 +30,7 @@ fn restrict(v: &mut Value, qual: &str) {
 }
 fn panel(v: &Value) -> String {
     let r = &v["records"][0];
-    let q = r["qualifier"].as_str().unwrap();
+    let q = r["qualifier"].as_str().unwrap().replace('"', "&quot;");
     let prefix = if q.is_empty() { String::new() } else { format!("{q}: ") };
     let text = r["text"].as_str().unwrap();
     let id = r["claims"][0]["id"].as_str().unwrap();
@@ -458,7 +458,7 @@ fn fam1b_callee_can_retarget() {
 #[test]
 fn fam1b_conditional_capture() {
     // bb6 has a normal route through bb10 bypassing _11 = &mut _1
-    // and _10 = {closure ...} in bb8. The concrete as_ref is opaque.
+    // and _10 = {closure ...} in bb8. Option::as_ref preserves Some.
     let src = include_str!("../../../../rustviz-plugin/tests/closure_in_one_line_arm_1420.rs");
     let v = loan_record(
         7,
@@ -474,12 +474,8 @@ fn fam1b_conditional_capture() {
         "v's resource is mutably borrowed by c; v can't be used while the borrow is live.",
     );
     let result = run(src, &v, &panel(&v)).unwrap();
-    assert_eq!(
-        result.counts["borrow.origin"]
-            .skips
-            .get("counterexample depends on call result"),
-        Some(&1)
-    );
+    let count = &result.counts["borrow.origin"];
+    assert_eq!((count.tested, count.failed), (1, 0), "{:?}", count.skips);
 
     // Retain the bypass check with an actual Option argument. None
     // takes bb0 -> bb4 and skips _6 = &mut _2 at bb2[4].
@@ -725,4 +721,163 @@ fn fam1c_iterator_receiver() {
         let n = &result.counts["borrow.continues"];
         assert_eq!((n.tested, n.failed), (1, 0), "{k} {:?}", n.skips);
     }
+}
+
+#[test]
+fn fam1d_rejects_misleading_releases() {
+    let mut missed = Vec::new();
+    // Each fixture has a real loan and a region boundary. Neither
+    // suffices to justify the particular text or incoming edge.
+    let mut reject = |src: &str, mut v: Value, qualifier: &str| {
+        if !qualifier.is_empty() {
+            restrict(&mut v, qualifier);
+        }
+        let c = &v["records"][0];
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let n = &result.counts[c["claims"][0]["template"].as_str().unwrap()];
+        if n.failed != 1 {
+            missed.push(format!("{} {:?}", c["text"], n.skips));
+        }
+    };
+    // _14 = &mut _2 on the replacement path, before read.
+    reject(
+        include_str!("../../../../rustviz-plugin/tests/aggregate_hold_end_1941.rs"),
+        loan_record(
+            14,
+            "alternatives",
+            19,
+            "copy",
+            0,
+            2,
+            "bb3[2]",
+            Some(("bb9[4]", "bb9[5]")),
+            "borrow.end",
+            "End",
+            "The shared borrow of a ends here; that loan no longer restricts access.",
+        ),
+        "",
+    );
+    // Both _7 and _13 borrow _2 at different source sites.
+    reject(
+        include_str!("../../../../rustviz-plugin/tests/field_repoint_call_alternatives.rs"),
+        loan_record(
+            8,
+            "run",
+            5,
+            "h",
+            0,
+            2,
+            "bb0[3]",
+            Some(("bb10[4]", "bb11[0]")),
+            "borrow.end",
+            "End",
+            "The shared borrow of a ends here; that loan no longer restricts access.",
+        ),
+        "",
+    );
+    // The first test of _4 must be true to issue the loan.
+    reject(
+        include_str!("../../../../rustviz-plugin/tests/destructure_cond_struct_1471.rs"),
+        loan_record(
+            9,
+            "struct_pattern",
+            13,
+            "r",
+            1,
+            2,
+            "bb5[2]",
+            Some(("bb7[8]", "bb10[0]")),
+            "borrow.end",
+            "End",
+            "On paths where this mutable borrow of m1 was made, it ends here; that loan no longer restricts access.",
+        ),
+        "If c is false",
+    );
+    // 0..2 supplies just one zero, so there is no previous _30.
+    reject(include_str!("../../../../rustviz-plugin/tests/shapes/cr_o18_loop_later.rs"),
+        loan_record(3,"main",2,"b",5,2,"bb14[3]",Some(("bb13[10]","bb14[0]")),"borrow.end","End",
+        "This shared borrow of b ends here on the paths where it was made, so that loan no longer restricts access."),"On the If path");
+    // _4 is reassigned and inspected after this dereference.
+    reject(
+        include_str!("../../../../rustviz-plugin/tests/repoint_review.rs"),
+        loan_record(
+            16,
+            "indirect",
+            4,
+            "r",
+            0,
+            1,
+            "bb0[10]",
+            Some(("bb0[36]", "bb0[37]")),
+            "borrow.last_holder",
+            "LastHolderUse",
+            "The borrow checker tracks this borrow until r's last use here.",
+        ),
+        "",
+    );
+    // The first successful test selects field zero.
+    reject(
+        include_str!("../../../../rustviz-plugin/tests/or_pattern_let_else_ref_different_places.rs"),
+        loan_record(
+            3,
+            "main",
+            1,
+            "t",
+            5,
+            1,
+            "bb12[1]",
+            None,
+            "borrow.origin",
+            "Origin",
+            "t.0's resource is immutably borrowed by x in this alternative; t.0 is read-only while the borrow is live.",
+        ),
+        "If the pattern matches",
+    );
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
+#[test]
+fn fam1d_guarded_last_use() {
+    // _8 compares the reborrow of _3 with "a". Only its true edge
+    // tests _2, and that guard must also succeed to enter bb6.
+    let src = include_str!("../../../../rustviz-plugin/tests/p4_arm_review.rs");
+    let mut v = loan_record(
+        7,
+        "compared",
+        3,
+        "r",
+        0,
+        1,
+        "bb0[2]",
+        Some(("bb6[2]", "bb6[3]")),
+        "borrow.last_holder",
+        "LastHolderUse",
+        "The borrow ended after r's last use at L15 on this path.",
+    );
+    restrict(&mut v, "On the \"a\" if c path");
+    let result = run(src, &v, &panel(&v)).unwrap();
+    let count = &result.counts["borrow.last_holder"];
+    assert_eq!((count.tested, count.failed), (1, 0), "{:?}", count.skips);
+}
+
+#[test]
+fn fam1d_replacement_generation() {
+    // _16 = &_1 is used to build the replacement Shelf. bb12 drops the
+    // old _3, bb13 moves in _10, and bb15 reads from the new _3.0.
+    let src = include_str!("../../../../rustviz-plugin/tests/holder_borrows_1094.rs");
+    let mut v = loan_record(
+        11, "overwritten", 1, "g", 1, 1, "bb8[3]", Some(("bb18[4]", "bb19[0]")),
+        "borrow.end", "End",
+        "g's resource is no longer immutably borrowed. The borrow checker tracks this borrow until the last use of the replacement value in s2 here.",
+    );
+    let result = run(src, &v, &panel(&v)).unwrap();
+    let count = &result.counts["borrow.end"];
+    assert_eq!((count.tested, count.failed), (1, 0), "{:?}", count.skips);
+    // The same true end cannot justify an explanation naming h.
+    let record = &mut v["records"][0];
+    let wrong = record["text"].as_str().unwrap().replace("in s2 here", "in h here");
+    record["range"] = json!([0, wrong.len()]);
+    record["text"] = json!(wrong);
+    let result = run(src, &v, &panel(&v)).unwrap();
+    assert_eq!(result.counts["borrow.end"].skips.get("unproven replacement use"), Some(&1));
 }

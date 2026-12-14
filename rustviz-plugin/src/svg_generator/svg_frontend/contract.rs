@@ -2831,7 +2831,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // The edge can run without this loan (None), but the issuing
     // constructor forces a different successor (Some). Keep the
     // effect in the census. It has no runtime release to describe.
-    let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_by_variant);
+    let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_issue);
     let status = if !runs || excluded { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
         else if by_value { "exempt:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
         else if panic_leg { "exempt:unwind_note_off" }

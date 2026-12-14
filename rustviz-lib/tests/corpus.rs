@@ -54138,7 +54138,7 @@ fn review_named_sequential_field_ends() {
     let ends: Vec<_> = dots.iter().filter(|(_, _, t)| !t.starts_with("For the ") && t.contains("borrow")
         && (t.contains(" ends") || t.contains("neither stays borrowed") || t.contains("none of them stays borrowed"))).map(|(_, _, t)| t.as_str()).collect();
     assert_eq!(ends.len(), 3, "{ends:?}");
-    for expected in ["The earlier reference in h.r can refer to s or t; neither stays borrowed through h.r after this",
+    for expected in ["The borrow checker considers s and t possible sources for h.r; neither stays borrowed through h.r after this",
         "h.r's immutable borrow ends; this is the borrow of t", "h.r's immutable borrow ends; this is the borrow of u"] {
         assert!(ends.iter().any(|t| t.contains(expected)), "{expected}: {ends:?}");
     }
@@ -75422,7 +75422,12 @@ fn str3f_c006_multi_lender_hedge_restored() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
         let w = if within { "data within " } else { "" };
-        let hedge = format!("{holder} can refer to {w}{l1} or {w}{l2}; neither stays borrowed through {holder} after this");
+        let hedge = if holder == "p4.text" {
+            // part(&s4, &t4) has two possible sources in borrowck.
+            format!("The borrow checker considers {l1} and {l2} possible sources for {holder}; neither stays borrowed through {holder} after this")
+        } else {
+            format!("{holder} can refer to {w}{l1} or {w}{l2}; neither stays borrowed through {holder} after this")
+        };
         assert!(tips.iter().any(|t| t.contains(&hedge)),
             "{fixture}: missing hedged end `{hedge}` in {tips:#?}");
         for lender in [l1, l2] {
@@ -81250,8 +81255,8 @@ fn fam1_release_wording() {
         // Some(&b) can reach the assertion without taking &a.
         ("holder_occupancy_q_occ", "Any immutable borrow of a that selected still holds ends here",
             "selected's immutable borrow ends; this is the borrow of a"),
-        // The next iteration may still have the initial reference.
-        ("shapes/str8_loop_repoint_bottom_read_top", "On paths where r holds this mutable borrow of b, it ends here",
+        // Only i == 1 takes the mutable assignment. The initial loan ends there.
+        ("shapes/str8_loop_repoint_bottom_read_top", "r's mutable borrow of a ends",
             "r's mutable borrow of b ends."),
         // The closure gets &*r. The &mut s was originally issued to r.
         ("closure_capture_through_ref", "len's shared borrow of the data behind r ends", "len's mutable borrow of s ends"),
@@ -81342,7 +81347,7 @@ fn fam1c_wording() {
     check("rv3_v2_reference_contents", &["The borrow checker includes b among the possible sources of incomplete"], &[]);
     // The second assignment is indirect. The region can persist after
     // the slot no longer points at b.
-    check("repoint_review", &["tracks this borrow until r's last use here", "no longer tracks the shared borrow of b through r"],
+    check("repoint_review", &["tracks this borrow until the last use of the current reference in r here", "no longer tracks the shared borrow of b through r"],
         &["r refers to b, but its one lifetime also covers this borrow"]);
     check("borrow_ends_at_condition_exit_1525", &["If the loop's iterator is exhausted, the shared borrow of o ends"],
         &["If x3.is_empty() is false, the shared borrow of o ends"]);
@@ -81355,13 +81360,62 @@ fn fam1c_wording() {
     check("closure_capture_through_ref", &["s's resource stays mutably borrowed while closure len holds a shared reborrow"], &[]);
     check("rv3_issues/1803_letchain_bool_between_refs", &["a borrows x by shared reference", "If b was bound, it borrowed x"],
         &["the condition lends x to a and b before it can turn out false"]);
-    check("or_pattern_ref_tuple_scrutinee", &["(a, b) in this alternative"], &[]);
-    check("or_pattern_let_else_ref_different_places", &["t.0's resource is immutably borrowed by x in this alternative",
-        "t.1's resource is immutably borrowed by x in this alternative"], &[]);
-    for (name, lender) in [("ref_reassigned_other_ref_dead_1439", "t8"), ("fubatch4_cond_assign_ref_loop_slant", "s"),
-        ("shapes/cr_o18_loop_later", "b"), ("shapes/str8_loop_repoint_bottom_read_top", "b")] {
-        check(name, &[&format!("shared borrow of {lender} ends here on the paths where it was made")], &[]);
+    check("or_pattern_ref_tuple_scrutinee", &["(a, b) when field 0 is Some"], &[]);
+    check("ref_reassigned_other_ref_dead_1439", &["shared borrow of t8 ends here on the paths where it was made"], &[]);
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn fam1d_wording() {
+    let mut errors = Vec::new();
+    let mut check = |name: &str, want: &[&str], reject: &[&str]| {
+        let tips = timeline_tooltips(&render_cell(name).unwrap().timeline_panel_string());
+        for (items, expected) in [(want, true), (reject, false)] {
+            for item in items {
+                if tips.iter().any(|t| t.contains(item)) != expected {
+                    errors.push(format!("{name} expected {expected} for {item}"));
+                }
+            }
+        }
+    };
+    // The alternative assignment or drop can precede the common read.
+    for name in ["aggregate_hold_end_1941", "rv3_issues/1747_holder_overwritten_if", "rv3_issues/1747_holder_overwritten_loop"] {
+        check(name, &["The shared borrow of a ends here if it is still live"], &[]);
     }
-    check("shapes/str8_loop_repoint_bottom_read_top", &["mutable borrow of b ends here on the paths where it was made"], &[]);
+    for name in ["rv3_1916_drop_holder_merge", "rv3_1916_drop_holder_one_line", "rv3_1916_drop_holder_short_circuit_release"] {
+        check(name, &["The shared borrow of b ends here if it is still live"], &[]);
+    }
+    check("field_repoint_call_alternatives", &["borrow of a made at L8:C29", "borrow of a made at L9:C26"], &[]);
+    check("destructure_cond_struct_1471", &["If c is false: On paths where this mutable borrow of m2 was made"],
+        &["If c is false: On paths where this mutable borrow of m1 was made"]);
+    for name in ["or_pattern_ref_tuple_scrutinee", "or_pattern_let_else_ref_different_places",
+        "edition2024/or_pattern_if_let_chain_ref_different_places", "or_pattern_if_let_ref_different_places"] {
+        check(name, &["when field 0 is Some", "when field 0 is None and field 1 is Some"], &["in this alternative"]);
+    }
+    check("rv3_part_loan_arms", &["p.a's resource is mutably borrowed by r;", "p.b's resource is mutably borrowed by r;"], &["in this alternative"]);
+    check("repoint_review", &["last use of the current reference in r here"], &["tracks this borrow until r's last use here"]);
+    // No second trip into this arm. Keep the actual issuance.
+    for (name, lender) in [("fubatch4_cond_assign_ref_loop_slant", "s"),
+        ("shapes/cr_o18_loop_later", "b"), ("shapes/str8_loop_repoint_bottom_read_top", "b")] {
+        check(name, &[&format!("{lender}'s resource is immutably borrowed")], &[
+            &format!("shared borrow of {lender} ends here on the paths where it was made"),
+            &format!("On paths where r holds this shared borrow of {lender}, it ends here")]);
+    }
+    check("shapes/str8_loop_repoint_bottom_read_top", &["b's resource is mutably borrowed"], &[
+        "mutable borrow of b ends here on the paths where it was made",
+        "On paths where r holds this mutable borrow of b, it ends here"]);
+    check("holder_borrows_1094", &["last use of the replacement value in s2 here"], &["s2's single lifetime also covered"]);
+    check("fubatch1_loop_exit_lines", &["If target holds a reference derived from the caller's borrow"], &[]);
+    check("edition2024/progen_1906_edge_holders", &["If last holds a reference derived from the caller's borrow"], &[]);
+    check("skip_field_move_fresh_loop_1869", &["If o.inner.r held this borrow, it doesn't use it again on this path"], &[]);
+    check("holder_field_last_used_in_arm_1496", &["on another path through the containing value"], &[]);
+    check("reassign_co_lender_shared_1493", &["any of these holders still uses a borrow of it: r2 and x2"], &[]);
+    check("rv3_issues/1708_field_repoint_other_ref_borrows_lender", &["any of these holders still uses a borrow of it: h and other"], &[]);
+    check("rv3_issues/1765_two_phase_multiline_insert", &["keeps p.a borrowed while r is in use"], &["keeps p borrowed while r is in use"]);
+    check("iter_on_mut_ref_1059", &["s's resource stays mutably borrowed during iteration"], &[]);
+    check("edition2024/progen_1968_6607_field_release_on_sibling_leg", &["s and s2 possible sources for h.r"], &[]);
+    check("rv3_arrow_operand_provenance", &["a and b possible sources for pair.right"], &[]);
+    check("rv3_call_holders", &["among the possible sources of right"], &[]);
+    check("write_through_mut_ref_to_ref_897", &["A mutable borrow of s can change which reference it holds"], &[]);
     assert!(errors.is_empty(), "{errors:#?}");
 }

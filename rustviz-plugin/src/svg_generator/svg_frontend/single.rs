@@ -4585,10 +4585,18 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         if *line != row || matches!(why, EndWhy::Named(..)) { return end_why_line(body, table, &EndWhy::LastUsedAt(h.clone(), *line), end, column, row); }
     }
     Some(match why {
+        EndWhy::Region(r) if !going_on && end.region_replaced =>
+            format!("The borrow checker tracks this borrow until the last use of the replacement value in {} here.", shown_holder(r)),
+        EndWhy::Region(r) if !going_on && end.region_holder.as_ref().is_some_and(|p| end.raw_slots.contains(&p.local)) =>
+            format!("The borrow checker kept it borrowed until the last use of the current reference in {r}, because the same lifetime also covered the earlier reference.", r = shown_holder(r)),
         EndWhy::Region(r) => region_line(r, going_on),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if column.contains(&h.id()) => return None,
+        EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.lender.as_ref().is_some_and(Lender::is_caller)
+            && table.loans(body.function).any(|(_, i)| i.source == LoanSource::Untracked && !i.issuance_path.is_empty()
+                && i.holders.contains(&h.id())) =>
+            format!("If {} holds a reference derived from the caller's borrow, this is its last use of that reference.", shown_holder(&h.name)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.raw_slots.contains(&h.id().local) =>
-            format!("The borrow checker tracks this borrow until {}'s last use here.", shown_holder(&h.name)),
+            format!("The borrow checker tracks this borrow until the last use of the current reference in {} here.", shown_holder(&h.name)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) => match holder_points_elsewhere(body, end, &h.id(), row) {
             Some(targets) => format!("{} refers to {}, but its one lifetime also covers this borrow, so the borrow ends with {}'s last use here.",
                 shown_holder(&h.name), targets.join(" or "), styled_name_html(&h.name)),
@@ -4627,6 +4635,9 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             shown_holder(&h.name), styled_name_html(&format!("*{}", h.name))),
         EndWhy::Dead(h) if going_on || column.contains(&h.id()) => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
+        EndWhy::Dead(h) if !h.projection.is_empty() && end.holders.iter().any(|x|
+            x.place == *h && x.carried_on_some_paths) =>
+            format!("The borrow ended here. If {} held this borrow, it doesn't use it again on this path.", shown_holder(&h.name)),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
         // (hfix1 C3: the loan of *r is killed, the reborrow's holder goes on.)
         EndWhy::Killed(r, h, scope) => {
@@ -4636,6 +4647,9 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         }
         // (txfix8 item 3: its last read isn't the borrow's last use.)
         EndWhy::Held(h) if holder_points_elsewhere(body, end, &h.id(), row).is_some() && !holder_ever_held(end, &h.id()) => return None,
+        EndWhy::Held(h) if table.loan(body.function, end.loan).is_some_and(|l|
+            !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id()) && l.via_call.contains(&h.id())) =>
+            format!("The borrow checker includes this loan among the possible sources of {}.", shown_holder(&h.name)),
         EndWhy::Held(h) if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
             format!("{} held this borrow on the paths that gave it this borrow.", shown_holder(&h.name)),
         EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
@@ -8948,7 +8962,9 @@ fn stroke_title(
             // (txfix18 C090: where no other path reads the slot itself, its
             // line goes on for a reference reborrowed from it, `r2 = &*r`
             // used on the else path: not "r is still used".)
-            let why = if direct { format!("{n} is still used on another path") }
+            let why = if !direct && rap.is_member() {
+                format!("the borrow checker still tracks the borrow on another path through the containing value")
+            } else if direct { format!("{n} is still used on another path") }
                 else { format!("on another path {n}, or a reference reborrowed from it, is still in use") };
             let said = format!("On {}, the {kind} {n} holds here is not used again. Its line goes on because {why}", path_phrase(body, &arm_leg));
             match found {

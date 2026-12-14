@@ -2261,6 +2261,13 @@ impl<'a> Ctx<'a> {
                         a.switch == b.switch && a.successor != b.successor)))
     }
 
+    fn projection_condition(&self, k: usize) -> String {
+        let Some(i) = self.table.loan(self.body.function, k) else { return String::new() };
+        let tests: Vec<_> = i.option_tests.iter().map(|(field, some)|
+            format!("field {field} is {}", if *some { "Some" } else { "None" })).collect();
+        if tests.is_empty() { " in this alternative".to_owned() } else { format!(" when {}", tests.join(" and ")) }
+    }
+
     /// Stage 4e: handles `Fx::Borrow` by scanning row borrows/holds, emitting each
     /// lend's clauses via four sub-stages, and emitting held-borrow/fallback clauses.
     fn dot_effect_borrow(&self, di: &DotInput<'a>, ds: &mut DotState) {
@@ -2271,10 +2278,14 @@ impl<'a> Ctx<'a> {
             let first = ds.lines.len();
             self.dot_borrow_lend_primary_clause(di, ds, &scan, &holder, kind, target, value_type, &lend_loans, &spec, &by_out);
             if ds.lines.len() > first && lend_loans.len() == 1 && lend_loans.iter().any(|&k| self.alternate_projection(k)) {
+                let condition = self.projection_condition(*lend_loans.iter().next().unwrap());
+                let labelled = leg_arms(&di.b.leg).iter().any(|(branch, arm)| self.body.path_labels.get(branch)
+                    .and_then(|labels| labels.get(*arm)).is_some_and(|label| matches!(label.as_str(), "If" | "Else")));
+                let condition = if labelled && condition == " in this alternative" { String::new() } else { condition };
                 if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
-                    ds.lines[first] = format!("{subject} in this alternative; {effect}");
+                    ds.lines[first] = format!("{subject}{condition}; {effect}");
                 } else {
-                    ds.lines[first].push_str(" in this alternative");
+                    ds.lines[first].push_str(&condition);
                 }
                 ds.metas.resize(ds.lines.len(), LineMeta::default());
                 ds.metas[first].kind = StmtKind::Plain;
@@ -3825,8 +3836,8 @@ impl<'a> Ctx<'a> {
                             StmtKind::RefBorrows { holder: name.clone(), mutable: false, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
                         (None, _) => (format!("{n} holds a {} reference", if mutable && !(self.rap.is_ref() && !self.rap.is_mutref()) { "mutable" } else { "shared" }), StmtKind::Plain),
                     };
-                    let (line, kind) = if temporary.as_ref().is_some_and(|(k, _)| self.alternate_projection(*k)) {
-                        (format!("{line} in this alternative"), StmtKind::Plain)
+                    let (line, kind) = if let Some((k, _)) = temporary.as_ref().filter(|(k, _)| self.alternate_projection(*k)) {
+                        (format!("{line}{}", self.projection_condition(*k)), StmtKind::Plain)
                     } else { (line, kind) };
                     let mut meta = LineMeta::kind(kind);
                     if let (Some(reg), Some(local), Some((k, _))) = (&self.body.claims, local, temporary) {
@@ -3933,7 +3944,7 @@ impl<'a> Ctx<'a> {
             // (A folded end is stated by its note, on the end's own
             // row. The same sample drawn on another row, a loop exit
             // drawn at the loop's closing row, still states it.)
-            if end.excluded_by_variant || end.folded && b.row == end.row { continue; }
+            if end.excluded_issue || end.folded && b.row == end.row { continue; }
             let end_lines: Vec<(String, LineMeta)> = Vec::new();
             let holder = end.holders.iter().find(|h| self.owns(&h.place));
             // (Also a loan of a field reached through this reference,
@@ -4266,7 +4277,11 @@ impl<'a> Ctx<'a> {
                             && !p.starts_with(&crate::facts::place_wording::data_behind(""))))
                         .unwrap_or_else(|| possible.clone());
                     let subject = if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") };
-                    let text = if referents.len() < possible.len() {
+                    let call_field = info.is_some_and(|i| i.via_call.iter().any(|p|
+                        !p.projection.is_empty() && holder_places.contains(p)));
+                    let text = if call_field && referents == possible {
+                        format!("The borrow checker considers {} possible sources for {n}; {none} stays borrowed through {n} after this", possible.join(" and "))
+                    } else if referents.len() < possible.len() {
                         format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], possible.join(" and "))
                     } else {
                         format!("{subject} can refer to {}; {none} stays borrowed through {n} after this", referents.join(" or "))
@@ -4632,10 +4647,16 @@ impl<'a> Ctx<'a> {
                         _ => None,
                     }
                 });
+                let site = info.filter(|_| lender.is_some() && !end.issued_on_some_paths && b.ends.iter().any(|&i| {
+                    let other = &self.body.model.ends[i];
+                    other.loan != end.loan && other.borrowed == end.borrowed && other.occurrence == end.occurrence
+                        && !other.issued_on_some_paths && !other.excluded_issue
+                })).map(|i| format!(" made at L{}:C{}", crate::row_space::shown_line(&i.line), i.col)).unwrap_or_default();
                 let s1 = match lender {
                     Some(l) if end.issued_on_some_paths => format!("On paths where this{word} borrow of {l} was made, it ends here; that loan no longer restricts access."),
                     None if end.issued_on_some_paths => format!("On paths where this{word} borrow was made, it ends here; that loan no longer restricts access."),
-                    Some(l) => format!("The{word} borrow of {l} ends here; that loan no longer restricts access."),
+                    Some(l) if end.ended_earlier => format!("The{word} borrow of {l}{site} ends here if it is still live; that loan no longer restricts access."),
+                    Some(l) => format!("The{word} borrow of {l}{site} ends here; that loan no longer restricts access."),
                     None => format!("This{word} borrow ends here; that loan no longer restricts access."),
                 };
                 let s2 = "Ending the borrow does not move the borrowed data.".to_owned();
@@ -4876,7 +4897,17 @@ impl<'a> Ctx<'a> {
                 }).collect();
                 if !holders.is_empty() {
                     let holders = holders.values().map(PlacePhrase::to_html).collect::<Vec<_>>().join(" or ");
-                    push_end_plain(&mut end_lines, format!("The borrow checker keeps {n} borrowed while {holders} is in use."));
+                    // A remaining two-phase loan can cover only one
+                    // field. Its reservation precedes the result binding.
+                    let part = end.remaining.as_deref().and_then(|loans| match loans {
+                        [l] => self.table.loan(self.body.function, l.loan)
+                            .filter(|i| i.two_phase && !i.via_call.is_empty()
+                                && i.part_of.iter().any(|p| self.column_key().places.contains(p)))
+                            .map(|i| styled_name_html(&i.lender)),
+                        _ => None,
+                    });
+                    let place = part.as_ref().unwrap_or(n);
+                    push_end_plain(&mut end_lines, format!("The borrow checker keeps {place} borrowed while {holders} is in use."));
                 }
                 // (Through a reference, the loan is of what it
                 // points to: `*r` for `r.push(r.len())`, the
@@ -5200,7 +5231,7 @@ impl<'a> Ctx<'a> {
                     // (r57k2 B1: a holder whose value here carries the loan
                     // on some paths only, by MIR value flow (`if c {
                     // o3.inner = mk(&t3); }`): it held it on those paths.)
-                    let partly = held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
+                    let partly = end.issued_on_some_paths && info.is_some_and(|i| i.source == LoanSource::Untracked) || held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
                     push_end_plain(&mut end_lines, if partly { format!("{who} held this borrow on the paths that gave it this borrow.") }
                         else { format!("{who} held this borrow.") });
                     if let (Some(reg), [h], Some((_, meta))) = (&self.body.claims, end.holders.as_slice(), end_lines.last_mut()) {
@@ -5895,7 +5926,10 @@ impl<'a> Ctx<'a> {
             let live = constants.iter().any(|e| holds(e).is_some_and(|(live, _)| live));
             let earlier = constants.iter().find_map(|e| holds(e).and_then(|(_, last)| last)).filter(|_| !live);
             events.push("hold_end");
+            let exposed = self.table.loans(self.body.function).any(|(_, i)| i.kind.is_exclusive()
+                && i.lender_place.as_ref().is_some_and(|p| self.column_key().places.contains(p)));
             let text = match earlier {
+                None if exposed => format!("{n} no longer uses its current reference. A mutable borrow of {n} can change which reference it holds"),
                 Some(last) => format!("{n} no longer uses its reference{to}; it was last used at L{} on this path", crate::row_space::shown_line(last)),
                 None => format!("{n} no longer uses its reference{to}"),
             };

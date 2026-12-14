@@ -648,25 +648,25 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "edition2024/progen_1906_edge_holders",
-            "For the caller's shared borrow: last uses",
+            "If last holds a reference derived from the caller's borrow",
             "borrow.last_holder",
             "last",
         ),
         (
             "holder_field_last_used_in_arm_1496",
-            "Its line goes on because on another path h.r",
+            "the shared reference h.r holds here is not used again. Its line goes on because the borrow checker still tracks",
             "borrow.other_path",
             "h.r",
         ),
         (
             "reassign_co_lender_shared_1493",
-            "b2 stays borrowed while r2 and x2",
+            "b2 stays borrowed while any of these holders still uses a borrow of it: r2 and x2",
             "borrow.in_use",
             "b2",
         ),
         (
             "rv3_issues/1708_field_repoint_other_ref_borrows_lender",
-            "s stays borrowed while h and other",
+            "s stays borrowed while any of these holders still uses a borrow of it: h and other",
             "borrow.in_use",
             "s",
         ),
@@ -684,7 +684,7 @@ fn fam1b_contributors_survive_layout() {
         ),
         (
             "iter_on_mut_ref_1059",
-            "s's resource is mutably borrowed by the `for` loop's iterator",
+            "s's resource stays mutably borrowed during iteration",
             "borrow.in_use",
             "s",
         ),

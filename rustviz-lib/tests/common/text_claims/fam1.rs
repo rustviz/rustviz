@@ -568,9 +568,15 @@ fn empty_stop(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record) -> Opt
         || !src.operands.iter().any(|(l, role, p)| {
             role == "SharedBorrow"
                 && p == &format!("(*_{l})")
-                && g.b.mir.names.get(l).is_some_and(|name|
-                    r.text.ends_with(&format!("the data behind {name} stays borrowed.")))
-                && c.subject.origin.as_ref().is_none_or(|v| v["local"].as_u64() == Some(*l as u64))
+                && g.b
+                    .mir
+                    .names
+                    .get(l)
+                    .is_some_and(|name| r.text.ends_with(&format!("the data behind {name} stays borrowed.")))
+                && c.subject
+                    .origin
+                    .as_ref()
+                    .is_none_or(|v| v["local"].as_u64() == Some(*l as u64))
         })
     {
         return None;
@@ -696,12 +702,692 @@ fn iterator_use(g: &Graph<'_>, k: u32, issue: Loc) -> Option<String> {
     ))
 }
 
+// Follow the compiler's real predecessors. A unique predecessor is
+// important here: an inner loop must not reuse the same iterator item.
+fn predecessor(g: &Graph<'_>, bb: u32) -> Option<Loc> {
+    let mut incoming = g.edges.values().filter(|(_, edges)| edges.contains(&(bb, 0)));
+    let at = incoming.next()?.0;
+    incoming.next().is_none().then_some(at)
+}
+
+fn reaches(g: &Graph<'_>, from: u32, to: u32, avoid: Option<u32>) -> bool {
+    let mut todo = vec![from];
+    let mut seen = BTreeSet::new();
+    while let Some(bb) = todo.pop() {
+        if Some(bb) == avoid || !seen.insert(bb) {
+            continue;
+        }
+        if bb == to {
+            return true;
+        }
+        if let Some((_, edges)) = g.edges.get(&bb) {
+            todo.extend(edges.iter().map(|e| e.0));
+        }
+    }
+    false
+}
+
+// A release just before its own issue needs a second visit. Prove
+// uniqueness independently, tracing a typed constant Range through the
+// into_iter move, the next receiver, Some and a scalar comparison.
+fn single_visit(g: &Graph<'_>, via: Loc, to: u32) -> Option<String> {
+    let m = &g.b.mir;
+    let sw = g.switches.get(&via)?;
+    let def = |l: u32| {
+        let mut ds = m
+            .steps
+            .iter()
+            .filter(|(_, s)| operand(s, "Store") == Some(l) || operand(s, "Call") == Some(l));
+        let (&at, s) = ds.next()?;
+        ds.next().is_none().then_some((at, s))
+    };
+    let (cmp, test) = def(operand(&m.steps[&via], "Move")?)?;
+    if cmp.0 != via.0 || !test.flag.starts_with("int ") {
+        return None;
+    }
+    let input = operand(test, "Move")?;
+    let (copy, mv) = def(input)?;
+    let (read, payload) = def(operand(mv, "Copy")?)?;
+    let item = payload
+        .operands
+        .iter()
+        .find_map(|(l, r, p)| (r == "Copy" && p.starts_with(&format!("((_{l} as Some).0: "))).then_some(*l))?;
+    let mut bb = via.0;
+    let mut seen = BTreeSet::new();
+    while seen.insert(bb) && bb != read.0 {
+        bb = predecessor(g, bb)?.0;
+    }
+    if bb != read.0 || !seen.contains(&copy.0) {
+        return None;
+    }
+    let tag = predecessor(g, read.0)?;
+    if g.switches.get(&tag)?.target(1)? != read.0 {
+        return None;
+    }
+    let (next, call) = def(item)?;
+    if predecessor(g, tag.0)? != next || !call.stmt.contains(" as std::iter::Iterator>::next(") {
+        return None;
+    }
+    let (_, reborrow) = def(operand(call, "Move")?)?;
+    let receiver = reborrow
+        .operands
+        .iter()
+        .find_map(|(l, r, p)| (r == "Borrow" && p == &format!("(*_{l})")).then_some(*l))?;
+    let (borrow, take) = def(receiver)?;
+    let iterator = operand(take, "Borrow")?;
+    let (init, store) = def(iterator)?;
+    let (into, convert) = def(operand(store, "Move")?)?;
+    if !convert.stmt.contains(" as std::iter::IntoIterator>::into_iter(")
+        || predecessor(g, init.0)? != into
+        || g.edges[&into.0].1.iter().any(|e| reaches(g, e.0, into.0, None))
+        || m.steps.iter().any(|(&at, s)| {
+            at != borrow
+                && s.operands.iter().any(|(l, r, _)| {
+                    [iterator, item, input, operand(mv, "Copy").unwrap()].contains(l)
+                        && matches!(r.as_str(), "Borrow" | "RawBorrow")
+                })
+        })
+    {
+        return None;
+    }
+    let (_, range) = def(operand(convert, "Move")?)?;
+    let (lo, hi) = range.range?;
+    if hi <= lo || hi - lo > 64 {
+        return None;
+    }
+    let mut only = None;
+    for n in lo..hi {
+        let choice = comparison(&test.flag, &BTreeMap::from([(input, n)]))?;
+        if sw.target(choice as u32)? == to && only.replace(n).is_some() {
+            return None;
+        }
+    }
+    Some(format!(
+        "{} -> {} -> {} only for {}",
+        range.stmt, call.stmt, test.stmt, only?
+    ))
+}
+
+fn impossible_release(g: &Graph<'_>, issue: Loc, o: &Obs) -> Option<String> {
+    let via = o.start.via?;
+    let sw = g.switches.get(&via)?;
+    let to = o.start.at.0;
+    if issue.0 == to && o.start.at < issue && predecessor(g, to)? == via {
+        return single_visit(g, via, to);
+    }
+    let previous = predecessor(g, issue.0)?;
+    let first = g.switches.get(&previous)?;
+    let l = first.input?;
+    if !first.boolean
+        || !sw.boolean
+        || sw.input != Some(l)
+        || g.edges[&issue.0].1 != [(via.0, 0)]
+        || g.edges[&via.0].1.iter().any(|e| reaches(g, e.0, via.0, None))
+        || g.b.mir.steps.iter().any(|(at, s)| {
+            ([issue.0, via.0].contains(&at.0) && s.defs.contains(&l))
+                || s.operands
+                    .iter()
+                    .any(|(i, r, _)| *i == l && matches!(r.as_str(), "Borrow" | "RawBorrow"))
+        })
+    {
+        return None;
+    }
+    (0..=1)
+        .all(|n| first.target(n) != Some(issue.0) || sw.target(n) != Some(to))
+        .then(|| format!("opposite outcomes of _{l} at {} and {}", fmt(previous), fmt(via)))
+}
+
+// Collect tests that must select this issue. The discriminant
+// operand, field projection and alternative destination all come
+// from rustc, independently of the producer's branch ids.
+fn option_condition(g: &Graph<'_>, base: u32, issue: Loc) -> Option<String> {
+    let mut fields = BTreeMap::new();
+    for (&at, sw) in &g.switches {
+        if !sw.option || at.1 == 0 || reaches(g, 0, issue.0, Some(at.0)) {
+            continue;
+        }
+        let tag = &g.b.mir.steps[&(at.0, at.1 - 1)];
+        let Some((field, _)) = &tag.projection else { continue };
+        if !tag.operands.iter().any(|(l, r, _)| *l == base && r == "Inspect") {
+            continue;
+        }
+        let selected = |n| Some(reaches(g, sw.target(n)?, issue.0, Some(at.0)));
+        let value = match (selected(0)?, selected(1)?) {
+            (true, false) => "None",
+            (false, true) => "Some",
+            _ => continue,
+        };
+        fields.insert(*field, format!("field {field} is {value}"));
+    }
+    (!fields.is_empty()).then(|| format!(" when {}", fields.into_values().collect::<Vec<_>>().join(" and ")))
+}
+
+// A span can summarise several different loans. Require continuous
+// region coverage on every normal route to the displayed boundary,
+// including those the renderer excludes. This stronger sufficient
+// condition can miss a proof but cannot use exclusions as evidence.
+fn covered(g: &Graph<'_>, o: &Obs, k: u32) -> bool {
+    let [stop] = o.stops.as_slice() else { return false };
+    let Some(region) = g.b.regions.get(&g.b.borrows[&k].region) else {
+        return false;
+    };
+    let mut todo = vec![o.start.at];
+    let mut seen = BTreeSet::new();
+    while let Some(p) = todo.pop() {
+        if p == stop.at || !seen.insert(p) {
+            continue;
+        }
+        if !region.contains(&p) || g.b.killed.contains(&(k, p)) {
+            return false;
+        }
+        let (last, next) = &g.edges[&p.0];
+        if p != *last {
+            todo.push((p.0, p.1 + 1));
+        } else {
+            todo.extend(next);
+        }
+    }
+    !seen.is_empty()
+}
+
+fn holder_span(g: &Graph<'_>, o: &Obs, base: u32, k: u32, text: &str) -> Option<String> {
+    let b = g.b;
+    let m = &b.mir;
+    let name = m.names.get(&base)?;
+    let at = b.borrows[&k].at;
+    let s = &m.steps[&at];
+    if let Some(list) = text.strip_prefix(&format!("{name}'s resource is being shared by one or more variables. {name} stays borrowed while any of these holders still uses a borrow of it: ")) {
+        let (first,second) = list.split_once(" and ")?;
+        let loans: Vec<_> = b.borrows.iter().filter_map(|(&id,l)| {
+            (l.base == Some(base) && b.issued.contains(&(id,l.at)) &&
+                operand(&m.steps[&l.at],"SharedBorrow")==Some(base)).then_some(id)
+        }).collect();
+        if !loans.contains(&k) || ![first,second].iter().all(|&who| loans.iter().any(|&id|
+            b.holders(id).iter().any(|h| m.names.get(h).is_some_and(|n| n==who)))) { return None; }
+        let live = loans.iter().find(|&&id| {
+            let issued = b.borrows[&id].at;
+            !reaches(g,0,o.start.at.0,Some(issued.0)) &&
+                (issued.0 != o.start.at.0 || issued <= o.start.at) && covered(g,o,id)
+        })?;
+        return Some(format!("{} {} -> {first}/{second}; bw{live} covers span",fmt(at),s.stmt));
+    }
+    let h = operand(s, "Store")?;
+    let who = m.names.get(&h)?;
+    if text != format!("{name}'s resource stays mutably borrowed during iteration. While the iterator or a reference it yielded keeps the borrow live, {name} can't be used. {name} stays borrowed while {who} is in use") ||
+        operand(s,"Borrow")!=Some(base) || !covered(g,o,k) || reaches(g,0,o.start.at.0,Some(at.0)) {return None;}
+    let holders = b.holders(k);
+    let region = b.regions.get(&b.borrows[&k].region)?;
+    let read = m.steps.iter().find(|(p, t)| {
+        region.contains(p)
+            && t.operands
+                .iter()
+                .any(|(i, r, p)| *i == h && r == "SharedBorrow" && p == &format!("(*_{h})"))
+    })?;
+    let next = m.steps.iter().find(|(p, t)| {
+        region.contains(p)
+            && t.stmt.contains(" as std::iter::Iterator>::next(")
+            && operand(t, "Call").is_some_and(|item| holders.contains(&item))
+            && !reaches(g, 0, o.start.at.0, Some(p.0))
+    })?;
+    Some(format!("{} -> {} -> {}", s.stmt, read.1.stmt, next.1.stmt))
+}
+
+// A call can retarget an exposed slot. Verify the new, weaker
+// explanation using the NLL subset relation, without inferring which
+// reference the callee stored.
+fn possible_source(g: &Graph<'_>, o: &Obs, h: u32, k: u32, r: &surface::Record) -> Option<String> {
+    let b = g.b;
+    let m = &b.mir;
+    let via = o.start.via?;
+    let name = m.names.get(&h)?;
+    let issue = b.borrows[&k].at;
+    let lender = m.names.get(&b.borrows[&k].base?)?;
+    if !b.holders(k).contains(&h) {
+        return None;
+    }
+    let exit = &m.steps[&g.edges.get(&o.start.at.0)?.0];
+    if r.qualifier == "On the path inside this macro invocation that panics"
+        && r.text
+            == format!(
+                "{}, the borrow checker includes this loan among the possible sources of {name}.",
+                r.qualifier
+            )
+        && g.switches.contains_key(&via)
+        && exit.expansion
+        && exit.flag == "diverges"
+        && exit.stmt.contains("panicking::panic")
+    {
+        return Some(format!(
+            "{} -> _{h}, {} -> {}",
+            m.steps[&issue].stmt, m.steps[&via].stmt, exit.stmt
+        ));
+    }
+    if !r.qualifier.is_empty() {
+        return None;
+    }
+    let (sources, tail) = r
+        .text
+        .strip_prefix("The borrow checker considers ")?
+        .split_once(" possible sources for ")?;
+    let (field, end) = tail.split_once("; ")?;
+    let (a, z) = sources.split_once(" and ")?;
+    if !field.starts_with(&format!("{name}."))
+        || ![a, z].contains(&lender.as_str())
+        || end != format!("neither stays borrowed through {field} after this.")
+    {
+        return None;
+    }
+    let mut proof = Vec::new();
+    for src in [a, z] {
+        let (_, l) = b.borrows.iter().find(|&(&id, l)| {
+            l.base.and_then(|x| m.names.get(&x)).is_some_and(|n| n == src)
+                && b.issued.contains(&(id, l.at))
+                && b.holders(id).contains(&h)
+                && b.regions
+                    .get(&l.region)
+                    .is_some_and(|rs| rs.contains(&via) && !rs.contains(&o.start.at))
+        })?;
+        proof.push(m.steps[&l.at].stmt.clone());
+    }
+    Some(format!("{proof:?} -> _{h}, regions end after {}", fmt(via)))
+}
+
+fn exposed_constant(g: &Graph<'_>, h: u32, o: &Obs, text: &str) -> Option<String> {
+    let m = &g.b.mir;
+    let name = m.names.get(&h)?;
+    if text
+        != format!(
+        "{name} no longer uses its current reference. A mutable borrow of {name} can change which reference it holds."
+    ) {
+        return None;
+    }
+    let (_, store) = m
+        .steps
+        .iter()
+        .find(|(p, s)| p.0 == 0 && operand(s, "Store") == Some(h) && s.stmt.contains(" = const \""))?;
+    let (p, t) = m
+        .steps
+        .iter()
+        .find(|(p, s)| p.0 == 0 && operand(s, "Borrow") == Some(h))?;
+    if *p >= o.start.at
+        || m.steps.iter().any(|(&at, s)| {
+            s.uses.contains(&h)
+                && (if at.0 == o.start.at.0 {
+                    at >= o.start.at
+                } else {
+                    reaches(g, o.start.at.0, at.0, None)
+                })
+        })
+    {
+        return None;
+    }
+    Some(format!(
+        "{} -> {}; no read after {}",
+        store.stmt,
+        t.stmt,
+        fmt(o.start.at)
+    ))
+}
+
+fn reserved_field(g: &Graph<'_>, base: u32, o: &Obs, text: &str) -> Option<Verdict> {
+    let b = g.b;
+    let m = &b.mir;
+    let name = m.names.get(&base)?;
+    let (place, who) = text
+        .strip_prefix("The borrow checker keeps ")?
+        .strip_suffix(" is in use.")?
+        .split_once(" borrowed while ")?;
+    for (&k, l) in &b.borrows {
+        let s = &m.steps[&l.at];
+        if l.base != Some(base)
+            || !b.issued.contains(&(k, l.at))
+            || !b.regions[&l.region].contains(&o.start.at)
+            || !s.operands.iter().any(|(i, r, _)| *i == base && r == "Borrow")
+        {
+            continue;
+        }
+        let Some((_, field)) = &s.projection else { continue };
+        let tmp = operand(s, "Store")?;
+        let (call, t) = m.steps.iter().find(|(p, t)| {
+            b.regions[&l.region].contains(p)
+                && operand(t, "Call")
+                    .and_then(|d| m.names.get(&d))
+                    .is_some_and(|n| n == who)
+                && operand(t, "Move") == Some(tmp)
+        })?;
+        let h = operand(t, "Call")?;
+        if !b.holders(k).contains(&h)
+            || !m.steps.iter().any(|(p, t)| {
+                b.regions[&l.region].contains(p)
+                    && reaches(g, call.0, p.0, None)
+                    && t.uses.contains(&h)
+                    && !b.fake_reads.contains(p)
+            })
+        {
+            continue;
+        }
+        let proof = format!("{} {} -> {} {}", fmt(l.at), s.stmt, fmt(*call), t.stmt);
+        if place == format!("{name}.{field}") {
+            return Some(Verdict::Pass(proof));
+        }
+    }
+    None
+}
+
+// A direct Option::as_ref preserves the tag. Prove the whole chain
+// in one block, then follow Some through rustc's false-edge shim to
+// the unique closure store. Do not infer a tag from an arbitrary call.
+fn some_capture(g: &Graph<'_>, issue: Loc, base: u32, text: &str) -> Option<String> {
+    let m = &g.b.mir;
+    let source = &m.steps[&issue];
+    let capture = m.steps.get(&(issue.0, issue.1 + 1))?;
+    if operand(source, "Borrow") != Some(base)
+        || !capture.stmt.contains(" = {closure@")
+        || operand(capture, "Move")? != operand(source, "Store")?
+    {
+        return None;
+    }
+    let name = m.names.get(&base)?;
+    let closure = m.names.get(&operand(capture, "Store")?)?;
+    if text
+        != format!("{name}'s resource is mutably borrowed by {closure}; {name} can't be used while the borrow is live.")
+    {
+        return None;
+    }
+    let shim = predecessor(g, issue.0)?;
+    let switch = predecessor(g, shim.0)?;
+    let sw = g.switches.get(&switch)?;
+    if !sw.option || sw.target(1)? != shim.0 || g.edges[&shim.0].1.as_slice() != [(issue.0, 0)] {
+        return None;
+    }
+    let tag = m.steps.get(&(switch.0, switch.1.checked_sub(1)?))?;
+    let call = predecessor(g, switch.0)?;
+    let convert = &m.steps[&call];
+    if !convert.stmt.contains(" = std::option::Option::<")
+        || !convert.stmt.contains(">::as_ref(")
+        || operand(convert, "Call")? != operand(tag, "Inspect")?
+    {
+        return None;
+    }
+    let borrow = m.steps.get(&(call.0, call.1.checked_sub(1)?))?;
+    if operand(convert, "Move")? != operand(borrow, "Store")? {
+        return None;
+    }
+    let input = operand(borrow, "SharedBorrow")?;
+    let (_, init) = m
+        .steps
+        .range((call.0, 0)..call)
+        .rev()
+        .find(|(_, s)| s.defs.contains(&input))?;
+    if init.flag != "aggregate" || init.value != Some(1) || !init.stmt.contains(" = std::option::Option::<") {
+        return None;
+    }
+    Some(format!(
+        "{} -> {} -> {} -> {}",
+        init.stmt, convert.stmt, source.stmt, capture.stmt
+    ))
+}
+
+// Only certify a projected stop when even the entire enclosing
+// local is unread from here on. On sibling spans require a real read
+// through the aggregate on the other arm while the region is live.
+fn projected_stop(g: &Graph<'_>, o: &Obs, k: u32, h: u32, text: &str) -> Option<String> {
+    let b = g.b;
+    let m = &b.mir;
+    let name = m.names.get(&h)?;
+    let l = &b.borrows[&k];
+    let region = b.regions.get(&l.region)?;
+    if !b.holders(k).contains(&h) {
+        return None;
+    }
+    let at = o.start.at;
+    let read = |p: Loc, s: &Step| s.uses.contains(&h) && !b.fake_reads.contains(&p);
+    if let Some(field) = text
+        .strip_prefix("The borrow ended here. If ")?
+        .strip_suffix(" held this borrow, it doesn't use it again on this path.")
+    {
+        // Reads after a fresh aggregate store belong to a new
+        // generation. Only cut a loop at an unconditional whole store
+        // following the issue, with no read of h before the store.
+        let fresh = m
+            .steps
+            .range(l.at..=g.edges[&l.at.0].0)
+            .find(|(&p, s)| read(p, s) || operand(s, "Store") == Some(h))
+            .and_then(|(_, s)| (s.flag == "aggregate" && operand(s, "Store") == Some(h)).then_some(l.at.0));
+        if field.starts_with(&format!("{name}."))
+            && region.contains(&o.start.via?)
+            && !region.contains(&at)
+            && !m.steps.iter().any(|(&p, s)| {
+                read(p, s) && (p.0 == at.0 && p >= at || g.edges[&at.0].1.iter().any(|t| reaches(g, t.0, p.0, fresh)))
+            })
+        {
+            return Some(format!(
+                "{} -> {} outside region, no later read of this _{h}",
+                m.steps[&l.at].stmt,
+                fmt(at)
+            ));
+        }
+    }
+    None
+}
+
+fn sibling_read(g: &Graph<'_>, o: &Obs, k: u32, h: u32, text: &str) -> Option<String> {
+    let b = g.b;
+    let l = &b.borrows[&k];
+    let name = b.mir.names.get(&h)?;
+    let at = o.start.at;
+    let sw = g.switches.get(&at)?;
+    let (yes, no) = (sw.target(1)?, sw.target(0)?);
+    if !sw.boolean
+        || !b.holders(k).contains(&h)
+        || !text.starts_with(&format!("On the If path, the shared reference {name}."))
+        || !text.contains("the borrow checker still tracks the borrow on another path through the containing value")
+        || !o.stops.iter().any(|s| s.via == Some(at) && s.at.0 == no)
+    {
+        return None;
+    }
+    let mut other = None;
+    for (&p, s) in &b.mir.steps {
+        if !s.uses.contains(&h) || b.fake_reads.contains(&p) {
+            continue;
+        }
+        if reaches(g, yes, p.0, None) {
+            return None;
+        }
+        if reaches(g, no, p.0, None) && b.regions[&l.region].contains(&p) {
+            other = Some(s);
+        }
+    }
+    Some(format!(
+        "{} -> {} -> {}",
+        b.mir.steps[&l.at].stmt, b.mir.steps[&at].stmt, other?.stmt
+    ))
+}
+
+// The newly worded caller sentence is about the last read of a
+// reference value, not a particular synthetic BorrowIndex. Follow
+// copies through a tuple back to reference arguments. Require every
+// defining path to originate there and a final reborrow into the call.
+fn caller_copy(g: &Graph<'_>, h: u32, o: &Obs, text: &str) -> Option<String> {
+    let m = &g.b.mir;
+    let name = m.names.get(&h)?;
+    if text
+        != format!(
+            "If {name} holds a reference derived from the caller's borrow, this is its last use of that reference."
+        )
+    {
+        return None;
+    }
+    let via = o.start.via?;
+    let call = &m.steps[&via];
+    let prev = m.steps.get(&(via.0, via.1.checked_sub(1)?))?;
+    if operand(call, "Move")? != operand(prev, "Store")?
+        || !prev
+            .operands
+            .iter()
+            .any(|(i, r, p)| *i == h && r == "SharedBorrow" && p == &format!("(*_{h})"))
+        || m.steps
+            .iter()
+            .any(|(&p, s)| s.uses.contains(&h) && reaches(g, o.start.at.0, p.0, None))
+    {
+        return None;
+    }
+    let mut pending = vec![h];
+    let mut checked = BTreeSet::new();
+    let mut args = BTreeSet::new();
+    while let Some(i) = pending.pop() {
+        if !checked.insert(i) {
+            continue;
+        }
+        if (1..=m.args).contains(&i) && m.refs.contains(&i) {
+            args.insert(i);
+            continue;
+        }
+        let mut defined = false;
+        for s in m.steps.values() {
+            if operand(s, "Call") == Some(i) || operand(s, "Borrow") == Some(i) {
+                return None;
+            }
+            if operand(s, "Store") != Some(i) {
+                continue;
+            }
+            let mut inputs = s
+                .operands
+                .iter()
+                .filter(|(_, r, _)| matches!(r.as_str(), "Copy" | "Move" | "SharedBorrow"))
+                .peekable();
+            inputs.peek()?;
+            pending.extend(inputs.map(|(j, _, _)| *j));
+            defined = true;
+        }
+        if !defined {
+            return None;
+        }
+    }
+    (!args.is_empty()).then(|| format!("args {args:?} -> _{h} -> {} -> {}", prev.stmt, call.stmt))
+}
+
+// A successful literal pattern followed by a boolean guard. Both
+// switches must select the observed block through their true edges.
+fn guarded_arm(g: &Graph<'_>, o: &Obs, q: &str) -> Option<Scope> {
+    let guard = predecessor(g, o.start.at.0)?;
+    let cond = g.switches.get(&guard)?;
+    let shim = predecessor(g, guard.0)?;
+    let pattern = predecessor(g, shim.0)?;
+    let tag = g.switches.get(&pattern)?;
+    let cmp = predecessor(g, pattern.0)?;
+    let s = &g.b.mir.steps[&cmp];
+    if !cond.boolean
+        || !tag.boolean
+        || cond.target(1)? != o.start.at.0
+        || tag.target(1)? != shim.0
+        || cond.source.is_empty()
+        || !g.b.mir.imaginary.contains_key(&shim.0)
+        || operand(s, "Call")? != operand(&g.b.mir.steps[&pattern], "Move")?
+        || !s.stmt.contains(" = <str as std::cmp::PartialEq>::eq(")
+        || !s.stmt.contains(&format!(", const {})", tag.source))
+        || q != format!("On the {} if {} path", tag.source, cond.source)
+    {
+        return None;
+    }
+    Some(Scope {
+        tests: vec![(pattern, shim.0), (guard, o.start.at.0)],
+        ..Scope::default()
+    })
+}
+
+// A replacement drop and a fresh store separate two generations of
+// the holder. Follow the normal route from the issue to the last use
+// and require both the replacement and a read of the new value.
+fn replacement_use(g: &Graph<'_>, o: &Obs, k: u32, base: u32, text: &str) -> Option<String> {
+    let b = g.b;
+    let m = &b.mir;
+    let name = m.names.get(&base)?;
+    let who=text.strip_prefix(&format!("{name}'s resource is no longer immutably borrowed. The borrow checker tracks this borrow until the last use of the replacement value in "))?.strip_suffix(" here.")?;
+    let l = &b.borrows[&k];
+    let h = b
+        .holders(k)
+        .into_iter()
+        .find(|i| m.names.get(i).is_some_and(|n| n == who))?;
+    let region = b.regions.get(&l.region)?;
+    let via = o.start.via?;
+    if !region.contains(&via) || region.contains(&o.start.at) {
+        return None;
+    }
+    let mut bb = l.at.0;
+    let mut seen = BTreeSet::new();
+    let mut replacement = None;
+    let mut read = None;
+    while seen.insert(bb) {
+        let (term, succ) = &g.edges[&bb];
+        let end = if bb == via.0 { via } else { *term };
+        for (&p, s) in m.steps.range((bb, 0)..=end) {
+            if bb == l.at.0 && p < l.at {
+                continue;
+            }
+            if !region.contains(&p) {
+                return None;
+            }
+            if s.flag == "replace" && operand(s, "Drop") == Some(h) {
+                let [next] = succ.as_slice() else { return None };
+                let store = &m.steps[next];
+                if operand(store, "Store") != Some(h) {
+                    return None;
+                }
+                replacement = Some((&s.stmt, &store.stmt));
+                read = None;
+            }
+            if replacement.is_some()
+                && s.uses.contains(&h)
+                && !b.fake_reads.contains(&p)
+                && operand(s, "Drop") != Some(h)
+            {
+                read = Some(&s.stmt);
+            }
+        }
+        if bb == via.0 {
+            if m.steps.iter().any(|(&p, s)| {
+                s.uses.contains(&h)
+                    && operand(s, "Drop") != Some(h)
+                    && !b.fake_reads.contains(&p)
+                    && reaches(g, o.start.at.0, p.0, None)
+            }) {
+                return None;
+            }
+            return Some(format!(
+                "{} -> {:?} -> {} -> {}",
+                m.steps[&l.at].stmt,
+                replacement?,
+                read?,
+                fmt(via)
+            ));
+        }
+        let [next] = succ.as_slice() else { return None };
+        bb = next.0;
+    }
+    None
+}
+
 pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
     use Verdict::*;
     let b = g.b;
     let k = c.subject.loan.unwrap();
     let h = c.subject.binding;
     let Some(loan) = b.borrows.get(&k) else {
+        if let ("borrow.last_holder", [o]) = (c.template.as_str(), obs) {
+            if r.qualifier.is_empty() && g.valid(o) {
+                if let Some(proof) = caller_copy(g, h, o, &r.text) {
+                    return Pass(proof);
+                }
+            }
+        }
+        if let ("borrow.stops", [o]) = (c.template.as_str(), obs) {
+            if r.qualifier.is_empty() {
+                if let Some(proof) = exposed_constant(g, h, o, &r.text) {
+                    return Pass(proof);
+                }
+            }
+        }
         return empty_stop(g, c, obs, r).map(Fail).unwrap_or(Skip("synthetic loan"));
     };
     if c.subject.issue.as_deref().and_then(witness::loc) != Some(loan.at) || !b.issued.contains(&(k, loan.at)) {
@@ -721,6 +1407,13 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     };
     let issue = loan.at;
     let dest = operand(&b.mir.steps[&issue], "Store");
+    if c.template == "borrow.end" {
+        for o in obs {
+            if let Some(proof) = impossible_release(g, issue, o) {
+                return Fail(format!("infeasible prior issue at {}: {proof}", fmt(issue)));
+            }
+        }
+    }
     if let ("borrow.end", [o]) = (c.template.as_str(), obs) {
         if let Some(name) = r
             .text
@@ -747,6 +1440,40 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let dead_note = c.template == "borrow.already_over";
     let stroke = c.template == "borrow.in_use";
     let received = c.template == "borrow.received";
+    if let [o] = obs {
+        if r.qualifier.is_empty() {
+            let extra = match c.template.as_str() {
+                "borrow.origin" if h == base && o.start.at == issue => some_capture(g, issue, base, &r.text),
+                "borrow.end" if h == base && r.text.contains("last use of the replacement value in ") => {
+                    // A valid end by itself cannot certify the replacement or its holder.
+                    return replacement_use(g, o, k, base, &r.text)
+                        .map(Pass)
+                        .unwrap_or(Skip("unproven replacement use"));
+                }
+                "borrow.other_path" => sibling_read(g, o, k, h, &r.text),
+                "borrow.stops" => projected_stop(g, o, k, h, &r.text),
+                _ => None,
+            };
+            if let Some(proof) = extra {
+                return Pass(proof);
+            }
+        }
+        if stroke && h == base && r.qualifier.is_empty() {
+            if let Some(proof) = holder_span(g, o, base, k, &r.text) {
+                return Pass(proof);
+            }
+        }
+        if matches!(c.template.as_str(), "borrow.end" | "borrow.held") {
+            if let Some(proof) = possible_source(g, o, h, k, r) {
+                return Pass(proof);
+            }
+        }
+        if h == base && c.template == "borrow.end" && r.qualifier.is_empty() {
+            if let Some(v) = reserved_field(g, base, o, &r.text) {
+                return v;
+            }
+        }
+    }
     if c.template == "borrow.other_path" {
         return Skip("sibling span requires reborrow flow");
     }
@@ -936,13 +1663,28 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     // An alternative-specific statement applies just at that issue,
     // not on the sibling which assigns the other projection. Verify the
     // printed tuple field against the actual typed borrow operand.
-    if r.text.contains(" in this alternative") && (matching || r.qualifier.is_empty()) {
+    if r.text.contains(" in this alternative")
+        && matches!(r.qualifier.as_str(), "On the If path" | "On the Else path")
+        && g.switches.len() == 1
+        && g.switches.values().all(|sw| {
+            sw.boolean
+                && sw
+                    .target(u32::from(r.qualifier == "On the If path"))
+                    .is_some_and(|bb| reaches(g, bb, issue.0, None))
+        })
+    {
+        return Fail(format!("arm already identified by {} at {}", r.qualifier, fmt(issue)));
+    }
+    if (r.text.contains(" in this alternative") || r.text.contains(" when field "))
+        && (matching || r.qualifier.is_empty())
+    {
         let siblings = sibling_origins(g, issue);
+        let condition = option_condition(g, base, issue);
         let line = r
             .text
             .strip_prefix(&format!("{}: ", r.qualifier))
             .unwrap_or(&r.text)
-            .replace(" in this alternative", "");
+            .replace(condition.as_deref().unwrap_or(" in this alternative"), "");
         if siblings.is_empty() || !obs.iter().all(|o| o.start.at == issue) {
             return Skip("unresolved projection alternatives");
         }
@@ -962,6 +1704,18 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         let Some(who) = dest.and_then(|d| b.mir.names.get(&d)) else {
             return Skip("unknown alternative binding");
         };
+        if p.contains(" as Some)") {
+            let Some(expected) = condition else {
+                return Skip("unresolved tuple tests");
+            };
+            if !r.text.contains(&expected) || line.contains(" when field ") || line.contains(" in this alternative") {
+                return Fail(format!(
+                    "ambiguous projection at {}: {} requires{expected}",
+                    fmt(issue),
+                    src.stmt
+                ));
+            }
+        }
         let ok = if received {
             dest == Some(h)
                 && line.starts_with(&format!(
@@ -1036,6 +1790,12 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             };
             let to = o.start.at.0;
 
+            if let Some(sw) = g.switches.get(&from).filter(|s| s.boolean && !s.source.is_empty()) {
+                if (0..=1).any(|n| sw.target(n) == Some(to) && r.qualifier == format!("If {} is {}", sw.source, n == 1))
+                {
+                    return true;
+                }
+            }
             match r.qualifier.as_str() {
                 "If the loop's iterator is exhausted" => {
                     b.mir.steps[&from].stmt.starts_with("falseEdge")
@@ -1087,6 +1847,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 _ => false,
             }
         };
+        if let ("borrow.last_holder", [o]) = (c.template.as_str(), obs) {
+            if let Some(guard) = guarded_arm(g, o, &r.qualifier) {
+                return Some(guard);
+            }
+        }
         if obs.iter().all(on_edge) {
             return Some(Scope::default());
         }
@@ -1158,6 +1923,41 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     } else {
         text
     };
+    let scoped_end = text.starts_with("The ")
+        && text.contains(" borrow of ")
+        && text.ends_with("ends here; that loan no longer restricts access");
+    // An unqualified, named end also needs a unique site. A different
+    // mandatory issue of the same place and kind exiting on the same
+    // edge would otherwise be indistinguishable on this dot.
+    if let [o] = obs {
+        if let Some(via) = o
+            .start
+            .via
+            .filter(|via| scoped_end && !r.text.contains(" made at ") && !reaches(g, 0, via.0, Some(issue.0)))
+        {
+            let place = |s: &Step| s.operands.iter().find(|(_, r, _)| r.ends_with("Borrow")).cloned();
+            if let Some(other) = b.borrows.iter().find_map(|(&other, l)| {
+                (l.at != issue
+                    && l.at.0 == issue.0 // only co-issued sites in the same straight-line block
+                    && l.base == Some(base)
+                    && b.holders(k).contains(&h)
+                    && b.holders(other).contains(&h)
+                    && place(&b.mir.steps[&l.at]) == place(&b.mir.steps[&issue])
+                    && b.mir.steps[&l.at].written != b.mir.steps[&issue].written
+                    && !reaches(g, 0, via.0, Some(l.at.0))
+                    && b.regions
+                        .get(&l.region)
+                        .is_some_and(|rs| rs.contains(&via) && !rs.contains(&o.start.at)))
+                .then_some(l)
+            }) {
+                return Fail(format!(
+                    "indistinguishable releases at {} and {}",
+                    fmt(issue),
+                    fmt(other.at)
+                ));
+            }
+        }
+    }
     let tracking = c.template == "borrow.end"
         && text
             .strip_prefix("The borrow checker no longer tracks the ")
@@ -1258,13 +2058,16 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let call_end = text.starts_with("This is the end of the borrow ") && text.ends_with(" took");
     let call_history = text.starts_with("this was the borrow ") || text.starts_with("This was the borrow ");
     let preparing = text == "The temporary borrow used to prepare the argument ends here";
-    let until = b
-        .mir
-        .names
-        .get(&h)
-        .is_some_and(|name| text.ends_with(&format!(" until {name}'s last use here")))
-        && (text.starts_with("The borrow checker tracks the immutable borrow of ") && explicit
-            || text.starts_with("The borrow checker tracks this borrow until "));
+    let current = b.mir.names.get(&h).is_some_and(|n| {
+        text == format!("The borrow checker tracks this borrow until the last use of the current reference in {n} here")
+    });
+    let until = current
+        || b.mir
+            .names
+            .get(&h)
+            .is_some_and(|name| text.ends_with(&format!(" until {name}'s last use here")))
+            && (text.starts_with("The borrow checker tracks the immutable borrow of ") && explicit
+                || text.starts_with("The borrow checker tracks this borrow until "));
     let ok = match c.template.as_str() {
         "borrow.chain_origin" | "borrow.already_over" | "borrow.in_use" => true,
         "borrow.received" => text.contains(" borrows ") && text.contains("temporary created by"),
@@ -1474,6 +2277,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             };
             for (&at, s) in b.mir.steps.range((bb, 0)..=*term) {
                 let incoming = if at.1 == 0 { via } else { Some((bb, at.1 - 1)) };
+                let live_before = v.live;
                 v.live &= region.contains(&at);
                 if at == start.at && start.via.is_none_or(|p| incoming == Some(p)) && v.outcome.is_none() {
                     // The release is evaluated on arrival, before the next instruction.
@@ -1526,6 +2330,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                             // case require an independent NLL boundary proof.
                             "guard not taken"
                         }
+                        "borrow.end" if scoped_end && v.issued && !live_before => "loan expired before join",
                         "borrow.end" if until && !v.used => return Skip("tracking without read"),
                         "borrow.end" if call_end && before_call && v.issued => "coercion loan ended before call",
                         _ if holder && v.escaped => return Skip("possible callee retarget through &mut"),
@@ -1669,6 +2474,19 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         v.outcome = Some("holder used later");
                         v.last_store = Some(at);
                     }
+                }
+                // Last use of the variable is stronger than last use of
+                // this reference. Look beyond a reassignment of the slot.
+                if until
+                    && !current
+                    && text.starts_with("The borrow checker tracks this borrow until ")
+                    && v.closed
+                    && v.outcome == Some("")
+                    && s.uses.contains(&h)
+                    && !b.fake_reads.contains(&at)
+                {
+                    v.outcome = Some("holder reused with another reference");
+                    v.last_store = Some(at);
                 }
                 if s.defs.contains(&h) || s.stmt == dead {
                     v.closed |= v.outcome.is_some();

@@ -92,6 +92,18 @@ impl rustc_driver::Callbacks for Dump {
                                 }
                                 _ => {}
                             }
+                            // Establish Range by compiler identity before
+                            // exporting integer bits for the loop checker.
+                            if let Rvalue::Aggregate(kind, items) = &boxed.1
+                                && let AggregateKind::Adt(id, ..) = **kind
+                                && Some(id) == tcx.lang_items().range_struct()
+                                && let [Operand::Constant(lo), Operand::Constant(hi)] = items.raw.as_slice()
+                                && lo.const_.ty().is_integral()
+                                && let Some(a) = lo.const_.try_to_scalar_int()
+                                && let Some(b) = hi.const_.try_to_scalar_int()
+                            {
+                                writeln!(p.0, "G {} {i} {} {}", bb.index(), a.to_bits_unchecked(), b.to_bits_unchecked()).unwrap();
+                            }
                             // Scalar assignments and enum constructors. Record
                             // the actual discriminant, not the variant ordinal.
                             let value = match &boxed.1 {

@@ -66,6 +66,7 @@ pub struct Mir {
 pub struct Step {
     pub stmt: String,
     pub value: Option<u128>,
+    pub range: Option<(u128, u128)>,
     pub flag: String,
     pub fields: Vec<(u32, u32)>,
     pub written: Option<String>,
@@ -115,6 +116,7 @@ impl Mir {
                     "A" => s.fields.push((num(f.next().unwrap()), num(f.next().unwrap()))),
                     "L" => s.written = Some(rest(f)),
                     "J" => s.projection = Some((num(f.next().unwrap()), rest(f))),
+                    "G" => s.range = Some((f.next().unwrap().parse().unwrap(), f.next().unwrap().parse().unwrap())),
                     "C" => s.value = f.next().unwrap().parse().ok(),
                     "M" => s.stmt = rest(f),
                     "P" => {
