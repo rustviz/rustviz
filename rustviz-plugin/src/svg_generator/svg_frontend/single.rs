@@ -4587,6 +4587,16 @@ fn slot_reason(body: &SingleBody, at: Location, issue: Location, h: &crate::fact
     let name = |l| body.model.place_wording(&PlaceId::local(l)).map(styled_name_html);
     for r in &body.flow.references.replacements {
         if !h.projection.is_empty() || !body.model.exec_order.dominates(r.call, at) { continue; }
+        // The two slots can escape independently. Keep the proven
+        // store even if the other slot may have changed through an alias.
+        let local = h.id().local;
+        if (local == r.untouched && !r.original_stable) || (local == r.slot && !r.slot_stable) {
+            let mut reason = format!("The borrow checker tracks this borrow until here, even if the reference in {} has changed.", name(local)?);
+            if r.slot_stable && !held && [r.before.0, r.after.0].contains(&issue) {
+                reason.push_str(&format!(" {} now points to {}, which points to {}.", name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
+            }
+            return Some(reason);
+        }
         if held && h.id().local == r.slot && issue == r.before.0 {
             return Some(format!("{} held this borrow through {} before the call.", name(r.slot)?, name(r.before.1)?));
         }
@@ -4594,6 +4604,9 @@ fn slot_reason(body: &SingleBody, at: Location, issue: Location, h: &crate::fact
             return Some(format!("{} uses its own borrow of {} for the last time here.", name(r.untouched)?, name(r.original.1)?));
         }
         if !held && h.id().local == r.untouched && (issue == r.before.0 || issue == r.after.0) {
+            if !r.slot_stable {
+                return Some(format!("{} still points to {}. The borrow checker tracks this borrow until here.", name(r.untouched)?, name(r.original.1)?));
+            }
             return Some(format!("{} still points to {}. {} now points to {}, which points to {}.",
                 name(r.untouched)?, name(r.original.1)?, name(r.slot)?, name(r.after.1)?, name(r.after.2)?));
         }
@@ -4653,6 +4666,21 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                 s.place.local == h.local && s.place.projection.iter().any(|p| matches!(p,
                     crate::facts::schema::EndProjection::ConstantIndex { .. } | crate::facts::schema::EndProjection::Index(_))))) =>
                 format!("The borrow checker keeps this borrow live through the last use of the current value of {}.", shown_holder(&h.name)),
+            // Reading a sibling keeps the aggregate's loans live. It
+            // need not read this reference. An uncertain return has the
+            // same distinction between a possible loan and a runtime use.
+            None if body.flow.references.uncertain_result(&body.model, &h.id(), end.occurrence.at)
+                || h.projection.is_empty() && body.flow.copied_value(h.id().local)
+                    && end.why.iter().any(|w| matches!(w, EndWhy::TupleWhole(field, _, _) if field.local == h.local)) => {
+                let selected = end.why.iter().any(|w| matches!(w,
+                    EndWhy::TupleWhole(field, _, _) if field.local == h.local
+                        && end.holders.iter().any(|x| x.place == *field && x.carried_on_some_paths)));
+                if selected {
+                    format!("If this borrow is selected, the borrow checker tracks it until {}'s last use here.", shown_holder(&h.name))
+                } else {
+                    format!("The borrow checker tracks this borrow until {}'s last use here.", shown_holder(&h.name))
+                }
+            }
             // (r57k2 B1: a holder whose value here carries this loan on
             // some paths only, `let mut r = &t; if c { r = &s; }`: it uses
             // the borrow on those paths. On the others the borrow checker
@@ -4676,6 +4704,10 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         // derived from this borrow, not the borrow, whose kind can differ.)
         EndWhy::Unused(h) if table.loan(body.function, end.loan).is_some_and(|l| !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id())) =>
             format!("{} isn't used while it holds a reference derived from this borrow, so the borrow ends right away.", shown_holder(&h.name)),
+        EndWhy::Unused(h) if table.loan(body.function, end.loan).is_some_and(|l|
+            !h.projection.is_empty() && l.via_call.contains(&h.id())
+            && l.issue.is_some_and(|issue| body.flow.installs_call_loan(end.occurrence.at, issue))) =>
+            format!("No one reads the new reference in {}, so this borrow ends here.", shown_holder(&h.name)),
         EndWhy::Unused(h) => format!("{} isn't used while it holds this borrow, so the borrow ends right away.", shown_holder(&h.name)),
         EndWhy::Replaced(h) => format!("{} is given another reference here, and nothing uses this borrow after that, so it ends.", shown_holder(&h.name)),
         EndWhy::Overwritten(h) => format!("Assigning {} ends this borrow of {}: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
@@ -4703,6 +4735,11 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         // (fubatch2 item 2: NLL keeps the loan while any part of the tuple
         // is used, not only the field that holds it.)
         // (hfix1 C1: a struct's or array's field the same way.)
+        EndWhy::TupleWhole(h, tuple, is_tuple) if body.flow.copied_value(h.id().local)
+            && end.why.iter().any(|w| matches!(w, EndWhy::LastUse(p, _) if p.local == h.local && p.projection.is_empty()))
+            && !column.iter().any(|p| p.local == h.id().local) =>
+            format!("Reading another field can keep this borrow live because the borrow checker tracks {}{} as a whole.",
+                if *is_tuple { "the tuple " } else { "" }, styled_name_html(tuple)),
         EndWhy::TupleWhole(h, tuple, is_tuple) => format!("{} borrow checker keeps this borrow while {t} is in use, because it tracks {}{t} as a whole.",
             if end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths) { "If this borrow is selected, the" } else { "The" },
             if *is_tuple { "the tuple " } else { "" }, t = styled_name_html(tuple)),

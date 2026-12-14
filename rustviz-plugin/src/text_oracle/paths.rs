@@ -185,6 +185,7 @@ impl Switch {
 
 pub(super) struct Graph<'a> {
     b: &'a Body,
+    bodies: &'a [Body],
     owners: Option<owner::Owners>,
     switches: BTreeMap<Loc, Switch>,
     panic_exits: BTreeSet<Loc>,
@@ -192,7 +193,7 @@ pub(super) struct Graph<'a> {
     edges: BTreeMap<u32, (Loc, Vec<Loc>)>,
 }
 impl<'a> Graph<'a> {
-    pub fn new(b: &'a Body) -> Self {
+    pub fn new(b: &'a Body, bodies: &'a [Body]) -> Self {
         let constants = constants(&b.mir);
         let mut edges = BTreeMap::new();
         let mut switches = BTreeMap::new();
@@ -250,6 +251,7 @@ impl<'a> Graph<'a> {
         }
         Self {
             b,
+            bodies,
             owners: owner::Owners::new(&b.mir,&edges,&stable),
             edges,
             switches,

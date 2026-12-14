@@ -4539,6 +4539,10 @@ impl<'a> Ctx<'a> {
             // reads its reference later.)
             EndReason::HolderStopsUsing if holder.lent_itself_after => push_end_plain(&mut end_lines,
                 format!("{n} still holds {what}, and a borrow of {n} still in use can reach that reference through {n}; the borrow continues.")),
+            // The initial reference may have been replaced through
+            // an alias. Report its continuing restriction below.
+            EndReason::HolderStopsUsing if info.and_then(|i| i.issue)
+                .is_some_and(|issue| self.body.flow.exposed_input(&holder.place.id(), issue)) => {}
             EndReason::HolderStopsUsing => push_end_kind(&mut end_lines,
                 format!("{n} stops using {what}; {}.", goes_on(end).unwrap_or_else(|| "the borrow continues".to_owned())),
                 StmtKind::HolderStopsRef { holder: name.clone() }),
@@ -5408,7 +5412,7 @@ impl<'a> Ctx<'a> {
                 let order = &self.body.model.exec_order;
                 let zero_visits = info.and_then(|i| i.issue).is_some_and(|issue|
                     order.loops.iter().any(|lp| order.before_loop(lp.head, issue)
-                        && order.in_loop(lp.head, end.occurrence.at)
+                        && lp.entry_bypass == Some(end.occurrence.at)
                         && end.occurrence.successor.is_some_and(|to| order.in_loop(lp.head, to) && !order.dominates(to, end.occurrence.at))
                         && end.why.iter().any(|w| matches!(w, EndWhy::Dead(h) if !h.projection.is_empty()))));
                 push_end_plain(&mut end_lines, match whose.as_slice() {
@@ -5599,7 +5603,10 @@ impl<'a> Ctx<'a> {
                         lmeta.kind = StmtKind::Plain;
                     } else if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        if some_paths || alternatives && text.contains("the mutable borrow it relies on ends")
+                        if plain_end.contains(text) && holder.is_some_and(|h|
+                            self.body.flow.references.uncertain_result(&self.body.model, &h.place.id(), end.occurrence.at)) {
+                            *text = format!("The borrow checker no longer tracks the {kind}borrow of {lender} through {n}");
+                        } else if some_paths || alternatives && text.contains("the mutable borrow it relies on ends")
                             && (self.rap.is_ref() || holder.is_some_and(|h| self.table.option_ref_copy(self.body.function, &h.place.id(), Some(end.row)) == Some(true))) {
                             if text.contains("the mutable borrow it relies on ends") {
                                 *text = format!("On paths where {n}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here because the reference is no longer used");

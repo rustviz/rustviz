@@ -65096,7 +65096,8 @@ fn single_release_occurrences_use_the_exact_edge() {
     // (hfix1 C1: `read(copy.1)` at L22 keeps the loan copy.0 holds live,
     // rustc tracking the tuple copy as a whole: not "ended after copy.0's
     // last use at L21".)
-    assert!(text.contains("copy uses this borrow for the last time here"), "{text}");
+    assert!(text.contains("borrow checker tracks this borrow until copy's last use here"), "{text}");
+    assert!(!text.contains("copy uses this borrow for the last time here"), "{text}");
     assert!(!text.contains("ended after copy.0's last use at L21"), "{text}");
     assert!(!rv_elements(&svg, "copy.0>a@L22:").iter().any(|(id, ..)| id.contains(":arrow:")), "a sibling field cannot keep this holder alive");
     // Removing sibling-cell fallback must not let an older uninitialized
@@ -71582,7 +71583,7 @@ fn d46_statements_have_a_home_in_their_function_on_their_row() {
 /// reasons says in each reason which borrow it is about. At L80 of
 /// `call_rhs`, `h.r = longest(&t, &s)` ends the borrows of s and t made at
 /// L78 (h.r is given another reference and h isn't used after) and the new
-/// ones made at L80 (h.r isn't used while it holds them). gd2 stated both
+/// ones made at L80 (nothing reads the new h.r). gd2 stated both
 /// reasons with "this borrow" and no loan, so neither said which.
 /// (rustc: `probes/loan_ends/ok.rs` mutates s and t right after the
 /// assignment; `bad.rs`, reading h.r after it, is E0502.)
@@ -71592,8 +71593,8 @@ fn into_one_dot_ending_several_loans_names_each_loan() {
     check_review_tip(&svg, "h@L80:dot:", &[
         "For the shared borrow of s made at L78: h.r is given another reference here",
         "For the shared borrow of t made at L78: h.r is given another reference here",
-        "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow",
-        "For the shared borrow of s made at L80: h.r isn't used while it holds this borrow",
+        "For the shared borrow of t made at L80: no one reads the new reference in h.r",
+        "For the shared borrow of s made at L80: no one reads the new reference in h.r",
     ], &[]);
     // (Every holder dot that ends several loans so: each reason names its
     // borrow. A lender's dot that ends one loan, s@L21, has one borrow.)
@@ -71601,7 +71602,7 @@ fn into_one_dot_ending_several_loans_names_each_loan() {
         let doc = roxmltree::Document::parse(&svg).unwrap();
         for n in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && matches!(n.attribute("data-rv-var"), Some("h" | "h.r"))) {
             let lines: Vec<String> = n.attribute("data-tooltip-text").unwrap_or("").split("<br>").map(common::contract::clean).collect();
-            let reasons: Vec<&String> = lines.iter().filter(|l| l.contains("is given another reference here, and nothing uses this borrow") || l.contains("isn't used while it holds this borrow")).collect();
+            let reasons: Vec<&String> = lines.iter().filter(|l| l.contains("is given another reference here, and nothing uses this borrow") || l.contains("isn't used while it holds this borrow") || l.contains("no one reads the new reference")).collect();
             if reasons.len() < 2 { continue; }
             for line in reasons {
                 assert!(line.trim_start_matches("• ").starts_with("For the "), "{}: a reason that doesn't say which borrow: {line}", n.attribute("data-rv-id").unwrap_or(""));
@@ -77380,7 +77381,7 @@ fn trim1_drops_redundant_for_the_borrow_prefixes() {
     // (also covered by into_one_dot_ending_several_loans_names_each_loan).
     cn2_pin("known_bugs/1604_field_two_lender_repoint", "h@L80:dot",
         &["For the shared borrow of s made at L78: h.r is given another reference here",
-          "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow"],
+          "For the shared borrow of t made at L80: no one reads the new reference in h.r"],
         &[]);
 }
 
@@ -78835,7 +78836,7 @@ fn txfix16_k3_an_overwritten_field_does_not_use_the_old_loan() {
     // (A loan stored into the field on the end's own mark, with h unused
     // after it, still ends right away: `h.r = longest(&s2, &s)`.)
     txfix16_pin("edition2024/progen_1968_6607_field_release_on_sibling_leg", "s@L15:dot",
-        &["h.r isn't used while it holds this borrow, so the borrow ends right away"], &["single lifetime"]);
+        &["No one reads the new reference in h.r, so this borrow ends here"], &["single lifetime"]);
     // (Nor one that q's region keeps after h's last use: `h.r = &b; let q =
     // h.r; h.r = &c; read(h.r); read(q);` ends a's loan at `read(q)`, L85.)
     txfix16_pin("repoint_review", "a@b17_p8@L85:dot", &["a's resource is no longer immutably borrowed"], &["single lifetime"]);
@@ -81554,3 +81555,36 @@ fn merge_partial_ends() {
         }
     }
 }
+
+// The store through &mut x installs &t. The length comparison is 1 > 3,
+// so printing h.r produces "abc". The checker still tracks both inputs.
+review_pin!(proof_argument_alias, "proof_argument_alias", "h.r@L14:dot:",
+    ["possible sources for h.r", "borrow checker keeps", "borrowed while h.r is in use"],
+    ["returns the first argument", "returns the second argument"]);
+// (*_7) = move _14 installs &b after the call, before ptr::eq.
+review_pin!(proof_slot_alias, "proof_slot_alias", "a@L15:dot:",
+    ["On the path inside this macro invocation that panics", "borrow checker", "second now points to q, which points to b", "second held this borrow through init before the call"],
+    ["first still points to a", "first uses its own borrow", "first uses this borrow"]);
+// Both successors of the inner test run AddWithOverflow before testing i > 2.
+review_pin!(proof_loop_exit, "proof_loop_exit", "a@L8:dot:",
+    ["If hold.r held this borrow", "until the paths join"], ["zero iterations"]);
+// _7 and _11 both borrow *_2. Only _7 feeds the returned field at index 0.
+review_pin!(proof_reborrow_issues, "proof_reborrow_issues", "d8@L11:dot:",
+    ["L10:C18: d8.a uses this borrow", "read of d8.a uses the other argument's reference"],
+    ["L10:C23: d8.a uses this borrow"]);
+
+// No field read follows the assignment. Each fresh loan is a candidate,
+// even when a literal comparison resolves the actual return.
+review_pin!(proof_unused_known, "edition2024/progen_1968_6607_field_release_on_sibling_leg", "h.r@L15:dot:",
+    ["no one reads the new reference in h.r", "longest returns the second argument"],
+    ["while it holds this borrow"]);
+review_pin!(proof_unused_unknown, "known_bugs/1604_field_two_lender_repoint", "h.r@L80:dot:",
+    ["no one reads the new reference in h.r", "possible sources for h.r"],
+    ["while it holds this borrow"]);
+// Both &(*(_19.1)) and &(*(_13.1)) read the borrow of c.
+review_pin!(proof_selected_branch, "aggregate_hold_end_1941", "a@L86:dot:",
+    ["If this borrow is selected", "until copy's last use here", "tracks the tuple copy as a whole"],
+    ["copy uses this borrow"]);
+review_pin!(proof_selected_overwrite, "aggregate_hold_end_1941", "a@L104:dot:",
+    ["If this borrow is selected", "until copy's last use here", "tracks the tuple copy as a whole"],
+    ["copy uses this borrow"]);

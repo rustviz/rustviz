@@ -698,6 +698,10 @@ fn qualify_and_record_boundary_dot<'a>(
                     let arg = if *i == 0 { "first" } else { "second" };
                     Some(format!("Here {} returns the {arg} argument, {}", styled_name_html(callee), styled_name_html(&format!("&{name}"))))
                 });
+            let candidates = b.at.is_some_and(|store| body.flow.references.uncertain_stores.contains_key(&store));
+            let title = if candidates && lenders.len() == 2 {
+                format!("The borrow checker considers {} possible sources for {}", lenders.iter().cloned().collect::<Vec<_>>().join(" and "), styled_name_html(rap.name()))
+            } else { title };
             slot_store.push((choice.unwrap_or(title), meta));
         }
         let reference_store = body.writes.iter().any(|(w, _)|

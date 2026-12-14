@@ -5,7 +5,37 @@ use crate::facts::{
     direct_holders,
     draw_model::release_ends::stored_once,
 };
+use rustc_middle::mir::visit::{PlaceContext, Visitor};
 use rustc_span::sym;
+
+// Prove that the only writable address of the slot follows the closed
+// chain &mut slot -> &mut *pointer -> call. Reject even a potential
+// escape of either pointer. Reading *slot (e.g. ptr::eq) addresses the
+// referent, not the reference stored in the slot.
+struct SlotUses {
+    slot: Local,
+    borrow: Location,
+    pointer: Local,
+    reborrow: Location,
+    arg: Local,
+    call: Location,
+    stable: bool,
+}
+
+impl<'tcx> Visitor<'tcx> for SlotUses {
+    fn visit_place(&mut self, p: &Place<'tcx>, cx: PlaceContext, at: Location) {
+        if !cx.is_use() {
+            return;
+        }
+        if p.local == self.pointer {
+            self.stable &= at == self.borrow || at == self.reborrow;
+        } else if p.local == self.arg {
+            self.stable &= at == self.reborrow || at == self.call;
+        } else if p.as_local() == Some(self.slot) && !cx.is_place_assignment() {
+            self.stable &= at == self.borrow || !(cx.is_mutating_use() || cx.is_address_of());
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct References {
@@ -13,10 +43,16 @@ pub(crate) struct References {
     pub other_input: BTreeSet<(PlaceId, Location)>,
     pub selections: BTreeMap<Location, (String, usize, Local)>,
     pub replacements: Vec<Replacement>,
+    // A mutable alias can supply a different input. Neither the result
+    // nor its later read identifies which argument loan was installed.
+    unstable_inputs: BTreeSet<Local>,
+    pub uncertain_stores: BTreeMap<Location, PlaceId>,
 }
 
 pub(crate) struct Replacement {
     pub call: Location,
+    pub original_stable: bool,
+    pub slot_stable: bool,
     pub untouched: Local,
     pub original: (Location, Local),
     pub slot: Local,
@@ -24,7 +60,33 @@ pub(crate) struct Replacement {
     pub after: (Location, Local, Local),
 }
 
+impl References {
+    pub(crate) fn uncertain_result(&self, m: &BodyModel, holder: &PlaceId, at: Location) -> bool {
+        self.uncertain_stores.iter().any(|(&store, p)| {
+            p.local == holder.local
+                && (holder.projection.is_empty() || p == holder)
+                && m.exec_order.dominates(store, at)
+        })
+    }
+}
+
 impl Operands {
+    // After an indirect reassignment, the initial loan may still be
+    // live in the region without being the reference the holder uses.
+    pub(crate) fn exposed_input(&self, p: &PlaceId, issue: Location) -> bool {
+        self.references.unstable_inputs.contains(&p.local)
+            && self.get(&issue).and_then(|e| e.dest.as_ref()) == Some(p)
+    }
+
+    pub(crate) fn copied_value(&self, local: Local) -> bool {
+        self.unique(local).is_some_and(|at| {
+            let e = &self[&at];
+            !e.call
+                && e.aggregate.is_none()
+                && matches!(e.inputs.as_slice(), [(_, _, Kind::Copy, _)])
+        })
+    }
+
     // Look through shared reborrows and the standard String -> str coercion.
     // Keep the issue, even when two arguments point at exactly the same place.
     fn argument<'tcx>(
@@ -32,9 +94,18 @@ impl Operands {
         tcx: TyCtxt<'tcx>,
         b: &Body<'tcx>,
         mut local: Local,
-    ) -> Option<(Location, PlaceId)> {
+        unstable: &mut BTreeSet<Local>,
+    ) -> Option<(BTreeSet<Location>, PlaceId)> {
+        let mut issues = BTreeSet::new();
         let mut seen = BTreeSet::new();
         while seen.insert(local) {
+            // A single definition does not exclude a later store through
+            // &mut local (including a store in another function). Require
+            // this separately at *every* step, including coercion inputs.
+            if !stored_once(b, local) {
+                unstable.insert(local);
+                return None;
+            }
             let at = self.unique(local)?;
             if let Some(arg) = direct_holders::std_deref_argument(tcx, b, at) {
                 local = arg.as_local()?;
@@ -43,8 +114,9 @@ impl Operands {
             let [(_, p, Kind::Shared, _)] = self[&at].inputs.as_slice() else {
                 return None;
             };
+            issues.insert(at);
             if p.projection != [EndProjection::Deref] || p.local.index() <= b.arg_count {
-                return Some((at, p.clone()));
+                return Some((issues, p.clone()));
             }
             local = p.local;
         }
@@ -82,7 +154,6 @@ impl Operands {
             }
             let at = b.terminator_loc(block);
 
-            let arg = |i: usize| self.argument(tcx, b, args.get(i)?.node.place()?.as_local()?);
             if args.len() == 3
                 && args
                     .iter()
@@ -100,7 +171,28 @@ impl Operands {
             if args.len() != 2 || !args.iter().all(|a| a.node.ty(b, tcx).is_ref()) {
                 continue;
             }
+            let mut unstable = BTreeSet::new();
+            let mut arg = |i: usize| {
+                self.argument(
+                    tcx,
+                    b,
+                    args.get(i)?.node.place()?.as_local()?,
+                    &mut unstable,
+                )
+            };
             let (Some(x), Some(y)) = (arg(0), arg(1)) else {
+                if b.local_decls[dst].ty.is_ref()
+                    && args.iter().all(|a| !a.node.ty(b, tcx).is_mutable_ptr())
+                {
+                    for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
+                        if self.installed_call(store) == Some(at) {
+                            if let Some(p) = &e.dest {
+                                out.unstable_inputs.extend(&unstable);
+                                out.uncertain_stores.insert(store, p.clone());
+                            }
+                        }
+                    }
+                }
                 continue;
             };
 
@@ -111,7 +203,7 @@ impl Operands {
                         (tcx.item_name(def).to_string(), i, [&x.1, &y.1][i].local),
                     );
                 }
-            } else if x.0 != y.0 && x.1 == y.1 && stored_once(b, dst) {
+            } else if x.1 == y.1 && stored_once(b, dst) {
                 let fields: BTreeSet<_> = self
                     .values()
                     .flat_map(|e| &e.inputs)
@@ -136,7 +228,12 @@ impl Operands {
                         {
                             continue;
                         }
-                        out.other_input.insert((p.clone(), [y.0, x.0][*index]));
+                        // Exclude the common suffix: a shared ancestor
+                        // belongs to both inputs, the reborrows do not.
+                        let args = [&x.0, &y.0];
+                        for issue in args[1 - index].difference(args[*index]) {
+                            out.other_input.insert((p.clone(), *issue));
+                        }
                     }
                 }
             }
@@ -200,46 +297,60 @@ impl Operands {
                 .map(|a| a.1.local)
         };
         let slot = |i| {
-            let [(_, p, Kind::Mutable, _)] = self[&self.unique(argument(i)?)?].inputs.as_slice()
-            else {
+            let arg = argument(i)?;
+            let reborrow = self.unique(arg)?;
+            let [(_, p, Kind::Mutable, _)] = self[&reborrow].inputs.as_slice() else {
                 return None;
             };
             if p.projection != [EndProjection::Deref] {
                 return None;
             }
-            let [(_, q, Kind::Mutable, _)] = self[&self.unique(p.local)?].inputs.as_slice() else {
+            let borrow = self.unique(p.local)?;
+            let [(_, q, Kind::Mutable, _)] = self[&borrow].inputs.as_slice() else {
                 return None;
             };
-            if !q.projection.is_empty()
-                || q.local.index() <= b.arg_count
-                || self
-                    .values()
-                    .flat_map(|e| &e.inputs)
-                    .filter(|(_, a, k, _)| a == q && *k == Kind::Mutable)
-                    .count()
-                    != 1
-            {
+            if !q.projection.is_empty() || q.local.index() <= b.arg_count {
                 return None;
             }
-            Some(q.local)
+            let mut check = SlotUses {
+                slot: q.local,
+                borrow,
+                pointer: p.local,
+                reborrow,
+                arg,
+                call,
+                stable: true,
+            };
+            check.visit_body(b);
+            Some((q.local, check.stable))
         };
-        let shared = |l| {
-            let (at, p) = self.argument(tcx, b, l)?;
+        let direct = |l| {
+            let at = self.unique(l)?;
+            let [(_, p, Kind::Shared, _)] = self[&at].inputs.as_slice() else {
+                return None;
+            };
             p.projection.is_empty().then_some((at, p.local))
         };
-        let untouched = slot(other)?;
-        let slot = slot(dest)?;
-        let (_, q) = shared(argument(source)?)?;
-        let (issue, target) = shared(q)?;
-        let (_, init) = shared(slot)?;
-        let (before, _) = shared(init)?;
-        if !stored_once(b, init) || !stored_once(b, q) || slot == untouched {
+        let (untouched, first_stable) = slot(other)?;
+        let (slot, second_stable) = slot(dest)?;
+        let (_, src) = self.argument(tcx, b, argument(source)?, &mut BTreeSet::new())?;
+        let q = src.local;
+        let (issue, target) = direct(q)?;
+        let (_, init) = direct(slot)?;
+        let (before, _) = direct(init)?;
+        if !src.projection.is_empty()
+            || !stored_once(b, init)
+            || !stored_once(b, q)
+            || slot == untouched
+        {
             return None;
         }
         Some(Replacement {
             call,
+            original_stable: first_stable,
+            slot_stable: second_stable,
             untouched,
-            original: shared(untouched)?,
+            original: direct(untouched)?,
             slot,
             before: (before, init),
             after: (issue, q, target),

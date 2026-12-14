@@ -152,6 +152,14 @@ fn transfers<'tcx>(
                 operand(n, &arg.node, None);
             }
             if let Some((id, args)) = func.const_fn_def() {
+                if let Some(local) = id.as_local() {
+                    writeln!(out, "LOCAL {bb} {i} {}", local.local_def_index.as_u32()).unwrap();
+                }
+                if tcx.trait_of_assoc(id).is_some_and(|d| Some(d) == tcx.lang_items().deref_trait())
+                    && args.type_at(0).ty_adt_def().is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String))
+                {
+                    writeln!(out, "STRING_DEREF {bb} {i}").unwrap();
+                }
                 if tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter) {
                     let local = ty::Instance::try_resolve(
                         tcx,

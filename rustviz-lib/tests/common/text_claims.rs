@@ -69,7 +69,7 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
             let b = bodies.iter().find(|b| b.mir.id == Some(c.body));
             let verdict = if let Some(b) = b {
                 evaluate(
-                    graphs.entry(c.body).or_insert_with(|| paths::Graph::new(b)),
+                    graphs.entry(c.body).or_insert_with(|| paths::Graph::new(b, bodies)),
                     c,
                     &obs,
                     &r,

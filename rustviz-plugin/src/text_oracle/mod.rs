@@ -13,7 +13,7 @@ impl<'a> Checker<'a> {
         Self(
             bodies
                 .iter()
-                .filter_map(|b| Some((b.mir.id?, paths::Graph::new(b))))
+                .filter_map(|b| Some((b.mir.id?, paths::Graph::new(b, bodies))))
                 .collect(),
         )
     }

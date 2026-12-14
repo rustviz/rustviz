@@ -1409,6 +1409,62 @@ fn replacement_use(g: &Graph<'_>, o: &Obs, k: u32, base: u32, text: &str) -> Opt
     None
 }
 
+// "While it holds this borrow" requires evidence that this particular
+// loan reached the holder. Accept only a straight chain of local stores
+// within the issuing block. An opaque call or projected store cannot
+// certify the assignment. Check the region cut on the exact store edge.
+fn unused_reference(g: &Graph<'_>, k: u32, binding: u32, o: &Obs, text: &str) -> Option<String> {
+    let b = g.b;
+    let loan = &b.borrows[&k];
+    let region = &b.regions[&loan.region];
+    let store = o.start.via?;
+    if store.0 != loan.at.0 || store < loan.at || region.contains(&o.start.at) {
+        return None;
+    }
+    let mut prev = None;
+    for (&at, step) in b.mir.steps.range(loan.at..=store) {
+        let (dst, path, ty) = step.dest.as_ref()?;
+        let [input] = step.inputs.as_slice() else { return None };
+        if !region.contains(&at) || path != "_" || !matches!(ty.as_str(), "shared" | "mut") {
+            return None;
+        }
+        if let Some(src) = prev {
+            if input.local != src || !matches!((step.operation.as_str(), input.path.as_str()), ("ref", "_*") | ("use", "_")) {
+                return None;
+            }
+        } else if step.operation != "ref" {
+            return None;
+        }
+        prev = Some(*dst);
+    }
+    let holder = prev?;
+    if binding != holder && Some(binding) != loan.base { return None; }
+    let name = b.mir.names.get(&holder)?;
+    if text != format!("{name} isn't used while it holds this borrow, so the borrow ends right away.") {
+        return None;
+    }
+    // Check the value, not just the binding. Subsequent uses after
+    // a whole reassignment are uses of the next generation.
+    let mut todo = vec![o.start.at];
+    let mut seen = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) { continue; }
+        let s = b.mir.steps.get(&at)?;
+        if !b.fake_reads.contains(&at) && s.operands.iter().any(|(l, role, _)| {
+            *l == holder && !(role == "Store" && matches!(&s.dest, Some((_, p, _)) if p == "_"))
+        }) {
+            return None;
+        }
+        if !s.dest.as_ref().is_some_and(|(l, p, _)| *l == holder && p == "_") {
+            todo.extend(b.succ.get(&at).into_iter().flatten().copied());
+        }
+    }
+    Some(format!("{} -> {}: unused _{holder}, region ends before {}", b.mir.steps[&loan.at].stmt, b.mir.steps[&store].stmt, fmt(o.start.at)))
+}
+
+#[path = "counterexamples.rs"]
+mod counterexamples;
+
 pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
     use Verdict::*;
     let b = g.b;
@@ -1416,9 +1472,18 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let h = c.subject.binding;
     let Some(loan) = b.borrows.get(&k) else {
         if let ("borrow.last_holder", [o]) = (c.template.as_str(), obs) {
-            if r.qualifier.is_empty() && g.valid(o) {
-                if let Some(proof) = caller_copy(g, h, o, &r.text) {
-                    return Pass(proof);
+            if g.valid(o) {
+                if r.text.ends_with(" uses this borrow for the last time here.") {
+                    if let Some(proof) = c.subject.issue.as_deref().and_then(witness::loc)
+                        .and_then(|at| counterexamples::other_argument(g, h, at))
+                    {
+                        return Fail(proof);
+                    }
+                }
+                if r.qualifier.is_empty() {
+                    if let Some(proof) = caller_copy(g, h, o, &r.text) {
+                        return Pass(proof);
+                    }
                 }
             }
         }
@@ -1456,6 +1521,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         }
     }
     if let ("borrow.end", [o]) = (c.template.as_str(), obs) {
+        if r.qualifier.is_empty() && r.text.ends_with("so the borrow ends right away.") {
+            if let Some(proof) = unused_reference(g, k, h, o, &r.text) {
+                return Pass(proof);
+            }
+        }
         if let Some(name) = r
             .text
             .trim_end_matches('.')
@@ -2007,6 +2077,41 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             }
         }
     }
+    if let ("borrow.end", [o]) = (c.template.as_str(), obs) {
+        if text.starts_with("At loop exit the borrow checker still allows for zero iterations,") {
+            if let Some(proof) = counterexamples::rejoining_arms(g, o) {
+                return Fail(proof);
+            }
+        }
+    }
+    if h != base && dest != Some(h)
+        && (c.template == "borrow.last_holder" && text.ends_with(" uses this borrow for the last time here")
+            || c.template == "borrow.end" && text.contains("this is the borrow of "))
+        && counterexamples::installed_result(&b.mir, h)
+    {
+        if let Some(proof) = counterexamples::lost_issue(g, issue) {
+            return Fail(proof);
+        }
+        if counterexamples::unproven_input(&b.mir, issue, h) {
+            return Skip("unresolved call through reassigned reference");
+        }
+    }
+    if let ("borrow.last_holder", [o]) = (c.template.as_str(), obs) {
+        if let Some(proof) = counterexamples::changed_slot(g, o, h, text) {
+            return Fail(proof);
+        }
+        if text == format!("{slot} uses this borrow for the last time here")
+            && b.mir.names.get(&h).is_some_and(|n| n == slot)
+        {
+            if let Some(proof) = counterexamples::different_field(g, o, h, base) {
+                return Fail(proof);
+            }
+        }
+    }
+    // This statement is about tracking through the last use, not the
+    // loan selected at runtime. Keep the normal region and use checks.
+    let selected = c.template == "borrow.last_holder" && b.mir.names.get(&h).is_some_and(|n|
+        text == format!("If this borrow is selected, the borrow checker tracks it until {n}'s last use here"));
     let tracking = c.template == "borrow.end"
         && text
             .strip_prefix("The borrow checker no longer tracks the ")
@@ -2048,6 +2153,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         }
     }
     if guard.is_none()
+        && !selected
         && !stroke
         && (text.contains(", if ")
             || text.contains("the borrow checker tracks")
@@ -2111,7 +2217,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         text == format!("The borrow checker tracks this borrow until the last use of the current reference in {n} here")
             || r.text.ends_with(&format!(". The borrow checker kept it borrowed until the last use of the current reference in {n}, because the same lifetime also covered the earlier reference."))
     });
-    let until = current
+    let until = selected || current
         || b.mir
             .names
             .get(&h)

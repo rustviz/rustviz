@@ -311,7 +311,7 @@ fn staged_drop(c:bool,input:String) { let a=if c {let s=input;s} else {input}; d
         let c = &r.claims[0];
         let obs = witness::parse(&c.witness).unwrap();
         c.validate(&obs, kind).unwrap();
-        let verdict = paths::judge(&paths::Graph::new(b), c, &obs, &r, slot);
+        let verdict = paths::judge(&paths::Graph::new(b, std::slice::from_ref(b)), c, &obs, &r, slot);
         eprintln!("{name} {template} {at} to {stop}: {verdict:?}");
         assert!(matches!(
             (expected, verdict),
@@ -943,4 +943,69 @@ fn fam1d_replacement_generation() {
     record["text"] = json!(wrong);
     let result = run(src, &v, &panel(&v)).unwrap();
     assert_eq!(result.counts["borrow.end"].skips.get("unproven replacement use"), Some(&1));
+}
+
+#[test]
+fn selected_field_is_not_a_sibling_read() {
+    let src = include_str!("../../../../rustviz-plugin/tests/aggregate_hold_end_1941.rs");
+    // copy = pair; only pair.0 may have been changed. Both projections
+    // at the end read field 1, whose reference is &_4 (c).
+    for (body, name, local, read, next) in [
+        (14, "alternatives", 19, "bb9[4]", "bb9[5]"),
+        (15, "overwritten_field", 13, "bb7[4]", "bb7[5]"),
+    ] {
+        for (loan, base, issue) in [(0, 2, "bb3[2]"), (1, 3, "bb3[5]")] {
+            let v = loan_record(body, name, local, "copy", loan, base, issue, Some((read, next)),
+                "borrow.last_holder", "LastHolderUse", "copy uses this borrow for the last time here.");
+            let result = run(src, &v, &panel(&v)).unwrap();
+            let count = &result.counts["borrow.last_holder"];
+            eprintln!("{name} {issue}: tested {}, failed {}, skipped {:?} {:?}", count.tested, count.failed, count.skips, result.violations);
+            assert_eq!((count.tested, count.failed), (1, 1));
+        }
+    }
+}
+
+#[test]
+fn runtime_attributions_need_more_than_region_liveness() {
+    // Replay claims from the old panels independently of the renderer.
+    let cases = [
+        (include_str!("../../../../rustviz-plugin/tests/proof_argument_alias.rs"),
+            loan_record(8, "main", 4, "h", 1, 1, "bb3[11]", Some(("bb6[4]", "bb7[0]")),
+                "borrow.last_holder", "LastHolderUse", "h uses this borrow for the last time here.")),
+        (include_str!("../../../../rustviz-plugin/tests/proof_slot_alias.rs"),
+            loan_record(5, "main", 5, "first", 0, 1, "bb0[7]", Some(("bb2[0]", "bb4[0]")),
+                "borrow.last_holder", "LastHolderUse", "first still points to a.")),
+        (include_str!("../../../../rustviz-plugin/tests/proof_loop_exit.rs"),
+            loan_record(6, "looped", 2, "a", 0, 2, "bb2[4]", Some(("bb4[7]", "bb5[0]")),
+                "borrow.end", "End", "At loop exit the borrow checker still allows for zero iterations, when a would still be borrowed.")),
+        (include_str!("../../../../rustviz-plugin/tests/proof_reborrow_issues.rs"), {
+            let mut v = loan_record(9, "main", 3, "d8.a", 5, 2, "bb2[6]", Some(("bb6[4]", "bb7[0]")),
+                "borrow.last_holder", "LastHolderUse", "d8.a uses this borrow for the last time here.");
+            v["records"][0]["claims"][0]["subject"]["origin"] = Value::Null;
+            v
+        }),
+    ];
+    for (src, v) in cases {
+        let result = run(src, &v, &panel(&v)).unwrap();
+        eprintln!("{}: {:?}", v["records"][0]["text"], result.violations);
+        assert_eq!(result.violations.len(), 1);
+    }
+}
+
+#[test]
+fn unused_reference_requires_the_actual_store_and_region_cut() {
+    // _9 = &_2, _8 = &(*_9), _5 = move _8. It is the last
+    // assignment, not the initial borrow, that installs c here.
+    let src = include_str!("../../../../rustviz-plugin/tests/basic_if12.rs");
+    for (holder, from, to, expected) in [
+        ("c", "bb1[4]", "bb1[5]", 1),
+        ("c", "bb1[2]", "bb1[3]", 0),
+        ("x", "bb1[4]", "bb1[5]", 0),
+    ] {
+        let v = loan_record(3, "main", 2, "y", 1, 2, "bb1[2]", Some((from, to)), "borrow.end", "End",
+            &format!("{holder} isn't used while it holds this borrow, so the borrow ends right away."));
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let count = &result.counts["borrow.end"];
+        assert_eq!((count.tested, count.failed), (expected, 0));
+    }
 }

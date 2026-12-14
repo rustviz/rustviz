@@ -25,6 +25,8 @@ pub struct Input {
 pub struct Step {
     pub format_macro: Option<String>,
     pub method: bool,
+    pub local_call: Option<u32>,
+    pub string_deref: bool,
     pub into_iter: Option<u32>,
     pub result_iter: bool,
     pub ignores_input: bool,
@@ -89,6 +91,8 @@ impl Mir {
             _ => {
                 let s = self.steps.entry((a, b)).or_default();
                 match tag {
+                    "LOCAL" => s.local_call = Some(num(f.next().unwrap())),
+                    "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
                     "FORMAT" => s.format_macro = Some(rest(f)),
                     "ITER" => {
