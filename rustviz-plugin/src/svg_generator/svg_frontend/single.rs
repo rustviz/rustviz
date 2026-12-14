@@ -33,6 +33,7 @@ use crate::row_space::{ModelRow, RowOf, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::facts::claims::fam2::{P as FlowClaim, point as flow_point};
 #[path = "single/arrows.rs"]
 mod arrows;
 #[path = "single/render.rs"]
@@ -2845,7 +2846,7 @@ pub(crate) fn single_body<'tcx>(
     let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
     let required = facts.required_arms(body);
     let mut out = SingleBody {
-        claims: Registry::new(body),
+        claims: Registry::new(tcx, body),
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
         function,
@@ -4774,6 +4775,7 @@ struct ModelArrows {
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
     call_titles: BTreeMap<usize, String>,
+    call_claims: BTreeMap<usize, String>,
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
     call_store_notes: BTreeMap<usize, String>,
     /// D59 (lanerev §3.2): each arrow's instance (`ArrowInstance`), by
@@ -5432,6 +5434,33 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
         return (text, LineMeta::default());
     }
     let mut meta = LineMeta::default();
+    if let (Some(reg), Some(from), Some(place)) = (&body.claims, &transfer.proof.source, &transfer.proof.store) {
+        if transfer.source_side && !transfer.alternative && matches!(transfer.how, "copy" | "move")
+            && transfer.copied_reference.is_none() && from.local.index()!=0 {
+            let at=transfer.proof.final_at.unwrap_or(transfer.at);
+            let component=reg.component(at,place,&transfer.proof.destination_component);
+            let copy = transfer.how == "copy";
+            let to = Some(place.local.index());
+            let place=component.as_ref().unwrap_or(place);
+            let p = if !place.projection.is_empty() {
+                FlowClaim::StoredInto { from:from.clone(), place:place.clone(), copy }
+            } else if copy {
+                FlowClaim::Copied { from:from.clone(), to, callee:None }
+            } else {
+                FlowClaim::Moved { from:from.clone(), to, part:!from.projection.is_empty(), callee:None }
+            };
+            // A staged pattern can install the same binding from either
+            // component. Keep the other definitions of that installation.
+            let mut stores = vec![transfer.proof.final_at.unwrap_or(transfer.at)];
+            if transfer.staged {
+                stores.extend(body.model.transfers.iter().filter(|t| t.staged && t.proof.store.as_ref()==Some(place))
+                    .filter_map(|t| t.proof.final_at));
+            }
+            if component.is_some() {
+                meta.tokens.push(reg.flow(&body.model,p,from.local,stores,source.clone(),leg));
+            }
+        }
+    }
     let static_item = body.static_sources.get(&transfer.at);
     if transfer.how == "copy" && transfer.copied_reference.is_none() && !transfer.staged && !transfer.reference && static_item.is_none() {
         if let Some((index, base)) = &transfer.element_target {
@@ -10670,7 +10699,7 @@ impl<'a> Ctx<'a> {
     /// no record (a constant) leaves no false "or". `None` for a branch's
     /// value (its join states its arms), a destructuring pattern, or a
     /// source with no plain name.
-    fn staged_let_sources(&self, row: usize, local: Option<rustc_middle::mir::Local>) -> Option<String> {
+    fn staged_let_sources(&self, row: usize, local: Option<rustc_middle::mir::Local>, tokens: &mut Vec<String>) -> Option<String> {
         use crate::facts::draw_model::LetInit;
         let name = self.rap.name();
         let mut init = None;
@@ -10721,6 +10750,18 @@ impl<'a> Ctx<'a> {
             } else if exits.is_empty() && sb.init == LetInit::Block {
                 format!("on the path that ends with the block's last expression, at L{}", crate::row_space::shown_line(at))
             } else { continue };
+            if let (Some(reg), Some(l), Some(&call)) = (&self.body.claims, local, r.producer_at()) {
+                let mut stores:Vec<_> = r.result_store.or(r.at).into_iter().collect();
+                // Short circuiting inside a break may store a constant
+                // without executing the call on the other operand.
+                for exit in &self.body.model.exit_points {
+                    if exit.kind==crate::facts::draw_model::ExitKind::Break && exit.own.contains(&call) {
+                        stores.extend(reg.stores(l).filter(|at|exit.own.contains(at)));
+                    }
+                }
+                tokens.push(reg.flow(&self.body.model, FlowClaim::Returned { producer: Some(flow_point(call)), to:l.index() },
+                    l, stores, styled_name_html(name), &Leg::default()));
+            }
             let clause = format!("{path}, {what}");
             if !clauses.iter().any(|(_, c)| *c == clause) { clauses.push((at, clause)); }
         }

@@ -3,8 +3,10 @@
 #![feature(rustc_private)]
 extern crate rustc_ast;
 extern crate rustc_driver;
+extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
+extern crate rustc_span;
 use rustc_middle::mir::{visit::*, *};
 use std::fmt::Write;
 
@@ -29,14 +31,156 @@ impl<'tcx> Visitor<'tcx> for Places {
     }
 }
 
+// Positional operands, including constants. Keep the MIR projection and
+// type of the actual argument/upvar, independently of renderer labels.
+fn projection(place: Place<'_>) -> String {
+    let mut path = String::from("_");
+    for elem in place.projection {
+        match elem {
+            ProjectionElem::Field(i, _) => write!(path, ".{}", i.index()).unwrap(),
+            ProjectionElem::Downcast(_, v) => write!(path, "#{}", v.index()).unwrap(),
+            ProjectionElem::Deref => path.push('*'),
+            ProjectionElem::Index(l) => write!(path, "[{}]", l.index()).unwrap(),
+            _ => path.push('?'),
+        }
+    }
+    path
+}
+
+fn transfers<'tcx>(
+    out: &mut String,
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    at: Location,
+    dest: Place<'tcx>,
+    rv: Option<&Rvalue<'tcx>>,
+) {
+    use rustc_middle::ty::{self, Ty};
+    let bb = at.block.index();
+    let i = at.statement_index;
+    let kind = |ty: Ty<'tcx>| match ty.kind() {
+        ty::Ref(_, _, m) if m.is_mut() => "mut",
+        ty::Ref(..) => "shared",
+        ty::Closure(..) => "closure",
+        ty::Adt(adt, _) if Some(adt.did()) == tcx.lang_items().option_type() => "option",
+        ty::Adt(adt, _) if adt.is_enum() => "enum",
+        _ => "value",
+    };
+    let mut operation = String::from("other");
+    let mut operand = |n: usize, op: &Operand<'tcx>, upvar: Option<Ty<'tcx>>| {
+        let mode = match op {
+            Operand::Copy(_) => "copy",
+            Operand::Move(_) => "move",
+            _ => "constant",
+        };
+        let (l, path) = op
+            .place()
+            .map(|p| (p.local.index(), projection(p)))
+            .unwrap_or((0, String::from("-")));
+        writeln!(
+            out,
+            "O {bb} {i} {n} {mode} {l} {path} {}",
+            kind(upvar.unwrap_or_else(|| op.ty(body, tcx)))
+        )
+        .unwrap();
+    };
+    match rv {
+        Some(Rvalue::Use(op)) => {
+            operation = "use".into();
+            operand(0, op, None);
+        }
+        Some(Rvalue::Ref(_, k, p)) => {
+            operation = "ref".into();
+            let mode = if matches!(k, BorrowKind::Mut { .. }) {
+                "mut"
+            } else {
+                "shared"
+            };
+            writeln!(
+                out,
+                "O {bb} {i} 0 {mode} {} {} {}",
+                p.local.index(),
+                projection(*p),
+                kind(p.ty(body, tcx).ty)
+            )
+            .unwrap();
+        }
+        Some(Rvalue::Aggregate(k, ops)) => {
+            let mut upvars = Vec::new();
+            operation = match **k {
+                AggregateKind::Closure(_, args) => {
+                    upvars.extend(args.as_closure().upvar_tys().iter());
+                    "closure".into()
+                }
+                AggregateKind::Adt(id, v, ..) if tcx.adt_def(id).is_enum() => format!("variant#{}", v.index()),
+                AggregateKind::Array(..) => "array".into(),
+                _ => "aggregate".into(),
+            };
+            for (n, op) in ops.iter().enumerate() {
+                operand(n, op, upvars.get(n).copied());
+            }
+        }
+        Some(Rvalue::BinaryOp(_, ops)) => {
+            operand(0, &ops.0, None);
+            operand(1, &ops.1, None);
+        }
+        Some(Rvalue::Cast(_, op, _)) => {
+            operation = "cast".into();
+            operand(0, op, None);
+        }
+        None => {
+            let TerminatorKind::Call { func, args, .. } = &body[at.block].terminator().kind else {
+                return;
+            };
+            for (n, arg) in args.iter().enumerate() {
+                operand(n, &arg.node, None);
+            }
+            if let Some((id, args)) = func.const_fn_def()
+                && tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter)
+            {
+                let local =
+                    ty::Instance::try_resolve(tcx, body.typing_env(tcx), id, tcx.erase_and_anonymize_regions(args))
+                        .ok()
+                        .flatten()
+                        .and_then(|i| i.def_id().as_local());
+                let result = args
+                    .type_at(0)
+                    .peel_refs()
+                    .ty_adt_def()
+                    .is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result, d.did()));
+                writeln!(
+                    out,
+                    "ITER {bb} {i} {} {}",
+                    local.map_or(0, |d| d.local_def_index.as_u32()),
+                    result as u8
+                )
+                .unwrap();
+            }
+            operation = format!(
+                "call:{}",
+                func.const_fn_def()
+                    .map(|(id, _)| tcx.def_path_str(id))
+                    .unwrap_or_default()
+            );
+        }
+        _ => (),
+    }
+    writeln!(
+        out,
+        "G {bb} {i} {} {} {} {operation}",
+        dest.local.index(),
+        projection(dest),
+        kind(dest.ty(body, tcx).ty)
+    )
+    .unwrap();
+}
+
 struct Dump;
 impl rustc_driver::Callbacks for Dump {
     fn config(&mut self, cfg: &mut rustc_interface::interface::Config) {
         cfg.override_queries = Some(|_, providers| {
             providers.queries.mir_promoted = |tcx, id| {
-                let result = (rustc_interface::DEFAULT_QUERY_PROVIDERS
-                    .queries
-                    .mir_promoted)(tcx, id);
+                let result = (rustc_interface::DEFAULT_QUERY_PROVIDERS.queries.mir_promoted)(tcx, id);
                 let body = &*result.0.borrow();
                 let key = tcx.def_path(id.to_def_id()).to_filename_friendly_no_crate();
                 let mut p = Places(format!(
@@ -48,10 +192,13 @@ impl rustc_driver::Callbacks for Dump {
                 for (l, d) in body.local_decls.iter_enumerated() {
                     writeln!(
                         p.0,
-                        "T {} {} {}",
+                        "T {} {} {} {}",
                         l.index(),
                         d.ty.is_ref() as u8,
-                        d.ty.is_bool() as u8
+                        d.ty.is_bool() as u8,
+                        d.ty.ty_adt_def().is_some_and(
+                            |d| tcx.is_diagnostic_item(rustc_span::Symbol::intern("RefCellRefMut"), d.did())
+                        ) as u8
                     )
                     .unwrap();
                 }
@@ -65,6 +212,17 @@ impl rustc_driver::Callbacks for Dump {
                 for (bb, block) in body.basic_blocks.iter_enumerated() {
                     for (i, stmt) in block.statements.iter().enumerate() {
                         if let StatementKind::Assign(boxed) = &stmt.kind {
+                            transfers(
+                                &mut p.0,
+                                tcx,
+                                body,
+                                Location {
+                                    block: bb,
+                                    statement_index: i,
+                                },
+                                boxed.0,
+                                Some(&boxed.1),
+                            );
                             if matches!(boxed.1, Rvalue::Ref(..)) && !stmt.source_info.span.from_expansion() {
                                 let start = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.lo());
                                 writeln!(p.0, "L {} {i} L{}:C{}", bb.index(), start.line, start.col.0 + 1).unwrap();
@@ -165,6 +323,9 @@ impl rustc_driver::Callbacks for Dump {
                     let term = &block.terminator().kind;
                     if matches!(term.unwind(), Some(UnwindAction::Cleanup(_) | UnwindAction::Continue | UnwindAction::Terminate(_))) {
                         writeln!(p.0, "W {} {}", bb.index(), block.statements.len()).unwrap();
+                    }
+                    if let TerminatorKind::Call { destination, .. } = term {
+                        transfers(&mut p.0, tcx, body, body.terminator_loc(bb), *destination, None);
                     }
                     let flag = match term {
                         TerminatorKind::Drop { replace: true, .. } => "replace",

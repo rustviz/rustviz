@@ -54,6 +54,8 @@ pub enum MarkRef {
     Departure { site: SiteId, outgoing: EdgeId },
     Stroke { lane: LaneId, from: SiteId, to: SiteId },
     Arrow(ArrowId),
+    /// MIR occurrence retained by an individual clause, even on a folded mark.
+    Operand(Location),
     JoinSummary(SiteId),
 }
 /// Borrowck MIR numbering. AfterNormal excludes diverging and unwinding exits.
@@ -577,6 +579,7 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             }
         }
         Stroke { .. } => return stroke(model, mark, view, None),
+        Operand(at) => MarkWitness::Point(Cut::At(at)),
         Arrow(id) => {
             let r = model.arrow_records.get(id.0 as usize)?;
             let result = matches!(r.arrow, DrawArrow::Release { .. })
@@ -874,14 +877,7 @@ pub mod fam1 {
         UsedAgain,
     }
 }
-pub mod fam2 {
-    #[derive(Debug)]
-    pub enum P {
-        Moved(super::TransferId),
-        UnusableAfterCall,
-        AssignedBy(super::DefKey),
-    }
-}
+pub mod fam2;
 pub mod fam3 {
     #[derive(Debug)]
     pub enum P {
@@ -925,7 +921,7 @@ impl Predicate {
             Self::State(fam3::P::Restricted) => PredKind::Restriction,
             Self::State(fam3::P::Permitted) => PredKind::Permission,
             Self::Borrow(fam1::P::LastUse | fam1::P::End | fam1::P::Stops | fam1::P::Origin | fam1::P::ChainOrigin | fam1::P::Received | fam1::P::LastHolderUse)
-            | Self::Transfer(fam2::P::Moved(_) | fam2::P::UnusableAfterCall)
+            | Self::Transfer(_)
             | Self::Drop(_)
             | Self::Staging(fam5::P::Init { .. }) => PredKind::EventAtMark,
             _ => PredKind::State,

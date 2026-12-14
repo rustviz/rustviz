@@ -1568,11 +1568,16 @@ fn attach_column_writes_and_owner_notes(
             if own.is_empty() { entry.identity.origin("reference_store"); }
             for b in own { for s in &b.sites { entry.identity.site(*s); } }
             let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional);
-            let meta = if write.update && write.place == format!("*{}", write.reference)
+            let mut meta = if write.update && write.place == format!("*{}", write.reference)
                 && write.passed_as.is_none() && !write.caller_referent && !write.drops_old {
                 LineMeta::kind(StmtKind::WriteThroughRef { holder: write.reference.clone(), lead: if conditional { "When this assignment runs, ".to_owned() } else { String::new() }, tail: format!(" is modified through {} (at {})", styled_name_html(&write.reference), styled_name_html(&write.place)), })
             } else { LineMeta::default() };
             if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
+            if let Some(reg) = &body.claims {
+                meta.tokens.push(reg.flow(&body.model,FlowClaim::WrittenThrough { place:write.local.index(),
+                    through:Some(write.local.index()),indexed:false },write.local,[write.site.at],
+                    styled_name_html(&write.reference),leg));
+            }
             entry.add_line_meta(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }), meta);
         }
     }
@@ -1705,7 +1710,13 @@ fn attach_column_writes_and_owner_notes(
         let entry = at.entry((lane, row)).or_default();
         entry.identity.origin("lender_write");
         if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
-        entry.add_line(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }));
+        let mut meta = LineMeta::default();
+        if let Some(reg) = body.claims.as_ref().filter(|_| lenders.len()==1) {
+            let local=own.place.local;
+            meta.tokens.push(reg.flow(&body.model,FlowClaim::WrittenThrough { place:local.index(),
+                through:Some(write.local.index()),indexed:false },local,[write.site.at],n,&Leg::default()));
+        }
+        entry.add_line_meta(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }),meta);
     }
     // A store through a reference no variable holds (a call's result,
     // `*v.get_mut(0).unwrap() = ..`, `v[0] = ..`) into what this column
@@ -1746,7 +1757,12 @@ fn attach_column_writes_and_owner_notes(
         let entry = at.entry((lane, write.row)).or_default();
         entry.identity.origin("lender_write");
         if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
-        entry.add_line(text, Some({ let (x, y) = body.model.exec_key(write.at); (x, y, 0) }));
+        let mut meta = LineMeta::default();
+        if let (Some(reg),Some(local)) = (&body.claims,place.locals.first().filter(|_|place.locals.len()==1)) {
+            meta.tokens.push(reg.flow(&body.model,FlowClaim::WrittenThrough { place:local.index(),
+                through:None,indexed:write.indexed },*local,[write.at],styled_name_html(rap.name()),&Leg::default()));
+        }
+        entry.add_line_meta(text, Some({ let (x, y) = body.model.exec_key(write.at); (x, y, 0) }),meta);
     }
     // D42: a part that a call or macro borrows along with its parent and
     // gives back on one row (`c.get()` lends `c`, and so `c.n`) gets its
@@ -1782,7 +1798,18 @@ fn attach_column_writes_and_owner_notes(
             let (what, how) = if copy { ("value", "copied") } else { ("resource", "moved") };
             let from_word = body.model.place_wording(&from).unwrap_or("");
             let to_word = body.model.place_wording(&to).unwrap_or("");
-            entry.add_line(format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word)), None);
+            let mut meta = LineMeta::default();
+            if let Some(reg) = &body.claims {
+                let dest=Some(to.local.index());
+                let pred=if copy {FlowClaim::Copied{from:from.clone(),to:dest,callee:None}}
+                    else {FlowClaim::Moved{from:from.clone(),to:dest,part:true,callee:None}};
+                let marks=body.model.arrow_records.iter().filter_map(|r|match &r.arrow {
+                    Arrow::Move{to:dst,..}|Arrow::Copy{to:dst,..} if dst.place().is_some_and(|p|p.contains(&to)) => r.at,
+                    _=>None,
+                });
+                meta.tokens.push(reg.flow(&body.model,pred,from.local,marks,styled_name_html(from_word),&Leg::default()));
+            }
+            entry.add_line_meta(format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word)), None,meta);
         }
     }
     // D42: an operand of a struct or tuple literal evaluated above its
@@ -4605,6 +4632,14 @@ fn collect_body_region_and_margin_entries(
         // (A name of its own: it is no drop of a nameless temporary.)
         let mut clause = MarginClause::new(MarginKind::Result, u.title.clone());
         if let Some(q) = &u.qualifier { clause.meta.qualifiers.push(q.clone()); }
+        if let (Some(reg),Arrow::Move{to:Endpoint::Temporary(dst),..})=(&body.claims,&u.arrow) {
+            for record in body.model.records_of(&u.arrow) {
+                if let (Some(&producer),Some(store))=(record.producer_at(),record.at) {
+                    clause.meta.tokens.push(reg.flow(&body.model,FlowClaim::Returned{producer:Some(flow_point(producer)),to:dst.local.index()},
+                        dst.local,[store],String::new(),&Leg::default()));
+                }
+            }
+        }
         clause.results.push(u.arrow.clone());
         clause.unhomed_indices.push(ui);
         margin.entry(u.row).or_default().push(("(call result)".to_owned(), vec![clause], MarkIdentity::default()));
@@ -4740,9 +4775,13 @@ fn place_body_margin_entries<'a>(
                 } else { Vec::new() };
                 let home_tokens: Vec<String> = if rs.rctx.contract.enabled() {
                     let mut t: Vec<String> = identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect();
-                    absorb_tokens(&mut t, &stated_tokens);
+                    // The logo reproduces this clause verbatim, so keep
+                    // its own claims ranged. Subsumed claims stay lost.
+                    for token in &stated_tokens {
+                        if !t.contains(token) { t.push(token.clone()); }
+                    }
                     t
-                } else { Vec::new() };
+                } else { clause.meta.tokens.iter().filter(|t| t.starts_with('@')).cloned().collect() };
                 let mut clause = clause.clone();
                 absorb_tokens(&mut clause.meta.tokens, &stated_tokens);
                 // (Likewise a transport past a call that never returns.)
@@ -6087,7 +6126,7 @@ fn finalize_dots_and_render_arrows(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx,
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, _, _, m, id)| crate::svg_generator::svg_frontend::statement::OwnMark { identity: id.attrs(b.as_u32()), ..m }).collect());
     // Statics have no local lifetime column. Give each static its
     // own labelled marks at the MIR operations, beyond the painted

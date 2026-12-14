@@ -847,7 +847,12 @@ impl<'a> Ctx<'a> {
             lines.insert(0, format!("{} here, where its `let` finishes", self.binding_value(local).1));
             // (cn2w3 W2.0b: a block's or loop's value names its source on
             // each path that gives it, a `break`'s or the block's tail's.)
-            if let Some(sources) = self.staged_let_sources(b.row, local) { lines.insert(1, sources); }
+            let mut tokens = Vec::new();
+            if let Some(sources) = self.staged_let_sources(b.row, local, &mut tokens) {
+                lines.insert(1, sources);
+                ds.metas.resize(lines.len(), LineMeta::default());
+                ds.metas[1].tokens.extend(tokens);
+            }
         }
 
         let is_projected_move_arrow = |a: &Arrow| -> bool {
@@ -1172,8 +1177,16 @@ impl<'a> Ctx<'a> {
                     self.dot_effect_init_special(di, ds);
                 }
                 Fx::Init => self.dot_effect_init_value(di, ds),
-                Fx::Move => self.dot_effect_move(di, ds),
-                Fx::Copy => self.dot_effect_copy(di, ds),
+                Fx::Move => {
+                    let first = ds.lines.len();
+                    self.dot_effect_move(di, ds);
+                    self.tag_transfer(di, ds, first, false);
+                }
+                Fx::Copy => {
+                    let first = ds.lines.len();
+                    self.dot_effect_copy(di, ds);
+                    self.tag_transfer(di, ds, first, true);
+                }
                 Fx::Borrow => self.dot_effect_borrow(di, ds),
                 Fx::BorrowEnd | Fx::HoldEnd => self.dot_effect_borrow_end(di, ds, effect),
                 Fx::Repoint => {
@@ -1605,6 +1618,44 @@ impl<'a> Ctx<'a> {
 
     /// Stage 4c: handles `Fx::Move` (part moves, whole moves, deref/box/projected moves,
     /// and move-to-call / move-to-return clauses).
+    fn tag_transfer(&self, di: &DotInput<'a>, ds: &mut DotState, first: usize, copy: bool) {
+        let (Some(reg),Some(l),Some(at))=(&self.body.claims,di.local,di.b.at) else {return};
+        let m=&self.body.model;
+        for i in first..ds.lines.len() {
+            let line=&ds.lines[i];
+            let n=&di.n;
+            let mut marks=vec![at];
+            let pred = if copy && line == &hm::event_dot_copy_to(di.name) {
+                let mut places=self.column_key().places.iter().filter(|p|p.local==l);
+                let Some(from)=places.next() else {continue};
+                if places.next().is_some() {continue}
+                FlowClaim::Copied {from:from.clone(), to:None, callee:None}
+            } else if !copy {
+                let mut records = m.arrow_records.iter().filter(|r| r.at==Some(at) &&
+                    matches!(&r.arrow,Arrow::Move{from,..} if from.place().is_some_and(|p| p.local==l)));
+                let Some(r)=records.next() else {continue};
+                let Arrow::Move{from,to,..}=&r.arrow else {continue};
+                let Some(src)=from.place() else {continue};
+                if line.ends_with(" is moved into the `for` loop's iterator") {
+                    let Some(call)=to.call_at() else {continue};
+                    marks=vec![call];
+                    FlowClaim::IteratorInput{call:flow_point(call)}
+                } else if line.starts_with(&format!("Part of {n}'s ")) && line.contains(" is moved to ") {
+                    let Some(call)=to.call_at() else {continue};
+                    marks=vec![call];
+                    FlowClaim::Moved{from:src.clone(),to:None,part:true,callee:Some(flow_point(call))}
+                } else if line.starts_with(&format!("{n}'s ")) && line.contains(" is moved to ") {
+                    let Some(place)=to.place().filter(|p|!p.projection.is_empty()) else {continue};
+                    marks=reg.stores(place.local).collect();
+                    if marks.len()!=1 {marks=r.destination_stores.clone();}
+                    FlowClaim::StoredInto{from:src.clone(),place:place.clone(),copy:false}
+                } else {continue}
+            } else {continue};
+            ds.metas.resize(ds.lines.len(),LineMeta::default());
+            ds.metas[i].loan_token(reg.flow(m,pred,l,marks,di.n.clone(),&di.b.leg));
+        }
+    }
+
     fn dot_effect_move(&self, di: &DotInput<'a>, ds: &mut DotState) {
         let b = di.b;
         let name = di.name;
@@ -4375,6 +4426,11 @@ impl<'a> Ctx<'a> {
                     Some(lender) => {
                         let tail = format!("the borrow of {lender} continues in the returned value");
                         push_end_kind(&mut end_lines, format!("{passes}; {tail}."), StmtKind::RefPassedToCaller { holder: name.clone(), tail });
+                        if let (Some(reg),Some(p),Some((_,meta)))=(&self.body.claims,&end.borrowed,end_lines.last_mut()) {
+                            let local=holder.place.id().local;
+                            meta.loan_token(reg.flow(&self.body.model,FlowClaim::ReturnedRef{lender:p.local.index()},
+                                local,reg.stores(rustc_middle::mir::RETURN_PLACE),n.clone(),&end.leg));
+                        }
                     }
                     // (A sibling end of the same mark that names its
                     // lender already says it; a second, generic copy

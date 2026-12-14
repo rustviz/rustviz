@@ -11,7 +11,7 @@ pub(super) struct Record {
     #[serde(skip)]
     pub row: u32,
     panel: String,
-    target: Option<String>,
+    pub(super) target: Option<String>,
     part: Option<String>,
     pub kind: String,
     pub ordinal: usize,

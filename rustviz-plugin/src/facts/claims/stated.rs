@@ -15,6 +15,7 @@ pub(crate) enum Template {
     SomeLastUse,
     OneLastUse,
     Moved(TransferId),
+    Flow(usize),
     Unusable,
     Owns,
     ScopeEnd,
@@ -22,7 +23,7 @@ pub(crate) enum Template {
 }
 use Template::*;
 impl Template {
-    pub(crate) fn frozen(self) -> (TemplateId, Predicate, Window) {
+    pub(crate) fn frozen(self, registry: &Registry) -> (TemplateId, Predicate, Window) {
         use FamilyRank::*;
         let (rank, name, pred, window) = match self {
             Loan(_, pred) => (Borrow, match pred {
@@ -53,7 +54,11 @@ impl Template {
                 Window::At,
             ),
             Unusable => (Transfer, "moved.unusable", Predicate::Transfer(fam2::P::UnusableAfterCall), Window::At),
-            Moved(t) => (Transfer, "moved", Predicate::Transfer(fam2::P::Moved(t)), Window::At),
+            Moved(t) => (Transfer, "moved", Predicate::Transfer(fam2::P::SourceMove(t)), Window::At),
+            Flow(index) => {
+                let p = registry.flows.borrow()[index].clone();
+                (Transfer, p.name(), Predicate::Transfer(p), Window::At)
+            }
             Owns => (State, "owns", Predicate::State(fam3::P::Owns), Window::Throughout),
             ScopeEnd => (Drop, "scope_end", Predicate::Drop(fam4::P::ScopeEnd), Window::At),
             Init(_) => (Staging, "init.staged", Predicate::Staging(fam5::P::Init { staged: true }), Window::Throughout),
@@ -84,11 +89,13 @@ pub(crate) struct Request {
 pub(crate) struct Registry {
     access: Accesses,
     args: usize,
+    pub(super) transfers: fam2::Operands,
+    pub(super) flows: RefCell<Vec<fam2::P>>,
     requests: RefCell<Vec<Request>>,
 }
 impl Registry {
-    pub(crate) fn new(body: &mir::Body<'_>) -> Option<Self> {
-        enabled().then(|| Self { access: access::accesses(body), args: body.arg_count, requests: Default::default() })
+    pub(crate) fn new<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Option<Self> {
+        enabled().then(|| Self { transfers: fam2::freeze(tcx, body), flows: Default::default(), access: access::accesses(body), args: body.arg_count, requests: Default::default() })
     }
     pub(crate) fn is_call(&self, arrow: &draw_model::ArrowRecord) -> bool {
         arrow.at.is_some_and(|at| self.access[&at].call)
@@ -446,6 +453,7 @@ impl Registry {
             }
             LastUse | SomeLastUse | OneLastUse => self.borrow(f, d, q),
             Unusable => Some(solve(f, d, &UnusableAfter(&self.access, q.local), Budget::default())),
+            Flow(i) => self.transfer_support(f, d, self.transfer_provenance(q, i)?),
             Moved(t) => self.transfer(f, d, self.provenance(m, q, t)?),
             ScopeEnd => self.scope(f, d, q),
             Init(completion) => self.staging(f, d, q, completion?),
@@ -622,7 +630,7 @@ impl Audit {
         ambiguous: bool,
         words: impl Fn(Guard, &MarkWitness) -> Option<String>,
     ) -> (Value, phrase::Form) {
-        let (template, pred, window) = q.template.frozen();
+        let (template, pred, window) = q.template.frozen(registry);
         let mut marks = q.marks.clone();
         let mut legs = if qualified { vec![q.leg.clone()] } else { vec![] };
         let mut missing = q.marks.is_empty();
@@ -726,6 +734,11 @@ impl Audit {
             .collect();
         let name = if guard && !matches!(q.template, Loan(..)) { "guard_edge" } else { template.1 };
         let mut subject = json!({"binding":q.local.index()});
+        if let Predicate::Transfer(p) = &pred {
+            if matches!(q.template, Flow(_)) {
+                subject["flow"] = json!(p);
+            }
+        }
         if let Loan(k, _) = q.template {
             subject["loan"] = json!(k);
             if let Some(l) = f.loan_origin(k) {
@@ -736,10 +749,15 @@ impl Audit {
                 subject["holder"] = json!(l.initial_holder.as_ref().or(l.direct_holder.as_ref()));
             }
         }
+        // Keep the v1 source-only predicate stable for existing consumers.
+        let wire = match q.template {
+            Moved(t) => format!("Transfer(Moved({t:?}))"),
+            _ => format!("{pred:?}"),
+        };
         let v = json!({
             "id":format!("{}:{id}",m.body_id.def_index()),"body":m.body_id.def_index(),"function":f.func,
             "template":name,"family":format!("{:?}",template.0),"subject":subject,
-            "predicate":format!("{pred:?}"),"kind":format!("{:?}",pred.kind()),
+            "predicate":wire,"kind":format!("{:?}",pred.kind()),
             "segment":q.segment.as_ref().map(|(a,b,l)| (a.0,b.0,&l.0)),
             "marks":marks.iter().map(|x|format!("{x:?}")).collect::<Vec<_>>(),"witness":format!("{:?}",home),
             "view":"Runtime","window":format!("{window:?}"),"completion":if let Init(Some(l))=q.template{Some(format!("{l:?}"))}else{None},

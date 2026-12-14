@@ -364,6 +364,9 @@ impl Inventory {
                                 continue;
                             }
                         }
+                        if matches!(q.template, claims::stated::Template::Flow(_)) && seg.text.is_empty() && kind != rv_attrs::ARROW {
+                            continue;
+                        }
                         if matches!(q.template, claims::stated::Template::Moved(_) | claims::stated::Template::Unusable)
                             && kind != rv_attrs::ARROW
                         {
@@ -397,7 +400,7 @@ impl Inventory {
                         });
                         found
                     } else if body.is_empty() && (group.is_empty() || kind == rv_attrs::ARROW &&
-                        group.iter().all(|x| matches!(x.4.template, claims::stated::Template::Loan(..)))) {
+                        group.iter().all(|x| matches!(x.4.template, claims::stated::Template::Loan(..) | claims::stated::Template::Flow(_)))) {
                         Some([0, text.len()])
                     } else {
                         clause(&text, &body)

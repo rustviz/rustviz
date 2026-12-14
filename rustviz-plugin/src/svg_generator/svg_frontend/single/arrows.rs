@@ -51,6 +51,7 @@ struct ArrowEmitState<'a> {
     arm_tracks: BTreeMap<usize, i64>,
     identities: BTreeMap<usize, String>,
     call_titles: BTreeMap<usize, String>,
+    call_claims: BTreeMap<usize, String>,
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
     call_store_notes: BTreeMap<usize, String>,
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
@@ -92,6 +93,7 @@ impl<'a> ArrowEmitState<'a> {
             arm_tracks: BTreeMap::new(),
             identities: BTreeMap::new(),
             call_titles: BTreeMap::new(),
+            call_claims: BTreeMap::new(),
             reference_arguments: BTreeMap::new(),
             call_store_notes: BTreeMap::new(),
             logo_notes: BTreeMap::new(),
@@ -112,6 +114,7 @@ impl<'a> ArrowEmitState<'a> {
             ends: self.ends,
             titles: self.titles,
             call_titles: self.call_titles,
+            call_claims: self.call_claims,
             reference_arguments: self.reference_arguments,
             call_store_notes: self.call_store_notes,
             instances: self.instances,
@@ -3372,12 +3375,20 @@ fn finalize_arrow_event_and_notes<'b>(
                         format!("Move from {slot}")
                     };
                     use crate::svg_generator::svg_frontend::statement::Seg;
+                    let mut call_segment = None;
                     let mut segments = vec![Seg {
                         tokens: vec![reg.record(&body.model, q.clone())],
                         qualifier: qualifier.clone().unwrap_or_default(),
                         text: fragment,
                     }];
                     if by_value {
+                        if let Some(call_at) = to_ep.call_at() {
+                            let token = reg.flow(&body.model, FlowClaim::Called {callee:flow_point(call_at)},
+                                source.local, recs.iter().filter_map(|r|r.at), q.slot.clone(), &q.leg);
+                            let called = Seg { tokens:vec![token], qualifier:qualifier.clone().unwrap_or_default(),
+                                text:format!("{} is called here", q.slot) };
+                            call_segment = Some(called);
+                        }
                         let mut suffix = q;
                         suffix.template = ClaimTemplate::Unusable;
                         suffix.marks.retain(|mark| matches!(mark, MarkRef::Arrow(i)
@@ -3385,7 +3396,67 @@ fn finalize_arrow_event_and_notes<'b>(
                         segments.push(Seg {tokens:vec![reg.record(&body.model,suffix)],
                             qualifier:qualifier.unwrap_or_default(), text:future.to_owned()});
                     }
+                    segments.extend(call_segment);
                     text_claims::attach(identity,&segments);
+                }
+            }
+        }
+    }
+    // The final endpoints can differ from the source record (coercions,
+    // desugared Try, and calls hidden by an aggregate). State what the
+    // student sees, retaining the call occurrence and argument index.
+    if let (Some(reg), Some(r)) = (&body.claims, rec) {
+        use crate::facts::claims::fam2::{point, P};
+        use crate::svg_generator::svg_frontend::statement::Seg;
+        let m = &body.model;
+        let leg = r.at.and_then(|at| body.required_arms.get(&at.block)).cloned().unwrap_or_default();
+        if let Arrow::Borrow { lender, kind, .. } = arrow {
+            if let (Some(src), Some(call)) = (lender.place(), to_ep.call_at()) {
+                let mutable = LoanKind::from_fact(kind).exclusive();
+                let slot = styled_name_html(&from_name);
+                let pred = if matches!(to_ep, Endpoint::ClosureCall(_)) {
+                    r.at.and_then(|at| reg.closure_at(at)).map(|at| (P::Captured { by: point(at), mutable, call:Some(point(call)) }, at))
+                } else {
+                    let args: BTreeSet<_> = recs.iter().flat_map(|r| &r.operand_of)
+                        .filter_map(|(o,i)| (o.at == call).then_some(*i)).collect();
+                    let arg = (args.len() == 1).then(|| *args.first().unwrap()).or_else(|| reg.single_argument(call));
+                    Some((P::PassedByRef { mutable, callee: point(call), arg }, call))
+                };
+                if let Some((p, at)) = pred {
+                    st.call_claims.insert(id, reg.flow(m,p,src.local,[at],slot,&leg));
+                }
+            }
+        } else if let (Arrow::Move {..} | Arrow::Copy {..}, Some(identity)) = (arrow, identities.get_mut(&id)) {
+            let mut add = |p, l, ats: Vec<Location>, slot: String, text: String| {
+                let token = reg.flow(m,p,l,ats,slot,&leg);
+                text_claims::attach(identity,&[Seg { tokens:vec![token],
+                    qualifier:paths.get(&id).cloned().unwrap_or_default(),text }]);
+            };
+            if let (true, Some(call), Some(dst)) = (from_fn, from_ep.call_at(), to_ep.place()) {
+                if dst.projection.is_empty() && !matches!(to_ep, Endpoint::Temporary(_)) {
+                    let ats = r.result_store.into_iter().chain(r.destination_stores.iter().copied())
+                        .filter(|a| reg.stores(dst.local).any(|b| b == *a)).collect::<Vec<_>>();
+                    let ats = if ats.is_empty() { r.at.into_iter().collect() } else { ats };
+                    add(P::Returned {producer: Some(point(call)), to:dst.local.index()}, dst.local, ats,
+                        styled_name_html(to_name), String::new());
+                }
+            } else if let (Some(src), Some(call)) = (from_ep.place(), to_ep.call_at()) {
+                let from = r.source_place.clone().unwrap_or_else(||src.clone());
+                let slot = styled_name_html(&from_name);
+                if matches!(arrow, Arrow::Copy{..}) || copied {
+                    add(P::Copied {from,to:None,callee:Some(point(call))},src.local,vec![call],slot,String::new());
+                } else if r.projected {
+                    add(P::Moved {from,to:None,part:true,callee:Some(point(call))},src.local,vec![call],slot,String::new());
+                }
+            } else if let (Some(src),Some(dst)) = (from_ep.place(),to_ep.place()) {
+                if dst.projection.is_empty() && !matches!(to_ep, Endpoint::Temporary(_)) && r.transfer != "capture" {
+                    let from = r.source_place.clone().unwrap_or_else(||src.clone());
+                    let to = Some(dst.local.index());
+                    let p = if matches!(arrow, Arrow::Copy{..}) || copied { P::Copied {from,to,callee:None} }
+                        else { P::Moved {part:!from.projection.is_empty(),from,to,callee:None} };
+                    let ats = recs.iter().flat_map(|r|r.at.into_iter().chain(r.destination_stores.iter().copied()))
+                        .filter(|a|reg.stores(dst.local).any(|b|b==*a)).collect();
+                    add(p,src.local,ats,styled_name_html(&from_name),String::new());
                 }
             }
         }

@@ -8,6 +8,10 @@
 use super::*;
 #[path = "fam1.rs"]
 mod fam1;
+#[path = "fam2a.rs"]
+mod fam2a;
+#[path = "fam2b.rs"]
+mod fam2b;
 use holders::typed::{Mir, Step};
 use std::collections::{HashSet, VecDeque};
 use witness::{Cut, Phase};
@@ -861,6 +865,7 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
     if obs.is_empty() || c.marks.is_empty() {
         return Skip("unresolved mark");
     }
+    if c.template.starts_with("flow.") { return fam2a::judge(graph,c,obs,r,slot); }
     if c.template.starts_with("borrow.") {
         return fam1::judge(graph, c, obs, r, slot);
     }

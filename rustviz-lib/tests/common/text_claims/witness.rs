@@ -180,6 +180,11 @@ pub(super) fn mark(s: &str, site: &str) -> bool {
     let mut p = Parser(s);
     let mut parse = || {
         match site {
+            "operand" => {
+                p.take("Operand(")?;
+                p.loc()?;
+                p.take(")")?;
+            }
             "stroke" => {
                 p.take("Stroke { lane: LaneId(")?;
                 p.number()?;

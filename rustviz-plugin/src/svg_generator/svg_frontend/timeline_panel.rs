@@ -1115,6 +1115,7 @@ pub(crate) struct ArrowPass {
     titles: BTreeMap<usize, String>,
     /// tr3: a given call icon's title from its model record.
     call_titles: BTreeMap<usize, String>,
+    call_claims: BTreeMap<usize, String>,
     /// gd1: a given call's effect on its reference argument and destination.
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
     call_store_notes: BTreeMap<usize, String>,
@@ -1394,6 +1395,7 @@ pub(super) fn render_given_arrows(
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
     call_titles: BTreeMap<usize, String>,
+    call_claims: BTreeMap<usize, String>,
     reference_arguments: BTreeMap<usize, (ReferenceArgument, Option<String>)>,
     call_store_notes: BTreeMap<usize, String>,
     logo_notes: BTreeMap<usize, Vec<super::statement::LogoNote>>,
@@ -1447,6 +1449,7 @@ pub(super) fn render_given_arrows(
         budget: std::cell::RefCell::new(None),
         titles,
         call_titles,
+        call_claims,
         reference_arguments,
         call_store_notes,
         logo_notes,
@@ -3687,6 +3690,9 @@ fn render_generic_arrow(
                     if mutable { "mutable" } else { "shared" },
                     n = styled_name_html(&function.name),
                 ))];
+            }
+            if let (Some(token), Some(main)) = (ctx.arrows.call_claims.get(&id), clauses.first_mut()) {
+                main.tokens.0.push(token.clone());
             }
             if let Some(notes) = ctx.arrows.logo_notes.get(&id).cloned() {
                 for note in notes {

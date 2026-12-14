@@ -15,10 +15,13 @@ domain. All B1 propositions have positive polarity and use Runtime.
 | fam-4 | `scope`, StorageDead or normal exit of a parameter. Drops require their own predicates. | `single/dot.rs` scope and drop clauses |
 | fam-5 | `staging`, eventual completion of this initializer with a value. Extend to visibility. | Staged binding fragments in the fam-3 producer |
 
-The fam-2 combiner is the `Moved` arm of `dispatch`. Fam-2b supplies a
-typed move monitor input, including the associated source locations, to
-fam-2a. Unproven links, projected sources and missing records can decline.
-No support buckets are combined there.
+The fam-2 combiner in `dispatch` keeps the v1 `Moved` source occurrence
+and adds `Flow` for two-ended statements. For the latter, fam-2b supplies
+`transfer_provenance` from typed operands, including projected places,
+aggregate fields and call sites. Fam-2a runs `transfer_support` once on
+the displayed domain, including alternative installations. No support
+buckets are combined. The independent compiler oracle lives under
+`rustviz-lib/tests/common/text_claims` in fam2a (paths) and fam2b (values).
 
 ## Transport contract
 

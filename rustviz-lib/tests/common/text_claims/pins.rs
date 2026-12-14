@@ -726,3 +726,47 @@ fn fam1c_iterator_receiver() {
         assert_eq!((n.tested, n.failed), (1, 0), "{k} {:?}", n.skips);
     }
 }
+
+#[test]
+fn fam2_operand_checks_ignore_producer_support() {
+    // Fabricate a "yes" even in the two negative cases. No plugin facts
+    // or plugin verdicts enter the independently compiled MIR.
+    let probe = |src: &str, body, function, local, slot, at, template: &str, pred: &str, flow: Value, text: &str, failed| {
+        let mut v = record(body, function, local, slot, at, "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(text);
+        r["range"] = json!([0,text.len()]);
+        let c = &mut r["claims"][0];
+        c["family"] = json!("Transfer");
+        c["template"] = json!(template);
+        c["predicate"] = json!(format!("Transfer({pred})"));
+        c["subject"]["flow"] = flow;
+        c["marks"] = json!([format!("Operand({at})")]);
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let counts = &result.counts[template];
+        assert_eq!(counts.tested, 1, "{:?}", counts.skips);
+        assert_eq!(counts.failed, failed, "{:?}", result.violations);
+    };
+    // bb0[7] installs a in _4.1 and b in _4.2. bb4[3] reads
+    // _4.2 into x, bb5[1] reads _4.1 into the very same binding.
+    for (at, failed) in [("bb4[3]", 1), ("bb5[1]", 0)] {
+        probe(
+            include_str!("../../../../rustviz-plugin/tests/or_pattern_join_review.rs"),
+            5, "temporary", 2, "a", at, "flow.moved",
+            "Moved { from: _2, to: Some(8), part: false, callee: None }",
+            json!({"Moved":{"from":{"local":2,"projection":[]},"to":8,"part":false,"callee":null}}),
+            "Move from a to the value being prepared for x.", failed,
+        );
+    }
+    // bb1[9] closes over &mut count. The function receives the
+    // closure by value, the upvar itself has mutable reference type.
+    for (kind, mutable, failed) in [("mutable", true, 0), ("shared", false, 1)] {
+        probe(
+            include_str!("../../../../rustviz-plugin/tests/closure_arg_ref_captures.rs"),
+            9, "main", 5, "count", "bb1[9]", "flow.capture",
+            &format!("Captured {{ by: [1, 9], mutable: {mutable}, call: Some([1, 11]) }}"),
+            json!({"Captured":{"by":[1,9],"mutable":mutable,"call":[1,11]}}),
+            &format!("The closure passed to run captures count by {kind} reference"), failed,
+        );
+    }
+}

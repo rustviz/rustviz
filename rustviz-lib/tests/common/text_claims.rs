@@ -2,8 +2,6 @@
 //! truth. All paths, operands, definitions and uses come from rustc.
 //! TEXT_ORACLE_LEDGER=/path writes a physical claim ledger as JSON lines.
 
-mod fam2a;
-mod fam2b;
 mod fam3;
 mod fam4;
 mod fam5;
@@ -19,6 +17,7 @@ use witness::Obs;
 
 #[derive(Deserialize, Debug)]
 struct Subject {
+    flow: Option<Value>,
     loan: Option<u32>,
     issue: Option<String>,
     origin: Option<Value>,
@@ -134,6 +133,27 @@ impl Claim {
                 "Throughout",
                 "stroke",
             ),
+            t if t.starts_with("flow.") => {
+                let op = match t {
+                    "flow.passed" => "PassedByRef",
+                    "flow.moved" => "Moved",
+                    "flow.copied" => "Copied",
+                    "flow.stored" => "StoredInto",
+                    "flow.capture" => "Captured",
+                    "flow.write" => "WrittenThrough",
+                    "flow.returned" => "Returned",
+                    "flow.iterator" => "IteratorInput",
+                    "flow.return_ref" => "ReturnedRef",
+                    "flow.called" => "Called",
+                    _ => return Err("unknown transfer predicate".into()),
+                };
+                require(
+                    self.subject.flow.as_ref().is_some_and(|v| v[op].is_object())
+                        && self.predicate.starts_with(&format!("Transfer({op} {{ ")),
+                    "transfer subject",
+                )?;
+                ("Transfer", self.predicate.as_str(), "EventAtMark", "At", "operand")
+            }
             "moved.unusable" => ("Transfer", "Transfer(UnusableAfterCall)", "EventAtMark", "At", "arrow"),
             "moved" => {
                 let transfer = self
@@ -167,6 +187,7 @@ impl Claim {
         require(
             match site {
                 "stroke" => matches!(carrier, "line" | "branch_line"),
+                "operand" => matches!(carrier, "arrow" | "fn" | "call" | "dot" | "line" | "branch_line" | "note"),
                 _ => site == carrier,
             },
             "wrong carrier",
@@ -311,6 +332,7 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
         // same proposition. Keep each physical ledger row, but pin the
         // displayed violation only once for an identical proof.
         let mut displayed = BTreeSet::new();
+        let mut transfers = BTreeSet::new();
         // Multiple alternative issues can be absent on exactly the
         // same route to the same lender's release. This disproves one
         // displayed assertion. Keep the individual loans in the ledger.
@@ -355,8 +377,15 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
                         && proof.rsplit_once(" via ").is_some_and(|(_, path)| {
                             !bypasses.insert((c.body, c.subject.binding, &c.witness, path.to_owned()))
                         });
-                    if !repeated_route && (c.subject.loan.is_none()
-                        || displayed.insert((&c.template, c.subject.loan, c.subject.binding, proof.clone()))) {
+                    // Two operands can contradict the same folded assertion.
+                    // Count one visible violation, retaining both ledger rows.
+                    let first = if c.subject.flow.is_some() {
+                        transfers.insert(&c.template)
+                    } else {
+                        c.subject.loan.is_none()
+                            || displayed.insert((&c.template, c.subject.loan, c.subject.binding, proof.clone()))
+                    };
+                    if !repeated_route && first {
                         run.violations.push((
                             c.template.clone(),
                             row,
@@ -372,7 +401,7 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
                 }
             };
             if let Some(cache) = &cache {
-                run.ledger.push(serde_json::json!({"name":name,"cache":cache,"compiler":b.map(|x|&x.mir.function),"ordinal":r.ordinal,"row":r.row,"clause":r.clause,"id":c.id,"template":c.template,"function":c.function,"subject":c.subject.binding,"loan":c.subject.loan,"issue":c.subject.issue,"origin":c.subject.origin,"range":r.range,"qualifier":r.qualifier,"text":r.text,"old":c.computed.as_ref().map(|v|&v.old),"status":status,"why":why,"witness":c.witness}));
+                run.ledger.push(serde_json::json!({"name":name,"target":r.target,"cache":cache,"compiler":b.map(|x|&x.mir.function),"ordinal":r.ordinal,"row":r.row,"clause":r.clause,"id":c.id,"template":c.template,"function":c.function,"subject":c.subject.binding,"flow":c.subject.flow,"loan":c.subject.loan,"issue":c.subject.issue,"origin":c.subject.origin,"range":r.range,"qualifier":r.qualifier,"text":r.text,"old":c.computed.as_ref().map(|v|&v.old),"status":status,"why":why,"witness":c.witness}));
             }
         }
         Ok(())
@@ -387,6 +416,51 @@ const RANGE: &str =
     "model limit: opaque Iterator::next admits immediate None for 0..2; retire with a proof of non-emptiness";
 #[rustfmt::skip]
 const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
+    // Stated transfers, awaiting wording repairs. Match the exact
+    // displayed occurrence even when several operands share a clause.
+    ("arm_binding_value_1327", "flow.return_ref", 66, ("fam-2 alternative lender", 4, &[290])),
+    ("arm_ref_binding_passed_on_1327", "flow.passed", 16, ("fam-2 alternative reference argument", 0, &[64])),
+    ("bk1_book_pass", "flow.return_ref", 64, ("fam-2 alternative lender", 1, &[230])),
+    ("bk1_book_pass", "flow.return_ref", 64, ("fam-2 alternative lender", 3, &[230])),
+    ("borrow_through_chain_1266", "flow.returned", 6, ("fam-2 return reborrow", 0, &[33])),
+    ("borrow_through_chain_1266", "flow.returned", 13, ("fam-2 return reborrow", 0, &[32])),
+    ("cond_holder_local_ref_1475", "flow.stored", 27, ("fam-2 payload reborrow", 0, &[801])),
+    ("ctor_cond_ref_value_1472", "flow.stored", 59, ("fam-2 payload reborrow", 0, &[646])),
+    ("exit_maybe_moved_1194", "flow.returned", 25, ("fam-2 success payload", 0, &[596])),
+    ("fx5_try_in_heads", "flow.returned", 9, ("fam-2 success payload", 0, &[116])),
+    ("get_mut_write_861", "flow.returned", 22, ("fam-2 projected destination", 0, &[116])),
+    ("issue_1909_review_closure", "flow.called", 22, ("fam-2 call bypassed", 2, &[49])),
+    ("issue_1909_review_closure", "flow.returned", 15, ("fam-2 wrapped return", 1, &[70])),
+    ("issue_1909_review_closure", "flow.returned", 24, ("fam-2 wrapped return", 1, &[84])),
+    ("known_bugs/1625_repoint_live_reborrow", "flow.returned", 21, ("fam-2 return reborrow", 0, &[48])),
+    ("known_bugs/1627_closure_captures_review", "flow.returned", 20, ("fam-2 return reborrow", 0, &[35])),
+    ("known_bugs/1699_try_projected_place", "flow.copied", 44, ("fam-2 projected copy", 0, &[335])),
+    ("known_bugs/1823_shared_ref_of_mut_siblings", "flow.passed", 67, ("fam-2 shared argument", 0, &[721])),
+    ("known_bugs/1823_shared_ref_of_mut_siblings", "flow.passed", 142, ("fam-2 shared argument", 0, &[740])),
+    ("move_evaluation_review", "flow.called", 50, ("fam-2 call bypassed", 2, &[85])),
+    ("move_evaluation_review", "flow.moved", 8, ("fam-2 aggregate argument", 1, &[99])),
+    ("nested_fields_params_patterns", "flow.passed", 51, ("fam-2 aggregate argument", 0, &[144])),
+    ("nrfix2_operator_calls", "flow.passed", 34, ("fam-2 aggregate argument", 0, &[249])),
+    ("one_line_arm_rows_1187", "flow.moved", 28, ("fam-2 alternative tuple source", 1, &[134, 135, 136, 137])),
+    ("or_pattern_join_review", "flow.moved", 15, ("fam-2 alternative tuple source", 1, &[58, 61])),
+    ("or_pattern_join_review", "flow.moved", 15, ("fam-2 alternative tuple source", 2, &[58, 61])),
+    ("or_pattern_join_review", "flow.moved", 37, ("fam-2 alternative tuple source", 1, &[227, 242])),
+    ("p4_iterator_review", "flow.write", 24, ("fam-2 fresh iterator contents", 0, &[294])),
+    ("p4_iterator_storage", "flow.iterator", 14, ("fam-2 fresh iterator contents", 0, &[164])),
+    ("p4_note_review", "flow.write", 48, ("fam-2 guard dereference", 2, &[208])),
+    ("p4_reference_segments", "flow.write", 46, ("fam-2 reassigned lender", 0, &[645])),
+    ("place_without_column", "flow.returned", 17, ("fam-2 projected destination", 0, &[28])),
+    ("rv3_closure_review", "flow.called", 28, ("fam-2 call bypassed", 2, &[228])),
+    ("rv3_issues/1633_mut_ref_coerced_shared_array", "flow.copied", 6, ("fam-2 projected copy", 0, &[40])),
+    ("rv3_issues/1688_field_mut_ref_coerced_shared_array", "flow.copied", 7, ("fam-2 projected copy", 0, &[29])),
+    ("rv3_issues/1701_move_ref_into_closure_arg", "flow.returned", 3, ("fam-2 return reborrow", 0, &[11])),
+    ("rv3_iterator_item_1972", "flow.write", 83, ("fam-2 Result payload", 1, &[433])),
+    ("shapes/str8_loop_repoint_bottom_read_top", "flow.returned", 28, ("fam-2 return reborrow", 0, &[229])),
+    ("shared_ref_holding_mut_loan_1122", "flow.returned", 68, ("fam-2 return reborrow", 0, &[135])),
+    ("try_after_fnonce_call_1136", "flow.returned", 25, ("fam-2 wrapped return", 1, &[125])),
+    ("try_reassign_1151", "flow.returned", 20, ("fam-2 success payload", 0, &[88])),
+    ("unwind_paths_1884", "flow.capture", 37, ("fam-2 wrapper argument", 0, &[211])),
+    ("vfix6_exit_drop_after_short_circuit", "flow.returned", 41, ("fam-2 short circuit", 1, &[115])),
     // #61 has a modeled positive witness via bb13 -> bb15 (panic)
     // before bb16 tests cfg!(debug_assertions). The intraprocedural
     // model cannot prove compare_strings(r1, r2) always returns true.

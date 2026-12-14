@@ -56,14 +56,30 @@ pub struct Mir {
     pub function: String,
     pub args: u32,
     pub names: BTreeMap<u32, String>,
+    pub guards: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
     pub bools: BTreeSet<u32>,
     pub imaginary: BTreeMap<u32, u32>,
     pub steps: BTreeMap<Loc, Step>,
 }
 
+#[derive(Debug)]
+pub struct Input {
+    pub index: usize,
+    pub mode: String,
+    pub local: u32,
+    pub path: String,
+    pub ty: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
+    pub into_iter: Option<u32>,
+    pub result_iter: bool,
+    pub ignores_input: bool,
+    pub operation: String,
+    pub dest: Option<(u32, String, String)>,
+    pub inputs: Vec<Input>,
     pub stmt: String,
     pub value: Option<u128>,
     pub flag: String,
@@ -105,6 +121,7 @@ impl Mir {
                 if f.next() == Some("1") {
                     self.bools.insert(a);
                 }
+                if f.next() == Some("1") { self.guards.insert(a); }
             }
             "I" => {
                 self.imaginary.insert(a, b);
@@ -112,6 +129,21 @@ impl Mir {
             _ => {
                 let s = self.steps.entry((a, b)).or_default();
                 match tag {
+                    "ITER" => {
+                        s.into_iter = Some(num(f.next().unwrap()));
+                        s.result_iter = f.next() == Some("1");
+                    }
+                    "O" => s.inputs.push(Input {
+                        index: num(f.next().unwrap()) as usize,
+                        mode: f.next().unwrap().into(),
+                        local: num(f.next().unwrap()),
+                        path: f.next().unwrap().into(),
+                        ty: f.next().unwrap().into(),
+                    }),
+                    "G" => {
+                        s.dest = Some((num(f.next().unwrap()), f.next().unwrap().into(), f.next().unwrap().into()));
+                        s.operation = rest(f);
+                    }
                     "A" => s.fields.push((num(f.next().unwrap()), num(f.next().unwrap()))),
                     "L" => s.written = Some(rest(f)),
                     "J" => s.projection = Some((num(f.next().unwrap()), rest(f))),

@@ -726,3 +726,83 @@ fn fam1b_contributors_survive_layout() {
     }
     assert!(missing.is_empty(), "unbound {missing:?}");
 }
+
+// Pin the actual displayed occurrence. A repeated sentence on a
+// neighbouring arrow must not satisfy a dot's contract.
+fn transfer(src: &str, ordinal: usize, template: &str, witness: &str) -> Value {
+    let rv = render(src, true, false, false);
+    let _ = claims(&rv);
+    rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .filter(|r| r["panel"] == "timeline" && r["ordinal"] == ordinal)
+        .flat_map(|r| r["claims"].as_array().unwrap())
+        .find(|c| c["template"] == template && c["witness"] == witness)
+        .unwrap_or_else(|| panic!("missing {template} on #{ordinal} at {witness}"))
+        .clone()
+}
+
+#[test]
+fn fam2_join_uses_both_installations() {
+    // _4 = (flag, a, b). bb4 stores _4.2 into x, bb5 stores _4.1.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/or_pattern_join_review.rs"),
+        58, "flow.moved", "Union([Point(At(bb4[3])), Point(At(bb5[1]))])");
+    assert_eq!(c["subject"]["flow"]["Moved"]["to"], 8);
+    assert_eq!(c["support"]["yes"], serde_json::json!([1]));
+    assert_eq!(c["support"]["no"], serde_json::json!([0]));
+}
+
+#[test]
+fn fam2_reference_inside_vector_is_not_a_reference_argument() {
+    // nested_index(move _36) takes Vec<&usize> by value.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/nrfix2_operator_calls.rs"),
+        249, "flow.passed", "Point(At(bb24[1]))");
+    assert_eq!(c["subject"]["binding"], 21);
+    assert_eq!(c["audit"], "contradicted");
+}
+
+#[test]
+fn fam2_copy_projection_and_reaching_temp() {
+    // copy (*_4[_11]) reads an element, not h itself.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/rv3_issues/1633_mut_ref_coerced_shared_array.rs"),
+        40, "flow.copied", "Point(At(bb1[0]))");
+    assert_eq!(c["audit"], "contradicted");
+    // _2 = copy ((*_1).0), then map(move _2, move _3).
+    let c = transfer(include_str!("../../rustviz-plugin/tests/cursor_for_list_iter_2023.rs"),
+        24, "flow.copied", "Point(At(bb0[7]))");
+    assert_eq!(c["audit"], "supported");
+}
+
+#[test]
+fn fam2_payload_and_wrapped_return() {
+    // _33 is a reborrow. Some(move _33) does not move r.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/cond_holder_local_ref_1475.rs"),
+        801, "flow.stored", "Point(At(bb18[1]))");
+    assert_eq!(c["subject"]["flow"]["StoredInto"]["place"]["projection"],
+        serde_json::json!([{"downcast":1},{"field":0}]));
+    assert_eq!(c["audit"], "contradicted");
+    // The closure returns Ok(move _2).
+    let c = transfer(include_str!("../../rustviz-plugin/tests/try_after_fnonce_call_1136.rs"),
+        125, "flow.returned", "Point(At(bb0[2]))");
+    assert_eq!(c["audit"], "contradicted");
+}
+
+#[test]
+fn fam2_writer_precedes_reassignment() {
+    // The pointer _6 is formed before the new loan of *_3.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/p4_reference_segments.rs"),
+        645, "flow.write", "Point(At(bb2[0]))");
+    assert_eq!(c["subject"]["flow"]["WrittenThrough"]["through"], 6);
+    assert_eq!(c["audit"], "contradicted");
+}
+
+#[test]
+fn fam2_capture_and_bypassed_call() {
+    // The closure contains _6: &mut Option<&str>. catch_unwind takes the wrapper.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/unwind_paths_1884.rs"),
+        211, "flow.capture", "Point(At(bb1[11]))");
+    assert_eq!(c["subject"]["flow"]["Captured"]["mutable"], true);
+    assert_eq!(c["subject"]["flow"]["Captured"]["call"], serde_json::json!([1,16]));
+    // _9 = move _4 occurs even if the break bypasses the call.
+    let c = transfer(include_str!("../../rustviz-plugin/tests/rv3_closure_review.rs"),
+        228, "flow.called", "Union([Point(At(bb1[2])), Point(At(bb3[3]))])");
+    assert_eq!(c["audit"], "contradicted");
+}

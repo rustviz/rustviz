@@ -554,6 +554,16 @@ fn parse_extract(text: &str) -> Vec<Body> {
         }
     }
     finish(b.take(), &mut bases, &mut bodies);
+    // A local conversion that never reads self cannot transfer its
+    // contents into the iterator. Drop alone is not a read.
+    let ignores: std::collections::BTreeSet<_> = bodies.iter().filter(|b|
+        b.mir.args == 1 && !b.mir.steps.values().any(|s| s.operands.iter()
+            .any(|(l,k,_)| *l == 1 && k != "Drop"))).filter_map(|b| b.mir.id).collect();
+    for b in &mut bodies {
+        for s in b.mir.steps.values_mut() {
+            s.ignores_input = s.into_iter.is_some_and(|id| id != 0 && ignores.contains(&id));
+        }
+    }
     bodies
 }
 
