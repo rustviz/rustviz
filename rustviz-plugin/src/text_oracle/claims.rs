@@ -91,6 +91,20 @@ impl Claim {
             "last_use.path" | "last_use.one" | "last_use.some" => {
                 ("Borrow", "Borrow(LastUse)", "EventAtMark", "At", "dot")
             }
+            "borrow.type" | "borrow.caller" | "borrow.parameter" | "borrow.issue" => {
+                require(
+                    carrier == "dot"
+                        || matches!(carrier, "arrow" | "call") && self.template == "borrow.issue",
+                    "borrow carrier",
+                )?;
+                let pred = match self.template.as_str() {
+                    "borrow.caller" => "Borrow(Caller)",
+                    "borrow.type" => "Borrow(Type)",
+                    "borrow.parameter" => "Borrow(Parameter)",
+                    _ => "Borrow(Issue)",
+                };
+                ("Borrow", pred, "EventAtMark", "At", "operand")
+            }
             t if t.starts_with("borrow.") => {
                 let (p, kind) = match t {
                     "borrow.in_use" => ("Borrow(InUse)", "State"),

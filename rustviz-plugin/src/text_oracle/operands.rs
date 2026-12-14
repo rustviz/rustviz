@@ -162,7 +162,13 @@ fn transfers<'tcx>(
                 {
                     writeln!(out, "STRING_DEREF {bb} {i}").unwrap();
                 }
+                if tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext) {
+                    writeln!(out, "NEXT {bb} {i}").unwrap();
+                }
                 if tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter) {
+                    if matches!(args.type_at(0).kind(), ty::Ref(_, t, _) if t.is_slice()) {
+                        writeln!(out, "SLICE {bb} {i}").unwrap();
+                    }
                     let local = ty::Instance::try_resolve(
                         tcx,
                         body.typing_env(tcx),
@@ -215,6 +221,58 @@ pub fn operands<'tcx>(
         body.arg_count,
         tcx.def_path_str(id)
     ));
+    // Read the declared regions before MIR erasure. Only a reference
+    // parameter tied to a non-static output lifetime can be a root.
+    use rustc_hir::def::DefKind;
+    use rustc_middle::ty::{self, TypeVisitableExt};
+    if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
+        let sig = tcx
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        let mut output: Vec<_> = sig
+            .output()
+            .walk()
+            .filter_map(|a| a.as_region())
+            .filter(|r| !r.is_static() && !r.is_erased())
+            .collect();
+        loop {
+            let n = output.len();
+            for (clause, _) in tcx.predicates_of(id).predicates {
+                if let Some(bound) = clause.as_region_outlives_clause() {
+                    let ty::OutlivesPredicate(long, short) = bound.skip_binder();
+                    if output.contains(&short) && !output.contains(&long) {
+                        output.push(long);
+                    }
+                }
+            }
+            if output.len() == n {
+                break;
+            }
+        }
+        for (i, input) in sig.inputs().iter().enumerate() {
+            let mut fields = vec![(*input, "_".to_owned())];
+            while let Some((ty, path)) = fields.pop() {
+                match ty.kind() {
+                    ty::Ref(r, ..) if !r.is_static() && output.contains(r) => {
+                        writeln!(p.0, "TIED {} 1 {path}", i + 1).unwrap();
+                    }
+                    ty::Tuple(ts) => {
+                        fields.extend(
+                            ts.iter()
+                                .enumerate()
+                                .map(|(n, t)| (t, format!("{path}.{n}"))),
+                        );
+                    }
+                    ty::Adt(adt, args) if Some(adt.did()) == tcx.lang_items().option_type() => {
+                        fields.push((args.type_at(0), format!("{path}#1.0")));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     let exposure = alias::Exposures::collect(tcx, body);
     for at in exposure.indirect.keys() {
         writeln!(p.0, "Y {} {}", at.block.index(), at.statement_index).unwrap();
@@ -225,6 +283,20 @@ pub fn operands<'tcx>(
         }
     }
     for (l, d) in body.local_decls.iter_enumerated() {
+        if let ty::Ref(_, target, mutability) = d.ty.kind() {
+            let ty = tcx.erase_and_anonymize_regions(*target);
+            let resource = ty.needs_drop(tcx, body.typing_env(tcx))
+                && (!ty.has_non_region_param() || ty.ty_adt_def().is_some_and(|a| a.has_dtor(tcx)));
+            writeln!(
+                p.0,
+                "REF {} {} {} {}",
+                l.index(),
+                mutability.is_mut() as u8,
+                resource as u8,
+                tcx.erase_and_anonymize_regions(d.ty)
+            )
+            .unwrap();
+        }
         writeln!(
             p.0,
             "T {} {} {} {}",

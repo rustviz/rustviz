@@ -707,6 +707,26 @@ fn qualify_and_record_boundary_dot<'a>(
             } else if candidates && lenders.len() == 2 {
                 format!("The borrow checker considers {} possible sources for {}", lenders.iter().cloned().collect::<Vec<_>>().join(" and "), styled_name_html(rap.name()))
             } else { title };
+            let mut meta=meta;
+            if !exposed && lenders.len()==1 && choice.is_none() {
+                if let Some(local)=ctx.column_key().local() {
+                    for &k in &b.loans {
+                        if let Some(at) = vd
+                            .state_table
+                            .loan(body.function, k)
+                            .and_then(|i| i.issue)
+                            .filter(|at| Some(*at) == b.at)
+                        {
+                            meta.tokens.push(text_claims::Point::Issue(k).token(
+                                body,
+                                local,
+                                rap.name(),
+                                at,
+                            ));
+                        }
+                    }
+                }
+            }
             slot_store.push((choice.unwrap_or(title), meta));
         }
         let reference_store = body.writes.iter().any(|(w, _)|
@@ -3673,7 +3693,19 @@ fn fold_floating_dots_and_emit_pending_dots(
                         rap.name(), &BTreeSet::from([id]), body_cols).into_iter().flatten().next())
             }).collect();
             if !names.is_empty() {
-                let meta = qualify_store(&key, LineMeta::default());
+                let mut meta = qualify_store(&key, LineMeta::default());
+                if names.len() == 1 && ids.len() == 1 && place.locals.len() == 1 {
+                    let k = *ids.first().unwrap();
+                    if let Some(at) = vd.state_table.loan(body.function, k).and_then(|i| i.issue) {
+                        let local = *place.locals.iter().next().unwrap();
+                        meta.tokens.push(text_claims::Point::Issue(k).token(
+                            body,
+                            local,
+                            rap.name(),
+                            at,
+                        ));
+                    }
+                }
                 entry.add_line_meta(
                     format!("The borrow checker keeps {} borrowed while {} is in use",
                         and_list(&names.into_iter().collect::<Vec<_>>()), styled_name_html(rap.name())),

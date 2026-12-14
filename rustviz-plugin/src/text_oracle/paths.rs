@@ -8,6 +8,8 @@
 use super::*;
 #[path = "fam1.rs"]
 mod fam1;
+#[path = "borrowing.rs"]
+mod borrowing;
 #[path = "range.rs"]
 mod range;
 #[path = "owner.rs"]
@@ -184,12 +186,13 @@ impl Switch {
 }
 
 pub(super) struct Graph<'a> {
-    b: &'a Body,
+    pub(super) b: &'a Body,
     bodies: &'a [Body],
     owners: Option<owner::Owners>,
     switches: BTreeMap<Loc, Switch>,
     panic_exits: BTreeSet<Loc>,
     stable: BTreeSet<u32>,
+    joins: BTreeSet<Loc>,
     edges: BTreeMap<u32, (Loc, Vec<Loc>)>,
 }
 impl<'a> Graph<'a> {
@@ -249,9 +252,19 @@ impl<'a> Graph<'a> {
                 stable.insert(l);
             }
         }
+        // A formatting or two-phase borrow may cross several calls.
+        // Index joins once instead of searching all edges per argument.
+        let mut destinations = BTreeSet::new();
+        let mut joins = BTreeSet::new();
+        for &to in edges.values().flat_map(|(_, succ)| succ) {
+            if !destinations.insert(to) {
+                joins.insert(to);
+            }
+        }
         Self {
             b,
             bodies,
+            joins,
             owners: owner::Owners::new(&b.mir,&edges,&stable),
             edges,
             switches,
@@ -905,6 +918,7 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
     if obs.is_empty() || c.marks.is_empty() {
         return Skip("unresolved mark");
     }
+    if matches!(c.template.as_str(), "borrow.issue" | "borrow.parameter" | "borrow.caller" | "borrow.type") {return borrowing::judge(graph,c,obs,r,slot)}
     if c.template.starts_with("flow.") { return fam2a::judge(graph,c,obs,r,slot); }
     if c.template.starts_with("borrow.") {
         return fam1::judge(graph, c, obs, r, slot);

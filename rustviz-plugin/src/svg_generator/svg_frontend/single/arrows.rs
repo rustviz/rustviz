@@ -3320,6 +3320,23 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
+    if let (Arrow::Borrow { lender, holder, .. }, Some(r), Some(identity)) =
+        (arrow, rec, identities.get_mut(&id))
+    {
+        if let (Some(src), Some(_), Some(k)) = (lender.place(), holder.place(), r.loan) {
+            if let Some(at) = vd.state_table.loan(body.function, k).and_then(|i| i.issue) {
+                let token = text_claims::Point::Issue(k).token(body, src.local, &from_name, at);
+                text_claims::attach(
+                    identity,
+                    &[crate::svg_generator::svg_frontend::statement::Seg {
+                        tokens: vec![token],
+                        qualifier: String::new(),
+                        text: String::new(),
+                    }],
+                );
+            }
+        }
+    }
     if let (Some(reg), Arrow::Release { holder: Some(h), loan, .. }, Some(identity)) =
         (&body.claims, arrow, identities.get_mut(&id))
     {

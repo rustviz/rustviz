@@ -709,7 +709,7 @@ fn predecessor(g: &Graph<'_>, bb: u32) -> Option<Loc> {
     incoming.next().is_none().then_some(at)
 }
 
-fn reaches(g: &Graph<'_>, from: u32, to: u32, avoid: Option<u32>) -> bool {
+pub(super) fn reaches(g: &Graph<'_>, from: u32, to: u32, avoid: Option<u32>) -> bool {
     let mut todo = vec![from];
     let mut seen = BTreeSet::new();
     while let Some(bb) = todo.pop() {

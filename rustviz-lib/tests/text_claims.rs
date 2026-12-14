@@ -980,3 +980,150 @@ fn cov1_call_in_unreachable_arm() {
     assert!(records.iter().any(|r| r["ordinal"] == 224 && r["fallback"] == "flow.called"
         && r["text"] == "Call site for c2."));
 }
+
+fn checked_borrow(rv: &Value, template: &str, text: &str) -> bool {
+    rv["facts"]["text_claims"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| {
+            r["text"]
+                .as_str()
+                .is_some_and(|s| s.trim_end_matches('.') == text)
+                && r["claims"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["template"] == template && c["oracle"] == "pass")
+        })
+}
+
+#[test]
+fn cov2_book_returns_a_slice_element() {
+    // _2 initially borrows (*_1)[0]. The only other assignment
+    // reborrows the Some payload of the slice iterator's next().
+    let rv = contract_fixture!("book/c10_01_largest_generic");
+    let words = "The value largest points to is immutably borrowed by the caller.";
+    assert!(rv["facts"]["text_claims"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| {
+            r["ordinal"] == 41
+                && r["text"] == words
+                && r["claims"][0]["template"] == "borrow.caller"
+                && r["claims"][0]["oracle"] == "pass"
+        }));
+    assert!(!rv["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("A shared reference allows reading through it"));
+}
+
+#[test]
+fn cov2_returned_fields() {
+    // Two { a: c, b: d } installs both reborrows in the return value.
+    let rv = contract_fixture!("alias_d_copy");
+    for arg in ["c", "d"] {
+        assert!(checked_borrow(
+            &rv,
+            "borrow.caller",
+            &format!("The value {arg} points to is immutably borrowed by the caller")
+        ));
+    }
+}
+
+#[test]
+fn cov2_parameter_borrow() {
+    let rv = render("pub fn read(x: &i32) -> i32 { *x }", true, false, false);
+    assert!(checked_borrow(
+        &rv,
+        "borrow.parameter",
+        "x is an immutable borrow from the caller"
+    ));
+}
+
+#[test]
+fn cov2_loan_issue() {
+    let rv = render(
+        "pub fn read(s: String) { let r = &s; println!(\"{r}\"); }",
+        true,
+        false,
+        false,
+    );
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "r immutably borrows a resource"
+    ));
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "Immutable borrow from s to r"
+    ));
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "println! borrows r for formatting through an implicit shared reference"
+    ));
+}
+
+#[test]
+fn cov2_receiver() {
+    let rv = render(
+        "pub fn read(s: String) -> usize { s.len() }",
+        true,
+        false,
+        false,
+    );
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "s is passed to len by shared reference (as self, implicitly borrowed)"
+    ));
+}
+
+#[test]
+fn cov2_static_label_type() {
+    // Matching &Trace borrows the &'static str field. MIR returns
+    // &**label, not &*label, and the return lifetime is static.
+    let rv = contract_fixture!("edition2024/assignment_replacements_p4");
+    assert!(checked_borrow(
+        &rv,
+        "borrow.type",
+        "The type of label is &&str"
+    ));
+}
+
+#[test]
+fn cov2_lender_and_holder() {
+    // x is initialized by &s before the copy to y. No other store to x.
+    let rv = contract_fixture!("alias_d_copy");
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "x is a shared reference to s"
+    ));
+    assert!(checked_borrow(
+        &rv,
+        "borrow.issue",
+        "The borrow checker keeps s borrowed while x is in use"
+    ));
+}
+
+#[test]
+fn cov2_staged_field() {
+    // The issue borrows tp into _8, then _9 reborrows (*_8).0.
+    // This mark precedes the completed pattern binding.
+    let rv = contract_fixture!("geometry_1907/rv3_1907_2711_25_arrow_along_leg");
+    // The following mark has the installed binding. It must not
+    // use the unqualified wording at the earlier preparation point.
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    for (ordinal, text) in [
+        (75, "The reference being prepared for x2 immutably borrows a resource"),
+        (76, "x2 immutably borrows a resource."),
+    ] {
+        assert!(records.iter().any(|r| r["ordinal"] == ordinal && r["text"] == text
+            && r["claims"][0]["oracle"] == "pass"));
+    }
+}

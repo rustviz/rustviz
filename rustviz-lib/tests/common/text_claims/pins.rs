@@ -1034,3 +1034,241 @@ fn alias_d_loan_after_snapshot() {
     let count = &result.counts["borrow.last_holder"];
     assert_eq!(count.skips.get("reference identity unproven"), Some(&1), "tested {}, skipped {:?}", count.tested, count.skips);
 }
+
+// Forged, producer-supported point claims. Use the independent driver's
+// actual locals and issues. Only the assertion and its truth are supplied.
+#[test]
+fn cov2_borrow_controls() {
+    let src = r#"
+pub fn forward(x: &i32) -> &i32 { &*x }
+pub fn unrelated(x: &i32) -> &i32 { let _r = &*x; &8 }
+pub fn static_result(x: &'static i32) -> &'static i32 { x }
+pub fn aliased<'a>(mut x: &'a i32, y: &'a i32) -> &'a i32 {
+    let mut change = || x = y;
+    change();
+    x
+}
+pub fn looping<'a>(mut x: &'a i32, mut n: u32) -> &'a i32 {
+    while n > 0 { x = &9; n -= 1; }
+    x
+}
+pub fn write(x: &mut i32) { *x += 1; }
+pub fn own(x: i32) { let r = &x; std::hint::black_box(r); }
+pub fn pair(x: (i32,i32)) { let r = &x.0; std::hint::black_box(r); }
+pub fn formatting(x: i32, y: i32) { println!("{x} {y}"); }
+pub fn staged(x: (String,i32)) { let a = &x; let b = &a.0; std::hint::black_box(b); }
+pub fn reserve(mut x: Vec<usize>) { x.push(x.len()); }
+"#;
+    let bodies = holders::nll_bodies(src).unwrap();
+    let body = |name: &str| bodies.iter().find(|b| b.mir.function == name).unwrap();
+    let probe = |name: &str, at: Loc, l, slot, pred: &str, words: &str, loan: Option<u32>, yes| {
+        let b = body(name);
+        let where_ = format!("bb{}[{}]", at.0, at.1);
+        let tpl = format!("borrow.{}", pred.to_ascii_lowercase());
+        let mut v = record(b.mir.id.unwrap(), name, l, slot, &where_, "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(words);
+        r["range"] = json!([0, words.len()]);
+        let c = &mut r["claims"][0];
+        c["marks"] = json!([format!("Operand({where_})")]);
+        c["template"] = json!(tpl);
+        c["predicate"] = json!(format!("Borrow({pred})"));
+        c["subject"] = json!({"binding":l,"loan":loan,"issue":loan.map(|_| &where_)});
+        let result = run(src, &v, &panel(&v)).unwrap();
+        let count = &result.counts[&tpl];
+        let pass = count.tested > count.failed;
+        eprintln!(
+            "{name} {where_} {} | {words} => {pass} {:?}",
+            b.mir.steps[&at].stmt, count.skips
+        );
+        assert_eq!(pass, yes, "{name} {words}");
+    };
+    for name in [
+        "forward",
+        "unrelated",
+        "static_result",
+        "aliased",
+        "looping",
+    ] {
+        let b = body(name);
+        let (&at, _) = b
+            .mir
+            .steps
+            .iter()
+            .find(|(_, s)| {
+                s.inputs.iter().any(|i| i.local == 1)
+                    && (matches!(name, "forward" | "unrelated")
+                        || s.dest.as_ref().is_some_and(|d| d.0 == 0))
+            })
+            .unwrap();
+        probe(
+            name,
+            at,
+            1,
+            "x",
+            "Caller",
+            "The value x points to is immutably borrowed by the caller.",
+            None,
+            name == "forward",
+        );
+    }
+    for (name, local, slot, yes) in [
+        ("forward", 1, "x", true),
+        ("write", 1, "x", false),
+        ("own", 1, "x", false),
+        ("own", 2, "r", false),
+    ] {
+        probe(
+            name,
+            (0, 0),
+            local,
+            slot,
+            "Parameter",
+            &format!("{slot} is an immutable borrow from the caller"),
+            None,
+            yes,
+        );
+    }
+    for (name, ty, yes) in [
+        ("forward", "&i32", true),
+        ("forward", "&mut i32", false),
+        ("write", "&i32", false),
+        ("own", "&i32", false),
+    ] {
+        let b = body(name);
+        let words = format!("The type of x is {ty}");
+        let mut v = record(b.mir.id.unwrap(), name, 1, "x", "bb0[0]", "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(words);
+        r["range"] = json!([0, words.len()]);
+        let c = &mut r["claims"][0];
+        c["marks"] = json!(["Operand(bb0[0])"]);
+        c["template"] = json!("borrow.type");
+        c["predicate"] = json!("Borrow(Type)");
+        // The surface reader decodes XML before checking the slot.
+        let result = run(src, &v, &panel(&v).replace('&', "&amp;")).unwrap();
+        let count = &result.counts["borrow.type"];
+        eprintln!("{name} {words} => {:?}", count.tested > count.failed);
+        assert_eq!(count.tested > count.failed, yes);
+    }
+    let b = body("own");
+    let (&k, loan) = b.borrows.first_key_value().unwrap();
+    probe(
+        "own",
+        loan.at,
+        2,
+        "r",
+        "Issue",
+        "r immutably borrows a value",
+        Some(k),
+        true,
+    );
+    for (words, yes) in [
+        ("r is a shared reference to x", true),
+        ("r is a mutable reference to x", false),
+        ("r is a shared reference to r", false),
+        (
+            "The borrow checker keeps x borrowed while r is in use",
+            true,
+        ),
+        (
+            "The borrow checker keeps r borrowed while x is in use",
+            false,
+        ),
+    ] {
+        probe("own", loan.at, 2, "r", "Issue", words, Some(k), yes);
+    }
+    probe(
+        "own",
+        loan.at,
+        2,
+        "r",
+        "Issue",
+        "r mutably borrows a value",
+        Some(k),
+        false,
+    );
+    probe(
+        "own",
+        loan.at,
+        2,
+        "r",
+        "Issue",
+        "r immutably borrows a resource",
+        Some(k),
+        false,
+    );
+    probe(
+        "own",
+        loan.at,
+        2,
+        "r",
+        "Issue",
+        "r immutably borrows a value",
+        Some(k + 1),
+        false,
+    );
+    for (name, text) in [
+        (
+            "pair",
+            "x is passed to len by shared reference (as self, implicitly borrowed)",
+        ),
+        (
+            "reserve",
+            "x is passed to push by shared reference (as self, implicitly borrowed)",
+        ),
+    ] {
+        let (&k, loan) = body(name).borrows.first_key_value().unwrap();
+        probe(name, loan.at, 1, "x", "Issue", text, Some(k), false);
+    }
+
+    let (&k, loan) = body("reserve").borrows.first_key_value().unwrap();
+    probe(
+        "reserve",
+        loan.at,
+        1,
+        "x",
+        "Issue",
+        "x is passed to push by mutable reference (as self, implicitly borrowed)",
+        Some(k),
+        true,
+    );
+    let (&k, loan) = body("formatting")
+        .borrows
+        .iter()
+        .find(|(_, b)| b.base == Some(2))
+        .unwrap();
+    probe(
+        "formatting",
+        loan.at,
+        2,
+        "y",
+        "Issue",
+        "println! borrows y for formatting through an implicit shared reference",
+        Some(k),
+        true,
+    );
+    probe(
+        "formatting",
+        loan.at,
+        2,
+        "y",
+        "Issue",
+        "eprintln! borrows y for formatting through an implicit shared reference",
+        Some(k),
+        false,
+    );
+    let (&k, loan) = body("staged").borrows.first_key_value().unwrap();
+    for (word, yes) in [("resource", true), ("value", false)] {
+        probe(
+            "staged",
+            loan.at,
+            3,
+            "b",
+            "Issue",
+            &format!("The reference being prepared for b immutably borrows a {word}"),
+            Some(k),
+            yes,
+        );
+    }
+}

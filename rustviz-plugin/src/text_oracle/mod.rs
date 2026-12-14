@@ -17,6 +17,16 @@ impl<'a> Checker<'a> {
                 .collect(),
         )
     }
+    pub fn reference_type(&self, body: u32, local: u32) -> Option<&str> {
+        self.0
+            .get(&body)?
+            .b
+            .mir
+            .ref_types
+            .get(&local)
+            .map(String::as_str)
+    }
+
     pub fn check(&self, record: &mut Value) {
         if record["claims"].as_array().is_none_or(Vec::is_empty) {
             return;

@@ -7,6 +7,7 @@
 //! clauses, and fallbacks/finalization.
 
 use super::*;
+use crate::svg_generator::svg_frontend::text_claims::Point as BorrowPoint;
 use crate::facts::claims::fam1::P as BorrowClaim;
 use crate::facts::draw_model::release_ends::{EndEndpoint, EndReason, EndWhy};
 use crate::facts::table::{Init, Why};
@@ -1271,6 +1272,15 @@ impl<'a> Ctx<'a> {
             }
             Fx::Init if b.structure == "fn_entry" => {
                 events.push("init_ref_param");
+                if let Some(l) = local.filter(|_| self.rap.is_ref()) {
+                    metas.resize(lines.len() + 1, LineMeta::default());
+                    metas[lines.len()].loan_token(BorrowPoint::Parameter.token(
+                        self.body,
+                        l,
+                        name,
+                        Location::START,
+                    ));
+                }
                 lines.push(if self.rap.is_ref() {
                     hm::event_dot_ref_init_from_caller(name, self.rap.is_mutref())
                 } else if destination_copy {
@@ -1445,7 +1455,18 @@ impl<'a> Ctx<'a> {
                             StmtKind::RefBorrows { holder: name.clone(), mutable: false, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
                         None => (format!("{n} holds a reference"), StmtKind::Plain),
                     };
-                    push_meta(lines, metas, line, LineMeta::kind(kind));
+                    let mut meta = LineMeta::kind(kind);
+                    if matches!(meta.kind, StmtKind::RefBorrows { generic: true, .. }) {
+                        if let (Some(l), Some(cell)) = (local, after_cell) {
+                            if cell.holds.len() == 1 {
+                                let k = *cell.holds.iter().next().unwrap();
+                                if let Some(at) = self.table.loan(self.body.function, k).and_then(|i| i.issue) {
+                                    meta.loan_token(BorrowPoint::Issue(k).token(self.body, l, name, at));
+                                }
+                            }
+                        }
+                    }
+                    push_meta(lines, metas, line, meta);
                 }
             }
             Fx::Init if after_cell.is_some_and(|c| c.holder_type != Some(crate::facts::schema::HolderType::Primitive)
@@ -2368,6 +2389,12 @@ impl<'a> Ctx<'a> {
             if let (Some(reg), Some(l)) = (&self.body.claims, di.local) {
                 if ds.lines.len() > first {
                     ds.metas.resize(ds.lines.len(), LineMeta::default());
+                    if matches!(holder, Endpoint::Caller) && lend_loans.is_empty() {
+                        if let Some(at) = di.b.at {
+                            ds.metas[first]
+                                .loan_token(BorrowPoint::Caller.token(self.body, l, di.name, at));
+                        }
+                    }
                     for &k in &lend_loans {
                         ds.metas[first].loan_token(reg.loan(&self.body.model, di.b, None, k, BorrowClaim::Origin, l, &di.n));
                     }
@@ -3704,6 +3731,15 @@ impl<'a> Ctx<'a> {
         if let [place] = stored_at.iter().collect::<Vec<_>>().as_slice() {
             lines.push(format!("The new reference is stored in {place}"));
         }
+        let point = |meta: &mut LineMeta| {
+            if let Some(l) = di.local {
+                for &k in lend_loans {
+                    if let Some(at) = self.table.loan(self.body.function, k).and_then(|i| i.issue) {
+                        meta.loan_token(BorrowPoint::Issue(k).token(self.body, l, name, at));
+                    }
+                }
+            }
+        };
         for ann in lend_anns {
             let callee = ann.ingredients.iter().find_map(|i| match i {
                 Ingredient::Macro(m) => Some(m.clone()),
@@ -3738,6 +3774,7 @@ impl<'a> Ctx<'a> {
                                 };
                                 push_meta(lines, metas, text,
                                     LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place, }));
+                                point(metas.last_mut().unwrap());
                             }
                         }
                         crate::svg_generator::data::ImplicitRef::Receiver { autoref, place, written } => {
@@ -3790,6 +3827,7 @@ impl<'a> Ctx<'a> {
                                         StmtKind::MethodPass { place: receiver_plain, call: crate::expr_visitor_utils::display_text(c), through: false })
                                 };
                                 push_meta(lines, metas, line, LineMeta::kind(kind));
+                                point(metas.last_mut().unwrap());
                             }
                         }
                         _ => {}
@@ -3880,7 +3918,26 @@ impl<'a> Ctx<'a> {
                 if pending {
                     let how = if mutable { "mutably" } else { "immutably" };
                     let what = if pointee_value == Some(true) { "value" } else { "resource" };
-                    lines.push(format!("The reference being prepared for {n} {how} borrows a {what}"));
+                    let mut meta=LineMeta::default();
+                    if let (Some(l),Some(at))=(local,b.at) {
+                        for &k in &b.loans {
+                            if self
+                                .table
+                                .loan(self.body.function, k)
+                                .is_some_and(|i| i.issue == Some(at))
+                            {
+                                meta.loan_token(
+                                    BorrowPoint::Issue(k).token(self.body, l, name, at),
+                                );
+                            }
+                        }
+                    }
+                    push_meta(
+                        lines,
+                        metas,
+                        format!("The reference being prepared for {n} {how} borrows a {what}"),
+                        meta,
+                    );
                 } else if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b, sb)) {
                     lines.push(line);
                 } else if let Some(lenders) = staged {
@@ -7796,6 +7853,22 @@ impl<'a> Ctx<'a> {
         }
         let keys = (0..lines.len()).map(|i| checkpoints.iter().rev().find(|(start, _)| *start <= i).and_then(|(_, key)| *key)).collect();
         metas.resize(lines.len(), LineMeta::default());
+        if let Some(local) = di.local {
+            for meta in &mut metas {
+                if !matches!(meta.kind, StmtKind::RefBorrows { generic: true, .. }) {
+                    continue;
+                }
+                for &k in &b.loans {
+                    if let Some(at) = self.table.loan(self.body.function, k).and_then(|i| i.issue) {
+                        if Some(at) == b.at {
+                            meta.loan_token(
+                                BorrowPoint::Issue(k).token(self.body, local, name, at),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         for i in panic_placed {
             if let Some(m) = metas.get_mut(i) { m.panic_leg = true; }
         }

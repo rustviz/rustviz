@@ -16,7 +16,9 @@ use crate::facts::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod borrow;
 mod gate;
+pub(crate) use borrow::Point;
 
 const KEY: &str = " data-rv-claim=\"";
 pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
@@ -28,6 +30,9 @@ pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
         let mut ids = vec![];
         for t in s.tokens.iter().filter(|t| t.starts_with('@')) {
             if let Some(id) = t.strip_prefix("@lost:") {
+                if id.starts_with("@point:") {
+                    continue;
+                }
                 let data = serde_json::to_string(&(i, [id], "", "")).unwrap();
                 add.push(rv_attrs::escape(&seg_field(&data)));
             } else {
@@ -268,6 +273,7 @@ impl Inventory {
         let mut edits = Vec::new();
         let compute = claims::computed();
         let mut ordinal = 0;
+        let mut next_point = u32::MAX;
         for node in doc.descendants().filter(|n| n.is_element()) {
             let carrier = node.attribute("data-tooltip-text");
             let mut ids = vec![];
@@ -278,6 +284,15 @@ impl Inventory {
                 let kind = node.attribute("data-rv-kind").unwrap_or(node.tag_name().name());
                 *self.carriers.entry(kind.into()).or_default() += 1;
                 let mut segments = read_segs(node.attribute("data-rv-claim").unwrap_or(""));
+                // The implicit whole-arrow range exists only when no
+                // other producer supplied a segmentation for the mark.
+                if segments.len() > 1 || kind != rv_attrs::ARROW {
+                    segments.retain(|s| {
+                        !s.text.is_empty()
+                            || s.tokens.is_empty()
+                            || !s.tokens.iter().all(|t| t.starts_with("@point:"))
+                    });
+                }
                 if segments.is_empty() {
                     segments.push(Seg::default());
                 }
@@ -459,6 +474,7 @@ impl Inventory {
                         bound.push(claim);
                     }
                     records.push(json!({"text":slice,"range":r,"rewrite":guard.map(|_|"guard_edge"),"template":guard.map(|_|"guard_edge"),"slots":slots,"qualifier":qualifier,"qualifier_range":qr,"claims":bound}));
+                    borrow::bind(&seg.tokens, f, records.last_mut().unwrap(), &mut next_point);
                 }
                 // Count surviving plain fragments beside an audited clause.
                 // Do not try to recover sentence boundaries from English.
@@ -483,7 +499,7 @@ impl Inventory {
                     checker.check(record);
                 }
                 let mut changes=Vec::new();
-                let changed = gate::apply(computed.as_deref().unwrap_or(&svg[attr.clone()]), &mut records, &mut changes);
+                let changed = gate::apply(computed.as_deref().unwrap_or(&svg[attr.clone()]), &mut records, &mut changes, checker);
                 if changed.is_some() {
                     if let Some(stmt)=node.attribute_node("data-rv-stmt") {
                         edits.push((stmt.range_value(),gate::statements(stmt.value(),&changes)));

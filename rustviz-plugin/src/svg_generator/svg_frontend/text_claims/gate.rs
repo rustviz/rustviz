@@ -12,39 +12,27 @@ fn fallback(record: &Value) -> Option<(&str, String)> {
     let slot = crate::expr_visitor_utils::display_text(
         record["slots"][0]["text"].as_str().unwrap_or_default(),
     );
-    // This legacy return explanation has no predicate. Match only a
-    // complete standalone template. Never recover an endpoint from it.
-    if claims.is_empty() {
-        let title = text.trim_end_matches('.');
-        if ["The value ", "the value ", "The resource ", "the resource "]
-            .iter()
-            .any(|p| title.starts_with(p))
-            && title.ends_with(" points to is immutably borrowed by the caller")
-            && !title.contains(". ")
-        {
-            let explanation = if title.starts_with("the ") {
-                "a shared reference allows reading through it"
-            } else {
-                "A shared reference allows reading through it"
-            };
-            return Some(("borrow.caller", punctuate(explanation.into(), text)));
-        }
-        return None;
-    }
     let rejected = claims.iter().find(|c| c["oracle"] == "fail").or_else(|| {
         claims.iter().find(|c| {
             c["oracle"] != "pass"
-                && matches!(c["template"].as_str(), Some("last_use.one" | "flow.called"))
+                && matches!(
+                    c["template"].as_str(),
+                    Some("last_use.one" | "flow.called" | "borrow.caller")
+                )
         })
     })?;
     let template = rejected["template"].as_str()?;
     let label = match template {
+        "borrow.caller" => String::new(),
         "owns" => format!("This line tracks {slot}"),
         "scope_end" => format!("Scope marker for {slot}"),
         "init.staged" => "The diagram tracks initialization here".into(),
-        "last_use.one" if record["packed_borrow"] == true =>
-            format!("Rust borrows {slot} here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple"),
-        "last_use.one" | "last_use.path" | "last_use.some" => format!("This mark shows a use of {slot}"),
+        "last_use.one" if record["packed_borrow"] == true => format!(
+            "Rust borrows {slot} here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple"
+        ),
+        "last_use.one" | "last_use.path" | "last_use.some" => {
+            format!("This mark shows a use of {slot}")
+        }
         "flow.called" => format!("Call site for {slot}"),
         "flow.write" => "This mark tracks a write".into(),
         t if t.starts_with("borrow.") => "This mark tracks borrowing".into(),
@@ -57,7 +45,7 @@ fn fallback(record: &Value) -> Option<(&str, String)> {
 }
 
 fn punctuate(mut label: String, text: &str) -> String {
-    if text.ends_with('.') {
+    if !label.is_empty() && text.ends_with('.') {
         label.push('.');
     }
     label
@@ -150,6 +138,7 @@ pub(super) fn apply(
     xml: &str,
     records: &mut [Value],
     changes: &mut Vec<(String, String, bool)>,
+    checker: &crate::text_oracle::Checker,
 ) -> Option<String> {
     let mut result = None;
     for i in 0..records.len() {
@@ -160,6 +149,12 @@ pub(super) fn apply(
             continue;
         };
         let template = template.to_owned();
+        let alt = borrow::narrower(&records[i], checker);
+        let words = alt
+            .as_ref()
+            .and_then(|r| r["text"].as_str())
+            .map(str::to_owned)
+            .unwrap_or(words);
         let old = result.as_deref().unwrap_or(xml);
         let mut expected = raw(old);
         if expected.get(a..b) != records[i]["text"].as_str() {
@@ -190,10 +185,21 @@ pub(super) fn apply(
         for r in records.iter_mut() {
             if bounds(&r["range"]) == Some([a, b]) {
                 r["fallback"] = json!(template);
-                r["claims"] = json!([]);
-                r["slots"] = json!([]);
+                if let Some(alt) = &alt {
+                    r["claims"] = alt["claims"].clone();
+                    r["slots"] = alt["slots"].clone();
+                } else {
+                    r["claims"] = json!([]);
+                    r["slots"] = json!([]);
+                }
                 r["range"] = json!([a, a + words.len()]);
                 r["text"] = json!(words);
+                for s in r["slots"].as_array_mut().unwrap() {
+                    s["range"] = json!(
+                        locate(&words, s["text"].as_str().unwrap()).map(|[x, y]| [x + a, y + a])
+                    );
+                }
+                continue;
             } else if let Some([x, y]) = bounds(&r["range"]) {
                 if x <= a && b <= y {
                     let end = y.checked_add_signed(delta).unwrap();

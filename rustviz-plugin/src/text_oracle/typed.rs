@@ -6,6 +6,10 @@ pub struct Mir {
     pub numbered: BTreeMap<u32, String>,
     pub names: BTreeMap<u32, String>,
     pub guards: BTreeSet<u32>,
+    pub tied: BTreeSet<(u32, String)>,
+    pub mutable: BTreeSet<u32>,
+    pub ref_types: BTreeMap<u32, String>,
+    pub resource: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
     pub indirect: BTreeSet<Loc>,
     pub exposed: BTreeMap<u32, BTreeSet<Loc>>,
@@ -26,6 +30,8 @@ pub struct Input {
 #[derive(Debug, Default)]
 pub struct Step {
     pub format_macro: Option<String>,
+    pub slice_iter: bool,
+    pub iterator_next: bool,
     pub method: bool,
     pub local_call: Option<u32>,
     pub string_deref: bool,
@@ -78,6 +84,18 @@ impl Mir {
                 self.args = b;
                 self.function = rest(f);
             }
+            "TIED" => {
+                self.tied.insert((a, rest(f)));
+            }
+            "REF" => {
+                if b != 0 {
+                    self.mutable.insert(a);
+                }
+                if f.next() == Some("1") {
+                    self.resource.insert(a);
+                }
+                self.ref_types.insert(a, rest(f));
+            }
             "Y" => {
                 self.indirect.insert((a, b));
             }
@@ -99,6 +117,8 @@ impl Mir {
             _ => {
                 let s = self.steps.entry((a, b)).or_default();
                 match tag {
+                    "NEXT" => s.iterator_next = true,
+                    "SLICE" => s.slice_iter = true,
                     "LOCAL" => s.local_call = Some(num(f.next().unwrap())),
                     "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
