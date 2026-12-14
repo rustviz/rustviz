@@ -47,6 +47,7 @@ pub(crate) struct Request {
     pub template: Template,
     pub local: Local,
     pub marks: Vec<MarkRef>,
+    pub segment: Option<(SiteId, SiteId, Leg)>,
     pub leg: Leg,
     pub slot: String,
     pub qualifier: Option<String>,
@@ -95,7 +96,10 @@ impl Registry {
                 marks.push(mark);
             }
         }
-        self.record(m, Request { template, local, marks, leg: leg.clone(), slot: slot.into(), qualifier })
+        self.record(
+            m,
+            Request { template, local, marks, segment: None, leg: leg.clone(), slot: slot.into(), qualifier },
+        )
     }
 }
 
@@ -128,9 +132,14 @@ impl Monitor for Owner<'_> {
                 return Step::No;
             }
         }
-        let Cut::At(at) = cut else { return Step::Continue((has, false)) };
+        let Cut::At(at) = cut else {
+            return Step::Continue((has, false));
+        };
         let e = &self.a[&at];
         let l = self.local;
+        // A drop before replacement and its normal-edge store are
+        // one change of value. An unwind never installs the new value.
+        let replacing = e.dropped == Some(l) && e.replacement && has;
         if e.dead == Some(l) || e.dropped == Some(l) || e.moved.contains(&l) {
             has = false;
         }
@@ -138,10 +147,10 @@ impl Monitor for Owner<'_> {
         if writes && !e.call {
             has = true;
         }
-        if self.completion.is_none() && ph == Phase::Inside && !has && !(writes && e.call) {
+        if self.completion.is_none() && ph == Phase::Inside && !has && !replacing && !(writes && e.call) {
             return Step::No;
         }
-        Step::Continue((has, writes && e.call))
+        Step::Continue((has, replacing || writes && e.call))
     }
     fn at_end(&self, _: &Self::S) -> bool {
         self.completion.is_none()
@@ -315,7 +324,9 @@ fn inside(f: &BodyFacts, a: &Atom, legs: &[Leg]) -> Option<bool> {
                 f.switches.iter().filter(|s| s.branch.map(draw_model::branch_key) == Some(branch)).collect();
             let mut outcomes = BTreeSet::new();
             for guard in &a.guards {
-                let Guard::Edge { epoch: Epoch::Outside, at, value } = *guard else { continue };
+                let Guard::Edge { epoch: Epoch::Outside, at, value } = *guard else {
+                    continue;
+                };
                 if cfg.loop_at(at).is_some() {
                     continue;
                 }
@@ -344,13 +355,10 @@ fn inside(f: &BodyFacts, a: &Atom, legs: &[Leg]) -> Option<bool> {
     }
     (!uncertain).then_some(false)
 }
-fn judge(f: &BodyFacts, s: &Support, st: &Stated, ambiguous: bool) -> (&'static str, Vec<usize>) {
+fn judge(f: &BodyFacts, s: &Support, st: &Stated) -> (&'static str, Vec<usize>) {
     let mut selected = vec![];
     if s.atoms.is_empty() {
         return ("empty_domain", selected);
-    }
-    if ambiguous {
-        return ("unassessed", selected);
     }
     for (i, a) in s.atoms.iter().enumerate() {
         if st.asserted.is_empty() {
@@ -411,11 +419,16 @@ impl Audit {
         ambiguous: bool,
     ) -> Value {
         let (template, pred, window) = q.template.frozen();
-        let mut marks = vec![];
-        let mut legs = vec![];
-        let mut missing = false;
+        let mut marks = q.marks.clone();
+        let mut legs = if qualified { vec![q.leg.clone()] } else { vec![] };
+        let mut missing = q.marks.is_empty();
         for item in group {
-            if item.template.frozen().0 .0 != template.0 {
+            if item.template != q.template
+                || item.local != q.local
+                || item.slot != q.slot
+                || ambiguous
+                || item.segment != q.segment
+            {
                 continue;
             }
             missing |= item.marks.is_empty();
@@ -442,7 +455,14 @@ impl Audit {
         }
         let mut homes = vec![];
         for &mark in &marks {
-            let w = witness(m, mark).1;
+            let w = if matches!(mark, MarkRef::Stroke { .. }) {
+                q.segment
+                    .as_ref()
+                    .and_then(|piece| stroke(m, mark, View::Runtime, Some(piece)))
+                    .unwrap_or(MarkWitness::Union(vec![]))
+            } else {
+                witness(m, mark).1
+            };
             missing |= matches!(&w, MarkWitness::Union(xs) if xs.is_empty());
             if !homes.contains(&w) {
                 homes.push(w)
@@ -462,8 +482,15 @@ impl Audit {
         };
         let exhausted = !missing && self.meter.remaining() == 0 && (before == 0 || s.cutoffs != 0);
         self.exhausted += usize::from(exhausted);
-        let (class, selected) =
-            if missing { ("unresolved_mark", vec![]) } else { judge(f, &s, &st, ambiguous || guard) };
+        let (class, selected) = if ambiguous || guard || q.template == OneLastUse {
+            // Runtime prunes panic ends. Borrowck includes imaginary
+            // edges, so it cannot prove an existential runtime path.
+            ("unassessed", vec![])
+        } else if missing {
+            ("unresolved_mark", vec![])
+        } else {
+            judge(f, &s, &st)
+        };
         let mut evidence = vec![];
         // Re-solve on the final union, so indices always refer to the
         // transported partition, never the source observation numbers.
@@ -489,6 +516,7 @@ impl Audit {
             "id":format!("{}:{id}",m.body_id.def_index()),"body":m.body_id.def_index(),"function":f.func,
             "template":name,"family":format!("{:?}",template.0),"subject":{"binding":q.local.index()},
             "predicate":format!("{pred:?}"),"kind":format!("{:?}",pred.kind()),
+            "segment":q.segment.as_ref().map(|(a,b,l)| (a.0,b.0,&l.0)),
             "marks":marks.iter().map(|x|format!("{x:?}")).collect::<Vec<_>>(),"witness":format!("{:?}",home),
             "view":"Runtime","window":format!("{window:?}"),"completion":if let Init(Some(l))=q.template{Some(format!("{l:?}"))}else{None},
             "stated":{"force":format!("{force:?}"),"asserted":st.asserted.iter().map(|l|l.0.iter().map(|(b,i)|(b.0,*i)).collect::<Vec<_>>()).collect::<Vec<_>>()},
@@ -497,5 +525,34 @@ impl Audit {
         });
         self.cache.insert(key, v.clone());
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_edges() {
+        use crate::facts::claims::tests::{fixture, loc};
+        for (file, name, slot, drop, store) in [
+            ("ctor_not_actor_873", "main", 10, loc(14, 1), loc(15, 0)),
+            ("loop_break_reassign_drop", "main", 3, loc(9, 3), loc(11, 0)),
+            ("destructuring_assign_loop_1253", "assign_loop_one", 2, loc(5, 3), loc(6, 0)),
+        ] {
+            fixture(file, name, |_, a| {
+                let local = Local::from_usize(slot);
+                let m = Owner { a, local, argument: false, completion: None };
+                assert_eq!(a[&drop].dropped, Some(local));
+                assert_eq!(a[&store].write, Some(local));
+                let Step::Continue(s) = m.step(Cut::At(drop), None, Phase::Inside, &(true, false)) else {
+                    panic!("replacement gap in {file}")
+                };
+                for (edge, installed) in [(BranchValue::Normal, true), (BranchValue::Unwind, false)] {
+                    let next = m.step(Cut::Before(store), Some((drop, edge)), Phase::Inside, &s);
+                    assert_eq!(matches!(next, Step::Continue((true, _))), installed);
+                }
+            });
+        }
     }
 }

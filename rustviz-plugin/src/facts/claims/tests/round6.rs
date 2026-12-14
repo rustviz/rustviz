@@ -115,7 +115,7 @@ fn wrong_lane() {
                 })
             })
             .unwrap();
-        assert!(matches!(witness(m, MarkRef::Stroke { lane, from, to }).1, Span { .. } | LaneSpan { .. }));
+        assert!(matches!(witness(m, MarkRef::Stroke { lane, from, to }).1, DrawnSpan { .. }));
         let d = domain(f, m, MarkRef::Stroke { lane: LaneId(u32::MAX), from, to }, View::Runtime, Window::Throughout);
         assert_eq!(d.witness, Union(vec![]));
         assert_eq!(solve(f, &d, &Hit(loc(0, 0), Phase::Inside), Budget::default()).unknown.len(), 1);

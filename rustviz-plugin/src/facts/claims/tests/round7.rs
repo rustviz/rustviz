@@ -33,7 +33,9 @@ fn structural_break() {
             .edges
             .iter()
             .find_map(|e| {
-                let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin else { return None };
+                let SiteOrigin::Effect { effect, .. } = m.sites.get(e.to).origin else {
+                    return None;
+                };
                 let key = &m.effect_ids[effect.0 as usize].0;
                 (e.role == FlowRole::Within
                     && key.role == EffectKind::BorrowEnd
@@ -129,9 +131,11 @@ fn join_stroke() {
         let mark = MarkRef::Stroke { lane: LaneId(1), from, to: SiteId(101) };
         let d = domain(f, m, mark, View::Runtime, Window::Throughout);
         let at = loc(3, 0);
-        assert_eq!(witness(m, MarkRef::DotOutput(from)).1, Point(Cut::AfterNormal(at)));
-        assert_eq!(boundary(m, from, true), Some(Cut::AfterNormal(at)));
-        expect(&solve(f, &d, &round5::Instruction(at), Budget::default()), vec![], vec![vec![]]);
+        assert_eq!(witness(m, MarkRef::DotOutput(from)).1, Union(vec![Edge(loc(1, 1), at), Edge(loc(2, 4), at)]));
+        assert_eq!(boundary(m, from, true), Some(Cut::Before(at)));
+        let support = solve(f, &d, &round5::Instruction(at), Budget::default());
+        assert_eq!(support.yes.len(), 2);
+        assert_eq!(support.atoms.len(), 2);
     })
 }
 #[test]
@@ -171,7 +175,8 @@ fn point_only() {
             Window::Throughout,
         );
         let s = solve(f, &d, &Hit(loc(3, 0), Phase::Inside), Budget::default());
-        expect(&s, vec![vec![]], vec![]);
+        assert_eq!(s.yes.len(), 2);
+        assert_eq!(s.atoms.len(), 2);
         assert!(!s.checker_asserts(0, &Predicate::State(fam3::P::Permitted)));
     })
 }

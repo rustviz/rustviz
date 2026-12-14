@@ -15,6 +15,7 @@ pub(super) struct Action {
     pub write: Option<Local>,
     pub dead: Option<Local>,
     pub address: Option<Local>,
+    pub temporary: bool,
     kills: BTreeSet<Local>,
     set: Option<Value>,
     projected: Option<BTreeSet<u128>>,
@@ -191,6 +192,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                     a.set = match &pair.1 {
                         Rvalue::Ref(_, kind, p) => {
                             a.address = p.as_local();
+                            a.temporary = a.write.is_some_and(|l| l.index() > body.arg_count && !body.local_decls[l].is_user_variable());
                             if matches!(kind, mir::BorrowKind::Mut { .. }) {
                                 excluded.insert(p.local);
                             }
@@ -242,7 +244,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
         let mut block = Block {
             returns: match term.kind {
                 Term::Return => true,
-                Term::TailCall { .. } => !body.local_decls[mir::RETURN_PLACE].ty.is_never(),
+                Term::TailCall { .. } => !tcx.erase_and_anonymize_regions(body.local_decls[mir::RETURN_PLACE].ty).is_privately_uninhabited(tcx, env),
                 _ => false,
             },
             stub_end: false,
@@ -324,7 +326,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             block.stub_end = block.exits.is_empty()
                 && match body[bb].terminator().kind {
                     Term::Call { destination, .. } => destination.ty(&body.local_decls, tcx).ty.is_never(),
-                    Term::TailCall { .. } => true,
+                    Term::TailCall { .. } => body.return_ty().is_never(),
                     _ => false,
                 };
         }

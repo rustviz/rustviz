@@ -364,6 +364,9 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             arena.site(place_ix, SiteOrigin::Mir { sample: index, point: sample.output, phase: Phase::Output },
                 route, row, output.is_some().then_some(CellRef::Point(sample.output)), output.is_some().then_some(CellRef::Point(sample.output)), Vec::new())
         };
+        if matches!(sample.boundary, LegBoundary::ArmExit(_)) && !sample.effect {
+            arena.exit_inputs.insert(out_site, in_site);
+        }
         let (drawn_in, drawn_out) = (input.map(|i| Drawn::of(i.cell)), output.map(|o| Drawn::of(o.cell)));
         let (before, mut after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
         // (Until something acts on the field again: the table's later
@@ -440,14 +443,18 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             // the `None` arm's, restricts nothing on the whole arm, D2.
             // A holder whose own use ends there keeps its line to its
             // end's mark.)
-            let entered = if first && matches!(sample.boundary, LegBoundary::ArmEntry(_)) && after.as_ref().is_some_and(Permission::has_value)
-                && after.as_ref().map(|p| p.reference_live) == before.as_ref().map(|p| p.reference_live) {
+            let arm_output = first && matches!(sample.boundary, LegBoundary::ArmEntry(_)) && after.as_ref().is_some_and(Permission::has_value)
+                && after.as_ref().map(|p| p.reference_live) == before.as_ref().map(|p| p.reference_live);
+            let entered = if arm_output {
                 after.clone()
             } else { before.clone() };
             for r in arrival.into_iter().flatten() {
                 // (The input cell carried to the arrival row: a derived
                 // site of the input, not an observation of its own.)
                 let site = arena.derived(place_ix, "arrival", Some(in_site), route, r);
+                // The geometry copies the input. Its displayed cell on
+                // an entered arm can instead belong to the outgoing edge.
+                if arm_output { arena.arrivals.insert(site, out_site); }
                 points.push(Observation { row: r, state: entered.clone(), at: at_in, site });
                 if input.is_some() {
                     cell_after.entry((label.clone(), r)).or_insert(CellRef::Point(sample.input));

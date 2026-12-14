@@ -100,6 +100,15 @@ pub enum MarkWitness {
         to: Cut,
         avoid: Vec<Cut>,
     },
+    /// A drawn segment requires a real stop. For each arm the latest
+    /// committed switch edge must belong to that arm. Each list names
+    /// the alternatives of one branch, with true for the drawn exits.
+    DrawnSpan {
+        from: Cut,
+        to: Vec<Cut>,
+        avoid: Vec<Cut>,
+        arms: Vec<Vec<(Location, Location, bool)>>,
+    },
     Union(Vec<MarkWitness>),
     /// First arrival at a cut after a source with no intervening effect
     /// on the place. Needed when paths merge before the target.
@@ -154,10 +163,7 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
             Some(point)
         }
         SiteOrigin::Control { point, .. } => point,
-        SiteOrigin::Effect { effect, .. }
-        | SiteOrigin::Structural {
-            effect: Some(effect), ..
-        } => {
+        SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
             let o = &model.effect_ids.get(effect.0 as usize)?.0.occurrence;
             if o.exit.is_some() {
                 return None;
@@ -172,15 +178,14 @@ fn point(model: &BodyModel, id: SiteId) -> Option<SegmentPoint> {
 }
 fn effect(model: &BodyModel, id: SiteId) -> Option<&super::draw_model::EffectId> {
     match model.sites.get(id).origin {
-        SiteOrigin::Effect { effect, .. }
-        | SiteOrigin::Structural {
-            effect: Some(effect), ..
-        } => Some(&model.effect_ids.get(effect.0 as usize)?.0),
+        SiteOrigin::Effect { effect, .. } | SiteOrigin::Structural { effect: Some(effect), .. } => {
+            Some(&model.effect_ids.get(effect.0 as usize)?.0)
+        }
         _ => None,
     }
 }
-/// Single source of dot homes. Even a non-effect Before sample has
-/// its output after successful execution. A stroke runs from exactly
+/// Single source of dot homes. A non-effect Before cell samples the
+/// input without executing the instruction. Only an effect advances. A stroke runs from exactly
 /// DotOutput(from) to DotInput(to), with other inputs as competitors.
 fn dots(model: &BodyModel, id: SiteId) -> Option<[Cut; 3]> {
     use super::draw_model::EffectKind;
@@ -189,7 +194,7 @@ fn dots(model: &BodyModel, id: SiteId) -> Option<[Cut; 3]> {
     let e = effect(model, id);
     let (at, out) = match p {
         SegmentPoint::After(l) => return Some([AfterNormal(l); 3]),
-        SegmentPoint::Before(l) => (l, AfterNormal(l)),
+        SegmentPoint::Before(l) => (l, if e.is_some() { AfterNormal(l) } else { Before(l) }),
         SegmentPoint::Edge { from, to } => {
             let edge = OnEdge(from, to);
             if e.is_none_or(|e| matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd)) {
@@ -230,17 +235,38 @@ fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<V
             Some(vec![Cut::Before(START_BLOCK.start_location())])
         }
         SiteOrigin::Structural { what: "fn_exit", effect: None } => {
-            let graph = &model.arrival_cfgs[view as usize].as_ref()?.0;
-            let exits: Vec<_> = graph
-                .blocks
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.returns)
-                .map(|(i, b)| {
-                    Cut::Before(Location { block: BasicBlock::from_usize(i), statement_index: b.steps.len() - 1 })
-                })
-                .collect();
-            (!exits.is_empty()).then_some(exits)
+            let site = model.sites.get(id);
+            let [place] = model.sites.places[site.place.0 as usize].typed.as_slice() else {
+                return None;
+            };
+            let exits = model.sites.exits.get(&(place.local, site.preferred_row))?;
+            Some(exits.iter().copied().map(Cut::Before).collect())
+        }
+        // A copied last sample isn't the terminal of a returning or
+        // breaking path. Don't certify a prefix as the whole segment.
+        SiteOrigin::Derived { rule: "path_end", .. } if side == 0 => None,
+        // A join's incoming executions are separate observations. Use
+        // compiler edges, not the last sampled arm. A stop remains the
+        // first arrival at the join, regardless of its predecessor.
+        SiteOrigin::Control { role: "join" | "entry_join", point: Some(SegmentPoint::Before(at)), .. }
+            if side == 2 && at.statement_index == 0 =>
+        {
+            let cfg = model.arrival_cfgs[view as usize].as_ref()?;
+            let mut incoming = vec![];
+            for (i, b) in cfg.0.blocks.iter().enumerate() {
+                let pred = Location { block: BasicBlock::from_usize(i), statement_index: b.steps.len() - 1 };
+                if cfg.successors(pred).any(|(_, dst)| dst == *at) {
+                    incoming.push(Cut::OnEdge(pred, *at));
+                }
+            }
+            if incoming.len() > 1 {
+                Some(incoming)
+            } else {
+                Some(vec![Cut::Before(*at)])
+            }
+        }
+        SiteOrigin::Derived { .. } if model.sites.arrivals.contains_key(&id) => {
+            endpoints(model, model.sites.arrivals[&id], side, view)
         }
         SiteOrigin::Derived { of, .. } => {
             let mut sources: BTreeSet<_> = of.iter().copied().collect();
@@ -258,14 +284,7 @@ fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<V
                 if src.0 >= id.0 {
                     return None;
                 }
-                let phase = match model.sites.get(src).origin {
-                    SiteOrigin::Mir { point: SegmentPoint::Before(_), .. }
-                    | SiteOrigin::Point { point: SegmentPoint::Before(_), .. }
-                    | SiteOrigin::Control { point: Some(SegmentPoint::Before(_)), .. }
-                    | SiteOrigin::Terminal { point: SegmentPoint::Before(_), .. } => 0,
-                    _ => 2,
-                };
-                for c in endpoints(model, src, phase, view)? {
+                for c in endpoints(model, src, side, view)? {
                     if !cuts.contains(&c) {
                         cuts.push(c)
                     }
@@ -312,7 +331,7 @@ fn route_step(
     if normal && stops.contains(&After(at)) {
         return false;
     }
-    start == Before(at) || on && at != target.at() && !stops.contains(&Before(at))
+    start == Before(at) || on && !stops.contains(&Before(at))
 }
 /// Follow the source until the next effect on this place or the target.
 /// Propagate both possibilities, including paths bypassing the source.
@@ -358,21 +377,19 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
         }
         for (value, to) in cfg.successors(at) {
             let live = route_step(start, &stops, target, on, at, value, to);
-            if to == dst && target.incoming().is_none_or(|l| l == at) {
+            let arrived = to == dst && target.incoming().is_none_or(|l| l == at);
+            if arrived {
                 reaches[live as usize].insert(at);
             }
-            todo.push((to, live));
+            // Consume only this arrival, after observing it.
+            todo.push((to, live && !arrived));
         }
     }
     if reaches[1].is_empty() {
         return None;
     }
     if !reaches[0].is_disjoint(&reaches[1]) || !matches!(target, Cut::Before(_)) {
-        return Some(MarkWitness::Route {
-            from: start,
-            avoid: stops,
-            at: target,
-        });
+        return Some(MarkWitness::Route { from: start, avoid: stops, at: target });
     }
     let mut edges: Vec<_> = reaches[1].iter().map(|&a| MarkWitness::Edge(a, dst)).collect();
     if edges.len() == 1 {
@@ -391,15 +408,139 @@ pub(crate) fn lanes(m: &BodyModel) -> impl Iterator<Item = &super::draw_model::P
         .flat_map(|p| p.plan.lanes.values())
 }
 
+/// A connector shows the transition itself. The two arrival copies
+/// at the fork and arm share one ArmEntry sample. At the other end,
+/// an ArmExit into its own join shows that edge, not the interval
+/// after it. Use the paired input and output only for these typed
+/// transitions, before checking for collapsed or backward cuts.
+pub(crate) fn segment(model: &BodyModel, left: SiteId, right: SiteId, leg: Leg) -> (SiteId, SiteId, Leg) {
+    let arena = &model.sites;
+    if left != right && !leg.is_empty() {
+        if let Some(&out) = arena.arrivals.get(&left) {
+            if arena.arrivals.get(&right) == Some(&out) || right == out {
+                if let SiteOrigin::Derived { of: Some(input), .. } = arena.get(left).origin {
+                    return (input, out, leg);
+                }
+            }
+        }
+        if let (
+            Some(&input),
+            Some(SegmentPoint::Edge { to, .. }),
+            SiteOrigin::Control { role: "join", point: Some(SegmentPoint::Before(join)), .. },
+        ) = (arena.exit_inputs.get(&left), point(model, left), &arena.get(right).origin)
+        {
+            if to == *join {
+                return (input, left, leg);
+            }
+        }
+    }
+    (left, right, leg)
+}
+
+/// Reject a stop reachable only by wrapping around a natural loop.
+/// A completely unreachable stop has an empty domain in this view.
+fn wraps(cfg: &Cfg, start: Cut, stop: Cut) -> bool {
+    let (a, b) = (start.at(), stop.at());
+    if a.block == b.block {
+        return a.statement_index > b.statement_index
+            || a == b && (!matches!(stop, Cut::AfterNormal(_)) || matches!(start, Cut::AfterNormal(_)));
+    }
+    let g = &cfg.0;
+    if g.loops.is_empty() {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![(a.block, false)];
+    let mut around = false;
+    while let Some((bb, back)) = todo.pop() {
+        if !seen.insert((bb, back)) {
+            continue;
+        }
+        if bb == b.block {
+            if !back {
+                return false;
+            }
+            around = true;
+            continue;
+        }
+        for &(_, dst) in &g.blocks[bb.index()].exits {
+            let latch = g.loops.get(&LoopId(dst)).is_some_and(|members| members.contains(&bb));
+            todo.push((dst, back || latch));
+        }
+    }
+    around
+}
+
+/// Segment endpoints refer to planner observations, not inferred source
+/// locations. Keep the parent mark stable across physical SVG pieces.
+fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, SiteId, Leg)>) -> Option<MarkWitness> {
+    let MarkRef::Stroke { lane, from, to } = mark else {
+        return None;
+    };
+    let l = lanes(model).nth(lane.0 as usize)?;
+    let run = l.spans.iter().find(|s| s.sites.from == Some(from) && s.sites.to == Some(to))?;
+    if from == to {
+        return None;
+    }
+    let (left, right, leg) = piece.map_or((from, to, &run.leg), |(a, b, leg)| (*a, *b, leg));
+    if left == right {
+        return None;
+    }
+    let starts = endpoints(model, left, 2, view)?;
+    let stops = endpoints(model, right, 0, view)?;
+    let mut arms = vec![];
+    for &(branch, index) in &leg.0 {
+        let mut exits = vec![];
+        for (&(b, i), edges) in &model.sites.arm_edges {
+            if b == branch {
+                exits.extend(edges.iter().map(|&(a, b)| (a, b, i == index)));
+            }
+        }
+        if !exits.iter().any(|x| x.2) || arms.len() >= 64 {
+            return None;
+        }
+        arms.push(exits);
+    }
+    // Other lane boundaries disqualify even an earlier sticky verdict.
+    let mut avoid = vec![];
+    for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
+        if ![from, to, left, right].contains(&site) {
+            for c in endpoints(model, site, 0, view).unwrap_or_default() {
+                if !starts.contains(&c) && !stops.contains(&c) && !avoid.contains(&c) {
+                    avoid.push(c)
+                }
+            }
+        }
+    }
+    let mut runs = vec![];
+    for start in starts {
+        // Before and OnEdge notify at the same position. Reject a
+        // backwards interval even when its arena ids differ, or a
+        // different predecessor arrives there in the next iteration.
+        let cfg = model.arrival_cfgs[view as usize].as_ref()?;
+        if stops.iter().any(|&stop| wraps(cfg, start, stop)) {
+            return None;
+        }
+        runs.push(MarkWitness::DrawnSpan { from: start, to: stops.clone(), avoid: avoid.clone(), arms: arms.clone() });
+    }
+    Some(union(runs))
+}
+
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
     use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
     use MarkRef::*;
     Some(match mark {
         // A carried state has boundaries, but no new execution event.
-        DotEffect(s) if matches!(model.sites.sites.get(s.0 as usize)?.origin, SiteOrigin::Derived { .. }) => return None,
+        DotEffect(s) if matches!(model.sites.sites.get(s.0 as usize)?.origin, SiteOrigin::Derived { .. }) => {
+            return None
+        }
         DotInput(s) | DotEffect(s) | DotOutput(s) => {
-            let side=match mark { DotInput(_) => 0, DotEffect(_) => 1, _ => 2 };
-            union(endpoints(model,s,side,view)?.into_iter().map(witness_at).collect())
+            let side = match mark {
+                DotInput(_) => 0,
+                DotEffect(_) => 1,
+                _ => 2,
+            };
+            union(endpoints(model, s, side, view)?.into_iter().map(witness_at).collect())
         }
         Arrival { site, incoming } => {
             let e = model.sites.edges.get(incoming.0 as usize)?;
@@ -417,42 +558,7 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                 arrival(model, model.arrival_cfgs[view as usize].as_ref()?, e.from, target)?
             }
         }
-        Stroke { lane, from, to } => {
-            let starts = endpoints(model,from,2,view)?;
-            let stops = endpoints(model,to,0,view)?;
-            // Only use endpoints of other runs on this lane. Through
-            // sites are observations coalesced into the requested run.
-            let mut avoid = vec![];
-            let l = lanes(model)
-                .nth(lane.0 as usize)
-                .filter(|l| {
-                    l.spans
-                        .iter()
-                        .any(|s| s.sites.from == Some(from) && s.sites.to == Some(to))
-                })?;
-            for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
-                if site != from && site != to {
-                    for c in endpoints(model,site,0,view).unwrap_or_default() {
-                        if !starts.contains(&c) && !stops.contains(&c) && !avoid.contains(&c) {
-                            avoid.push(c)
-                        }
-                    }
-                }
-            }
-            let mut runs=vec![];
-            for start in starts {
-                if avoid.is_empty() {
-                    runs.push(MarkWitness::Span { from:vec![start], to:stops.clone() });
-                } else if let [stop]=stops.as_slice() {
-                    runs.push(MarkWitness::LaneSpan {from:start,to:*stop,avoid:avoid.clone()});
-                } else {
-                    // A multi-stop run with competitors needs both sets.
-                    // Splitting by destination would admit bypass paths.
-                    return None;
-                }
-            }
-            union(runs)
-        }
+        Stroke { .. } => return stroke(model, mark, view, None),
         Arrow(id) => {
             let r = model.arrow_records.get(id.0 as usize)?;
             let result = matches!(r.arrow, DrawArrow::Release { .. })
@@ -469,20 +575,11 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
 }
 /// The view-free convenience API uses Runtime. Use domain for checker paths.
 pub fn witness(model: &BodyModel, mark: MarkRef) -> (BodyId, MarkWitness) {
-    (
-        model.body_id.clone(),
-        locate(model, mark, View::Runtime).unwrap_or(MarkWitness::Union(vec![])),
-    )
+    (model.body_id.clone(), locate(model, mark, View::Runtime).unwrap_or(MarkWitness::Union(vec![])))
 }
 pub fn domain(_facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, window: Window) -> Domain {
     let witness = locate(model, mark, view).unwrap_or(MarkWitness::Union(vec![]));
-    Domain {
-        body: model.body_id.clone(),
-        mark,
-        view,
-        window,
-        witness,
-    }
+    Domain { body: model.body_id.clone(), mark, view, window, witness }
 }
 
 /// Natural loop identified by its dominating header.
@@ -589,10 +686,7 @@ pub struct Budget {
 }
 impl Default for Budget {
     fn default() -> Self {
-        Self {
-            nodes: 20000,
-            labels: 20000,
-        }
+        Self { nodes: 20000, labels: 20000 }
     }
 }
 
@@ -646,11 +740,7 @@ pub trait Monitor {
 pub struct ClaimId(pub BodyId, pub u32);
 /// A reaching definition including the optional successful return edge.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct DefKey(
-    pub BodyId,
-    pub super::draw_model::sites::DefinitionId,
-    pub Option<Location>,
-);
+pub struct DefKey(pub BodyId, pub super::draw_model::sites::DefinitionId, pub Option<Location>);
 /// An issue outside loops or in a particular visit relative to this mark.
 pub type LoopIssue = Epoch;
 /// Borrowck identity scoped to a body and dynamic issue epoch.

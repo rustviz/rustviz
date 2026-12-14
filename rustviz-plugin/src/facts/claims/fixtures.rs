@@ -683,3 +683,11 @@ fn after_join(c: bool, s: String) {
     }
     touch(s.len() as i32);
 }
+
+fn no_value(_: bool, _: bool, _: i32) -> Void { loop {} }
+fn tail_void(c: bool, d: bool, x: i32) -> Void {
+    touch(x);
+    if c { become no_value(c, d, 0) }
+    touch(x);
+    std::process::exit(2)
+}

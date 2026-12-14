@@ -61,11 +61,15 @@ fn demo(c:bool, s:String) {
     }
     let contract = render(src, false, true, false);
     assert!(contract["timeline_panel"].as_str().unwrap().contains(" data-rv-claim="));
-    // s is live at ABI entry, both results reach the ForLet completion,
+    // The ABI input and first sample coincide at bb0[0]. That
+    // segment cannot borrow evidence from the later joined run.
+    assert_eq!(at_ordinal(&contract, 11)["audit"], "unresolved_mark");
+    assert_eq!(at_ordinal(&contract, 15)["audit"], "supported");
+    // s is still live after the join, both results reach the ForLet completion,
     // the move into take goes via a temporary, and r has storage death
     // despite having no destructor.
     for (template, needle) in
-        [("owns", "Before(bb0[0])"), ("init.staged", "Span"), ("moved", "Union"), ("scope_end", "Point")]
+        [("owns", "Before(bb3[1])"), ("init.staged", "Span"), ("moved", "Union"), ("scope_end", "Point")]
     {
         assert!(
             claims(&contract).any(|c| c["template"] == template
@@ -135,5 +139,92 @@ fn break_value_condition_is_not_a_switch_arm() {
     assert_eq!(r["claims"][0]["stated"]["force"], "Conditional");
     // This break is unconditional in the MIR. The words still name an
     // exit event for which the branch/arm language has no guard.
+    assert_eq!(r["claims"][0]["audit"], "unassessed");
+}
+
+// B2, ordinals are zero-based in the timeline panel. They identify the
+// displayed occurrence under test, never the source of a MIR fact.
+fn at_ordinal(rv: &Value, index: usize) -> &Value {
+    &rv["facts"]["text_claims"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["panel"] == "timeline" && r["ordinal"] == index && !r["claims"][0].is_null())
+        .unwrap()["claims"][0]
+}
+
+macro_rules! contract_fixture {
+    ($file:literal) => {
+        render(include_str!(concat!("../../rustviz-plugin/tests/", $file, ".rs")), false, true, false)
+    };
+}
+
+#[test]
+fn b2_book_join() {
+    // The join and the stop both sample bb15[0]. The following drop
+    // of _1 at bb15[1] is outside the L7–8 stroke.
+    let rv = contract_fixture!("book/c8_03_vec_get_match");
+    let c = at_ordinal(&rv, 5);
+    assert_eq!(c["template"], "owns");
+    assert_eq!(c["audit"], "unresolved_mark");
+}
+
+#[test]
+fn b2_leave_leg() {
+    // bb2[0] moves _2 on break. That execution skips bb3[5].
+    let rv = contract_fixture!("block_break_and_tail_move_1504");
+    let c = at_ordinal(&rv, 25);
+    assert_eq!(c["audit"], "supported");
+    assert!(c["witness"].as_str().unwrap().contains("bb3[5]"));
+}
+
+#[test]
+fn b2_false_incoming() {
+    // False reaches bb2 from bb0[2]. Only the true arm moves _3.
+    let rv = contract_fixture!("incoming_leg_through_later_join_1966");
+    let c = at_ordinal(&rv, 49);
+    assert_eq!(c["audit"], "supported");
+    assert!(c["witness"].as_str().unwrap().contains("bb0[2], bb2[0]"));
+}
+
+#[test]
+fn b2_split_replacement() {
+    // The assignment at L23 drops _10 and immediately installs _21.
+    let rv = contract_fixture!("ctor_not_actor_873");
+    let claims = [22, 23, 24].map(|i| at_ordinal(&rv, i));
+    for c in claims {
+        assert_eq!(c["audit"], "supported");
+        assert_eq!(c["marks"], claims[0]["marks"]);
+    }
+    assert_ne!(claims[0]["witness"], claims[1]["witness"]);
+    assert_ne!(claims[1]["witness"], claims[2]["witness"]);
+}
+
+#[test]
+fn b2_holder_handoff() {
+    // bb1[6-7] _4 = &_2 then _3 = &(*(*_4)) lower the same &gx.
+    let rv = contract_fixture!("shared_coerced_reborrow_939");
+    assert_eq!(at_ordinal(&rv, 111)["audit"], "supported");
+}
+
+#[test]
+fn b2_panic_existential() {
+    // The debug_assert! failure ends this path before the next use.
+    let rv = contract_fixture!("assert_macro_args_817");
+    for i in [61, 68] {
+        let c = at_ordinal(&rv, i);
+        assert_eq!(c["template"], "last_use.one");
+        assert_eq!(c["audit"], "unassessed");
+    }
+}
+
+#[test]
+fn b2_no_projected_prefix() {
+    // pair.0 moves into drop. A parent token cannot claim that field.
+    let rv = contract_fixture!("p4_iterator_review");
+    let r = rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .find(|r| r["panel"] == "timeline" && r["ordinal"] == 148 && r["claims"][0]["template"] == "moved")
+        .unwrap();
+    assert!(r["range"].is_null());
     assert_eq!(r["claims"][0]["audit"], "unassessed");
 }

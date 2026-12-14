@@ -13,6 +13,8 @@ pub(crate) struct Access {
     pub(super) partial: BTreeSet<Local>,
     pub(super) storage_dead: Option<Local>,
     pub(super) dropped: Option<Local>,
+    pub(super) replacement: bool,
+    pub(super) temporary: bool,
     pub(super) returns: bool,
     pub(super) stores: BTreeSet<(Local, Vec<usize>)>,
     pub(super) fields: BTreeSet<(Local, Vec<usize>)>,
@@ -69,7 +71,10 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
                     e.visit_statement(s, at);
                     e.write = a.0.as_local();
                     if let mir::Rvalue::Ref(_, _, p) = a.1 {
-                        e.address = p.as_local()
+                        e.address = p.as_local();
+                        e.temporary = e
+                            .write
+                            .is_some_and(|l| l.index() > body.arg_count && !body.local_decls[l].is_user_variable());
                     }
                 }
                 St::StorageDead(l) => {
@@ -85,8 +90,14 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
         let at = body.terminator_loc(bb);
         let e = map.entry(at).or_default();
         e.visit_terminator(b.terminator(), at);
-        if let Term::Drop { place, .. } = b.terminator().kind {
+        if let Term::Drop { place, target, .. } = b.terminator().kind {
             e.dropped = place.as_local();
+            // Only the successful drop edge goes directly to the new store.
+            e.replacement = e.dropped.is_some()
+                && body[target]
+                    .statements
+                    .first()
+                    .is_some_and(|st| matches!(&st.kind, St::Assign(pair) if pair.0 == place));
         }
         e.returns = matches!(b.terminator().kind, Term::Return | Term::TailCall { .. });
         e.call = matches!(b.terminator().kind, Term::InlineAsm { .. });
@@ -102,12 +113,12 @@ pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
 /// alias, drop glue, or loan-liveness claims.
 pub(super) struct Used<'a>(pub(super) &'a Accesses, pub(super) Local);
 impl Monitor for Used<'_> {
-    type S = (BTreeSet<Local>, Option<(Location, bool)>);
+    type S = (BTreeSet<Local>, Option<(Location, bool)>, Option<Local>);
     fn needs_via(&self, s: &Self::S) -> bool {
         s.1.is_some()
     }
     fn init(&self) -> Self::S {
-        (BTreeSet::new(), None)
+        (BTreeSet::new(), None, None)
     }
     fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
         let Cut::At(at) = cut else {
@@ -127,13 +138,18 @@ impl Monitor for Used<'_> {
             }
         }
         let e = &self.0[&at];
-        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(&aliases)) {
+        // Lowering a reborrow, format argument or closure capture can
+        // consume its own fresh holder. Exempt only that operand on
+        // the first instruction after selection. Keep the alias live.
+        if ph == Phase::After && (e.reads.contains(&self.1) || e.reads.intersection(&aliases).any(|&l| Some(l) != s.2))
+        {
             return Step::Yes;
         }
         if e.call {
             return Step::Continue((
                 aliases,
                 (e.write.is_some() || !e.outputs.is_empty()).then_some((at, ph != Phase::Before)),
+                None,
             ));
         }
         if let Some(l) = e.write.or(e.dead) {
@@ -145,7 +161,8 @@ impl Monitor for Used<'_> {
                 aliases.insert(l);
             }
         }
-        Step::Continue((aliases, None))
+        let handoff = e.write.filter(|_| ph == Phase::Inside && e.temporary && e.address == Some(self.1));
+        Step::Continue((aliases, None, handoff))
     }
     fn at_end(&self, _: &Self::S) -> bool {
         false

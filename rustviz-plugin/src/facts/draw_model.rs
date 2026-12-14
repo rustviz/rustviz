@@ -4908,6 +4908,10 @@ pub(crate) struct LaneSpan {
     /// the row is drawn in), in row order (`lane_plan`).
     #[serde(skip)]
     pub row_sites: Vec<(usize, SiteId)>,
+    /// Retain the planner's actual run on either side of a renderer
+    /// split, including its leg even if adjacent permissions coincide.
+    #[serde(skip)]
+    pub pieces: Vec<(usize, Leg, Option<SiteId>, Option<SiteId>)>,
     /// cn2 F6: the cell each row's state is drawn from, by the row it
     /// starts on (`span_cells`, a post-pass over the plan): what the
     /// stroke's text and the contract's lookup both read.
@@ -5150,7 +5154,7 @@ fn scope_end_runs(lanes: &mut BTreeMap<Leg, PlaceLane>, boundaries: &[ModelBound
             let Some(state) = obs.state.clone() else { continue };
             added.push(LaneSpan { from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
                 sites: SpanSites { from: prev_to, to: Some(obs.site), through: Vec::new(), rules: vec!["scope_end"] },
-                jump: false, row_sites: vec![(from, obs.site)], cells: Vec::new() });
+                jump: false, pieces: vec![], row_sites: vec![(from, obs.site)], cells: Vec::new() });
         }
         if !added.is_empty() {
             l.spans.extend(added);

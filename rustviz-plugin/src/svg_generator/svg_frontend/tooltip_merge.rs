@@ -331,7 +331,15 @@ fn merge_paths(notes: &mut Vec<Statement>) {
             // the merged note's clauses stated.)
             prev.tokens.absorb(&note.tokens);
             if prev.clauses.len() == note.clauses.len() {
-                for (p,n) in prev.clauses.iter_mut().zip(&note.clauses) { p.tokens.absorb(&n.tokens); }
+                for (p,n) in prev.clauses.iter_mut().zip(&note.clauses) {
+                    let mut t = n.tokens.clone();
+                    if norm_clause(&p.text) != norm_clause(&n.text) {
+                        for id in t.0.iter_mut().filter(|s| s.starts_with('@')) {
+                            *id = super::statement::unranged(id);
+                        }
+                    }
+                    p.tokens.absorb(&t);
+                }
             } else {
                 for n in &note.clauses {
                     super::statement::carry_claims(&mut prev.clauses,n);

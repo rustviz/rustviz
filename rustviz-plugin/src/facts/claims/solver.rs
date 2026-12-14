@@ -169,6 +169,8 @@ pub(super) struct Obs {
     pub route: Option<(SegmentPoint, BTreeSet<SegmentPoint>)>,
     pub stops: Vec<Cut>,
     pub span: bool,
+    drawn: bool,
+    arms: Vec<Vec<(Location, Location, bool)>>,
     avoid: Vec<Cut>,
     unresolved: bool,
 }
@@ -203,6 +205,8 @@ pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
         stops: vec![],
         avoid: vec![],
         span: false,
+        drawn: false,
+        arms: vec![],
         unresolved: false,
     };
     match w {
@@ -214,6 +218,14 @@ pub(super) fn observations(w: &MarkWitness) -> Vec<Obs> {
         MarkWitness::Route { from, avoid, at } => vec![Obs {
             route: Some((*from, avoid.clone())),
             ..point(*at)
+        }],
+        MarkWitness::DrawnSpan { from, to, avoid, arms } => vec![Obs {
+            stops: to.clone(),
+            avoid: avoid.clone(),
+            arms: arms.clone(),
+            span: true,
+            drawn: true,
+            ..point(*from)
         }],
         MarkWitness::LaneSpan { from, to, avoid } => {
             vec![Obs {
@@ -251,6 +263,7 @@ struct Key<S> {
     state: State<S>,
     known: KnownConsts,
     route: bool,
+    entered: u64,
 }
 #[derive(Default)]
 struct Node {
@@ -416,6 +429,7 @@ fn product_on<M: Monitor>(
     let mut cutoff = false;
     let start = Key {
         route: false,
+        entered: 0,
         at: rustc_middle::mir::START_BLOCK.start_location(),
         via: None,
         ph: Phase::Before,
@@ -434,7 +448,7 @@ fn product_on<M: Monitor>(
             nodes.push(n);
             continue;
         }
-        if k.ph != Phase::Before {
+        if k.ph != Phase::Before && !(obs.drawn && k.ph == Phase::Inside) {
             n.fallback = match &k.state {
                 State::Live(s) => verdict(m.at_end(s)),
                 State::Done(v) => *v,
@@ -501,6 +515,13 @@ fn product_on<M: Monitor>(
             let at_stop = !after && obs.stops.contains(&Cut::At(at));
             let after_stop = obs.stops.contains(&Cut::AfterNormal(at));
             let pending = span && ph == Phase::Inside && !at_stop;
+            // A pending drawn span is not evidence, even after a
+            // sticky No. Qualify at the first actual stop, then retain
+            // the ordinary view's suffix/completion requirements.
+            if obs.drawn && active && !after && !pending && k.ph != Phase::After
+                && k.entered.count_ones() as usize != obs.arms.len() {
+                continue;
+            }
             if active && !after && !pending && (!g.runtime || live.is_some()) {
                 if let State::Done(answer) = state {
                     n.end |= answer;
@@ -516,6 +537,23 @@ fn product_on<M: Monitor>(
                 let normal = value.normal();
                 if after && !normal {
                     continue;
+                }
+                let mut entered = k.entered;
+                if obs.drawn && (after || pending || !active) {
+                    let mut leaves = false;
+                    for (i, exits) in obs.arms.iter().enumerate() {
+                        if let Some(&(_,_,chosen)) = exits.iter().find(|&&(a,b,_)| (a,b) == (at,to)) {
+                            if chosen {
+                                entered |= 1 << i;
+                            } else {
+                                entered &= !(1 << i);
+                                leaves = active;
+                            }
+                        }
+                    }
+                    if leaves || pending && after_stop && (!normal || entered.count_ones() as usize != obs.arms.len()) {
+                        continue;
+                    }
                 }
                 let Some(mut known) = k.known.advance(g, at, value) else {
                     continue;
@@ -552,7 +590,7 @@ fn product_on<M: Monitor>(
                     && (commit.is_none() && next_ph == Phase::Before || obs.incoming.is_some()))
                     || obs.stops.iter().chain(&obs.avoid).any(|c| c.at() == to)
                     || matches!(&state,State::Live(s) if m.needs_via(s));
-                let route = !active && obs.advance(k.route, at, value, to);
+                let route = !active && obs.advance(k.route && !obs.matches(at, k.via), at, value, to);
                 let next = Key {
                     at: to,
                     via: via.filter(|_| needs),
@@ -560,6 +598,7 @@ fn product_on<M: Monitor>(
                     state,
                     known,
                     route,
+                    entered,
                 };
                 // Keep the unexpanded remainder on its parent. No allocation
                 // per child once the last permitted key was interned.
@@ -578,6 +617,10 @@ fn product_on<M: Monitor>(
                 n.edges.push(ArcStep { to: id, value, select });
             }
             if active && terminal && (g.block(at).returns || !after && (!g.runtime || g.block(at).stub_end)) {
+                if obs.drawn && (after || pending) && !(pending && after_stop && g.block(at).returns
+                    && k.entered.count_ones() as usize == obs.arms.len()) {
+                    continue;
+                }
                 if pending && !after_stop && g.block(at).returns && excluded(Cut::AfterNormal(at)) {
                     continue;
                 }

@@ -427,3 +427,36 @@ fn inverted_definite() {
         prefixes(g, loc(3, 0), Local::from_usize(2), loc(1, 0), &[edge(0, 6, Case(0))], Some(true));
     })
 }
+
+// Probe the otherwise arm directly. Sampling a read in a reachable
+// block would not notice a fabricated path into this block.
+fn wildcard(name: &str, projection: bool) {
+    case(name, View::Runtime, |f, _, _, paths| {
+        let target = loc(1, 0);
+        assert!(!paths.is_empty());
+        assert!(paths.iter().all(|p| p.steps.iter().all(|s| s.0 != target)));
+        let graph = std::sync::Arc::get_mut(&mut f.cfgs[0].as_mut().unwrap().0).unwrap();
+        if projection {
+            let values = graph.projected.iter_mut().find(|set| set.len() == 256).unwrap();
+            *values = (0..=256).collect();
+        } else {
+            assert!(!graph.bounds.is_empty());
+            graph.bounds.clear();
+        }
+        let d = point_at(f, target);
+        let s = solve(f, &d, &Hit(target, Phase::Inside), Budget::default());
+        complete(&s, &vec![0; s.atoms.len()], &mut Stats::default());
+    })
+}
+
+#[test]
+#[should_panic(expected = "infeasible atom")]
+fn widened_projection() {
+    wildcard("field_byte", true)
+}
+
+#[test]
+#[should_panic(expected = "infeasible atom")]
+fn erased_signed_ranges() {
+    wildcard("signed_ranges", false)
+}

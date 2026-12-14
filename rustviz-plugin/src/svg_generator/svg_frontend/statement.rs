@@ -295,17 +295,19 @@ pub(crate) fn carry_claims(into: &mut [Clause], from: &Clause) {
     if into.is_empty() || !from.tokens.0.iter().any(|t| t.starts_with('@')) {
         return;
     }
-    let exact = into.iter().position(|c| no_period(&c.text) == no_period(&from.text));
-    let ambiguous = exact.is_none() && into.len() > 1;
+    let mut matches = into.iter().enumerate().filter(|(_, c)| no_period(&c.text) == no_period(&from.text));
+    let exact = matches.next().map(|(i,_)| i).filter(|_| matches.next().is_none());
     let dest = &mut into[exact.unwrap_or(0)].tokens;
     for t in from.tokens.0.iter().filter(|t| t.starts_with('@')) {
-        if !dest.0.contains(t) {
-            dest.0.push(t.clone());
-        }
+        let token = if exact.is_some() { t.clone() } else { unranged(t) };
+        if !dest.0.contains(&token) { dest.0.push(token); }
     }
-    if ambiguous {
-        dest.0.push("@ambiguous".into())
-    }
+}
+
+/// Route an individual id to its own unlocated record. It travels
+/// with the surviving note but cannot modify any surviving assertion.
+pub(crate) fn unranged(t: &str) -> String {
+    if t.starts_with("@lost:") { t.to_owned() } else { format!("@lost:{t}") }
 }
 
 /// One structured tooltip statement.
@@ -669,4 +671,18 @@ mod tests {
         ];
         assert_eq!(serialize_tooltip_tagged(&stmts).0, "X is borrowed");
     }
+}
+
+#[test]
+fn b2_no_cross_credit() {
+    let mut source = Clause::new("One.");
+    source.tokens.0.push("@1:1".into());
+    let mut dst = Clause::new("Two.");
+    dst.tokens.0.push("@1:2".into());
+    let mut into = vec![dst];
+    carry_claims(&mut into, &source);
+    assert!(!into[0].tokens.0.iter().any(|t| t == "@1:1" || t == "@ambiguous"));
+    into.push(source.clone());
+    carry_claims(&mut into, &source);
+    assert!(into[1].tokens.0.iter().any(|t| t == "@1:1"));
 }

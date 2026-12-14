@@ -2504,7 +2504,20 @@ fn emit_lane_span_segments(
                                 .as_ref()
                                 .map(|l| hm::on_arm_path(l, styled_name_html))
                                 .filter(|q| title.contains(q));
+                            // Index the actual winning runs selected by lane_plan.
+                            // A geometric split inside one run retains that run's
+                            // cuts. Never search for a nearby MIR source line.
+                            let segment = if span.pieces.is_empty() {
+                                span.sites.from.zip(span.sites.to).map(|(a,b)| (a,b,span.leg.clone()))
+                            } else {
+                                let mut covered = span.pieces.iter().filter(|(row,..)| (p..q).contains(row));
+                                covered.next().and_then(|first| {
+                                    let last = covered.next_back().unwrap_or(first);
+                                    Some((first.2?, last.3?, first.1.clone()))
+                                })
+                            };
                             let q = ClaimRequest {
+                                segment: segment.map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),
                                 template,
                                 local: subject.local,
                                 marks: marks.into_iter().collect(),

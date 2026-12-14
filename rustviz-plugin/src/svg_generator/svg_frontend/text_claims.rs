@@ -23,7 +23,15 @@ pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
     }
     let mut add = vec![];
     for (i, s) in segs.iter().enumerate() {
-        let ids: Vec<_> = s.tokens.iter().filter(|t| t.starts_with('@')).collect();
+        let mut ids = vec![];
+        for t in s.tokens.iter().filter(|t| t.starts_with('@')) {
+            if let Some(id) = t.strip_prefix("@lost:") {
+                let data = serde_json::to_string(&(i, [id], "", "")).unwrap();
+                add.push(rv_attrs::escape(&seg_field(&data)));
+            } else {
+                ids.push(t);
+            }
+        }
         let data = serde_json::to_string(&(i, ids, &s.qualifier, &s.text)).unwrap();
         add.push(rv_attrs::escape(&seg_field(&data)));
     }
@@ -193,11 +201,16 @@ impl Inventory {
                         }
                         group.push((body, reg, facts, i, q));
                     }
-                    let requests: Vec<Request> = group.iter().map(|x| x.4.clone()).collect();
                     let body = raw(&seg.text);
-                    let r = if seg.tokens.iter().any(|t| t == "@ambiguous") {
-                        None
-                    } else if body.is_empty() {
+                    let r = if group.iter().any(|x| matches!(x.4.template, claims::stated::Template::Moved(_))) {
+                        // The move producer names a complete operand before
+                        // its destination. A parent is not a projection and
+                        // a field separator is not terminal punctuation.
+                        locate(&text, &body).filter(|&[_, end]| {
+                            let rest = &text[end..];
+                            rest.starts_with(" to ") || rest.starts_with(" into ")
+                        })
+                    } else if body.is_empty() && group.is_empty() {
                         Some([0, text.len()])
                     } else {
                         clause(&text, &body)
@@ -212,9 +225,11 @@ impl Inventory {
                     let mut slots = vec![];
                     let mut bound = vec![];
                     let qualified = !qualifier.is_empty();
-                    let ambiguous = seg.tokens.iter().any(|t| matches!(t.as_str(), "@ambiguous" | "@flattened"))
-                        || qualified && (qr.is_none() || requests.iter().any(|q| q.qualifier.is_none()));
-                    for (b, reg, facts, i, q) in group {
+                    for &(b, reg, facts, i, ref q) in &group {
+                        let requests: Vec<Request> = group.iter()
+                            .filter(|x| std::ptr::eq(reg,x.1) && x.4.template == q.template && x.4.local == q.local)
+                            .map(|x| x.4.clone()).collect();
+                        let ambiguous = r.is_none() || qualified && (qr.is_none() || requests.iter().any(|q| q.qualifier.is_none()));
                         let slot = raw(&q.slot);
                         let sr = r.and_then(|[start, _]| locate(slice, &slot).map(|[a, b]| [a + start, b + start]));
                         slots.push(json!({"text":slot,"range":sr}));

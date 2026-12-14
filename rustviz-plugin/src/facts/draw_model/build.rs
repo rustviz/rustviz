@@ -155,6 +155,7 @@ struct BuildState<'a, 'tcx> {
     tied_only: BTreeSet<(usize, PlaceId)>,
     inherited_ends: BTreeSet<(usize, String)>,
     reinit_fields: BTreeSet<(usize, String)>,
+    param_exits: BTreeMap<(Local, usize), Vec<rustc_middle::mir::Location>>,
     extra: BTreeMap<String, Vec<(usize, EffectKind, &'static str, Option<EffectIx>)>>,
     coverage: Coverage,
     reborrow_kills: BTreeSet<EffectId>,
@@ -187,6 +188,7 @@ impl<'a, 'tcx> BuildState<'a, 'tcx> {
             tied_only: BTreeSet::new(),
             inherited_ends: BTreeSet::new(),
             reinit_fields: BTreeSet::new(),
+            param_exits: BTreeMap::new(),
             extra: BTreeMap::new(),
             coverage: Coverage::default(),
             reborrow_kills: BTreeSet::new(),
@@ -3116,8 +3118,16 @@ fn collect_params_and_continuations<'a, 'tcx>(
                 true
             };
             // (Nor on a return only a call that never returns leads to.)
-            let exits: Vec<usize> = param_end_rows.iter().copied().filter(|&row| body.basic_blocks.iter_enumerated().any(|(bb, data)| !data.is_cleanup
-                && !never_returning.after.contains(&bb) && matches!(data.terminator().kind, TerminatorKind::Return) && bctx.line_of(data.terminator().source_info.span) == row && !dropped_before(bb))).collect();
+            let exits: Vec<usize> = param_end_rows.iter().copied().filter(|&row| {
+                let returns: Vec<_> = body.basic_blocks.iter_enumerated()
+                    .filter(|&(bb, data)| !data.is_cleanup && !never_returning.after.contains(&bb)
+                        && matches!(data.terminator().kind, TerminatorKind::Return)
+                        && bctx.line_of(data.terminator().source_info.span) == row && !dropped_before(bb))
+                    .map(|(bb, _)| body.terminator_loc(bb)).collect();
+                if returns.is_empty() { return false; }
+                st.param_exits.insert((arg, row), returns);
+                true
+            }).collect();
             extra.entry(name.clone()).or_default().extend(exits.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
             let fields: Vec<_> = facts.columns.iter().filter(|c| c.local == arg && c.kind == ColumnKind::Field).collect();
             for column in fields {
@@ -4778,6 +4788,15 @@ fn build_place_models<'a, 'tcx>(
     // Per place: boundaries, intervals per leg, forks, holes.
     // (Task A: every observation is a site of the body's arena.)
     let mut arena = SiteArena::default();
+    arena.exits.clone_from(&st.param_exits);
+    for s in &bctx.facts.switches {
+        if let (Some(branch), Some(arm)) = (s.branch, s.arm) {
+            let branch = branch_key(branch);
+            if !bctx.facts.claim_guards.contains(&(s.edge, branch)) {
+                arena.arm_edges.entry((branch, arm)).or_default().push((s.edge.switch, s.edge.successor.start_location()));
+            }
+        }
+    }
     let groups: BTreeMap<&str, BTreeSet<PlaceId>> = facts.columns.iter()
         .fold(BTreeMap::new(), |mut acc, c| { acc.entry(c.name.as_str()).or_default().insert(c.place.clone()); acc });
     let mut places = PlaceModels::default();

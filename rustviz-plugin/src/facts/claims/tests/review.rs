@@ -260,7 +260,7 @@ fn segment_boundaries() {
         );
         assert_eq!(
             endpoint_span(m, from, to),
-            MarkWitness::Span { from: vec![Cut::AfterNormal(loc(0, 6))], to: vec![Cut::AfterNormal(loc(3, 2))] }
+            MarkWitness::Span { from: vec![Cut::Before(loc(0, 6))], to: vec![Cut::AfterNormal(loc(3, 2))] }
         );
     })
 }

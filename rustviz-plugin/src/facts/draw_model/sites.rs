@@ -198,6 +198,16 @@ pub(crate) struct Route {
 /// The body's arena.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct SiteArena {
+    /// Provenance for the claim reader only. The arena's public contract
+    /// and ordinals stay independent of whether claims are requested.
+    #[serde(skip)]
+    pub exits: BTreeMap<(rustc_middle::mir::Local, usize), Vec<Location>>,
+    #[serde(skip)]
+    pub arm_edges: BTreeMap<(BranchId, usize), Vec<(Location, Location)>>,
+    #[serde(skip)]
+    pub arrivals: BTreeMap<SiteId, SiteId>,
+    #[serde(skip)]
+    pub exit_inputs: BTreeMap<SiteId, SiteId>,
     pub places: Vec<DrawPlace>,
     pub sites: Vec<Site>,
     pub edges: Vec<FlowEdge>,

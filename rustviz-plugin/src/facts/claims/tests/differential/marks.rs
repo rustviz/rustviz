@@ -10,6 +10,7 @@ fn starts(w: &MarkWitness, out: &mut Vec<(Cut, Option<Location>, Vec<Cut>)>) {
         Point(c) => out.push((c.notification(), c.incoming(), vec![])),
         Edge(a, b) => out.push((Cut::Before(*b), Some(*a), vec![])),
         Span { from, to } => out.extend(from.iter().map(|c| (c.notification(), c.incoming(), to.clone()))),
+        DrawnSpan { from, to, .. } => out.push((from.notification(), from.incoming(), to.clone())),
         LaneSpan { from, to, .. } => out.push((from.notification(), from.incoming(), vec![*to])),
         Union(ws) => {
             for w in ws {
@@ -59,8 +60,9 @@ fn writes(
     via: Option<Location>,
     stops: &[Cut],
     avoid: &[Cut],
+    arms: Option<&[Vec<(Location, Location, bool)>]>,
 ) -> Option<bool> {
-    let (first, end) = interval(g, p, i, start, via, stops, avoid)?;
+    let (first, end) = tape(g, p, i, start, via, stops, avoid, arms)?;
     Some(
         p.steps[first..end]
             .iter()
@@ -79,6 +81,19 @@ pub(super) fn interval(
     via: Option<Location>,
     stops: &[Cut],
     avoid: &[Cut],
+) -> Option<(usize, usize)> {
+    tape(g, p, i, start, via, stops, avoid, None)
+}
+
+fn tape(
+    g: &Graph,
+    p: &Path,
+    i: usize,
+    start: Cut,
+    via: Option<Location>,
+    stops: &[Cut],
+    avoid: &[Cut],
+    arms: Option<&[Vec<(Location, Location, bool)>]>,
 ) -> Option<(usize, usize)> {
     let position = |j, c| {
         3 * j
@@ -102,13 +117,32 @@ pub(super) fn interval(
             {
                 continue;
             }
-            if reject && matches!(cut, Cut::AfterNormal(_)) && !normal(g, p, j) {
+            if (reject || arms.is_some()) && matches!(cut, Cut::AfterNormal(_)) && !normal(g, p, j) {
                 continue;
             }
             ends.push((pos, reject));
         }
     }
     let (end, rejected) = ends.into_iter().min().unwrap();
+    if let Some(required) = arms {
+        if end == 3 * p.steps.len() {
+            return None;
+        }
+        for exits in required {
+            // Inspect the actual predecessor pairs backwards through the
+            // stop. A bypass has no matching last commitment. A conflicting
+            // commitment inside the interval rejects the traversal too.
+            let mut trace = p
+                .steps
+                .windows(2)
+                .enumerate()
+                .take_while(|(j, _)| 3 * j + 2 <= end)
+                .filter_map(|(j, w)| exits.iter().find(|&&(a, b, _)| (a, b) == (w[0].0, w[1].0)).map(|e| (j, e.2)));
+            if trace.clone().last().is_none_or(|(_, taken)| !taken) || trace.any(|(j, taken)| j >= i && !taken) {
+                return None;
+            }
+        }
+    }
     (!rejected).then_some(((begin + 1) / 3, (end + 2) / 3))
 }
 
@@ -160,14 +194,22 @@ pub(super) fn check(g: &Graph, paths: &[Path], d: &Domain, s: &Support, stats: &
                         continue;
                     }
                 }
-                let avoid = match &d.witness {
-                    LaneSpan { avoid, .. } => avoid.as_slice(),
+                let leaf = match &d.witness {
+                    Union(ws) => &ws[id],
+                    w => w,
+                };
+                let arms = match leaf {
+                    DrawnSpan { arms, .. } => Some(arms.as_slice()),
+                    _ => None,
+                };
+                let avoid = match leaf {
+                    LaneSpan { avoid, .. } | DrawnSpan { avoid, .. } => avoid.as_slice(),
                     _ => &[],
                 };
                 let truth = if stops.is_empty() {
                     true
                 } else {
-                    let Some(truth) = writes(g, p, i, *cut, *via, stops, avoid) else {
+                    let Some(truth) = writes(g, p, i, *cut, *via, stops, avoid, arms) else {
                         continue;
                     };
                     truth
@@ -211,7 +253,7 @@ fn site(access: &Accesses, m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]>
         _ => return None,
     };
     Some(match p {
-        SegmentPoint::Before(l) => instruction(l, Point(Cut::AfterNormal(l))),
+        SegmentPoint::Before(l) => instruction(l, Point(Cut::Before(l))),
         SegmentPoint::After(l) => std::array::from_fn(|_| Point(Cut::AfterNormal(l))),
         SegmentPoint::Edge { from, to } => std::array::from_fn(|_| Edge(from, to)),
     })
@@ -220,28 +262,28 @@ fn site(access: &Accesses, m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]>
 // arena cell tells us which side a derived site copied.
 fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool) -> Option<MarkWitness> {
     let mut id = id;
-    let mut copied = false;
-    while let SiteOrigin::Derived { of: Some(parent), .. } = m.sites.get(id).origin {
-        id = parent;
-        copied = true;
+    while let SiteOrigin::Derived { rule, of: Some(parent) } = m.sites.get(id).origin {
+        if rule == "path_end" && !output {
+            return None;
+        }
+        id = m.sites.arrivals.get(&id).copied().unwrap_or(parent);
     }
     match m.sites.get(id).origin {
         SiteOrigin::Structural { what: "fn_entry" | "fn_entry_field", effect: None } => {
             Some(Point(Cut::Before(loc(0, 0))))
         }
         SiteOrigin::Structural { what: "fn_exit", effect: None } => {
-            let mut ends = g.blocks.iter().enumerate().filter(|(_, b)| b.returns);
-            let (bb, b) = ends.next()?;
-            assert!(ends.next().is_none());
-            Some(Point(Cut::Before(loc(bb, b.len - 1))))
+            let s = m.sites.get(id);
+            let [p] = m.sites.places[s.place.0 as usize].typed.as_slice() else {
+                return None;
+            };
+            let ret = *m.sites.exits.get(&(p.local, s.preferred_row))?.first()?;
+            assert!(g.blocks[ret.block.index()].returns);
+            Some(Point(Cut::Before(ret)))
         }
         _ => {
             let sides = site(a, m, id)?;
-            let take_output = if copied {
-                matches!(m.sites.get(id).origin, SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. })
-            } else {
-                output
-            };
+            let take_output = output;
             Some(sides[if take_output { 2 } else { 0 }].clone())
         }
     }
@@ -285,7 +327,11 @@ fn on_route(p: &Path, i: usize, from: SegmentPoint, avoid: &BTreeSet<SegmentPoin
         if from == Before(l) {
             return true;
         }
-        if l == p.steps[i].0 || avoid.contains(&Before(l)) {
+        let previous = match target {
+            Cut::OnEdge(a, b) => (l, next) == (a, b) && j + 1 < i,
+            _ => l == p.steps[i].0,
+        };
+        if previous || avoid.contains(&Before(l)) {
             return false;
         }
     }
@@ -316,6 +362,20 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
             continue;
         };
         let ds = [get(DotInput(s.id)), get(DotEffect(s.id)), get(DotOutput(s.id))];
+        let mut c = c;
+        if let SiteOrigin::Control { role: "join" | "entry_join", point: Some(SegmentPoint::Before(at)), .. } = s.origin
+        {
+            let incoming: Vec<_> = g
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.exits.iter().any(|e| e.1.start_location() == at))
+                .map(|(i, b)| Edge(loc(i, b.len - 1), at))
+                .collect();
+            if incoming.len() > 1 {
+                c = Union(incoming);
+            }
+        }
         assert_eq!(ds.each_ref().map(|d| d.witness.clone()), [a, b, c], "site {:?}", s.origin);
         // An edge release no longer has a Before input. Probe its
         // single shared home on the first such effect in this view.
@@ -490,6 +550,17 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
             };
             let d = get(Stroke { lane: LaneId(i as u32), from: left, to: right });
             let (start, stop) = match &d.witness {
+                DrawnSpan { from, to, .. } => (*from, to[0]),
+                Union(ws) if !ws.is_empty() => {
+                    for w in ws {
+                        let DrawnSpan { from: Cut::OnEdge(a, b), .. } = w else { panic!("unexpected join: {w:?}") };
+                        assert!(g.blocks[a.block.index()].exits.iter().any(|e| e.1.start_location() == *b));
+                    }
+                    if stroke.is_none() {
+                        stroke = Some(d)
+                    }
+                    continue;
+                }
                 Span { from, to } => (from[0], to[0]),
                 LaneSpan { from, to, .. } => (*from, *to),
                 _ => {
@@ -501,8 +572,8 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 Cut::OnEdge(a, b) => Edge(a, b),
                 c => Point(c),
             };
-            assert_eq!(stroke_site(a,m,g,left,true).unwrap(), expected(start));
-            assert_eq!(stroke_site(a,m,g,right,false).unwrap(), expected(stop));
+            assert_eq!(stroke_site(a, m, g, left, true).unwrap(), expected(start));
+            assert_eq!(stroke_site(a, m, g, right, false).unwrap(), expected(stop));
             // Reconstruct competitors from the drawn lane's other
             // endpoints, independent of the supplied witness exclusions.
             let mut blockers = Vec::new();
@@ -510,7 +581,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 if id == left || id == right {
                     continue;
                 }
-                let Some(input) = stroke_site(a,m,g,id,false) else {
+                let Some(input) = stroke_site(a, m, g, id, false) else {
                     continue;
                 };
                 let c = match input {
@@ -523,7 +594,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 }
             }
             let actual = match &d.witness {
-                LaneSpan { avoid, .. } => avoid.as_slice(),
+                LaneSpan { avoid, .. } | DrawnSpan { avoid, .. } => avoid.as_slice(),
                 _ => &[],
             };
             assert_eq!(actual, blockers, "wrong competing lane endpoints");
@@ -552,7 +623,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
         stats.shapes[match d.witness {
             Point(_) => 0,
             Edge(..) => 1,
-            Span { .. } | LaneSpan { .. } => 2,
+            Span { .. } | LaneSpan { .. } | DrawnSpan { .. } => 2,
             Union(_) => 3,
             Route { .. } => 4,
         }] += 1;
@@ -664,7 +735,15 @@ pub(super) fn phases(f: &BodyFacts, a: &Accesses, g: &Graph, paths: &[Path], sta
                     p.steps.iter().chain(p.cycle.into_iter().flat_map(|c| &p.steps[c..])).enumerate()
                 {
                     let e = &g.actions[&pos];
-                    if j >= after && (e.reads.contains(&read) || !e.reads.is_disjoint(&aliases)) {
+                    let handoff = if j == after && after > first {
+                        let prev = &g.actions[&p.steps[j - 1].0];
+                        prev.write.filter(|_| prev.temporary && prev.address == Some(read))
+                    } else {
+                        None
+                    };
+                    if j >= after
+                        && (e.reads.contains(&read) || e.reads.intersection(&aliases).any(|l| Some(*l) != handoff))
+                    {
                         again = true;
                         break;
                     }

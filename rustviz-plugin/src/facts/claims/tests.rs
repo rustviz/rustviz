@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::OnceLock};
 use BranchValue::*;
 mod differential;
 
-fn loc(bb: usize, i: usize) -> Location {
+pub(super) fn loc(bb: usize, i: usize) -> Location {
     Location { block: BasicBlock::from_usize(bb), statement_index: i }
 }
 fn point_at(f: &BodyFacts, at: Location) -> Domain {
@@ -74,7 +74,7 @@ fn compile(path: PathBuf, check: impl FnMut(TyCtxt<'_>, &mut BodyFacts) + Send) 
     .map(str::to_owned);
     rustc_driver::run_compiler(&args, &mut Check(check))
 }
-fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) + Send) {
+pub(super) fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) + Send) {
     let mut found = false;
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if path.is_empty() {
         "src/facts/claims/fixtures.rs".into()
@@ -487,7 +487,7 @@ fn model_witnesses() {
             for (mark, cut) in [
                 (MarkRef::DotInput(first), Cut::Before(loc(1, 6))),
                 (MarkRef::DotEffect(first), Cut::At(loc(1, 6))),
-                (MarkRef::DotOutput(second), Cut::AfterNormal(loc(5, 2))),
+                (MarkRef::DotOutput(second), Cut::Before(loc(5, 2))),
             ] {
                 assert_eq!(witness(&model, mark).1, MarkWitness::Point(cut));
             }
@@ -495,7 +495,7 @@ fn model_witnesses() {
             assert_eq!(witness(&model, stroke).1, MarkWitness::Union(vec![]));
             assert_eq!(
                 endpoint_span(&model, first, second),
-                MarkWitness::Span { from: vec![Cut::AfterNormal(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
+                MarkWitness::Span { from: vec![Cut::Before(loc(1, 6))], to: vec![Cut::Before(loc(5, 2))] }
             );
             let (i, at) = model.arrow_records.iter().enumerate().find_map(|(i, r)| Some((i, r.at?))).unwrap();
             assert_eq!(witness(&model, MarkRef::Arrow(ArrowId(i as u32))).1, MarkWitness::Edge(loc(0, 1), loc(1, 0)));
@@ -601,7 +601,7 @@ fn parameter_stroke() {
         assert!(matches!(m.sites.get(from).origin, SiteOrigin::Structural { what: "fn_entry", .. }));
         assert_eq!(
             witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
-            MarkWitness::Span { from: vec![Cut::Before(loc(0, 0))], to: vec![Cut::Before(loc(2, 3))] }
+            MarkWitness::DrawnSpan { from: Cut::Before(loc(0, 0)), to: vec![Cut::Before(loc(2, 3))], avoid: vec![], arms: vec![] }
         );
     });
 }
@@ -614,7 +614,7 @@ fn function_end_stroke() {
         m.sites.sites[to.0 as usize].origin = SiteOrigin::Structural { what: "fn_exit", effect: None };
         assert_eq!(
             witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
-            MarkWitness::Span { from: vec![Cut::Before(loc(0, 0))], to: vec![Cut::Before(loc(3, 0))] }
+            MarkWitness::DrawnSpan { from: Cut::Before(loc(0, 0)), to: vec![Cut::Before(loc(3, 0))], avoid: vec![], arms: vec![] }
         );
     });
 }
@@ -641,7 +641,7 @@ fn post_join_stroke() {
         let to = run.sites.to.unwrap();
         assert_eq!(
             witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
-            MarkWitness::Span { from: vec![Cut::Before(loc(5, 0))], to: vec![Cut::Before(loc(7, 3))] }
+            MarkWitness::DrawnSpan { from: Cut::Before(loc(5, 0)), to: vec![Cut::Before(loc(7, 3))], avoid: vec![], arms: vec![] }
         );
     });
 }
@@ -660,7 +660,7 @@ fn post_loop_stroke() {
                 eprintln!("source {:?} dest {:?}", m.sites.get(src).origin, m.sites.get(to).origin);
                 let w = witness(&m, MarkRef::Stroke { lane: LaneId(i as u32), from, to }).1;
                 assert!(
-                    matches!(w,MarkWitness::LaneSpan{from:Cut::OnEdge(a,b),to:Cut::Before(c),..} if (a,b,c)==(loc(6,0),loc(6,1),loc(6,5))),
+                    matches!(w,MarkWitness::DrawnSpan{from:Cut::OnEdge(a,b),ref to,..} if (a,b)==(loc(6,0),loc(6,1)) && to == &[Cut::Before(loc(6,5))]),
                     "{w:?}"
                 );
                 found = true;
@@ -686,3 +686,5 @@ fn render_meter_is_shared() {
         }
     })
 }
+
+mod b2;

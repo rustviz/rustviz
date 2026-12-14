@@ -3311,6 +3311,7 @@ fn finalize_arrow_event_and_notes<'b>(
                         .cloned()
                         .unwrap_or_default();
                     let q = ClaimRequest {
+                        segment: None,
                         template: ClaimTemplate::Moved(TransferId(first)),
                         local: source.local,
                         marks,
@@ -3323,7 +3324,9 @@ fn finalize_arrow_event_and_notes<'b>(
                         &[crate::svg_generator::svg_frontend::statement::Seg {
                             tokens: vec![reg.record(&body.model, q)],
                             qualifier: qualifier.unwrap_or_default(),
-                            text: String::new(),
+                            // Only the explicit source proposition is ranged.
+                            // Custom titles without this producer fragment remain unassessed.
+                            text: format!("Move from {}", styled_name_html(&from_name)),
                         }],
                     );
                 }

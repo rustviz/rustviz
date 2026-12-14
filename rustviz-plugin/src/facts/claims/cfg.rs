@@ -264,7 +264,7 @@ pub(in crate::facts) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) 
             let cases = edges.iter().filter_map(|(v, _)| if let Case(x) = v { Some(*x) } else { None }).collect();
             graph.push(Block {
                 returns: matches!(term.kind, Term::Return)
-                    || matches!(term.kind, Term::TailCall { .. }) && !body.return_ty().is_never(),
+                    || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
                 stub_end: i == 0
                     && match term.kind {
                         Term::Call { target: None, destination, .. } => {

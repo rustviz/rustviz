@@ -3614,7 +3614,8 @@ impl LineMeta {
         }
         for c in &other.clauses {
             if self.clauses.is_empty() {
-                self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
+                self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@'))
+                    .map(|t| crate::svg_generator::svg_frontend::statement::unranged(t)));
             } else {
                 crate::svg_generator::svg_frontend::statement::carry_claims(&mut self.clauses, c);
             }
@@ -3626,10 +3627,11 @@ impl LineMeta {
         self.leg_qualifier = false;
         self.path_led = None;
         for c in &self.clauses {
-            self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
+            self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@'))
+                    .map(|t| crate::svg_generator::svg_frontend::statement::unranged(t)));
         }
-        if self.tokens.iter().any(|t| t.starts_with('@')) {
-            self.tokens.push("@flattened".into());
+        for token in self.tokens.iter_mut().filter(|t| t.starts_with('@')) {
+            *token = crate::svg_generator::svg_frontend::statement::unranged(token);
         }
         self.clauses.clear();
         self.kind = StmtKind::Plain;
@@ -3646,7 +3648,12 @@ fn line_to_statement(text: &str, meta: &LineMeta, bullet: bool) -> Statement {
         }
     }
     if let Some(c) = clauses.first_mut() {
-        c.tokens.0.extend(meta.tokens.iter().filter(|t| t.starts_with('@')).cloned());
+        // Only a raw single line has an implicit one-to-one mapping.
+        // An id without clause provenance cannot inherit clause zero.
+        c.tokens.0.extend(meta.tokens.iter().filter(|t| t.starts_with('@')).map(|t| {
+            if meta.clauses.is_empty() { t.clone() }
+            else { crate::svg_generator::svg_frontend::statement::unranged(t) }
+        }));
     }
     let mut kind = meta.kind.clone();
     kind.normalize_display();

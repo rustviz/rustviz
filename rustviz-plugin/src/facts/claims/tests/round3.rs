@@ -120,7 +120,7 @@ fn mir_sides() {
                 _ => None,
             })
             .unwrap();
-        assert_eq!(endpoint_span(m, from, to), Span { from: vec![Cut::AfterNormal(l)], to: vec![Cut::AfterNormal(r)] });
+        assert_eq!(endpoint_span(m, from, to), Span { from: vec![Cut::Before(l)], to: vec![Cut::AfterNormal(r)] });
     })
 }
 #[test]

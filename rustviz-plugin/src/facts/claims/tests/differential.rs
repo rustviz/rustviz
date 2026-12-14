@@ -529,11 +529,12 @@ fn audit(f: &BodyFacts, monitor: &Accesses, g: &Graph, model: &BodyModel, stats:
                             for slot in e.writes().filter(|_| exit != Unwind) {
                                 aliases.insert(slot, e.address);
                             }
-                            for &(next, branch) in
-                                p.steps[i + 1..].iter().chain(p.cycle.into_iter().flat_map(|c| &p.steps[c..]))
+                            for (distance, &(next, branch)) in
+                                p.steps[i + 1..].iter().chain(p.cycle.into_iter().flat_map(|c| &p.steps[c..])).enumerate()
                             {
                                 let action = &a[&next];
-                                if action.reads.iter().any(|k| *k == l || aliases.get(k) == Some(&Some(l))) {
+                                if action.reads.iter().any(|k| *k == l || aliases.get(k) == Some(&Some(l))
+                                    && !(distance == 0 && e.temporary && e.write == Some(*k))) {
                                     used = true;
                                     break;
                                 }
@@ -947,4 +948,49 @@ fn irreducible_walk() {
         assert!(walk(&g, &mut stats, &mut vec![]).is_none());
         assert!(stats.visits >= 3 && stats.irreducible == 1);
     })
+}
+
+/// Precondition for a route reset to distinguish arrivals: a sequence
+/// targeting an edge release whose destination has a second predecessor
+/// and can cycle back to the releasing predecessor.
+#[test]
+#[ignore = "scan natural edge-release targets across the corpus"]
+fn release_inventory() {
+    use crate::facts::draw_model::sites::FlowRole;
+    let mut inputs = 0;
+    let mut releases = 0;
+    let mut candidates = 0;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files = vec![];
+    for e in dir.read_dir().unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files.extend(p.read_dir().unwrap().map(|e| e.unwrap().path()))
+        } else { files.push(p) }
+    }
+    files.sort();
+    for path in files.into_iter().filter(|p| p.extension().is_some_and(|e| e == "rs")) {
+        inputs += 1;
+        compile(path.clone(), |tcx, f| {
+            let m = review::model(tcx, f);
+            for e in &m.sites.edges {
+                if e.role != FlowRole::Sequence || effect(&m, e.to).is_none() {continue}
+                let Some(Cut::OnEdge(a,b)) = boundary(&m, e.to, false) else {continue};
+                releases += 1;
+                for cfg in f.cfgs.iter().flatten() {
+                    let mut work = vec![b];
+                    let mut seen = BTreeSet::new();
+                    while let Some(l) = work.pop() {
+                        if seen.insert(l) { work.extend(cfg.successors(l).map(|e| e.1)) }
+                    }
+                    if seen.contains(&a) {
+                        eprintln!("cyclic {:?} {} {a:?}->{b:?}", path, f.func);
+                        candidates += 1;
+                        break
+                    }
+                }
+            }
+        });
+    }
+    eprintln!("inputs={inputs} sequence_edge_releases={releases} cyclic_upper_bound={candidates}");
 }
