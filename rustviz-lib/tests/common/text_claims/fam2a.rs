@@ -27,6 +27,15 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     if !slot.is_empty() && !t.contains(slot) {
         return Skip("unstated endpoint");
     }
+    let staged_call =
+        matches!(query.flow, Flow::Called { .. }) && t.contains("If they finish, the call takes that value by move");
+    query.alternative = staged_call
+        || t.ends_with(" on one branch")
+        || t.ends_with(" on one pattern alternative")
+        || t.contains("when that reference comes from ")
+        || t.starts_with("The pattern binding ") && t.contains(" would copy ");
+    query.conversion = t.ends_with(" is moved into the call to `into_iter` for the `for` loop");
+    query.guard = t == format!("The borrowed value is modified through *{slot}") && m.guards.contains(&query.root);
     // Check only literal template variants, not conditional alternatives,
     // call permissions, or transfers already qualified as a component.
     // These titles describe an intermediate component, a closure
@@ -35,7 +44,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     if t.contains(" into the closure ")
         || t.contains(" into the indexing ")
         || t.contains(", if ")
-        || t.contains(" is moved to a ")
+        || !t.contains(" on one pattern alternative") && t.contains(" is moved to a ")
         || t.contains(" is moved to an ")
         || t.contains(" with ") && t.contains(" is moved to ")
     {
@@ -46,10 +55,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         return Skip("index expression");
     }
     query.temporary = t.starts_with("When this operand is evaluated, the value returned by ");
+    query.result_payload = t.starts_with("The Ok payload of ");
     query.indexed_label = t.contains("[_] is modified through");
     query.alternate_store =
         obs.len() > 1 && (t.contains(" gets the block's value: ") || t.contains(" gets the loop's value: "));
-    if t.contains(" payload of ") && !matches!(query.flow, Flow::StoredInto { .. })
+    if t.contains(" payload of ") && !query.result_payload && !t.contains(" moves into a temporary to prepare the reborrow for ") && !matches!(query.flow, Flow::StoredInto { .. })
         || t.contains(" to field ")
         || t.starts_with("Move from field ")
         || t.starts_with("Copy from field ")
@@ -57,6 +67,20 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         return Skip("component wording");
     }
     let literal = match &query.flow {
+        Flow::Derived {relation,..} => match relation {
+            fam2b::Relation::Reborrow(mutable)=>t.starts_with(&format!("{slot} receives a {} reborrow through the reference returned by ", if *mutable {"mutable"}else{"shared"})),
+            fam2b::Relation::Through=>t.starts_with("When this operand is evaluated, the value returned by ") && t.contains(" is moved into the place assigned through the temporary reference returned by "),
+            fam2b::Relation::Wrapped=>t.contains(", Some containing the value returned by ") || t.ends_with("is moved out as part of the closure's return value"),
+            fam2b::Relation::Success=>t.contains("the success value of `?` applied to the result of ") || t.starts_with("If the `?` succeeds, the output of applying `?` to ") && t.ends_with(" is moved into the return value for the caller"),
+            fam2b::Relation::ShortCircuit(v)=>t.contains(&format!(", {v} if the expression short-circuits, otherwise the value returned by ")),
+        },
+        Flow::ClosureInit{..}=>t.contains("The binding is empty on the path that skips its initialization"),
+        Flow::Prepared{mutable,..}=>{
+            let kind=if *mutable {"mutable"}else{"shared"};
+            t.starts_with(&format!("A {kind} reference derived from {slot} goes into the argument passed to ")) ||
+                t.starts_with(&format!("The arm borrowing {slot} would pass a {kind} reference to "))
+        },
+        Flow::Replaced{..}=>t==format!("{slot} is moved into a temporary for the call. The argument assigns a new value to {slot}. The call consumes the original value, so the binding can be used again"),
         Flow::PassedByRef { mutable, callee, .. } => {
             let Some(name) = m
                 .steps
@@ -68,12 +92,13 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             };
             let kind = if *mutable { "mutable" } else { "shared" };
             t == format!("{slot} is passed to {name} by {kind} reference")
+                || !mutable && t==format!("{slot} is passed to {name} by shared reference. {name} may read it")
         }
         Flow::ReturnedRef { .. } => {
             t.starts_with(&format!("{slot} passes its reference to the caller"))
                 && t.contains("continues in the returned value")
         }
-        Flow::IteratorInput { .. } => t.contains(" is moved into the `for` loop's iterator"),
+        Flow::IteratorInput { .. } => query.conversion || t.contains(" is moved into the `for` loop's iterator"),
         Flow::Captured { mutable, .. } => t.contains(&format!(
             "captures {slot} by {} reference",
             if *mutable { "mutable" } else { "shared" }
@@ -89,14 +114,20 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         }
         Flow::Moved { .. } => {
             t.starts_with("Move from ")
-                || t.starts_with("Part of ") && t.contains(" is moved to ")
+                || t.starts_with("Part of ") && (t.contains(" is moved to ") || t.ends_with(" is moved out to build an argument"))
+                || t.contains(" is part of ") && t.ends_with(" is moved with it")
+                || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow for "))
+                || t.contains("A move out of this binding can be followed by a move back into it")
                 || t.contains(" is moved to ") && t.contains(", as part of ")
         }
         Flow::Copied { .. } => {
             t.starts_with("Copy from ")
                 || t.ends_with(" value is copied")
+                || t==format!("A value reached through {slot} is copied")
+                || t.starts_with("The pattern binding ") && t.contains(" would copy ")
                 || t.contains(" is copied to ") && t.contains(", as part of ")
         }
+        Flow::StoredInto {reborrow:true,..}=> t.starts_with(&format!("A mutable reborrow through {slot}'s reference goes into ")) || t.starts_with(&format!("{slot}'s reference moves into a temporary to prepare the reborrow")),
         Flow::StoredInto { .. } => {
             t.contains(" is moved to ") || t.starts_with("Move from ") || t.starts_with("Copy from ")
         }
@@ -105,7 +136,8 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 || t.contains(" is assigned a new value through ")
                 || t.contains(" is replaced through ")
         }
-        Flow::Called { .. } => t == format!("{slot} is called here"),
+        Flow::Called { .. } => t == format!("{slot} is called here")
+            || t==format!("{slot} is moved into a temporary before the arguments are evaluated. If they finish, the call takes that value by move. The binding can't be used again unless it is reinitialized"),
     };
     if !literal {
         return Skip("different transfer wording");
@@ -114,6 +146,81 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         && m.names.get(&query.root).map(String::as_str) != Some(slot)
     {
         return Skip("projected reference slot");
+    }
+    if matches!(query.flow, Flow::Moved { .. }) && t.contains(" is part of ") && t.ends_with(" is moved with it") {
+        let value = if t.starts_with("On the If path: ") {
+            1
+        } else if t.starts_with("On the Else path: ") {
+            0
+        } else {
+            return Skip("unknown arm");
+        };
+        for o in obs {
+            if !g.switches.values().any(|s| {
+                s.boolean
+                    && s.value.is_none()
+                    && s.target(value) == Some(o.start.at.0)
+                    && s.target(1 - value) != s.target(value)
+            }) {
+                return Fail(format!("no matching branch for {}", fmt(o.start.at)));
+            }
+        }
+    }
+    if let Flow::Derived {
+        producer,
+        relation: fam2b::Relation::ShortCircuit(value),
+        ..
+    } = query.flow
+    {
+        if !obs.iter().any(|o| Some(o.start.at) == producer)
+            || !obs.iter().any(|o| m.steps[&o.start.at].value == Some(value as u128))
+        {
+            return Fail("missing short-circuit or call store".into());
+        }
+    }
+    if t.ends_with(" is moved out to build an argument") {
+        for o in obs {
+            let read = &m.steps[&o.start.at];
+            let Some((tmp, _, _)) = read.dest.as_ref() else {
+                return Fail(read.stmt.clone());
+            };
+            if !m.steps.values().any(|s| {
+                matches!(s.operation.as_str(), "array" | "aggregate")
+                    && s.inputs
+                        .iter()
+                        .any(|i| i.mode == "move" && i.local == *tmp && i.path == "_")
+            }) {
+                return Fail(format!("no aggregate consumes {}", read.stmt));
+            }
+        }
+    }
+    if let Flow::Prepared { call, mutable } = query.flow {
+        let [o] = obs else { return Skip("ambiguous borrow") };
+        return prepared_argument(g, o.start.at, call, query.root, mutable, t);
+    }
+    if staged_call {
+        let Flow::Called { callee } = query.flow else {
+            unreachable!()
+        };
+        let Some(s) = m.steps.get(&callee) else {
+            return Skip("unknown call");
+        };
+        if !s.operation.ends_with("::FnOnce::call_once")
+            || !s.inputs.first().is_some_and(|arg| {
+                arg.mode == "move"
+                    && obs.iter().any(|o| {
+                        let read = &m.steps[&o.start.at];
+                        read.operation == "use"
+                            && read.dest.as_ref().is_some_and(|d| d.0 == arg.local && d.1 == "_")
+                            && read
+                                .inputs
+                                .iter()
+                                .any(|i| i.mode == "move" && i.local == query.root && i.path == "_")
+                    })
+            })
+        {
+            return Fail(format!("receiver was not staged for {}", s.stmt));
+        }
     }
     // Unrelated assignments to the same destination are not alternatives
     // of a single pattern installation. Require projected reads of the
@@ -134,6 +241,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             }
         }
     }
+    // A statement limited to one alternative must have an actual
+    // supporting installation and a different installation. A condition
+    // that holds everywhere is not an explanation for a split.
+    let mut other = None;
     let mut good = None;
     let mut unknown = None;
     for o in obs {
@@ -168,6 +279,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     } else {
                         match query.check(m, at, &state) {
                             Ok(v) => answer = Some(v),
+                            // A source local introduced on only one arm
+                            // makes no assertion about the sibling arm.
+                            Err("source not evaluated")
+                                if matches!(query.flow, Flow::StoredInto { reborrow: true, .. }) => {}
                             Err(reason) => unknown = Some(reason),
                         }
                     }
@@ -181,7 +296,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             // only exists on its normal successor.
             let awaiting_result = mark == *end
                 && m.steps[end].operation.starts_with("call:")
-                && matches!(query.flow, Flow::Returned { .. });
+                && matches!(query.flow, Flow::Returned { .. } | Flow::Derived { .. });
             if (exit || interrupt) && !awaiting_result {
                 if let Some(ok) = answer.or_else(|| (called && exit).then_some(state.called)) {
                     reached = true;
@@ -192,10 +307,13 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         fmt(*end),
                         m.steps[end].stmt
                     );
-                    if !ok {
+                    if ok {
+                        good.get_or_insert(proof);
+                    } else if query.alternative {
+                        other.get_or_insert(proof);
+                    } else {
                         return Fail(proof);
                     }
-                    good.get_or_insert(proof);
                 }
             }
 
@@ -219,15 +337,145 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 }
             }
         }
+        if matches!(query.flow, Flow::ClosureInit { .. }) {
+            let mut seen = BTreeSet::new();
+            let mut work = vec![0];
+            let mut bypass = false;
+            while let Some(bb) = work.pop() {
+                if !seen.insert(bb) {
+                    continue;
+                }
+                let Some((end, edges)) = g.edges.get(&bb) else { continue };
+                if m.steps
+                    .range((bb, 0)..=*end)
+                    .any(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == query.root))
+                {
+                    continue;
+                }
+                bypass |= m.steps[end].flag == "return";
+                work.extend(edges.iter().map(|x| x.0));
+            }
+            if !bypass
+                || m.steps
+                    .values()
+                    .any(|s| s.inputs.iter().any(|i| i.local == query.root && i.mode == "move"))
+            {
+                return Fail("missing uninitialized path or move out of binding".into());
+            }
+        }
         if !reached {
             unknown.get_or_insert("empty asserted domain");
         }
     }
     if let Some(why) = unknown {
         Skip(why)
+    } else if query.alternative {
+        match (good, other) {
+            (Some(yes), Some(no)) => Pass(format!("{yes} | other: {no}")),
+            (Some(yes), None) => Fail(format!("no alternative to {yes}")),
+            (None, Some(no)) => Fail(format!("no supporting alternative: {no}")),
+            _ => Skip("no alternatives"),
+        }
     } else if let Some(proof) = good {
         Pass(proof)
     } else {
         Skip("no witness")
     }
+}
+
+// Check the argument that actually reaches the call from this borrow.
+// Keep the two identical borrows in vec![&one, &one] separate. Follow
+// only the forwarding operations in these templates, never arbitrary calls.
+fn prepared_argument(g: &Graph<'_>, issue: Loc, call: Loc, root: u32, mutable: bool, text: &str) -> Verdict {
+    use Verdict::*;
+    let m = &g.b.mir;
+    let loan = &m.steps[&issue];
+    let Some(receiver) = m.steps.get(&call) else {
+        return Skip("unknown consumer");
+    };
+    let Some(name) = receiver
+        .operation
+        .strip_prefix("call:")
+        .and_then(|s| s.rsplit("::").next())
+    else {
+        return Skip("indirect call");
+    };
+    let mode = if mutable { "mut" } else { "shared" };
+    if loan.operation != "ref"
+        || !loan
+            .inputs
+            .iter()
+            .any(|i| i.local == root && i.path == "_" && i.mode == mode)
+        || !text.contains(&format!("to {name}."))
+    {
+        return Fail(format!("{} -> {}", loan.stmt, receiver.stmt));
+    }
+    let aggregate = text.starts_with("A ");
+    let mut seen = HashSet::new();
+    let mut work = VecDeque::from([(issue.0, BTreeMap::<u32, bool>::new(), true, vec![])]);
+    let mut proof = None;
+    while let Some((bb, mut taint, first, mut path)) = work.pop_front() {
+        if !seen.insert((bb, taint.clone(), first)) {
+            continue;
+        }
+        if seen.len() > 4000 {
+            return Skip("argument state budget");
+        }
+        path.push(bb);
+        let Some((end, edges)) = g.edges.get(&bb) else {
+            return Skip("unknown block");
+        };
+        for (&at, s) in m.steps.range((if first { issue } else { (bb, 0) })..=*end) {
+            if at == call {
+                let evidence = format!(
+                    "{} {} via {path:?} to {} {}",
+                    fmt(issue),
+                    loan.stmt,
+                    fmt(call),
+                    receiver.stmt
+                );
+                if !s.inputs.iter().any(|i| {
+                    taint.get(&i.local) == Some(&aggregate)
+                        && if aggregate {
+                            i.mode == "move" && i.ty == "value"
+                        } else {
+                            i.ty == mode
+                        }
+                }) {
+                    return Fail(evidence);
+                }
+                proof = Some(evidence);
+                break;
+            }
+            let Some((dst, projection, _)) = &s.dest else { continue };
+            let incoming = s.inputs.iter().filter_map(|i| taint.get(&i.local).copied()).max();
+            if projection == "_" {
+                taint.remove(dst);
+            }
+            if at == issue {
+                taint.insert(*dst, false);
+                continue;
+            }
+            if let Some(nested) = incoming {
+                match s.operation.as_str() {
+                    "array" | "aggregate" => {
+                        taint.insert(*dst, true);
+                    }
+                    "use"
+                    | "ref"
+                    | "call:std::ops::Deref::deref"
+                    | "call:std::boxed::box_assume_init_into_vec_unsafe" => {
+                        taint.insert(*dst, nested);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        if *end != call {
+            for &(to, _) in edges {
+                work.push_back((to, taint.clone(), false, path.clone()));
+            }
+        }
+    }
+    proof.map(Pass).unwrap_or(Skip("no argument receipt"))
 }

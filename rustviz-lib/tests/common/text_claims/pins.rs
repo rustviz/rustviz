@@ -729,7 +729,7 @@ fn fam1c_iterator_receiver() {
 
 #[test]
 fn fam2_operand_checks_ignore_producer_support() {
-    // Fabricate a "yes" even in the two negative cases. No plugin facts
+    // Fabricate a "yes" even in the negative cases. No plugin facts
     // or plugin verdicts enter the independently compiled MIR.
     let probe = |src: &str, body, function, local, slot, at, template: &str, pred: &str, flow: Value, text: &str, failed| {
         let mut v = record(body, function, local, slot, at, "yes");
@@ -756,6 +756,25 @@ fn fam2_operand_checks_ignore_producer_support() {
             "Moved { from: _2, to: Some(8), part: false, callee: None }",
             json!({"Moved":{"from":{"local":2,"projection":[]},"to":8,"part":false,"callee":null}}),
             "Move from a to the value being prepared for x.", failed,
+        );
+    }
+    // Saying "one alternative" requires evidence for both outcomes.
+    // bb5[1] on its own only witnesses the move to x.
+    probe(
+        include_str!("../../../../rustviz-plugin/tests/or_pattern_join_review.rs"),
+        5, "temporary", 2, "a", "bb5[1]", "flow.moved",
+        "Moved { from: _2, to: Some(8), part: false, callee: None }",
+        json!({"Moved":{"from":{"local":2,"projection":[]},"to":8,"part":false,"callee":null}}),
+        "Move from a to the value being prepared for x on one pattern alternative.", 1,
+    );
+    // bb5[1] returns &mut i32. bb6[0] initializes xw with &mut (*_5).
+    for (kind, mutable, failed) in [("mutable", true, 0), ("shared", false, 1)] {
+        probe(
+            include_str!("../../../../rustviz-plugin/tests/borrow_through_chain_1266.rs"),
+            3, "main", 4, "xw", "bb6[0]", "flow.derived",
+            &format!("Derived {{ producer: Some([5, 1]), to: 4, relation: Reborrow({mutable}) }}"),
+            json!({"Derived":{"producer":[5,1],"to":4,"relation":{"Reborrow":mutable}}}),
+            &format!("xw receives a {kind} reborrow through the reference returned by unwrap"), failed,
         );
     }
     // bb1[9] closes over &mut count. The function receives the

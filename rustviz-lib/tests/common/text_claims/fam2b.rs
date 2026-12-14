@@ -41,6 +41,21 @@ pub(super) enum Flow {
         to: Option<u32>,
         callee: Option<Loc>,
     },
+    ClosureInit {
+        local: u32,
+    },
+    Prepared {
+        mutable: bool,
+        call: Loc,
+    },
+    Replaced {
+        call: Loc,
+    },
+    Derived {
+        producer: Option<Loc>,
+        to: u32,
+        relation: Relation,
+    },
     PassedByRef {
         mutable: bool,
         callee: Loc,
@@ -65,6 +80,8 @@ pub(super) enum Flow {
         from: Place,
         place: Place,
         copy: bool,
+        #[serde(default)]
+        reborrow: bool,
     },
     WrittenThrough {
         place: u32,
@@ -77,6 +94,15 @@ pub(super) enum Flow {
 }
 use Flow::*;
 
+#[derive(Deserialize, Debug, Copy, Clone)]
+pub(super) enum Relation {
+    Reborrow(bool),
+    Through,
+    Wrapped,
+    Success,
+    ShortCircuit(bool),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd, Debug, Hash)]
 enum Link {
     Exact,
@@ -85,6 +111,8 @@ enum Link {
     Unknown,
     Independent,
     ResultItem,
+    TryOperand,
+    SuccessInput,
 }
 use Link::*;
 
@@ -102,9 +130,13 @@ pub(super) struct Query {
     target: String,
     copying: bool,
     holder: u32,
+    pub result_payload: bool,
     pub indexed_label: bool,
     pub temporary: bool,
     pub alternate_store: bool,
+    pub alternative: bool,
+    pub conversion: bool,
+    pub guard: bool,
 }
 impl Query {
     pub fn new(c: &Claim) -> Option<Self> {
@@ -134,8 +166,12 @@ impl Query {
             copying,
             holder,
             temporary: false,
+            result_payload: false,
             indexed_label: false,
             alternate_store: false,
+            alternative: false,
+            conversion: false,
+            guard: false,
         })
     }
     // Reaching provenance at a read. The path is rooted in the local
@@ -144,7 +180,7 @@ impl Query {
         if op.mode == "constant" {
             return Other;
         }
-        if op.local == self.root && !matches!(self.flow, Returned { producer: Some(_), .. }) {
+        if op.local == self.root && !matches!(self.flow, Returned { producer: Some(_), .. } | Derived { .. }) {
             if matches!(self.flow, WrittenThrough { .. })
                 && state.values.get(&(op.local, "_".into())) == Some(&ResultItem)
             {
@@ -172,8 +208,22 @@ impl Query {
             };
         }
         let get = |path: &str| state.values.get(&(op.local, path.to_owned())).copied();
+        if matches!(
+            self.flow,
+            Derived {
+                relation: Relation::Success,
+                ..
+            }
+        ) && op.path == "_#0.0"
+            && get("_") == Some(SuccessInput)
+        {
+            return Exact;
+        }
         if op.path.contains('?') {
             return Unknown;
+        }
+        if matches!(self.flow, StoredInto { reborrow: true, .. }) && op.mode == "shared" {
+            return Other;
         }
         let v = get(&op.path).unwrap_or_else(|| match get("_") {
             Some(Borrow) if op.path.starts_with("_*") => Borrow,
@@ -202,7 +252,11 @@ impl Query {
         // A new definition is a new source occurrence, including
         // reinitialisation of a loop local. A move consumed by another
         // call is not an operand of a later, unrelated assignment.
-        if !matches!(self.flow, Returned { .. })
+        if matches!(self.flow, Replaced { .. }) {
+            if path == "_" && *dst == self.root {
+                state.observed = state.values.values().any(|v| *v == Exact)
+            }
+        } else if !matches!(self.flow, Returned { .. })
             && (*dst == self.root && path == "_"
                 || s.operation.starts_with("call:") && s.inputs.iter().any(|op| self.read(state, op) == Exact))
         {
@@ -212,20 +266,76 @@ impl Query {
         if matches!(self.flow, WrittenThrough { .. }) && s.result_iter {
             installed.push((path.clone(), ResultItem));
         }
+        if let Derived {
+            producer,
+            relation: Relation::Success,
+            ..
+        } = self.flow
+        {
+            // ControlFlow::Continue. The output of a custom Try need
+            // not be a component of the input.
+            if s.operation.ends_with("::Try::branch")
+                && (producer.is_none() || s.inputs.iter().any(|i| self.read(state, i) == TryOperand))
+            {
+                installed.push((path.clone(), SuccessInput));
+            }
+        }
         if let Returned {
+            producer: Some(call), ..
+        }
+        | Derived {
             producer: Some(call), ..
         } = self.flow
         {
             if at == call && s.operation.starts_with("call:") {
                 state.observed = true;
-                installed.push((path.clone(), Exact));
+                // Only a Continue projection after Try::branch can
+                // turn the original call result into its success value.
+                let link = if matches!(
+                    self.flow,
+                    Derived {
+                        relation: Relation::Success,
+                        ..
+                    }
+                ) {
+                    TryOperand
+                } else {
+                    Exact
+                };
+                installed.push((path.clone(), link));
             }
         }
         let aggregate =
             matches!(s.operation.as_str(), "aggregate" | "array" | "closure") || s.operation.starts_with("variant#");
         for op in &s.inputs {
             let v = self.read(state, op);
+            if matches!(
+                self.flow,
+                Derived {
+                    producer: None,
+                    relation: Relation::Success,
+                    ..
+                }
+            ) && op.path == "_#0.0"
+                && *dst != self.root
+            {
+                continue;
+            }
+            if matches!(
+                self.flow,
+                Derived {
+                    producer: None,
+                    relation: Relation::Wrapped,
+                    ..
+                }
+            ) && op.local == self.root
+                && op.mode == "move"
+                && op.path.starts_with("_.")
+            {
+                installed.push((path.clone(), Exact));
+            }
             if op.local == self.root
+                && !matches!(self.flow, Replaced { .. })
                 && !s.operation.starts_with("call:")
                 && (op.path == self.source || matches!(self.flow, Returned { .. }))
                 && !matches!(self.flow, Returned { producer: Some(_), .. })
@@ -257,11 +367,15 @@ impl Query {
                 }
             } else if v != Other && (s.operation == "ref" || s.operation == "cast") {
                 installed.push((to, if s.operation == "cast" { Unknown } else { v }));
-            } else if s.operation.starts_with("call:") && !matches!(self.flow, Returned { .. }) && v != Other {
+            } else if s.operation.starts_with("call:")
+                && !matches!(self.flow, Returned { .. } | Derived { .. })
+                && v != Other
+            {
                 installed.push((
                     to,
                     match v {
                         Independent | ResultItem => v,
+                        Borrow if self.guard && s.operation.ends_with("::DerefMut::deref_mut") => Borrow,
                         _ if s.ignores_input => Independent,
                         _ if s.result_iter => ResultItem,
                         _ => Unknown,
@@ -318,7 +432,10 @@ impl Query {
             }
             let mut after = st.clone();
             self.update(&mut after, at, s);
-            if !after.observed && !self.alternate_store {
+            // A store back to the source resets observed. The right-hand
+            // side must still carry the exact value read before that store.
+            let restored = to == self.root && st.observed && matches!(self.flow, Moved { .. });
+            if !after.observed && !restored && !self.alternate_store && !self.alternative {
                 return Err("source not evaluated");
             }
             if s.operation == "other" {
@@ -347,6 +464,9 @@ impl Query {
             {
                 return Err("nested component");
             }
+            if matches!(self.flow, StoredInto { reborrow: true, .. }) {
+                return Ok(after.values.get(&(to, self.target.clone())) == Some(&Borrow));
+            }
             match after.values.get(&(to, self.target.clone())) {
                 Some(Exact) => Ok(true),
                 Some(Unknown) => Err("opaque transfer"),
@@ -357,8 +477,54 @@ impl Query {
             }
         };
         match self.flow {
+            Derived { producer, to, relation } => {
+                let (dst, path, ty) = s.dest.as_ref().ok_or("not an assignment")?;
+                if *dst != to {
+                    return Ok(false);
+                }
+                let mut after = st.clone();
+                self.update(&mut after, at, s);
+                let exact = |op: &Input| self.read(st, op) == Exact;
+                Ok(match relation {
+                    Relation::Reborrow(mutable) => {
+                        path == "_"
+                            && ty == if mutable { "mut" } else { "shared" }
+                            && after.values.get(&(to, path.clone())) == Some(&Borrow)
+                    }
+                    Relation::Through => {
+                        m.refs.contains(dst)
+                            && m.steps.values().any(|def| {
+                                def.operation.starts_with("call:")
+                                    && def.dest.as_ref().is_some_and(|d| d.0 == *dst && d.1 == "_")
+                            })
+                            && path.starts_with("_*")
+                            && s.operation == "use"
+                            && s.inputs.iter().any(|op| exact(op) && op.mode == "move")
+                    }
+                    Relation::Wrapped => {
+                        path == "_"
+                            && s.operation.starts_with("variant#")
+                            && (producer.is_none() || s.operation == "variant#1" && s.stmt.contains("::Some("))
+                            && s.inputs.iter().any(exact)
+                    }
+                    Relation::Success => path == "_" && after.values.iter().any(|((l, _), v)| *l == to && *v == Exact),
+                    Relation::ShortCircuit(value) => {
+                        path == "_" && (producer == Some(at) && call || s.value == Some(value as u128))
+                    }
+                })
+            }
+            ClosureInit { local } => {
+                Ok(local == self.root && s.operation == "closure" && s.dest.as_ref().is_some_and(|d| d.0 == local))
+            }
+            Replaced { call } if at == call => Ok(st.observed
+                && s.inputs
+                    .iter()
+                    .any(|op| op.index == 0 && op.mode == "move" && self.read(st, op) == Exact)),
             PassedByRef { callee, mutable, arg } if at == callee && call => inputs(arg, Some(mutable)),
             Captured { by, mutable, call } if at == by && s.operation == "closure" => {
+                if call.is_none() {
+                    return inputs(None, Some(mutable));
+                }
                 let receiver = call.and_then(|loc| m.steps.get(&loc)).ok_or("unknown consumer")?;
                 if !receiver.operation.starts_with("call:") {
                     return Err("unknown consumer");
@@ -379,6 +545,9 @@ impl Query {
                 }
             }
             IteratorInput { call } if call == at && s.into_iter.is_some() => {
+                if self.conversion {
+                    return inputs(Some(0), None);
+                }
                 if s.ignores_input && inputs(Some(0), None)? {
                     Ok(false)
                 } else {
@@ -430,6 +599,9 @@ impl Query {
                     return Err("indirect writer");
                 }
                 if *l == place {
+                    if self.result_payload {
+                        return Ok(st.values.get(&(*l, "_".into())) == Some(&ResultItem));
+                    }
                     if self.indexed_label {
                         return if st.values.get(&(*l, "_".into())) == Some(&ResultItem) {
                             Ok(false)

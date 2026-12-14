@@ -33,7 +33,7 @@ use crate::row_space::{ModelRow, RowOf, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::facts::claims::fam2::{P as FlowClaim, point as flow_point};
+use crate::facts::claims::fam2::{point as flow_point, Relation, P as FlowClaim};
 #[path = "single/arrows.rs"]
 mod arrows;
 #[path = "single/render.rs"]
@@ -84,6 +84,8 @@ use crate::facts::claims::stated::{Registry, Request as ClaimRequest, SourceUse,
 use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
+    flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
+    item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
     pub function: FunctionStart,
@@ -554,7 +556,15 @@ pub(crate) fn reference_writes(
                         && body.local_decls[b.local].ty.ref_mutability().is_some_and(|m| m.is_mut())))
                     .filter_map(|it| it.head.as_ref().filter(|h| h.access == crate::facts::IteratorInput::Mutable));
                 if let Some(head) = heads.next().filter(|_| heads.next().is_none()) {
-                    write.referent = Some(format!("{}[_]", head.place.name));
+                    // A Result iterator yields its Ok payload. The head
+                    // names the Result itself and has no index projection.
+                    let ty = body.local_decls[rustc_middle::mir::Local::from_usize(head.place.local)].ty;
+                    write.referent = Some(if ty.peel_refs().ty_adt_def()
+                        .is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result, d.did())) {
+                        head.place.name.clone()
+                    } else {
+                        format!("{}[_]", head.place.name)
+                    });
                 }
             }
         }
@@ -2845,8 +2855,11 @@ pub(crate) fn single_body<'tcx>(
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
     let required = facts.required_arms(body);
+    let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
     let mut out = SingleBody {
-        claims: Registry::new(tcx, body),
+        item_constructors: facts.iterators.iter().flat_map(|it|it.bindings.iter().map(move |b|(b.local,it.constructor))).collect(),
+        claims: Registry::new(flow.clone(), body),
+        flow,
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
         function,
@@ -5004,7 +5017,13 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
             _ => continue,
         }
         let plain = |s: &str| crate::expr_visitor_utils::display_text(s);
-        let source = if *payload == "value" { format!("the value it takes out of {}", plain(written)) } else { format!("the {payload} of {}", plain(written)) };
+        let source = if *payload == "value" && !copy && to.is_none_or(Endpoint::is_caller) {
+            format!("the output of applying `?` to {}", plain(written))
+        } else if *payload == "value" {
+            format!("the value it takes out of {}", plain(written))
+        } else {
+            format!("the {payload} of {}", plain(written))
+        };
         let destination = match to {
             None => "the caller".to_owned(),
             Some(t) if t.is_caller() => "the caller".to_owned(),
@@ -5364,7 +5383,12 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     rendered_line(&text, &meta)
 }
 
-fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &Leg, exit: Option<&str>) -> (String, LineMeta) {
+fn transfer_title_meta(
+    body: &SingleBody,
+    transfer: &crate::facts::draw_model::transfers::Transfer,
+    leg: &Leg,
+    exit: Option<&str>,
+) -> (String, LineMeta) {
     // (Two bindings of one name, `Some(n) => n` into `let n`: each said with
     // where it is declared. The receiving side's local is the transfer's,
     // the other end's its proof's.)
@@ -5385,7 +5409,34 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     let source = typed_source(body, transfer, &|n: &str| styled_name_html(n)).unwrap_or(source);
     let prepared_copy = transfer.how == "copy" && !leg.is_empty() && transfer.proof.selected_by.is_some()
         && transfer.element_target.is_some() && transfer.proof.read.is_some_and(|at| at != transfer.at);
+    // A staged pattern can install a binding from either component.
+    // Collect sibling definitions of the same projected destination only.
+    let at = transfer.proof.final_at.unwrap_or(transfer.at);
+    let component = transfer.proof.store.as_ref().and_then(|place| {
+        body.flow.component(at, place, &transfer.proof.destination_component)
+    });
+    let mut stores = vec![at];
+    if transfer.staged && transfer.source_side && matches!(transfer.how, "move" | "copy") {
+        stores.extend(
+            body.model
+                .transfers
+                .iter()
+                .filter(|t| t.staged && component.is_some() && t.proof.store == component)
+                .filter_map(|t| t.proof.final_at),
+        );
+    }
+    let reborrow = transfer.reference
+        && transfer.how == "move"
+        && transfer.source_side
+        && transfer
+            .proof
+            .source
+            .as_ref()
+            .is_some_and(|src| body.flow.payload_reborrow(stores[0], src));
     let base_text = match transfer.how {
+        "move" if reborrow => format!("{source}'s reference moves into a temporary to prepare the reborrow for {}", transfer.destination_phrase.to_html()),
+        "move" if transfer.staged && transfer.source_side && !transfer.alternative && leg.is_empty() && body.flow.alternative_field(&stores) =>
+            format!("Move from {source} to {destination} on one pattern alternative"),
         "constant" if body.model.place_at(&PlaceId::local(transfer.local)).is_some_and(|p|
             p.boundaries.iter().any(|b| b.at == Some(transfer.at) && b.reassigned_value)) =>
             format!("{destination} is assigned the constant {source}"),
@@ -5437,25 +5488,16 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     if let (Some(reg), Some(from), Some(place)) = (&body.claims, &transfer.proof.source, &transfer.proof.store) {
         if transfer.source_side && !transfer.alternative && matches!(transfer.how, "copy" | "move")
             && transfer.copied_reference.is_none() && from.local.index()!=0 {
-            let at=transfer.proof.final_at.unwrap_or(transfer.at);
-            let component=reg.component(at,place,&transfer.proof.destination_component);
             let copy = transfer.how == "copy";
             let to = Some(place.local.index());
             let place=component.as_ref().unwrap_or(place);
             let p = if !place.projection.is_empty() {
-                FlowClaim::StoredInto { from:from.clone(), place:place.clone(), copy }
+                FlowClaim::StoredInto { from:from.clone(), place:place.clone(), copy, reborrow }
             } else if copy {
                 FlowClaim::Copied { from:from.clone(), to, callee:None }
             } else {
                 FlowClaim::Moved { from:from.clone(), to, part:!from.projection.is_empty(), callee:None }
             };
-            // A staged pattern can install the same binding from either
-            // component. Keep the other definitions of that installation.
-            let mut stores = vec![transfer.proof.final_at.unwrap_or(transfer.at)];
-            if transfer.staged {
-                stores.extend(body.model.transfers.iter().filter(|t| t.staged && t.proof.store.as_ref()==Some(place))
-                    .filter_map(|t| t.proof.final_at));
-            }
             if component.is_some() {
                 meta.tokens.push(reg.flow(&body.model,p,from.local,stores,source.clone(),leg));
             }
@@ -5488,6 +5530,20 @@ fn transfer_title_meta(body: &SingleBody, transfer: &crate::facts::draw_model::t
     if transfer.reference { clauses.push(Clause::new("The reference itself is transferred; the data it points to is not copied")); }
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = static_item { clauses.push(Clause::new(format!("{} is a static: it lives for the whole program and is never dropped", styled_name_html(item)))); }
+    if reborrow {
+        if let (Some(reg), Some(from)) = (&body.claims, &transfer.proof.source) {
+            let pred = FlowClaim::Moved {
+                from: from.clone(),
+                part: !from.projection.is_empty(),
+                to: None,
+                callee: None,
+            };
+            clauses[0]
+                .tokens
+                .0
+                .push(reg.flow(&body.model, pred, from.local, [transfer.at], source.clone(), leg));
+        }
+    }
     if clauses.len() > 1 { meta.clauses = clauses; }
     // A staged receipt is stated on the destination at completion,
     // where sibling values meet. Its producer's arm is still essential.
@@ -10699,7 +10755,12 @@ impl<'a> Ctx<'a> {
     /// no record (a constant) leaves no false "or". `None` for a branch's
     /// value (its join states its arms), a destructuring pattern, or a
     /// source with no plain name.
-    fn staged_let_sources(&self, row: usize, local: Option<rustc_middle::mir::Local>, tokens: &mut Vec<String>) -> Option<String> {
+    fn staged_let_sources(
+        &self,
+        row: usize,
+        local: Option<rustc_middle::mir::Local>,
+        tokens: &mut Vec<String>,
+    ) -> Option<String> {
         use crate::facts::draw_model::LetInit;
         let name = self.rap.name();
         let mut init = None;
@@ -10715,7 +10776,7 @@ impl<'a> Ctx<'a> {
             if !self.body.model.endpoint_is(to, self.place) || !matches!(sb.init, LetInit::Block | LetInit::Loop) { continue; }
             if init.is_some_and(|i| i != sb.init) { return None; }
             init = Some(sb.init);
-            let what = if let Some(call) = &r.from_call {
+            let mut what = if let Some(call) = &r.from_call {
                 let call = r.producer_at().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
                 if r.from_protocol == Some("index") && self.rap.is_ref() {
                     let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
@@ -10750,17 +10811,29 @@ impl<'a> Ctx<'a> {
             } else if exits.is_empty() && sb.init == LetInit::Block {
                 format!("on the path that ends with the block's last expression, at L{}", crate::row_space::shown_line(at))
             } else { continue };
-            if let (Some(reg), Some(l), Some(&call)) = (&self.body.claims, local, r.producer_at()) {
+            if let (Some(l), Some(&call)) = (local, r.producer_at()) {
                 let mut stores:Vec<_> = r.result_store.or(r.at).into_iter().collect();
                 // Short circuiting inside a break may store a constant
                 // without executing the call on the other operand.
                 for exit in &self.body.model.exit_points {
                     if exit.kind==crate::facts::draw_model::ExitKind::Break && exit.own.contains(&call) {
-                        stores.extend(reg.stores(l).filter(|at|exit.own.contains(at)));
+                        stores.extend(self.body.flow.defs(l).filter(|at|exit.own.contains(at)));
                     }
                 }
-                tokens.push(reg.flow(&self.body.model, FlowClaim::Returned { producer: Some(flow_point(call)), to:l.index() },
-                    l, stores, styled_name_html(name), &Leg::default()));
+                stores.sort();
+                stores.dedup();
+                let producer=Some(flow_point(call));
+                let to=l.index();
+                let pred=if stores.len()==1 && self.body.flow.variant(stores[0])==Some("Some") {
+                    what=format!("Some containing {what}");
+                    FlowClaim::Derived{producer,to,relation:Relation::Wrapped}
+                } else if let Some(value)=stores.iter().find_map(|&a|self.body.flow.constant(a)).filter(|_|stores.len()==2 && stores.contains(&call)) {
+                    what=format!("{value} if the expression short-circuits, otherwise {what}");
+                    FlowClaim::Derived{producer,to,relation:Relation::ShortCircuit(value)}
+                } else {FlowClaim::Returned{producer,to}};
+                if let Some(reg)=&self.body.claims {
+                    tokens.push(reg.flow(&self.body.model,pred,l,stores,styled_name_html(name),&Leg::default()));
+                }
             }
             let clause = format!("{path}, {what}");
             if !clauses.iter().any(|(_, c)| *c == clause) { clauses.push((at, clause)); }
@@ -12335,7 +12408,6 @@ impl<'a> Ctx<'a> {
         }
         text
     }
-
 }
 
 /// A store into a part of `name` (`part` as the model writes it: `grid[_][_]`,

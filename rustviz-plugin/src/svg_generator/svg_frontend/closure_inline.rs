@@ -78,16 +78,17 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
     }
     let mut returns = std::collections::BTreeMap::new();
     for b in bodies.iter().filter(|b| b.closure_frame.is_some()) {
-        let Some(reg) = &b.claims else { continue };
         for r in &b.model.arrow_records {
             let crate::facts::draw_model::Arrow::Return { from, .. } = &r.arrow else { continue };
             let (Some(place),Some(at)) = (from.place(),r.at) else {continue};
             if place.local.index()!=1 { continue }
-            let stores:Vec<_> = reg.stores(rustc_middle::mir::RETURN_PLACE).collect();
+            let stores:Vec<_> = b.flow.defs(rustc_middle::mir::RETURN_PLACE).collect();
             if stores.len()!=1 {continue}
-            let token = reg.flow(&b.model,crate::facts::claims::fam2::P::Returned{producer:None,to:0},
-                place.local,stores,String::new(),&Default::default());
-            returns.insert((key(b.function.body),at),token);
+            use crate::facts::claims::fam2::{P,Relation};
+            let wrapped=b.flow.variant(stores[0]).is_some();
+            let pred=if wrapped {P::Derived{producer:None,to:0,relation:Relation::Wrapped}}else{P::Returned{producer:None,to:0}};
+            let token = b.claims.as_ref().map(|reg|reg.flow(&b.model,pred,place.local,stores,String::new(),&Default::default()));
+            returns.insert((key(b.function.body),at),(wrapped,token));
         }
     }
     for b in bodies.iter_mut() {
@@ -95,7 +96,10 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
             let Some(closure) = m.closure else { continue };
             for o in &m.occurrences {
                 if m.event=="closure_body_move" && m.text.ends_with("as the closure's return value") {
-                    if let Some(t)=returns.get(&(key(closure),o.at)) { m.tokens.push(t.clone()); }
+                    if let Some((wrapped,t))=returns.get(&(key(closure),o.at)) {
+                        if *wrapped {m.text=m.text.replace("as the closure's return value","as part of the closure's return value");}
+                        m.tokens.extend(t.iter().cloned());
+                    }
                 }
                 for t in tags.get(&(key(closure), *o)).into_iter().flatten() {
                     if !m.tokens.contains(t) { m.tokens.push(t.clone()); }

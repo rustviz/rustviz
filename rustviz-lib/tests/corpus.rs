@@ -57529,7 +57529,9 @@ fn p4_iterator_conversion_and_payload_are_distinct() {
     let svg = rv.timeline_panel_string();
     // Ticket::into_iter constructs a fresh String. Only ticket moves into the call.
     assert!(tooltip_of_id(&svg, "ticket>fresh@L14:arrow:move").is_none());
-    check_review_tip(&svg, "ticket@L14:dot:move", &["ticket's resource is moved into the `for` loop's iterator"], &[]);
+    check_review_tip(&svg, "ticket@L14:dot:move",
+        &["ticket's resource is moved into the call to `into_iter` for the `for` loop"],
+        &["ticket's resource is moved into the `for` loop's iterator"]);
     check_review_tip(&svg, "fresh@L14:dot:acquire",
         &["fresh acquires ownership", "variables declared inside it are new on each pass"], &["element of ticket"]);
 }

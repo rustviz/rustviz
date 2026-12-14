@@ -30,6 +30,21 @@ pub enum P {
         to: Option<usize>,
         callee: Option<Point>,
     },
+    ClosureInit {
+        local: usize,
+    },
+    Prepared {
+        mutable: bool,
+        call: Point,
+    },
+    Replaced {
+        call: Point,
+    },
+    Derived {
+        producer: Option<Point>,
+        to: usize,
+        relation: Relation,
+    },
     PassedByRef {
         mutable: bool,
         callee: Point,
@@ -49,6 +64,7 @@ pub enum P {
         from: PlaceId,
         place: PlaceId,
         copy: bool,
+        reborrow: bool,
     },
     WrittenThrough {
         place: usize,
@@ -64,9 +80,22 @@ pub enum P {
         callee: Point,
     },
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Relation {
+    Reborrow(bool),
+    Through,
+    Wrapped,
+    Success,
+    ShortCircuit(bool),
+}
+
 impl P {
     pub(super) fn name(&self) -> &'static str {
         match self {
+            Self::ClosureInit { .. } => "flow.closure_init",
+            Self::Derived { .. } => "flow.derived",
+            Self::Prepared { .. } => "flow.prepared",
+            Self::Replaced { .. } => "flow.replaced",
             Self::Moved { .. } => "flow.moved",
             Self::Copied { .. } => "flow.copied",
             Self::PassedByRef { .. } => "flow.passed",
@@ -90,7 +119,7 @@ enum Kind {
     Mutable,
 }
 #[derive(Default)]
-pub(super) struct Event {
+pub(crate) struct Event {
     inputs: Vec<(usize, PlaceId, Kind, Option<bool>)>,
     dest: Option<PlaceId>,
     variant: Option<String>,
@@ -100,10 +129,36 @@ pub(super) struct Event {
     receives_closure: bool,
     closure: bool,
     projected: bool,
+    constant: Option<bool>,
+    cleanup: bool,
 }
-pub(super) type Operands = BTreeMap<Location, Event>;
-pub(super) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
-    let mut map = BTreeMap::new();
+/// Shared by the renderer and the optional claim registry. Never make a
+/// wording decision depend on whether an audit was requested.
+#[derive(Default)]
+pub(crate) struct Operands {
+    events: BTreeMap<Location, Event>,
+    pub(crate) guards: BTreeSet<Local>,
+    pub(crate) local_iter: BTreeSet<Location>,
+    pub(crate) result_iter: BTreeSet<Location>,
+}
+impl std::ops::Deref for Operands {
+    type Target = BTreeMap<Location, Event>;
+    fn deref(&self) -> &Self::Target {
+        &self.events
+    }
+}
+mod wording;
+pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
+    let mut out = Operands::default();
+    for (l, d) in b.local_decls.iter_enumerated() {
+        if d.ty
+            .ty_adt_def()
+            .is_some_and(|adt| tcx.is_diagnostic_item(rustc_span::Symbol::intern("RefCellRefMut"), adt.did()))
+        {
+            out.guards.insert(l);
+        }
+    }
+    let map = &mut out.events;
     let input = |e: &mut Event, i, op: &Operand<'tcx>| {
         if let Some(p) = op.place() {
             let ty = p.ty(b, tcx).ty;
@@ -120,11 +175,13 @@ pub(super) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
         for (statement_index, s) in data.statements.iter().enumerate() {
             let StatementKind::Assign(a) = &s.kind else { continue };
             let mut e = Event {
+                cleanup:data.is_cleanup,
                 dest: Some(PlaceId::new(tcx, a.0)),
                 projected: !a.0.projection.is_empty(),
                 ..Default::default()
             };
             match &a.1 {
+                Rvalue::Use(Operand::Constant(k)) if k.const_.ty().is_bool() => e.constant=k.const_.try_eval_bool(tcx,b.typing_env(tcx)),
                 Rvalue::Use(op) => input(&mut e, 0, op),
                 Rvalue::Ref(_, k, p) => e.inputs.push((
                     0,
@@ -157,7 +214,17 @@ pub(super) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             }
             map.insert(Location { block, statement_index }, e);
         }
-        if let TerminatorKind::Call { args, destination, .. } = &data.terminator().kind {
+        if let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind {
+            if let Some((id, types)) = func.const_fn_def().filter(|(id,_)| tcx.is_lang_item(*id, rustc_hir::LangItem::IntoIterIntoIter)) {
+                let at = b.terminator_loc(block);
+                if types.type_at(0).peel_refs().ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result,d.did())) {
+                    out.result_iter.insert(at);
+                }
+                if rustc_middle::ty::Instance::try_resolve(tcx,b.typing_env(tcx),id,tcx.erase_and_anonymize_regions(types))
+                    .ok().flatten().is_some_and(|i| i.def_id().is_local()) {
+                    out.local_iter.insert(at);
+                }
+            }
             let mut e = Event {
                 call: true,
                 arity: args.len(),
@@ -173,7 +240,7 @@ pub(super) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             map.insert(b.terminator_loc(block), e);
         }
     }
-    map
+    out
 }
 
 impl Registry {
@@ -213,40 +280,7 @@ impl Registry {
         (self.transfers.get(&call)?.arity == 1).then_some(0)
     }
     pub(crate) fn stores(&self, l: Local) -> impl Iterator<Item = Location> + '_ {
-        self.transfers.iter().filter_map(move |(&at, e)| {
-            e.dest
-                .as_ref()
-                .is_some_and(|p| p.local == l && p.projection.is_empty())
-                .then_some(at)
-        })
-    }
-    /// A single direct aggregate store. Component numbering includes
-    /// literal arguments, which have no corresponding place.
-    pub(crate) fn component(
-        &self,
-        at: Location,
-        base: &PlaceId,
-        parts: &[crate::facts::value_flow::ReturnPart],
-    ) -> Option<PlaceId> {
-        use crate::facts::value_flow::ReturnPart::*;
-        let mut place = base.clone();
-        if !place.projection.is_empty() || parts.is_empty() {
-            return Some(place);
-        }
-        let [part] = parts else { return None };
-        let event = self.transfers.get(&at)?;
-        let field = match part {
-            Field(i, ..) | Array(i) | Tuple(i) => *i,
-            Variant(name, i, _) => {
-                if event.variant.as_ref() != Some(name) {
-                    return None;
-                }
-                place.projection.extend_from_slice(event.aggregate.as_ref()?);
-                *i
-            }
-        };
-        place.projection.push(EndProjection::Field(field));
-        Some(place)
+        self.transfers.defs(l)
     }
     pub(crate) fn closure_at(&self, issue: Location) -> Option<Location> {
         let tmp = self.transfers.get(&issue)?.dest.as_ref()?;
@@ -261,6 +295,18 @@ impl Registry {
     // domain, never combining support buckets from separate observations.
     pub(super) fn transfer_provenance(&self, q: &Request, i: usize) -> Option<Trace<'_>> {
         let p = self.flows.borrow().get(i)?.clone();
+        // These need compound provenance (e.g. the success edge of
+        // Try::branch). Do not audit them as whole-value transfers.
+        if matches!(
+            p,
+            P::ClosureInit { .. }
+                | P::Derived { .. }
+                | P::Replaced { .. }
+                | P::Prepared { .. }
+                | P::StoredInto { reborrow: true, .. }
+        ) {
+            return None;
+        }
         let local = match p {
             P::ReturnedRef { lender } => Local::from_usize(lender),
             _ => q.local,
@@ -391,7 +437,7 @@ impl Monitor for Trace<'_> {
                         && e.closure
                         && reaches
                         && reference == &Some(*mutable)
-                        && call.is_some_and(|c| {
+                        && call.is_none_or(|c| {
                             self.events
                                 .iter()
                                 .any(|(loc, ev)| point(*loc) == c && ev.receives_closure)

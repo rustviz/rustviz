@@ -89,13 +89,19 @@ pub(crate) struct Request {
 pub(crate) struct Registry {
     access: Accesses,
     args: usize,
-    pub(super) transfers: fam2::Operands,
+    pub(super) transfers: std::rc::Rc<fam2::Operands>,
     pub(super) flows: RefCell<Vec<fam2::P>>,
     requests: RefCell<Vec<Request>>,
 }
 impl Registry {
-    pub(crate) fn new<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> Option<Self> {
-        enabled().then(|| Self { transfers: fam2::freeze(tcx, body), flows: Default::default(), access: access::accesses(body), args: body.arg_count, requests: Default::default() })
+    pub(crate) fn new<'tcx>(transfers: std::rc::Rc<fam2::Operands>, body: &mir::Body<'tcx>) -> Option<Self> {
+        enabled().then(|| Self {
+            transfers,
+            flows: Default::default(),
+            access: access::accesses(body),
+            args: body.arg_count,
+            requests: Default::default(),
+        })
     }
     pub(crate) fn is_call(&self, arrow: &draw_model::ArrowRecord) -> bool {
         arrow.at.is_some_and(|at| self.access[&at].call)

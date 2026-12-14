@@ -1567,7 +1567,11 @@ fn attach_column_writes_and_owner_notes(
             let own: Vec<&&ModelBoundary> = exact.iter().filter(|b| b.leg == *leg && b.row == row).collect();
             if own.is_empty() { entry.identity.origin("reference_store"); }
             for b in own { for s in &b.sites { entry.identity.site(*s); } }
-            let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional);
+            let text = if let Some(result) = write.referent.as_ref().filter(|_| write.update && !conditional &&
+                body.item_constructors.get(&write.local).is_some_and(|a|body.flow.result_iter.contains(a))) {
+                format!("The Ok payload of {} is modified through {} (at {})", styled_name_html(result),
+                    styled_name_html(&write.reference), styled_name_html(&write.place))
+            } else {crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional)};
             let mut meta = if write.update && write.place == format!("*{}", write.reference)
                 && write.passed_as.is_none() && !write.caller_referent && !write.drops_old {
                 LineMeta::kind(StmtKind::WriteThroughRef { holder: write.reference.clone(), lead: if conditional { "When this assignment runs, ".to_owned() } else { String::new() }, tail: format!(" is modified through {} (at {})", styled_name_html(&write.reference), styled_name_html(&write.place)), })
@@ -1676,7 +1680,14 @@ fn attach_column_writes_and_owner_notes(
             else { format!("{place_html} is assigned a new value through {r}") };
         let what = if rap.is_ref() { format!("the {} {n} points to", if holds_value { "value" } else { "resource" }) }
             else { format!("{n}'s {}", if holds_value { "value" } else { "resource" }) };
-        let text = if lenders.len() > 1 {
+        // A signature can retain the loan even when a custom iterator
+        // manufactured the item. A reborrow also survives repointing
+        // the reference it came through. Only name the actual writer.
+        let writer_only=lenders.len()==1 && (body.item_constructors.get(&write.local).is_some_and(|a|body.flow.local_iter.contains(a))
+            || body.flow.repointed(&body.model,write.local,own.place.local,write.site.at));
+        let text = if writer_only {
+            if write.update {format!("The value at {place_html} is modified through {r}")}else{assignment}
+        } else if lenders.len() > 1 {
             if rap.is_ref() && label == *rap.name() { continue; }
             let mut alts: Vec<(String, bool, bool)> = lenders.iter().map(|(p, l)| {
                 let other = body_cols.column_for_place(body.function.body, p);
@@ -1712,9 +1723,9 @@ fn attach_column_writes_and_owner_notes(
         if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
         let mut meta = LineMeta::default();
         if let Some(reg) = body.claims.as_ref().filter(|_| lenders.len()==1) {
-            let local=own.place.local;
+            let local=if writer_only {write.local}else{own.place.local};
             meta.tokens.push(reg.flow(&body.model,FlowClaim::WrittenThrough { place:local.index(),
-                through:Some(write.local.index()),indexed:false },local,[write.site.at],n,&Leg::default()));
+                through:Some(write.local.index()),indexed:false },local,[write.site.at],if writer_only {r}else{n},&Leg::default()));
         }
         entry.add_line_meta(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }),meta);
     }
@@ -1725,7 +1736,9 @@ fn attach_column_writes_and_owner_notes(
     for write in body.model.owner_writes.iter().filter(|w| w.columns.iter().any(|c| c == rap.name())) {
         let Some(lane) = place.live.get(&write.row).map(|live| cc.lane_at(&live.leg, write.row)) else { continue };
         let written = styled_name_html(&write.place);
-        let text = if write.update && write.through_stored_ref {
+        let text = if write.update && place.locals.iter().any(|l|body.flow.guards.contains(l)) && body.flow.indirect_store(write.at) {
+            format!("The borrowed value is modified through {written}")
+        } else if write.update && write.through_stored_ref {
             // (agg1: `*slots[0] += 1` changes what the reference stored
             // in slots[0] points to; slots's own value is only read.)
             let kind = if write.resource { "resource" } else { "value" };
@@ -1809,7 +1822,11 @@ fn attach_column_writes_and_owner_notes(
                 });
                 meta.tokens.push(reg.flow(&body.model,pred,from.local,marks,styled_name_html(from_word),&Leg::default()));
             }
-            entry.add_line_meta(format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word)), None,meta);
+            let text=if copy && body.flow.defs(to.local).count()>1 && from.projection.len()==1
+                && body.flow.alternative_copy(to.local,&from) {
+                format!("The pattern binding {} from {} would copy {} to {}",styled_name_html(body.model.place_wording(&PlaceId::local(to.local)).unwrap_or("")),styled_name_html(from_word),styled_name_html(rap.name()),styled_name_html(to_word))
+            } else {format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word))};
+            entry.add_line_meta(text, None,meta);
         }
     }
     // D42: an operand of a struct or tuple literal evaluated above its
@@ -4580,7 +4597,17 @@ fn collect_body_region_and_margin_entries(
             }
             _ => format!("{success}, {value} is moved {into}"),
         };
+        let success_local=recs.iter().find_map(|r| r.source_place.as_ref().filter(|p|body.try_payloads.contains_key(&p.local)));
+        let custom=(*payload=="value" && !copy && to.is_none_or(Endpoint::is_caller)).then_some(success_local).flatten();
+        let text=if custom.is_some(){
+            format!("{success}, the output of applying `?` to {} is moved into the return value for the caller", styled_name_html(written))
+        }else{text};
         let mut clause = MarginClause::new(MarginKind::Drop, text);
+        if let (Some(reg),Some(p))=(&body.claims,custom) {
+            let returns=body.flow.defs(rustc_middle::mir::RETURN_PLACE).filter(|a|body.flow.variant(*a).is_some());
+            clause.meta.tokens.push(reg.flow(&body.model,FlowClaim::Derived{producer:None,to:0,relation:Relation::Success},
+                p.local,returns,String::new(),&Leg::default()));
+        }
         // (The census's transfer of that value into the call or to
         // the caller, by its fact effects: stated where this goes,
         // `try_transports`.)
@@ -4635,7 +4662,11 @@ fn collect_body_region_and_margin_entries(
         if let (Some(reg),Arrow::Move{to:Endpoint::Temporary(dst),..})=(&body.claims,&u.arrow) {
             for record in body.model.records_of(&u.arrow) {
                 if let (Some(&producer),Some(store))=(record.producer_at(),record.at) {
-                    clause.meta.tokens.push(reg.flow(&body.model,FlowClaim::Returned{producer:Some(flow_point(producer)),to:dst.local.index()},
+                    let producer=Some(flow_point(producer));
+                    let to=dst.local.index();
+                    let pred=if body.flow.indirect_store(store) { FlowClaim::Derived{producer,to,relation:Relation::Through} }
+                        else { FlowClaim::Returned{producer,to} };
+                    clause.meta.tokens.push(reg.flow(&body.model,pred,
                         dst.local,[store],String::new(),&Leg::default()));
                 }
             }

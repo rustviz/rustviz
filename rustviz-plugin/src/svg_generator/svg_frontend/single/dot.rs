@@ -1619,7 +1619,10 @@ impl<'a> Ctx<'a> {
     /// Stage 4c: handles `Fx::Move` (part moves, whole moves, deref/box/projected moves,
     /// and move-to-call / move-to-return clauses).
     fn tag_transfer(&self, di: &DotInput<'a>, ds: &mut DotState, first: usize, copy: bool) {
-        let (Some(reg),Some(l),Some(at))=(&self.body.claims,di.local,di.b.at) else {return};
+        let (Some(l), Some(at)) = (di.local, di.b.at) else {
+            return;
+        };
+        let flow = &self.body.flow;
         let m=&self.body.model;
         for i in first..ds.lines.len() {
             let line=&ds.lines[i];
@@ -1629,6 +1632,12 @@ impl<'a> Ctx<'a> {
                 let mut places=self.column_key().places.iter().filter(|p|p.local==l);
                 let Some(from)=places.next() else {continue};
                 if places.next().is_some() {continue}
+                let from=if from.projection.is_empty() {
+                    if let Some(read)=flow.projected_copy(at,l) {
+                        ds.lines[i]=format!("A value reached through {n} is copied");
+                        read
+                    } else {from}
+                } else {from};
                 FlowClaim::Copied {from:from.clone(), to:None, callee:None}
             } else if !copy {
                 let mut records = m.arrow_records.iter().filter(|r| r.at==Some(at) &&
@@ -1638,19 +1647,33 @@ impl<'a> Ctx<'a> {
                 let Some(src)=from.place() else {continue};
                 if line.ends_with(" is moved into the `for` loop's iterator") {
                     let Some(call)=to.call_at() else {continue};
+                    if flow.local_iter.contains(&call) {
+                        ds.lines[i]=format!("{n}'s {} is moved into the call to `into_iter` for the `for` loop",di.res);
+                    }
                     marks=vec![call];
                     FlowClaim::IteratorInput{call:flow_point(call)}
                 } else if line.starts_with(&format!("Part of {n}'s ")) && line.contains(" is moved to ") {
                     let Some(call)=to.call_at() else {continue};
-                    marks=vec![call];
-                    FlowClaim::Moved{from:src.clone(),to:None,part:true,callee:Some(flow_point(call))}
+                    let aggregate=flow.aggregate_move(at,src);
+                    if aggregate {
+                        let Some((part,_))=line.split_once(" is moved to ") else {continue};
+                        ds.lines[i]=format!("{part} is moved out to build an argument");
+                    } else {marks=vec![call];}
+                    FlowClaim::Moved{from:src.clone(),to:None,part:true,callee:(!aggregate).then(||flow_point(call))}
                 } else if line.starts_with(&format!("{n}'s ")) && line.contains(" is moved to ") {
                     let Some(place)=to.place().filter(|p|!p.projection.is_empty()) else {continue};
-                    marks=reg.stores(place.local).collect();
+                    marks=flow.defs(place.local).collect();
                     if marks.len()!=1 {marks=r.destination_stores.clone();}
-                    FlowClaim::StoredInto{from:src.clone(),place:place.clone(),copy:false}
+                    let reborrow=matches!(marks.as_slice(),[store] if flow.payload_reborrow(*store,src));
+                    if reborrow {
+                        let Some((_,dest))=line.split_once(" is moved to ") else {continue};
+                        let dest=dest.split_once(" (not the ").map_or(dest,|x|x.0);
+                        ds.lines[i]=format!("A mutable reborrow through {n}'s reference goes into {dest}. The data it points to stays in place");
+                    }
+                    FlowClaim::StoredInto{from:src.clone(),place:place.clone(),copy:false,reborrow}
                 } else {continue}
             } else {continue};
+            let Some(reg)=&self.body.claims else {continue};
             ds.metas.resize(ds.lines.len(),LineMeta::default());
             ds.metas[i].loan_token(reg.flow(m,pred,l,marks,di.n.clone(),&di.b.leg));
         }
@@ -4424,7 +4447,11 @@ impl<'a> Ctx<'a> {
                     else { format!("{n} passes its reference to the caller") };
                 match returned_lender(end, holder.proven) {
                     Some(lender) => {
-                        let tail = format!("the borrow of {lender} continues in the returned value");
+                        let local=holder.place.id().local;
+                        let tail = if self.body.flow.defs(local).count()>1 && self.body.flow.defs(local).all(|a|
+                            self.body.flow.simple_source(a) && !self.body.model.exec_order.block_reaches(a.block,a.block)) {
+                            format!("when that reference comes from {lender}, its borrow continues in the returned value")
+                        } else { format!("the borrow of {lender} continues in the returned value") };
                         push_end_kind(&mut end_lines, format!("{passes}; {tail}."), StmtKind::RefPassedToCaller { holder: name.clone(), tail });
                         if let (Some(reg),Some(p),Some((_,meta)))=(&self.body.claims,&end.borrowed,end_lines.last_mut()) {
                             let local=holder.place.id().local;
@@ -6598,7 +6625,32 @@ impl<'a> Ctx<'a> {
             } else if self.rap.is_closure() {
                 let captures = self.table.closure_captures(self.body.function, self.column_key().places).unwrap_or(0);
                 if captures > 0 && dropped_fact && before.is_some_and(|p| p.init == "maybe") {
-                    lines.push(hm::event_dot_closure_go_out_of_scope_maybe_moved(&base, name, captures, false, true));
+                    let mut meta=LineMeta::default();
+                    let restored=local.and_then(|l|self.body.flow.restored(l));
+                    let conditional=local.filter(|&l|self.body.flow.only_initialized(l));
+                    let mut text=hm::event_dot_closure_go_out_of_scope_maybe_moved(&base,name,captures,false,restored.is_none() && conditional.is_none());
+                    if let Some(l)=conditional {
+                        text.push_str(" The binding is empty on the path that skips its initialization.");
+                        if let Some(reg)=&self.body.claims {
+                            meta.tokens.push(reg.flow(&self.body.model,FlowClaim::ClosureInit{local:l.index()},
+                                l,self.body.flow.defs(l).filter(|a|self.body.flow.is_closure(*a)),n.clone(),&b.leg));
+                        }
+                    }
+                    if let (Some(restore),Some(l))=(restored,local) {
+                        text.push_str(" A move out of this binding can be followed by a move back into it.");
+                        if let Some(reg)=&self.body.claims {
+                            meta.tokens.push(reg.flow(&self.body.model, FlowClaim::Moved{from:PlaceId::local(l),to:Some(l.index()),part:false,callee:None},
+                                l,[restore],String::new(),&b.leg));
+                        }
+                    }
+                    // The trailing scope note is a separate clause. Keep
+                    // this transfer token on its own text during the merge.
+                    if restored.is_some() || conditional.is_some() {
+                        let mut clause=Clause::new(text.clone());
+                        clause.tokens.0=std::mem::take(&mut meta.tokens);
+                        meta.clauses.push(clause);
+                    }
+                    push_meta(lines,metas,text,meta);
                     if can_draw_drop { draw_drop = true; }
                 } else if captures > 0 && dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()) {
                     lines.push(hm::event_dot_closure_go_out_of_scope(&base, captures));
@@ -6936,15 +6988,29 @@ impl<'a> Ctx<'a> {
             // the part's move or scope end, the temporary's scope end.)
             let parent = self.column_key().places.first().and_then(|own|
                 self.body.model.column_places.iter().filter(|p| *p != own && p.contains(own)).max_by_key(|p| p.projection.len()))
-                .and_then(|p| self.body.model.place_for(p).map(|place| (place.name.as_str(), place)))
-                .and_then(|(parent, place)| place.boundaries.iter().find(|pb| pb.row == b.row && pb.leg == b.leg
-                    && (pb.effects.contains(&Fx::Move) || pb.effects.contains(&Fx::Drop))).map(|pb| (parent, pb.effects.contains(&Fx::Move))));
+                .and_then(|p| self.body.model.place_for(p).map(|place| (place.name.as_str(), place,p)))
+                .and_then(|(parent, place,p)| place.boundaries.iter().find(|pb| pb.row == b.row && pb.leg == b.leg
+                    && (pb.effects.contains(&Fx::Move) || pb.effects.contains(&Fx::Drop))).map(|pb| (parent, pb.effects.contains(&Fx::Move),p,pb.at)));
             match parent {
-                Some((parent, true)) => {
+                Some((parent, true,p,at)) => {
                     events.push("move");
-                    lines.push(format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent)));
+                    let mut meta=LineMeta::default();
+                    let mut text=format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent));
+                    if let Some(at)=at.filter(|a|self.body.flow.moved(*a,p)) {
+                        // Branch-built aggregates move their operands before
+                        // the join. A sibling arm can leave the parent intact.
+                        if let Some(leg)=self.body.required_arms.get(&at.block)
+                            .filter(|leg| !leg_path_labels(self.body,leg).is_empty() && self.body.flow.aggregate_move(at,p)) {
+                            text=lead_with_path(self.body,leg,&text);
+                            if let Some(reg)=&self.body.claims {
+                                meta.tokens.push(reg.flow(&self.body.model,FlowClaim::Moved{from:p.clone(),to:None,part:!p.projection.is_empty(),callee:None},
+                                    p.local,[at],styled_name_html(parent),&b.leg));
+                            }
+                        }
+                    }
+                    push_meta(&mut lines,&mut metas,text,meta);
                 }
-                Some((parent, false)) => {
+                Some((parent, false,..)) => {
                     events.push("owner_go_out_of_scope");
                     lines.push(format!("{n} is part of {}, which is dropped on this line, so {n} is dropped with it", styled_name_html(parent)));
                 }

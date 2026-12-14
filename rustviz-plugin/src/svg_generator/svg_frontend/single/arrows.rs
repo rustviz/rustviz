@@ -951,7 +951,11 @@ fn resolve_arrow_dots_and_types<'b>(
                 None => format!("the {}", crate::facts::draw_model::result_noun_words("value", producer, &|n| styled_name_html(n))),
             };
             let how = if rec.is_some_and(|r| r.copy_value == Some(true)) { "copied" } else { "moved" };
-            let title = format!("When this operand is evaluated, {value} is {how} into the temporary created by {}", styled_name_html(what));
+            let title = if how=="moved" && origin.is_none() && rec.and_then(|r|r.at).is_some_and(|at|body.flow.indirect_store(at)) {
+                format!("When this operand is evaluated, {value} is moved into the place assigned through the temporary reference returned by {}",styled_name_html(what))
+            } else {
+                format!("When this operand is evaluated, {value} is {how} into the temporary created by {}", styled_name_html(what))
+            };
             bctx.skip(arrow, "aggregate_temporary");
             bctx.folded.push((recs.iter().filter_map(|r| r.producer_at().copied()).collect(), BTreeSet::new(),
                 title, None, arrow.clone(), rv_attrs::MOVE));
@@ -3163,6 +3167,16 @@ fn finalize_arrow_event_and_notes<'b>(
     // (Not a call's result into a column of the same name, `let
     // len = v.len()` or `let eq = r == &b`: the source is the call,
     // by the record, not the column.)
+    let bypass = to_ep
+        .call_at()
+        .is_some_and(|call| body.teaching.bypassable.contains(&call));
+    let replaced = to_ep.call_at().zip(from_ep.place()).is_some_and(|(call, src)| {
+        src.projection.is_empty()
+            && recs
+                .iter()
+                .filter_map(|r| r.at)
+                .any(|at| body.flow.replaced(&body.model, at, call, src.local))
+    });
     let call_targets_from = protocol_of_endpoint(body, &to_ep) == Some(Protocol::Call)
         && to_ep.call_at().and_then(|at| body.model.calls.get(&at))
             .and_then(|c| c.callable_place.as_ref())
@@ -3176,7 +3190,14 @@ fn finalize_arrow_event_and_notes<'b>(
                 && src_place.as_deref().is_some_and(|n| endpoint_callee(&body.model, &to_ep) == Some(n)))
     {
         let n = styled_name_html(&from_name);
-        titles.insert(id, format!("{n} is called here. The call takes {n} by value: {n} is moved into the call and can't be used after it"));
+        let title = if bypass {
+            format!("{n} is moved into a temporary before the arguments are evaluated. If they finish, the call takes that value by move. The binding can't be used again unless it is reinitialized")
+        } else if replaced {
+            format!("{n} is moved into a temporary for the call. The argument assigns a new value to {n}. The call consumes the original value, so the binding can be used again")
+        } else {
+            format!("{n} is called here. The call takes {n} by value: {n} is moved into the call and can't be used after it")
+        };
+        titles.insert(id,title);
     }
     // (A `?`'s success value: as its destination's transport says it.)
     if try_call.is_some() {
@@ -3311,6 +3332,49 @@ fn finalize_arrow_event_and_notes<'b>(
                 qualifier: qualifier.unwrap_or_default(), text: titles.get(&id).cloned().unwrap_or_default() }]);
         }
     }
+    // The MIR operand and the value eventually installed in a binding
+    // need not be identical. Preserve more specific, qualified titles.
+    let mut relation = None;
+    if !titles.contains_key(&id) && !paths.contains_key(&id) && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. })
+    {
+        if let (Some(r), Some(dst)) = (rec, to_ep.place().filter(|p| p.projection.is_empty())) {
+            let name = styled_name_html(to_name);
+            let source = styled_name_html(&from_name);
+            if let [at] = r.destination_stores.as_slice() {
+                if let Some(call) = from_ep.call_at() {
+                    if let Some(mutable) = body
+                        .flow
+                        .reborrow_of_call(*at, call)
+                        .filter(|_| matches!(arrow, Arrow::Move { .. }) && !copied)
+                    {
+                        let kind = if mutable { "mutable" } else { "shared" };
+                        titles.insert(
+                            id,
+                            format!("{name} receives a {kind} reborrow through the reference returned by {source}"),
+                        );
+                        relation = Some(Relation::Reborrow(mutable));
+                    } else if try_call.is_some()
+                        && r.source_place
+                            .as_ref()
+                            .is_some_and(|p| body.try_payloads.contains_key(&p.local))
+                    {
+                        let value = format!("the success value of `?` applied to the result of {source}");
+                        let title = if copied || matches!(arrow, Arrow::Copy { .. }) {
+                            format!("{name} receives a copy of {value}")
+                        } else {
+                            format!("Move {value} to {name}")
+                        };
+                        titles.insert(id, title);
+                        relation = Some(Relation::Success);
+                    }
+                } else if let Some(src) = from_ep.place().filter(|p| p.projection.is_empty()) {
+                    if dst.local != src.local && body.flow.swapped(*at, src) {
+                        titles.insert(id, format!("Move from {source} to {name} on one branch"));
+                    }
+                }
+            }
+        }
+    }
     // Direct move only. Keep the model record indices of every folded
     // alternative, including alternatives which don't move this local.
     if let (Some(reg), Arrow::Move { from, .. }, Some(identity)) = (&body.claims, arrow, identities.get_mut(&id)) {
@@ -3381,7 +3445,13 @@ fn finalize_arrow_event_and_notes<'b>(
                         qualifier: qualifier.clone().unwrap_or_default(),
                         text: fragment,
                     }];
-                    if by_value {
+                    if (bypass || replaced) && call_targets_from {
+                        let call=to_ep.call_at().unwrap();
+                        let pred=if replaced {FlowClaim::Replaced{call:flow_point(call)}}else{FlowClaim::Called{callee:flow_point(call)}};
+                        let marks=recs.iter().filter_map(|r|r.at).filter(|&a| !replaced || a==call);
+                        let token=reg.flow(&body.model,pred,source.local,marks,q.slot.clone(),&q.leg);
+                        call_segment=Some(Seg{tokens:vec![token],qualifier:String::new(),text:String::new()});
+                    } else if by_value {
                         if let Some(call_at) = to_ep.call_at() {
                             let token = reg.flow(&body.model, FlowClaim::Called {callee:flow_point(call_at)},
                                 source.local, recs.iter().filter_map(|r|r.at), q.slot.clone(), &q.leg);
@@ -3402,20 +3472,69 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
-    // The final endpoints can differ from the source record (coercions,
-    // desugared Try, and calls hidden by an aggregate). State what the
-    // student sees, retaining the call occurrence and argument index.
-    if let (Some(reg), Some(r)) = (&body.claims, rec) {
+    // Decide the call argument from its actual MIR type. A borrow
+    // made while preparing an aggregate is not a reference argument.
+    if let (Some(r), Arrow::Borrow { lender, kind, .. }) = (rec, arrow) {
         use crate::facts::claims::fam2::{point, P};
-        use crate::svg_generator::svg_frontend::statement::Seg;
-        let m = &body.model;
-        let leg = r.at.and_then(|at| body.required_arms.get(&at.block)).cloned().unwrap_or_default();
-        if let Arrow::Borrow { lender, kind, .. } = arrow {
-            if let (Some(src), Some(call)) = (lender.place(), to_ep.call_at()) {
-                let mutable = LoanKind::from_fact(kind).exclusive();
-                let slot = styled_name_html(&from_name);
-                let pred = if matches!(to_ep, Endpoint::ClosureCall(_)) {
-                    r.at.and_then(|at| reg.closure_at(at)).map(|at| (P::Captured { by: point(at), mutable, call:Some(point(call)) }, at))
+        if let (Some(src), Some(call)) = (lender.place(), to_ep.call_at()) {
+            let mut mutable = LoanKind::from_fact(kind).exclusive();
+            let slot = styled_name_html(&from_name);
+            let callee = styled_name_html(to_name);
+            let direct = body.flow.single_input(call);
+            // Preserve already specific templates (e.g. an argument
+            // field or an implicit macro borrow), including permissions.
+            let plain = !call_titles.contains_key(&id)
+                && !paths.contains_key(&id)
+                && src.projection.is_empty()
+                && match ev.endpoints() {
+                    (v, ResourceTy::Value(ResourceAccessPoint::Function(f))) => {
+                        let kind = if mutable { "mutable" } else { "shared" };
+                        let clauses = crate::svg_generator::hover_messages::arrow_call_title_clauses(&ev, f, v);
+                        clauses.first().is_some_and(|c| {
+                            c.text.trim_end_matches('.') == format!("{slot} is passed to {callee} by {kind} reference")
+                                || c.text.trim_end_matches('.')
+                                    == format!("The closure passed to {callee} captures {slot} by {kind} reference")
+                        })
+                    }
+                    _ => false,
+                };
+            let issue = recs
+                .iter()
+                .filter_map(|r| r.at)
+                .find(|&a| body.flow.borrow(a, src, mutable));
+            let capture = matches!(to_ep, Endpoint::ClosureCall(_));
+            let wrapped = plain && capture && body.flow.wrapped_closure(call);
+            let prepared = plain
+                && !capture
+                && matches!(to_ep, Endpoint::Call(_))
+                && issue.is_some()
+                && (direct == Some(None)
+                    || direct == Some(Some(mutable))
+                        && issue.is_some_and(|a| !body.model.exec_order.dominates(a, call)));
+            if wrapped {
+                let kind = if mutable { "mutable" } else { "shared" };
+                call_titles.insert(id, format!("The closure captures {slot} by {kind} reference"));
+            } else if prepared {
+                let kind = if mutable { "mutable" } else { "shared" };
+                let access = if mutable { "read or write" } else { "read" };
+                let text = if direct == Some(None) {
+                    format!("A {kind} reference derived from {slot} goes into the argument passed to {callee}. {callee} may {access} through it")
+                } else {
+                    format!("The arm borrowing {slot} would pass a {kind} reference to {callee}. In that case {callee} may {access} through it")
+                };
+                call_titles.insert(id, text);
+            } else if plain && !capture && mutable && direct == Some(Some(false)) && issue.is_some() {
+                mutable = false;
+                call_titles.insert(
+                    id,
+                    format!("{slot} is passed to {callee} by shared reference. {callee} may read it"),
+                );
+            }
+            if let Some(reg) = &body.claims {
+                let pred=if capture {
+                    r.at.and_then(|at|reg.closure_at(at)).map(|at|(P::Captured{by:point(at),mutable,call:(!wrapped).then(||point(call))},at))
+                } else if prepared {
+                    issue.map(|at|(P::Prepared{mutable,call:point(call)},at))
                 } else {
                     let args: BTreeSet<_> = recs.iter().flat_map(|r| &r.operand_of)
                         .filter_map(|(o,i)| (o.at == call).then_some(*i)).collect();
@@ -3423,10 +3542,25 @@ fn finalize_arrow_event_and_notes<'b>(
                     Some((P::PassedByRef { mutable, callee: point(call), arg }, call))
                 };
                 if let Some((p, at)) = pred {
-                    st.call_claims.insert(id, reg.flow(m,p,src.local,[at],slot,&leg));
+                    let leg =
+                        r.at.and_then(|a| body.required_arms.get(&a.block))
+                            .cloned()
+                            .unwrap_or_default();
+                    st.call_claims
+                        .insert(id, reg.flow(&body.model, p, src.local, [at], slot, &leg));
                 }
             }
-        } else if let (Arrow::Move {..} | Arrow::Copy {..}, Some(identity)) = (arrow, identities.get_mut(&id)) {
+        }
+    }
+    if let (Some(reg), Some(r)) = (&body.claims, rec) {
+        use crate::facts::claims::fam2::{point, P};
+        use crate::svg_generator::svg_frontend::statement::Seg;
+        let m = &body.model;
+        let leg =
+            r.at.and_then(|at| body.required_arms.get(&at.block))
+                .cloned()
+                .unwrap_or_default();
+        if let (Arrow::Move { .. } | Arrow::Copy { .. }, Some(identity)) = (arrow, identities.get_mut(&id)) {
             let mut add = |p, l, ats: Vec<Location>, slot: String, text: String| {
                 let token = reg.flow(m,p,l,ats,slot,&leg);
                 text_claims::attach(identity,&[Seg { tokens:vec![token],
@@ -3437,7 +3571,13 @@ fn finalize_arrow_event_and_notes<'b>(
                     let ats = r.result_store.into_iter().chain(r.destination_stores.iter().copied())
                         .filter(|a| reg.stores(dst.local).any(|b| b == *a)).collect::<Vec<_>>();
                     let ats = if ats.is_empty() { r.at.into_iter().collect() } else { ats };
-                    add(P::Returned {producer: Some(point(call)), to:dst.local.index()}, dst.local, ats,
+                    let producer=Some(point(call));
+                    let to=dst.local.index();
+                    let pred=match relation {
+                        Some(relation)=>P::Derived{producer,to,relation},
+                        None=>P::Returned{producer,to},
+                    };
+                    add(pred, dst.local, ats,
                         styled_name_html(to_name), String::new());
                 }
             } else if let (Some(src), Some(call)) = (from_ep.place(), to_ep.call_at()) {

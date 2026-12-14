@@ -305,10 +305,12 @@ fn b3_call_replacement() {
     // bb12, which consumes the replacement and refutes unusability.
     let rv = contract_fixture!("rv3_issues/1704_fnonce_field_and_arg_reassign");
     assert_eq!(at_ordinal(&rv, 9)["audit"], "supported");
-    let c = claims(&rv).find(|c| c["template"] == "moved.unusable").unwrap();
+    let c = claims(&rv).find(|c| c["template"] == "flow.replaced").unwrap();
     assert_eq!(c["witness"], "Point(At(bb11[3]))");
-    assert_eq!(c["support"]["maybe"], serde_json::json!([0]));
-    assert_eq!(c["audit"], "model_maybe");
+    assert_eq!(c["subject"]["binding"], 11);
+    assert!(!claims(&rv).any(|c| c["template"] == "moved.unusable" && c["witness"] == "Point(At(bb11[3]))"));
+    // The second call really does consume the replacement.
+    assert!(claims(&rv).any(|c| c["template"] == "moved.unusable" && c["witness"] == "Point(At(bb12[9]))"));
 }
 #[test]
 fn b3_reversed_edge() {
@@ -754,9 +756,9 @@ fn fam2_join_uses_both_installations() {
 fn fam2_reference_inside_vector_is_not_a_reference_argument() {
     // nested_index(move _36) takes Vec<&usize> by value.
     let c = transfer(include_str!("../../rustviz-plugin/tests/nrfix2_operator_calls.rs"),
-        249, "flow.passed", "Point(At(bb24[1]))");
+        249, "flow.prepared", "Point(At(bb22[2]))");
     assert_eq!(c["subject"]["binding"], 21);
-    assert_eq!(c["audit"], "contradicted");
+    assert_eq!(c["subject"]["flow"]["Prepared"]["call"], serde_json::json!([24,1]));
 }
 
 #[test]
@@ -764,7 +766,7 @@ fn fam2_copy_projection_and_reaching_temp() {
     // copy (*_4[_11]) reads an element, not h itself.
     let c = transfer(include_str!("../../rustviz-plugin/tests/rv3_issues/1633_mut_ref_coerced_shared_array.rs"),
         40, "flow.copied", "Point(At(bb1[0]))");
-    assert_eq!(c["audit"], "contradicted");
+    assert_eq!(c["audit"], "supported");
     // _2 = copy ((*_1).0), then map(move _2, move _3).
     let c = transfer(include_str!("../../rustviz-plugin/tests/cursor_for_list_iter_2023.rs"),
         24, "flow.copied", "Point(At(bb0[7]))");
@@ -778,11 +780,11 @@ fn fam2_payload_and_wrapped_return() {
         801, "flow.stored", "Point(At(bb18[1]))");
     assert_eq!(c["subject"]["flow"]["StoredInto"]["place"]["projection"],
         serde_json::json!([{"downcast":1},{"field":0}]));
-    assert_eq!(c["audit"], "contradicted");
+    assert_eq!(c["subject"]["flow"]["StoredInto"]["reborrow"], true);
     // The closure returns Ok(move _2).
     let c = transfer(include_str!("../../rustviz-plugin/tests/try_after_fnonce_call_1136.rs"),
-        125, "flow.returned", "Point(At(bb0[2]))");
-    assert_eq!(c["audit"], "contradicted");
+        125, "flow.derived", "Point(At(bb0[2]))");
+    assert_eq!(c["subject"]["flow"]["Derived"]["relation"], "Wrapped");
 }
 
 #[test]
@@ -791,7 +793,7 @@ fn fam2_writer_precedes_reassignment() {
     let c = transfer(include_str!("../../rustviz-plugin/tests/p4_reference_segments.rs"),
         645, "flow.write", "Point(At(bb2[0]))");
     assert_eq!(c["subject"]["flow"]["WrittenThrough"]["through"], 6);
-    assert_eq!(c["audit"], "contradicted");
+    assert_eq!(c["subject"]["binding"], 6);
 }
 
 #[test]
@@ -800,9 +802,73 @@ fn fam2_capture_and_bypassed_call() {
     let c = transfer(include_str!("../../rustviz-plugin/tests/unwind_paths_1884.rs"),
         211, "flow.capture", "Point(At(bb1[11]))");
     assert_eq!(c["subject"]["flow"]["Captured"]["mutable"], true);
-    assert_eq!(c["subject"]["flow"]["Captured"]["call"], serde_json::json!([1,16]));
+    assert!(c["subject"]["flow"]["Captured"]["call"].is_null());
     // _9 = move _4 occurs even if the break bypasses the call.
     let c = transfer(include_str!("../../rustviz-plugin/tests/rv3_closure_review.rs"),
         228, "flow.called", "Union([Point(At(bb1[2])), Point(At(bb3[3]))])");
-    assert_eq!(c["audit"], "contradicted");
+    assert_eq!(c["subject"]["flow"]["Called"]["callee"],serde_json::json!([3,3]));
+}
+
+// Each row identifies a particular mark, including folded copies and
+// assignments sharing a source row. Require a ranged transfer claim there.
+#[test]
+fn fam2_wording_at_mir_operands() {
+    let mut wrong=vec![];
+    for (program,ordinal,must_contain,must_not_contain) in [
+        // catch_unwind takes AssertUnwindSafe. The closure still captures &mut slot.
+        ("unwind_paths_1884",211,"The closure captures slot by mutable reference","closure passed to"),
+        // [move _9] after _9 = move (*_2), then consume(move _6).
+        ("move_evaluation_review",99,"(*b) is moved out to build an argument","(*b) is moved to consume"),
+        // The call takes a struct or vector. Only the nested value is a reference.
+        ("nested_fields_params_patterns",144,"reference derived from s goes into the argument","s is passed to g by"),
+        ("nrfix2_operator_calls",249,"reference derived from one goes into the argument","one is passed to nested_index by"),
+        // Coercion to &String before id, despite the initial mutable borrow.
+        ("known_bugs/1823_shared_ref_of_mut_siblings",740,"id by shared reference","id by mutable reference"),
+        ("arm_ref_binding_passed_on_1327",64,"arm borrowing t1 would pass","t1 is passed to show"),
+        // _37 = move _38, _33 = &mut (*_37), Some(move _33).
+        ("cond_holder_local_ref_1475",801,"mutable reborrow through r's reference","r's mutable reference is moved to"),
+        ("exit_maybe_moved_1194",596,"success value of `?`","Move from bar to t"),
+        ("fx5_try_in_heads",116,"copy of the success value","receives the value last() returns"),
+        ("rv3_custom_try_value_flow",67,"output of applying `?` to pending is moved into the return value for the caller","takes out of pending"),
+        // Some(move _7), Ok(move _2), or a constant instead of the call result.
+        ("issue_1909_review_closure",70,"Some containing the value returned by c","L13, the value returned by c"),
+        ("try_after_fnonce_call_1136",125,"as part of the closure's return value","as the closure's return value"),
+        ("vfix6_exit_drop_after_short_circuit",115,"true if the expression short-circuits","L40, the value returned"),
+        ("shared_ref_holding_mut_loan_1122",135,"shared reborrow","Move from the value returned by unwrap"),
+        ("borrow_through_chain_1266",33,"mutable reborrow","Move from the value returned by unwrap"),
+        // The MIR destination is (*_55), not _55. Other stores likewise target the pointee.
+        ("get_mut_write_861",116,"place assigned through the temporary reference","into the temporary created by names"),
+        ("p4_note_review",208,"borrowed value is modified through *guard","resource is modified through *guard"),
+        ("p4_reference_segments",645,"value at *middle is modified through middle","value last points to"),
+        ("rv3_iterator_item_1972",433,"Ok payload of result is modified through mutable_item","result[_] is modified"),
+        ("p4_iterator_review",294,"*item is assigned a new value through item","this changes wrapped"),
+        ("p4_iterator_storage",164,"moved into the call to `into_iter`","moved into the `for` loop's iterator"),
+        ("rv3_issues/1633_mut_ref_coerced_shared_array",40,"value reached through h is copied","h's value is copied"),
+        // _3 is assigned either &(*_1)[_4] or a reborrow of *_2.
+        ("bk1_book_pass",230,"when that reference comes from an element","the borrow of an element of *list continues"),
+        // Two predecessor stores. The alternative field-copy pattern need never match.
+        ("one_line_arm_rows_1187",134,"to x on one branch","to x."),
+        ("or_pattern_join_review",58,"for x on one pattern alternative","for x."),
+        ("or_pattern_struct_different_places",166,"would copy c.0.0 to z.0","is copied to z.0"),
+        ("value_not_resource_1163",232,"On the If path: p.a is part of p","• p.a is part of p"),
+        // No move out in conditional. The other function restores c before the call test.
+        ("edition2024/progen_1906_restored_closure",129,"skips its initialization","A move takes the closure out"),
+        ("edition2024/progen_1906_restored_closure",112,"a move back into it","A move takes the closure out"),
+        ("rv3_closure_review",228,"If they finish, the call takes","f is called here"),
+        ("rv3_issues/1704_fnonce_field_and_arg_reassign",9,"assigns a new value to f","can't be used after it"),
+    ] {
+        let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests").join(format!("{program}.rs"));
+        let rv=render(&fs::read_to_string(path).unwrap(),true,false,false);
+        let mut found=false;
+        let mut forbidden=false;
+        for r in rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+            .filter(|r| r["panel"]=="timeline" && r["ordinal"]==ordinal) {
+            let text=r["text"].as_str().unwrap();
+            forbidden|=text.contains(must_not_contain);
+            found|=text.contains(must_contain) && r["range"].is_array() && r["claims"].as_array().unwrap().iter()
+                .any(|c|c["template"].as_str().unwrap().starts_with("flow."));
+        }
+        if !found || forbidden {wrong.push((program,ordinal,found,forbidden));}
+    }
+    assert!(wrong.is_empty(),"{} incorrect marks: {wrong:?}",wrong.len());
 }

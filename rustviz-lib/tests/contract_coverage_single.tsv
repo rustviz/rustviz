@@ -318,7 +318,6 @@ edition2024/rv3_1955_08	REL.C3	1	0
 fnonce_call_value_tail_1526	INIT.R2	1	0
 for_element_move_forms	CENSUS.TRANSFER	1	0
 for_head_moved_1129_1164	PART.R2	1	0
-fx5_try_in_heads	ARROW.R1	1	0
 fx5_try_in_heads	LEND.R2	1	0
 guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
 if_let_inside_for	CENSUS.TRANSFER	1	0

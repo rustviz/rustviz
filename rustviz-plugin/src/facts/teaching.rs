@@ -24,6 +24,7 @@ pub(crate) struct TeachingEffects {
     /// A closure called by value: each by-value capture's fate in the
     /// call, and when the call starts (lfQ: `AfterArguments` when the
     /// closure is moved out before an argument that can leave, `f(x?)`).
+    pub bypassable: BTreeSet<Location>,
     pub calls: BTreeMap<(String, usize), (Vec<CapturedFate>, crate::svg_generator::data::CallTiming)>,
     /// lfQ: a binding moved out as the callee of a written call that never
     /// starts, because an argument diverges (`f(return)`): by name and row.
@@ -244,7 +245,12 @@ fn is_refmut(tcx: TyCtxt<'_>, ty: rustc_middle::ty::Ty<'_>) -> bool {
     ty.ty_adt_def().is_some_and(|def| tcx.is_diagnostic_item(Symbol::intern("RefCellRefMut"), def.did()))
 }
 
-pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bindings: &crate::expr_visitor_utils::BindingNameCache) -> TeachingEffects {
+pub(crate) fn collect<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    facts: &BodyFacts,
+    bindings: &crate::expr_visitor_utils::BindingNameCache,
+) -> TeachingEffects {
     let mut out = TeachingEffects::default();
     let names = super::places::Names::new(tcx, body, bindings);
     let row = |at| tcx.row_of(body.source_info(at).span.source_callsite()).0;
@@ -359,6 +365,7 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             }
             false
         });
+        if skippable { out.bypassable.insert(call.location); }
         let timing = if skippable { crate::svg_generator::data::CallTiming::AfterArguments } else { crate::svg_generator::data::CallTiming::Direct };
         out.calls.insert((name, call.row), (fates, timing));
     }

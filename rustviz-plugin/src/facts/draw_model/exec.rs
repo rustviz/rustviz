@@ -106,7 +106,6 @@ pub(crate) struct ExecOrder {
     /// forward ones, and a loop's blocks for the code after it.
     preds: BTreeMap<BasicBlock, Vec<BasicBlock>>,
     /// Dominance bitset: `dom(a, b)` iff `a` dominates `b` in MIR's CFG.
-    #[cfg(test)]
     dom: Vec<u64>,
     /// Full real-edge non-cleanup reachability (>= 1 edge, including back-edges).
     reach: Vec<u64>,
@@ -274,9 +273,7 @@ impl ExecOrder {
         let mut topo_vec = vec![u32::MAX; block_count];
         for (&b, &t) in &topo { topo_vec[b.index()] = t; }
         // Dominance bitset from MIR dominators (walk immediate dominators).
-        #[cfg(test)]
         let mut dom = vec![0u64; block_count * words];
-        #[cfg(test)]
         for &b in &nodes {
             if !doms.is_reachable(b) { continue; }
             let mut cur = b;
@@ -293,7 +290,6 @@ impl ExecOrder {
         });
         ExecOrder {
             block_count, words, rpo: rpo_vec, topo, topo_vec, preds,
-            #[cfg(test)]
             dom,
             reach, dag_reach, loops, acyclic,
         }
@@ -339,13 +335,11 @@ impl ExecOrder {
     }
 
     /// Whether `dom` dominates `target` in MIR's CFG.
-    #[cfg(test)]
     pub(crate) fn block_dominates(&self, dom: BasicBlock, target: BasicBlock) -> bool {
         has_bit(&self.dom, self.words, self.block_count, dom.index(), target.index())
     }
 
     /// Whether every path from entry to `target` runs `dom` at or before `target`.
-    #[cfg(test)]
     pub(crate) fn dominates(&self, dom: impl Into<ExecPos>, target: impl Into<ExecPos>) -> bool {
         let (d, t) = (dom.into(), target.into());
         if !self.block_dominates(d.at.block, t.at.block) { return false; }
