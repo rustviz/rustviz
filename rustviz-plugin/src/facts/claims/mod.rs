@@ -865,6 +865,11 @@ pub mod fam1 {
         Continues,
         Origin,
         LastHolderUse,
+        InUse,
+        OtherPath,
+        ChainOrigin,
+        AlreadyOver,
+        Received,
         LastUse,
         UsedAgain,
     }
@@ -919,7 +924,7 @@ impl Predicate {
         match self {
             Self::State(fam3::P::Restricted) => PredKind::Restriction,
             Self::State(fam3::P::Permitted) => PredKind::Permission,
-            Self::Borrow(fam1::P::LastUse | fam1::P::End | fam1::P::Stops | fam1::P::Origin | fam1::P::LastHolderUse)
+            Self::Borrow(fam1::P::LastUse | fam1::P::End | fam1::P::Stops | fam1::P::Origin | fam1::P::ChainOrigin | fam1::P::Received | fam1::P::LastHolderUse)
             | Self::Transfer(fam2::P::Moved(_) | fam2::P::UnusableAfterCall)
             | Self::Drop(_)
             | Self::Staging(fam5::P::Init { .. }) => PredKind::EventAtMark,

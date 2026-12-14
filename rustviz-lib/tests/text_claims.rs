@@ -624,3 +624,102 @@ fn fam1_book_flag_on() {
     assert!(records.iter().any(|r| r["text"] == "This is the last use of this reference in string2."));
     assert!(!records.iter().any(|r| r["text"] == "This is the last use of this reference in string2 on this path."));
 }
+
+#[test]
+fn fam1b_contributors_survive_layout() {
+    // These assertions pin provenance even for claims whose truth the
+    // oracle cannot yet decide. In particular the caller's loan has no
+    // BorrowIndex. The slot, not a neighbouring loan, must survive.
+    let cases = [
+        (
+            "boxed_closure_drop_1107",
+            "p isn't used again",
+            "borrow.already_over",
+            "p",
+        ),
+        (
+            "rv3_issues/1695_mut_read_then_oneline_if",
+            "r isn't used again",
+            "borrow.already_over",
+            "r",
+        ),
+        (
+            "edition2024/progen_1906_edge_holders",
+            "For the caller's shared borrow: last uses",
+            "borrow.last_holder",
+            "last",
+        ),
+        (
+            "holder_field_last_used_in_arm_1496",
+            "Its line goes on because on another path h.r",
+            "borrow.other_path",
+            "h.r",
+        ),
+        (
+            "reassign_co_lender_shared_1493",
+            "b2 stays borrowed while r2 and x2",
+            "borrow.in_use",
+            "b2",
+        ),
+        (
+            "rv3_issues/1708_field_repoint_other_ref_borrows_lender",
+            "s stays borrowed while h and other",
+            "borrow.in_use",
+            "s",
+        ),
+        (
+            "rv3_issues/1747_holder_overwritten_loop",
+            "keeps a and b borrowed while hold",
+            "borrow.in_use",
+            "hold",
+        ),
+        (
+            "closure_capture_through_ref",
+            "mutably borrowed by closure len",
+            "borrow.in_use",
+            "s",
+        ),
+        (
+            "iter_on_mut_ref_1059",
+            "s's resource is mutably borrowed by the `for` loop's iterator",
+            "borrow.in_use",
+            "s",
+        ),
+        (
+            "or_pattern_ref_tuple_scrutinee",
+            "x immutably borrows the Some payload of field 0",
+            "borrow.received",
+            "x",
+        ),
+        (
+            "rv3_issues/1803_letchain_bool_between_refs",
+            "condition lends x to a and b",
+            "borrow.chain_origin",
+            "x",
+        ),
+    ];
+    let mut missing = vec![];
+    for (fixture, fragment, template, slot) in cases {
+        let src = fs::read_to_string(format!(
+            "{}/../rustviz-plugin/tests/{fixture}.rs",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let rv = render(&src, false, true, false);
+        let found = rv["facts"]["text_claims"]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| {
+                r["range"].is_array()
+                    && r["text"].as_str().unwrap().contains(fragment)
+                    && r["claims"].as_array().unwrap().iter().enumerate().any(|(i, c)| {
+                        c["template"] == template && r["slots"][i]["text"] == slot && c["subject"]["loan"].is_number()
+                    })
+            });
+        if !found {
+            missing.push(fixture);
+        }
+    }
+    assert!(missing.is_empty(), "unbound {missing:?}");
+}

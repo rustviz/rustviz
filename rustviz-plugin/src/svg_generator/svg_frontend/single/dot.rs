@@ -98,7 +98,7 @@ struct BorrowScan {
     part: Option<String>,
     part_phrase_ref: Option<PlacePhrase>,
     lends: Vec<(Endpoint, LoanKind, BorrowTarget, Option<crate::facts::semantics::ValueType>, Option<LineKey>, BTreeSet<usize>)>,
-    holds: Vec<(&'static str, Option<Vec<String>>, Option<crate::facts::semantics::ValueType>, Option<LineKey>, Option<String>)>,
+    holds: Vec<(&'static str, Option<Vec<String>>, Option<crate::facts::semantics::ValueType>, Option<LineKey>, Option<(usize, String)>)>,
 }
 
 /// Output of `dot_borrow_lend_special` passed to `dot_borrow_lend_resolve_by`.
@@ -123,6 +123,7 @@ struct LendByOut<'a> {
 /// One reason logged for a loan ending on this dot (`dot_borrow_end_reconcile_reasons`).
 struct ReasonEntry {
     loan: usize,
+    why: EndWhy,
     index: usize,
     text: String,
     kind: StmtKind,
@@ -2497,7 +2498,7 @@ impl<'a> Ctx<'a> {
             kinds.push(*kind);
             let temporary = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.loan)
                 .filter_map(|l| self.table.loan(self.body.function, l)).find(|info| info.source == LoanSource::Temporary)
-                .and_then(|info| argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)));
+                .and_then(|info| argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).map(|s| (info.loan, s)));
             holds.push((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
                 arrow_borrow_facts(self.body, self.table, a, &[]).1, arrow_key(a), temporary));
         }
@@ -3774,7 +3775,7 @@ impl<'a> Ctx<'a> {
                     // without giving its holder permission to write.
                     let mutable = mutable && (!self.rap.is_ref() || self.rap.is_mutref());
                     let (line, kind) = match (what, temporary) {
-                        (Some(_), Some(t)) => (format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
+                        (Some(_), Some((_, t))) => (format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
                             StmtKind::RefBorrows { holder: name.clone(), mutable, target_plain: crate::expr_visitor_utils::display_text(&t), generic: false }),
                         // (txfix18 C063: a shared reference column given a
                         // reference made from a mutable borrow, `r2 = &mut
@@ -3788,7 +3789,11 @@ impl<'a> Ctx<'a> {
                             StmtKind::RefBorrows { holder: name.clone(), mutable: false, target_plain: if value { "a value" } else { "a resource" }.to_owned(), generic: true }),
                         (None, _) => (format!("{n} holds a {} reference", if mutable && !(self.rap.is_ref() && !self.rap.is_mutref()) { "mutable" } else { "shared" }), StmtKind::Plain),
                     };
-                    push_meta(lines, metas, line, LineMeta::kind(kind));
+                    let mut meta = LineMeta::kind(kind);
+                    if let (Some(reg), Some(local), Some((k, _))) = (&self.body.claims, local, temporary) {
+                        meta.loan_token(reg.loan(&self.body.model, b, None, *k, BorrowClaim::Received, local, n));
+                    }
+                    push_meta(lines, metas, line, meta);
                 }
             }
         } else if !reference_receipt && lends.is_empty() && before.is_some_and(has_value)
@@ -5034,7 +5039,7 @@ impl<'a> Ctx<'a> {
                     _ => None,
                 };
                 if !matches!(why, EndWhy::Region(_)) {
-                    reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
+                    reason_log.push(ReasonEntry { loan: end.loan, why: why.clone(), index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
                 }
                 match why {
                     EndWhy::Region(_) => match end_lines.last_mut() {
@@ -5444,7 +5449,7 @@ impl<'a> Ctx<'a> {
                 // (hfix1: "h held this borrow" says whose it was, not why it
                 // ends here: the call's return still does.)
                 told |= !matches!(why, EndWhy::Held(_));
-                reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
+                reason_log.push(ReasonEntry { loan: end.loan, why: why.clone(), index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
                 if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))); }
             }
             // (txp2: nor where the end's one sentence already says when,
@@ -5452,7 +5457,7 @@ impl<'a> Ctx<'a> {
             if !told && !(b.lender_ends.contains(&index) && end_lines.iter().any(|(l, _)| l.contains(" took ends "))) {
                 for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
                     let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
-                    reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder: None, why_holder: None });
+                    reason_log.push(ReasonEntry { loan: end.loan, why: why.clone(), index, text: text.clone(), kind: wk.clone(), lu_holder: None, why_holder: None });
                     if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))); }
                 }
             }
@@ -5689,7 +5694,11 @@ impl<'a> Ctx<'a> {
                     }),
                     None => (text.to_owned(), wk.clone()),
                 };
-                on_end_path_meta(self.body, self.table, &self.body.model.ends[index], b.row, full, LineMeta::kind(kind))
+                let end = &self.body.model.ends[index];
+                let meta = reason_log.iter().find(|r| r.index == index && r.text == text)
+                    .map(|r| self.borrow_reason_meta(b, end, &r.why, kind.clone()))
+                    .unwrap_or_else(|| LineMeta::kind(kind));
+                on_end_path_meta(self.body, self.table, end, b.row, full, meta)
             };
             metas.resize(lines.len(), LineMeta::default());
             for (at, loan, index, text, wk, lu_h) in &placed_reasons {
@@ -6630,7 +6639,23 @@ impl<'a> Ctx<'a> {
                             // row's condition turns out false.)
                             let fail_path_note = matches!(note, BodyNote::ChainFailUse { path: crate::svg_generator::data::FailPath::NoElse | crate::svg_generator::data::FailPath::Else, .. }
                                 | BodyNote::ChainFailAssign { path: crate::svg_generator::data::FailPath::NoElse | crate::svg_generator::data::FailPath::Else, .. });
-                            push_meta(lines, metas, text, LineMeta { trailing_note: matches!(note, BodyNote::DeadLoan { .. }), fail_path_note, ..Default::default() });
+                            let mut meta = LineMeta { trailing_note: matches!(note, BodyNote::DeadLoan { .. }), fail_path_note, ..Default::default() };
+                            if let Some(reg) = &self.body.claims {
+                                match note {
+                                    BodyNote::DeadLoan { loan, holder, write, borrower, .. } => {
+                                        meta.loan_token(reg.already_over(&self.body.model, b, *loan, *holder, *write, borrower));
+                                    }
+                                    BodyNote::ChainFailUse { loans, .. } => {
+                                        for &k in loans {
+                                            if let Some(l) = self.table.loan(self.body.function, k).and_then(|i| i.lender_local) {
+                                                meta.loan_token(reg.loan(&self.body.model, b, None, k, BorrowClaim::ChainOrigin, l, n));
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            push_meta(lines, metas, text, meta);
                         }
                     }
                 }

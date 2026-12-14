@@ -26,6 +26,11 @@ impl Template {
         use FamilyRank::*;
         let (rank, name, pred, window) = match self {
             Loan(_, pred) => (Borrow, match pred {
+                fam1::P::InUse => "borrow.in_use",
+                fam1::P::OtherPath => "borrow.other_path",
+                fam1::P::AlreadyOver => "borrow.already_over",
+                fam1::P::ChainOrigin => "borrow.chain_origin",
+                fam1::P::Received => "borrow.received",
                 fam1::P::End => "borrow.end",
                 fam1::P::Held => "borrow.held",
                 fam1::P::Stops => "borrow.stops",
@@ -33,7 +38,10 @@ impl Template {
                 fam1::P::Origin => "borrow.origin",
                 fam1::P::LastHolderUse => "borrow.last_holder",
                 _ => unreachable!(),
-            }, Predicate::Borrow(pred), Window::At),
+            }, Predicate::Borrow(pred), match pred {
+                fam1::P::InUse | fam1::P::OtherPath => Window::Throughout,
+                _ => Window::At,
+            }),
             LastUse | SomeLastUse | OneLastUse => (
                 Borrow,
                 match self {
@@ -151,18 +159,36 @@ impl Registry {
     }
     pub(crate) fn loan(&self, m: &BodyModel, b: &ModelBoundary, end: Option<&draw_model::EndOccurrence>,
         k: usize, predicate: fam1::P, local: Local, slot: &str) -> String {
-        let marks = b.sites.iter().copied().filter(|&id| {
+        let matches_effect = |id| {
             let Some(e) = effect(m,id) else { return false };
             match end {
                 Some(end) => end.effect.is_some_and(|ix| m.effect_ids.get(ix.0 as usize).is_some_and(|x| &x.0 == e)),
                 None => e.role == draw_model::EffectKind::Borrow
                     && matches!(&e.slot, draw_model::EffectSlot::Loan(id) if id.loan == k),
             }
-        }).map(MarkRef::DotEffect).collect();
+        };
+        let mut marks: Vec<_> = b.sites.iter().copied().filter(|&id| matches_effect(id)).map(MarkRef::DotEffect).collect();
+        // A folded dot may be on another column. The exact end effect
+        // (or borrow slot) survives in the body even then.
+        if marks.is_empty() {
+            if let Some(site) = m.sites.sites.iter().find(|s| matches_effect(s.id)) {
+                marks.push(MarkRef::DotEffect(site.id));
+            }
+        }
         self.record(m, Request {
             template: Loan(k, predicate), local, marks, source_use: None, segment: None,
             leg: end.map_or_else(|| b.leg.clone(), |e| e.leg.clone()), slot: slot.into(),
             qualifier: Some(String::new()),
+        })
+    }
+    pub(crate) fn already_over(&self, m: &BodyModel, b: &ModelBoundary, k: usize,
+        local: Local, write: Location, slot: &str) -> String {
+        let site = m.sites.sites.iter().find(|s|
+            matches!(s.origin, SiteOrigin::Mir { point: SegmentPoint::Before(at), .. } if at == write));
+        self.record(m, Request {
+            template: Loan(k, fam1::P::AlreadyOver), local, source_use: None, segment: None,
+            marks: site.map(|s| MarkRef::DotEffect(s.id)).into_iter().collect(),
+            leg: b.leg.clone(), slot: slot.into(), qualifier: Some(String::new()),
         })
     }
     // Release notes can be drawn away from their original column.
@@ -409,6 +435,10 @@ impl Monitor for Last<'_> {
 impl Registry {
     fn dispatch(&self, f: &BodyFacts, m: &BodyModel, d: &Domain, q: &Request) -> Option<Support> {
         match q.template {
+            // The simple issue/edge monitor cannot prove a statement
+            // about a span, a sibling, or a condition as a whole.
+            Loan(_, fam1::P::InUse | fam1::P::OtherPath | fam1::P::ChainOrigin
+                | fam1::P::Received | fam1::P::AlreadyOver) => None,
             Loan(id, pred) => {
                 let l = f.loan_origin(id)?;
                 l.trace.place.as_ref()?;

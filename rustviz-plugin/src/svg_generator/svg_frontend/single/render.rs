@@ -2520,8 +2520,36 @@ fn emit_lane_span_segments(
                         title.contains(&owner).then_some((ClaimTemplate::Owns, owner))
                     };
                     let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
-                    if let (Some((template, text)), [subject]) = (fragment, typed.as_slice()) {
+                    if let [subject] = typed.as_slice() {
+                        use crate::facts::claims::fam1::P;
+                        let mut fragments = Vec::new();
                         if subject.projection.is_empty() {
+                            fragments.extend(fragment.map(|(t, text)| (vec![t], text)));
+                        }
+                        // Use the same typed observation as the title. Match
+                        // only the wording family here, never a holder name.
+                        // Slants can have their own cell and permission.
+                        let other = title.contains("Its line goes on because");
+                        let held = title.contains("The borrow checker keeps ") && title.contains(" borrowed while ");
+                        let lent = title.contains(" stays borrowed while ") && title.contains(" are in use")
+                            || title.contains(" borrowed by closure ")
+                            || title.contains(" borrowed by the `for` loop's iterator");
+                        if (other || held || lent) && part_state == *state {
+                            if let Some(cell) = stroke_cell(body, &vd.state_table, place, lane, p, state,
+                                &lane_of_cell, Some(&span.leg), entering, gives_value).and_then(|obs| obs.cell.ok()) {
+                                let loans: BTreeSet<_> = if other || held {
+                                    cell.holds.iter().copied().collect()
+                                } else {
+                                    cell.lent.iter().map(|l| l.loan).collect()
+                                };
+                                let pred = if other { P::OtherPath } else { P::InUse };
+                                if !loans.is_empty() {
+                                    let templates = loans.into_iter().map(|k| ClaimTemplate::Loan(k, pred)).collect();
+                                    fragments.push((templates, title.clone()));
+                                }
+                            }
+                        }
+                        for (templates, text) in fragments {
                             let lane_id =
                                 crate::facts::claims::lanes(&body.model).position(|l| std::ptr::eq(l, lane_plan));
                             let marks = lane_id
@@ -2559,16 +2587,21 @@ fn emit_lane_span_segments(
                             // endpoints still have a piece and become a point
                             // in stroke(). Preserve missing planner sites.
                             if runs.is_empty() { runs.push(None) }
-                            let tokens = runs.into_iter().map(|segment| reg.record(&body.model, ClaimRequest {
-                                source_use: None,
-                                segment: segment.map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),
-                                template,
-                                local: subject.local,
-                                marks: marks.into_iter().collect(),
-                                leg: lane.clone(),
-                                slot: styled_name_html(rap.name()),
-                                qualifier: qualifier.clone(),
-                            })).collect();
+                            let mut tokens = Vec::new();
+                            for template in templates {
+                                for segment in &runs {
+                                    tokens.push(reg.record(&body.model, ClaimRequest {
+                                        source_use: None,
+                                        segment: segment.clone().map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),
+                                        template,
+                                        local: subject.local,
+                                        marks: marks.into_iter().collect(),
+                                        leg: lane.clone(),
+                                        slot: styled_name_html(rap.name()),
+                                        qualifier: qualifier.clone(),
+                                    }));
+                                }
+                            }
                             text_claims::attach(
                                 &mut claim_attr,
                                 &[crate::svg_generator::svg_frontend::statement::Seg {

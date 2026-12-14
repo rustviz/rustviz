@@ -105,6 +105,11 @@ impl Claim {
             }
             t if t.starts_with("borrow.") => {
                 let (p, kind) = match t {
+                    "borrow.in_use" => ("Borrow(InUse)", "State"),
+                    "borrow.other_path" => ("Borrow(OtherPath)", "State"),
+                    "borrow.already_over" => ("Borrow(AlreadyOver)", "State"),
+                    "borrow.received" => ("Borrow(Received)", "EventAtMark"),
+                    "borrow.chain_origin" => ("Borrow(ChainOrigin)", "EventAtMark"),
                     "borrow.end" => ("Borrow(End)", "EventAtMark"),
                     "borrow.continues" => ("Borrow(Continues)", "State"),
                     "borrow.held" => ("Borrow(Held)", "State"),
@@ -114,7 +119,11 @@ impl Claim {
                     _ => return Err("unknown loan predicate".into()),
                 };
                 require(self.subject.loan.is_some(), "missing loan")?;
-                ("Borrow", p, kind, "At", if carrier == "arrow" { "arrow" } else { "dot" })
+                if matches!(t, "borrow.in_use" | "borrow.other_path") {
+                    ("Borrow", p, kind, "Throughout", "stroke")
+                } else {
+                    ("Borrow", p, kind, "At", if carrier == "arrow" { "arrow" } else { "dot" })
+                }
             }
             "owns" => ("State", "State(Owns)", "State", "Throughout", "stroke"),
             "scope_end" => ("Drop", "Drop(ScopeEnd)", "EventAtMark", "At", "dot"),
@@ -302,6 +311,10 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
         // same proposition. Keep each physical ledger row, but pin the
         // displayed violation only once for an identical proof.
         let mut displayed = BTreeSet::new();
+        // Multiple alternative issues can be absent on exactly the
+        // same route to the same lender's release. This disproves one
+        // displayed assertion. Keep the individual loans in the ledger.
+        let mut bypasses = BTreeSet::new();
         for (c, slot) in r.claims.iter().zip(r.slots.as_deref().unwrap_or_default()) {
             let obs = witness::parse(&c.witness).ok_or_else(|| format!("malformed witness {}", c.witness))?;
             c.validate(&obs, &r.kind)
@@ -337,7 +350,13 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
                     st.tested += 1;
                     st.failed += 1;
                     let row = r.row;
-                    if c.subject.loan.is_none() || displayed.insert((&c.template,c.subject.loan,c.subject.binding,proof.clone())) {
+                    let repeated_route = c.template == "borrow.end"
+                        && proof.starts_with("issue bypassed:")
+                        && proof.rsplit_once(" via ").is_some_and(|(_, path)| {
+                            !bypasses.insert((c.body, c.subject.binding, &c.witness, path.to_owned()))
+                        });
+                    if !repeated_route && (c.subject.loan.is_none()
+                        || displayed.insert((&c.template, c.subject.loan, c.subject.binding, proof.clone()))) {
                         run.violations.push((
                             c.template.clone(),
                             row,
@@ -376,6 +395,14 @@ const REBORROW: &str = "fam-1: reborrow assigned back to the slot with a continu
 const LATER: &str = "fam-1: the holder is read again within the loan region";
 const REPOINT: &str = "fam-1: the holder was retargeted before the claimed continuation";
 const ARM: &str = "fam-1: the named holder takes another loan on an asserted arm";
+const CAPTURE_SHARED: &str = "fam-1: closure captures a shared reborrow, not a mutable one";
+const CALL_PENDING: &str = "fam-1: the reborrowed argument has yet to reach the call";
+const EARLY_ISSUE: &str = "fam-1: claimed release precedes the issue on the incoming edge";
+const OVERWRITE: &str = "model limit: argument evaluation overwrites the holder after reserving the receiver";
+const CHAIN: &str = "fam-1: failure of an earlier condition bypasses the later binding";
+const PROJECTION: &str = "fam-1: the matching alternative borrows a different projection";
+const REACHED_LITERAL: &str = "model limit: string length on the literal forces the other branch";
+const ALWAYS_SOME: &str = "model limit: the tested option is always Some";
 #[rustfmt::skip]
 const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
     // #61 has a modeled positive witness via bb13 -> bb15 (panic)
@@ -547,7 +574,7 @@ const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
     ("cond_holder_local_ref_1475", "borrow.end", 66, (BYPASS, 0, &[722, 723])),
     ("cond_holder_moved_1464", "borrow.end", 15, (BYPASS, 0, &[418, 419])),
     ("copy_write_contract_1966", "borrow.stops", 28, (REPOINT, 4, &[102])),
-    ("crfix2_strlit_arm_ref", "borrow.origin", 4, (ARM, 5, &[11])),
+    ("crfix2_strlit_arm_ref", "borrow.origin", 4, ("model limit: literal a cannot take wildcard after as_str equality", 5, &[11])),
     ("crfix2_strlit_arm_ref", "borrow.origin", 4, (ARM, 6, &[11])),
     ("ctor_cond_assign_holder_1470", "borrow.end", 17, (LENDER, 0, &[222])),
     ("ctor_cond_assign_holder_1470", "borrow.end", 27, (LENDER, 0, &[227])),
@@ -725,6 +752,58 @@ const KNOWN_TEXT_FAILURES: &[(&str, &str, u32, Cause)] = &[
     ("vfix14a2_nc7_else_branch_lenders", "borrow.end", 10, (LENDER, 1, &[405])),
     ("vfix14a2_nc7_else_branch_lenders", "borrow.end", 10, (LENDER, 2, &[405])),
     ("y2_owner_value", "borrow.end", 7, (LENDER, 0, &[94, 95])),
+    // fam-1 round 2. Pin displayed occurrences, including infeasible MIR alternatives.
+    ("assign_branch_keeps_ref_1430", "borrow.end", 18, (LENDER, 0, &[59])),
+    ("assign_branch_keeps_ref_1430", "borrow.end", 18, (REACHED_LITERAL, 0, &[60])),
+    ("assign_branch_keeps_ref_1430", "borrow.end", 24, (REACHED_LITERAL, 0, &[62])),
+    ("assign_branch_reborrow_holder_1482", "borrow.end", 130, (ALWAYS_SOME, 0, &[1322])),
+    ("assign_branch_reborrow_holder_1482", "borrow.end", 130, (ALWAYS_SOME, 2, &[1322])),
+    ("boxed_closure_drop_1107", "borrow.already_over", 32, ("fam-1: no other normal branch keeps the loan alive", 4, &[105])),
+    ("branch_extended_temp_1397", "borrow.end", 143, (BYPASS, 0, &[2235])),
+    ("branch_local_ref_value_1453", "borrow.end", 30, (LENDER, 0, &[641])),
+    ("branch_local_ref_value_1453", "borrow.end", 64, (LENDER, 0, &[643])),
+    ("branch_local_ref_value_1453", "borrow.end", 20, (LENDER, 0, &[645])),
+    ("branch_ref_if_addr", "borrow.end", 5, (REACHED_LITERAL, 0, &[15])),
+    ("closure_capture_through_ref", "borrow.in_use", 13, (CAPTURE_SHARED, 0, &[15])),
+    ("closure_in_one_line_arm_1420", "borrow.origin", 19, (ALWAYS_SOME, 0, &[70])),
+    ("closure_in_one_line_arm_1420", "borrow.origin", 25, (ALWAYS_SOME, 0, &[81])),
+    ("coerced_reborrow_end_1369", "borrow.end", 20, (CALL_PENDING, 6, &[155])),
+    ("coerced_reborrow_end_1369", "borrow.end", 59, (CALL_PENDING, 4, &[214])),
+    ("dead_loan_write_796", "borrow.end", 62, ("model limit: k is 9 so the arm keeping m cannot run", 0, &[448])),
+    ("fubatch4_cond_assign_ref_loop_slant", "borrow.end", 10, (LENDER, 0, &[82])),
+    ("fubatch4_cond_assign_ref_loop_slant", "borrow.end", 10, (EARLY_ISSUE, 0, &[84])),
+    ("iter_mut_holder_1399", "borrow.end", 52, ("model limit: iter_mut of a single element always has a first item", 1, &[557])),
+    ("known_bugs/1621_two_phase_reborrow", "borrow.end", 22, (OVERWRITE, 13, &[61])),
+    ("known_bugs/1626_repoint_return_let_else", "borrow.end", 28, (LENDER, 0, &[239])),
+    ("let_ref_arms_1069", "borrow.end", 11, (LENDER, 0, &[501])),
+    ("mut_ref_to_ref_write_end_904", "borrow.end", 59, (REACHED_LITERAL, 0, &[204])),
+    ("nrfix2_twophase_repoint", "borrow.end", 19, (OVERWRITE, 13, &[95])),
+    ("nrfix2_twophase_repoint", "borrow.end", 24, (OVERWRITE, 12, &[107])),
+    ("or_pattern_let_else_ref_different_places", "borrow.origin", 3, ("model limit: first tuple element is Some and wins the or-pattern", 0, &[32])),
+    ("or_pattern_let_else_ref_different_places", "borrow.origin", 3, (PROJECTION, 0, &[38])),
+    ("or_pattern_ref_tuple_scrutinee", "borrow.received", 5, (PROJECTION, 0, &[12])),
+    ("or_pattern_ref_tuple_scrutinee", "borrow.received", 5, ("model limit: first element is None so only field 1 matches", 2, &[12])),
+    ("ref_reassigned_other_ref_dead_1439", "borrow.end", 109, (EARLY_ISSUE, 0, &[900])),
+    ("repoint_ref_cond_call_loan_1557", "borrow.end", 47, (REACHED_LITERAL, 0, &[375])),
+    ("repoint_ref_cond_call_loan_1557", "borrow.end", 45, (REACHED_LITERAL, 0, &[376])),
+    ("repoint_ref_cond_call_loan_1557", "borrow.end", 47, (LENDER, 0, &[377])),
+    ("repoint_review", "borrow.last_holder", 74, ("fam-1: indirect assignment changed the referent before the read", 1, &[380])),
+    ("repoint_review", "borrow.end", 74, (LENDER, 4, &[396])),
+    ("rv3_1916_drop_holder_merge", "borrow.end", 12, (LENDER, 0, &[162])),
+    ("rv3_1916_drop_holder_one_line", "borrow.end", 9, (LENDER, 0, &[54])),
+    ("rv3_1916_drop_holder_short_circuit_release", "borrow.end", 12, (LENDER, 0, &[224])),
+    ("rv3_facts_review_1833", "borrow.end", 209, (BYPASS, 0, &[363])),
+    ("rv3_issues/1695_mut_read_then_oneline_if", "borrow.already_over", 4, ("fam-1: the other asserted arm reads the holder again", 3, &[20])),
+    ("rv3_issues/1803_letchain_bool_between_refs", "borrow.chain_origin", 3, (CHAIN, 1, &[73, 76])),
+    ("rv3_issues/1803_letchain_bool_between_refs", "borrow.chain_origin", 5, (CHAIN, 2, &[78])),
+    ("rv3_issues/1803_letchain_bool_between_refs", "borrow.chain_origin", 6, (CHAIN, 4, &[79])),
+    ("rv3_reference_lender_titles", "borrow.end", 20, ("model limit: black_box(true) returns true", 0, &[70])),
+    ("rv3_v2_reference_contents", "borrow.end", 25, (LENDER, 0, &[215])),
+    ("shapes/cr_o18_loop_later", "borrow.end", 9, (EARLY_ISSUE, 0, &[31])),
+    ("shapes/str8_loop_repoint_bottom_read_top", "borrow.end", 13, (EARLY_ISSUE, 0, &[255])),
+    ("shapes/str8_loop_repoint_bottom_read_top", "borrow.end", 26, (EARLY_ISSUE, 0, &[278])),
+    ("shapes/str8_loop_repoint_bottom_read_top", "borrow.end", 38, (EARLY_ISSUE, 0, &[312])),
+    ("shared_coerced_reborrow_939", "borrow.end", 45, (CALL_PENDING, 3, &[155])),
 ];
 
 type Key = (String, String, u32, usize, usize);

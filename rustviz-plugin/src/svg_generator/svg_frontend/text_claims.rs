@@ -332,6 +332,9 @@ impl Inventory {
                     let guard = seg.tokens.iter().find_map(|s| s.strip_prefix("@guard:"));
                     let inline = seg.tokens.iter().filter_map(|t| request(t)).find_map(|(_, q)| {
                         if !matches!(q.template,claims::stated::Template::Loan(..)) {return None}
+                        if seg.text.starts_with("If the pattern matches: ") {
+                            return Some("If the pattern matches".to_owned());
+                        }
                         q.qualifier.filter(|prefix| !prefix.is_empty() && seg.text.starts_with(prefix))
                     });
                     let qualifier = raw(guard.or(inline.as_deref()).unwrap_or(&seg.qualifier));
