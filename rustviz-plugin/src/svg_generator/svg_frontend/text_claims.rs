@@ -330,8 +330,12 @@ impl Inventory {
                 let mut replacements = vec![];
                 for seg in segments {
                     let guard = seg.tokens.iter().find_map(|s| s.strip_prefix("@guard:"));
-                    let qualifier = raw(guard.unwrap_or(&seg.qualifier));
-                    let qr = locate(&text, &qualifier);
+                    let inline = seg.tokens.iter().filter_map(|t| request(t)).find_map(|(_, q)| {
+                        if !matches!(q.template,claims::stated::Template::Loan(..)) {return None}
+                        q.qualifier.filter(|prefix| !prefix.is_empty() && seg.text.starts_with(prefix))
+                    });
+                    let qualifier = raw(guard.or(inline.as_deref()).unwrap_or(&seg.qualifier));
+
                     let mut group = vec![];
                     let mut seen = std::collections::BTreeSet::new();
                     for t in &seg.tokens {
@@ -389,11 +393,22 @@ impl Inventory {
                             valid.then_some([a, b])
                         });
                         found
-                    } else if body.is_empty() && group.is_empty() {
+                    } else if body.is_empty() && (group.is_empty() || kind == rv_attrs::ARROW &&
+                        group.iter().all(|x| matches!(x.4.template, claims::stated::Template::Loan(..)))) {
                         Some([0, text.len()])
                     } else {
                         clause(&text, &body)
                     };
+                    // A repeated path label can still be unambiguous when
+                    // immediately adjacent to a unique producer fragment.
+                    let qr = locate(&text, &qualifier).or_else(|| {
+                        if qualifier.is_empty() || !group.iter().all(|x| matches!(x.4.template, claims::stated::Template::Loan(..))) {
+                            return None;
+                        }
+                        let prefix = &text[..r?[0]];
+                        let before = prefix.strip_suffix(": ").or_else(|| prefix.strip_suffix(", "))?;
+                        Some([before.strip_suffix(&qualifier)?.len(), before.len()])
+                    });
                     let slice = r.map(|[a, b]| &text[a..b]).unwrap_or(&body);
                     if let Some(r) = r {
                         covered.push(r);

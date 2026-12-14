@@ -251,7 +251,8 @@ fn b3_place_mention() {
     let rv = contract_fixture!("aggregate_alias_1657");
     let c = at_ordinal(&rv, 53);
     assert_eq!(c["witness"], "Point(At(bb0[24]))");
-    assert_eq!(c["audit"], "supported");
+    // _7 = &(*_3) was packed into _5. bb0[27] still moves _5.
+    assert_eq!(c["audit"], "contradicted");
 }
 
 #[test]
@@ -323,20 +324,18 @@ fn b3_after_assignment() {
 
 #[test]
 fn b3_computed_gate() {
-    let src = include_str!("../../rustviz-plugin/tests/aggregate_alias_1657.rs");
+    let src = include_str!("../../rustviz-plugin/tests/move_in_diverging_arm_reborrow_1537.rs");
     let old = render_mode(src,false,false,false,"off");
     let default = render_mode(src,false,false,false,"default");
     let on = render_mode(src,false,false,false,"last_use");
     let bad = render_mode(src,false,false,false,"not_a_family");
     assert_eq!(old["timeline_panel"],bad["timeline_panel"]);
-    assert_eq!(default["timeline_panel"],on["timeline_panel"]);
-    assert_ne!(default["timeline_panel"],old["timeline_panel"]);
+    assert_eq!(default["timeline_panel"],old["timeline_panel"]);
+    assert_ne!(default["timeline_panel"],on["timeline_panel"]);
     assert_eq!(old["code_panel"],on["code_panel"]);
-    // On the normal continuation bb0[24] is the last reference
-    // mention, so no qualifier about a particular path is needed.
-    let rec = on["facts"]["text_claims"]["records"].as_array().unwrap().iter()
-        .find(|r|r["ordinal"]==53 && r["panel"]=="timeline" && r["claims"][0]["template"]=="last_use.path").unwrap();
-    assert_eq!(rec["text"], "This is the last use of this reference in a.");
+    // The constant switch in b4_constant_switch rules out the later use.
+    let rec = timeline_claim(&on, 85);
+    assert_eq!(rec["text"], "This is the last use of this reference in m.");
     assert_eq!(rec["claims"][0]["computed"]["force"],"Universal");
     let rv=render_mode(include_str!("../../rustviz-plugin/tests/assert_macro_args_817.rs"),false,true,false,"last_use");
     for i in [61,68] {
@@ -519,7 +518,7 @@ macro_rules! unwind_exit {
         #[test]
         fn $test() {
             let src = include_str!(concat!("fixtures/text_claims/", $file, ".rs"));
-            let rv = render_mode(src, false, true, false, "default");
+            let rv = render_mode(src, false, true, false, "last_use");
             let r = timeline_claim(&rv, $ordinal);
             assert_eq!(r["claims"][0]["witness"], "Point(At(bb0[1]))");
             assert_ne!(r["claims"][0]["computed"]["force"], "Universal");
@@ -546,7 +545,7 @@ macro_rules! keep_last_use {
         #[test]
         fn $test() {
             let src = include_str!(concat!("fixtures/text_claims/", $src, ".rs"));
-            let rv = render_mode(src, false, true, false, "default");
+            let rv = render_mode(src, false, true, false, "last_use");
             let r = timeline_claim(&rv, $ordinal);
             let c = &r["claims"][0];
             assert_eq!(c["witness"], $point);
@@ -572,7 +571,7 @@ keep_last_use!(b8_async_closure, "async_closure", 182, "Point(At(bb1[4]))");
 fn b8_visible() {
     // _5 = copy _1 directly tests the visible parameter. Only true rereads s.
     let src = include_str!("fixtures/text_claims/guard_identity.rs");
-    let rv = render_mode(src, false, true, false, "default");
+    let rv = render_mode(src, false, true, false, "last_use");
     let r = timeline_claim(&rv, 262);
     assert_eq!(r["claims"][0]["witness"], "Point(At(bb0[1]))");
     assert_eq!(r["text"], "If flag is false: This is the last use of this reference in s.");
@@ -592,4 +591,36 @@ fn b8_init_after_join() {
         assert_eq!(c["audit"], "supported", "{c}");
         assert_eq!(c["support"]["maybe"], serde_json::json!([]));
     }
+}
+
+#[test]
+fn fam1_pending_loan() {
+    // The first operand is still pending at the second borrow of *s.
+    // bb10 passes the resulting &&mut String to show on the c path.
+    let rv = render_mode(include_str!("fixtures/text_claims/fam1_alias.rs"), false, true, false, "last_use");
+    for f in ["pending", "dynamic", "captured", "future"] {
+        let c = claims(&rv).find(|c| c["function"] == f && c["subject"]["binding"] == 2
+            && c["template"].as_str().unwrap().starts_with("last_use")).unwrap_or_else(|| panic!("{f}"));
+        assert_ne!(c["computed"]["force"], "Universal", "{c}");
+    }
+}
+
+#[test]
+fn fam1_release_identity() {
+    // In field, _5 reborrows (*(_2.0)) at bb1[11]. The assignment
+    // moves it back to _2.0 and bb1[16] reborrows the field again.
+    let rv = contract_fixture!("self_assign_mut_ref_1556");
+    assert!(claims(&rv).any(|c| c["template"]=="borrow.end" && c["function"]=="field" &&
+        c["subject"]["issue"]=="bb1[11]" && c["subject"]["origin"]["local"]==2 &&
+        c["witness"]=="Edge(bb1[12], bb1[13])"));
+}
+
+#[test]
+fn fam1_book_flag_on() {
+    // bb2[3] borrows *string2 for longest. L9 uses result.
+    let src = include_str!("../../rustviz-plugin/tests/book/c10_06_longest.rs");
+    let rv = render_mode(src, false, true, false, "last_use");
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    assert!(records.iter().any(|r| r["text"] == "This is the last use of this reference in string2."));
+    assert!(!records.iter().any(|r| r["text"] == "This is the last use of this reference in string2 on this path."));
 }

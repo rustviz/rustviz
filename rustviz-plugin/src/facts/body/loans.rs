@@ -330,6 +330,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         });
         let reference_phrase = cx.names.phrase(tcx, body, written);
         loans.push(LoanInfo {
+            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
             borrowed_type: Some(crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), bp.ty(body, tcx).ty)),
@@ -535,6 +536,7 @@ pub(super) fn collect_untracked_loans<'tcx>(
             cx.names.phrase(tcx, body, written)
         });
         loans.push(LoanInfo {
+            trace: Default::default(),
             place_words: BTreeMap::new(),
             place_phrases: BTreeMap::new(),
             borrowed_type: u.place.map(|p| crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), p.ty(body, tcx).ty)),
@@ -644,6 +646,38 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     let holders_at = |p: Point, loan: BorrowIndex| pol_data.holders_at(p, loan);
     let last_holders = |loc: Location, loan: BorrowIndex| pol_data.last_holders(env, loc, loan);
     let LoansData { loans, evs, .. } = loans_data;
+    // Keep the borrowck cursor and Polonius origin membership at MIR
+    // points. In particular, do not restrict carriers to named locals.
+    if let (Some(t), Some(f), true) = (table, pfacts, cfg!(test) || crate::facts::claims::enabled()) {
+        let indices: BTreeMap<_, _> = loans.iter().enumerate().map(|(i, l)| (l.loan, i)).collect();
+        for (i, (at, data)) in bwf.borrow_set.location_map().iter().enumerate() {
+            let place = data.borrowed_place();
+            let Some(&index) = indices.get(&i) else { continue };
+            let trace = &mut loans[index].trace;
+            trace.place = Some(PlaceId::new(tcx, place));
+            trace.parents = pol_data.held_by_place(env, place, t.start_index(*at));
+        }
+        for (bb, block) in body.basic_blocks.iter_enumerated() {
+            for statement_index in 0..=block.statements.len() {
+                let at = Location { block: bb, statement_index };
+                inscope.seek_before_primary_effect(at);
+                for k in inscope.get().iter() {
+                    if let Some(&i) = indices.get(&k.index()) { loans[i].trace.live.insert(at); }
+                }
+            }
+        }
+        for &(h, p) in &f.var_used_at {
+            let at = t.to_location(p);
+            for k in pol_data.held_by(h, t.start_index(at)) {
+                if let Some(&i) = indices.get(&k) {
+                    let l = &mut loans[i];
+                    if l.trace.live.contains(&at) {
+                        l.trace.uses.entry(at).or_default().insert(h);
+                    }
+                }
+            }
+        }
+    }
     // The variable holding the loan (`h` for `h.r`): the one a column's
     // segment names. `LoanInfo::holders` keeps the field.
     let primary_holder = |l: &LoanInfo| {

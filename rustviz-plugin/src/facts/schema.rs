@@ -1075,6 +1075,8 @@ fn place_words<S: serde::Serializer>(words: &BTreeMap<PlaceId, String>, s: S) ->
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
+    #[serde(skip)]
+    pub(crate) trace: super::claims::loans::Trace,
     /// Display-only cache, made by `place_wording` while MIR types are available.
     /// Never used to resolve or compare holders.
     #[serde(serialize_with = "place_words")]

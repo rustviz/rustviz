@@ -10,6 +10,7 @@ use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Template {
+    Loan(usize, fam1::P),
     LastUse,
     SomeLastUse,
     OneLastUse,
@@ -24,6 +25,15 @@ impl Template {
     pub(crate) fn frozen(self) -> (TemplateId, Predicate, Window) {
         use FamilyRank::*;
         let (rank, name, pred, window) = match self {
+            Loan(_, pred) => (Borrow, match pred {
+                fam1::P::End => "borrow.end",
+                fam1::P::Held => "borrow.held",
+                fam1::P::Stops => "borrow.stops",
+                fam1::P::Continues => "borrow.continues",
+                fam1::P::Origin => "borrow.origin",
+                fam1::P::LastHolderUse => "borrow.last_holder",
+                _ => unreachable!(),
+            }, Predicate::Borrow(pred), Window::At),
             LastUse | SomeLastUse | OneLastUse => (
                 Borrow,
                 match self {
@@ -138,6 +148,32 @@ impl Registry {
                 qualifier,
             },
         )
+    }
+    pub(crate) fn loan(&self, m: &BodyModel, b: &ModelBoundary, end: Option<&draw_model::EndOccurrence>,
+        k: usize, predicate: fam1::P, local: Local, slot: &str) -> String {
+        let marks = b.sites.iter().copied().filter(|&id| {
+            let Some(e) = effect(m,id) else { return false };
+            match end {
+                Some(end) => end.effect.is_some_and(|ix| m.effect_ids.get(ix.0 as usize).is_some_and(|x| &x.0 == e)),
+                None => e.role == draw_model::EffectKind::Borrow
+                    && matches!(&e.slot, draw_model::EffectSlot::Loan(id) if id.loan == k),
+            }
+        }).map(MarkRef::DotEffect).collect();
+        self.record(m, Request {
+            template: Loan(k, predicate), local, marks, source_use: None, segment: None,
+            leg: end.map_or_else(|| b.leg.clone(), |e| e.leg.clone()), slot: slot.into(),
+            qualifier: Some(String::new()),
+        })
+    }
+    // Release notes can be drawn away from their original column.
+    // Keep the exact contributing effect, even on a different lane.
+    pub(crate) fn note(&self, m: &BodyModel, end: &draw_model::EndOccurrence,
+        pred: fam1::P, local: Local, slot: &str, qualifier: Option<String>) -> String {
+        let mark = end.effect.and_then(|ix| m.sites.sites.iter().find(|s|
+            matches!(s.origin,SiteOrigin::Effect{effect,..} if effect == ix)
+        )).map(|s| MarkRef::DotEffect(s.id));
+        self.record(m, Request {template:Loan(end.loan,pred),local,marks:mark.into_iter().collect(),
+            source_use:None,segment:None,leg:end.leg.clone(),slot:slot.into(),qualifier})
     }
     pub(crate) fn dot(
         &self,
@@ -327,27 +363,44 @@ impl Monitor for Scope<'_> {
 
 // Verify a read *at* the final home too. A folded-in bypass which
 // doesn't read the subject isn't its last use, even with no later use.
-struct Last<'a>(Used<'a>);
+struct Last<'a>(Used<'a>, Vec<&'a LoanInfo>);
 impl Monitor for Last<'_> {
-    type S = <Used<'static> as Monitor>::S;
+    type S = (<Used<'static> as Monitor>::S, BTreeSet<usize>);
     fn init(&self) -> Self::S {
-        self.0.init()
+        (self.0.init(), BTreeSet::new())
     }
     fn needs_via(&self, s: &Self::S) -> bool {
-        self.0.needs_via(s)
+        self.0.needs_via(&s.0)
     }
     fn step(&self, c: Cut, v: Option<(Location, BranchValue)>, p: Phase, s: &Self::S) -> Step<Self::S> {
         if p == Phase::Inside && !matches!(c,Cut::At(at) if self.0.0[&at].reads.contains(&self.0.1)) {
             return Step::No;
         }
-        match self.0.step(c, v, p, s) {
+        // Earlier borrows can still be pending through arbitrarily many
+        // carriers. Do not count the fresh result of the marked read as
+        // a second use of its input (e.g. the argument to formatting).
+        let mut active = s.1.clone();
+        if let Cut::At(at) = c {
+            for l in &self.1 {
+                if !l.trace.live.contains(&at) || l.issue == Some(at) {
+                    active.remove(&l.loan);
+                }
+                if p == Phase::Before && l.issue == Some(at) {
+                    active.insert(l.loan);
+                }
+                if p == Phase::After && active.contains(&l.loan) && l.trace.uses.contains_key(&at) {
+                    return Step::No;
+                }
+            }
+        }
+        match self.0.step(c, v, p, &s.0) {
             Step::Yes => Step::No,
             Step::No => Step::Yes,
-            x => x,
+            Step::Continue(next) => Step::Continue((next, active)),
         }
     }
     fn at_end(&self, s: &Self::S) -> bool {
-        !self.0.at_end(s)
+        !self.0.at_end(&s.0)
     }
 }
 
@@ -356,6 +409,11 @@ impl Monitor for Last<'_> {
 impl Registry {
     fn dispatch(&self, f: &BodyFacts, m: &BodyModel, d: &Domain, q: &Request) -> Option<Support> {
         match q.template {
+            Loan(id, pred) => {
+                let l = f.loan_origin(id)?;
+                l.trace.place.as_ref()?;
+                Some(solve(f, d, &loans::Check(l, q.local, pred), Budget::default()))
+            }
             LastUse | SomeLastUse | OneLastUse => self.borrow(f, d, q),
             Unusable => Some(solve(f, d, &UnusableAfter(&self.access, q.local), Budget::default())),
             Moved(t) => self.transfer(f, d, self.provenance(m, q, t)?),
@@ -368,7 +426,9 @@ impl Registry {
         l.index() > 0 && l.index() <= self.args
     }
     fn borrow(&self, f: &BodyFacts, d: &Domain, q: &Request) -> Option<Support> {
-        Some(solve(f, d, &Last(Used(&self.access, q.local)), Budget::default()))
+        let ids = f.loans_rooted_at(&PlaceId::local(q.local));
+        let loans = f.loans.iter().filter(|l| ids.contains(&l.loan) && !l.trace.uses.is_empty()).collect();
+        Some(solve(f, d, &Last(Used(&self.access, q.local), loans), Budget::default()))
     }
 
     // fam-2b. A displayed parent of a projected move is not its source.
@@ -634,10 +694,21 @@ impl Audit {
             .iter()
             .map(|a| json!({"obs":a.obs,"guards":a.guards.iter().map(|g|format!("{g:?}")).collect::<Vec<_>>()}))
             .collect();
-        let name = if guard { "guard_edge" } else { template.1 };
+        let name = if guard && !matches!(q.template, Loan(..)) { "guard_edge" } else { template.1 };
+        let mut subject = json!({"binding":q.local.index()});
+        if let Loan(k, _) = q.template {
+            subject["loan"] = json!(k);
+            if let Some(l) = f.loan_origin(k) {
+                subject["origin"] = json!(l.trace.place);
+                subject["source"] = json!(l.source);
+                subject["issue"] = json!(l.issue.map(|p| format!("{p:?}")));
+                subject["parents"] = json!(l.trace.parents);
+                subject["holder"] = json!(l.initial_holder.as_ref().or(l.direct_holder.as_ref()));
+            }
+        }
         let v = json!({
             "id":format!("{}:{id}",m.body_id.def_index()),"body":m.body_id.def_index(),"function":f.func,
-            "template":name,"family":format!("{:?}",template.0),"subject":{"binding":q.local.index()},
+            "template":name,"family":format!("{:?}",template.0),"subject":subject,
             "predicate":format!("{pred:?}"),"kind":format!("{:?}",pred.kind()),
             "segment":q.segment.as_ref().map(|(a,b,l)| (a.0,b.0,&l.0)),
             "marks":marks.iter().map(|x|format!("{x:?}")).collect::<Vec<_>>(),"witness":format!("{:?}",home),

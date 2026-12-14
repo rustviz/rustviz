@@ -1357,7 +1357,23 @@ fn attach_column_returns_and_release_notes(
         entry.ends.extend(note.ends.iter().copied());
         // (An end runs after the statement it follows, `LineKey`.)
         let key = note.ends.iter().map(|&i| { let (x, y) = body.model.exec_key(body.model.ends[i].occurrence.at); (x, y, 1) }).min();
-        let (mline, mmeta) = apply_cond_clauses(main_clauses, main_kind);
+        use crate::facts::claims::fam1::P;
+        let tag = |meta: &mut LineMeta, end: &crate::facts::draw_model::EndOccurrence, pred, local, slot: &str| {
+            if let Some(reg) = &body.claims {
+                let prefix = (!everywhere).then(|| condition_inline.clone()).flatten().unwrap_or_default();
+                let id = reg.note(&body.model,end,pred,local,slot,Some(prefix));
+                if let Some(c) = meta.clauses.first_mut() { c.tokens.0.push(id) } else { meta.tokens.push(id) }
+            }
+        };
+        let (mline, mut mmeta) = apply_cond_clauses(main_clauses, main_kind);
+        if !reserved && !scope_reborrow_kill {
+            for &index in &note.ends {
+                let end = &body.model.ends[index];
+                if let Some(p) = lender.place() {
+                    tag(&mut mmeta, end, P::End, p.local, &target);
+                }
+            }
+        }
         entry.add_line_meta(mline, key, mmeta);
         for &index in &note.ends {
             let end = &body.model.ends[index];
@@ -1372,7 +1388,14 @@ fn attach_column_returns_and_release_notes(
             for why in end.why.iter().filter(|why| !scope_reborrow_kill && matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_) | EndWhy::Held(_) | EndWhy::Dropped(..) | EndWhy::TupleWhole(..) | EndWhy::Killed(..))) {
                 let Some((text, wk)) = end_why_stmt(body, &vd.state_table, why, end, &body.model.sites.places[place.place_ix.0 as usize].typed, *row) else { continue };
                 said_holder = true;
-                let (text, meta) = apply_cond(text, wk);
+                let (text, mut meta) = apply_cond(text, wk);
+                let reason = match why {
+                    EndWhy::Held(h) => Some((P::Held,h)),
+                    EndWhy::Dead(h) => Some((P::Stops,h)),
+                    EndWhy::LastUse(h,_) | EndWhy::Named(h,_) | EndWhy::LastUsedAt(h,_) => Some((P::LastHolderUse,h)),
+                    _ => None,
+                };
+                if let Some((pred,h)) = reason { tag(&mut meta,end,pred,h.id().local,&h.name); }
                 entry.add_line_meta(text, None, meta);
             }
             // (tr2: whose borrow it was, where nothing above says: the
@@ -1383,7 +1406,10 @@ fn attach_column_returns_and_release_notes(
                 held.dedup();
                 if !held.is_empty() {
                     let who = held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                    let (text, meta) = apply_cond(format!("{who} held this borrow."), StmtKind::Plain);
+                    let (text, mut meta) = apply_cond(format!("{who} held this borrow."), StmtKind::Plain);
+                    for h in &end.holders {
+                        tag(&mut meta,end,P::Held,h.place.id().local,&h.place.name);
+                    }
                     entry.add_line_meta(text, None, meta);
                 } else if end.holders.is_empty() && !end.reserved_only {
                     // (A loan a call took, `b.len()`: that call's, D52's
@@ -1392,7 +1418,8 @@ fn attach_column_returns_and_release_notes(
                         .or_else(|| loan_call(body, end.loan)).filter(|c| !c.starts_with("closure "));
                     if let Some(call) = call {
                         let took = protocol_construct(body, end.loan).map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c));
-                        let (text, meta) = apply_cond(format!("This was the borrow {took} took."), StmtKind::Plain);
+                        let (text, mut meta) = apply_cond(format!("This was the borrow {took} took."), StmtKind::Plain);
+                        if let Some(p) = lender.place() { tag(&mut meta,end,P::End,p.local,&target); }
                         entry.add_line_meta(text, None, meta);
                     }
                 }

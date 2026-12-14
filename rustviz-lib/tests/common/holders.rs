@@ -105,18 +105,20 @@ pub mod typed;
 pub type Loc = (u32, u32);
 
 #[derive(Debug, Clone)]
-struct Borrow {
-    at: Loc,
-    region: u32,
+pub(super) struct Borrow {
+    pub(super) at: Loc,
+    pub(super) region: u32,
     /// The local the borrowed place starts from, and whether the place
     /// goes through a deref of it.
-    base: Option<u32>,
+    pub(super) base: Option<u32>,
     deref: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Body {
     pub mir: typed::Mir,
+    pub(super) killed: HashSet<(u32, Loc)>,
+    pub(super) issued: HashSet<(u32, Loc)>,
     name: String,
     /// Each statement's source lines; a macro's point: the range of lines
     /// around it. `None`: unknown.
@@ -125,10 +127,10 @@ pub struct Body {
     locs: HashSet<Loc>,
     own_line: HashSet<Loc>,
     extent: Option<(u32, u32)>,
-    regions: HashMap<u32, HashSet<Loc>>,
+    pub(super) regions: HashMap<u32, HashSet<Loc>>,
     cons: HashMap<u32, Vec<u32>>,
     universal: HashSet<u32>,
-    borrows: BTreeMap<u32, Borrow>,
+    pub(super) borrows: BTreeMap<u32, Borrow>,
     debug: HashMap<String, BTreeSet<u32>>,
     user: HashSet<u32>,
     /// Names bound to a local of the body itself (not a closure's capture).
@@ -137,7 +139,7 @@ pub struct Body {
     origins: HashMap<u32, HashSet<u32>>,
     uses: HashMap<Loc, HashSet<u32>>,
     /// `FakeRead`s: a `let`'s check of its own binding, not a read of it.
-    fake_reads: HashSet<Loc>,
+    pub(super) fake_reads: HashSet<Loc>,
     pub succ: HashMap<Loc, Vec<Loc>>,
     pred: HashMap<Loc, Vec<Loc>>,
 }
@@ -152,7 +154,7 @@ const FLAGS: &[&str] = &["--edition", "2024", "--crate-type", "lib", "--emit=met
 pub fn cache_key(src: &str) -> (u64, String) {
     let tc = super::oracle::toolchain();
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    ("rv-orc2-4", FLAGS, typed::DRIVER, tc, super::oracle::rustc_version(), src).hash(&mut h);
+    ("rv-orc2-5", FLAGS, typed::DRIVER, tc, super::oracle::rustc_version(), src).hash(&mut h);
     let hash = h.finish();
     (hash, format!("orc2-{hash:016x}{:08x}", src.len()))
 }
@@ -409,6 +411,14 @@ fn extract(dir: &Path, src: &str) -> Result<String, String> {
                 .map(|l| l.split('\t').map(|c| c.trim().trim_matches('"').to_owned()).collect())
                 .collect()
         };
+        for (tag, file, i) in [("I", "loan_issued_at", 1), ("X", "loan_killed_at", 0)] {
+            for r in rows(file) {
+                if let (Some(k), Some((true, (bb, j)))) =
+                    (r.get(i).and_then(|s| num_after(s, "bw")), r.get(i+1).and_then(|s| point(s))) {
+                    out.push_str(&format!("{tag} {k} {bb} {j}\n"));
+                }
+            }
+        }
         for r in rows("universal_region") {
             if let Some(n) = r.first().and_then(|o| num_after(o, "'?")) {
                 out.push_str(&format!("U {n}\n"));
@@ -480,6 +490,8 @@ fn parse_extract(text: &str) -> Vec<Body> {
             _ => {
                 let Some(b) = b.as_mut() else { continue };
                 match f[0] {
+                    "I" => { b.issued.insert((n(1), (n(2), n(3)))); }
+                    "X" => { b.killed.insert((n(1), (n(2), n(3)))); }
                     "+" => b.mir.ingest(&line[2..]),
                     "L" => {
                         b.locs.insert((n(1), n(2)));
@@ -606,7 +618,7 @@ impl Body {
         seen
     }
 
-    fn holders(&self, k: u32) -> HashSet<u32> {
+    pub(super) fn holders(&self, k: u32) -> HashSet<u32> {
         let rs = self.reach(self.borrows[&k].region);
         self.origins.iter().filter(|(_, os)| !os.is_disjoint(&rs)).map(|(v, _)| *v).collect()
     }

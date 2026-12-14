@@ -59,6 +59,27 @@ fn expect(src: &str, v: &Value, counterexample: Option<&str>) {
 }
 
 pub fn counterexamples() {
+    // The first argument of show still carries the loan through _4.
+    let pending = include_str!("../../fixtures/text_claims/fam1_alias.rs");
+    expect(pending, &record(4, "pending", 2, "s", "bb0[7]", "yes"), Some("bb10[4]"));
+    // The producer may even claim full support. The NLL issue is
+    // assigned back through r, whose next reborrow feeds push.
+    let src = include_str!("../../../../rustviz-plugin/tests/self_assign_mut_ref_1556.rs");
+    let mut v = record(6, "main", 2, "r", "bb1[7]", "yes");
+    let r = &mut v["records"][0];
+    let text = "The mutable borrow of *r ends.";
+    r["text"] = json!(text);
+    r["range"] = json!([0, text.len()]);
+    let claim = &mut r["claims"][0];
+    claim["template"] = json!("borrow.end");
+    claim["predicate"] = json!("Borrow(End)");
+    claim["subject"] = json!({"binding":2,"loan":1,"issue":"bb1[5]","origin":{"local":2}});
+    claim["witness"] = json!("Edge(bb1[6], bb1[7])");
+    claim["evidence"][0]["at"] = json!("Before(bb1[7])");
+    claim["evidence"][0]["incoming"] = json!("bb1[6]");
+    let res = run(src, &v, &panel(&v)).unwrap();
+    assert_eq!(res.counts["borrow.end"].failed, 1);
+    assert!(res.violations[0].4.contains("reborrow stored back within region"));
     let cases = [
         (
             "edition2024/progen_1906_2711_37_event_on_dead_column",

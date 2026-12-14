@@ -3273,6 +3273,23 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
+    if let (Some(reg), Arrow::Release { holder: Some(h), loan, .. }, Some(identity)) =
+        (&body.claims, arrow, identities.get_mut(&id))
+    {
+        if let Some(place) = h.place() {
+            use crate::facts::claims::{fam1::P, ArrowId, MarkRef};
+            use crate::svg_generator::svg_frontend::statement::Seg;
+            let marks = indices.iter().map(|&i| MarkRef::Arrow(ArrowId(i as u32))).collect();
+            let qualifier = paths.get(&id).cloned();
+            let q = ClaimRequest {
+                template: ClaimTemplate::Loan(*loan, P::End), local: place.local, marks, source_use: None, segment: None,
+                leg: rec.and_then(|r| r.at).and_then(|at| body.required_arms.get(&at.block)).cloned().unwrap_or_default(),
+                slot: styled_name_html(&from_name), qualifier: qualifier.clone(),
+            };
+            text_claims::attach(identity, &[Seg { tokens: vec![reg.record(&body.model, q)],
+                qualifier: qualifier.unwrap_or_default(), text: titles.get(&id).cloned().unwrap_or_default() }]);
+        }
+    }
     // Direct move only. Keep the model record indices of every folded
     // alternative, including alternatives which don't move this local.
     if let (Some(reg), Arrow::Move { from, .. }, Some(identity)) = (&body.claims, arrow, identities.get_mut(&id)) {

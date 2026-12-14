@@ -80729,9 +80729,14 @@ fn r57k2_b1_destructor_reads_the_reference_field() {
 #[test]
 fn r57k2_b1_last_use_before_a_fork_that_reads_it_again() {
     let svg = run_with_local_backend("move_in_diverging_arm_reborrow_1537").timeline_panel_string();
-    check_review_tip(&svg, "m@L4:dot", &["This is the last use of this reference in m."],
-        &["On some paths from here, this is the last use of this reference in m.",
-          "This is the last use of this reference in m on this path."]);
+    let universal = "This is the last use of this reference in m.";
+    let hedged = "On some paths from here, this is the last use of this reference in m.";
+    let (shown, absent) = if env::var("RV3_CLAIMS_COMPUTED").as_deref() == Ok("last_use") {
+        (universal, hedged)
+    } else {
+        (hedged, universal)
+    };
+    check_review_tip(&svg, "m@L4:dot", &[shown], &[absent, "This is the last use of this reference in m on this path."]);
 }
 
 // r57k2 B1 (C1185): the caller's loan is held by xs and by x (`for x in xs`);
@@ -80872,7 +80877,11 @@ fn sp2_b1_arm_label_named_with_its_leg_off_its_fork_row() {
 fn sp2_b1_last_use_not_claimed_for_a_path_that_reads_it_again() {
     let svg = run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string();
     check_review_tip(&svg, "s@L58:dot", &[
-        "This is the last use of this reference in s, except on the If path when the pattern doesn't match.",
+        if env::var("RV3_CLAIMS_COMPUTED").as_deref() == Ok("last_use") {
+            "This is the last use of this reference in s, except on the If path when the pattern doesn't match."
+        } else {
+            "On some paths from here, this is the last use of this reference in s."
+        },
         "If c is false: This is the last use of this reference in s on this path."],
         &["On the If path and the path where c is false: This is the last use"]);
 }
@@ -81150,7 +81159,7 @@ fn geo12_return_of_owned_value_forks_its_lane() {
 }
 
 /// Check the actual panels in this process's mode. Run once more with
-/// RV3_CLAIMS_COMPUTED=off to audit the original wording. Never
+/// RV3_CLAIMS_COMPUTED=last_use to audit computed wording. Never
 /// change that process-wide flag under the concurrently running tests.
 #[test]
 fn corpus_text_claims_hold() {

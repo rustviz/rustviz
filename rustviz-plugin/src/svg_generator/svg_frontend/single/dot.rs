@@ -7,6 +7,7 @@
 //! clauses, and fallbacks/finalization.
 
 use super::*;
+use crate::facts::claims::fam1::P as BorrowClaim;
 use crate::facts::draw_model::release_ends::{EndEndpoint, EndReason, EndWhy};
 use crate::facts::table::{Init, Why};
 use crate::svg_generator::hover_messages as hm;
@@ -159,6 +160,17 @@ struct ExitSetup<'a> {
     panic_exit: Option<Location>,
     never_exit: Option<Location>,
     ends: bool,
+}
+
+impl LineMeta {
+    // The primary lend/end clause precedes its explanatory clauses.
+    fn loan_token(&mut self, token: String) {
+        if let Some(main) = self.clauses.first_mut() {
+            main.tokens.0.push(token);
+        } else {
+            self.tokens.push(token);
+        }
+    }
 }
 
 impl<'a> Ctx<'a> {
@@ -2228,7 +2240,16 @@ impl<'a> Ctx<'a> {
         for (holder, kind, target, value_type, lend_key, lend_loans) in scan.lends.iter().cloned() {
             let Some(spec) = self.dot_borrow_lend_special(di, ds, &scan, &holder, kind, target, value_type, lend_key, &lend_loans) else { continue };
             let Some(by_out) = self.dot_borrow_lend_resolve_by(di, ds, &scan, &holder, kind, &lend_loans, &spec) else { continue };
+            let first = ds.lines.len();
             self.dot_borrow_lend_primary_clause(di, ds, &scan, &holder, kind, target, value_type, &lend_loans, &spec, &by_out);
+            if let (Some(reg), Some(l)) = (&self.body.claims, di.local) {
+                if ds.lines.len() > first {
+                    ds.metas.resize(ds.lines.len(), LineMeta::default());
+                    for &k in &lend_loans {
+                        ds.metas[first].loan_token(reg.loan(&self.body.model, di.b, None, k, BorrowClaim::Origin, l, &di.n));
+                    }
+                }
+            }
             self.dot_borrow_lend_notes(di, ds, &scan, &holder, kind, &lend_loans, &spec, by_out);
         }
         self.dot_borrow_holds_and_fallback(di, ds, &scan);
@@ -3338,7 +3359,15 @@ impl<'a> Ctx<'a> {
                 "The `for` loop's iterator keeps this borrow live until the loop ends, or, on a path that leaves through a `break`, until the iterator's last use".to_owned()
             };
             let text = with_code_spans(&text);
-            if !lines.contains(&text) { lines.push(text); }
+            if !lines.contains(&text) {
+                let mut meta = LineMeta::default();
+                if let (Some(reg),Some(l)) = (&self.body.claims,di.local) {
+                    for &k in lend_loans {
+                        meta.tokens.push(reg.loan(&self.body.model,b,None,k,BorrowClaim::Continues,l,n));
+                    }
+                }
+                push_meta(lines, metas, text, meta);
+            }
         }
         // (LEND.R2, P12/D23: a loan a call makes whose result a
         // `let … else` binding keeps, `let Some(x) = v.first()
@@ -3983,6 +4012,22 @@ impl<'a> Ctx<'a> {
         }
         let bctx = BorrowEndCtx { holder_kinds, stated, reason_log, placed_reasons, line_arrives };
         self.dot_borrow_end_reconcile_reasons(di, ds, bctx);
+    }
+
+    // Bind the reason before the clause can be folded into another end.
+    fn borrow_reason_meta(&self, b: &ModelBoundary, end: &crate::facts::draw_model::EndOccurrence,
+        why: &EndWhy, wk: StmtKind) -> LineMeta {
+        let mut meta = LineMeta::kind(wk);
+        if let Some(reg) = &self.body.claims {
+            let (h, pred) = match why {
+                EndWhy::LastUse(h, _) | EndWhy::LastUsedAt(h, _) | EndWhy::Named(h, _) => (h, BorrowClaim::LastHolderUse),
+                EndWhy::Held(h) => (h, BorrowClaim::Held),
+                EndWhy::Dead(h) => (h, BorrowClaim::Stops),
+                _ => return meta,
+            };
+            meta.tokens.push(reg.loan(&self.body.model, b, Some(end), end.loan, pred, h.id().local, &h.name));
+        }
+        meta
     }
 
     /// Stage 4f1: generates holder-side release/last-use/continue clauses when this
@@ -4999,9 +5044,9 @@ impl<'a> Ctx<'a> {
                             line.push_str(&text);
                             lmeta.kind = StmtKind::Plain;
                         }
-                        None => push_end_kind(&mut end_lines, text, wk),
+                        None => end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))),
                     },
-                    _ => push_end_kind(&mut end_lines, text, wk),
+                    _ => end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))),
                 }
             }
             // (REL.R2, mf7: where no reason names whose borrow it
@@ -5039,6 +5084,9 @@ impl<'a> Ctx<'a> {
                 if let Some(h) = holder.filter(|h| h != name && shown(h).is_some()) {
                     push_end_plain(&mut end_lines, if acting { format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h)) }
                         else { format!("This is the end of the borrow {} took.", styled_name_html(&h)) });
+                    if let (Some(reg),EndEndpoint::Holder(p),Some((_,meta))) = (&self.body.claims,&end.endpoint,end_lines.last_mut()) {
+                        meta.tokens.push(reg.loan(&self.body.model,b,Some(end),end.loan,BorrowClaim::Stops,p.id().local,&p.name));
+                    }
                 }
             }
             // (tr2: whose borrow ended, where no clause names a
@@ -5060,6 +5108,9 @@ impl<'a> Ctx<'a> {
                     let partly = held.iter().any(|h| end.holders.iter().any(|x| x.place.name == *h && x.carried_on_some_paths));
                     push_end_plain(&mut end_lines, if partly { format!("{who} held this borrow on the paths that gave it this borrow.") }
                         else { format!("{who} held this borrow.") });
+                    if let (Some(reg), [h], Some((_, meta))) = (&self.body.claims, end.holders.as_slice(), end_lines.last_mut()) {
+                        meta.tokens.push(reg.loan(&self.body.model, b, Some(end), end.loan, BorrowClaim::Held, h.place.id().local, &h.place.name));
+                    }
                 } else if shown_held.is_empty() && !end_lines.iter().any(named) && loop_long.contains(&end.loan)
                     && before_cell.is_some_and(|c| c.lent.iter().any(|l| l.loan == end.loan && l.iterator.is_some())) {
                     // (A loan the `for` loop's iterator kept until the
@@ -5394,7 +5445,7 @@ impl<'a> Ctx<'a> {
                 // ends here: the call's return still does.)
                 told |= !matches!(why, EndWhy::Held(_));
                 reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder, why_holder: end_why_holder(why) });
-                if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
+                if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))); }
             }
             // (txp2: nor where the end's one sentence already says when,
             // `call_borrow_end_text`.)
@@ -5402,7 +5453,7 @@ impl<'a> Ctx<'a> {
                 for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
                     let Some((text, wk)) = end_why_stmt(self.body, self.table, why, end, &self.body.model.sites.places[self.place.place_ix.0 as usize].typed, b.row) else { continue };
                     reason_log.push(ReasonEntry { loan: end.loan, index, text: text.clone(), kind: wk.clone(), lu_holder: None, why_holder: None });
-                    if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { push_end_kind(&mut end_lines, text, wk); }
+                    if !end_lines.iter().map(|(l, _)| l).chain(lines.iter()).any(|l| l.contains(&text)) { end_lines.push((text, self.borrow_reason_meta(b, end, why, wk))); }
                 }
             }
         }
@@ -5474,7 +5525,25 @@ impl<'a> Ctx<'a> {
         );
         // Which path the end is on, where the row doesn't show
         // it (G3): the model's path (`EndOccurrence::path`).
-        for (text, emeta) in end_lines {
+        for (text, mut emeta) in end_lines {
+            // The loan comes from this exact end occurrence, never the
+            // other loans which happen to be drawn on the same dot.
+            if let (Some(reg), Some(l)) = (&self.body.claims, local) {
+                if !emeta.tokens.iter().any(|t| t.starts_with('@')) &&
+                    matches!(emeta.kind, StmtKind::Plain | StmtKind::HolderBorrowEnds { .. } | StmtKind::HolderStopsRef { .. }
+                        | StmtKind::HolderStopsCallerBorrow { .. } | StmtKind::LoanContinuesThroughAnother
+                        | StmtKind::CallerBorrowContinues | StmtKind::HandoffContinues | StmtKind::NoLongerBorrowed { .. }
+                        | StmtKind::LoanNoLongerRestricts { .. } | StmtKind::BorrowEndsWhenCallReturns { .. }) {
+                    let predicate = if end.reason == EndReason::LoanEnds {
+                        BorrowClaim::End
+                    } else if matches!(emeta.kind, StmtKind::HolderStopsRef { .. } | StmtKind::HolderStopsCallerBorrow { .. }) {
+                        BorrowClaim::Stops
+                    } else {
+                        BorrowClaim::Continues
+                    };
+                    emeta.loan_token(reg.loan(&self.body.model, b, Some(end), end.loan, predicate, l, n));
+                }
+            }
             // (Not on an exit's boundary, whose lines its exit's
             // words qualify: the row's own mark states it.)
             if everywhere && b.structure != "cleanup" && exit_cond.is_none() && is_own_stop(&emeta.kind) {
@@ -5688,7 +5757,13 @@ impl<'a> Ctx<'a> {
                 Some(last) => format!("{n} no longer uses its reference{to}; it was last used at L{} on this path", crate::row_space::shown_line(last)),
                 None => format!("{n} no longer uses its reference{to}"),
             };
-            let (placed, pmeta, is_panic) = on_end_path_meta(self.body, self.table, constants[0], b.row, text, LineMeta::default());
+            let mut meta = LineMeta::default();
+            if let (Some(reg),Some(l)) = (&self.body.claims,di.local) {
+                for end in &constants {
+                    meta.tokens.push(reg.loan(&self.body.model,b,Some(end),end.loan,BorrowClaim::Stops,l,n));
+                }
+            }
+            let (placed, pmeta, is_panic) = on_end_path_meta(self.body, self.table, constants[0], b.row, text, meta);
             if !has_rendered(lines, metas, &rendered_line(&placed, &pmeta)) {
                 if !pmeta.qualifiers.is_empty() && end_path_qualifier(self.body, constants[0], b.row).is_some() { path_placed.insert(lines.len()); }
                 if is_panic { panic_placed.insert(lines.len()); }

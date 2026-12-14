@@ -17,10 +17,11 @@ use rustc_borrowck::consumers::BorrowIndex;
 use rustc_middle::mir::{BasicBlock, Local, Location};
 use std::collections::BTreeSet;
 mod access;
+pub(crate) mod loans;
 mod cfg;
 pub(crate) mod stated;
 pub(crate) fn computed() -> bool {
-    std::env::var_os("RV3_CLAIMS_COMPUTED").is_none_or(|v| v == "last_use")
+    std::env::var_os("RV3_CLAIMS_COMPUTED").is_some_and(|v| v == "last_use")
 }
 pub(crate) fn enabled() -> bool {
     computed() || ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
@@ -856,8 +857,14 @@ pub struct Claim {
     pub stated: Option<Stated>,
 }
 pub mod fam1 {
-    #[derive(Debug)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum P {
+        End,
+        Stops,
+        Held,
+        Continues,
+        Origin,
+        LastHolderUse,
         LastUse,
         UsedAgain,
     }
@@ -912,7 +919,7 @@ impl Predicate {
         match self {
             Self::State(fam3::P::Restricted) => PredKind::Restriction,
             Self::State(fam3::P::Permitted) => PredKind::Permission,
-            Self::Borrow(fam1::P::LastUse)
+            Self::Borrow(fam1::P::LastUse | fam1::P::End | fam1::P::Stops | fam1::P::Origin | fam1::P::LastHolderUse)
             | Self::Transfer(fam2::P::Moved(_) | fam2::P::UnusableAfterCall)
             | Self::Drop(_)
             | Self::Staging(fam5::P::Init { .. }) => PredKind::EventAtMark,

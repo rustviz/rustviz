@@ -1690,6 +1690,7 @@ pub(super) mod tests {
             iterators: Vec::new(),
             binding_loans: BTreeMap::new(),
             loans: vec![LoanInfo {
+                trace: Default::default(),
                 place_words: Default::default(),
                 place_phrases: Default::default(),
                 borrowed_type: None, borrow_target: None,

@@ -1222,7 +1222,7 @@ const BOOK: &[Snippet] = &[
         id: "c10_06_longest",
         must_contain: &[
             // bb2[3] borrows *string2 for longest. L9 uses result.
-            "L8 This is the last use of this reference in string2.",
+            "L8 This is the last use of this reference in string2 on this path.",
             // (bkfix 2)
             "L9 result's shared borrow of string1 ends",
             "x holds an immutable reference; it can read the borrowed value",
@@ -1242,7 +1242,7 @@ const BOOK: &[Snippet] = &[
         must_not_contain: &[
             // (bkfix 2)
             "If result holds a shared borrow affecting string1",
-            "This is the last use of this reference in string2 on this path.",
+            "This is the last use of this reference in string2.",
             "string2 is the owner of the resource",
             "string2 acquires ownership of a resource",
             "string2's shared borrow of *string2 ends",

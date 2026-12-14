@@ -6,6 +6,8 @@
 //! that can unwind also finish at At, independently of the normal edge.
 //! Infinite suffixes cannot witness either answer.
 use super::*;
+#[path = "fam1.rs"]
+mod fam1;
 use holders::typed::{Mir, Step};
 use std::collections::{HashSet, VecDeque};
 use witness::{Cut, Phase};
@@ -402,6 +404,7 @@ impl Graph<'_> {
 struct State {
     // Source generation (direct aliases of &local), and value provenance
     // through temporary moves. Neither relation is transitive through calls.
+    pending: BTreeSet<u32>,
     inputs: BTreeMap<u32, u32>,
     fields: BTreeSet<(u32, usize)>,
     aliases: BTreeSet<u32>,
@@ -516,6 +519,7 @@ impl Graph<'_> {
         let m = &self.b.mir;
         let l = c.subject.binding;
         let last = c.template.starts_with("last_use");
+        let loans = if last { fam1::roots(self.b, l) } else { BTreeMap::new() };
         let moved = c.template.starts_with("moved");
         let init = c.template == "init.staged";
         let owns = c.template == "owns";
@@ -695,7 +699,8 @@ impl Graph<'_> {
                                 st.finished = true;
                             }
                             if last && st.started && !st.finished {
-                                let read = st.reads(m, at, obs.start.at, l);
+                                let read = st.reads(m, at, obs.start.at, l) || !first &&
+                                    st.pending.iter().any(|k| loans[k].contains(&at));
                                 if first != read {
                                     st.bad = Some(at);
                                     st.finished = true;
@@ -708,6 +713,7 @@ impl Graph<'_> {
                                 }
                             }
                             if !st.finished && !end && (!owns || !st.stopped) {
+                                fam1::advance(self.b, &loans, at, st);
                                 st.update(m, at, l, last, moved);
                                 if first && last {
                                     st.handoff = operand(s, "Store")
@@ -719,6 +725,7 @@ impl Graph<'_> {
                     });
                     if let Some(mut p) = prefix {
                         if phase == Phase::At {
+                            fam1::advance(self.b, &loans, at, &mut p);
                             p.update(m, at, l, last, moved);
                         }
                         states.push(p);
@@ -850,6 +857,9 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
     }
     if obs.is_empty() || c.marks.is_empty() {
         return Skip("unresolved mark");
+    }
+    if c.template.starts_with("borrow.") {
+        return fam1::judge(graph, c, obs, r, slot);
     }
     if m.names.get(&c.subject.binding).map(String::as_str) != Some(slot)
         && !(c.subject.binding <= m.args && slot == format!("(parameter {})", c.subject.binding))

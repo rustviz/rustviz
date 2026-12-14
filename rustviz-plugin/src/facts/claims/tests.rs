@@ -753,3 +753,34 @@ fn b7_drop_cuts() {
     // or other terminator between the drop and the return.
     fixture("", "takes", |f, _| exit_cuts(f, loc(2, 3), loc(3, 0), true));
 }
+
+#[test]
+fn carbon_aliases() {
+    use crate::facts::body;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rustviz-lib/tests/fixtures/text_claims/fam1_alias.rs");
+    let mut checked = 0;
+    compile(path, |tcx, f| {
+        let i = match f.func.as_str() {
+            "pending" => 7,
+            "dynamic" => 19,
+            "captured" | "future" => 10,
+            _ => return,
+        };
+        let bwf = crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local());
+        let cache = crate::expr_visitor_utils::BindingNameCache::new();
+        let mut real = body::body_facts(tcx, bwf, f.func.clone(), &cache);
+        real.cfgs = freeze(tcx, &bwf.body);
+        let at = loc(0,i);
+        let ids = real.loans_rooted_at(&PlaceId::local(Local::from_usize(2)));
+        assert!(ids.contains(&0));
+        assert_eq!(real.loan_live_after(0, at.successor_within_block()), Some(true));
+        let d = point_at(&real, at);
+        let t = &real.loan_origin(0).unwrap().trace;
+        assert!(t.uses.iter().filter(|(p,_)| p.block.index() >= 9).any(|(_, hs)| hs.iter().any(|&h| {
+            let s = real.holder_uses_loan_after(0, h, &d).unwrap();
+            !s.yes.is_empty() || !s.maybe.is_empty()
+        })), "{} {t:?}", f.func);
+        checked += 1;
+    });
+    assert_eq!(checked, 4);
+}
