@@ -20,7 +20,13 @@ enum Source {
     Next,
 }
 
-fn derived(m: &Mir, local: u32, want: Source, stack: &mut Vec<u32>) -> bool {
+fn derived(
+    m: &Mir,
+    local: u32,
+    want: Source,
+    stack: &mut Vec<u32>,
+    roots: &mut BTreeSet<u32>,
+) -> bool {
     if local == 0 || stack.contains(&local) || m.exposed.contains_key(&local) || stack.len() >= 32 {
         return false;
     }
@@ -47,6 +53,9 @@ fn derived(m: &Mir, local: u32, want: Source, stack: &mut Vec<u32>) -> bool {
     }
     stack.push(local);
     let mut found = local <= m.args;
+    if found {
+        roots.insert(local);
+    }
     let ok = m.steps.values().all(|s| {
         let Some((dst, path, _)) = &s.dest else {
             return !s.defs.contains(&local) || s.stmt.starts_with("Storage");
@@ -71,6 +80,7 @@ fn derived(m: &Mir, local: u32, want: Source, stack: &mut Vec<u32>) -> bool {
                 .values()
                 .any(|step| step.dest.as_ref().is_some_and(|d| d.0 == arg.local))
         {
+            roots.insert(arg.local);
             return true;
         }
         let next = match (want, s.operation.as_str(), arg.path.as_str()) {
@@ -85,7 +95,7 @@ fn derived(m: &Mir, local: u32, want: Source, stack: &mut Vec<u32>) -> bool {
             (Source::Iter, _, "_") if s.slice_iter => Source::Input,
             _ => return false,
         };
-        derived(m, arg.local, next, stack)
+        derived(m, arg.local, next, stack, roots)
     });
     stack.pop();
     found && ok
@@ -94,12 +104,14 @@ fn derived(m: &Mir, local: u32, want: Source, stack: &mut Vec<u32>) -> bool {
 // Start on the exact return operand. Its value must be installed in
 // _0 on this route, possibly packed into nested aggregates. Follow only
 // whole-value moves/copies and exact reborrows, never arbitrary calls.
-fn returned(g: &Graph<'_>, at: Loc, local: u32, mutable: bool) -> Option<String> {
+fn returned(g: &Graph<'_>, at: Loc, local: u32) -> Option<(bool, String)> {
     let m = &g.b.mir;
     // A folded mark can carry both the initialization and the
     // subsequent read, or both links of a reborrow chain.
-    let step = &m.steps[&at];
+    let step = m.steps.get(&at)?;
     let mut pos = at;
+    // Each pair identifies a carrier and the kind of the particular
+    // reference inside it. Packing or moving a tuple preserves that kind.
     let mut carried = BTreeSet::new();
     let initialized = step
         .dest
@@ -122,50 +134,45 @@ fn returned(g: &Graph<'_>, at: Loc, local: u32, mutable: bool) -> Option<String>
     for _ in 0..256 {
         let s = m.steps.get(&pos)?;
         if s.flag == "return" {
-            return carried.contains(&0).then(|| proof.join(" -> "));
+            let shared = carried.contains(&(0, false));
+            let mutable = carried.contains(&(0, true));
+            return (shared != mutable).then(|| (mutable, proof.join(" -> ")));
         }
-        let mut add = None;
+        let mut add = BTreeSet::new();
         if let Some((dest, path, kind)) = &s.dest {
-            let first = pos == start;
-            let takes = s.inputs.iter().any(|i| {
-                if first {
-                    if i.local != local {
-                        return false;
+            if path == "_" && !m.exposed.contains_key(dest) {
+                if pos == start && initialized {
+                    add.insert((local, kind == "mut"));
+                } else {
+                    for i in &s.inputs {
+                        for mutable in [false, true] {
+                            let source = if pos == start {
+                                i.local == local && mutable == m.mutable.contains(&local)
+                            } else {
+                                carried.contains(&(i.local, mutable))
+                            };
+                            if !source {
+                                continue;
+                            }
+                            if s.operation == "ref" && i.path == "_*" && m.refs.contains(&i.local) {
+                                // Only a fresh reborrow can downgrade &mut to &.
+                                add.insert((*dest, i.mode == "mut"));
+                            } else if i.path == "_"
+                                && (matches!(s.operation.as_str(), "use" | "aggregate" | "array")
+                                    || s.operation.starts_with("variant#"))
+                            {
+                                add.insert((*dest, mutable));
+                            }
+                        }
                     }
-                    if s.operation == "ref" {
-                        return i.path == "_*" && i.mode == if mutable { "mut" } else { "shared" };
-                    }
-                    if i.ty != if mutable { "mut" } else { "shared" } {
-                        return false;
-                    }
-                } else if !carried.contains(&i.local) {
-                    return false;
                 }
-                if s.operation == "ref" && m.refs.contains(&i.local) {
-                    return i.path == "_*" && i.mode == if mutable { "mut" } else { "shared" };
-                }
-                i.path == "_"
-                    && (matches!(s.operation.as_str(), "use" | "aggregate" | "array")
-                        || s.operation.starts_with("variant#"))
-            });
-            if first && initialized {
-                add = Some(local);
-                proof.push(format!("{} {}", fmt(pos), s.stmt));
-            } else if takes
-                && path == "_"
-                && !m.exposed.contains_key(dest)
-                && (!first
-                    || s.operation != "ref"
-                    || kind == if mutable { "mut" } else { "shared" })
-            {
-                proof.push(format!("{} {}", fmt(pos), s.stmt));
-                add = Some(*dest);
             }
-            carried.remove(dest);
+            carried.retain(|(l, _)| l != dest);
         }
-        for l in &s.defs {
-            carried.remove(l);
+        if !add.is_empty() {
+            proof.push(format!("{} {}", fmt(pos), s.stmt));
         }
+        carried.retain(|(l, _)| !s.defs.contains(l));
         carried.extend(add);
         if carried.is_empty() {
             return None;
@@ -180,6 +187,44 @@ fn returned(g: &Graph<'_>, at: Loc, local: u32, mutable: bool) -> Option<String>
         };
     }
     None
+}
+
+// A tied field of a by-value parameter does not imply that the
+// container itself stays borrowed. Nor may we pick one of several roots.
+pub(crate) struct Caller<'a> {
+    param: Option<&'a str>,
+    mutable: bool,
+    proof: String,
+}
+
+impl Caller<'_> {
+    pub(crate) fn sentence(&self) -> Option<String> {
+        let p = self.param?;
+        let kind = if self.mutable {
+            "a mutable"
+        } else {
+            "an immutable"
+        };
+        Some(format!("caller gets back {kind} reference into {p}, so {p} stays borrowed while the result is used"))
+    }
+}
+
+pub(crate) fn caller<'a>(g: &'a Graph<'_>, at: Loc, local: u32) -> Option<Caller<'a>> {
+    let m = &g.b.mir;
+    let mut roots = BTreeSet::new();
+    if !m.refs.contains(&local) || !derived(m, local, Source::Input, &mut vec![], &mut roots) {
+        return None;
+    }
+    let (mutable, proof) = returned(g, at, local)?;
+    let param = roots
+        .first()
+        .filter(|&&l| roots.len() == 1 && m.tied.contains(&(l, "_".into())))
+        .and_then(|&l| named(m, l));
+    Some(Caller {
+        param,
+        mutable,
+        proof,
+    })
 }
 
 fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) -> Option<String> {
@@ -521,15 +566,26 @@ pub(super) fn judge(
             let exclusive = format!(
                 "{noun} {slot} points to is mutably borrowed by the caller through {slot}; {slot} can't be used while the borrow is live"
             );
-            if !derived(m, l, Source::Input, &mut vec![]) {
-                return Skip("unproven parameter origin");
-            }
-            if rest == shared && !mutable
-                || mutable && (rest == exclusive || rest == format!("{shared} through {slot}"))
-            {
-                if let Some(proof) = returned(g, at, l, rest == exclusive) {
-                    return Pass(proof);
-                }
+            let Some(result) = caller(g, at, l) else {
+                return Skip("unproven parameter origin or return");
+            };
+            // The legacy restriction names the slot. It only follows
+            // from exclusivity if the slot still holds that reference.
+            let legacy = if result.mutable {
+                mutable
+                    && rest == exclusive
+                    && m.steps
+                        .values()
+                        .filter(|s| s.dest.as_ref().is_some_and(|d| d.0 == l))
+                        .count()
+                        == usize::from(l > m.args)
+            } else if mutable {
+                rest == format!("{shared} through {slot}")
+            } else {
+                rest == shared
+            };
+            if legacy || result.sentence().as_deref() == Some(rest) {
+                return Pass(result.proof);
             }
         }
         _ => (),

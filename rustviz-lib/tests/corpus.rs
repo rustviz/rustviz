@@ -34058,7 +34058,7 @@ fn reborrow_return_dot_and_arrow_1909() {
         // G4: the return arrow from the dot states the
         // reborrow; the dot states the caller's mutable reborrow through s.
         if id == "s@L2:dot:" {
-            assert!(has_note(&title, "the resource s points to is mutably borrowed by the caller through s"), "{id}: {title}");
+            assert!(has_note(&title, "the caller gets back a mutable reference into s, so s stays borrowed while the result is used"), "{id}: {title}");
         } else {
         assert!(has_note(&title, "a mutable reference to *s, reborrowed through s, is returned to the caller"), "{id}: {title}");
         }

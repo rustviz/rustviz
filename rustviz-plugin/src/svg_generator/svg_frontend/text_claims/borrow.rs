@@ -92,7 +92,32 @@ pub(super) fn bind(tokens: &[String], facts: &CrateFacts, record: &mut Value, ne
     }
 }
 
-// Retain the binding and its exact compiler type if the return path
+// Propose the tied-parameter form only from the actual operand. The
+// subject/slot still identifies the original dot (possibly a local).
+// Every contributor must independently prove the new sentence.
+pub(super) fn caller(record: &Value, checker: &crate::text_oracle::Checker) -> Option<Value> {
+    let c = &record["claims"][0];
+    if c["template"] != "borrow.caller" {
+        return None;
+    }
+    let words = checker.caller_sentence(
+        c["body"].as_u64()? as u32,
+        c["subject"]["binding"].as_u64()? as u32,
+        c["witness"].as_str()?,
+    )?;
+    let mut alt = record.clone();
+    let text = record["text"].as_str()?;
+    let lead = if text.starts_with("the ") {
+        "the"
+    } else {
+        "The"
+    };
+    let end = if text.ends_with('.') { "." } else { "" };
+    alt["text"] = json!(format!("{lead} {words}{end}"));
+    checked(alt, checker)
+}
+
+// Retain the binding and its compiler-proven type if the return path
 // or source lifetime could not be established. Check the replacement
 // before splicing it into the carrier. Type is invariant under aliasing.
 pub(super) fn narrower(record: &Value, checker: &crate::text_oracle::Checker) -> Option<Value> {
@@ -121,6 +146,10 @@ pub(super) fn narrower(record: &Value, checker: &crate::text_oracle::Checker) ->
         c["template"] = json!("borrow.type");
         c["predicate"] = json!("Borrow(Type)");
     }
+    checked(alt, checker)
+}
+
+fn checked(mut alt: Value, checker: &crate::text_oracle::Checker) -> Option<Value> {
     checker.check(&mut alt);
     alt["claims"]
         .as_array()?

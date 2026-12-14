@@ -396,15 +396,37 @@ fn says_shared(lc: &str) -> bool {
     any(lc, &["immutabl", "shared", "read-only", "read only"])
 }
 
+// LEND.R3 can express the restriction through the returned reference.
+// Require the kind and the duration for that same input together.
+fn caller_restriction(lc: &str, prefix: &str) -> bool {
+    lc.split_once(prefix).and_then(|(_, tail)| tail.split_once(", so ")).is_some_and(|(param, rest)| {
+        !param.is_empty() && rest.strip_prefix(param)
+            .is_some_and(|s| s.starts_with(" stays borrowed while the result is used"))
+    })
+}
+
+#[test]
+fn cov2fix_caller_restriction() {
+    let shared = "the caller gets back an immutable reference into x, so x stays borrowed while the result is used.";
+    let exclusive = shared.replace("an immutable", "a mutable");
+    assert!(usable(shared, "readonly"));
+    assert!(!usable(shared, "unusable"));
+    assert!(usable(&exclusive, "unusable"));
+    assert!(!usable(&exclusive, "readonly"));
+    assert!(!usable(&shared.replace("so x", "so y"), "readonly"));
+}
+
 fn usable(lc: &str, how: &str) -> bool {
     match how {
         "full" => any(lc, &["owner", "owns", "holds", "usable", "can be used", "can read", "acquires", "value", "resource"]),
-        "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
+        "readonly" => caller_restriction(lc, "the caller gets back an immutable reference into ")
+            || any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
             "can't be changed", "can't be written", "can't be mutated", "cannot be modified",
             // (K7, lfH: a two-phase reservation's stroke, now drawn read-only:
             // "until that call starts, v can still be read, but not changed".)
             "can still be read, but not changed", "is reserved for a mutable borrow, so you can't change or move"]),
-        "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
+        "unusable" => caller_restriction(lc, "the caller gets back a mutable reference into ")
+            || any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access", "prevents using"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
         "moved" => any(lc, &["was moved", "moved out", "already moved", "has been moved"]),

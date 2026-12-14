@@ -17,6 +17,12 @@ impl<'a> Checker<'a> {
                 .collect(),
         )
     }
+    pub fn caller_sentence(&self, body: u32, local: u32, point: &str) -> Option<String> {
+        let obs = witness::parse(point)?;
+        let [o] = obs.as_slice() else { return None };
+        paths::borrowing::caller(self.0.get(&body)?, o.start.at, local)?.sentence()
+    }
+
     pub fn reference_type(&self, body: u32, local: u32) -> Option<&str> {
         self.0
             .get(&body)?

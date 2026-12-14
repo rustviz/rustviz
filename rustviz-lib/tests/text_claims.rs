@@ -1003,7 +1003,8 @@ fn cov2_book_returns_a_slice_element() {
     // _2 initially borrows (*_1)[0]. The only other assignment
     // reborrows the Some payload of the slice iterator's next().
     let rv = contract_fixture!("book/c10_01_largest_generic");
-    let words = "The value largest points to is immutably borrowed by the caller.";
+    let words = "The caller gets back an immutable reference into list, so list stays borrowed while the result is used.";
+    assert!(rv["timeline_panel"].as_str().unwrap().contains(words));
     assert!(rv["facts"]["text_claims"]["records"]
         .as_array()
         .unwrap()
@@ -1028,7 +1029,7 @@ fn cov2_returned_fields() {
         assert!(checked_borrow(
             &rv,
             "borrow.caller",
-            &format!("The value {arg} points to is immutably borrowed by the caller")
+            &format!("The caller gets back an immutable reference into {arg}, so {arg} stays borrowed while the result is used")
         ));
     }
 }
@@ -1126,4 +1127,36 @@ fn cov2_staged_field() {
         assert!(records.iter().any(|r| r["ordinal"] == ordinal && r["text"] == text
             && r["claims"][0]["oracle"] == "pass"));
     }
+}
+
+#[test]
+fn cov2fix_static_callable_types() {
+    // E0308 for both substitutions. The displayed elisions would bind
+    // the input for every lifetime, but these callables require 'static.
+    let rv = render(include_str!("fixtures/text_claims/cov2_returns.rs"), true, false, false);
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    for name in ["pointer", "object"] {
+        assert!(records.iter().any(|r| r["claims"][0]["function"] == name
+            && r["claims"][0]["template"] == "borrow.parameter"));
+        assert!(records.iter().any(|r| r["claims"][0]["function"] == name
+            && r["claims"][0]["template"] == "borrow.type"
+            && r["claims"][0]["oracle"] == "pass"
+            && r["text"] == "The type of x is an immutable reference."));
+    }
+    let svg = rv["timeline_panel"].as_str().unwrap();
+    for erased in ["&amp;amp;fn(", "&amp;amp;dyn std::ops::Fn("] {
+        assert!(!svg.contains(&format!("The type of x is {erased}")));
+    }
+}
+
+#[test]
+fn cov2fix_parameter_origin() {
+    // The shadowing local x₂ copies y. Both parameters have lifetime 'a.
+    let rv = contract_fixture!("borrow_wording_review_1909");
+    assert!(checked_borrow(&rv, "borrow.caller",
+        "The caller gets back an immutable reference into y, so y stays borrowed while the result is used"));
+    // Either list[0] or other can supply best. Neither alone is proven.
+    let rv = contract_fixture!("bk1_book_pass");
+    assert!(checked_borrow(&rv, "borrow.caller",
+        "The value best points to is immutably borrowed by the caller"));
 }

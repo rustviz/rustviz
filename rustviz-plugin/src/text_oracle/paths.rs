@@ -9,7 +9,7 @@ use super::*;
 #[path = "fam1.rs"]
 mod fam1;
 #[path = "borrowing.rs"]
-mod borrowing;
+pub(super) mod borrowing;
 #[path = "range.rs"]
 mod range;
 #[path = "owner.rs"]

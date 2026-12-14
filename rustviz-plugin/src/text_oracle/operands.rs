@@ -289,6 +289,14 @@ pub fn operands<'tcx>(
     }
     for (l, d) in body.local_decls.iter_enumerated() {
         if let ty::Ref(_, target, mutability) = d.ty.kind() {
+            // Printing an erased callable can silently introduce a
+            // higher-ranked input (e.g. fn(&'static T) becomes fn(&T)).
+            // The MIR of locals need not retain the original regions.
+            // Keep the reference kind, but omit the unsafe spelling.
+            let callable = target.walk().filter_map(|a| a.as_type()).any(|t| {
+                matches!(t.kind(), ty::FnPtr(..) | ty::Dynamic(..))
+                    && t.walk().any(|a| a.as_region().is_some())
+            });
             let ty = tcx.erase_and_anonymize_regions(*target);
             let resource = ty.needs_drop(tcx, body.typing_env(tcx))
                 && (!ty.has_non_region_param() || ty.ty_adt_def().is_some_and(|a| a.has_dtor(tcx)));
@@ -298,7 +306,11 @@ pub fn operands<'tcx>(
                 l.index(),
                 mutability.is_mut() as u8,
                 resource as u8,
-                tcx.erase_and_anonymize_regions(d.ty)
+                if callable {
+                    if mutability.is_mut() { "a mutable reference".into() } else { "an immutable reference".into() }
+                } else {
+                    tcx.erase_and_anonymize_regions(d.ty).to_string()
+                }
             )
             .unwrap();
         }

@@ -1139,6 +1139,7 @@ const BOOK: &[Snippet] = &[
     Snippet {
         id: "c10_01_largest_generic",
         must_contain: &[
+            "L8 The caller gets back an immutable reference into list, so list stays borrowed while the result is used.",
             // (bkfix2 5: one lead-in for the mark; no path inside the if body)
             "L6 If item &gt; largest is false:",
             "L6 A reference here is no longer used, but the borrow goes on through another reference.",
@@ -1164,6 +1165,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "the resource list points to is immutably borrowed by largest"
         ],
         must_not_contain: &[
+            "The value largest points to is immutably borrowed by the caller.",
             // (bkfix2 5)
             "L6 If item &gt; largest is false: A reference here",
             "L6 If item &gt; largest is false: item was last used",

@@ -145,16 +145,20 @@ pub(super) fn apply(
         let Some([a, b]) = bounds(&records[i]["range"]) else {
             continue;
         };
-        let Some((template, words)) = fallback(&records[i]) else {
-            continue;
-        };
-        let template = template.to_owned();
-        let alt = borrow::narrower(&records[i], checker);
-        let words = alt
-            .as_ref()
-            .and_then(|r| r["text"].as_str())
-            .map(str::to_owned)
-            .unwrap_or(words);
+        let (fallback_template, words, alt) =
+            if let Some(alt) = borrow::caller(&records[i], checker) {
+                (None, alt["text"].as_str()?.to_owned(), Some(alt))
+            } else if let Some((template, words)) = fallback(&records[i]) {
+                let alt = borrow::narrower(&records[i], checker);
+                let words = alt
+                    .as_ref()
+                    .and_then(|r| r["text"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or(words);
+                (Some(template.to_owned()), words, alt)
+            } else {
+                continue;
+            };
         let old = result.as_deref().unwrap_or(xml);
         let mut expected = raw(old);
         if expected.get(a..b) != records[i]["text"].as_str() {
@@ -163,7 +167,7 @@ pub(super) fn apply(
         changes.push((
             expected[a..b].to_string(),
             words.clone(),
-            template == "borrow.caller",
+            fallback_template.as_deref() == Some("borrow.caller"),
         ));
         expected.replace_range(a..b, &words);
         let new = splice(old, [a, b], &words);
@@ -184,7 +188,9 @@ pub(super) fn apply(
         };
         for r in records.iter_mut() {
             if bounds(&r["range"]) == Some([a, b]) {
-                r["fallback"] = json!(template);
+                if let Some(template) = &fallback_template {
+                    r["fallback"] = json!(template);
+                }
                 if let Some(alt) = &alt {
                     r["claims"] = alt["claims"].clone();
                     r["slots"] = alt["slots"].clone();
@@ -195,9 +201,9 @@ pub(super) fn apply(
                 r["range"] = json!([a, a + words.len()]);
                 r["text"] = json!(words);
                 for s in r["slots"].as_array_mut().unwrap() {
-                    s["range"] = json!(
-                        locate(&words, s["text"].as_str().unwrap()).map(|[x, y]| [x + a, y + a])
-                    );
+                    s["range"] =
+                        json!(locate(&words, s["text"].as_str().unwrap())
+                            .map(|[x, y]| [x + a, y + a]));
                 }
                 continue;
             } else if let Some([x, y]) = bounds(&r["range"]) {

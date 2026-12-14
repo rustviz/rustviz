@@ -1299,3 +1299,63 @@ fn identity_rejects_unproved_reads() {
         }
     }
 }
+
+// These are deliberately injected statements. Test the independent checker
+// even if the renderer would never offer a particular spelling.
+fn check_return_claim(name: &str, at: &str, local: u32, slot: &str, pred: &str, words: &str, expected: bool) {
+    let src = include_str!("../../fixtures/text_claims/cov2_returns.rs");
+    let bodies = holders::nll_bodies(src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == name).unwrap();
+    let mut v = record(b.mir.id.unwrap(), name, local, slot, at, "yes");
+    let r = &mut v["records"][0];
+    r["text"] = json!(words);
+    r["range"] = json!([0, words.len()]);
+    let c = &mut r["claims"][0];
+    let tpl = format!("borrow.{}", pred.to_ascii_lowercase());
+    c["marks"] = json!([format!("Operand({at})")]);
+    c["template"] = json!(tpl);
+    c["predicate"] = json!(format!("Borrow({pred})"));
+    let result = run(src, &v, &panel(&v).replace('&', "&amp;")).unwrap();
+    let count = &result.counts[&tpl];
+    eprintln!("{name} {at} {words} tested {} failed {} {:?}", count.tested, count.failed, count.skips);
+    assert_eq!(count.tested > count.failed, expected, "{name} {words}");
+}
+
+#[test]
+fn cov2fix_nested_pointer() {
+    check_return_claim("pointer", "bb0[0]", 1, "x", "Type", "The type of x is &fn(&i32).", false);
+}
+
+#[test]
+fn cov2fix_nested_object() {
+    check_return_claim("object", "bb0[0]", 1, "x", "Type",
+        "The type of x is &dyn std::ops::Fn(&i32) -> &i32.", false);
+}
+
+#[test]
+fn cov2fix_tuple_move() {
+    // The return slot receives (r,) intact. Only downgrade forms &*r.
+    let exclusive = "The value r points to is mutably borrowed by the caller through r; r can't be used while the borrow is live.";
+    let shared = "The value r points to is immutably borrowed by the caller through r.";
+    for (name, mutable) in [("pack", true), ("downgrade", false)] {
+        for (words, expected) in [(exclusive, mutable), (shared, !mutable)] {
+            check_return_claim(name, "bb0[1]", 2, "r", "Caller", words, expected);
+        }
+    }
+}
+
+#[test]
+fn cov2fix_reassigned_argument() {
+    // bb0[2] borrows *_1. The second tuple operand replaces _1 and reads *_1.
+    check_return_claim("rep", "bb0[2]", 1, "x", "Caller",
+        "The value x points to is mutably borrowed by the caller through x; x can't be used while the borrow is live.", false);
+}
+
+#[test]
+fn cov2fix_unique_parameter() {
+    for (param, kind, expected) in [("x", "a mutable", true), ("r", "a mutable", false), ("x", "an immutable", false)] {
+        check_return_claim("pack", "bb0[1]", 2, "r", "Caller", &format!(
+            "The caller gets back {kind} reference into {param}, so {param} stays borrowed while the result is used."
+        ), expected);
+    }
+}
