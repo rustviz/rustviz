@@ -90,130 +90,7 @@ fn fixture(path: &str, name: &str, mut check: impl FnMut(&BodyFacts, &Accesses) 
     });
     assert!(found, "missing body {name}");
 }
-#[derive(Default)]
-struct Access {
-    stores: BTreeSet<(Local, Vec<usize>)>,
-    fields: BTreeSet<(Local, Vec<usize>)>,
-    call: bool,
-    reads: BTreeSet<Local>,
-    write: Option<Local>,
-    outputs: BTreeSet<Local>,
-    dead: Option<Local>,
-    address: Option<Local>,
-}
-type Accesses = BTreeMap<Location, Access>;
-impl<'tcx> Visitor<'tcx> for Access {
-    fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
-        if matches!(cx, PlaceContext::MutatingUse(mir::visit::MutatingUseContext::AsmOutput)) {
-            self.outputs.extend(p.as_local());
-        }
-        if cx.is_use() && !cx.is_drop() {
-            let fields: Option<Vec<_>> = p
-                .projection
-                .iter()
-                .map(|e| match e {
-                    mir::ProjectionElem::Field(f, _) => Some(f.index()),
-                    _ => None,
-                })
-                .collect();
-            if let Some(path) = fields {
-                let set = if cx.is_place_assignment() { &mut self.stores } else { &mut self.fields };
-                set.insert((p.local, path));
-            }
-        }
-        self.super_place(p, cx, at)
-    }
-    fn visit_local(&mut self, l: Local, cx: PlaceContext, _: Location) {
-        if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
-            self.reads.insert(l);
-        }
-    }
-}
-fn accesses(body: &mir::Body<'_>) -> Accesses {
-    let mut map = Accesses::new();
-    for (bb, b) in body.basic_blocks.iter_enumerated() {
-        for (i, s) in b.statements.iter().enumerate() {
-            let at = loc(bb.index(), i);
-            let e = map.entry(at).or_default();
-            match &s.kind {
-                St::Assign(a) => {
-                    e.visit_statement(s, at);
-                    e.write = a.0.as_local();
-                    if let mir::Rvalue::Ref(_, _, p) = a.1 {
-                        e.address = p.as_local()
-                    }
-                }
-                St::StorageDead(l) | St::StorageLive(l) => e.dead = Some(*l),
-                St::SetDiscriminant { place, .. } => e.dead = place.as_local(),
-                St::Intrinsic(_) => e.visit_statement(s, at),
-                _ => {}
-            }
-        }
-        let at = body.terminator_loc(bb);
-        let e = map.entry(at).or_default();
-        e.visit_terminator(b.terminator(), at);
-        e.call = matches!(b.terminator().kind, Term::InlineAsm { .. });
-        if let Term::Call { destination, .. } = b.terminator().kind {
-            e.call = true;
-            e.write = destination.as_local()
-        }
-    }
-    map
-}
-/// Does this local have another MIR read before replacement or storage
-/// death? Also track direct holders of &local (C2205). No transitive
-/// alias, drop glue, or loan-liveness claims.
-struct Used<'a>(&'a Accesses, Local);
-impl Monitor for Used<'_> {
-    type S = (BTreeSet<Local>, Option<(Location, bool)>);
-    fn needs_via(&self, s: &Self::S) -> bool {
-        s.1.is_some()
-    }
-    fn init(&self) -> Self::S {
-        (BTreeSet::new(), None)
-    }
-    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
-        let Cut::At(at) = cut else {
-            return Step::Continue(s.clone());
-        };
-        let mut aliases = s.0.clone();
-        // Call destinations are written only on the return edge.
-        if let Some((prev, active)) = s.1 {
-            if matches!(via, Some((_, Normal | Asm(_)))) {
-                let a = &self.0[&prev];
-                for l in a.write.into_iter().chain(a.outputs.iter().copied()) {
-                    if active && l == self.1 {
-                        return Step::No;
-                    }
-                    aliases.remove(&l);
-                }
-            }
-        }
-        let e = &self.0[&at];
-        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(&aliases)) {
-            return Step::Yes;
-        }
-        if e.call {
-            return Step::Continue((
-                aliases,
-                (e.write.is_some() || !e.outputs.is_empty()).then_some((at, ph != Phase::Before)),
-            ));
-        }
-        if let Some(l) = e.write.or(e.dead) {
-            if l == self.1 && ph != Phase::Before {
-                return Step::No;
-            }
-            aliases.remove(&l);
-            if e.address == Some(self.1) {
-                aliases.insert(l);
-            }
-        }
-        Step::Continue((aliases, None))
-    }
-    fn at_end(&self, _: &Self::S) -> bool {
-        false
-    }
-}
+use super::access::{accesses, Access, Accesses, Used};
 /// Direct field reads additionally distinguish p.0 from p.1. The
 /// independent oracle checks prefix overlap, including a whole-place read.
 struct FieldUse<'a>(&'a Accesses, Local, &'a [usize]);
@@ -664,3 +541,148 @@ mod round5;
 mod round6;
 mod round7;
 mod traces;
+
+/// Count actual model runs, including ones without a representable MarkRef.
+/// Same candidate set as differential::marks, with origin pairs for diagnosis.
+#[test]
+#[ignore]
+fn stroke_inventory() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files = vec![];
+    for entry in dir.read_dir().unwrap() {
+        let p = entry.unwrap().path();
+        if p.is_dir() {
+            files.extend(p.read_dir().unwrap().map(|e| e.unwrap().path()));
+        } else {
+            files.push(p);
+        }
+    }
+    files.retain(|p| p.extension().is_some_and(|e| e == "rs"));
+    files.sort();
+    eprintln!("inputs {}", files.len());
+    for path in files {
+        compile(path.clone(), |tcx, f| {
+            let m = review::model(tcx, f);
+            let origin = |id: Option<SiteId>| match id.map(|s| &m.sites.get(s).origin) {
+                Some(SiteOrigin::Derived { rule, .. }) => *rule,
+                Some(SiteOrigin::Structural { what, .. }) => *what,
+                Some(SiteOrigin::Control { role, .. }) => *role,
+                Some(SiteOrigin::Mir { .. }) => "mir",
+                Some(SiteOrigin::Effect { .. }) => "effect",
+                Some(SiteOrigin::Terminal { .. }) => "terminal",
+                Some(SiteOrigin::Point { .. }) => "point",
+                None => "missing",
+            };
+            for (i, l) in m.places.values().flat_map(|p| p.plan.lanes.values()).enumerate() {
+                for run in &l.spans {
+                    let (a, b) = (run.sites.from, run.sites.to);
+                    let w =
+                        a.zip(b).map(|(from, to)| witness(&m, MarkRef::Stroke { lane: LaneId(i as u32), from, to }).1);
+                    let ok = w.is_some_and(|w| !matches!(w, MarkWitness::Union(ref xs) if xs.is_empty()));
+                    eprintln!(
+                        "run {} {} {} {} {} {i} {a:?} {b:?}",
+                        origin(a),
+                        origin(b),
+                        ok,
+                        path.strip_prefix(&dir).unwrap().display(),
+                        f.func
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn parameter_stroke() {
+    round3::model("takes", |_, m| {
+        let run = &m.places.values().flat_map(|p| p.plan.lanes.values()).next().unwrap().spans[0];
+        let (from, to) = (run.sites.from.unwrap(), run.sites.to.unwrap());
+        assert!(matches!(m.sites.get(from).origin, SiteOrigin::Structural { what: "fn_entry", .. }));
+        assert_eq!(
+            witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
+            MarkWitness::Span { from: vec![Cut::Before(loc(0, 0))], to: vec![Cut::Before(loc(2, 3))] }
+        );
+    });
+}
+#[test]
+fn function_end_stroke() {
+    round3::model("takes", |_, m| {
+        let run = &m.places.values().flat_map(|p| p.plan.lanes.values()).next().unwrap().spans[0];
+        let (from, to) = (run.sites.from.unwrap(), run.sites.to.unwrap());
+        // Substitute the structural end carrier for the real drop site.
+        m.sites.sites[to.0 as usize].origin = SiteOrigin::Structural { what: "fn_exit", effect: None };
+        assert_eq!(
+            witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
+            MarkWitness::Span { from: vec![Cut::Before(loc(0, 0))], to: vec![Cut::Before(loc(3, 0))] }
+        );
+    });
+}
+#[test]
+fn post_join_stroke() {
+    round3::model("after_join", |_, m| {
+        // The two arms both jump to bb5. Exercise the arrival carrier of
+        // the input cell there, even when the planner coalesces the run.
+        let l = m.places.values().flat_map(|p| p.plan.lanes.values()).next().unwrap();
+        let src = m.sites.get(l.spans[0].sites.from.unwrap());
+        let (place, route, row) = (src.place, src.route, src.preferred_row);
+        let point = m.sites.site(
+            place,
+            SiteOrigin::Point { point: SegmentPoint::Before(loc(5, 0)), why: "join" },
+            route,
+            row,
+            None,
+            None,
+            vec![],
+        );
+        let from = m.sites.derived(place, "arrival", Some(point), route, row);
+        let run = &mut m.places.values_mut().flat_map(|p| p.plan.lanes.values_mut()).next().unwrap().spans[0];
+        run.sites.from = Some(from);
+        let to = run.sites.to.unwrap();
+        assert_eq!(
+            witness(m, MarkRef::Stroke { lane: LaneId(0), from, to }).1,
+            MarkWitness::Span { from: vec![Cut::Before(loc(5, 0))], to: vec![Cut::Before(loc(7, 3))] }
+        );
+    });
+}
+#[test]
+fn post_loop_stroke() {
+    let mut found = false;
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/branch_holder_1435.rs"), |tcx, f| {
+        if f.func != "loop_breaks" {
+            return;
+        }
+        let m = review::model(tcx, f);
+        for (i, l) in m.places.values().flat_map(|p| p.plan.lanes.values()).enumerate() {
+            for run in &l.spans {
+                let (Some(from), Some(to)) = (run.sites.from, run.sites.to) else { continue };
+                let SiteOrigin::Derived { rule: "resumed", of: Some(src) } = m.sites.get(from).origin else { continue };
+                eprintln!("source {:?} dest {:?}", m.sites.get(src).origin, m.sites.get(to).origin);
+                let w = witness(&m, MarkRef::Stroke { lane: LaneId(i as u32), from, to }).1;
+                assert!(
+                    matches!(w,MarkWitness::LaneSpan{from:Cut::OnEdge(a,b),to:Cut::Before(c),..} if (a,b,c)==(loc(6,0),loc(6,1),loc(6,5))),
+                    "{w:?}"
+                );
+                found = true;
+            }
+        }
+    });
+    assert!(found);
+}
+
+#[test]
+fn render_meter_is_shared() {
+    fixture("", "join", |f, _| {
+        let meter = solver::Meter::new(3);
+        for cfg in f.cfgs.iter().flatten() {
+            meter.bind(cfg);
+        }
+        for view in [View::Runtime, View::Borrowck] {
+            let d = Domain { view, ..point_at(f, loc(0, 0)) };
+            let s = solve(f, &d, &Hit(loc(0, 0), Phase::Inside), Budget::default());
+            assert_eq!(s.unknown, BitSet::from([0]));
+            assert_eq!(s.cutoffs, 1);
+            assert_eq!(meter.remaining(), 0);
+        }
+    })
+}

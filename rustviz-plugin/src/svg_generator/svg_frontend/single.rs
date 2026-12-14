@@ -79,7 +79,10 @@ pub(crate) enum DerefTarget {
     Indirect,
 }
 
+use crate::facts::claims::stated::{Registry, Request as ClaimRequest, Template as ClaimTemplate};
+use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
+    pub(crate) claims: Option<Registry>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
     pub function: FunctionStart,
@@ -141,7 +144,8 @@ pub(crate) struct SingleBody {
     /// written, and what the value is in the operand's type ("Ok value");
     /// D42: and the call the operand is, as its logo names it (`parse` of
     /// `s.parse::<i32>()?`), when it is one.
-    pub try_payloads: BTreeMap<rustc_middle::mir::Local, (String, &'static str, Option<String>, Option<Location>, bool)>,
+    pub try_payloads:
+        BTreeMap<rustc_middle::mir::Local, (String, &'static str, Option<String>, Option<Location>, bool)>,
     /// tr3: each `Deref::deref` / `DerefMut::deref_mut` call in the MIR
     /// (a deref coercion, an implicit or written dereference), by its
     /// location (`bb3[4]`): whether it is `DerefMut`, and the type its
@@ -2405,7 +2409,17 @@ fn stroke_across(strokes: &[PendingStroke], hash: u64, row: usize, paths: &Strok
 /// rows than `row` names the line, "At L<n>: …", unless the statement names
 /// it already.
 #[allow(clippy::too_many_arguments)]
-fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: usize, text: &str, clauses: &[Clause], tokens: &[String], contract_enabled: bool, paths: &StrokePaths) -> bool {
+fn add_stroke_note(
+    strokes: &mut [PendingStroke],
+    hash: u64,
+    row: usize,
+    line: usize,
+    text: &str,
+    clauses: &[Clause],
+    tokens: &[String],
+    contract_enabled: bool,
+    paths: &StrokePaths,
+) -> bool {
     let Some((owner_key, is_member, _, target)) = best_stroke_across(strokes, hash, row, paths) else { return false };
     let (kind, state_key, rows, sites) = match target {
         StrokeTarget::Line(idx) => {
@@ -2426,11 +2440,25 @@ fn add_stroke_note(strokes: &mut [PendingStroke], hash: u64, row: usize, line: u
     let full_note = format_one(text);
     let full_cap = upper_first(&full_note);
     // (S5: each clause as it goes into the title, with what it states.)
-    let segs: Vec<crate::svg_generator::svg_frontend::statement::Seg> = if tokens.is_empty() { Vec::new() } else {
+    let segs: Vec<crate::svg_generator::svg_frontend::statement::Seg> = if tokens.is_empty()
+        && !crate::facts::claims::enabled()
+    {
+        Vec::new()
+    } else {
         let texts: Vec<String> = if clauses.len() > 1 {
             clauses.iter().enumerate().map(|(k, c)| if k == 0 { upper_first(&format_one(&c.text)) } else { upper_first(c.text.trim()) }).collect()
         } else { vec![full_cap.clone()] };
-        texts.into_iter().map(|text| crate::svg_generator::svg_frontend::statement::Seg { tokens: tokens.to_vec(), qualifier: String::new(), text }).collect()
+        texts
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let mut tokens: Vec<_> = tokens.iter().filter(|t| i == 0 || !t.starts_with('@')).cloned().collect();
+                if let Some(c) = clauses.get(i) {
+                    tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
+                }
+                crate::svg_generator::svg_frontend::statement::Seg { tokens, qualifier: String::new(), text }
+            })
+            .collect()
     };
     let append = |title: &mut String| {
         if clauses.len() > 1 {
@@ -2790,9 +2818,13 @@ pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_spa
 /// several MIR locals, which the model binds exactly).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn single_body<'tcx>(
-    tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
-    bwf: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &crate::facts::BodyFacts,
-    table: &StateTable, def_id: rustc_span::def_id::LocalDefId, fn_line: usize,
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    body: &rustc_middle::mir::Body<'tcx>,
+    bwf: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
+    facts: &crate::facts::BodyFacts,
+    table: &StateTable,
+    def_id: rustc_span::def_id::LocalDefId,
+    fn_line: usize,
     shared: &[(String, Vec<PlaceId>)],
     bindings: &crate::expr_visitor_utils::BindingNameCache,
 ) -> SingleBody {
@@ -2806,6 +2838,7 @@ pub(crate) fn single_body<'tcx>(
     let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
     let required = facts.required_arms(body);
     let mut out = SingleBody {
+        claims: Registry::new(body),
         drops: scope::DropFacts::new(tcx, body, facts, &model),
         fn_line,
         function,
@@ -3573,11 +3606,31 @@ impl LineMeta {
     fn qual(q: PathQualifier) -> Self { Self { qualifiers: vec![q], ..Default::default() } }
     fn trailing() -> Self { Self { trailing_note: true, ..Default::default() } }
     fn acquire(a: AcquireKind) -> Self { Self { acquire_kind: Some(a), ..Default::default() } }
+    fn absorb_claims(&mut self, other: &Self) {
+        for t in other.tokens.iter().filter(|t| t.starts_with('@')) {
+            if !self.tokens.contains(t) {
+                self.tokens.push(t.clone());
+            }
+        }
+        for c in &other.clauses {
+            if self.clauses.is_empty() {
+                self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
+            } else {
+                crate::svg_generator::svg_frontend::statement::carry_claims(&mut self.clauses, c);
+            }
+        }
+    }
     fn flatten_into(&mut self, line: &mut String, new_line: String) {
         *line = new_line;
         self.qualifiers.clear();
         self.leg_qualifier = false;
         self.path_led = None;
+        for c in &self.clauses {
+            self.tokens.extend(c.tokens.0.iter().filter(|t| t.starts_with('@')).cloned());
+        }
+        if self.tokens.iter().any(|t| t.starts_with('@')) {
+            self.tokens.push("@flattened".into());
+        }
         self.clauses.clear();
         self.kind = StmtKind::Plain;
         self.acquire_kind = None;
@@ -3587,7 +3640,14 @@ impl LineMeta {
 fn line_to_statement(text: &str, meta: &LineMeta, bullet: bool) -> Statement {
     let mut clauses = if !meta.clauses.is_empty() { meta.clauses.clone() } else { vec![Clause::new(text)] };
     // (S5: the line's tokens go on each of its clauses that has none of its own.)
-    for c in clauses.iter_mut().filter(|c| c.tokens.0.is_empty()) { c.tokens.0 = meta.tokens.clone(); }
+    for c in &mut clauses {
+        if c.tokens.0.iter().all(|t| t.starts_with('@')) {
+            c.tokens.0.extend(meta.tokens.iter().filter(|t| !t.starts_with('@')).cloned());
+        }
+    }
+    if let Some(c) = clauses.first_mut() {
+        c.tokens.0.extend(meta.tokens.iter().filter(|t| t.starts_with('@')).cloned());
+    }
     let mut kind = meta.kind.clone();
     kind.normalize_display();
     Statement { bullet, panic_leg: meta.panic_leg, qualifiers: meta.qualifiers.clone(), leg_qualifier: meta.leg_qualifier, depending_on_path: meta.depending_on_path, kind, clauses,
@@ -3675,15 +3735,28 @@ impl DotEntry {
         let rendered = rendered_line(&line, &meta);
         if let Some(kind) = &meta.acquire_kind {
             let same_q = |m: &LineMeta| m.qualifiers == meta.qualifiers && m.leg_qualifier == meta.leg_qualifier;
-            if matches!(kind, AcquireKind::Plain { .. }) && self.metas.iter().any(|m| same_q(m) && m.acquire_kind.as_ref().is_some_and(|r| r.subsumes(kind))) { return; }
+            if matches!(kind, AcquireKind::Plain { .. }) {
+                if let Some(m) = self.metas.iter_mut().find(|m| same_q(m) && m.acquire_kind.as_ref().is_some_and(|r| r.subsumes(kind))) {
+                    m.absorb_claims(&meta);
+                    return;
+                }
+            }
             if matches!(kind, AcquireKind::Reassign { .. }) {
                 if let Some(at) = self.metas.iter().position(|m| same_q(m) && m.acquire_kind.as_ref().is_some_and(|a| kind.subsumes(a))) {
-                    if !self.lines.iter().zip(&self.metas).any(|(l, m)| rendered_line(l, m) == rendered) { self.lines[at] = line; self.metas[at] = meta; }
+                    if let Some(i) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
+                        self.metas[i].absorb_claims(&meta);
+                    } else {
+                        let mut meta = meta;
+                        meta.absorb_claims(&self.metas[at]);
+                        self.lines[at] = line;
+                        self.metas[at] = meta;
+                    }
                     return;
                 }
             }
         }
         if let Some(pos) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
+            self.metas[pos].absorb_claims(&meta);
             if let Some(k) = key {
                 if self.keys.get(pos).copied().flatten() != Some(k) && !self.metas[pos].extra_keys.contains(&k) {
                     self.metas[pos].extra_keys.push(k);
@@ -3700,13 +3773,21 @@ impl DotEntry {
     /// each lent, last used and ended): each is stated, qualified by
     /// where its borrow is written, keyed by loan id, never merged by
     /// text. `position` names a loan's source position.
-    fn add_loan_line(&mut self, line: String, key: Option<LineKey>, mut meta: LineMeta, loans: &BTreeSet<usize>, position: &dyn Fn(usize) -> Option<String>,
-        same_holders: &dyn Fn(&BTreeSet<usize>, &BTreeSet<usize>) -> bool) {
+    fn add_loan_line(
+        &mut self,
+        line: String,
+        key: Option<LineKey>,
+        mut meta: LineMeta,
+        loans: &BTreeSet<usize>,
+        position: &dyn Fn(usize) -> Option<String>,
+        same_holders: &dyn Fn(&BTreeSet<usize>, &BTreeSet<usize>) -> bool,
+    ) {
         let rendered = rendered_line(&line, &meta);
         let label = |set: &BTreeSet<usize>| set.iter().next().and_then(|&l| position(l));
         let same: Vec<usize> = (0..self.loan_lines.len()).filter(|&i| self.loan_lines[i].0 == rendered).collect();
         if same.is_empty() {
             if let Some(pos) = self.lines.iter().zip(&self.metas).position(|(l, m)| rendered_line(l, m) == rendered) {
+                self.metas[pos].absorb_claims(&meta);
                 if let Some(k) = key {
                     if self.keys.get(pos).copied().flatten() != Some(k) && !self.metas[pos].extra_keys.contains(&k) {
                         self.metas[pos].extra_keys.push(k);
@@ -4061,14 +4142,19 @@ fn absorb_tokens(into: &mut Vec<String>, from: &[String]) {
 }
 
 /// S4: merge a single dot's ordered, structured lines via `statement::serialize_tooltip_tagged`.
-fn merge_single_dot_lines(lines: Vec<(String, LineMeta)>, notes: &[titles::DotNote], note_tokens: &[String], dead: bool) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Seg>) {
+fn merge_single_dot_lines(
+    lines: Vec<(String, LineMeta)>,
+    notes: &[titles::DotNote],
+    note_tokens: &[String],
+    dead: bool,
+) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Seg>) {
     let mut items: Vec<(String, LineMeta)> = Vec::new();
     for (text, meta) in lines {
         let rendered = rendered_line(&text, &meta);
         if rendered.is_empty() { continue; }
         match items.last_mut() {
             // (S5: a repeated line states the same; its tokens are the kept one's too.)
-            Some((p, pm)) if rendered_line(p, pm) == rendered => absorb_tokens(&mut pm.tokens, &meta.tokens),
+            Some((p, pm)) if rendered_line(p, pm) == rendered => {pm.absorb_claims(&meta); absorb_tokens(&mut pm.tokens, &meta.tokens)},
             _ => items.push((text, meta)),
         }
     }
@@ -13409,4 +13495,3 @@ mod tests {
         assert!(!has_value(&p("own", Some(false))));
     }
 }
-

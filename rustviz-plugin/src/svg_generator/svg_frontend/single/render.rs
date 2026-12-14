@@ -2473,12 +2473,62 @@ fn emit_lane_span_segments(
                     at.get(&(lane.clone(), q)).is_some_and(|e| e.drop));
             for (x1, y1, x2, y2, title, part_state) in parts {
                 let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
+                let mut claim_attr = String::new();
+                if let Some(reg) = &body.claims {
+                    use crate::facts::claims::{LaneId, MarkRef};
+                    use crate::svg_generator::hover_messages as hm;
+                    // Match only the exact producer fragment, never infer
+                    // the subject, arm or MIR home from rendered text.
+                    let owner = hm::state_full_privilege(rap.name());
+                    let staged = place
+                        .boundaries
+                        .iter()
+                        .filter_map(|b| b.staged.map(|sb| (b.row, sb)))
+                        .find(|(start, sb)| *start <= p && p < sb.row)
+                        .map(|(_, sb)| sb);
+                    let fragment = if let Some(sb) = staged.filter(|sb| sb.pattern.is_none()) {
+                        let when = hm::staged_binding_when(rap.name(), None, sb.init);
+                        title.contains(&when).then_some((ClaimTemplate::Init(sb.at), when))
+                    } else {
+                        title.contains(&owner).then_some((ClaimTemplate::Owns, owner))
+                    };
+                    let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
+                    if let (Some((template, text)), [subject]) = (fragment, typed.as_slice()) {
+                        if subject.projection.is_empty() {
+                            let lane_id =
+                                crate::facts::claims::lanes(&body.model).position(|l| std::ptr::eq(l, lane_plan));
+                            let marks = lane_id
+                                .zip(span.sites.from.zip(span.sites.to))
+                                .map(|(i, (from, to))| MarkRef::Stroke { lane: LaneId(i as u32), from, to });
+                            let qualifier = label
+                                .as_ref()
+                                .map(|l| hm::on_arm_path(l, styled_name_html))
+                                .filter(|q| title.contains(q));
+                            let q = ClaimRequest {
+                                template,
+                                local: subject.local,
+                                marks: marks.into_iter().collect(),
+                                leg: lane.clone(),
+                                slot: styled_name_html(rap.name()),
+                                qualifier: qualifier.clone(),
+                            };
+                            text_claims::attach(
+                                &mut claim_attr,
+                                &[crate::svg_generator::svg_frontend::statement::Seg {
+                                    tokens: vec![reg.record(&body.model, q)],
+                                    qualifier: qualifier.unwrap_or_default(),
+                                    text,
+                                }],
+                            );
+                        }
+                    }
+                }
                 let mark = stroke_mark(recording, body_ix, hash, lane, p, q, Some(&part_state), None);
                 strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                 let line = VerticalLineData {
                     line_class: String::new(), hash, x1, x2, y1, y2,
                     title, opacity: 1.0, dasharray: "none".to_owned(),
-                    rv: format!(" data-rv-leg=\"{lane}\"{}{mark}", rv_in(&shown_part, None)),
+                    rv: format!(" data-rv-leg=\"{lane}\"{}{mark}{claim_attr}", rv_in(&shown_part, None)),
                 };
                 if lane.is_empty() {
                     trunk_lines.push((shown_part, line, (p, q), (r1, r2), kind, (span.sites.from, span.sites.to)));
@@ -2486,7 +2536,7 @@ fn emit_lane_span_segments(
                     arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
                         seg: layout::BranchSeg {
                             p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
-                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{span_ident}{mark}"),
+                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\"{span_ident}{mark}{claim_attr}"),
                         },
                         is_jump: false,
                         sites: (span.sites.from, span.sites.to),

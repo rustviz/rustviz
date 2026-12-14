@@ -275,12 +275,38 @@ struct Product<S> {
     cutoff: bool,
 }
 
+/// Shared by every graph of a single render. Keep the normal observation
+/// budget intact (including completion pruning). A failed charge poisons
+/// the whole request, never a partial answer. Rendering is single threaded.
+#[derive(Debug)]
+pub(crate) struct Meter(std::sync::atomic::AtomicUsize);
+impl Meter {
+    pub(crate) fn new(nodes: usize) -> Arc<Self> {
+        Arc::new(Self(nodes.into()))
+    }
+    pub(crate) fn remaining(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    pub(crate) fn bind(self: &Arc<Self>, cfg: &Cfg) {
+        cfg.0.cache.meter.set(self.clone()).expect("one meter per render");
+    }
+}
+fn charge(g: &Graph, n: usize) -> bool {
+    let Some(m) = g.cache.meter.get() else { return true };
+    m.0.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, |v| {
+        Some(v.saturating_sub(n))
+    })
+    .unwrap()
+        >= n
+}
+
 /// Per frozen body and view. The reverse slice is independent of the
 /// monitor and the instruction within the target block. The forward
 /// Runtime index also distinguishes the typed store at block entry.
 /// Neither cache stores a monitor verdict, via, or selection state.
 #[derive(Default, Debug)]
 pub(super) struct PrefixCache {
+    meter: OnceLock<Arc<Meter>>,
     slices: Mutex<BTreeMap<BasicBlock, Arc<[bool]>>>,
     completing: OnceLock<Option<HashSet<(BasicBlock, KnownConsts)>>>,
 }
@@ -300,6 +326,7 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
     while i < entries.len() {
         let (bb, mut known) = entries[i].clone();
         let block = &g.blocks[bb.index()];
+        if !charge(g,block.steps.len()) { return None; }
         remaining = remaining.checked_sub(block.steps.len())?;
         if block.returns || block.stub_end {
             todo.push(i)
@@ -310,6 +337,7 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
             at = at.successor_within_block();
         }
         for &(v, to) in &block.exits {
+            if !charge(g,1) { return None; }
             remaining = remaining.checked_sub(1)?;
             let Some(mut next) = known.advance(g, at, v) else {
                 continue;
@@ -335,12 +363,19 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
 }
 
 fn product<M: Monitor>(g: &Graph, obs: &Obs, m: &M, budget: Budget) -> Option<Product<M::S>> {
+    if !charge(g, 1) {
+        return None;
+    }
     product_on(g, obs, m, budget, &predecessors(g, obs), None)
 }
 fn predecessors(g: &Graph, obs: &Obs) -> Arc<[bool]> {
     let target = obs.start.at().block;
     if let Some(slice) = g.cache.slices.lock().unwrap().get(&target) {
         return slice.clone();
+    }
+    if !charge(g, g.blocks.len() + g.blocks.iter().map(|b| b.exits.len()).sum::<usize>()) {
+        // No further product nodes can be allocated.
+        return Arc::from([]);
     }
     // A prefix outside this reverse closure cannot select the cut.
     let mut pred = vec![vec![]; g.blocks.len()];
@@ -391,6 +426,7 @@ fn product_on<M: Monitor>(
     let mut keys = vec![start];
     let mut nodes: Vec<Node> = vec![];
     while nodes.len() < keys.len() {
+        if !charge(g,1) {return None;}
         let k = keys[nodes.len()].clone();
         let at = k.at;
         let mut n = Node::default();
@@ -791,13 +827,13 @@ fn labels<S>(
     // No unfinished suffix can acquire entry or skipped-test guards.
     macro_rules! enqueue {
         ($id:expr,$row:expr) => {{
-            if work.labels == limit {
-                work.cutoff = true;
-                return vec![Row::unfinished()];
-            }
-            work.labels += 1;
-            queue.push_back(($id, $row));
-        }};
+                    if work.labels == limit || !charge(g,1) {
+                        work.cutoff = true;
+                        return vec![Row::unfinished()];
+                    }
+                    work.labels += 1;
+                    queue.push_back(($id, $row));
+                }};
     }
     let mut cycles = vec![];
     while let Some(id) = stack.pop() {
@@ -1031,7 +1067,10 @@ pub(super) fn replay(cfg: &Cfg, o: &Obs, events: &[Obs], inputs: &[&Support], ou
         out.cutoffs += 1;
         return None;
     }
-    let p = product(&cfg.0, o, &Trace, b)?;
+    let Some(p) = product(&cfg.0, o, &Trace, b) else {
+        out.cutoffs += 1;
+        return None;
+    };
     let mut work = Work::default();
     let rows = labels(&p, &cfg.0, o, Some(events), inputs, b.labels, &mut work);
     out.nodes += p.nodes.len().min(b.nodes);
@@ -1062,7 +1101,11 @@ pub fn solve<M: Monitor>(facts: &BodyFacts, dom: &Domain, m: &M, budget: Budget)
             out.push(id, vec![], UNKNOWN);
             continue;
         }
-        let p = product(&cfg.0, o, m, budget).unwrap();
+        let Some(p) = product(&cfg.0, o, m, budget) else {
+            out.cutoffs+=1;
+            out.push(id,vec![],UNKNOWN);
+            continue;
+        };
         emit(&p, cfg, o, id, &mut out);
     }
     out

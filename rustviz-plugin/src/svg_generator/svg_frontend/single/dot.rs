@@ -326,19 +326,33 @@ impl<'a> Ctx<'a> {
                 let other_paths = other_paths || qualifier.is_some() && leg_named && end.holders.iter()
                     .any(|h| !h.live && h.last_at.is_some() && h.last_at == b.at && h.read_on_other_paths
                         && h.later_read_arms.as_ref().is_some_and(|paths| paths.iter().any(on_leg)));
+                let template;
                 if other_paths && (end.leg == b.leg || qualifier.is_some()) && !macro_edge {
+                    template=ClaimTemplate::SomeLastUse;
                     push_meta(&mut lines, &mut metas,
                         format!("On some paths from here, this is the last use of this {what} in {n}."),
                         LineMeta::kind(StmtKind::Plain));
                 } else if (end.leg == b.leg && !macro_edge) || qualifier.is_some() {
+                    template=ClaimTemplate::LastUse;
                     let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
                     meta.qualifiers.extend(qualifier);
                     push_meta(&mut lines, &mut metas, format!("This is the last use of this {what} in {n} on this path."), meta);
                 } else {
+                    template=ClaimTemplate::OneLastUse;
                     push_meta(&mut lines, &mut metas,
                         format!("This is the last use of this {what} in {n} on one control-flow path."),
                         LineMeta::kind(StmtKind::Plain));
                 }
+                if let (Some(reg), Some(local), Some(meta)) =
+                    (&self.body.claims, self.column_key().local(), metas.last_mut())
+                {
+                    if self.column_key().places.iter().all(|p| p.projection.is_empty()) {
+                        let label = (!meta.qualifiers.is_empty() && leg_named && labelled())
+                            .then(|| render_qualifiers_head(&meta.qualifiers));
+                        meta.tokens.push(reg.dot(&self.body.model, b, local, template, &n, &end.leg, label));
+                    }
+                }
+
             }
         }
 
@@ -6153,13 +6167,30 @@ impl<'a> Ctx<'a> {
             // binding it is in, one drop with it, not a second one after it.)
             let part_of = if is_temp || temp_creator.is_some() { None } else { self.binding_of_field() };
             let base = hm::scope_end_lead(name, temp_creator, false);
-            let bare_scope_kind = if !is_temp && temp_creator.is_none() {
-                StmtKind::GoesOutOfScope { holder: name.clone() }
-            } else { StmtKind::Plain };
+            let bare_scope = || {
+                let mut meta = LineMeta { bare_temp_scope: is_temp, ..Default::default() };
+                if !is_temp && temp_creator.is_none() {
+                    meta.kind = StmtKind::GoesOutOfScope { holder: name.clone() };
+                    if let (Some(reg), Some(l)) = (&self.body.claims, self.column_key().local()) {
+                        if self.column_key().places.iter().all(|p| p.projection.is_empty()) {
+                            meta.tokens.push(reg.dot(
+                                &self.body.model,
+                                b,
+                                l,
+                                ClaimTemplate::ScopeEnd,
+                                &styled_name_html(name),
+                                &b.leg,
+                                path_qualifier(self.body, &b.leg).map(|q| render_qualifiers_head(&[q])),
+                            ));
+                        }
+                    }
+                }
+                meta
+            };
             if self.rap.is_static() {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
-                push_meta(lines, metas, base, LineMeta { bare_temp_scope: is_temp, kind: bare_scope_kind, ..Default::default() });
+                push_meta(lines, metas, base, bare_scope());
             } else if self.table.is_box(self.body.function, self.column_key().places) && (projected_move
                 || before_cell.is_some_and(|c| c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}"))))
                 || proj_moves.iter().any(|(f, _, _, _, _)| f.to_plain() == format!("*{name}"))
@@ -6303,7 +6334,7 @@ impl<'a> Ctx<'a> {
                         push_meta(lines, metas, format!("{base}. No resource is dropped{moved}."), LineMeta { clauses, ..Default::default() });
                     }
                 } else {
-                    push_meta(lines, metas, base, LineMeta { bare_temp_scope: is_temp, kind: bare_scope_kind, ..Default::default() });
+                    push_meta(lines, metas, base, bare_scope());
                 }
             } else if let Some(split) = local.filter(|_| drop_how != Some(DropHow::Drops)).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)) {
                 let clauses = hm::event_dot_partial_scope_drop_clauses(
@@ -6405,7 +6436,7 @@ impl<'a> Ctx<'a> {
                     && before_cell.is_some_and(|c| c.init == Init::Unassigned) {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
                 } else {
-                    push_meta(lines, metas, base, LineMeta { bare_temp_scope: is_temp, kind: bare_scope_kind, ..Default::default() });
+                    push_meta(lines, metas, base, bare_scope());
                 }
             }
             if checked_only_end {

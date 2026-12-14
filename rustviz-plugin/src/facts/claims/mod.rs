@@ -16,7 +16,13 @@ use super::{
 use rustc_borrowck::consumers::BorrowIndex;
 use rustc_middle::mir::{BasicBlock, Local, Location};
 use std::collections::BTreeSet;
+mod access;
 mod cfg;
+pub(crate) mod stated;
+pub(crate) fn enabled() -> bool {
+    ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
+}
+
 mod solver;
 mod support;
 pub(super) use cfg::freeze;
@@ -210,6 +216,75 @@ fn witness_at(c: Cut) -> MarkWitness {
         _ => MarkWitness::Point(c),
     }
 }
+/// A derived site carries the sampled cell unchanged. In particular an
+/// arrival copied from an Input does not execute that instruction, and
+/// resumed/continues carry the Output, including an edge when present.
+/// Keep every source of a join, never choose a representative arm.
+fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<Vec<Cut>> {
+    use rustc_middle::mir::START_BLOCK;
+    let origin = &model.sites.sites.get(id.0 as usize)?.origin;
+    match origin {
+        // Arguments are initialized by the ABI, before even the first
+        // StorageLive. Pattern destructuring is an ordinary MIR effect.
+        SiteOrigin::Structural { what: "fn_entry" | "fn_entry_field", effect: None } => {
+            Some(vec![Cut::Before(START_BLOCK.start_location())])
+        }
+        SiteOrigin::Structural { what: "fn_exit", effect: None } => {
+            let graph = &model.arrival_cfgs[view as usize].as_ref()?.0;
+            let exits: Vec<_> = graph
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.returns)
+                .map(|(i, b)| {
+                    Cut::Before(Location { block: BasicBlock::from_usize(i), statement_index: b.steps.len() - 1 })
+                })
+                .collect();
+            (!exits.is_empty()).then_some(exits)
+        }
+        SiteOrigin::Derived { of, .. } => {
+            let mut sources: BTreeSet<_> = of.iter().copied().collect();
+            sources.extend(
+                model
+                    .sites
+                    .edges
+                    .iter()
+                    .filter(|e| e.to == id && e.role == super::draw_model::sites::FlowRole::Derived)
+                    .map(|e| e.from),
+            );
+            let mut cuts = vec![];
+            for src in sources {
+                // Arena creates derivations only from earlier samples.
+                if src.0 >= id.0 {
+                    return None;
+                }
+                let phase = match model.sites.get(src).origin {
+                    SiteOrigin::Mir { point: SegmentPoint::Before(_), .. }
+                    | SiteOrigin::Point { point: SegmentPoint::Before(_), .. }
+                    | SiteOrigin::Control { point: Some(SegmentPoint::Before(_)), .. }
+                    | SiteOrigin::Terminal { point: SegmentPoint::Before(_), .. } => 0,
+                    _ => 2,
+                };
+                for c in endpoints(model, src, phase, view)? {
+                    if !cuts.contains(&c) {
+                        cuts.push(c)
+                    }
+                }
+            }
+            (!cuts.is_empty()).then_some(cuts)
+        }
+        _ => Some(vec![dots(model, id)?[side]]),
+    }
+}
+
+fn union(mut ws: Vec<MarkWitness>) -> MarkWitness {
+    if ws.len() == 1 {
+        ws.pop().unwrap()
+    } else {
+        MarkWitness::Union(ws)
+    }
+}
+
 /// The source supersedes a coincident effect. An edge release is
 /// later than After(from), but coincides with an Edge source/target.
 /// An effect at the receiving instruction is still ahead of that edge.
@@ -306,13 +381,26 @@ fn arrival(model: &BodyModel, cfg: &Cfg, source: SiteId, target: Cut) -> Option<
         Some(MarkWitness::Union(edges))
     }
 }
+/// Preserve A7 lane numbers, then append the exact-local and shared
+/// column plans. A renderer may draw any of the three inventories.
+pub(crate) fn lanes(m: &BodyModel) -> impl Iterator<Item = &super::draw_model::PlaceLane> {
+    m.places
+        .values()
+        .chain(m.places_by_local.values())
+        .chain(m.places_by_locals.values())
+        .flat_map(|p| p.plan.lanes.values())
+}
+
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
     use super::draw_model::{sites::FlowRole, Arrow as DrawArrow, EffectSlot};
     use MarkRef::*;
     Some(match mark {
-        DotInput(s) => witness_at(boundary(model, s, false)?),
-        DotEffect(s) => witness_at(dots(model, s)?[1]),
-        DotOutput(s) => witness_at(boundary(model, s, true)?),
+        // A carried state has boundaries, but no new execution event.
+        DotEffect(s) if matches!(model.sites.sites.get(s.0 as usize)?.origin, SiteOrigin::Derived { .. }) => return None,
+        DotInput(s) | DotEffect(s) | DotOutput(s) => {
+            let side=match mark { DotInput(_) => 0, DotEffect(_) => 1, _ => 2 };
+            union(endpoints(model,s,side,view)?.into_iter().map(witness_at).collect())
+        }
         Arrival { site, incoming } => {
             let e = model.sites.edges.get(incoming.0 as usize)?;
             if e.to != site || e.role == FlowRole::Derived {
@@ -330,15 +418,12 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
             }
         }
         Stroke { lane, from, to } => {
-            let start = boundary(model, from, true)?;
-            let stop = boundary(model, to, false)?;
+            let starts = endpoints(model,from,2,view)?;
+            let stops = endpoints(model,to,0,view)?;
             // Only use endpoints of other runs on this lane. Through
             // sites are observations coalesced into the requested run.
             let mut avoid = vec![];
-            let l = model
-                .places
-                .values()
-                .flat_map(|p| p.plan.lanes.values())
+            let l = lanes(model)
                 .nth(lane.0 as usize)
                 .filter(|l| {
                     l.spans
@@ -347,25 +432,26 @@ fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
                 })?;
             for site in l.spans.iter().flat_map(|s| [s.sites.from, s.sites.to]).flatten() {
                 if site != from && site != to {
-                    if let Some(c) = boundary(model, site, false) {
-                        if c != start && c != stop && !avoid.contains(&c) {
+                    for c in endpoints(model,site,0,view).unwrap_or_default() {
+                        if !starts.contains(&c) && !stops.contains(&c) && !avoid.contains(&c) {
                             avoid.push(c)
                         }
                     }
                 }
             }
-            if avoid.is_empty() {
-                MarkWitness::Span {
-                    from: vec![start],
-                    to: vec![stop],
-                }
-            } else {
-                MarkWitness::LaneSpan {
-                    from: start,
-                    to: stop,
-                    avoid,
+            let mut runs=vec![];
+            for start in starts {
+                if avoid.is_empty() {
+                    runs.push(MarkWitness::Span { from:vec![start], to:stops.clone() });
+                } else if let [stop]=stops.as_slice() {
+                    runs.push(MarkWitness::LaneSpan {from:start,to:*stop,avoid:avoid.clone()});
+                } else {
+                    // A multi-stop run with competitors needs both sets.
+                    // Splitting by destination would admit bypass paths.
+                    return None;
                 }
             }
+            union(runs)
         }
         Arrow(id) => {
             let r = model.arrow_records.get(id.0 as usize)?;
@@ -642,18 +728,21 @@ pub struct Claim {
     pub stated: Option<Stated>,
 }
 pub mod fam1 {
+    #[derive(Debug)]
     pub enum P {
         LastUse,
         UsedAgain,
     }
 }
 pub mod fam2 {
+    #[derive(Debug)]
     pub enum P {
         Moved(super::TransferId),
         AssignedBy(super::DefKey),
     }
 }
 pub mod fam3 {
+    #[derive(Debug)]
     pub enum P {
         Owns,
         Restricted,
@@ -661,17 +750,20 @@ pub mod fam3 {
     }
 }
 pub mod fam4 {
+    #[derive(Debug)]
     pub enum P {
         ScopeEnd,
     }
 }
 pub mod fam5 {
+    #[derive(Debug)]
     pub enum P {
         Init { staged: bool },
         Visible,
         Initialized,
     }
 }
+#[derive(Debug)]
 pub enum Predicate {
     Borrow(fam1::P),
     Transfer(fam2::P),

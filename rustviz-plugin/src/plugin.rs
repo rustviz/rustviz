@@ -49,7 +49,10 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
 /// Pure crate rendering into a `Rustviz` value using an explicit `RenderCtx`,
 /// without touching any process-global rendering state.
-pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helper, crate::rustviz_library::rv::Rustviz)> {
+pub(crate) fn render_crate(
+    tcx: TyCtxt,
+    args: &RVPluginArgs,
+) -> Option<(RV1Helper, crate::rustviz_library::rv::Rustviz)> {
   let mut ctx = crate::svg_generator::svg_frontend::RenderCtx::new();
 
   // The visitor's `info!` trace goes to a file only when asked for:
@@ -423,8 +426,17 @@ pub(crate) fn render_crate(tcx: TyCtxt, args: &RVPluginArgs) -> Option<(RV1Helpe
   // Pass information to svg-generator via explicit RenderCtx
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
-  match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
-    Ok(rv) => Some((testing_helper, rv)),
+    match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
+    Ok(mut rv) => {
+      if let Some(facts) = &mut rv.facts {
+        if crate::facts::claims::enabled() {
+          facts["text_claims"] = crate::svg_generator::svg_frontend::text_claims::finish(
+              &mut rv.code_panel, &mut rv.timeline_panel, &ctx.bodies, &crate_facts);
+        }
+        crate::facts::write_dump(facts);
+      }
+      Some((testing_helper, rv))
+    }
     Err(e) => {
       eprintln!("{}", e);
       None

@@ -4292,7 +4292,7 @@ impl PlaceModels {
 
     pub(crate) fn contains_key(&self, places: &[PlaceId]) -> bool { self.index.contains_key(places) }
     pub(crate) fn values(&self) -> impl Iterator<Item = &PlaceModel> { self.entries.iter() }
-    fn values_mut(&mut self) -> impl Iterator<Item = &mut PlaceModel> { self.entries.iter_mut() }
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut PlaceModel> { self.entries.iter_mut() }
 
     fn display_key(model: &PlaceModel) -> String {
         format!("{}@{}", model.name, model.locals.iter().map(|l| l.index().to_string()).collect::<Vec<_>>().join("+"))

@@ -40,6 +40,8 @@ pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> (Vec<String>, Vec
         n.clauses.iter().map(move |c| {
             let mut tokens = c.tokens.clone();
             tokens.absorb(&n.tokens);
+            // S5 statement evidence is deliberately broadcast. Claims are not.
+            tokens.0.retain(|t| !t.starts_with('@') || c.tokens.0.contains(t));
             Seg { tokens: tokens.0, qualifier: qualifier.clone(), text: c.text.clone() }
         })
     }).collect();
@@ -58,6 +60,10 @@ fn absorb(notes: &mut [Statement], into: usize, from: usize) {
     if into == from { return; }
     let mut t = notes[from].tokens.clone();
     for c in &notes[from].clauses { t.absorb(&c.tokens); }
+    for c in notes[from].clauses.clone() {
+        super::statement::carry_claims(&mut notes[into].clauses, &c);
+    }
+    t.0.retain(|x| !x.starts_with('@'));
     notes[into].tokens.absorb(&t);
 }
 
@@ -268,6 +274,7 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
         .flat_map(|(i, n)| n.clauses.iter().map(move |c| (norm_clause(&c.text), i))).collect();
     let said_everywhere = |n: &str| everywhere.iter().find(|(t, _)| t == n).map(|(_, i)| *i);
     // (S5: a dropped clause is stated by the note that said it.)
+    let mut claims = vec![];
     let mut by: Vec<(usize, usize, StmtTokens)> = Vec::new();
 
     for (i, note) in notes.iter_mut().enumerate() {
@@ -279,7 +286,7 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
                 else if payload_gone.is_some() && matches!(clause.tag, ClauseTag::NoResourceDropped | ClauseTag::NoValueInsideRemains) { payload_gone }
                 else if moved_payload.is_some() && (clause.tag == ClauseTag::ValueInsideMovedOut || nothing_dropped.is_some() && clause.tag == ClauseTag::NoValueInsideRemains) { moved_payload }
                 else { said.iter().find(|(k, t, _)| (k.is_empty() && arms || *k == key) && *t == n).map(|(_, _, j)| *j) };
-            if let Some(j) = covered { if j != i { by.push((i, j, clause.tokens.clone())); } continue; }
+            if let Some(j) = covered { claims.push((j,clause.clone())); if j != i { by.push((i, j, clause.tokens.clone())); } continue; }
             said.push((key.clone(), n, i));
             kept.push(clause);
         }
@@ -289,7 +296,13 @@ fn drop_repeated_sentences(notes: &mut Vec<Statement>) {
     let emptied: Vec<(usize, StmtTokens)> = notes.iter().enumerate()
         .filter(|(_, n)| !n.clauses.iter().any(|c| !c.text.trim().is_empty()))
         .filter_map(|(i, n)| by.iter().find(|(from, _, _)| *from == i).map(|(_, j, _)| (*j, n.tokens.clone()))).collect();
-    for (_, j, t) in by { notes[j].tokens.absorb(&t); }
+    for (j, c) in claims {
+        super::statement::carry_claims(&mut notes[j].clauses, &c);
+    }
+    for (_, j, mut t) in by {
+        t.0.retain(|x| !x.starts_with('@'));
+        notes[j].tokens.absorb(&t);
+    }
     for (j, t) in emptied { notes[j].tokens.absorb(&t); }
     notes.retain(|n| n.clauses.iter().any(|c| !c.text.trim().is_empty()));
 }
@@ -318,9 +331,13 @@ fn merge_paths(notes: &mut Vec<Statement>) {
             // the merged note's clauses stated.)
             prev.tokens.absorb(&note.tokens);
             if prev.clauses.len() == note.clauses.len() {
-                for (p, n) in prev.clauses.iter_mut().zip(&note.clauses) { p.tokens.absorb(&n.tokens); }
+                for (p,n) in prev.clauses.iter_mut().zip(&note.clauses) { p.tokens.absorb(&n.tokens); }
             } else {
-                for n in &note.clauses { prev.tokens.absorb(&n.tokens); }
+                for n in &note.clauses {
+                    super::statement::carry_claims(&mut prev.clauses,n);
+                    prev.tokens.absorb(&n.tokens);
+                }
+                prev.tokens.0.retain(|x|!x.starts_with('@'));
             }
             if let Some(test) = guard_edge(prev, &note).or_else(|| guard_edge(&note, prev)) {
                 prev.qualifiers.clear();
@@ -328,6 +345,9 @@ fn merge_paths(notes: &mut Vec<Statement>) {
                 let base = no_period(&render_clauses(&prev.clauses)).to_owned();
                 let guard = if test.is_empty() { "the guard".to_owned() } else { format!("the guard {test}") };
                 prev.clauses = vec![Clause::made_from(format!("{base} on either path out of {guard}."), prev.clauses.iter())];
+                if crate::facts::claims::enabled() {
+                    prev.clauses[0].tokens.0.push(format!("@guard:on either path out of {guard}"));
+                }
                 continue;
             }
             if prev.qualifier_key() != note.qualifier_key() && prev.leg_qualifier {

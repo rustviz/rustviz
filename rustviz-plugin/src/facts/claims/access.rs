@@ -1,0 +1,153 @@
+//! Compiler reads and writes used by production monitors and their test clients.
+use super::*;
+use rustc_middle::mir::{
+    self,
+    visit::{PlaceContext, Visitor},
+    StatementKind as St, TerminatorKind as Term,
+};
+use std::collections::BTreeMap;
+use BranchValue::*;
+#[derive(Default)]
+pub(crate) struct Access {
+    pub(super) moved: BTreeSet<Local>,
+    pub(super) partial: BTreeSet<Local>,
+    pub(super) storage_dead: Option<Local>,
+    pub(super) dropped: Option<Local>,
+    pub(super) returns: bool,
+    pub(super) stores: BTreeSet<(Local, Vec<usize>)>,
+    pub(super) fields: BTreeSet<(Local, Vec<usize>)>,
+    pub(super) call: bool,
+    pub(super) reads: BTreeSet<Local>,
+    pub(super) write: Option<Local>,
+    pub(super) outputs: BTreeSet<Local>,
+    pub(super) dead: Option<Local>,
+    pub(super) address: Option<Local>,
+}
+pub(crate) type Accesses = BTreeMap<Location, Access>;
+impl<'tcx> Visitor<'tcx> for Access {
+    fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
+        if matches!(cx, PlaceContext::MutatingUse(mir::visit::MutatingUseContext::AsmOutput)) {
+            self.outputs.extend(p.as_local());
+        }
+        if matches!(cx, PlaceContext::NonMutatingUse(mir::visit::NonMutatingUseContext::Move)) {
+            if let Some(local) = p.as_local() {
+                self.moved.insert(local);
+            } else if !p.is_indirect() {
+                self.partial.insert(p.local);
+            }
+        }
+        if cx.is_use() && !cx.is_drop() {
+            let fields: Option<Vec<_>> = p
+                .projection
+                .iter()
+                .map(|e| match e {
+                    mir::ProjectionElem::Field(f, _) => Some(f.index()),
+                    _ => None,
+                })
+                .collect();
+            if let Some(path) = fields {
+                let set = if cx.is_place_assignment() { &mut self.stores } else { &mut self.fields };
+                set.insert((p.local, path));
+            }
+        }
+        self.super_place(p, cx, at)
+    }
+    fn visit_local(&mut self, l: Local, cx: PlaceContext, _: Location) {
+        if cx.is_use() && !cx.is_place_assignment() && !cx.is_drop() {
+            self.reads.insert(l);
+        }
+    }
+}
+pub(crate) fn accesses(body: &mir::Body<'_>) -> Accesses {
+    let mut map = Accesses::new();
+    for (bb, b) in body.basic_blocks.iter_enumerated() {
+        for (i, s) in b.statements.iter().enumerate() {
+            let at = Location { block: bb, statement_index: i };
+            let e = map.entry(at).or_default();
+            match &s.kind {
+                St::Assign(a) => {
+                    e.visit_statement(s, at);
+                    e.write = a.0.as_local();
+                    if let mir::Rvalue::Ref(_, _, p) = a.1 {
+                        e.address = p.as_local()
+                    }
+                }
+                St::StorageDead(l) => {
+                    e.dead = Some(*l);
+                    e.storage_dead = Some(*l);
+                }
+                St::StorageLive(l) => e.dead = Some(*l),
+                St::SetDiscriminant { place, .. } => e.dead = place.as_local(),
+                St::Intrinsic(_) => e.visit_statement(s, at),
+                _ => {}
+            }
+        }
+        let at = body.terminator_loc(bb);
+        let e = map.entry(at).or_default();
+        e.visit_terminator(b.terminator(), at);
+        if let Term::Drop { place, .. } = b.terminator().kind {
+            e.dropped = place.as_local();
+        }
+        e.returns = matches!(b.terminator().kind, Term::Return | Term::TailCall { .. });
+        e.call = matches!(b.terminator().kind, Term::InlineAsm { .. });
+        if let Term::Call { destination, .. } = b.terminator().kind {
+            e.call = true;
+            e.write = destination.as_local()
+        }
+    }
+    map
+}
+/// Does this local have another MIR read before replacement or storage
+/// death? Also track direct holders of &local (C2205). No transitive
+/// alias, drop glue, or loan-liveness claims.
+pub(super) struct Used<'a>(pub(super) &'a Accesses, pub(super) Local);
+impl Monitor for Used<'_> {
+    type S = (BTreeSet<Local>, Option<(Location, bool)>);
+    fn needs_via(&self, s: &Self::S) -> bool {
+        s.1.is_some()
+    }
+    fn init(&self) -> Self::S {
+        (BTreeSet::new(), None)
+    }
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let Cut::At(at) = cut else {
+            return Step::Continue(s.clone());
+        };
+        let mut aliases = s.0.clone();
+        // Call destinations are written only on the return edge.
+        if let Some((prev, active)) = s.1 {
+            if matches!(via, Some((_, Normal | Asm(_)))) {
+                let a = &self.0[&prev];
+                for l in a.write.into_iter().chain(a.outputs.iter().copied()) {
+                    if active && l == self.1 {
+                        return Step::No;
+                    }
+                    aliases.remove(&l);
+                }
+            }
+        }
+        let e = &self.0[&at];
+        if ph == Phase::After && (e.reads.contains(&self.1) || !e.reads.is_disjoint(&aliases)) {
+            return Step::Yes;
+        }
+        if e.call {
+            return Step::Continue((
+                aliases,
+                (e.write.is_some() || !e.outputs.is_empty()).then_some((at, ph != Phase::Before)),
+            ));
+        }
+        if let Some(l) = e.write.or(e.dead) {
+            if l == self.1 && ph != Phase::Before {
+                return Step::No;
+            }
+            aliases.remove(&l);
+            if e.address == Some(self.1) {
+                aliases.insert(l);
+            }
+        }
+        Step::Continue((aliases, None))
+    }
+    fn at_end(&self, _: &Self::S) -> bool {
+        false
+    }
+}

@@ -454,7 +454,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                 svg.push_str(&format!(
                     "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} data-underline=\"none\" style=\"stroke-dasharray: {};\"/>\n",
                     hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title,
-                    seg_rv(prev_seg, wi).part(part).identity(&rv_attrs::merge_identity([prev_seg.provenance.as_str(), curr_seg.provenance.as_str()])).attrs(), dasharray,
+                    seg_rv(prev_seg, wi).part(part).identity(&rv_attrs::merge_identity([prev_seg.provenance.as_str(), &super::text_claims::strip_private(&curr_seg.provenance)])).attrs(), dasharray,
                 ));
             }
         }

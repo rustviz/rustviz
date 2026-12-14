@@ -1948,6 +1948,7 @@ dependencies = [
  "clap",
  "handlebars",
  "log",
+ "roxmltree",
  "rustc_plugin",
  "rustc_utils",
  "serde",

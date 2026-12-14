@@ -296,13 +296,22 @@ fn pending_dot_title(dot: &PendingDot) -> (String, Vec<super::statement::Seg>) {
     // once. One transfer drawn by two model arrows, `self` and
     // `self.items` both lent to `pick` in `pick(&self.items, ..)`,
     // gives it the same clause twice, not always one after the other.)
-    let mut seen = BTreeSet::new();
-    let mut kept: Vec<Statement> = dot.lines.iter()
-        .filter_map(|(_, s)| {
-            let rendered = s.render_line();
-            (!rendered.is_empty() && seen.insert(rendered)).then(|| s.clone())
-        })
-        .collect();
+    let mut seen = BTreeMap::new();
+    let mut kept: Vec<Statement> = vec![];
+    for (_, s) in &dot.lines {
+        let rendered = s.render_line();
+        if rendered.is_empty() {
+            continue;
+        }
+        let idx: usize = *seen.entry(rendered).or_insert(kept.len());
+        if idx == kept.len() {
+            kept.push(s.clone());
+        } else {
+            for c in &s.clauses {
+                super::statement::carry_claims(&mut kept[idx].clauses, c);
+            }
+        }
+    }
     let multi = kept.len() > 1;
     for s in &mut kept {
         s.bullet = multi;
@@ -6204,4 +6213,3 @@ mod tests {
         assert_eq!(level_in_bend(Some(0), -1, (30, 1115), (960, 1115), 1145, 20), None);
     }
 }
-

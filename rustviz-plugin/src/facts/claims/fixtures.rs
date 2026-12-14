@@ -671,3 +671,15 @@ fn exposed(mut x: i8) -> i32 {
         _ => 999,
     }
 }
+
+fn takes(s: String) {
+    touch(s.len() as i32);
+}
+fn after_join(c: bool, s: String) {
+    if c {
+        touch(1);
+    } else {
+        touch(2);
+    }
+    touch(s.len() as i32);
+}

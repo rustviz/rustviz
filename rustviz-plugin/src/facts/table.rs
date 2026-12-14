@@ -1636,6 +1636,7 @@ pub(super) mod tests {
     pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
             cfgs: Default::default(),
+            claim_guards: Default::default(),
             nll_rows: Default::default(),
             borrowed_result: false,
             writes: BTreeMap::new(),

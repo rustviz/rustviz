@@ -288,6 +288,26 @@ impl StmtTokens {
     }
 }
 
+/// Claim tokens live only on a clause. A line-level deduplication may
+/// have lost its clause boundaries. Keep such ids once, marked ambiguous,
+/// instead of crediting every proposition in the line.
+pub(crate) fn carry_claims(into: &mut [Clause], from: &Clause) {
+    if into.is_empty() || !from.tokens.0.iter().any(|t| t.starts_with('@')) {
+        return;
+    }
+    let exact = into.iter().position(|c| no_period(&c.text) == no_period(&from.text));
+    let ambiguous = exact.is_none() && into.len() > 1;
+    let dest = &mut into[exact.unwrap_or(0)].tokens;
+    for t in from.tokens.0.iter().filter(|t| t.starts_with('@')) {
+        if !dest.0.contains(t) {
+            dest.0.push(t.clone());
+        }
+    }
+    if ambiguous {
+        dest.0.push("@ambiguous".into())
+    }
+}
+
 /// One structured tooltip statement.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Statement {
@@ -519,11 +539,11 @@ pub(crate) fn serialize_tooltip_tagged(statements: &[Statement]) -> (String, Vec
 /// attributes (`rv_attrs::merge_identity`) keeps whole segments. Empty when
 /// no segment states anything.
 pub(crate) fn stmt_attr(segs: &[Seg]) -> String {
-    segs.iter().filter(|s| !s.tokens.is_empty()).map(seg_attr).collect::<Vec<_>>().join(" ")
+    segs.iter().filter(|s| s.tokens.iter().any(|t| !t.starts_with('@'))).map(seg_attr).collect::<Vec<_>>().join(" ")
 }
 
 pub(crate) fn seg_attr(s: &Seg) -> String {
-    let tokens: Vec<String> = s.tokens.iter().map(|t| seg_field(t)).collect();
+    let tokens: Vec<String> = s.tokens.iter().filter(|t| !t.starts_with('@')).map(|t| seg_field(t)).collect();
     format!("{};{};{}", tokens.join(","), seg_field(&s.qualifier), seg_field(&s.text))
 }
 

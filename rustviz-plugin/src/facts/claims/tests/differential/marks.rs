@@ -216,6 +216,37 @@ fn site(access: &Accesses, m: &BodyModel, s: SiteId) -> Option<[MarkWitness; 3]>
         SegmentPoint::Edge { from, to } => std::array::from_fn(|_| Edge(from, to)),
     })
 }
+// The trace reader knows which terminators actually return, and the
+// arena cell tells us which side a derived site copied.
+fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool) -> Option<MarkWitness> {
+    let mut id = id;
+    let mut copied = false;
+    while let SiteOrigin::Derived { of: Some(parent), .. } = m.sites.get(id).origin {
+        id = parent;
+        copied = true;
+    }
+    match m.sites.get(id).origin {
+        SiteOrigin::Structural { what: "fn_entry" | "fn_entry_field", effect: None } => {
+            Some(Point(Cut::Before(loc(0, 0))))
+        }
+        SiteOrigin::Structural { what: "fn_exit", effect: None } => {
+            let mut ends = g.blocks.iter().enumerate().filter(|(_, b)| b.returns);
+            let (bb, b) = ends.next()?;
+            assert!(ends.next().is_none());
+            Some(Point(Cut::Before(loc(bb, b.len - 1))))
+        }
+        _ => {
+            let sides = site(a, m, id)?;
+            let take_output = if copied {
+                matches!(m.sites.get(id).origin, SiteOrigin::Effect { .. } | SiteOrigin::Structural { .. })
+            } else {
+                output
+            };
+            Some(sides[if take_output { 2 } else { 0 }].clone())
+        }
+    }
+}
+
 pub(super) fn arrow(r: &crate::facts::draw_model::ArrowRecord, w: &MarkWitness) {
     use crate::facts::draw_model::{Arrow, EffectSlot};
     let edge = r.edge.filter(|_| {
@@ -470,8 +501,8 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 Cut::OnEdge(a, b) => Edge(a, b),
                 c => Point(c),
             };
-            assert_eq!(site(a, m, left).unwrap()[2], expected(start));
-            assert_eq!(site(a, m, right).unwrap()[0], expected(stop));
+            assert_eq!(stroke_site(a,m,g,left,true).unwrap(), expected(start));
+            assert_eq!(stroke_site(a,m,g,right,false).unwrap(), expected(stop));
             // Reconstruct competitors from the drawn lane's other
             // endpoints, independent of the supplied witness exclusions.
             let mut blockers = Vec::new();
@@ -479,7 +510,7 @@ pub(super) fn audit(f: &BodyFacts, m: &BodyModel, a: &Accesses, g: &Graph, paths
                 if id == left || id == right {
                     continue;
                 }
-                let Some([input, _, _]) = site(a, m, id) else {
+                let Some(input) = stroke_site(a,m,g,id,false) else {
                     continue;
                 };
                 let c = match input {

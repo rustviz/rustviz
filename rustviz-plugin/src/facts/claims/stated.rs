@@ -1,0 +1,501 @@
+//! Stated claims. Producers register typed requests, never answers. Resolve
+//! homes and run monitors only for clauses which survive the final layout.
+use super::super::draw_model::{self, ModelBoundary};
+use super::*;
+use access::{Accesses, Used};
+use rustc_middle::mir;
+use serde_json::{json, Value};
+pub(crate) use solver::Meter;
+use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Template {
+    LastUse,
+    SomeLastUse,
+    OneLastUse,
+    Moved(TransferId),
+    Owns,
+    ScopeEnd,
+    Init(Option<Location>),
+}
+use Template::*;
+impl Template {
+    pub(crate) fn frozen(self) -> (TemplateId, Predicate, Window) {
+        use FamilyRank::*;
+        let (rank, name, pred, window) = match self {
+            LastUse | SomeLastUse | OneLastUse => (
+                Borrow,
+                match self {
+                    SomeLastUse => "last_use.some",
+                    OneLastUse => "last_use.one",
+                    _ => "last_use.path",
+                },
+                Predicate::Borrow(fam1::P::LastUse),
+                Window::At,
+            ),
+            Moved(t) => (Transfer, "moved", Predicate::Transfer(fam2::P::Moved(t)), Window::At),
+            Owns => (State, "owns", Predicate::State(fam3::P::Owns), Window::Throughout),
+            ScopeEnd => (Drop, "scope_end", Predicate::Drop(fam4::P::ScopeEnd), Window::At),
+            Init(_) => (Staging, "init.staged", Predicate::Staging(fam5::P::Init { staged: true }), Window::Throughout),
+        };
+        (TemplateId(rank, name), pred, window)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Request {
+    pub template: Template,
+    pub local: Local,
+    pub marks: Vec<MarkRef>,
+    pub leg: Leg,
+    pub slot: String,
+    pub qualifier: Option<String>,
+}
+pub(crate) struct Registry {
+    access: Accesses,
+    args: usize,
+    requests: RefCell<Vec<Request>>,
+}
+impl Registry {
+    pub(crate) fn new(body: &mir::Body<'_>) -> Option<Self> {
+        enabled().then(|| Self { access: access::accesses(body), args: body.arg_count, requests: Default::default() })
+    }
+    pub(crate) fn record(&self, model: &BodyModel, q: Request) -> String {
+        let mut requests = self.requests.borrow_mut();
+        let id = ClaimId(model.body_id.clone(), requests.len() as u32);
+        requests.push(q);
+        format!("@{}:{}", id.0.def_index(), id.1)
+    }
+    pub(crate) fn get(&self, id: u32) -> Request {
+        self.requests.borrow()[id as usize].clone()
+    }
+    pub(crate) fn dot(
+        &self,
+        m: &BodyModel,
+        b: &ModelBoundary,
+        local: Local,
+        template: Template,
+        slot: &str,
+        leg: &Leg,
+        qualifier: Option<String>,
+    ) -> String {
+        let mut marks = vec![];
+        for &s in &b.sites {
+            let mark = MarkRef::DotEffect(s);
+            let w = witness(m, mark).1;
+            let chosen = match (&w, template) {
+                (MarkWitness::Point(Cut::At(l)), LastUse | OneLastUse | SomeLastUse) => Some(*l) == b.at,
+                (MarkWitness::Point(c), ScopeEnd) => {
+                    self.access.get(&c.at()).is_some_and(|a| a.storage_dead == Some(local) || a.returns)
+                        || effect(m, s).is_some_and(|e| e.role == draw_model::EffectKind::ScopeEnd)
+                }
+                _ => false,
+            };
+            if chosen && !marks.iter().any(|&p| witness(m, p).1 == w) {
+                marks.push(mark);
+            }
+        }
+        self.record(m, Request { template, local, marks, leg: leg.clone(), slot: slot.into(), qualifier })
+    }
+}
+
+// The value is present from ABI entry or a whole-local assignment until
+// a move, drop, storage change or replacement. A call destination commits
+// only on successful return. A staged event asks about completion of
+// this particular let (ForLet), even if the MIR slot was filled earlier.
+struct Owner<'a> {
+    a: &'a Accesses,
+    local: Local,
+    argument: bool,
+    completion: Option<Location>,
+}
+impl Monitor for Owner<'_> {
+    type S = (bool, bool);
+    fn init(&self) -> Self::S {
+        (self.argument, false)
+    }
+    fn needs_via(&self, s: &Self::S) -> bool {
+        s.1
+    }
+    fn step(&self, cut: Cut, via: Option<(Location, BranchValue)>, ph: Phase, s: &Self::S) -> Step<Self::S> {
+        let mut has = s.0 || s.1 && via.is_some_and(|(_, v)| v.normal());
+        if ph != Phase::Before {
+            if let Some(at) = self.completion {
+                if cut == Cut::At(at) {
+                    return if has { Step::Yes } else { Step::No };
+                }
+            } else if ph == Phase::Inside && !has {
+                return Step::No;
+            }
+        }
+        let Cut::At(at) = cut else { return Step::Continue((has, false)) };
+        let e = &self.a[&at];
+        let l = self.local;
+        if e.dead == Some(l) || e.dropped == Some(l) || e.moved.contains(&l) {
+            has = false;
+        }
+        let writes = e.write == Some(l) || e.outputs.contains(&l);
+        if writes && !e.call {
+            has = true;
+        }
+        if self.completion.is_none() && ph == Phase::Inside && !has && !(writes && e.call) {
+            return Step::No;
+        }
+        Step::Continue((has, writes && e.call))
+    }
+    fn at_end(&self, _: &Self::S) -> bool {
+        self.completion.is_none()
+    }
+}
+
+/// The displayed call may combine the source move into a temporary and
+/// the handoff of that exact temporary. A sibling cut is evidence only
+/// when the source move actually ran on this path, within this transfer.
+struct Move<'a> {
+    access: &'a Accesses,
+    local: Local,
+    sources: BTreeSet<Location>,
+}
+impl Monitor for Move<'_> {
+    type S = bool;
+    fn init(&self) -> bool {
+        false
+    }
+    fn needs_via(&self, _: &bool) -> bool {
+        false
+    }
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, s: &bool) -> Step<bool> {
+        let mut moved = *s;
+        if let Cut::At(at) = cut {
+            let a = &self.access[&at];
+            if self.sources.contains(&at) && a.moved.contains(&self.local) {
+                moved = true
+            } else if a.dead == Some(self.local) || a.write == Some(self.local) {
+                moved = false
+            }
+        }
+        if ph == Phase::Inside {
+            if moved {
+                Step::Yes
+            } else {
+                Step::No
+            }
+        } else {
+            Step::Continue(moved)
+        }
+    }
+    fn at_end(&self, _: &bool) -> bool {
+        false
+    }
+}
+
+struct Scope<'a>(&'a Accesses, Local, bool);
+impl Monitor for Scope<'_> {
+    type S = ();
+    fn init(&self) {}
+    fn needs_via(&self, _: &()) -> bool {
+        false
+    }
+    fn step(&self, cut: Cut, _: Option<(Location, BranchValue)>, ph: Phase, _: &()) -> Step<()> {
+        if ph != Phase::Inside {
+            return Step::Continue(());
+        }
+        let e = &self.0[&cut.at()];
+        if e.storage_dead == Some(self.1) || self.2 && e.returns {
+            Step::Yes
+        } else {
+            Step::No
+        }
+    }
+    fn at_end(&self, _: &()) -> bool {
+        false
+    }
+}
+
+// Verify a read *at* the final home too. A folded-in bypass which
+// doesn't read the subject isn't its last use, even with no later use.
+struct Last<'a>(Used<'a>);
+impl Monitor for Last<'_> {
+    type S = <Used<'static> as Monitor>::S;
+    fn init(&self) -> Self::S {
+        self.0.init()
+    }
+    fn needs_via(&self, s: &Self::S) -> bool {
+        self.0.needs_via(s)
+    }
+    fn step(&self, c: Cut, v: Option<(Location, BranchValue)>, p: Phase, s: &Self::S) -> Step<Self::S> {
+        if p == Phase::Inside && !matches!(c,Cut::At(at) if self.0.0[&at].reads.contains(&self.0.1)) {
+            return Step::No;
+        }
+        match self.0.step(c, v, p, s) {
+            Step::Yes => Step::No,
+            Step::No => Step::Yes,
+            x => x,
+        }
+    }
+    fn at_end(&self, s: &Self::S) -> bool {
+        !self.0.at_end(s)
+    }
+}
+
+// Independent hooks, including the transfer combiner. None means this
+// family cannot yet certify a subject. Keep its wording and unknowns.
+impl Registry {
+    fn dispatch(&self, f: &BodyFacts, m: &BodyModel, d: &Domain, q: &Request) -> Option<Support> {
+        match q.template {
+            LastUse | SomeLastUse | OneLastUse => self.borrow(f, d, q),
+            Moved(t) => self.transfer(f, d, self.provenance(m, q, t)?),
+            ScopeEnd => self.scope(f, d, q),
+            Init(completion) => self.staging(f, d, q, completion?),
+            Owns => self.owner(f, d, q, None),
+        }
+    }
+    fn argument(&self, l: Local) -> bool {
+        l.index() > 0 && l.index() <= self.args
+    }
+    fn borrow(&self, f: &BodyFacts, d: &Domain, q: &Request) -> Option<Support> {
+        Some(solve(f, d, &Last(Used(&self.access, q.local)), Budget::default()))
+    }
+
+    // fam-2b. A displayed parent of a projected move is not its source.
+    // Do not connect unrelated occurrences merely sharing an endpoint.
+    fn provenance(&self, m: &BodyModel, q: &Request, t: TransferId) -> Option<Move<'_>> {
+        let mut sources = BTreeSet::new();
+        let representative = m.arrow_records.get(t.0)?;
+        for mark in &q.marks {
+            let MarkRef::Arrow(id) = mark else { return None };
+            let r = m.arrow_records.get(id.0 as usize)?;
+            if r.projected || r.source_place.as_ref().is_some_and(|p| !p.projection.is_empty()) {
+                return None;
+            }
+            if t.0 != id.0 as usize && !draw_model::one_transfer(r, representative) {
+                return None;
+            }
+            let at = r.at?;
+            if r.source_place.as_ref().is_some_and(|p| p.local == q.local) || self.access[&at].moved.contains(&q.local)
+            {
+                sources.insert(at);
+            }
+        }
+        (!sources.is_empty()).then_some(Move { access: &self.access, local: q.local, sources })
+    }
+    // fam-2a
+    fn transfer(&self, f: &BodyFacts, d: &Domain, source: Move<'_>) -> Option<Support> {
+        Some(solve(f, d, &source, Budget::default()))
+    }
+    fn scope(&self, f: &BodyFacts, d: &Domain, q: &Request) -> Option<Support> {
+        Some(solve(f, d, &Scope(&self.access, q.local, self.argument(q.local)), Budget::default()))
+    }
+    fn staging(&self, f: &BodyFacts, d: &Domain, q: &Request, completion: Location) -> Option<Support> {
+        self.owner(f, d, q, Some(completion))
+    }
+    fn owner(&self, f: &BodyFacts, d: &Domain, q: &Request, completion: Option<Location>) -> Option<Support> {
+        let l = q.local;
+        if self.access.values().any(|e| e.partial.contains(&l)) {
+            return None;
+        }
+        Some(solve(
+            f,
+            d,
+            &Owner { a: &self.access, local: l, argument: self.argument(l), completion },
+            Budget::default(),
+        ))
+    }
+}
+
+/// Evaluate only guards that can be mapped unambiguously to committed
+/// switch exits. An omitted split is not a wildcard for a conditional.
+fn inside(f: &BodyFacts, a: &Atom, legs: &[Leg]) -> Option<bool> {
+    let cfg = f.cfgs[View::Runtime as usize].as_ref()?;
+    let mut uncertain = legs.is_empty();
+    for leg in legs {
+        let mut all = Some(true);
+        for &(branch, index) in &leg.0 {
+            let exits: Vec<_> =
+                f.switches.iter().filter(|s| s.branch.map(draw_model::branch_key) == Some(branch)).collect();
+            let mut outcomes = BTreeSet::new();
+            for guard in &a.guards {
+                let Guard::Edge { epoch: Epoch::Outside, at, value } = *guard else { continue };
+                if cfg.loop_at(at).is_some() {
+                    continue;
+                }
+                let (_, target) = cfg.successors(at).find(|e| e.0 == value)?;
+                for e in exits.iter().filter(|s| s.edge.switch == at && s.edge.successor == target.block) {
+                    if f.claim_guards.contains(&(e.edge, branch)) {
+                        return None;
+                    }
+                    if let Some(arm) = e.arm {
+                        outcomes.insert(arm);
+                    }
+                }
+            }
+            if outcomes.len() != 1 {
+                all = None
+            } else if !outcomes.contains(&index) {
+                all = Some(false);
+                break;
+            }
+        }
+        if leg.is_empty() || all.is_none() {
+            uncertain = true
+        } else if all == Some(true) {
+            return Some(true);
+        }
+    }
+    (!uncertain).then_some(false)
+}
+fn judge(f: &BodyFacts, s: &Support, st: &Stated, ambiguous: bool) -> (&'static str, Vec<usize>) {
+    let mut selected = vec![];
+    if s.atoms.is_empty() {
+        return ("empty_domain", selected);
+    }
+    if ambiguous {
+        return ("unassessed", selected);
+    }
+    for (i, a) in s.atoms.iter().enumerate() {
+        if st.asserted.is_empty() {
+            selected.push(i);
+            continue;
+        }
+        match inside(f, a, &st.asserted) {
+            None => return ("unassessed", vec![]),
+            Some(true) => selected.push(i),
+            Some(false) => (),
+        }
+    }
+    let any = |xs: &BitSet| selected.iter().any(|i| xs.contains(i));
+    let existential = st.force == Force::Existential;
+    let class = if selected.is_empty() {
+        "empty_domain"
+    } else if existential && any(&s.yes) {
+        "supported"
+    } else if !existential && any(&s.no) {
+        "contradicted"
+    } else if any(&s.unknown) {
+        "unverified"
+    } else if any(&s.maybe) {
+        "model_maybe"
+    } else if existential {
+        "contradicted"
+    } else {
+        "supported"
+    };
+    (class, selected)
+}
+
+pub(crate) const LIMIT: usize = 160_000;
+pub(crate) struct Audit {
+    pub meter: Arc<Meter>,
+    pub exhausted: usize,
+    cache: BTreeMap<String, Value>,
+}
+impl Audit {
+    pub(crate) fn new(f: &crate::facts::CrateFacts) -> Self {
+        let meter = Meter::new(LIMIT);
+        for cfg in f.bodies.iter().flat_map(|b| b.cfgs.iter().flatten()) {
+            meter.bind(cfg)
+        }
+        Self { meter, exhausted: 0, cache: BTreeMap::new() }
+    }
+
+    pub(crate) fn claim(
+        &mut self,
+        registry: &Registry,
+        f: &BodyFacts,
+        m: &BodyModel,
+        id: u32,
+        q: &Request,
+        group: &[Request],
+        qualified: bool,
+        guard: bool,
+        ambiguous: bool,
+    ) -> Value {
+        let (template, pred, window) = q.template.frozen();
+        let mut marks = vec![];
+        let mut legs = vec![];
+        let mut missing = false;
+        for item in group {
+            if item.template.frozen().0 .0 != template.0 {
+                continue;
+            }
+            missing |= item.marks.is_empty();
+            for &mark in &item.marks {
+                if !marks.contains(&mark) {
+                    marks.push(mark)
+                }
+            }
+            if qualified && !legs.contains(&item.leg) {
+                legs.push(item.leg.clone());
+            }
+        }
+        let force = if matches!(q.template, SomeLastUse | OneLastUse) {
+            Force::Existential
+        } else if qualified {
+            Force::Conditional
+        } else {
+            Force::Universal
+        };
+        let st = Stated { force, asserted: legs };
+        let key = format!("{}:{id}/{marks:?}/{st:?}/{guard}/{ambiguous}/{missing}", m.body_id.def_index());
+        if let Some(v) = self.cache.get(&key) {
+            return v.clone();
+        }
+        let mut homes = vec![];
+        for &mark in &marks {
+            let w = witness(m, mark).1;
+            missing |= matches!(&w, MarkWitness::Union(xs) if xs.is_empty());
+            if !homes.contains(&w) {
+                homes.push(w)
+            }
+        }
+        let home = union(homes);
+        let before = self.meter.remaining();
+        let s = if let Some(&mark) = marks.first() {
+            let dom = Domain { body: m.body_id.clone(), mark, view: View::Runtime, window, witness: home.clone() };
+            if missing || before == 0 {
+                Support::missing(&dom)
+            } else {
+                registry.dispatch(f, m, &dom, q).unwrap_or_else(|| Support::missing(&dom))
+            }
+        } else {
+            Support::unresolved()
+        };
+        let exhausted = !missing && self.meter.remaining() == 0 && (before == 0 || s.cutoffs != 0);
+        self.exhausted += usize::from(exhausted);
+        let (class, selected) =
+            if missing { ("unresolved_mark", vec![]) } else { judge(f, &s, &st, ambiguous || guard) };
+        let mut evidence = vec![];
+        // Re-solve on the final union, so indices always refer to the
+        // transported partition, never the source observation numbers.
+        for (i, o) in solver::observations(&home).iter().enumerate() {
+            let indices: Vec<_> = s
+                .atoms
+                .iter()
+                .enumerate()
+                .filter(|(j, a)| a.obs == i as u32 && !s.unknown.contains(j))
+                .map(|(j, _)| j)
+                .collect();
+            if !indices.is_empty() {
+                evidence.push(json!({"obs":i,"at":format!("{:?}",o.start),"incoming":o.incoming.map(|l|format!("{l:?}")),"atoms":indices,"local":q.local.index()}));
+            }
+        }
+        let atoms: Vec<_> = s
+            .atoms
+            .iter()
+            .map(|a| json!({"obs":a.obs,"guards":a.guards.iter().map(|g|format!("{g:?}")).collect::<Vec<_>>()}))
+            .collect();
+        let name = if guard { "guard_edge" } else { template.1 };
+        let v = json!({
+            "id":format!("{}:{id}",m.body_id.def_index()),"body":m.body_id.def_index(),"function":f.func,
+            "template":name,"family":format!("{:?}",template.0),"subject":{"binding":q.local.index()},
+            "predicate":format!("{pred:?}"),"kind":format!("{:?}",pred.kind()),
+            "marks":marks.iter().map(|x|format!("{x:?}")).collect::<Vec<_>>(),"witness":format!("{:?}",home),
+            "view":"Runtime","window":format!("{window:?}"),"completion":if let Init(Some(l))=q.template{Some(format!("{l:?}"))}else{None},
+            "stated":{"force":format!("{force:?}"),"asserted":st.asserted.iter().map(|l|l.0.iter().map(|(b,i)|(b.0,*i)).collect::<Vec<_>>()).collect::<Vec<_>>()},
+            "support":{"atoms":atoms,"yes":s.yes,"no":s.no,"maybe":s.maybe,"unknown":s.unknown,"cutoffs":s.cutoffs,"invalid":s.invalid},
+            "evidence":evidence,"audit":class,"selected":selected,"exhausted":exhausted
+        });
+        self.cache.insert(key, v.clone());
+        v
+    }
+}

@@ -180,7 +180,18 @@ fn file_hash(path: &Path) -> Option<String> {
 fn key_material(src: &str, manifest: &str, toolchain: &str) -> Option<(String, String)> {
     let [plugin, driver] = plugin_binaries()?;
     let build = sha_hex(format!("{}\n{}\n", file_hash(&plugin)?, file_hash(&driver)?).as_bytes());
-    let mut vars: Vec<(String, String)> = env::vars_os()
+    let key = key_text(&build, src, manifest, toolchain, env::vars_os());
+    Some((key, build))
+}
+
+fn key_text(
+    build: &str,
+    src: &str,
+    manifest: &str,
+    toolchain: &str,
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> String {
+    let mut vars: Vec<(String, String)> = vars
         .filter_map(|(k, v): (OsString, OsString)| {
             let k = k.into_string().ok()?;
             in_key(&k).then(|| (k, v.to_string_lossy().into_owned()))
@@ -196,7 +207,7 @@ fn key_material(src: &str, manifest: &str, toolchain: &str) -> Option<(String, S
         m.push_str(&format!("env {k}={}\n", sha_hex(v.as_bytes())));
     }
     m.push_str(&format!("src {}\n", sha_hex(src.as_bytes())));
-    Some((m, build))
+    m
 }
 
 /// Where a render of `src` is cached, if the cache is on for it.
@@ -365,6 +376,20 @@ mod tests {
             path: dir.join("build").join("ab").join("abcd"),
             material: String::new(),
             src_manifest_toolchain: Default::default(),
+        }
+    }
+
+    #[test]
+    fn distinct_claim_envelopes_never_share_a_render() {
+        let mut keys = std::collections::BTreeSet::new();
+        for oracle in ["0", "1"] {
+            for contract in ["0", "1"] {
+                let vars = [("RV3_ORACLE", oracle), ("RV3_CONTRACT", contract)]
+                    .into_iter()
+                    .map(|(k, v)| (OsString::from(k), OsString::from(v)));
+                let text = key_text("build", "src", "manifest", "toolchain", vars);
+                assert!(keys.insert(sha_hex(text.as_bytes())));
+            }
         }
     }
 

@@ -126,21 +126,22 @@ pub fn collect_crate(
     CrateFacts { version: VERSION, bodies, errors }
 }
 
-/// The facts as JSON if `RV3_FACTS` asks for them, also written to its
-/// file if it names one.
+/// Build the envelope before rendering. Write it only after both sidecars have attached.
 pub fn dump(facts: &CrateFacts) -> Option<serde_json::Value> {
-    if !enabled() {
-        return None;
+    if enabled() {
+        serde_json::to_value(facts).ok()
+    } else {
+        claims::enabled().then(|| serde_json::json!({}))
     }
-    let v = serde_json::to_value(facts).ok()?;
-    if let Some(path) = std::env::var_os("RV3_FACTS").filter(|p| p != "1") {
+}
+pub(crate) fn write_dump(v: &serde_json::Value) {
+    if let Some(path) = std::env::var_os("RV3_FACTS").filter(|p| enabled() && p != "1") {
         let written = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
             .and_then(|s| std::fs::write(&path, s).map_err(|e| e.to_string()));
         if let Err(e) = written {
             eprintln!("rustviz: couldn't write the RV3_FACTS dump to {:?}: {}", path, e);
         }
     }
-    Some(v)
 }
 
 #[cfg(test)]

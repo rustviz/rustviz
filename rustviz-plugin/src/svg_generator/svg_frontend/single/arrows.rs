@@ -7,6 +7,9 @@
 
 use super::*;
 
+// This override carries its own qualifier instead of using paths[id].
+const BRANCH_VALUE: &str = "On the path where it is the branch's value";
+
 /// Entry point for model-arrow event construction across all rendered bodies.
 pub(super) fn model_arrow_events(
     bodies: &[SingleBody],
@@ -576,9 +579,17 @@ struct ResolvedArrow<'b> {
     to_sites: Vec<Vec<crate::facts::draw_model::sites::SiteId>>,
 }
 
+/// Conditions built into a title override have no separate paths entry.
+/// An exit condition can include a particular loop visit, outside Leg.
+enum MoveCondition {
+    BranchValue,
+    Exit(String),
+}
+
 /// Stage 3c output: allocated arrow id and cloned endpoints after deduplicating
 /// repeated moves into calls, recording call-borrow titles, and binding dot coordinates.
 struct PreparedArrow {
+    condition: Option<MoveCondition>,
     id: usize,
     from: ResourceTy,
     to: ResourceTy,
@@ -596,12 +607,12 @@ fn process_arrow_instance<'b>(
 ) {
     let Some(raw) = resolve_arrow_raw_endpoints(bctx, st, arrow, indices) else { return };
     let Some(resolved) = resolve_arrow_dots_and_types(bctx, st, arrow, raw, alternatives) else { return };
-    let Some(prep) = prepare_arrow_call_titles_and_sites(bctx, st, arrow, &resolved) else { return };
+    let Some(mut prep) = prepare_arrow_call_titles_and_sites(bctx, st, arrow, &resolved) else { return };
     let ev = match arrow {
         Arrow::Release { lender, loan, .. } => build_release_event(bctx, st, arrow, lender, loan, &resolved, &prep),
         _ => build_transfer_or_borrow_event(bctx, st, arrow, &resolved, &prep),
     };
-    build_arrow_override_title(bctx, st, arrow, &resolved, &prep, &ev);
+    build_arrow_override_title(bctx, st, arrow, &resolved, &mut prep, &ev);
     finalize_arrow_event_and_notes(bctx, st, arrow, indices, exec, &resolved, prep, ev);
 }
 
@@ -1592,7 +1603,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             }
         }
     }
-    Some(PreparedArrow { id, from, to, moved })
+    Some(PreparedArrow { id, from, to, moved, condition: None })
 }
 
 /// The components of `call`'s arguments the arrow's records put their
@@ -2464,7 +2475,7 @@ fn build_arrow_override_title<'b>(
     st: &mut ArrowEmitState<'_>,
     arrow: &Arrow,
     res: &ResolvedArrow<'b>,
-    prep: &PreparedArrow,
+    prep: &mut PreparedArrow,
     ev: &crate::svg_generator::data::GivenArrow,
 ) {
     let body = bctx.body;
@@ -2575,7 +2586,8 @@ fn build_arrow_override_title<'b>(
         let (from_ty, to_ty) = ev.endpoints();
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
         let verb = if matches!(ev, GivenArrow::Copy { .. }) { "copied" } else { "moved" };
-        titles.insert(id, format!("On the path where it is the branch's value, {src} is {verb} into it, and that value is passed to {}",
+        prep.condition = Some(MoveCondition::BranchValue);
+        titles.insert(id, format!("{BRANCH_VALUE}, {src} is {verb} into it, and that value is passed to {}",
             styled_name_html(&to_ty.name())));
     } else if let (true, true, GivenArrow::Copy { .. }) = (named.is_none() && !from_fn
         && recs.iter().any(|r| r.projected && r.place_label.as_deref().is_some_and(|l| l != from_name)), to_fn, &ev) {
@@ -2703,7 +2715,7 @@ fn build_arrow_override_title<'b>(
             GivenArrow::Copy { .. } => format!("{src} is copied into {value}; {when}"),
             _ => format!("{src} is moved into {value}; {when}"),
         };
-        let title = match cond {
+        let title = match &cond {
             Some(cond) => format!("{cond}, {}", title[..1].to_ascii_lowercase() + &title[1..]),
             None => title,
         };
@@ -2712,7 +2724,10 @@ fn build_arrow_override_title<'b>(
             styled_name_html(&from_ty.name()), styled_name_html(&to_ty.name()));
         let title = if full != plain && res.callable.is_none() && !(from_fn && !matches!(arrow, Arrow::Borrow { .. })) {
             format!("{full}. {}", crate::svg_generator::hover_messages::staged_binding_gets(&to_place.clone().unwrap_or_else(|| to_ty.name()), staged_pattern(body, sb), sb.init))
-        } else { title };
+        } else {
+            prep.condition = cond.map(MoveCondition::Exit);
+            title
+        };
         titles.insert(id, title);
     } else if staged && matches!(&ev, GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. } | GivenArrow::Move { .. } | GivenArrow::Copy { .. }) {
         let (from_ty, to_ty) = ev.endpoints();
@@ -3255,6 +3270,63 @@ fn finalize_arrow_event_and_notes<'b>(
         if let (Some(place), Some(&from), 1) = (receiver.and_then(|p| body.model.place_at(&p)), froms.first(), froms.len()) {
             if let Some(leg) = receipt_leg(body, place, row, from) {
                 paths.insert(id, path_lead(body, &leg));
+            }
+        }
+    }
+    // Direct move only. Keep the model record indices of every folded
+    // alternative, including alternatives which don't move this local.
+    if let (Some(reg), Arrow::Move { from, .. }, Some(identity)) = (&body.claims, arrow, identities.get_mut(&id)) {
+        if !copied && !call_to_call && !from_fn {
+            if let Some(source) = from.place().filter(|p| p.projection.is_empty()) {
+                use crate::facts::claims::{ArrowId, MarkRef, TransferId};
+                let indices: Vec<_> = recs
+                    .iter()
+                    .filter_map(|r| body.model.arrow_records.iter().position(|x| std::ptr::eq(*r, x)))
+                    .collect();
+                if let Some(&first) = indices.first() {
+                    let condition = prep.condition.as_ref().filter(|c| {
+                        let words = match c {
+                            MoveCondition::BranchValue => BRANCH_VALUE,
+                            MoveCondition::Exit(words) => words,
+                        };
+                        titles.get(&id).is_some_and(|title| title.starts_with(words))
+                    });
+                    let qualifier = match condition {
+                        Some(MoveCondition::BranchValue) => Some(BRANCH_VALUE.to_owned()),
+                        Some(MoveCondition::Exit(words)) => Some(words.clone()),
+                        None => paths.get(&id).cloned(),
+                    };
+                    let marks = indices.iter().map(|&i| MarkRef::Arrow(ArrowId(i as u32))).collect();
+                    // A common call block carries no branch restriction.
+                    // Read the condition from the source operand's own block.
+                    let source_record = match condition {
+                        Some(MoveCondition::BranchValue) => recs.iter().copied()
+                            .find(|r| r.source_place.as_ref() == Some(source)),
+                        Some(MoveCondition::Exit(_)) => None,
+                        None => rec,
+                    };
+                    let leg = source_record
+                        .and_then(|r| r.at)
+                        .and_then(|at| body.required_arms.get(&at.block))
+                        .cloned()
+                        .unwrap_or_default();
+                    let q = ClaimRequest {
+                        template: ClaimTemplate::Moved(TransferId(first)),
+                        local: source.local,
+                        marks,
+                        leg,
+                        slot: styled_name_html(&from_name),
+                        qualifier: qualifier.clone(),
+                    };
+                    text_claims::attach(
+                        identity,
+                        &[crate::svg_generator::svg_frontend::statement::Seg {
+                            tokens: vec![reg.record(&body.model, q)],
+                            qualifier: qualifier.unwrap_or_default(),
+                            text: String::new(),
+                        }],
+                    );
+                }
             }
         }
     }

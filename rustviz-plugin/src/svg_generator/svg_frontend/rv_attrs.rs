@@ -62,12 +62,14 @@ pub struct Rv {
 /// sites, the source of a clause with no site, a stroke's planner rules,
 /// and the decision that folds an arrow's transfers. The default renderer
 /// writes none.
-pub const IDENTITY_ATTRS: [&str; 11] = ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body"];
+pub const IDENTITY_ATTRS: [&str; 12] =
+    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim"];
 
 /// S5 (`RV3_CONTRACT=1` only): adds statement segments (`statement::Seg`)
 /// to an element's `data-rv-stmt` in a ready attribute string (a stroke's),
 /// creating it if absent.
 pub fn add_stmt_segs(attrs: &mut String, segs: &[super::statement::Seg], contract_enabled: bool) {
+    super::text_claims::attach(attrs, segs);
     let add = super::statement::stmt_attr(segs);
     if add.is_empty() || !contract_enabled { return; }
     const KEY: &str = " data-rv-stmt=\"";
@@ -215,6 +217,7 @@ impl Rv {
     /// (`statement::stmt_attr`), as `data-rv-stmt`, for the contract check.
     /// Nothing without contract recording, so the drawing is unchanged.
     pub fn stmts(mut self, segs: &[super::statement::Seg], contract_enabled: bool) -> Self {
+        super::text_claims::attach(&mut self.identity, segs);
         let value = super::statement::stmt_attr(segs);
         if !value.is_empty() && contract_enabled {
             self.identity.push_str(&format!(" data-rv-stmt=\"{}\"", escape(&value)));

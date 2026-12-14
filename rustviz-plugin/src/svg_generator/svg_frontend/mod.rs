@@ -13,3 +13,5 @@ pub(crate) mod statement;
 pub(crate) mod tooltip_merge;
 pub(crate) mod render_ctx;
 pub(crate) use render_ctx::RenderCtx;
+
+pub(crate) mod text_claims;
