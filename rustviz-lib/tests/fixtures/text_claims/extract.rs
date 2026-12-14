@@ -1,6 +1,7 @@
 //! Standalone pinned-nightly compiler driver. Tap the input to borrowck
 //! before it is stolen. Join to the NLL files by rustc's exact dump key.
 #![feature(rustc_private)]
+extern crate rustc_ast;
 extern crate rustc_driver;
 extern crate rustc_interface;
 extern crate rustc_middle;
@@ -135,8 +136,22 @@ impl rustc_driver::Callbacks for Dump {
                     let flag = match &block.terminator().kind {
                         TerminatorKind::Drop { replace: true, .. } => "replace",
                         TerminatorKind::Return => "return",
-                        TerminatorKind::Call { target: None, destination, .. }
-                            if destination.ty(body, tcx).ty.is_never() => "diverges",
+                        TerminatorKind::Call { target: None, .. } => "diverges",
+                        TerminatorKind::InlineAsm { options, .. }
+                            if options.contains(rustc_ast::InlineAsmOptions::NORETURN) => "diverges",
+                        TerminatorKind::Assert { cond, expected, .. } => {
+                            if let Operand::Constant(c) = cond
+                                && let Some(v) = c.const_.try_to_scalar_int()
+                            {
+                                writeln!(p.0, "C {} {} {}", bb.index(), block.statements.len(), v.to_bits_unchecked()).unwrap();
+                            }
+                            // Message arguments are additional MIR operands.
+                            // Only cond decides whether control continues.
+                            let local = cond.place().and_then(|p| p.as_local());
+                            let input = local.map_or_else(|| "?".into(), |l| l.index().to_string());
+                            writeln!(p.0, "F {} {} assert {expected} {input}", bb.index(), block.statements.len()).unwrap();
+                            ""
+                        }
                         TerminatorKind::TailCall { .. } if body.return_ty().is_never() => "diverges",
                         TerminatorKind::TailCall { .. }
                             if !tcx.erase_and_anonymize_regions(body.return_ty())

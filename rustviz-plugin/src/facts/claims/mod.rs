@@ -20,7 +20,7 @@ mod access;
 mod cfg;
 pub(crate) mod stated;
 pub(crate) fn computed() -> bool {
-    std::env::var_os("RV3_CLAIMS_COMPUTED").is_some_and(|v| v == "last_use")
+    std::env::var_os("RV3_CLAIMS_COMPUTED").is_none_or(|v| v == "last_use")
 }
 pub(crate) fn enabled() -> bool {
     computed() || ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
@@ -123,8 +123,9 @@ pub enum MarkWitness {
     },
 }
 /// Runtime counts every finished path. Return and returning TailCall
-/// finish normally. Panic, abort, process::exit and other calls returning
-/// ! finish without AfterNormal, even when another path returns. Everything
+/// finish normally. A failed Assert, targetless call (including panic,
+/// abort and process::exit), noreturn asm or ! tail call
+/// finishes without AfterNormal, even when another path returns. Everything
 /// executed up to and including that terminator counts in either direction.
 /// Calls with a normal edge take it. Only infinite traces supply neither
 /// evidence nor uncertainty. A loop with a reachable exit eventually exits.

@@ -5577,7 +5577,7 @@ pub(crate) fn guard_words(body: &SingleBody, facts: &crate::facts::BodyFacts, gu
     use crate::facts::claims::{BranchValue, Epoch, Guard, View};
     let Guard::Edge { epoch: Epoch::Outside, at, value: value @ (BranchValue::Case(_) | BranchValue::Otherwise) } = guard else { return None };
     let cfg = facts.cfgs[View::Runtime as usize].as_ref()?;
-    if cfg.loop_at(at).is_some() {return None}
+    if cfg.loop_at(at).is_some() || !cfg.nameable(at) {return None}
     let (_,target) = cfg.successors(at).find(|e| e.0 == value)?;
     if cfg.successors(at).filter(|e| e.1 == target).count() != 1 {return None}
     let mut choices = facts.switches.iter().filter(|x| x.edge.switch == at && x.edge.successor == target.block);

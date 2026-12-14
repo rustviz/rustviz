@@ -94,6 +94,7 @@ pub(super) struct Block {
     pub len: usize,
     pub returns: bool,
     pub diverges: bool,
+    assertion: Option<bool>,
     pub cleanup: bool,
     pub exits: Vec<(BranchValue, BasicBlock)>,
     test: Option<Value>,
@@ -294,6 +295,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                 _ => false,
             },
             diverges: false,
+            assertion: None,
             cleanup: b.is_cleanup,
             len: at.statement_index + 1,
             exits: vec![],
@@ -301,6 +303,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             compare: None,
             test: None,
         };
+        if let Term::Assert { cond, expected, .. } = &term.kind {
+            block.test = operand(cond);
+            block.assertion = Some(*expected);
+        }
         if let Term::SwitchInt { discr, targets } = &term.kind {
             block.test = operand(discr).or_else(|| load(discr.place()?));
             if let (Some(Value::Source(flag)), Some(st)) = (block.test, b.statements.last()) {
@@ -369,12 +375,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     if view == View::Runtime {
         for &bb in &reachable {
             let block = &mut blocks[bb.index()];
-            block.diverges = block.exits.is_empty()
-                && match body[bb].terminator().kind {
-                    Term::Call { destination, target: None, .. } => destination.ty(&body.local_decls, tcx).ty.is_never(),
-                    Term::TailCall { .. } => body.return_ty().is_never(),
-                    _ => false,
-                };
+            block.diverges = match body[bb].terminator().kind {
+                Term::Call { target: None, .. } | Term::Assert { .. } => true,
+                Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
+                Term::TailCall { .. } => body.return_ty().is_never(),
+                _ => false,
+            };
         }
     }
     let mut dom = vec![reachable.clone(); blocks.len()];
@@ -541,6 +547,10 @@ impl Env {
             if let Some(test) = b.test.filter(|_| i + 1 == b.len) {
                 let id = env.symbol(g, test);
                 let c = &mut env.symbols[id];
+                let branch = match b.assertion {
+                    Some(pass) => Case(u128::from(pass ^ (branch == Unwind))),
+                    None => branch,
+                };
                 match branch {
                     Case(n) if c.exact.is_some_and(|k| k != n) => return None,
                     Case(n) => c.exact = Some(n),

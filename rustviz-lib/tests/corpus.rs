@@ -80724,14 +80724,14 @@ fn r57k2_b1_destructor_reads_the_reference_field() {
     forbid_on(&svg, "a.0@L8:dot", &["The reference a.0 holds is not used after this point"]);
 }
 
-// r57k2 B1 (C1286): `let r = &*m;` (L4) before `if n > 5 { drop(m); return; }`:
-// m is read again at L7 on the If path (MIR `_10 = move _2`), so L4 is m's
-// last use only on the other path.
+// L4 reborrows m. The only later move (_10 = move _2) is behind
+// Gt(3, 5), so no execution of this body can reach that move.
 #[test]
 fn r57k2_b1_last_use_before_a_fork_that_reads_it_again() {
     let svg = run_with_local_backend("move_in_diverging_arm_reborrow_1537").timeline_panel_string();
-    check_review_tip(&svg, "m@L4:dot", &["On some paths from here, this is the last use of this reference in m."],
-        &["This is the last use of this reference in m on this path."]);
+    check_review_tip(&svg, "m@L4:dot", &["This is the last use of this reference in m."],
+        &["On some paths from here, this is the last use of this reference in m.",
+          "This is the last use of this reference in m on this path."]);
 }
 
 // r57k2 B1 (C1185): the caller's loan is held by xs and by x (`for x in xs`);
@@ -80871,7 +80871,8 @@ fn sp2_b1_arm_label_named_with_its_leg_off_its_fork_row() {
 #[test]
 fn sp2_b1_last_use_not_claimed_for_a_path_that_reads_it_again() {
     let svg = run_with_local_backend("let_else_borrow_ends_in_else_1573").timeline_panel_string();
-    check_review_tip(&svg, "s@L58:dot", &["On some paths from here, this is the last use of this reference in s.",
+    check_review_tip(&svg, "s@L58:dot", &[
+        "This is the last use of this reference in s, except on the If path when the pattern doesn't match.",
         "If c is false: This is the last use of this reference in s on this path."],
         &["On the If path and the path where c is false: This is the last use"]);
 }
@@ -81149,7 +81150,7 @@ fn geo12_return_of_owned_value_forks_its_lane() {
 }
 
 /// Check the actual panels in this process's mode. Run once more with
-/// RV3_CLAIMS_COMPUTED=last_use to audit the opt-in substitutions. Never
+/// RV3_CLAIMS_COMPUTED=off to audit the original wording. Never
 /// change that process-wide flag under the concurrently running tests.
 #[test]
 fn corpus_text_claims_hold() {
@@ -81194,4 +81195,9 @@ fn text_oracle_mutations() {
 #[test]
 fn text_oracle_other_predicates() {
     common::text_claims::pins::other_predicates();
+}
+
+#[test]
+fn b5_oracle_implicit_exits() {
+    common::text_claims::pins::implicit_exits();
 }

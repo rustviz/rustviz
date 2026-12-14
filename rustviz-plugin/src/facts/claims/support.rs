@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use Guard::*;
 
 // A completed prefix can omit a later test without bypassing it. In
-// Runtime, removing a mandatory block disconnects entry from every return.
+// Runtime, removing a mandatory block disconnects entry from every finished path.
 // This structural test ignores constants, so is conservative.
 fn mandatory(cfg: &Cfg, at: Location) -> bool {
     if !cfg.0.runtime {
@@ -19,7 +19,7 @@ fn mandatory(cfg: &Cfg, at: Location) -> bool {
             continue;
         }
         let b = &cfg.0.blocks[bb.index()];
-        if b.returns {
+        if b.returns || b.diverges {
             return false;
         }
         pending.extend(b.exits.iter().map(|e| e.1));
@@ -577,4 +577,15 @@ impl Support {
         }
         out
     }
+}
+
+#[test]
+fn b5_panic_bypasses_switch() {
+    use super::tests::{fixture, loc};
+    fixture("bk1_book_pass", "pick", |f, _| {
+        // list[0] can panic before comparing *other and *best.
+        // A partition consisting only of switch outcomes misses [].
+        let cfg = f.cfgs[View::Runtime as usize].as_ref().unwrap();
+        assert!(!mandatory(cfg, loc(1, 10)));
+    });
 }

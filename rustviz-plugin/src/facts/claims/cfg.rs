@@ -24,6 +24,7 @@ pub(super) struct Graph {
     pub projected: Vec<Arc<[u128]>>,
     pub bounds: BTreeMap<BasicBlock, Bound>,
     pub empty: bool,
+    pub captured: BTreeSet<Local>,
     pub cache: solver::PrefixCache,
 }
 #[derive(Debug)]
@@ -33,6 +34,9 @@ pub(super) struct Block {
     pub returns: bool,
     /// A finished path, with no AfterNormal observation.
     pub diverges: bool,
+    /// Assert has a normal successor as well as a possible panic.
+    pub assertion: Option<(Input, bool)>,
+    pub nameable: bool,
     pub call: bool,
     pub switch: Option<Input>,
     pub cases: Vec<u128>,
@@ -203,6 +207,17 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
     // at both ends of singleton cases and skip the surrogate gap.
     let mut chars = BTreeSet::from([0u128, 0xe000]);
     let mut tracked = BTreeSet::new();
+    // A captured binding can be read in another body, even through a
+    // closure passed to a callee. Follow the compiler's capture operands
+    // through their preparation temporaries. Stop at the binding root.
+    let mut captures = vec![];
+    let mut sources = BTreeMap::<Local, Vec<Local>>::new();
+    // Only uniquely defined copies of an argument or discriminant can
+    // supply a named guard. In particular a call destination is opaque.
+    let mut origins = BTreeMap::new();
+    for arg in body.args_iter() {
+        origins.insert(arg, Some(Input::Scalar(arg)));
+    }
     let mut blocks = [vec![], vec![]];
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         let mut steps = vec![];
@@ -212,6 +227,21 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
             match &st.kind {
                 St::StorageDead(l) | St::StorageLive(l) => effect.kill.push(*l),
                 St::Assign(a) => {
+                    if let Rvalue::Aggregate(kind, args) = &a.1 {
+                        if matches!(**kind, mir::AggregateKind::Closure(..)) {
+                            captures.extend(args.iter().filter_map(|op| op.place().map(|p| p.local)));
+                        }
+                    }
+                    if let Some(dst) = a.0.as_local().filter(|&l| !body.local_decls[l].is_user_variable()) {
+                        let src = match &a.1 {
+                            Rvalue::Use(op) => op.place(),
+                            Rvalue::Ref(_, _, p) => Some(*p),
+                            _ => None,
+                        };
+                        if let Some(src) = src {
+                            sources.entry(dst).or_default().push(src.local);
+                        }
+                    }
                     let val = match &a.1 {
                         Rvalue::Ref(_, mir::BorrowKind::Mut { .. }, p) | Rvalue::RawPtr(_, p) => {
                             excluded.insert(p.local);
@@ -235,6 +265,9 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                         },
                         _ => None,
                     };
+                    if let Some(dst) = a.0.as_local() {
+                        origins.entry(dst).and_modify(|v| *v = None).or_insert(val);
+                    }
                     effect.assign = a.0.as_local().zip(val);
                 }
                 _ => {}
@@ -244,9 +277,23 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
         let term = data.terminator();
         let mut effect = Effect::default();
         effect.visit_terminator(term, body.terminator_loc(bb));
+        match &term.kind {
+            Term::Call { destination, .. } => { origins.insert(destination.local, None); }
+            Term::InlineAsm { .. } => {
+                for &l in &effect.kill { origins.insert(l, None); }
+            }
+            _ => {}
+        }
         steps.push(effect);
         let steps: Arc<[Effect]> = steps.into();
         let mut switch = None;
+        let assertion = match &term.kind {
+            Term::Assert { cond, expected, .. } => input(cond).map(|v| (v, *expected)),
+            _ => None,
+        };
+        if let Some((Input::Scalar(l), _)) = assertion {
+            tracked.insert(l);
+        }
         let edges: Vec<_> = match &term.kind {
             Term::SwitchInt { discr, targets } => {
                 let mut scalar = |p: mir::Place<'tcx>| {
@@ -317,12 +364,13 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                     || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
                 diverges: i == 0
                     && match term.kind {
-                        Term::Call { target: None, destination, .. } => {
-                            destination.ty(&body.local_decls, tcx).ty.is_never()
-                        }
+                        Term::Assert { .. } | Term::Call { target: None, .. } => true,
+                        Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
                         Term::TailCall { .. } => body.return_ty().is_never(),
                         _ => false,
                     },
+                assertion: if i == 0 { assertion } else { None },
+                nameable: false,
                 call: matches!(term.kind, Term::Call { .. }),
                 steps: steps.clone(),
                 exits,
@@ -330,6 +378,39 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                 cases,
                 live: BTreeSet::new(),
             });
+        }
+    }
+    let mut captured = BTreeSet::new();
+    while let Some(l) = captures.pop() {
+        if captured.insert(l) {
+            captures.extend(sources.remove(&l).unwrap_or_default());
+        }
+    }
+    for (i, block) in blocks[0].iter_mut().enumerate() {
+        // A typed range test actually constrained by the model is also
+        // usable. A general integer comparison is only folded for exact
+        // inputs, in which case there is no choice to name.
+        let Some(Input::Scalar(flag)) = block.switch else { continue };
+        let mut src = bounds.get(&BasicBlock::from_usize(i))
+            .map_or(Input::Scalar(flag), |test| test.operand);
+        // A projection read directly by a switch is opaque. Projected
+        // inputs below come from a discriminant or a modeled range test.
+        for _ in 0..=origins.len() {
+            match src {
+                Input::Scalar(l) if !excluded.contains(&l) => {
+                    let Some(&Some(next)) = origins.get(&l) else { break };
+                    if next == src {
+                        block.nameable = l.index() <= body.arg_count && l.index() != 0;
+                        break;
+                    }
+                    src = next;
+                }
+                Input::Tag(_) | Input::Projected(_) => {
+                    block.nameable = true;
+                    break;
+                }
+                _ => break,
+            }
         }
     }
     loop {
@@ -389,7 +470,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                 for k in &e.kill {
                     live.remove(k);
                 }
-                let input = if j + 1 == b.steps.len() { b.switch } else { source };
+                let input = if j + 1 == b.steps.len() { b.switch.or(b.assertion.map(|a| a.0)) } else { source };
                 if let Some(Input::Scalar(l) | Input::Tag(l)) = input {
                     if tracked.contains(&l) {
                         live.insert(l);
@@ -415,6 +496,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
             bounds,
             projected,
             empty: runtime && empty,
+            captured: captured.clone(),
             cache: Default::default(),
         })))
     };
@@ -489,6 +571,12 @@ impl Graph {
 }
 
 impl Cfg {
+    pub(crate) fn captured(&self, local: Local) -> bool {
+        self.0.captured.contains(&local)
+    }
+    pub(crate) fn nameable(&self, at: Location) -> bool {
+        self.0.block(at).nameable
+    }
     /// Locations in the original borrowck body, including intra-block edges.
     pub fn successors(&self, at: Location) -> impl Iterator<Item = (BranchValue, Location)> + '_ {
         self.0.edges(at)

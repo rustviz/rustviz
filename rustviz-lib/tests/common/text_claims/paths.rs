@@ -1,8 +1,8 @@
 //! Explore the product of the compiler CFG and a small, finite state per
 //! observation. A visited state has the same possible suffixes. Keep walking
 //! even after a counterexample until the path finishes. Returns and
-//! returning tail calls count, as do panic, abort, process::exit and other
-//! calls returning ! (without an AfterNormal cut). Ordinary calls follow
+//! returning tail calls count, as do targetless calls, ! tail
+//! calls, noreturn asm and failed asserts (without AfterNormal). Ordinary calls follow
 //! their return edge. Infinite suffixes cannot witness either answer.
 use super::*;
 use holders::typed::{Mir, Step};
@@ -169,6 +169,7 @@ impl Switch {
 pub(super) struct Graph<'a> {
     b: &'a Body,
     switches: BTreeMap<Loc, Switch>,
+    panic_exits: BTreeSet<Loc>,
     stable: BTreeSet<u32>,
     edges: BTreeMap<u32, (Loc, Vec<Loc>)>,
 }
@@ -177,6 +178,7 @@ impl<'a> Graph<'a> {
         let constants = constants(&b.mir);
         let mut edges = BTreeMap::new();
         let mut switches = BTreeMap::new();
+        let mut panic_exits = BTreeSet::new();
         for (&at, s) in &b.mir.steps {
             if let Some(sw) = Switch::parse(&b.mir, at, s, &constants) {
                 switches.insert(at, sw);
@@ -195,6 +197,17 @@ impl<'a> Graph<'a> {
             if let Some(sw) = switches.get(&at) {
                 if let Some(real) = sw.value.and_then(|v| sw.target(v)) {
                     succ.retain(|l| l.0 == real)
+                }
+            }
+            if let Some(test) = s.flag.strip_prefix("assert ") {
+                let (expected, input) = test.split_once(' ').unwrap();
+                let value = s.value.or_else(|| constants.get(&input.parse::<u32>().ok()?).copied());
+                let passes = value.map(|n| (n != 0) == (expected == "true"));
+                if passes != Some(true) {
+                    panic_exits.insert(at);
+                }
+                if passes == Some(false) {
+                    succ.clear();
                 }
             }
             edges.insert(at.0, (at, succ));
@@ -219,6 +232,7 @@ impl<'a> Graph<'a> {
             b,
             edges,
             switches,
+            panic_exits,
             stable,
         }
     }
@@ -565,9 +579,11 @@ impl Graph<'_> {
             // Fork at every visit, including after a loop backedge. The
             // prefix remains available for choosing a later observation.
             let mut states = vec![st];
+            let mut failures = Vec::new();
             for (at, s) in m.steps.range((bb, 0)..=term) {
                 let at = *at;
                 if (owns || end)
+                    && !self.panic_exits.contains(&at)
                     && at != obs.start.at
                     && !obs.avoid.iter().chain(&obs.stops).any(|c| c.at == at)
                     && (end || (!s.defs.contains(&l) && !s.operands.iter().any(|(v, _, _)| *v == l)))
@@ -579,6 +595,11 @@ impl Graph<'_> {
                     cut.at == at && cut.phase == phase && cut.via.is_none_or(|from| incoming == Some(from))
                 };
                 for phase in [Phase::Before, Phase::At, Phase::AfterNormal] {
+                    // Snapshot after At, before applying any successful
+                    // edge observations to the continuing states.
+                    if phase == Phase::AfterNormal && self.panic_exits.contains(&at) {
+                        failures.clone_from(&states);
+                    }
                     if phase == Phase::AfterNormal && s.flag == "diverges" {
                         continue;
                     }
@@ -677,8 +698,10 @@ impl Graph<'_> {
                     }
                 }
             }
-            for st in states {
-                if matches!(m.steps[&term].flag.as_str(), "return" | "diverges") && st.started && (!obs.drawn || st.stopped) {
+            for (st, failed) in states.into_iter().map(|s| (s, false)).chain(failures.into_iter().map(|s| (s, true))) {
+                if (failed || matches!(m.steps[&term].flag.as_str(), "return" | "diverges"))
+                    && st.started && (!obs.drawn || st.stopped)
+                {
                     if moved && !st.finished {
                         return Err("unprobed replacement usability");
                     }
@@ -721,6 +744,9 @@ impl Graph<'_> {
                     if n != 1 && !atoms.is_empty() {
                         out.partition = Some(format!("partition matches {n} atoms: {}", proof()));
                     }
+                }
+                if failed {
+                    continue;
                 }
                 for &to in succ {
                     let mut st = st.clone();

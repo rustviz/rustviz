@@ -64,11 +64,24 @@ impl KnownConsts {
             self.0.insert(*k, v.clone());
         }
     }
+    // Unknown conditions admit both outcomes. A panic observes At,
+    // never AfterNormal, and needs no cleanup successor.
+    fn assert_passes(&self, g: &Graph, at: Location) -> Option<bool> {
+        let b = g.block(at);
+        let (input, expected) = b.assertion?;
+        if at.statement_index + 1 != b.steps.len() {
+            return None;
+        }
+        Some((self.read(input, g).equals? != 0) == expected)
+    }
     fn advance(&self, g: &Graph, l: Location, v: BranchValue) -> Option<Self> {
         if !g.runtime {
             return Some(Self::default());
         }
         let b = g.block(l);
+        if self.assert_passes(g, l) == Some(false) {
+            return None;
+        }
         let e = &b.steps[l.statement_index];
         let mut next = self.clone();
         // Projection and address-exposed range tests can constrain the
@@ -346,13 +359,13 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
         let block = &g.blocks[bb.index()];
         if !charge(g,block.steps.len()) { return None; }
         remaining = remaining.checked_sub(block.steps.len())?;
-        if block.returns || block.diverges {
-            todo.push(i)
-        }
         let mut at = bb.start_location();
         while at.statement_index + 1 < block.steps.len() {
             known = known.advance(g, at, Normal)?;
             at = at.successor_within_block();
+        }
+        if block.returns || block.diverges && known.assert_passes(g, at) != Some(true) {
+            todo.push(i)
         }
         for &(v, to) in &block.exits {
             if !charge(g,1) { return None; }
@@ -621,7 +634,10 @@ fn product_on<M: Monitor>(
                 };
                 n.edges.push(ArcStep { to: id, value, select });
             }
-            if active && terminal && (g.block(at).returns || !after && (!g.runtime || g.block(at).diverges)) {
+            let b = g.block(at);
+            let diverges = b.diverges && at.statement_index + 1 == b.steps.len()
+                && k.known.assert_passes(g, at) != Some(true);
+            if active && (terminal && b.returns || !after && (terminal && !g.runtime || diverges)) {
                 if obs.drawn && (after || pending) && !(pending && after_stop && g.block(at).returns
                     && k.entered.count_ones() as usize == obs.arms.len()) {
                     continue;
@@ -1287,6 +1303,8 @@ mod cost {
             exits: exits.into_iter().map(|(v, b)| (v, BasicBlock::from_usize(b))).collect(),
             returns: false,
             diverges: false,
+            assertion: None,
+            nameable: false,
             call: false,
             switch: None,
             cases: vec![],
@@ -1303,6 +1321,7 @@ mod cost {
             projected: vec![],
             bounds: Default::default(),
             empty: false,
+            captured: Default::default(),
             cache: Default::default(),
         }
     }

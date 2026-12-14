@@ -178,7 +178,21 @@ exhaust!(option_void, read_option_void, 2, 1);
 exhaust!(impossible, read_impossible, 0, 0);
 exhaust!(indirect, read_indirect, 2, 1);
 exhaust!(signed_ranges, read_signed_ranges, 1, 2);
-exhaust!(no_result, read_no_result, 0, 0);
+// The targetless call to make() -> Void finishes one path in
+// bb0. Its sole successor bb1 is cleanup and never runs in Runtime.
+exhaust!(no_result, read_no_result, 1, 1);
+
+#[test]
+fn no_result_cuts() {
+    fixture("", "no_result", |f, _| {
+        let at = loc(0, 3);
+        let hit = Hit(at, Phase::Inside);
+        let mut d = point_at(f, at);
+        expect(&solve(f, &d, &hit, Budget::default()), vec![vec![]], vec![]);
+        d.witness = Point(Cut::AfterNormal(at));
+        expect(&solve(f, &d, &hit, Budget::default()), vec![], vec![]);
+    });
+}
 
 #[test]
 fn infinite_suffix_is_not_a_witness() {

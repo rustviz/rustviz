@@ -271,3 +271,16 @@ fn generation(mut input:&i32,other:&'static i32){let r=&*input; input=other; let
         ));
     }
 }
+
+pub fn implicit_exits() {
+    // The successful checked paths loop. Only the failure exit can
+    // witness _11 = &_3 at bb1[5] on a finished path.
+    let src = include_str!("../../fixtures/text_claims/implicit.rs");
+    for (body, function) in [(3, "bound"), (4, "overflow"), (5, "divide"), (7, "uninhabited"), (8, "no_return")] {
+        expect(src, &record(body, function, 3, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
+    }
+    // In rows, 0 < 1 at bb0[21] and bb1[11]. The zero in the
+    // diagnostic payload is the index, not the assertion condition.
+    let src = include_str!("../../../../rustviz-plugin/tests/aggregate_operand_loans_1657.rs");
+    expect(src, &record(23, "rows", 5, "r", "bb2[7]", "yes"), None);
+}

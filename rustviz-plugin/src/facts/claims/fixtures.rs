@@ -386,7 +386,16 @@ fn excluded_copy(mut x: CopiedTags) -> i32 {
     }
     4
 }
+// Isolate cycle reasoning from the possibility of an implicit panic.
 fn counted(x: i32) {
+    touch(x);
+    let mut i = 0_i32;
+    while i < 3 {
+        i = i.wrapping_add(1);
+    }
+    touch(x);
+}
+fn counted_checked(x: i32) {
     touch(x);
     let mut i = 0;
     while i < 3 {
@@ -719,4 +728,13 @@ fn mixed_exit(c: bool, x: i32) {
         touch(x);
         std::process::exit(3);
     }
+}
+
+fn checked_index(i: usize) {
+    touch([0][i]);
+    loop {}
+}
+fn safe_index() {
+    touch([0][0]);
+    loop {}
 }

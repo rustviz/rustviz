@@ -176,14 +176,16 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
         for i in 0..b.len {
             p.steps.push((loc(bb.index(), i), Normal))
         }
+        // Unwind here denotes the failed assertion, not a traversal
+        // into cleanup. Keep the successful continuation independently.
+        if b.diverges && known.block(g, bb, Unwind).is_some() {
+            let mut failure = p.clone();
+            failure.steps.last_mut().unwrap().1 = Unwind;
+            if extended { extra.push(failure) } else { out.push(failure) }
+        }
         if b.exits.is_empty() {
-            if g.view == View::Runtime && !b.returns && !b.diverges {
-                continue;
-            }
-            if extended {
-                extra.push(p)
-            } else {
-                out.push(p)
+            if g.view == View::Borrowck || b.returns {
+                if extended { extra.push(p) } else { out.push(p) }
             }
         } else {
             for &(v, to) in &b.exits {
@@ -761,7 +763,7 @@ fn completes(g: &Graph, i: usize, env: &Env) -> bool {
             continue;
         }
         let block = &g.blocks[id];
-        if block.returns || block.diverges {
+        if block.returns || block.diverges && state.block(g, BasicBlock::from_usize(id), Unwind).is_some() {
             return true;
         }
         for &(v, to) in &block.exits {

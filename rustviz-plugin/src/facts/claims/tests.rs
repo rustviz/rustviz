@@ -691,3 +691,20 @@ fn render_meter_is_shared() {
 mod b2;
 mod b3;
 mod b4;
+
+#[test]
+fn b5_assert_cuts() {
+    // Both checks lead only to an infinite loop on success. Only
+    // checked_index admits a failure at the assert (i >= 1).
+    for (name, can_fail) in [("checked_index", true), ("safe_index", false)] {
+        fixture("", name, |f, _| {
+            let at = loc(0, 8);
+            let hit = Hit(at, Phase::Inside);
+            let mut d = point_at(f, at);
+            let s = solve(f, &d, &hit, Budget::default());
+            expect(&s, if can_fail { vec![vec![]] } else { vec![] }, vec![]);
+            d.witness = MarkWitness::Point(Cut::AfterNormal(at));
+            expect(&solve(f, &d, &hit, Budget::default()), vec![], vec![]);
+        });
+    }
+}

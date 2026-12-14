@@ -19,9 +19,13 @@ fn render_mode(src: &str, oracle: bool, contract: bool, file: bool, computed: &s
         .current_dir(root)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RV3_FACTS")
-        .env("RV3_CLAIMS_COMPUTED", computed)
         .env("RV3_ORACLE", if oracle { "1" } else { "0" })
         .env("RV3_CONTRACT", if contract { "1" } else { "0" });
+    if computed == "default" {
+        cmd.env_remove("RV3_CLAIMS_COMPUTED");
+    } else {
+        cmd.env("RV3_CLAIMS_COMPUTED", computed);
+    }
     let path = root.join("facts.json");
     if file {
         cmd.env("RV3_FACTS", &path);
@@ -315,10 +319,13 @@ fn b3_after_assignment() {
 #[test]
 fn b3_computed_gate() {
     let src = include_str!("../../rustviz-plugin/tests/aggregate_alias_1657.rs");
-    let old = render(src,false,false,false);
+    let old = render_mode(src,false,false,false,"off");
+    let default = render_mode(src,false,false,false,"default");
     let on = render_mode(src,false,false,false,"last_use");
     let bad = render_mode(src,false,false,false,"not_a_family");
     assert_eq!(old["timeline_panel"],bad["timeline_panel"]);
+    assert_eq!(default["timeline_panel"],on["timeline_panel"]);
+    assert_ne!(default["timeline_panel"],old["timeline_panel"]);
     assert_eq!(old["code_panel"],on["code_panel"]);
     // On the normal continuation bb0[24] is the last reference
     // mention, so no qualifier about a particular path is needed.
@@ -442,4 +449,54 @@ fn b4_coalesced_loop_stroke() {
         .map(|c| c["witness"].as_str().unwrap()).collect();
     assert!(homes.iter().any(|w| w.contains("from: AfterNormal(bb0[1]), to: [Before(bb3[0])]")));
     assert!(homes.iter().any(|w| w.contains("from: AfterNormal(bb6[3]), to: [Before(bb7[5])]")));
+}
+
+// bb0[1] reborrows _3. bb1[5] reads it again before the implicit
+// exit. Inputs 1, usize::MAX and 0 respectively fail the three checks.
+// The assembly is a compile-only test of the noreturn contract.
+macro_rules! implicit_exit {
+    ($test:ident, $ordinal:literal) => {
+        #[test]
+        fn $test() {
+            let src = include_str!("fixtures/text_claims/implicit.rs");
+            let rv = render_mode(src, false, true, false, "last_use");
+            let r = timeline_claim(&rv, $ordinal);
+            assert_ne!(r["claims"][0]["computed"]["force"], "Universal");
+            assert_eq!(r["text"], "If c is false: This is the last use of this reference in s.");
+        }
+    };
+}
+implicit_exit!(b5_bounds, 263);
+implicit_exit!(b5_overflow, 284);
+implicit_exit!(b5_divide, 303);
+implicit_exit!(b5_infallible, 321);
+implicit_exit!(b5_noreturn, 340);
+
+#[test]
+fn b5_opaque_guards() {
+    // len() is three, reset returns false, and even the possible
+    // is_none() branch tests a call result outside the scalar model.
+    for (src, ordinal) in [
+        (include_str!("../../rustviz-plugin/tests/edition2024/chain_field_write_returns_1349.rs"), 137),
+        (include_str!("../../rustviz-plugin/tests/edition2024/if_let_chain_deref_write.rs"), 99),
+        (include_str!("../../rustviz-plugin/tests/edition2024/if_let_chain_field_write.rs"), 67),
+        (include_str!("../../rustviz-plugin/tests/rv3_issues/1802_letchain_mut_of_ref_local.rs"), 83),
+        (include_str!("../../rustviz-plugin/tests/let_else_borrow_ends_in_else_1573.rs"), 714),
+    ] {
+        let rv = render_mode(src, false, true, false, "last_use");
+        let r = timeline_claim(&rv, ordinal);
+        assert!(r["claims"][0]["computed"].is_null(), "{r}");
+        assert!(r["text"].as_str().unwrap().starts_with("On some paths from here, "));
+    }
+}
+
+#[test]
+fn b5_closure() {
+    // _10 = &mut _2 supplies the capture. The apply callback
+    // subsequently takes a shared reference to r through its upvar.
+    let src = include_str!("../../rustviz-plugin/tests/known_bugs/1627_closure_unique_capture.rs");
+    let rv = render_mode(src, false, true, false, "last_use");
+    let c = at_ordinal(&rv, 44);
+    assert_eq!(c["template"], "last_use.path");
+    assert!(c["computed"].is_null(), "{c}");
 }
