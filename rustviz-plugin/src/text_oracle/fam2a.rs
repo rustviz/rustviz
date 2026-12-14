@@ -99,7 +99,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 t.starts_with(&format!("The arm borrowing {slot} would pass a {kind} reference to "))
         },
         Flow::Replaced{..}=>t==format!("{slot} is moved into a temporary for the call. Assigning a new closure to {slot} in the argument makes {slot} usable again. The call consumes the original closure"),
-        Flow::PassedByRef { mutable, callee, .. } => {
+        Flow::PassedByRef { mutable, callee, arg } => {
             let Some(name) = m
                 .steps
                 .get(callee)
@@ -109,7 +109,20 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 return Skip("indirect callee");
             };
             let kind = if *mutable { "mutable" } else { "shared" };
-            t == format!("{slot} is passed to {name} by {kind} reference")
+            let call=&m.steps[callee];
+            let receiver = *arg == Some(0) && call.method && call.inputs.first().is_some_and(|op| {
+                op.index == 0 && op.ty == if *mutable { "mut" } else { "shared" }
+                    && m.steps.range((callee.0,0)..*callee).rev().map(|(_,s)|s)
+                        .find(|s|s.defs.contains(&op.local)).is_some_and(|s|s.operation=="ref" && s.inputs.iter().any(|i|i.local==query.root && i.path=="_"))
+            });
+            let format_arg = !mutable && *arg==Some(0) && direct_format(m,*callee,query.root)==Some(())
+                && call.operation.starts_with("call:core::fmt::rt::Argument::")
+                && call.format_macro.as_ref().is_some_and(|mac| {
+                    let base=format!("{mac}! borrows {slot} for formatting through an implicit shared reference");
+                    t==base || t==format!("{base}, so {slot} isn't moved")
+                });
+            format_arg || receiver && t == format!("{slot} is passed to {name} by {kind} reference (as self, implicitly borrowed)")
+                || t == format!("{slot} is passed to {name} by {kind} reference")
                 || !mutable && t==format!("{slot} is passed to {name} by shared reference. {name} may read it")
         }
         Flow::ReturnedRef { .. } => {
@@ -562,4 +575,27 @@ fn missed_copies(g: &Graph<'_>, root: u32, dest: u32, obs: &[Obs]) -> Option<Str
     let &(next, x, want) = arms.values().find(|(next, ..)| arms.contains_key(next))?;
     let &(_, y, second) = arms.get(&next)?;
     (want == second).then_some(format!("Neither {x} nor {y} matches {want}. Nothing is copied to {}", m.names.get(&dest)?))
+}
+
+// The first call in a formatting expansion can take one local from
+// a tuple of references. Require the exact field, not any input to
+// the macro or any projection of the named root.
+fn direct_format(m:&Mir,at:Loc,root:u32)->Option<()> {
+    let definition=|before:Loc, l:u32| {
+        let (&loc,s)=m.steps.range((at.0,0)..before).rev().find(|(_,s)|s.defs.contains(&l))?;
+        (operand(s,"Store")==Some(l)).then_some((loc,s))
+    };
+    let [arg]=m.steps[&at].inputs.as_slice() else{return None};
+    let (read,s)=definition(at,arg.local)?;
+    let [field]=s.inputs.as_slice() else{return None};
+    if arg.path!="_" || s.operation!="ref" || field.mode!="shared" {return None}
+    let index=field.path.strip_prefix("_.")?.strip_suffix('*')?.parse::<usize>().ok()?;
+    let (pack,tuple)=definition(read,field.local)?;
+    let item=tuple.inputs.get(index)?;
+    if tuple.operation!="aggregate" || item.path!="_" || item.index!=index || item.mode!="move" {return None}
+    let (start,borrow)=definition(pack,item.local)?;
+    let [source]=borrow.inputs.as_slice() else{return None};
+    (borrow.operation=="ref" && source.mode=="shared" && source.local==root && source.path=="_"
+        && !m.steps.range(start..at).any(|(_,s)|s.defs.contains(&root)
+           || s.operands.iter().any(|(l,k,_)| *l==root && k=="Move"))).then_some(())
 }

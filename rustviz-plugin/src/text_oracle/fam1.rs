@@ -415,12 +415,11 @@ fn self_store(g: &Graph<'_>, issue: Loc, base: u32, o: &Obs, qualifier: &str) ->
     let src = &steps[&issue];
     let dst = &steps[&at];
     let temp = operand(src, "Store")?;
-    let (_, _, place) = dst.operands.iter().find(|(i, r, _)| *i == base && r == "Store")?;
-    if !src
-        .operands
-        .iter()
-        .any(|(i, r, p)| *i == base && r.ends_with("Borrow") && p == &format!("(*{place})"))
-    {
+    // NLL renumbers region annotations independently at each use.
+    // Compare the typed local and projection, never the printed type.
+    let (local,path,_) = dst.dest.as_ref()?;
+    if *local != base || path.contains('?') || src.operation != "ref"
+        || !src.inputs.iter().any(|i| i.local == base && i.path.strip_suffix('*') == Some(path)) {
         return None;
     }
     let arg = operand(dst, "Move")?;
@@ -2570,7 +2569,15 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 }
                 v.live &= !b.killed.contains(&(k, at));
             }
-            if (g.panic_exits.contains(term) || matches!(b.mir.steps[term].flag.as_str(), "return" | "diverges"))
+            // Once the loan has been issued and its boundary observed,
+            // a completed release cannot change on the suffix. A holder
+            // check can still see a later read until the holder closes.
+            // Only truncate unconditional paths with a known return.
+            let complete = v.issued && v.outcome == Some("") && !dead_note && !until
+                && (v.closed || !matches!(c.template.as_str(), "borrow.last_holder" | "borrow.stops"))
+                && scope.tests.is_empty() && scope.inputs.is_empty()
+                && g.owners.as_ref().is_some_and(|dag| dag.finishes.contains(&bb));
+            if (complete || g.panic_exits.contains(term) || matches!(b.mir.steps[term].flag.as_str(), "return" | "diverges"))
                 && scope.tests.iter().all(|(p, t)| v.choices.get(p) == Some(t))
                 && scope.inputs.iter().all(|(l, t)| v.inputs.get(l) == Some(t))
             {
@@ -2597,7 +2604,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 if !v.issued && recipient.is_some_and(|i| v.roots.get(&i) == Some(&base)) {
                     v.outcome = Some("different origin on asserted arm");
                 }
-                if let Some(reason) = v.outcome {
+                if let Some(reason) = v.outcome.filter(|r| !r.is_empty() || !reached) {
                     let msg = format!(
                         "bw{k} {} {} -> {} via {path:?}",
                         fmt(loan.at),
@@ -2639,6 +2646,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     }
                 }
             }
+            if complete { continue; }
             for &to in succ {
                 let mut next = v.clone();
                 next.bypass |= bypass == Some((*term, to.0));

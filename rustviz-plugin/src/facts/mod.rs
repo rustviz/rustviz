@@ -131,7 +131,7 @@ pub fn dump(facts: &CrateFacts) -> Option<serde_json::Value> {
     if enabled() {
         serde_json::to_value(facts).ok()
     } else {
-        claims::enabled().then(|| serde_json::json!({}))
+        Some(serde_json::json!({}))
     }
 }
 pub(crate) fn write_dump(v: &serde_json::Value) {

@@ -43,6 +43,8 @@ pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
+mod holders;
+mod text_oracle;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
 
@@ -134,6 +136,13 @@ impl RustcPlugin for RVPlugin {
       .split(' ')
       .map(|s| s.to_owned()),
     );
+    // rustc exposes region membership only in the NLL dump. Use a
+    // private directory for this invocation, removed on drop.
+    let dump = tempfile::tempdir().ok();
+    if let Some(path) = dump.as_ref().and_then(|dir| dir.path().to_str()) {
+      compiler_args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
+                            format!("-Zdump-mir-dir={path}")]);
+    }
     let mut callbacks = RVCallbacks { args: plugin_args };
     rustc_driver::run_compiler(&compiler_args, &mut callbacks);
     Ok(())

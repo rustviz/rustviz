@@ -2454,11 +2454,7 @@ fn add_stroke_note(
     let full_note = format_one(text);
     let full_cap = upper_first(&full_note);
     // (S5: each clause as it goes into the title, with what it states.)
-    let segs: Vec<crate::svg_generator::svg_frontend::statement::Seg> = if tokens.is_empty()
-        && !crate::facts::claims::enabled()
-    {
-        Vec::new()
-    } else {
+    let segs: Vec<crate::svg_generator::svg_frontend::statement::Seg> = {
         let texts: Vec<String> = if clauses.len() > 1 {
             clauses.iter().enumerate().map(|(k, c)| if k == 0 { upper_first(&format_one(&c.text)) } else { upper_first(c.text.trim()) }).collect()
         } else { vec![full_cap.clone()] };

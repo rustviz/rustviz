@@ -95,7 +95,7 @@ pub(crate) struct Registry {
 }
 impl Registry {
     pub(crate) fn new<'tcx>(transfers: std::rc::Rc<fam2::Operands>, body: &mir::Body<'tcx>) -> Option<Self> {
-        enabled().then(|| Self {
+        Some(Self {
             transfers,
             flows: Default::default(),
             access: access::accesses(body),

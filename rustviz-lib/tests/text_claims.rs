@@ -225,11 +225,13 @@ fn b4_panic_existential() {
     // The mixed atom no longer isolates the positive witness.
     // The second claim has no positive path (bb17 packs _60).
     let rv = contract_fixture!("assert_macro_args_817");
-    for i in [61, 68] {
-        let c = at_ordinal(&rv, i);
-        assert_eq!(c["template"], "last_use.one");
-        assert_eq!(c["audit"], if i == 61 { "model_maybe" } else { "contradicted" });
-    }
+    let c = at_ordinal(&rv, 61);
+    assert_eq!(c["template"], "last_use.one");
+    assert_eq!(c["audit"], "model_maybe");
+    assert_eq!(c["oracle"], "pass");
+    let rs=rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    assert!(rs.iter().any(|r| r["ordinal"]==68 && r["fallback"]=="last_use.one" && r["text"]=="Rust borrows r2 here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple."));
+    assert!(!rs.iter().any(|r| r["ordinal"]==68 && r["claims"][0]["template"]=="last_use.one"));
 }
 
 #[test]
@@ -343,10 +345,11 @@ fn b3_computed_gate() {
     assert_eq!(rec["text"], "This is the last use of this reference in m.");
     assert_eq!(rec["claims"][0]["computed"]["force"],"Universal");
     let rv=render_mode(include_str!("../../rustviz-plugin/tests/assert_macro_args_817.rs"),false,true,false,"last_use");
-    for i in [61,68] {
-        assert_eq!(at_ordinal(&rv,i)["audit"], if i == 61 { "model_maybe" } else { "contradicted" });
-        assert!(at_ordinal(&rv,i)["computed"].is_null());
-    }
+    assert_eq!(at_ordinal(&rv,61)["audit"], "model_maybe");
+    assert!(at_ordinal(&rv,61)["computed"].is_null());
+    // Computing the wording must not bring the rejected claim back.
+    assert!(rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .any(|r| r["ordinal"] == 68 && r["fallback"] == "last_use.one" && r["text"] == "Rust borrows r2 here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple."));
 }
 
 #[test]
@@ -917,4 +920,63 @@ fn merge_swapped_return_fields() {
         assert!(has(&format!("{unused}: the read of {field} uses the other argument's reference")));
         assert!(!has(&format!("{unused}: {last}")));
     }
+}
+
+#[test]
+fn cov1_range_reinitialization() {
+    // bb6 tests the Option from next on 0..2. The first visit
+    // necessarily takes bb9 and installs s before exit at bb10.
+    let rv = contract_fixture!("issue_1909_range_init");
+    for ordinal in [5, 6] {
+        let claim = at_ordinal(&rv, ordinal);
+        assert_eq!(claim["template"], "owns");
+        assert_eq!(claim["oracle"], "pass");
+    }
+}
+
+#[test]
+fn cov1_format_field_and_receiver() {
+    // bb20 moves _23, a shared reborrow of *_19.0. That tuple
+    // field holds _20 = &_2, the local d.
+    let rv = contract_fixture!("loop_maybe_init_in_arm_1495");
+    assert_eq!(at_ordinal(&rv, 326)["oracle"], "pass");
+    let rv = contract_fixture!("edition2024/assignment_replacements_p4");
+    // Trace::label's first operand is the implicit borrow _9 of value.
+    assert_eq!(at_ordinal(&rv, 185)["oracle"], "pass");
+    // Projected receiver, no whole-local evidence.
+    assert_eq!(at_ordinal(&rv, 190)["oracle"], "skip");
+}
+
+#[test]
+fn cov1_return_does_not_name_an_unproved_borrower() {
+    // The return stores a reference in _0. That is not a separate
+    // loan issued by the caller.
+    let src=include_str!("../../rustviz-plugin/tests/edition2024/assignment_replacements_p4.rs");
+    let rv=render(src,true,false,false);
+    assert_eq!(rv["timeline_panel"],render(src,false,false,false)["timeline_panel"]);
+    let records=rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    assert!(records.iter().any(|r|r["ordinal"]==113 && r["fallback"]=="borrow.caller"));
+    let contract=render(src,false,true,false);
+    assert!(!contract["timeline_panel"].as_str().unwrap().contains("points%20to%20is%20immutably%20borrowed%20by%20the%20caller"));
+    assert!(!records.iter().any(|r|r["text"].as_str().unwrap().contains("label points to is immutably borrowed by the caller")));
+}
+
+#[test]
+fn cov1_numbered_scope() {
+    // StorageDead(_2) in bb4[7] is the inner spaces. The outer
+    // binding _1 remains in scope until bb4[8].
+    let rv = contract_fixture!("book/m_01_shadow_type_change");
+    let claim = at_ordinal(&rv, 12);
+    assert_eq!(claim["template"], "scope_end");
+    assert_eq!(claim["oracle"], "pass");
+}
+
+#[test]
+fn cov1_call_in_unreachable_arm() {
+    // The constant n = 3 takes the true branch. The FnOnce call in
+    // bb3 is a call site, but no finished execution invokes it.
+    let rv = contract_fixture!("fnonce_call_value_tail_1526");
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    assert!(records.iter().any(|r| r["ordinal"] == 224 && r["fallback"] == "flow.called"
+        && r["text"] == "Call site for c2."));
 }

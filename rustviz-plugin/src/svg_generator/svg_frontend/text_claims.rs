@@ -16,9 +16,11 @@ use crate::facts::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod gate;
+
 const KEY: &str = " data-rv-claim=\"";
 pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
-    if segs.is_empty() || !claims::enabled() {
+    if segs.is_empty() {
         return;
     }
     let mut add = vec![];
@@ -257,7 +259,7 @@ struct Inventory {
 }
 
 impl Inventory {
-    fn scan(&mut self, svg: &str, panel: &str, bodies: &[SingleBody], f: &CrateFacts, audit: &mut Audit) -> String {
+    fn scan(&mut self, svg: &str, panel: &str, bodies: &[SingleBody], f: &CrateFacts, audit: &mut Audit, checker: &crate::text_oracle::Checker) -> String {
         let Ok(doc) = roxmltree::Document::parse(svg) else {
             self.errors.push(format!("cannot parse {panel}"));
             return strip_private(svg);
@@ -372,9 +374,6 @@ impl Inventory {
                         {
                             continue;
                         }
-                        if !ids.contains(&t[1..].to_string()) {
-                            ids.push(t[1..].to_string())
-                        }
                         group.push((body, reg, facts, i, q));
                     }
                     let body = raw(&seg.text);
@@ -459,9 +458,6 @@ impl Inventory {
                         }
                         bound.push(claim);
                     }
-                    if bound.is_empty() {
-                        *self.unbound.entry(kind.into()).or_default() += 1;
-                    }
                     records.push(json!({"text":slice,"range":r,"rewrite":guard.map(|_|"guard_edge"),"template":guard.map(|_|"guard_edge"),"slots":slots,"qualifier":qualifier,"qualifier_range":qr,"claims":bound}));
                 }
                 // Count surviving plain fragments beside an audited clause.
@@ -470,25 +466,41 @@ impl Inventory {
                 let mut end = 0;
                 for [a, b] in covered.into_iter().chain([[text.len(); 2]]) {
                     if a > end && text[end..a].chars().any(char::is_alphanumeric) {
-                        *self.unbound.entry(kind.into()).or_default() += 1;
                         records.push(json!({"text":&text[end..a],"range":[end,a],"claims":[],"fragment":true}));
                     }
                     end = end.max(b);
                 }
-                if !replacements.is_empty() {
-                    let attr = node.attribute_node("data-tooltip-text").unwrap();
-                    let range = attr.range_value();
-                    if let Some(new) = rewrite(&svg[range.clone()], &text, &mut records, replacements) {
-                        edits.push((range, new));
-                    }
-                }
-                for (index, mut record) in records.into_iter().enumerate() {
+                let attr = node.attribute_node("data-tooltip-text").unwrap().range_value();
+                let computed = (!replacements.is_empty())
+                    .then(|| rewrite(&svg[attr.clone()], &text, &mut records, replacements)).flatten();
+                for (index, record) in records.iter_mut().enumerate() {
                     record["panel"] = json!(panel);
                     record["target"] = json!(target);
                     record["part"] = json!(part);
                     record["kind"] = json!(kind);
                     record["ordinal"] = json!(ordinal);
                     record["clause"] = json!(index);
+                    checker.check(record);
+                }
+                let mut changes=Vec::new();
+                let changed = gate::apply(computed.as_deref().unwrap_or(&svg[attr.clone()]), &mut records, &mut changes);
+                if changed.is_some() {
+                    if let Some(stmt)=node.attribute_node("data-rv-stmt") {
+                        edits.push((stmt.range_value(),gate::statements(stmt.value(),&changes)));
+                    }
+                }
+                if let Some(new) = changed.or(computed) {
+                    edits.push((attr, new));
+                }
+                for record in records {
+                    let claims = record["claims"].as_array().unwrap();
+                    if claims.is_empty() {
+                        *self.unbound.entry(kind.into()).or_default() += 1;
+                    }
+                    for claim in claims {
+                        let id = claim["id"].as_str().unwrap().to_owned();
+                        if !ids.contains(&id) { ids.push(id); }
+                    }
                     self.records.push(record);
                 }
                 ordinal += 1;
@@ -522,11 +534,11 @@ pub(super) fn strip_private(svg: &str) -> String {
     out.push_str(rest);
     out
 }
-pub(crate) fn finish(code: &mut String, timeline: &mut String, bodies: &[SingleBody], facts: &CrateFacts) -> Value {
+pub(crate) fn finish(code: &mut String, timeline: &mut String, bodies: &[SingleBody], facts: &CrateFacts, checker: &crate::text_oracle::Checker) -> Value {
     let mut inv = Inventory::default();
     let mut audit = Audit::new(facts);
-    *code = inv.scan(code, "code", bodies, facts, &mut audit);
-    *timeline = inv.scan(timeline, "timeline", bodies, facts, &mut audit);
+    *code = inv.scan(code, "code", bodies, facts, &mut audit, checker);
+    *timeline = inv.scan(timeline, "timeline", bodies, facts, &mut audit, checker);
     json!({"version":1,"records":inv.records,"carriers":inv.carriers,"unbound":inv.unbound,
         "errors":inv.errors,"budget":{"limit":LIMIT,"charged":LIMIT-audit.meter.remaining(),"exhausted":audit.exhausted}})
 }

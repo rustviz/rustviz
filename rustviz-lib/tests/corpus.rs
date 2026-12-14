@@ -79901,8 +79901,8 @@ fn txfix25_macro_edge_last_use() {
         &["This is the last use of this reference in r1 on one control-flow path"],
         &["This is the last use of this reference in r1 on this path"]);
     check_review_tip(&svg, "r2@L10:dot",
-        &["This is the last use of this reference in r2 on one control-flow path"],
-        &["This is the last use of this reference in r2 on this path"]);
+        &["Rust borrows r2 here.", "Rust still uses the new reference to build a tuple."],
+        &["This is the last use of this reference in r2"]);
 }
 
 // C017: the `break`s at L54 and L57 are two paths (MIR: each block ends in
@@ -81203,6 +81203,14 @@ fn corpus_text_claims_hold() {
     let rendered = start.elapsed();
     let checks = par_map(&names, |name| {
         let rv = render_cell(name)?;
+        // Pair the independent ledger with final panels and unbound
+        // segments for a coverage census. One file per parallel worker input.
+        if let Some(dir) = env::var_os("TEXT_ORACLE_SURFACES") {
+            let path = std::path::PathBuf::from(dir).join(format!("{}.json", name.replace('/', "__")));
+            let data = (name, rv.code_panel_string(), rv.timeline_panel_string(),
+                &rv.facts().ok_or("no facts envelope")?["text_claims"]["records"]);
+            std::fs::write(path, serde_json::to_vec(&data).unwrap()).map_err(|e| e.to_string())?;
+        }
         common::text_claims::check(name, &read_corpus(name), &rv.facts().ok_or("no facts envelope")?["text_claims"],
             &rv.code_panel_string(), &rv.timeline_panel_string())
     });

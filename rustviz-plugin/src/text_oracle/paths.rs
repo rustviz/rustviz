@@ -8,6 +8,10 @@
 use super::*;
 #[path = "fam1.rs"]
 mod fam1;
+#[path = "range.rs"]
+mod range;
+#[path = "owner.rs"]
+mod owner;
 #[path = "fam2a.rs"]
 mod fam2a;
 #[path = "fam2b.rs"]
@@ -181,6 +185,7 @@ impl Switch {
 
 pub(super) struct Graph<'a> {
     b: &'a Body,
+    owners: Option<owner::Owners>,
     switches: BTreeMap<Loc, Switch>,
     panic_exits: BTreeSet<Loc>,
     stable: BTreeSet<u32>,
@@ -245,6 +250,7 @@ impl<'a> Graph<'a> {
         }
         Self {
             b,
+            owners: owner::Owners::new(&b.mir,&edges,&stable),
             edges,
             switches,
             panic_exits,
@@ -417,6 +423,7 @@ struct State {
     aliases: BTreeSet<u32>,
     carried: BTreeSet<u32>,
     loss: Option<Loc>,
+    fresh_ranges: BTreeSet<Loc>,
     live: bool,
     started: bool,
     stopped: bool,
@@ -531,6 +538,14 @@ impl Graph<'_> {
         let init = c.template == "init.staged";
         let owns = c.template == "owns";
         let end = c.template == "scope_end";
+        let mut ranges = BTreeMap::new();
+        if owns && m.steps.values().any(|s| s.range.is_some()) {
+            for &test in self.switches.keys() {
+                if let Some(first) = range::first(self,test) {
+                    ranges.insert(test,first);
+                }
+            }
+        }
         let completion = c.completion.as_deref().and_then(witness::loc);
         if init
             && !completion.and_then(|v| m.steps.get(&v)).is_some_and(|s| {
@@ -559,6 +574,13 @@ impl Graph<'_> {
                 tests.push((loc, bb));
             }
             atoms.push((i, tests, 0u8));
+        }
+        if owns && decisions.is_empty() && scope.inputs.is_empty() && atoms.len()==1
+            && (c.support.yes.contains(&atoms[0].0) || c.support.unknown.contains(&atoms[0].0)) {
+            if let Some(proof) = self.owners.as_ref().and_then(|v|v.prove(self,l,obs)) {
+                out.yes.get_or_insert(proof);
+                return Ok(());
+            }
         }
         let mut seen = HashSet::new();
         let mut q = VecDeque::new();
@@ -802,6 +824,10 @@ impl Graph<'_> {
                 }
                 for &to in succ {
                     let mut st = st.clone();
+                    for (&test,&(into,_)) in &ranges {
+                        if term == into {st.fresh_ranges.insert(test);}
+                    }
+                    if st.fresh_ranges.remove(&term) && to.0 != ranges[&term].1 {continue;}
                     if let Some(sw) = self.switches.get(&term) {
                         if let Some(l) = sw.input.filter(|v| self.stable.contains(v)) {
                             if sw.target(0) != sw.target(1) {
@@ -845,6 +871,10 @@ impl Graph<'_> {
             } else {
                 continue;
             };
+            // An opaque iterator in the producer admits the zero-trip path.
+            // A proved nonempty range may refine Maybe to Yes. Still require
+            // a witness and reject every negative observation.
+            if !ranges.is_empty() && expected == 3 && bits == 1 { continue; }
             if bits != expected {
                 out.partition = Some(format!(
                     "atom {i}: expected mask {expected}, witnessed {bits}; {}",
@@ -869,7 +899,11 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
     if c.template.starts_with("borrow.") {
         return fam1::judge(graph, c, obs, r, slot);
     }
+    // Same-depth sibling bindings can have a private column separator.
+    // Check the compiler-local identity first, then its printed spelling.
+    let slot = slot.trim_end_matches('\u{e000}');
     if m.names.get(&c.subject.binding).map(String::as_str) != Some(slot)
+        && m.numbered.get(&c.subject.binding).map(String::as_str) != Some(slot)
         && !(c.subject.binding <= m.args && slot == format!("(parameter {})", c.subject.binding))
     {
         return Skip("binding/slot");
@@ -938,7 +972,17 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
     let mut unknown = None;
     for (i, o) in obs.iter().enumerate() {
         if let Err(why) = graph.walk(c, o, i, &scope, &mut result) {
-            unknown = Some(why);
+            // A union can contain multiple StorageDead instructions for
+            // the same local, including an unreachable guard cleanup.
+            // Such a cleanup cannot contradict the scope boundary. Check
+            // its exact instruction and still require a positive witness
+            // at another member. Never waive an exhausted search.
+            let dead_cleanup = c.template == "scope_end" && why == "no finished observation"
+                && condition.is_empty() && o.start.via.is_none()
+                && m.steps[&o.start.at].stmt == format!("StorageDead(_{});", c.subject.binding);
+            if !dead_cleanup {
+                unknown = Some(why);
+            }
         }
     }
     if !scope.some {
@@ -959,4 +1003,21 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
         return Fail(format!("no positive witness; {proof}"));
     }
     Skip("empty asserted domain")
+}
+
+// Independent proof for a less ambitious explanation than "last use".
+// Require a new shared loan of this exact binding and its immediate
+// consumption as a tuple operand in the same basic block.
+pub(super) fn packed_borrow(g:&Graph<'_>, c:&Claim, obs:&[Obs], slot:&str)->bool {
+    let [o]=obs else {return false};
+    let m=&g.b.mir;
+    let l=c.subject.binding;
+    if c.function!=m.function || !g.valid(o) || o.start.phase!=Phase::At
+        || m.names.get(&l).map(String::as_str)!=Some(slot) {return false}
+    let at=o.start.at;
+    let borrow=&m.steps[&at];
+    let Some(tmp)=operand(borrow,"Store") else{return false};
+    borrow.operation=="ref" && operand(borrow,"SharedBorrow")==Some(l)
+        && m.steps.get(&(at.0,at.1+1)).is_some_and(|s| s.operation=="aggregate"
+           && s.stmt.contains(" = (") && s.inputs.iter().any(|v|v.local==tmp && v.path=="_" && v.mode=="move"))
 }

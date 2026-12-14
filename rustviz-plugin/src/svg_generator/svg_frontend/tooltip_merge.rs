@@ -353,9 +353,7 @@ fn merge_paths(notes: &mut Vec<Statement>) {
                 let base = no_period(&render_clauses(&prev.clauses)).to_owned();
                 let guard = if test.is_empty() { "the guard".to_owned() } else { format!("the guard {test}") };
                 prev.clauses = vec![Clause::made_from(format!("{base} on either path out of {guard}."), prev.clauses.iter())];
-                if crate::facts::claims::enabled() {
-                    prev.clauses[0].tokens.0.push(format!("@guard:on either path out of {guard}"));
-                }
+                prev.clauses[0].tokens.0.push(format!("@guard:on either path out of {guard}"));
                 continue;
             }
             if prev.qualifier_key() != note.qualifier_key() && prev.leg_qualifier {

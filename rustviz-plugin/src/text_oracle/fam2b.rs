@@ -225,6 +225,12 @@ impl Query {
         if matches!(self.flow, StoredInto { reborrow: true, .. }) && op.mode == "shared" {
             return Other;
         }
+        // Formatting may pack a shared borrow into a tuple, then reborrow
+        // through that particular field. The sibling fields are unrelated.
+        if matches!(self.flow, PassedByRef { mutable:false,.. }) && op.mode=="shared"
+            && op.path.strip_suffix('*').is_some_and(|p| get(p)==Some(Borrow)) {
+            return Borrow;
+        }
         let v = get(&op.path).unwrap_or_else(|| match get("_") {
             Some(Borrow) if op.path.starts_with("_*") => Borrow,
             Some(Exact) if op.path.starts_with("_*") && matches!(op.mode.as_str(), "mut" | "shared") => Borrow,

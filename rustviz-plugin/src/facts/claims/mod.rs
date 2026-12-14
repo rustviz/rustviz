@@ -23,7 +23,7 @@ pub(crate) mod stated;
 pub(crate) fn computed() -> bool {
     std::env::var_os("RV3_CLAIMS_COMPUTED").is_some_and(|v| v == "last_use")
 }
-pub(crate) fn enabled() -> bool {
+pub(crate) fn export() -> bool {
     computed() || ["RV3_ORACLE", "RV3_CONTRACT"].iter().any(|key| std::env::var_os(key).is_some_and(|v| v == "1"))
 }
 
