@@ -74,6 +74,12 @@ impl KnownConsts {
         }
         Some((self.read(input, g).equals? != 0) == expected)
     }
+    // A call can finish here even with a feasible normal successor.
+    // Use the pre-edge state for both reachability and the monitor.
+    fn can_exit_at(&self, g: &Graph, at: Location) -> bool {
+        let b = g.block(at);
+        b.diverges && at.statement_index + 1 == b.steps.len() && self.assert_passes(g, at) != Some(true)
+    }
     fn advance(&self, g: &Graph, l: Location, v: BranchValue) -> Option<Self> {
         if !g.runtime {
             return Some(Self::default());
@@ -343,7 +349,7 @@ pub(super) struct PrefixCache {
 }
 
 // A sticky answer is usable only on a path with a finite continuation.
-// Build the monitor-free product once and walk backwards from returns.
+// Build the monitor-free product once and walk backwards from all finite exits.
 // Bound this optional acceleration separately. A miss falls back to
 // carrying the sticky state to the end in the ordinary bounded product.
 fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
@@ -364,7 +370,7 @@ fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
             known = known.advance(g, at, Normal)?;
             at = at.successor_within_block();
         }
-        if block.returns || block.diverges && known.assert_passes(g, at) != Some(true) {
+        if block.returns || known.can_exit_at(g, at) {
             todo.push(i)
         }
         for &(v, to) in &block.exits {
@@ -635,8 +641,7 @@ fn product_on<M: Monitor>(
                 n.edges.push(ArcStep { to: id, value, select });
             }
             let b = g.block(at);
-            let diverges = b.diverges && at.statement_index + 1 == b.steps.len()
-                && k.known.assert_passes(g, at) != Some(true);
+            let diverges = k.known.can_exit_at(g, at);
             if active && (terminal && b.returns || !after && (terminal && !g.runtime || diverges)) {
                 if obs.drawn && (after || pending) && !(pending && after_stop && g.block(at).returns
                     && k.entered.count_ones() as usize == obs.arms.len()) {

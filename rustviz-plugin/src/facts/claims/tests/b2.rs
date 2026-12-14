@@ -4,9 +4,11 @@ use MarkWitness::*;
 #[test]
 fn tail_void() {
     fixture("", "tail_void", |f, a| {
-        // No Void can return. Only the exit stub, after the second read, qualifies.
+        // The first touch can unwind before the second read. After
+        // that touch returns, only the arm avoiding the Void tail qualifies.
+        mixed(&solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(3)), Budget::default()));
         expect(
-            &solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(3)), Budget::default()),
+            &solve(f, &after_call(f, loc(0, 3)), &Used(a, Local::from_usize(3)), Budget::default()),
             vec![vec![]],
             vec![],
         );

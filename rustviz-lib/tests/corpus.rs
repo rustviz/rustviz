@@ -81201,3 +81201,8 @@ fn text_oracle_other_predicates() {
 fn b5_oracle_implicit_exits() {
     common::text_claims::pins::implicit_exits();
 }
+
+#[test]
+fn b6_oracle_unwind_exits() {
+    common::text_claims::pins::unwind_exits();
+}

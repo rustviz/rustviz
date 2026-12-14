@@ -137,6 +137,10 @@ impl rustc_driver::Callbacks for Dump {
                         TerminatorKind::Drop { replace: true, .. } => "replace",
                         TerminatorKind::Return => "return",
                         TerminatorKind::Call { target: None, .. } => "diverges",
+                        TerminatorKind::Call {
+                            unwind: UnwindAction::Cleanup(_) | UnwindAction::Terminate(_) | UnwindAction::Continue,
+                            ..
+                        } => "may_unwind",
                         TerminatorKind::InlineAsm { options, .. }
                             if options.contains(rustc_ast::InlineAsmOptions::NORETURN) => "diverges",
                         TerminatorKind::Assert { cond, expected, .. } => {

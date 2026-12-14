@@ -176,7 +176,7 @@ fn walk(g: &Graph, stats: &mut Stats, extra: &mut Vec<Path>) -> Option<Vec<Path>
         for i in 0..b.len {
             p.steps.push((loc(bb.index(), i), Normal))
         }
-        // Unwind here denotes the failed assertion, not a traversal
+        // Unwind here denotes a non-normal finish at At, not a traversal
         // into cleanup. Keep the successful continuation independently.
         if b.diverges && known.block(g, bb, Unwind).is_some() {
             let mut failure = p.clone();
@@ -664,7 +664,10 @@ fn independent_copies() {
         }
         let b = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
         let paths = enumerate(&traces::read(tcx, b, View::Runtime)).unwrap();
-        assert_eq!(paths.len(), 2, "{}", f.func);
+        // Each of two correlated alternatives can finish at the
+        // first touch, at the second touch, or at Return.
+        assert_eq!(paths.len(), 6, "{}", f.func);
+        assert_eq!(paths.iter().filter(|p| p.steps.last().unwrap().1 == Normal).count(), 2);
     })
 }
 #[test]
@@ -866,8 +869,8 @@ fn checker_probes() {
             "replaced" => {
                 let g = traces::read(tcx, b, View::Runtime);
                 let paths = enumerate(&g).unwrap();
-                assert_eq!(paths.len(), 1);
-                assert!(!field_read(&g, &paths[0], 2, Local::from_usize(1), &[0]));
+                assert_eq!(paths.len(), 3); // either touch can unwind
+                assert!(paths.iter().all(|p| !field_read(&g, p, 2, Local::from_usize(1), &[0])));
             }
             "tag_tests" => {
                 let g = traces::read(tcx, b, View::Runtime);

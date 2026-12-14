@@ -377,6 +377,10 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             let block = &mut blocks[bb.index()];
             block.diverges = match body[bb].terminator().kind {
                 Term::Call { target: None, .. } | Term::Assert { .. } => true,
+                Term::Call { unwind, .. } => matches!(
+                    unwind,
+                    mir::UnwindAction::Cleanup(_) | mir::UnwindAction::Terminate(_) | mir::UnwindAction::Continue
+                ),
                 Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
                 Term::TailCall { .. } => body.return_ty().is_never(),
                 _ => false,

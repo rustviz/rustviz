@@ -240,7 +240,11 @@ fn after_stop() {
             witness: Span { from: vec![Cut::At(loc(0, 0))], to: vec![Cut::AfterNormal(loc(0, 3))] },
             ..point_at(f, loc(0, 0))
         };
-        expect(&solve(f, &d, &ReturnWrite, Budget::default()), vec![vec![]], vec![]);
+        // Only normal return observes the write to _3. Unwind
+        // closes the span at At, without a successful stop.
+        mixed(&solve(f, &d, &ReturnWrite, Budget::default()));
+        let returned = after_call(f, loc(0, 3));
+        expect(&solve(f, &returned, &ReturnWrite, Budget::default()), vec![vec![]], vec![]);
     })
 }
 #[test]

@@ -67,18 +67,18 @@ fn constants_expire() {
 #[test]
 fn diamonds_with_loop() {
     fixture("", "diamonds", |f, _| {
-        let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(61, 1), Phase::After), Budget::default());
-        expect(&s, vec![vec![edge(60, 5, Otherwise)]], vec![vec![edge(60, 5, Case(0))]]);
+        let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(46, 1), Phase::After), Budget::default());
+        expect(&s, vec![vec![edge(45, 5, Otherwise)]], vec![vec![edge(45, 5, Case(0))]]);
     })
 }
 #[test]
 fn diamonds_replay() {
     fixture("", "diamonds", |f, _| {
-        let src = point_at(f, loc(61, 1));
+        let src = point_at(f, loc(46, 1));
         let dst = point_at(f, loc(0, 0));
-        let event = solve(f, &src, &Hit(loc(61, 1), Phase::Inside), Budget::default());
+        let event = solve(f, &src, &Hit(loc(46, 1), Phase::Inside), Budget::default());
         let s = event.rebase(f, &src, &dst, &Predicate::Borrow(fam1::P::LastUse));
-        expect(&s, vec![vec![edge(60, 5, Otherwise)]], vec![vec![edge(60, 5, Case(0))]]);
+        expect(&s, vec![vec![edge(45, 5, Otherwise)]], vec![vec![edge(45, 5, Case(0))]]);
     })
 }
 #[test]
@@ -87,8 +87,8 @@ fn diamonds_refine() {
         let d = point_at(f, loc(0, 0));
         let uniform = solve(f, &d, &Hit(loc(0, 0), Phase::Inside), Budget::default());
         let mut split = Support::new(f.cfgs[0].as_ref().unwrap(), &d);
-        split.push(0, vec![edge(60, 5, Otherwise)], solver::YES);
-        split.push(0, vec![edge(60, 5, Case(0))], solver::NO);
+        split.push(0, vec![edge(45, 5, Otherwise)], solver::YES);
+        split.push(0, vec![edge(45, 5, Case(0))], solver::NO);
         let (l, r) = uniform.refine(&split);
         assert_eq!((l.yes.len(), r.no.len()), (2, 1));
     })
@@ -98,7 +98,7 @@ fn early_done() {
     fixture("", "early", |f, a| {
         let s = solve(f, &point_at(f, loc(0, 1)), &Used(a, Local::from_usize(1)), Budget::default());
         // Every completing path tests c, including those killing x early. False never reads x.
-        assert!(s.no.iter().any(|&i| s.atoms[i].guards.contains(&edge(9, 3, Case(0)))), "{:?}", s.atoms);
+        assert!(s.no.iter().any(|&i| s.atoms[i].guards.contains(&edge(7, 3, Case(0)))), "{:?}", s.atoms);
     })
 }
 #[test]

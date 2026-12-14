@@ -384,6 +384,9 @@ fn premature_restart() {
         s.no.append(&mut s.yes);
         for p in paths {
             let i = p.steps.iter().position(|x| x.0 == call).unwrap();
+            if p.steps[i].1 == Unwind {
+                continue; // no AfterNormal observation to mutate
+            }
             let (lo, hi) = marks::interval(g, p, i, Cut::AfterNormal(call), None, &[Cut::At(call)], &[]).unwrap();
             verify(g, p, i, 0, &s, p.steps[lo..hi].iter().any(|x| x.0 == call));
         }

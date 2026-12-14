@@ -127,8 +127,12 @@ pub enum MarkWitness {
 /// abort and process::exit), noreturn asm or ! tail call
 /// finishes without AfterNormal, even when another path returns. Everything
 /// executed up to and including that terminator counts in either direction.
-/// Calls with a normal edge take it. Only infinite traces supply neither
-/// evidence nor uncertainty. A loop with a reachable exit eventually exits.
+/// A Call with Cleanup, Terminate or Continue as its unwind action can
+/// likewise finish at At, without a destination write or AfterNormal.
+/// Its normal continuation remains a separate path. Unreachable unwind
+/// adds no exit. Even on the way into or around an infinite loop, each
+/// such finite prefix counts. A suffix with no possible exit cannot witness
+/// either answer.
 /// Borrowck retains its own pending-cycle semantics.
 ///
 /// Runtime follows real non-cleanup successors. Borrowck adds imaginary

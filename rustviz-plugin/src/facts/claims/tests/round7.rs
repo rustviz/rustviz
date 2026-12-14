@@ -141,8 +141,9 @@ fn join_stroke() {
 #[test]
 fn tail() {
     fixture("", "tail", |f, a| {
-        let d = point_at(f, loc(0, 2));
-        let s = solve(f, &d, &Used(a, Local::from_usize(2)), Budget::default());
+        let used = Used(a, Local::from_usize(2));
+        mixed(&solve(f, &point_at(f, loc(0, 2)), &used, Budget::default()));
+        let s = solve(f, &after_call(f, loc(0, 3)), &used, Budget::default());
         expect(&s, vec![vec![edge(1, 5, Case(0))]], vec![vec![edge(1, 5, Otherwise)]]);
     })
 }
@@ -234,30 +235,30 @@ fn sliced_suffix() {
 }
 #[test]
 fn read_tail() {
-    paths("tail", 2)
+    paths("tail", 4) // first unwind, tail, second unwind or return
 }
 #[test]
 fn assertion() {
     fixture("", "assertion", |f, _| {
         expect(
-            &solve(f, &point_at(f, loc(0, 1)), &Hit(loc(3, 4), Phase::After), Budget::default()),
+            &solve(f, &after_call(f, loc(0, 1)), &Hit(loc(3, 4), Phase::After), Budget::default()),
             vec![vec![edge(1, 4, Otherwise)]],
             vec![vec![edge(1, 4, Case(0))]],
         );
         let at = loc(2, 1);
         expect(&solve(f, &point_at(f, at), &Hit(at, Phase::Inside), Budget::default()), vec![vec![]], vec![]);
     });
-    paths("assertion", 2);
+    paths("assertion", 4); // first unwind, panic, second unwind or return
 }
 fn stub(name: &str) {
     fixture("", name, |f, _| {
         let at = loc(1, 2);
-        let d = point_at(f, loc(0, 1));
+        let d = after_call(f, loc(0, 1));
         expect(&solve(f, &d, &Hit(at, Phase::After), Budget::default()), vec![vec![]], vec![]);
         let after = Domain { witness: Point(Cut::AfterNormal(at)), ..d };
         assert!(solve(f, &after, &Hit(at, Phase::Inside), Budget::default()).atoms.is_empty());
     });
-    paths(name, 1)
+    paths(name, 2) // touch unwinds or the targetless call runs
 }
 #[test]
 fn todo_stub() {

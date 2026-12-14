@@ -284,3 +284,16 @@ pub fn implicit_exits() {
     let src = include_str!("../../../../rustviz-plugin/tests/aggregate_operand_loans_1657.rs");
     expect(src, &record(23, "rows", 5, "r", "bb2[7]", "yes"), None);
 }
+
+pub fn unwind_exits() {
+    // A universal at the reborrow must be refuted by the shared
+    // borrow in bb1, even though the subsequent calls have targets.
+    for (src, function, local) in [
+        (include_str!("../../fixtures/text_claims/scan_vec.rs"), "scan_vec", 2),
+        (include_str!("../../fixtures/text_claims/index_vec.rs"), "index_vec", 3),
+        (include_str!("../../fixtures/text_claims/unwrap_none.rs"), "unwrap_none", 3),
+        (include_str!("../../fixtures/text_claims/closure_assert.rs"), "closure_assert", 3),
+    ] {
+        expect(src, &record(3, function, local, "s", "bb0[1]", "maybe"), Some("bb1[5]"));
+    }
+}

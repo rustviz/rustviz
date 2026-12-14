@@ -176,6 +176,13 @@ impl Monitor for Hit {
 fn edge(b: usize, i: usize, value: BranchValue) -> Guard {
     Guard::Edge { epoch: Epoch::Outside, at: loc(b, i), value }
 }
+fn mixed(s: &Support) {
+    assert_eq!(s.atoms.len(), 1, "{:?}", s.atoms);
+    assert_eq!(s.maybe, BitSet::from([0]));
+}
+fn after_call(f: &BodyFacts, at: Location) -> Domain {
+    Domain { witness: MarkWitness::Point(Cut::AfterNormal(at)), ..point_at(f, at) }
+}
 fn expect(s: &Support, yes: Vec<Vec<Guard>>, no: Vec<Vec<Guard>>) {
     let sets = |b: &BitSet| b.iter().map(|&i| s.atoms[i].guards.clone()).collect::<BTreeSet<_>>();
     assert_eq!(
@@ -290,6 +297,13 @@ fn d2_joins() {
 }
 #[test]
 fn b1_marks() {
+    // look_ref at bb31[18] may unwind before the later use of _103.
+    real_marks("stored_borrow_sharers_974", "main", |f, a, m| {
+        let at = loc(31, 16);
+        let l = Local::from_usize(103);
+        assert!(a[&at].reads.contains(&l));
+        mixed(&solve(f, &dot(f, m, 4771, at), &Used(a, l), Budget::default()));
+    });
     // Used-again is the inverse of LastUse in the stmt0 report.
     for (path, name, site, at, local, yes, no) in [
         (
@@ -310,7 +324,6 @@ fn b1_marks() {
             vec![vec![edge(0, 5, Otherwise), edge(1, 2, Otherwise)]],
             vec![vec![edge(0, 5, Case(0))], vec![edge(0, 5, Otherwise), edge(1, 2, Case(1))]],
         ),
-        ("stored_borrow_sharers_974", "main", 4771, loc(31, 16), 103, vec![vec![]], vec![]),
         (
             "move_in_diverging_arm_reborrow_1537",
             "main",
@@ -335,8 +348,14 @@ fn b1_two_uses_one_row() {
         let mut d = dot(f, m, 102, loc(1, 6));
         d.witness = MarkWitness::Union(vec![d.witness, dot(f, m, 127, loc(5, 2)).witness]);
         let s = solve(f, &d, &Used(a, Local::from_usize(3)), Budget::default());
-        expect(&s, vec![vec![edge(2, 4, Case(0))]], vec![vec![edge(2, 4, Otherwise)], vec![]]);
-        assert_eq!(s.atoms[2].obs, 1);
+        // The first len can unwind before the switch. The second
+        // reborrow, whenever observed, has no later use.
+        assert_eq!(s.atoms.iter().map(|a| a.obs).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(s.maybe, BitSet::from([0]));
+        assert_eq!(s.no, BitSet::from([1]));
+        let resumed = after_call(f, loc(1, 7));
+        let used = solve(f, &resumed, &Used(a, Local::from_usize(3)), Budget::default());
+        expect(&used, vec![vec![edge(2, 4, Case(0))]], vec![vec![edge(2, 4, Otherwise)]]);
     })
 }
 #[test]
@@ -366,7 +385,7 @@ fn correlation_and_checker_join() {
 fn two_phase_does_not_relearn() {
     fixture("", "insert", |f, _| {
         assert!(!f.cfgs[0].as_ref().unwrap().0.tracked.contains(&Local::from_usize(1)));
-        let s = solve(f, &point_at(f, loc(5, 0)), &Hit(loc(10, 0), Phase::After), Budget::default());
+        let s = solve(f, &after_call(f, loc(5, 0)), &Hit(loc(10, 0), Phase::After), Budget::default());
         expect(&s, vec![vec![edge(6, 5, Case(1))]], vec![vec![edge(6, 5, Case(0))]])
     })
 }
@@ -417,7 +436,8 @@ fn carbon_and_nested_loops() {
     });
     fixture("", "spin", |f, _| {
         let s = solve(f, &point_at(f, loc(0, 0)), &Hit(loc(4, 2), Phase::After), Budget::default());
-        expect(&s, vec![vec![]], vec![]);
+        // f() can unwind before touch(1), or return true.
+        mixed(&s);
     })
 }
 #[test]
@@ -698,7 +718,7 @@ fn b5_assert_cuts() {
     // checked_index admits a failure at the assert (i >= 1).
     for (name, can_fail) in [("checked_index", true), ("safe_index", false)] {
         fixture("", name, |f, _| {
-            let at = loc(0, 8);
+            let at = loc(0, 7);
             let hit = Hit(at, Phase::Inside);
             let mut d = point_at(f, at);
             let s = solve(f, &d, &hit, Budget::default());
@@ -707,4 +727,18 @@ fn b5_assert_cuts() {
             expect(&solve(f, &d, &hit, Budget::default()), vec![], vec![]);
         });
     }
+}
+
+#[test]
+fn b6_unwind_cuts() {
+    // drop(move _5) -> [return: bb2, unwind: bb7]. Only the
+    // non-normal finish counts here. bb2 leads to a call-free loop.
+    fixture("inline_exit_nested_body", "outer::inner", |f, _| {
+        let at = loc(1, 5);
+        let hit = Hit(at, Phase::Inside);
+        for budget in [Budget::default(), Budget { nodes: 1000, labels: 1000 }] {
+            expect(&solve(f, &point_at(f, at), &hit, budget), vec![vec![]], vec![]);
+            expect(&solve(f, &after_call(f, at), &hit, budget), vec![], vec![]);
+        }
+    });
 }

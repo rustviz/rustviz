@@ -110,12 +110,11 @@ fn counted_cycle() {
 #[test]
 fn counted_checked_cycle() {
     fixture("", "counted_checked", |f, a| {
-        // Concrete i stays below 3 on entry to bb4, but the model
-        // cannot relate AddWithOverflow's flag to the loop guard.
-        // Withhold a universal about reaching the second touch.
-        let s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(1)), Budget::default());
-        assert_eq!(s.atoms.len(), 1);
-        assert_eq!(s.maybe.len(), 1);
+        // Start after the first touch returns so only the overflow
+        // assertion can interrupt the loop before the second use.
+        // The model cannot relate the overflow flag to i < 3.
+        let d = after_call(f, loc(0, 3));
+        mixed(&solve(f, &d, &Used(a, Local::from_usize(1)), Budget::default()));
     })
 }
 #[test]

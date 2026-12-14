@@ -10,8 +10,8 @@ fn counted_lane() {
         let dst = Domain {
             witness: LaneSpan {
                 from: Cut::At(loc(0, 0)),
-                to: Cut::Before(loc(7, 0)),
-                avoid: vec![Cut::Before(loc(6, 0))],
+                to: Cut::Before(loc(5, 0)),
+                avoid: vec![Cut::Before(loc(4, 0))],
             },
             window: Window::Throughout,
             ..src.clone()
@@ -29,7 +29,8 @@ fn loop_exit() {
     fixture("", "after_for", |f, _| {
         let d = point_at(f, loc(0, 1));
         let hit = Hit(loc(9, 8), Phase::After);
-        expect(&solve(f, &d, &hit, Budget::default()), vec![vec![]], vec![]);
+        // into_iter and next can unwind before the final touch.
+        mixed(&solve(f, &d, &hit, Budget::default()));
         let checker = Domain { view: View::Borrowck, ..d };
         assert!(!solve(f, &checker, &hit, Budget::default()).maybe.is_empty());
     });
@@ -37,8 +38,11 @@ fn loop_exit() {
 #[test]
 fn call_edges() {
     fixture("", "returns_normally", |f, a| {
-        let d = point_at(f, loc(0, 2));
-        expect(&solve(f, &d, &Used(a, Local::from_usize(1)), Budget::default()), vec![vec![]], vec![]);
+        let d = after_call(f, loc(0, 3));
+        let used = Used(a, Local::from_usize(1));
+        // Even forever() has both a normal target and an unwind.
+        mixed(&solve(f, &d, &used, Budget::default()));
+        expect(&solve(f, &after_call(f, loc(1, 3)), &used, Budget::default()), vec![vec![]], vec![]);
     });
     fixture("", "after_never", |f, _| {
         let d = Domain { witness: Point(Cut::AfterNormal(loc(0, 1))), ..point_at(f, loc(0, 1)) };
@@ -197,7 +201,7 @@ fn no_result_cuts() {
 #[test]
 fn infinite_suffix_is_not_a_witness() {
     fixture("", "partial_spin", |f, a| {
-        let d = point_at(f, loc(0, 2));
+        let d = after_call(f, loc(0, 3));
         let used = Used(a, Local::from_usize(1));
         // Both the cached and the fully expanded path must ignore
         // the non-returning arm, including an early sticky hit on it.

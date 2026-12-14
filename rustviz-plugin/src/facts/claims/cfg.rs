@@ -364,7 +364,10 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                     || matches!(term.kind, Term::TailCall { .. }) && !tcx.erase_and_anonymize_regions(body.return_ty()).is_privately_uninhabited(tcx, env),
                 diverges: i == 0
                     && match term.kind {
-                        Term::Assert { .. } | Term::Call { target: None, .. } => true,
+                        Term::Assert { .. } => true,
+                        Term::Call { target, unwind, .. } => {
+                            target.is_none() || !matches!(unwind, mir::UnwindAction::Unreachable)
+                        }
                         Term::InlineAsm { options, .. } => options.contains(rustc_ast::InlineAsmOptions::NORETURN),
                         Term::TailCall { .. } => body.return_ty().is_never(),
                         _ => false,

@@ -57,7 +57,7 @@ fn loops(f: fn() -> bool) {
 fn stroke(a: bool, b: bool) {
     touch(0);
     if a {
-        touch(1)
+        let _x = 1;
     }
     if b {
         return;
@@ -110,14 +110,14 @@ fn bypass(a: bool, b: bool, s: String) {
         drop(s);
     }
 }
-fn early(mut x: i32, c: bool, f: fn() -> bool) {
+fn early(mut x: i32, c: bool, kill: bool, leave: bool) {
     let y = x;
     loop {
-        if f() {
+        if kill {
             x = 2;
             break;
         }
-        if f() {
+        if leave {
             break;
         }
     }
@@ -200,22 +200,25 @@ fn many(
     if c14 {}
     drop(s);
 }
-fn diamonds(f: fn() -> bool, c: bool) {
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
-    if f() {}
+// Keep the final switch mandatory. Calls in the preceding diamonds
+// would allow an unwind before that decision.
+fn diamonds(f: fn() -> bool, c: bool, bits: [bool; 15]) {
+    let [a, b, d, e, g, h, i, j, k, l, m, n, o, p, q] = bits;
+    if a {}
+    if b {}
+    if d {}
+    if e {}
+    if g {}
+    if h {}
+    if i {}
+    if j {}
+    if k {}
+    if l {}
+    if m {}
+    if n {}
+    if o {}
+    if p {}
+    if q {}
     if c {
         touch(1);
     }
@@ -388,10 +391,10 @@ fn excluded_copy(mut x: CopiedTags) -> i32 {
 }
 // Isolate cycle reasoning from the possibility of an implicit panic.
 fn counted(x: i32) {
-    touch(x);
+    let _first = (x,);
     let mut i = 0_i32;
     while i < 3 {
-        i = i.wrapping_add(1);
+        i ^= 3;
     }
     touch(x);
 }
@@ -731,10 +734,10 @@ fn mixed_exit(c: bool, x: i32) {
 }
 
 fn checked_index(i: usize) {
-    touch([0][i]);
+    let _value = [0][i];
     loop {}
 }
 fn safe_index() {
-    touch([0][0]);
+    let _value = [0][0];
     loop {}
 }

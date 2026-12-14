@@ -220,14 +220,15 @@ fn b2_holder_handoff() {
 
 #[test]
 fn b4_panic_existential() {
-    // bb13 can reach panic in bb15 before the next r1 use. This is
-    // independent of the dead cfg!(debug_assertions) edge in bb16.
+    // compare_strings can unwind in bb11 before the switch in bb13.
+    // Normal return can reach panic in bb15 or reuse r1 in bb17.
+    // The mixed atom no longer isolates the positive witness.
     // The second claim has no positive path (bb17 packs _60).
     let rv = contract_fixture!("assert_macro_args_817");
     for i in [61, 68] {
         let c = at_ordinal(&rv, i);
         assert_eq!(c["template"], "last_use.one");
-        assert_eq!(c["audit"], if i == 61 { "supported" } else { "contradicted" });
+        assert_eq!(c["audit"], if i == 61 { "model_maybe" } else { "contradicted" });
     }
 }
 
@@ -296,10 +297,14 @@ fn b3_block_value() {
 #[test]
 fn b3_call_replacement() {
     // bb8 moves _11 to _15. bb9 installs a replacement in _11,
-    // bb11 calls _15, and bb12 consumes that replacement.
+    // bb11 calls _15. Unwind stops there. Normal return reaches
+    // bb12, which consumes the replacement and refutes unusability.
     let rv = contract_fixture!("rv3_issues/1704_fnonce_field_and_arg_reassign");
     assert_eq!(at_ordinal(&rv, 9)["audit"], "supported");
-    assert!(claims(&rv).any(|c| c["template"] == "moved.unusable" && c["audit"] == "contradicted"));
+    let c = claims(&rv).find(|c| c["template"] == "moved.unusable").unwrap();
+    assert_eq!(c["witness"], "Point(At(bb11[3]))");
+    assert_eq!(c["support"]["maybe"], serde_json::json!([0]));
+    assert_eq!(c["audit"], "model_maybe");
 }
 #[test]
 fn b3_reversed_edge() {
@@ -335,7 +340,7 @@ fn b3_computed_gate() {
     assert_eq!(rec["claims"][0]["computed"]["force"],"Universal");
     let rv=render_mode(include_str!("../../rustviz-plugin/tests/assert_macro_args_817.rs"),false,true,false,"last_use");
     for i in [61,68] {
-        assert_eq!(at_ordinal(&rv,i)["audit"], if i == 61 { "supported" } else { "contradicted" });
+        assert_eq!(at_ordinal(&rv,i)["audit"], if i == 61 { "model_maybe" } else { "contradicted" });
         assert!(at_ordinal(&rv,i)["computed"].is_null());
     }
 }
@@ -384,8 +389,14 @@ fn b4_before_panic() {
     for i in [693, 714] {
         let c = at_ordinal(&rv, i);
         assert_ne!(c["computed"]["force"], "Universal");
-        assert_eq!(c["support"]["no"].as_array().unwrap().len(), 1);
-        assert_eq!(c["support"]["yes"].as_array().unwrap().len(), 1);
+        if i == 693 {
+            assert_eq!(c["support"]["no"].as_array().unwrap().len(), 1);
+            assert_eq!(c["support"]["yes"].as_array().unwrap().len(), 1);
+        } else {
+            // is_none can unwind at bb0[7] before bb1's switch.
+            assert_eq!(c["support"]["maybe"], serde_json::json!([0]));
+            assert!(c["computed"].is_null());
+        }
         assert_ne!(timeline_claim(&rv, i)["text"], "This is the last use of this reference in s.");
     }
 }
@@ -500,3 +511,23 @@ fn b5_closure() {
     assert_eq!(c["template"], "last_use.path");
     assert!(c["computed"].is_null(), "{c}");
 }
+
+// On c, bb1[5] reads s again. A successful call can lead to an
+// endless loop, but indexing out of bounds, None and i != 0 panic.
+macro_rules! unwind_exit {
+    ($test:ident, $file:literal, $ordinal:literal) => {
+        #[test]
+        fn $test() {
+            let src = include_str!(concat!("fixtures/text_claims/", $file, ".rs"));
+            let rv = render_mode(src, false, true, false, "default");
+            let r = timeline_claim(&rv, $ordinal);
+            assert_eq!(r["claims"][0]["witness"], "Point(At(bb0[1]))");
+            assert_ne!(r["claims"][0]["computed"]["force"], "Universal");
+            assert_eq!(r["text"], "If c is false: This is the last use of this reference in s.");
+        }
+    };
+}
+unwind_exit!(b6_scan_vec, "scan_vec", 59);
+unwind_exit!(b6_index_vec, "index_vec", 61);
+unwind_exit!(b6_unwrap_none, "unwrap_none", 59);
+unwind_exit!(b6_closure_assert, "closure_assert", 88);

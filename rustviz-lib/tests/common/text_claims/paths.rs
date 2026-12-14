@@ -2,8 +2,9 @@
 //! observation. A visited state has the same possible suffixes. Keep walking
 //! even after a counterexample until the path finishes. Returns and
 //! returning tail calls count, as do targetless calls, ! tail
-//! calls, noreturn asm and failed asserts (without AfterNormal). Ordinary calls follow
-//! their return edge. Infinite suffixes cannot witness either answer.
+//! calls, noreturn asm and failed asserts (without AfterNormal). Calls
+//! that can unwind also finish at At, independently of the normal edge.
+//! Infinite suffixes cannot witness either answer.
 use super::*;
 use holders::typed::{Mir, Step};
 use std::collections::{HashSet, VecDeque};
@@ -198,6 +199,9 @@ impl<'a> Graph<'a> {
                 if let Some(real) = sw.value.and_then(|v| sw.target(v)) {
                     succ.retain(|l| l.0 == real)
                 }
+            }
+            if s.flag == "may_unwind" {
+                panic_exits.insert(at);
             }
             if let Some(test) = s.flag.strip_prefix("assert ") {
                 let (expected, input) = test.split_once(' ').unwrap();
@@ -410,7 +414,10 @@ struct State {
 impl State {
     fn update(&mut self, m: &Mir, at: Loc, l: u32, last: bool, moved: bool) {
         let s = &m.steps[&at];
-        let written = operand(s, "Store").or_else(|| operand(s, "Call"));
+        // Moves take effect at the call. Only the returning state gets
+        // the new value, after the possible failure has been recorded.
+        let written = operand(s, "Store");
+        let defines = |i: &u32| s.defs.contains(i) && operand(s, "Call") != Some(*i);
         let borrow = s
             .operands
             .iter()
@@ -427,7 +434,7 @@ impl State {
                         .any(|(j, k, p)| j == i && k == "Move" && p.starts_with(&format!("(_{i}.{f}: ")))
                 }));
         if moved {
-            self.fields.retain(|(i, _)| !s.defs.contains(i) && !moving(*i));
+            self.fields.retain(|(i, _)| !defines(i) && !moving(*i));
             if carries && s.flag == "aggregate" {
                 if let Some((_, items)) = s.stmt.split_once(" = (") {
                     for (f, item) in items.trim_end_matches(");").split(", ").enumerate() {
@@ -442,21 +449,21 @@ impl State {
             }
         }
         if moved {
-            self.carried.retain(|i| !moving(*i) && !s.defs.contains(i));
+            self.carried.retain(|i| !moving(*i) && !defines(i));
         }
         if last {
-            self.aliases.retain(|i| !s.defs.contains(i));
+            self.aliases.retain(|i| !defines(i));
         }
         if let Some(w) = written {
             if borrow && last {
                 self.aliases.insert(w);
             }
-            if carries && operand(s, "Store").is_some() && !m.names.contains_key(&w) {
+            if carries && !m.names.contains_key(&w) {
                 self.carried.insert(w);
             }
         }
         let old = self.live;
-        if moving(l) || operand(s, "Drop") == Some(l) && s.flag != "replace" || s.defs.contains(&l) {
+        if moving(l) || operand(s, "Drop") == Some(l) && s.flag != "replace" || defines(&l) {
             self.live = false;
         }
         if written == Some(l) {
@@ -567,6 +574,7 @@ impl Graph<'_> {
             vec![],
         ));
         let mut reached = false;
+        let mut unprobed = false;
         while let Some((bb, via, st, mut path)) = q.pop_front() {
             if !seen.insert((bb, via, st.clone())) {
                 continue;
@@ -594,6 +602,7 @@ impl Graph<'_> {
                 let matches = |cut: Cut, phase| {
                     cut.at == at && cut.phase == phase && cut.via.is_none_or(|from| incoming == Some(from))
                 };
+                let destination = operand(s, "Call");
                 for phase in [Phase::Before, Phase::At, Phase::AfterNormal] {
                     // Snapshot after At, before applying any successful
                     // edge observations to the continuing states.
@@ -602,6 +611,20 @@ impl Graph<'_> {
                     }
                     if phase == Phase::AfterNormal && s.flag == "diverges" {
                         continue;
+                    }
+                    if let (Phase::AfterNormal, Some(dst)) = (phase, destination) {
+                        for st in &mut states {
+                            st.aliases.remove(&dst);
+                            st.carried.remove(&dst);
+                            st.fields.retain(|(i, _)| *i != dst);
+                            if dst == l {
+                                st.live = true;
+                                st.loss = None;
+                                if last && st.started {
+                                    st.finished = true;
+                                }
+                            }
+                        }
                     }
                     let start = matches(obs.start, phase);
                     let mut prefix = None;
@@ -673,7 +696,7 @@ impl Graph<'_> {
                                     st.bad = Some(at);
                                     st.finished = true;
                                 }
-                                if s.defs.contains(&l) {
+                                if s.defs.contains(&l) && destination != Some(l) {
                                     st.finished = true;
                                 }
                                 if st.handoff.is_some_and(|i| s.uses.contains(&i) || s.defs.contains(&i)) || at == term {
@@ -703,7 +726,11 @@ impl Graph<'_> {
                     && st.started && (!obs.drawn || st.stopped)
                 {
                     if moved && !st.finished {
-                        return Err("unprobed replacement usability");
+                        // An unwind can leave no opportunity to use a
+                        // replacement. Keep looking for a counterexample
+                        // on the return path before reporting uncertainty.
+                        unprobed = true;
+                        continue;
                     }
                     reached = true;
                     let bad = st.bad.or((init && !st.finished).then_some(term));
@@ -771,6 +798,9 @@ impl Graph<'_> {
                     q.push_back((to.0, Some(term), st, path.clone()));
                 }
             }
+        }
+        if unprobed {
+            return Err("unprobed replacement usability");
         }
         if !reached {
             return Err("no finished observation");

@@ -5,7 +5,9 @@ use super::*;
 fn mixed_exit() {
     fixture("", "mixed_exit", |f, a| {
         // bb2 copies _2 before exit(3). bb4 returns without a second copy.
-        let s = solve(f, &point_at(f, loc(0, 2)), &Used(a, Local::from_usize(2)), Budget::default());
+        let used = Used(a, Local::from_usize(2));
+        mixed(&solve(f, &point_at(f, loc(0, 2)), &used, Budget::default()));
+        let s = solve(f, &after_call(f, loc(0, 3)), &used, Budget::default());
         expect(&s, vec![vec![edge(1, 4, Otherwise)]], vec![vec![edge(1, 4, Case(0))]]);
     })
 }
@@ -13,12 +15,14 @@ fn mixed_exit() {
 #[test]
 fn assertion_reads() {
     fixture("", "assertion_args", |f, a| {
-        // _7 = &_1 at bb1[5] follows touch(*a) on both paths.
+        // _7 = &_1 at bb1[5] follows touch(*a) only on return.
         let used = |at, l| solve(f, &point_at(f, at), &Used(a, Local::from_usize(l)), Budget::default());
-        expect(&used(loc(0, 2), 1), vec![vec![]], vec![]);
+        mixed(&used(loc(0, 2), 1));
         // The equality test takes &(*_9). Failure takes it again
         // to supply assert_failed, while success discards _9.
-        expect(&used(loc(1, 18), 9), vec![vec![edge(2, 0, Case(0))]], vec![vec![edge(2, 0, Otherwise)]]);
+        mixed(&used(loc(1, 18), 9)); // eq can unwind before the switch
+        let resumed = solve(f, &after_call(f, loc(1, 21)), &Used(a, Local::from_usize(9)), Budget::default());
+        expect(&resumed, vec![vec![edge(2, 0, Case(0))]], vec![vec![edge(2, 0, Otherwise)]]);
     })
 }
 
