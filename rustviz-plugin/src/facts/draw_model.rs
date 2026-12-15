@@ -614,6 +614,9 @@ pub(crate) struct ArrowRecord {
     /// a lifetime that was already present in the input payload.
     #[serde(skip)]
     pub takes_option: bool,
+    /// The normal edge of the library's Option::unwrap extracts T.
+    #[serde(skip)]
+    pub unwrap_reference: bool,
     /// G5: every lender column a call's result is tied to by its signature
     /// alone, when it is more than one (`longest(&a, &b)`): the result can
     /// refer to any of them, and each stays borrowed while it is in use.

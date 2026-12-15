@@ -204,7 +204,22 @@ fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) ->
     // Actual passage through a compiler receiver adjustment also
     // proves the weaker preparation wording. Never use the converse.
     let normalized;
-    let t = if !arrow
+    // Compact receiver statements use the same proof. Only normalize
+    // the complete sentence with this issue's subject, mode and direction.
+    let short = (!arrow && c.subject.binding == arg.local).then(|| {
+        if arg.path == "_" && !mutable {
+            if let Some(mac) = t.strip_prefix(&format!("A shared reference to {slot} is passed to "))
+                .and_then(|s| s.strip_suffix(&format!(" for formatting, so {slot} isn't moved")))
+                .filter(|s| s.ends_with('!')) {
+                return Some(format!("{mac} borrows {slot} for formatting through an implicit shared reference, so {slot} isn't moved"));
+            }
+        }
+        if arg.path != "_" { return None; }
+        let call = t.strip_prefix(&format!("Rust prepares a {kind} reference to {slot} for "))
+            .or_else(|| t.strip_suffix(&format!(" takes a {kind} reference to {slot} as self")))?;
+        Some(format!("{slot} is passed to {call} by {kind} reference (as self, implicitly borrowed)"))
+    }).flatten();
+    let t = if let Some(short) = short.as_deref() { short } else if !arrow
         && c.subject.binding == arg.local
         && (t.starts_with(&format!("{slot} is prepared for "))
             || t.starts_with(&format!(

@@ -1,0 +1,379 @@
+//! Coalesce receipts and permissions only after all the statements for the
+//! dot have arrived. Keep the MIR transfer, including its path. A claim
+//! about a discarded paraphrase never certifies the retained wording.
+use super::*;
+use crate::facts::draw_model::transfers::{Built, Part};
+use rustc_middle::mir::Local;
+
+type Line = (String, LineMeta);
+
+fn plain(m: &LineMeta) -> bool {
+    m.qualifiers.is_empty() && !m.depending_on_path && m.clauses.is_empty()
+}
+
+fn contract_tokens(m: &LineMeta) -> impl Iterator<Item = String> + '_ {
+    m.tokens.iter().chain(m.clauses.iter().flat_map(|c| &c.tokens.0)).filter(|t| !t.starts_with('@')).cloned()
+}
+
+fn absorb(lines: &mut [Line], dst: usize, src: usize) {
+    let transfer = contract_tokens(&lines[src].1).collect::<Vec<_>>();
+    absorb_tokens(&mut lines[dst].1.tokens, &transfer);
+    lines[src].0.clear();
+}
+
+/// Only the simple named variant case. Match every operand and receipt by
+/// MIR identity and exact destination before omitting the long inventory.
+fn variant(body: &SingleBody, at: Location, l: Local, name: &str, lines: &mut Vec<Line>) -> Option<()> {
+    let c = body.model.constructions.iter().find(|c| c.local == l && c.at == at)?;
+    let Built::Named(ctor) = &c.built else { return None };
+    if c.inside || !c.place.projection.is_empty() || c.parts.is_empty() || !lines.iter().all(|(_, m)| plain(m)) {
+        return None;
+    }
+    let header = construction_title(name, false, c);
+    let head = lines.iter().position(|(t, _)| t == &header)?;
+    let mut keep = BTreeSet::new();
+    let mut calls = BTreeSet::new();
+    let mut numbers = Vec::new();
+    for (n, part) in c.parts.iter().enumerate() {
+        let (i, t) = lines.iter().enumerate().find_map(|(i, (_, m))| {
+            let t = body.model.transfers.get(m.transport?)?;
+            (t.local == l && t.at == at && !t.staged && !t.source_side && t.proof.operand == Some(n)
+                && matches!(&t.proof.destination_component[..], [crate::facts::value_flow::ReturnPart::Variant(v, field, len)]
+                    if v == ctor && *field == n && *len == c.parts.len())).then_some((i, t))
+        })?;
+        match part {
+            Part::Constant(k) if t.how == "copy" && t.source == *k && k.bytes().all(|b| b.is_ascii_digit()) => {
+                numbers.push(k.as_str())
+            }
+            Part::Returned { .. } if t.how == "move" => {
+                calls.insert((t.producer?, &t.destination, &t.source));
+            }
+            _ => return None,
+        }
+        keep.insert(i);
+    }
+    let mut receipts = Vec::new();
+    for (i, (_, m)) in lines.iter().enumerate() {
+        if i == head || keep.contains(&i) {
+            continue;
+        }
+        let r = body.model.transfers.get(m.transport?)?;
+        if r.how != "receipt" || !r.staged || !calls.contains(&(r.producer?, &r.destination, &r.source)) {
+            return None;
+        }
+        receipts.push(i);
+    }
+    let compact = if numbers.len() == c.parts.len() && numbers.len() > 1 && numbers.len() <= 8 {
+        let value = format!("{ctor}({})", numbers.join(", "));
+        Some(format!("{} receives {} by copying its fields", styled_name_html(name), styled_name_html(&value)))
+    } else if matches!(&c.parts[..], [Part::Constant(_), Part::Returned { .. }]) {
+        // Keep operand order. Both positions and both modes were checked
+        // above, including the producer of the moved operand.
+        let (_, _, src) = calls.first()?;
+        let call = src.strip_prefix("the value returned by ")?;
+        if call.is_empty() || call.chars().any(char::is_whitespace) {
+            return None;
+        }
+        Some(format!(
+            "Rust builds {}'s {} by copying {} and moving the result of {}",
+            styled_name_html(name),
+            styled_name_html(ctor),
+            styled_name_html(numbers.first()?),
+            styled_name_html(call)
+        ))
+    } else {
+        None
+    };
+    if let Some(line) = compact {
+        let mut meta = LineMeta::default();
+        for (_, old) in lines.iter() {
+            absorb_tokens(&mut meta.tokens, &contract_tokens(old).collect::<Vec<_>>());
+        }
+        *lines = vec![(line, meta)];
+    } else {
+        for i in keep {
+            absorb(lines, i, head);
+            let Some(t) = lines[i].1.transport.and_then(|j| body.model.transfers.get(j)) else { continue };
+            // The header and every receipt now name this very MIR
+            // operand. Only the one-field case needs no field index.
+            if let [Part::Returned { .. }] = c.parts.as_slice() {
+                let src = t.source_phrase.to_html();
+                let dst = t.destination_phrase.to_html();
+                // Keep the receiver qualification of the transfer,
+                // which may be more precise than the inventory.
+                if let Some(call) = src.strip_prefix("the value returned by ") {
+                    if t.source
+                        .strip_prefix("the value returned by ")
+                        .is_some_and(|n| !n.is_empty() && !n.chars().any(char::is_whitespace))
+                        && t.destination == format!("the {ctor} payload of {name}")
+                        && lines[i].0 == format!("Move from {src} to {dst}")
+                    {
+                        lines[i].0 = format!(
+                            "The result of {call} moves into {}'s {} payload",
+                            styled_name_html(name),
+                            styled_name_html(ctor)
+                        );
+                    }
+                }
+            }
+            for &j in &receipts {
+                if lines[j].1.transport.is_some_and(|k| body.model.transfers[k].destination == t.destination) {
+                    absorb(lines, i, j);
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+fn movement(body: &SingleBody, at: Location, l: Local, name: &str, lines: &mut [Line]) {
+    let n = styled_name_html(name);
+    for i in 0..lines.len() {
+        let Some(t) = lines[i].1.transport.and_then(|j| body.model.transfers.get(j)) else { continue };
+        if t.local != l || t.at != at || t.staged || t.alternative || t.reference || t.occurrence.is_some() {
+            continue;
+        }
+        let from = t.source_phrase.to_html();
+        let to = t.destination_phrase.to_html();
+        let duplicate = match t.how {
+            "receipt" if !t.source_side && to == n && plain(&lines[i].1) => format!("{n} is bound to a value"),
+            "move" if lines[i].0 == format!("Move from {from} to {to}") => {
+                if t.source_side && from == n {
+                    format!("{n}'s value is moved to {to}")
+                } else if t.source_side
+                    && t.proof.source.as_ref().is_some_and(|p| p.local == l && !p.projection.is_empty())
+                {
+                    format!("Part of {n}'s value ({from}) is moved to {to}")
+                } else if !t.source_side && to == n && plain(&lines[i].1) {
+                    format!("{n} is bound to a value")
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        };
+        if let Some(j) = lines.iter().position(|(text, m)| plain(m) && *text == duplicate) {
+            if t.source_side && from != n {
+                // Spell out that only part moved. Keep its path prefix
+                // even when the unqualified move used to be listed first.
+                use crate::facts::EndProjection::{Downcast, Field};
+                if t.proof.source.as_ref().is_some_and(|p| matches!(p.projection.as_slice(), [Downcast(_), Field(0)])) {
+                    if let Some(variant) = t
+                        .source
+                        .strip_prefix("the ")
+                        .and_then(|s| s.strip_suffix(&format!(" payload of {name}")))
+                        .filter(|v| !v.is_empty() && !v.chars().any(char::is_whitespace))
+                    {
+                        lines[j].0 = format!("Part of {n} (the {} payload) moves to {to}", styled_name_html(variant));
+                    }
+                }
+                lines[j].1.qualifiers = lines[i].1.qualifiers.clone();
+                absorb(lines, j, i);
+            } else {
+                absorb(lines, i, j);
+            }
+        }
+    }
+}
+
+pub(super) fn fold(
+    body: &SingleBody,
+    name: &str,
+    at: &BTreeSet<Location>,
+    locals: &BTreeSet<Local>,
+    lines: &mut Vec<Line>,
+) {
+    if at.len() == 1
+        && locals.len() == 1
+        && !locals.is_disjoint(&body.variants)
+        && lines.iter().any(|(_, m)| m.transport.is_some())
+    {
+        let l = *locals.first().unwrap();
+        let at = *at.first().unwrap();
+        if variant(body, at, l, name, lines).is_none() {
+            movement(body, at, l, name, lines);
+        }
+    }
+    if locals.len() == 1 && at.len() == 1 {
+        let l = *locals.first().unwrap();
+        if body.iterator_items.contains_key(&l) {
+            item(body, *at.first().unwrap(), l, name, lines);
+        }
+    }
+    receivers(name, lines);
+    lines.retain(|(t, _)| !t.is_empty());
+}
+
+/// The item receipt already names the element and the reference
+/// mode. Only subsume the matching generic borrow or element state
+/// on this binding, never the restriction on its lender.
+fn item(body: &SingleBody, at: Location, l: Local, name: &str, lines: &mut [Line]) {
+    let receipt = lines.iter().enumerate().find_map(|(i, (_, m))| {
+        let t = body.model.transfers.get(m.transport?)?;
+        if !m.qualifiers.is_empty()
+            || m.depending_on_path
+            || t.at != at
+            || t.local != l
+            || t.source_side
+            || !t.reference
+            || t.staged
+            || t.alternative
+            || t.destination != name
+            || !matches!(t.how, "shared" | "mut")
+        {
+            return None;
+        }
+        Some((i, t.how == "mut", t.source.strip_prefix("each yielded element of ")?))
+    });
+    let Some((i, mutable, base)) = receipt else { return };
+    let mut first = i;
+    for j in 0..lines.len() {
+        let (text, m) = &lines[j];
+        if i == j || !plain(m) {
+            continue;
+        }
+        let duplicate = match &m.kind {
+            StmtKind::RefBorrows { holder, mutable: b, generic: true, target_plain } => {
+                holder == name
+                    && *b == mutable
+                    && target_plain == "a value"
+                    && *text
+                        == format!(
+                            "{} {} borrows a value",
+                            styled_name_html(name),
+                            if mutable { "mutably" } else { "immutably" }
+                        )
+            }
+            StmtKind::RefState { holder, mutable: b, target_plain, .. } => {
+                holder == name && *b == mutable && target_plain == &format!("an element of {base}")
+            }
+            _ => false,
+        };
+        if duplicate {
+            absorb(lines, i, j);
+            // An explicit clause tag replaces the line-wide defaults.
+            // Keep the receipt and the obligation it subsumes together.
+            let meta = &mut lines[i].1;
+            if let Some(c) = meta.clauses.first_mut() {
+                let obligations = meta.tokens.iter().filter(|t| !t.starts_with('@')).cloned().collect::<Vec<_>>();
+                absorb_tokens(&mut c.tokens.0, &obligations);
+            }
+            first = first.min(j);
+        }
+    }
+    lines.swap(first, i);
+}
+
+/// A call's own receiver and its loan describe the same adjustment. Do
+/// not fold another argument, a two-phase reservation or a kept holder
+/// into it. Preparation does not promise the call runs.
+fn receivers(name: &str, lines: &mut [Line]) {
+    use StmtKind::*;
+    let n = styled_name_html(name);
+    for i in 0..lines.len() {
+        if !plain(&lines[i].1) {
+            continue;
+        }
+        let conditional = lines[i].1.conditional_payload;
+        let (place, call, through, formatting) = match &lines[i].1.kind {
+            MethodPass { place, call, through } => (place.clone(), call.clone(), *through, false),
+            FormattingBorrow { place, call } if conditional => (place.clone(), call.clone(), false, true),
+            _ => continue,
+        };
+        // Removing a separator between two path-qualified releases
+        // can strand the second call under the first one's qualifier.
+        // Keep the original boundaries on a mixed receiver dot.
+        if place != name
+            || lines.iter().any(|(_, m)| {
+                matches!(&m.kind,
+            BorrowEndsWhenCallReturns {call:other,..} | MethodPass {call:other,..}
+                if *other != call)
+            })
+        {
+            continue;
+        }
+        let c = styled_name_html(&call);
+        let mut mutable = false;
+        if !formatting {
+            let mut new = None;
+            for (kind, access) in [("shared", "read"), ("mutable", "read or write")] {
+                let expected = if through {
+                    format!("A {kind} reference through {n} is prepared for {c} (as self). {c} may {access} through it")
+                } else {
+                    format!("{n} is prepared for {c} by {kind} reference (as self, implicitly borrowed)")
+                };
+                let via = if through { "through" } else { "to" };
+                if lines[i].0 == expected {
+                    new = Some(format!("Rust prepares a {kind} reference {via} {n} for {c}"));
+                } else if conditional
+                    && !through
+                    && kind == "shared"
+                    && lines
+                        .iter()
+                        .any(|(_, m)| matches!(&m.kind,LendTo{place:p,call:Some(k),..} if p==&place && k==&call))
+                    && lines[i].0 == format!("{n} is passed to {c} by {kind} reference (as self, implicitly borrowed)")
+                {
+                    new = Some(format!("{c} takes a {kind} reference to {n} as self"));
+                }
+                if new.is_some() {
+                    mutable = kind == "mutable";
+                    break;
+                }
+            }
+            let Some(new) = new else { continue };
+            lines[i].0 = new;
+        }
+        if formatting {
+            if lines[i].0
+                != format!("{c} borrows {n} for formatting through an implicit shared reference, so {n} isn't moved")
+            {
+                continue;
+            }
+            lines[i].0 = format!("A shared reference to {n} is passed to {c} for formatting, so {n} isn't moved");
+        }
+        let how = if mutable { "mutably" } else { "immutably" };
+        for j in 0..lines.len() {
+            if i == j || !lines[j].1.qualifiers.is_empty() || lines[j].1.depending_on_path {
+                continue;
+            }
+            let duplicate = match &lines[j].1.kind {
+                LendTo { place: p, call: Some(k), through: t }
+                    if *p == place && *k == call && through == *t && plain(&lines[j].1) =>
+                {
+                    ["value", "resource"].into_iter().any(|noun| {
+                        let restriction = if mutable { "can't be used" } else { "is read-only" };
+                        let expected = if through {
+                            format!("the {noun} {n} points to is {how} borrowed by {c}")
+                        } else {
+                            format!("{n}'s {noun} is {how} borrowed by {c}; {n} {restriction} while the borrow is live")
+                        };
+                        lines[j].0 == expected
+                    })
+                }
+                SharedRefPassedToCall { place: p, call: k } if formatting && *p == place && *k == call => {
+                    lines[j].0 == format!("a shared reference to {n} is passed to {c}")
+                }
+                _ => false,
+            };
+            if duplicate {
+                if mutable && matches!(lines[j].1.kind, LendTo { .. }) {
+                    lines[j].0 = format!("{n} can't be used while the borrow is live");
+                    lines[j].1.tokens.retain(|t| !t.starts_with('@'));
+                } else {
+                    absorb(lines, i, j);
+                }
+            }
+        }
+        if !conditional {
+            continue;
+        }
+        let ends = |m: &LineMeta| plain(m) && matches!(&m.kind,BorrowEndsWhenCallReturns{call:k,..} if k==&call);
+        if let Some(j) = lines.iter().position(|(_, m)| ends(m)) {
+            if let Some(k) = lines.iter().position(|(text,m)| plain(m) &&
+                matches!(&m.kind,NoLongerBorrowed{place:p,mutable:b,call:Some(k)} if p==&place && k==&call && *b==mutable)
+                && *text==format!("{n}'s value is no longer {how} borrowed")) {
+                absorb(lines, j, k);
+            }
+        }
+    }
+}

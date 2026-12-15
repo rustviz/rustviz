@@ -1,11 +1,12 @@
 //! A staged result is the value computed in an arm and retained in
 //! the destination slot until the binding's ForLet observation. A proof
 //! of the latter alone cannot establish the first half of the sentence.
+//! ForLet observes the value written in the arm. It need not write it.
 use super::*;
 
 pub(super) fn description<'a>(t: &'a str, slot: &str) -> Option<&'a str> {
     t.strip_prefix("This branch's value ")?
-        .strip_suffix(&format!("; it is stored in {slot} after the branches join"))
+        .strip_suffix(&format!(". After the branches join, {slot} holds this value"))
 }
 
 pub(super) fn proves(g: &Graph<'_>, c: &Claim, obs: &[Obs], label: &str) -> Option<()> {

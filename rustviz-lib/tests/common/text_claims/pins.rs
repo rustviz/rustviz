@@ -278,7 +278,7 @@ fn staged_drop(c:bool,input:String) { let a=if c {let s=input;s} else {input}; d
                 "Stroke { lane: LaneId(0), from: SiteId(0), to: SiteId(1) }",
             ),
             _ => (
-                "it is stored in a after the branches join",
+                "After the branches join, a holds this value",
                 "Staging",
                 "Staging(Init { staged: true })",
                 "line",

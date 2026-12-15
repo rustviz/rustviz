@@ -1351,3 +1351,6 @@ mod relations;
 
 #[path = "fixtures/text_claims/cov3c.rs"]
 mod cov3c;
+
+#[path = "fixtures/text_claims/cov3d.rs"]
+mod cov3d;

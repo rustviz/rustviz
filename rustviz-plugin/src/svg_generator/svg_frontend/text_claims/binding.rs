@@ -59,6 +59,13 @@ pub(super) fn bind(
         // The slot is at a fixed position in each template. A short
         // identifier may occur again inside another word.
         let prefix = match &binding {
+            Binding::Install(..) if text.starts_with("The result of ") => {
+                let Some((before, tail)) = text.rsplit_once(" moves into ") else { continue };
+                if !tail.strip_prefix(&slot).is_some_and(|s| s.starts_with("'s ")) {
+                    continue;
+                }
+                &text[..before.len() + " moves into ".len()]
+            }
             Binding::Install(..) if text.starts_with("Copy from ") || text.starts_with("Move from ") => {
                 let body = text.strip_suffix('.').unwrap_or(text);
                 let Some(before) = body.strip_suffix(&slot) else {

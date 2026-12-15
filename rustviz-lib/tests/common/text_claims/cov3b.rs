@@ -319,8 +319,17 @@ fn cov3b_independent_controls() {
                         &[],
                         v,
                         Some(after(v)),
-                        "it is stored in a after the branches join",
+                        "After the branches join, a holds this value",
                         true,
+                    );
+                    probe(
+                        "init.staged",
+                        a,
+                        &[],
+                        v,
+                        Some(after(v)),
+                        "It is stored in a after the branches join",
+                        false,
                     );
                     probe(
                         "init.staged",

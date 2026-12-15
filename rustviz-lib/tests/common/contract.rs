@@ -485,8 +485,51 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             };
             // Both endpoints must occur in the same clause. An unrelated
             // neighbour that merely mentions the destination is not a fold.
-            text.split(" || ").flat_map(|mark| mark.split(" | ")).any(|clause| clause.to_lowercase().contains(how)
-                && names(clause, arg(1)) && names(clause, arg(2)))
+            text.split(" || ").flat_map(|mark| mark.split(" | ")).any(|clause| {
+                let clause = clause.trim_start_matches("• ").trim_end_matches('.');
+                if how=="move" && clause.ends_with(&format!(" ({}) is moved to {}", arg(1), arg(2)))
+                    && (clause.starts_with("Part of ") || clause.contains(" path: Part of ")) {return true;}
+                if how == "move" {
+                    if let Some((v, base)) = arg(1).strip_prefix("the ").and_then(|x| x.split_once(" payload of ")) {
+                        let words = format!("Part of {base} (the {v} payload) moves to {}",arg(2));
+                        if clause == words || clause.ends_with(&format!(" path: {words}")) {return true;}
+                    }
+                }
+                // A complete move states the receipt at that destination.
+                if how == "receives" && clause == format!("Move from {} to {}", arg(1), arg(2)) { return true; }
+                if matches!(how, "move" | "receives") {
+                    if let (Some(call), Some((ctor, name))) = (arg(1).strip_prefix("the value returned by "),
+                        arg(2).strip_prefix("the ").and_then(|s| s.split_once(" payload of "))) {
+                        if clause == format!("The result of {call} moves into {name}'s {ctor} payload") { return true; }
+                    }
+                }
+                // The two operands are stated in field order. Verify
+                // their position and mode as well as the source.
+                if let Some((i, rest)) = arg(2).strip_prefix("field ").and_then(|s| s.split_once(" of the ")) {
+                    if let Some((v, name)) = rest.split_once(" payload of ") {
+                        if let Some((number, call)) = clause.strip_prefix(&format!("Rust builds {name}'s {v} by copying "))
+                            .and_then(|s| s.split_once(" and moving the result of ")) {
+                            return match (i,how) {
+                                ("0","copy") => number == arg(1),
+                                ("1","move"|"receives") => arg(1) == format!("the value returned by {call}"),
+                                _ => false,
+                            };
+                        }
+                    }
+                }
+                // For a positional variant, insist on the exact field of
+                // that binding and the exact constant at that position.
+                if how == "copy" {
+                    if let Some((i, rest)) = arg(2).strip_prefix("field ").and_then(|s| s.split_once(" of the ")) {
+                        if let (Ok(i), Some((v, name))) = (i.parse::<usize>(), rest.split_once(" payload of ")) {
+                            if clause.strip_prefix(&format!("{name} receives {v}("))
+                                .and_then(|s| s.strip_suffix(") by copying its fields"))
+                                .and_then(|s| s.split(", ").nth(i)) == Some(arg(1)) { return true; }
+                        }
+                    }
+                }
+                clause.to_lowercase().contains(how) && names(clause, arg(1)) && names(clause, arg(2))
+            })
         }
         "name" => name(arg(0)),
         // fx9 (D23): the arm's binding, or the construct that holds the
@@ -595,6 +638,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "end_path" => clauses_keeping(text, args).iter().any(|c| states("exact_path", args, c)
             && (states("released", &[], c) || states("still_borrowed", &[], c))),
         "exact_path" => clauses_keeping(text, args).iter().any(|c| {
+            if let Some(label) = c.strip_prefix("Entering ").or_else(|| c.strip_prefix("Leaving ")) {
+                return matches!(args, [only] if label == only || label.strip_suffix('.') == Some(only));
+            }
             let c = c.to_lowercase();
             // The path must be identified, not merely called a branch.
             any(&c, &["path", "branch", "arm", "case", "if ", "when "])

@@ -34,7 +34,7 @@ pin!(
     cov3b_p01_452,
     "edition2024/rv3_1969_00001",
     "o@L26:dot:static_lend+branch",
-    "If x2 was bound",
+    "Only strings longer than one byte reach is_some",
     "lends o to x2 and is_some",
     ""
 );
@@ -74,7 +74,7 @@ pin!(
     cov3b_p14_60,
     "slice_ref_value",
     "xs@L5:dot:duplicate+static_lend",
-    "to read its metadata",
+    "to check its length",
     "",
     ""
 );
@@ -82,7 +82,7 @@ pin!(
     cov3b_p15_531,
     "destructure_cond_struct_1471",
     "ka.r@L49:dot:branch",
-    "part of it is stored in ka.r",
+    "After the branches join, ka.r holds the selected arm's field",
     "",
     ""
 );
@@ -90,7 +90,7 @@ pin!(
     cov3b_p24_67,
     "get_mut_param_967",
     "v>x@L2:arrow:mutable_borrow",
-    "The input to unwrap can already carry this borrow",
+    "unwrap extracts the reference in Some",
     "",
     ""
 );
@@ -98,7 +98,7 @@ pin!(
     cov3b_p29_141,
     "edition2024/progen_1906_2711_38_event_on_dead_column",
     "o>m2@L4:arrow:mutable_borrow",
-    "The input to unwrap can already carry this borrow",
+    "unwrap extracts the reference in Some",
     "",
     ""
 );
@@ -106,7 +106,7 @@ pin!(
     cov3b_p30_0,
     "struct_ref_field_param_moved_1506",
     "closure@L54:closure_frame",
-    "This closure captures nothing",
+    "map calls this closure once with w",
     "can be called at most once",
     ""
 );
@@ -114,7 +114,7 @@ pin!(
     cov3b_p34_25,
     "known_bugs/1717_two_phase_multiline",
     "v@L14:dot:mutable_lend",
-    "prepared for remove",
+    "prepares a mutable reference to v for remove",
     "",
     ""
 );
@@ -122,7 +122,7 @@ pin!(
     cov3b_p34_31,
     "known_bugs/1717_two_phase_multiline",
     "r@L11:dot:mutable_lend",
-    "prepared for push",
+    "prepares a mutable reference through r for push",
     "",
     ""
 );
@@ -130,7 +130,7 @@ pin!(
     cov3b_p35_17,
     "clos1_map_closure",
     "v@L6:dot:static_lend",
-    "prepared for iter",
+    "prepares a shared reference to v for iter",
     "",
     ""
 );
@@ -138,7 +138,7 @@ pin!(
     cov3b_b10_18,
     "book/c13_11_sort_by_key_fnmut",
     "list@L4:dot:mutable_lend",
-    "prepared for sort_by_key",
+    "prepares a mutable reference to list for sort_by_key",
     "",
     ""
 );
@@ -146,7 +146,7 @@ pin!(
     cov3b_p42_163,
     "known_bugs/1636_self_struct_update",
     "pair@L20:dot:acquire+branch_join+owner_drop_at_reassign",
-    "Before replacement, pair may be partially moved",
+    "Each arm moves one field of pair",
     "",
     ""
 );
@@ -154,7 +154,7 @@ pin!(
     cov3b_p43_183,
     "known_bugs/1736_try_call_arguments",
     "item@L32:dot:acquire",
-    "RustViz draws one pass through this loop.",
+    "RustViz shows one pass.",
     "may run many times",
     ""
 );
@@ -179,7 +179,7 @@ pin!(
     cov3b_state_64,
     "exchange_two_mut_refs_1249",
     "c@L22-25:line:partial_privilege",
-    "If c's resource is shared through r3",
+    "copy_over redirects r3 to d",
     "",
     ""
 );
@@ -187,7 +187,7 @@ pin!(
     cov3b_state_65,
     "iter_mut_holder_1399",
     "arr@L108-113:line:full_privilege",
-    "A write through an alias can change",
+    "Writing through el sets arr[0] to &t1",
     "",
     ""
 );
@@ -195,7 +195,7 @@ pin!(
     cov3b_state_66,
     "mut_ref_to_ref_write_end_904",
     "a1@L68-71:line:partial_privilege",
-    "If a1's resource is shared through refs",
+    "The write redirects refs[0] to t1",
     "",
     ""
 );
@@ -203,7 +203,7 @@ pin!(
     cov3b_state_68,
     "ref_copy_into_holder_1384",
     "a1@b3_p0@L10-12:line:partial_privilege",
-    "If a1's resource is shared through refs",
+    "The write redirects refs[0] to t1",
     "",
     ""
 );
@@ -219,7 +219,7 @@ pin!(
     cov3b_state_71,
     "rv3_1957_shared_payload_swap",
     "outer@L105-107:branch_line:revoked_privilege/line",
-    "A write through a mutable reference can change",
+    "The swap replaces &a with &b",
     "",
     ""
 );
@@ -227,7 +227,7 @@ pin!(
     cov3b_state_72,
     "rv3_call_holder_review",
     "right@b45_p1@L95-96:line:partial_privilege",
-    "The call can change which resource right refers to",
+    "Drop changes left from &alpha to &gamma",
     "reference to alpha",
     ""
 );
@@ -235,7 +235,7 @@ pin!(
     cov3b_state_74,
     "rv3_issues/1679_iter_mut_store",
     "a@L5-9:line:partial_privilege",
-    "If a's resource is shared through refs",
+    "set redirects refs[0] to t",
     "",
     ""
 );
@@ -251,7 +251,7 @@ pin!(
     cov3b_state_81,
     "fub3_reserved_end",
     "v@L23-24:branch_line:full_privilege/line",
-    "While v is reserved",
+    "Returning skips push and ends its reservation of v",
     "",
     ""
 );
@@ -291,7 +291,7 @@ pin!(
     cov3b_state_100,
     "scrutinee_temp_split_1386",
     "(temporary)@b24_p11@L132:dot:break_jump",
-    "any unmoved parts",
+    "s took the only payload before the break",
     "",
     ""
 );
@@ -315,7 +315,7 @@ pin!(
     cov3b_state_105,
     "rv3_issues/1739_repoint_both_nested_arms_mut",
     "p@L7-8:branch_line:full_privilege/line",
-    "If p holds a mutable reference",
+    "Both arms reborrow",
     "",
     ""
 );
@@ -323,7 +323,7 @@ pin!(
     cov3b_state_122,
     "edition2024/normal_fork_ends_1884",
     "r@b5_p0@L8-10:line:partial_privilege",
-    "If r is a shared reference",
+    "After see, this path no longer uses r",
     "",
     ""
 );
@@ -331,7 +331,7 @@ pin!(
     cov3b_state_123,
     "edition2024/progen_1906_2711_37_caller_return",
     "r@L11-12:line:partial_privilege",
-    "If r is a shared reference",
+    "After read, this path no longer uses r",
     "",
     ""
 );
@@ -347,7 +347,7 @@ pin!(
     cov3b_state_125,
     "fubatch2_guard_ref_arm_lanes",
     "t@L6-7:line:partial_privilege",
-    "If t's resource is shared through r",
+    "The guard switches r from t to s",
     "",
     ""
 );
@@ -355,7 +355,7 @@ pin!(
     cov3b_state_128,
     "loop_break_call_arg",
     "rg@L41-42:line:full_privilege",
-    "If rg holds a mutable reference",
+    "take reborrows through rg until it returns",
     "",
     ""
 );
@@ -363,7 +363,7 @@ pin!(
     cov3b_state_129,
     "loop_break_ref_lender",
     "d@L42-43:line:revoked_privilege",
-    "If d's resource is mutably borrowed",
+    "r takes over k's borrow",
     "",
     ""
 );
@@ -371,7 +371,7 @@ pin!(
     cov3b_state_130,
     "match_guard_assigns_ref_after_603",
     "t@L7-8:line:partial_privilege",
-    "If t's resource is shared through r",
+    "The guard switches r from t to s",
     "",
     ""
 );
@@ -504,3 +504,77 @@ fn cov3b_second_format_argument() {
             })
     }));
 }
+
+// The concrete event and any permission restrictions have separate evidence.
+pin!(
+    cov3d_concrete_1475,
+    "cond_holder_local_ref_1475",
+    "s2@b3_p0@L17-18:branch_line:revoked_privilege#2/line",
+    "x mutably borrows s2",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_1470,
+    "ctor_cond_assign_holder_1470",
+    "a@b5_p2@L36-37:line:partial_privilege",
+    "m holds Some(&b)",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_1405,
+    "branch_destructure_lenders_1405",
+    "w2@L30-32:branch_line:partial_privilege_gray#2/side1",
+    "y points to w1",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_1453,
+    "branch_local_ref_value_1453",
+    "s1@L42-43:line:partial_privilege",
+    "h holds Some(&s2)",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_659,
+    "field_write_in_arm_end_659",
+    "t@L18-19:line:partial_privilege",
+    "o.inner.r points to t",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_1069,
+    "let_ref_arms_1069",
+    "t@L10-11:line:partial_privilege",
+    "r points to t",
+    "may be",
+    ""
+);
+pin!(
+    cov3d_concrete_1482,
+    "assign_branch_reborrow_holder_1482",
+    "y@b6_p1@L72-73:line:full_privilege",
+    "y holds Some(&mut z). push changes z, leaving the reference in place",
+    "can change whether",
+    ""
+);
+pin!(
+    cov3d_concrete_1513,
+    "reborrow_last_used_in_one_arm_1513",
+    "r2@b6_p2@L34-35:line:partial_privilege",
+    "s is nonempty, so Rust skips the read",
+    "If r2",
+    ""
+);
+pin!(
+    cov3d_concrete_1523,
+    "closure_capture_arm_tail_1523",
+    "s7@L40:dot:mutable_reacquire",
+    "This borrow ends when c4 returns (last use of c4)",
+    "even if",
+    ""
+);

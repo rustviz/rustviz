@@ -40,6 +40,7 @@ pub(crate) struct ClosureFrame {
     pub def_row: usize,
     /// The closure's name for `data-rv-var`: its binding, or `closure`.
     pub label: String,
+    pub direct_copy: bool,
 }
 
 /// One statement about what a closure's code does to a variable it
@@ -67,6 +68,29 @@ pub(crate) struct CaptureMark {
 /// transfers of its captured variables stated where they are drawn: on
 /// the enclosing body's columns.
 pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
+    // A FnOnce bound doesn't tell us whether a callback runs. Use
+    // the library operation and its actual MIR argument on this path.
+    let mut invocations=std::collections::HashMap::new();
+    for b in bodies.iter() {
+        let label=|l| b.model.place_wording(&crate::facts::PlaceId::local(l)).map(styled_name_html);
+        for (id,call) in &b.selection.closures {
+            let what = if call.error {
+                let input=label(call.holder).unwrap_or_else(||"The input".to_owned());
+                format!("{input} is Err, so unwrap_or_else calls this closure once with the error")
+            } else {
+                let arg=call.argument.and_then(label).unwrap_or_else(||"the value in Some".to_owned());
+                format!("Here map calls this closure once with {arg}")
+            };
+            invocations.insert(*id,what);
+        }
+    }
+    for b in bodies.iter_mut() {
+        if let (Some(frame),Some(what))=(&mut b.closure_frame,invocations.get(&b.function.body)) {
+            if frame.direct_copy {
+                frame.text=format!("{what}. This closure captures nothing and is copyable.");
+            }
+        }
+    }
     let mut tags: std::collections::BTreeMap<((u32, u32), crate::facts::schema::Occurrence), Vec<String>> = Default::default();
     let key = |d: rustc_hir::def_id::DefId| (d.krate.as_u32(), d.index.as_u32());
     for b in bodies.iter().filter(|b| b.closure_frame.is_some()) {
@@ -177,7 +201,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     };
     let once = by_value && !tcx.closure_captures(closure).is_empty();
     let runs = if once { "runs when" } else { "runs each time" };
-    let (text, label) = match closure_name(tcx, closure, bindings) {
+    let kind=closure_name(tcx, closure, bindings);
+    let direct_copy=matches!(kind,ClosureName::Passed(_)) && tcx.closure_captures(closure).is_empty();
+    let (text, label) = match kind {
         ClosureName::Bound(name) => {
             let n = styled_name_html(&name);
             let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
@@ -197,7 +223,7 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             (text, "closure".to_owned())
         }
     };
-    ClosureFrame { first, last, text, label, def_row }
+    ClosureFrame { first, last, text, label, def_row, direct_copy }
 }
 
 /// The placeholder for `ClosureFrame::def_row`'s line in its text.

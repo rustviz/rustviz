@@ -338,7 +338,7 @@ fn words(c: &Claim, slot: &str, r: &surface::Record) -> Result<String, &'static 
         "moved.unusable" => t == "can't be used after it",
         "init.staged" => {
             staging::description(t, slot).is_some()
-                || t == format!("it is stored in {slot} after the branches join")
+                || t == format!("After the branches join, {slot} holds this value")
                 || ["loop", "block"]
                     .iter()
                     .any(|k| t == format!("{slot} is initialized with it when the {k} ends"))
@@ -1068,7 +1068,7 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
             // additionally requires distinct incoming compiler edges.
             // A block/loop label needs a separate proof.
             "init.staged"
-                if !t.ends_with("after the branches join")
+                if !t.ends_with(&format!("After the branches join, {slot} holds this value"))
                     || !c
                         .completion
                         .as_deref()

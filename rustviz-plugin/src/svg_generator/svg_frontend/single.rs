@@ -85,7 +85,10 @@ use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
     flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
-    metadata_copies: BTreeMap<Location, rustc_middle::mir::Local>,
+    pub(crate) selection: crate::facts::selection::Selection,
+    variants: BTreeSet<rustc_middle::mir::Local>,
+    closures: BTreeSet<rustc_middle::mir::Local>,
+    metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
@@ -2869,12 +2872,16 @@ pub(crate) fn single_body<'tcx>(
                         block,
                         statement_index,
                     },
-                    p.local,
+                    (p.local, matches!(body.local_decls[p.local].ty.kind(),
+                        rustc_middle::ty::Ref(_, t, _) if t.is_slice())),
                 );
             }
         }
     }
     let mut out = SingleBody {
+        selection: crate::facts::selection::Selection::collect(tcx, body),
+        variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
+        closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
         metadata_copies,
         item_constructors: facts.iterators.iter().flat_map(|it|it.bindings.iter().map(move |b|(b.local,it.constructor))).collect(),
         claims: Registry::new(flow.clone(), body),
@@ -3306,7 +3313,7 @@ fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTree
         }
         dots[i].push_note_once(titles::DotNote::Loop(text));
         if lp.iterator_exhaustion {
-            dots[i].push_note_once(titles::DotNote::Loop("When the iterator's next() returns None, the loop exits instead of starting another iteration.".to_owned()));
+            dots[i].push_note_once(titles::DotNote::Loop("The loop ends when next() returns None.".to_owned()));
         }
     }
 }
@@ -3603,8 +3610,16 @@ impl AcquireKind {
     }
 }
 
+#[path = "single/concise.rs"]
+mod concise;
+#[path = "single/examples.rs"]
+mod examples;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LineMeta {
+    /// Index into this body's MIR transfers, including margin receipts.
+    transport: Option<usize>,
+    conditional_payload: bool,
     loop_exit: Option<(LoopExitKind, usize)>,
     scope_here: bool,
     scope_detail: scope::ScopeDetail,
@@ -3613,6 +3628,7 @@ struct LineMeta {
     states_drop: bool,
     definite_drop_here: bool,
     exit_core: Option<String>,
+    explicit_break: bool,
     normal_scope_wrapped: bool,
     panic_leg: bool,
     acquire_kind: Option<AcquireKind>,
@@ -4557,7 +4573,32 @@ fn drop_redundant_held_lines(items: &mut Vec<(String, LineMeta)>) {
 }
 
 fn end_why_stmt(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw_model::EndOccurrence, column: &[crate::facts::PlaceId], row: usize) -> Option<(String, StmtKind)> {
+    use crate::facts::draw_model::{EndReason, EndWhy};
     let text = end_why_line(body, table, why, end, column, row)?;
+    // Two reasons for the same loan end, at the same mark. Keep the
+    // call and the last use together only for the short capture note,
+    // never when the holder has an additional source or path caveat.
+    // A compound reason does not earn an endpoint-only credit.
+    if end.reason == EndReason::LoanEnds && end.why.iter().any(|r| matches!(r, EndWhy::CallReturns(_, None))) {
+        let mut last = end.why.iter().filter_map(|r| match r {
+            EndWhy::LastUse(h, at) | EndWhy::Named(h, at) | EndWhy::LastUsedAt(h, at)
+                if *at == row && h.projection.is_empty() && body.closures.contains(&h.id().local) => Some((r, h)),
+            _ => None,
+        });
+        if let Some((reason, h)) = last.next() {
+            let holder = shown_holder(&h.name);
+            let short = format!("Rust tracks the borrow through {holder}'s last use here.");
+            if last.all(|(_, p)| h.id() == p.id()) {
+                if let EndWhy::CallReturns(call, None) = why {
+                    if end_why_line(body, table, reason, end, column, row).as_ref() == Some(&short) {
+                        return Some((format!("This borrow ends when {} returns (last use of {holder}).", styled_name_html(call)), StmtKind::Plain));
+                    }
+                } else if matches!(why, EndWhy::LastUse(p, _) | EndWhy::LastUsedAt(p, _) | EndWhy::Named(p, _) if p.id()==h.id()) && text == short {
+                    return None;
+                }
+            }
+        }
+    }
     let kind = match why {
         crate::facts::draw_model::EndWhy::CallReturns(call, None) if end.reason == crate::facts::draw_model::EndReason::LoanEnds =>
             StmtKind::BorrowEndsWhenCallReturns { place: None, call: call.clone() },
@@ -4689,6 +4730,9 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                 };
                 if let Some(source) = body.flow.reference_source(&body.model, local, at) {
                     return Some(format!("The borrow checker keeps this loan live through {holder}'s last use {when}. {source}."));
+                }
+                if body.closures.contains(&local) {
+                    return Some(format!("Rust tracks the borrow through {holder}'s last use {when}."));
                 }
                 return Some(format!("The borrow checker keeps this loan live through {holder}'s last use {when}, even if the reference in {holder} has changed."));
             }
@@ -5719,7 +5763,16 @@ fn transfer_title_meta(
     // occurrence's execution path is qualified below.
     let hedge = transfer.alternative && transfer.proof.selected_by.is_some() && transfer.how != "constant";
     let mut clauses = vec![Clause::new(base_text.clone())];
-    if transfer.reference && !reborrow { clauses.push(Clause::new("The reference itself is transferred; the data it points to is not copied")); }
+    if transfer.reference && !reborrow {
+        // An item binding already says it receives a reference to an
+        // element. Preserve the distinction from copying that element.
+        let note = if body.iterator_items.contains_key(&transfer.local) && matches!(transfer.how, "shared" | "mut") {
+            "This transfers the reference without copying the element"
+        } else {
+            "The reference itself is transferred; the data it points to is not copied"
+        };
+        clauses.push(Clause::new(note));
+    }
     // (A static's value: the static itself stays, for the whole program.)
     if let Some(item) = static_item { clauses.push(Clause::new(format!("{} is a static: it lives for the whole program and is never dropped", styled_name_html(item)))); }
     if reborrow {
@@ -8517,6 +8570,29 @@ fn stroke_loan_lines(
 
 /// sk1: `title` with `stroke_loan_lines`' clauses, as separate sentences (D20).
 #[allow(clippy::too_many_arguments)]
+// The named loan explains who has the shared access. Keep the
+// checker restriction, omitting the preceding "one or more variables".
+fn stroke_with_details(rap:&ResourceAccessPoint,title:String,lines:Vec<String>)->String{
+    if lines.is_empty(){return title;}
+    let mut title=title.trim_end_matches('.').to_owned();
+    if rap.conditional_payload() && lines.len()==1 && lines[0].ends_with(" is in use") {
+        use crate::svg_generator::hover_messages as hm;
+        let old=hm::state_partial_privilege(rap.name(),true);
+        let n=styled_name_html(rap.name());
+        if let Some(prefix)=title.strip_suffix(&old) {
+            if let Some(rest)=lines[0].strip_prefix(&format!("{n} stays borrowed while ")) {
+                let holds=hm::state_full_privilege_value(rap.name());
+                if prefix.trim_end().trim_end_matches('.')==holds {
+                    return format!("{holds}, shared and read-only while {rest}");
+                }
+                return format!("{prefix}{n}'s value stays shared and read-only while {rest}");
+            }
+        }
+    }
+    for line in lines {title=crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line);}
+    title
+}
+
 fn with_stroke_loans(
     body: &SingleBody,
     table: &StateTable,
@@ -8529,10 +8605,7 @@ fn with_stroke_loans(
     title: String,
 ) -> String {
     let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title, false);
-    if lines.is_empty() { return title; }
-    let mut title = title.trim_end_matches('.').to_owned();
-    for line in lines { title = crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line); }
-    title
+    stroke_with_details(rap,title,lines)
 }
 
 /// lv3: `with_stroke_loans` for an arm's entry slant: only the loans of the
@@ -8549,10 +8622,7 @@ fn with_slant_loans(
     title: String,
 ) -> String {
     let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title, true);
-    if lines.is_empty() { return title; }
-    let mut title = title.trim_end_matches('.').to_owned();
-    for line in lines { title = crate::svg_generator::svg_frontend::statement::then_sentence(&format!("{title}."), &line); }
-    title
+    stroke_with_details(rap,title,lines)
 }
 
 /// The model's value-flow contents of a reference place's cell at `(leg,

@@ -27,6 +27,7 @@
 mod body;
 pub mod claims;
 pub(crate) mod semantics;
+pub(crate) mod selection;
 mod borrow_spelling;
 mod control;
 pub(crate) mod draw_model;

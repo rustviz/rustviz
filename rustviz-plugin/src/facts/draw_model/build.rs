@@ -307,7 +307,7 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
             projected: resolved.is_some_and(|(_, proj)| proj),
             from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
             transfer: kind, edge, call: at.and_then(|at| bctx.callee_at(at)), from_call: None, consumer: None, from_protocol: None,
-            call_result: None, provenance_known: true, takes_option: false, tied_lenders: Vec::new(),
+            call_result: None, provenance_known: true, takes_option: false, unwrap_reference: false, tied_lenders: Vec::new(),
             protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, stored_shared: None, stored_keeps: None, stored_by: None, destination_temp: None, loan, copy_value,
             value_type: moved.map(|(p, _)| crate::facts::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)),
             value_noun: moved.and_then(|(p, _)| aggregate_noun_phrase(tcx, p.ty(body, tcx).ty)), staged_branch_result: false, preparing: false, staged_binding: None,
@@ -2672,6 +2672,7 @@ fn collect_call_result_loan_transfers<'a, 'tcx>(
                     rec.call = callee.clone();
                     rec.protocol = occurrence_protocol(tcx, body, call.location);
                     rec.via = callee.clone();
+                    rec.unwrap_reference = unwrap_reference(tcx, body, call.location);
                     rec.takes_option = args
                         .first()
                         .and_then(|a| a.node.ty(body, tcx).ty_adt_def())
@@ -2929,6 +2930,7 @@ fn collect_orphan_loan_transfers<'a, 'tcx>(
             let mut rec = bctx.record(&arrow, None, None, Some(if info.kind == FactBorrowKind::Mut { "mut" } else { "shared" }));
             rec.at = info.issue;
             rec.via = via_name.clone();
+            rec.unwrap_reference = via_call.is_some_and(|(call, ..)| unwrap_reference(tcx,body,call.location));
             rec.takes_option = via_call.is_some_and(|(call, _, _)| {
                 let TerminatorKind::Call { args, .. } =
                     &body[call.location.block].terminator().kind
@@ -6312,4 +6314,10 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         branch_joins: fork_rows.iter().filter_map(|(b, _)| Some((branch_key(*b), facts.legs.join(*b)?))).collect(),
         exec_order,
     }
+}
+
+fn unwrap_reference<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> bool {
+    let TerminatorKind::Call { func, destination, target: Some(_), .. } = &body[at.block].terminator().kind else { return false };
+    func.const_fn_def().is_some_and(|(id, _)| tcx.is_diagnostic_item(rustc_span::Symbol::intern("option_unwrap"), id))
+        && destination.ty(body, tcx).ty.is_ref()
 }

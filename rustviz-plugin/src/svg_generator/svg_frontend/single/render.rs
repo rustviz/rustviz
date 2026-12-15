@@ -218,7 +218,7 @@ struct ColState<'a> {
     members: BTreeMap<(Leg, usize), Vec<&'a ModelBoundary>>,
     neutral_marks: BTreeSet<(Leg, usize)>,
     prep_strokes: Vec<(Leg, usize, usize, String)>,
-    staged_forks: Vec<(BranchId, Leg, usize, String, Vec<(Leg, bool)>)>,
+    staged_forks: Vec<(BranchId, Leg, usize, Option<String>, Vec<(Leg, bool)>)>,
     fork_slanted: BTreeSet<Leg>,
     trunk_runs: Vec<(usize, i64, usize, i64, State, std::ops::Range<usize>, crate::facts::draw_model::SpanSites)>,
     trunk_lines: Vec<(State, VerticalLineData, (usize, usize), (usize, usize), &'static str, (Option<SiteId>, Option<SiteId>))>,
@@ -1979,7 +1979,7 @@ fn attach_column_constructions_forks_and_folds(
     // the no-value style (m_04's) runs from it into each arm, to the
     // arm's first mark, or, for an arm that never reaches the end of the
     // branch, to its stop bar (`staged_legs`, drawn with the stop bars).
-    let mut staged_forks: Vec<(BranchId, Leg, usize, String, Vec<(Leg, bool)>)> = Vec::new();
+    let mut staged_forks: Vec<(BranchId, Leg, usize, Option<String>, Vec<(Leg, bool)>)> = Vec::new();
     for key in forked.iter().filter(|key| cc.deferred(key)) {
         // (Its arms' staged values, S2: the `let` they are for.)
         let staged = place.boundaries.iter().filter(|b| leg_arms(&b.leg).iter().any(|(br, _)| br == *key)).find_map(|b| b.staged);
@@ -1996,16 +1996,17 @@ fn attach_column_constructions_forks_and_folds(
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
         match fork_site { Some(site) => entry.identity.site(site), None => entry.identity.origin("staged_fork") }
         if !entry.events.contains(&"branch") { entry.events.push("branch"); }
-        let when = if staged_pattern(body, sb).is_none() && body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty()) {
-            format!("part of it is stored in {} after the branches join", styled_name_html(rap.name()))
+        let projected = &body.model.sites.places[place.place_ix.0 as usize].typed;
+        let pattern = staged_pattern(body, sb);
+        let when = if pattern.is_none() && matches!(projected.as_slice(), [p]
+            if matches!(p.projection.as_slice(), [crate::facts::EndProjection::Field(_)])) {
+            None
+        } else if pattern.is_none() && projected.iter().any(|p| !p.projection.is_empty()) {
+            Some(format!("{} holds its part after the branches join", styled_name_html(rap.name())))
         } else {
-            crate::svg_generator::hover_messages::staged_binding_when(
-                rap.name(),
-                staged_pattern(body, sb),
-                sb.init,
-            )
+            Some(crate::svg_generator::hover_messages::staged_binding_when(rap.name(), pattern, sb.init))
         };
-        entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), &when, leaves), None);
+        entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), when.as_deref(), leaves), None);
         if entry.mark.is_none() { entry.mark = Some((false, (*key).clone())); }
         staged_forks.push(((*key).clone(), parent, fork, when, arms));
     }
@@ -2658,6 +2659,8 @@ fn emit_lane_span_segments(
                 && partly_holds_no_resource(body, &vd.state_table, place, lane, p, state, &lane_of_cell, Some(&span.leg), entering, gives_value,
                     at.get(&(lane.clone(), q)).is_some_and(|e| e.drop));
             for (x1, y1, x2, y2, title, part_state) in parts {
+                let title = examples::stroke(body, &vd.state_table, place, lane, span, p..q, &part_state, entering,
+                    arm.is_some_and(|(a,b)| b.arms[a.index].returns && b.arms[a.index].leaves_branch()), noun(rap), &title).unwrap_or(title);
                 let shown_part = if maybe_part && part_state == *state && part_state.partial { State::FullPrivilege { s: LineState::Uninit } } else { state_of(rap, &part_state) };
                 let mut claim_attr = String::new();
                 if let Some(reg) = &body.claims {
@@ -2677,7 +2680,9 @@ fn emit_lane_span_segments(
                         .find(|(start, sb)| *start <= p && p < sb.row)
                         .map(|(_, sb)| sb);
                     let fragment = if let Some(sb) = staged.filter(|sb| sb.pattern.is_none()) {
-                        let when = hm::staged_binding_when(rap.name(), None, sb.init);
+                        let when = if sb.init == crate::facts::draw_model::LetInit::Branch {
+                            hm::staged_observation(rap.name())
+                        } else { hm::staged_binding_when(rap.name(), None, sb.init) };
                         // The arm value and the later binding form one
                         // proposition. Carry both through label folding.
                         let arm = title.rfind("This branch's value ")
@@ -3112,7 +3117,7 @@ fn draw_column_entry_and_exit_slants(
             // within `SLANT`, then down the arm's column, to its first
             // mark or its stop bar.)
             let shown = State::FullPrivilege { s: LineState::Uninit };
-            let title = crate::svg_generator::hover_messages::staged_fork_leg(rap.name(), when, *leaves && !dot);
+            let title = crate::svg_generator::hover_messages::staged_fork_leg(rap.name(), when.as_deref(), *leaves && !dot);
             let bend = if x == px { py } else { py + SLANT };
             let mut pieces = Vec::new();
             if x != px { pieces.push((px, py, x, bend)); }
@@ -3395,6 +3400,7 @@ fn draw_column_fork_and_join_geometry(
                         // Single mode draws no hover underlines, so the
                         // stroke never points at "the underlined code".
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
+                    let title=examples::gray(body, &rs.vd.state_table,place,noun(rap),&title).unwrap_or(title);
                     // Slanted in from the fork, out to the join, vertical on
                     // the arm's column between.
                     let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
@@ -4706,7 +4712,8 @@ fn collect_body_region_and_margin_entries(
         };
         let (text, tmeta) = transfer_title_meta(body, transfer, &transfer.leg, None);
         // (A same-row occurrence among several is said where it is.)
-        let (text, tmeta) = with_occ(text, tmeta);
+        let (text, mut tmeta) = with_occ(text, tmeta);
+        tmeta.transport = Some(index);
         let transfer_index = index;
         let targets: Vec<_> = pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index
             && d.locals.contains(&transfer.local) && d.var == transfer.column && d.at.contains(&transfer.at))
@@ -6335,6 +6342,12 @@ fn finalize_dots_and_render_arrows(
             let (raw_lines, (raw_keys, raw_metas)): (Vec<String>, (Vec<Option<LineKey>>, Vec<LineMeta>)) =
                 raw.into_iter().map(|(l, k, m)| (l, (k, m))).unzip();
             let lines = exit_scope_subsumed(ordered_lines(raw_lines, &raw_keys, raw_metas));
+            let mut lines = lines;
+            if !dot.dead && lines.len() > 1 {
+                if let Some(body) = bodies.iter().find(|b| b.function.body.index == dot.body) {
+                    concise::fold(body, &dot.var, &dot.at, &dot.locals, &mut lines);
+                }
+            }
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
         if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }

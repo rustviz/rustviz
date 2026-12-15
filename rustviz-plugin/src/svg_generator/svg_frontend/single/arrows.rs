@@ -2448,6 +2448,9 @@ fn build_release_event<'b>(
                 let prefix = if on_path { "On this path, the" } else { "The" };
                 format!("{prefix} mutable borrow of {place} that {}'s shared reference relies on ends. This borrow no longer restricts access to {place}. Ending the borrow doesn't move the {val}",
                     styled_name_html(&from.name()))
+            } else if (part_lend || to.extract_rap().is_some_and(|r| r.conditional_payload())) && kind=="shared" {
+                let path=if on_path { "On this path, " } else { "" };
+                format!("{path}{}'s shared borrow of {place} ends without moving the value",styled_name_html(&from.name()))
             } else {
                 crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place, val, on_path)
             });
@@ -2665,7 +2668,7 @@ fn build_arrow_override_title<'b>(
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
         let dst = to_place_phrase.as_ref().map_or_else(|| styled_name_html(&to_ty.name()), PlacePhrase::to_html);
         let when = if staged || staged_binding.is_some_and(|sb| sb.init == crate::facts::draw_model::LetInit::Branch) {
-            ", which receives it after the branches join"
+            ", which holds it after the branches join"
         } else { "" };
         let kind = match &ev {
             GivenArrow::StaticBorrow { .. } => "Immutable borrow",
@@ -2685,7 +2688,7 @@ fn build_arrow_override_title<'b>(
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
         let dst = to_place_phrase.as_ref().map_or_else(|| styled_name_html(&to_ty.name()), PlacePhrase::to_html);
         titles.insert(id, format!(
-            "This branch's value uniquely captures {src}; it is stored in {dst} after the branches join"
+            "This branch's value uniquely captures {src}; {dst} holds it after the branches join"
         ));
     } else if unique {
         let (from_ty, to_ty) = ev.endpoints();
@@ -2779,11 +2782,11 @@ fn build_arrow_override_title<'b>(
         });
         let title = match &ev {
             GivenArrow::MutableBorrow { .. } if shared_only_to =>
-                format!("This branch's {what} relies on a mutable borrow of {src_html}; it is stored in {dst_html} after the branches join"),
+                format!("This branch's {what} relies on a mutable borrow of {src_html}; {dst_html} holds it after the branches join"),
             GivenArrow::MutableBorrow { .. } =>
-                format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                format!("This branch's {what} mutably borrows {src_html}; {dst_html} holds it after the branches join"),
             GivenArrow::StaticBorrow { .. } =>
-                format!("This branch's {what} immutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                format!("This branch's {what} immutably borrows {src_html}; {dst_html} holds it after the branches join"),
             GivenArrow::Move { .. } | GivenArrow::Copy { .. } if let Some(transfer) = res.callable.as_ref().and_then(|_| callable_component(body, res, ev)) =>
                 format!("The value returned by {src_html} {transfer}. The assignment to {dst_html} takes place after the branches join."),
             GivenArrow::Move { .. } | GivenArrow::Copy { .. } if res.callable.is_some() || from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
@@ -2944,7 +2947,10 @@ fn build_arrow_override_title<'b>(
             let source = if named.is_none() && from_ty.extract_rap().is_some_and(|r| r.is_ref()) {
                 format!("the binding {source}")
             } else { source };
-            if rec.is_some_and(|r| r.takes_option) {
+            if rec.is_some_and(|r| r.unwrap_reference) {
+                format!("On success, {} extracts the reference in Some. The {kind} borrow of {source} stays live while {} is in use",
+                    styled_name_html(v),styled_name_html(&to_name))
+            } else if rec.is_some_and(|r| r.takes_option) {
                 format!("The {kind} borrow of {source} stays live while {} is in use. The input to {} can already carry this borrow",
                     styled_name_html(&to_name), styled_name_html(v))
             } else {

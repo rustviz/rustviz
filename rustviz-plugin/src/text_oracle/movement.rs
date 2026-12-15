@@ -32,10 +32,8 @@ pub(super) fn consume(
             && i.local == l
             && i.mode == "move"
             && some_payload(m, i)
-            && text
-                == format!(
-                    "Part of {slot}'s value (the Some payload of {slot}) is moved to {target}"
-                ))
+            && (text == format!("Part of {slot} (the Some payload) moves to {target}")
+                || text == format!("Part of {slot}'s value (the Some payload of {slot}) is moved to {target}")))
         .then(|| format!("{} {} moves Some into _{value}", fmt(at), s.stmt));
     }
     let tail = text
@@ -235,6 +233,17 @@ pub(super) fn component(g: &Graph<'_>, at: Loc, l: u32, slot: &str, text: &str) 
         } else {
             return None;
         };
+        // A one-field constructor can put the producer first. Keep the
+        // variant, local, mode, operand and reaching call in the proof.
+        if dest.2 == "option" && s.operation == "variant#1" && i.index == 0
+            && s.inputs.len() == 1 && i.mode == "move" && i.path == "_"
+        {
+            if let Some(name) = text.strip_prefix("The result of ")
+                .and_then(|t| t.strip_suffix(&format!(" moves into {slot}'s Some payload")))
+            {
+                return produced(g, at, i.local, name);
+            }
+        }
         let Some(title) = text.strip_suffix(&format!(" to {part}")) else {
             continue;
         };

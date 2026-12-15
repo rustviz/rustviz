@@ -616,7 +616,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                     match &traced.origin {
                         crate::facts::flow::Origin::CallResult { call, projection } if projection.is_empty() => {
                             let callee = self.written_call(*call)?;
-                            let resource = op.ty(self.body, tcx).needs_drop(tcx, self.body.typing_env(tcx));
+                            let resource = crate::facts::value_flow::always_needs_drop(tcx, op.ty(self.body, tcx), self.body.typing_env(tcx));
                             (line(self.body.source_info(*call).span), Some(*call), Part::Returned { callee, resource })
                         }
                         // (A value computed for it, `width: dbg!(30 * scale),`.)
@@ -684,7 +684,7 @@ impl<'tcx> Labels<'_, 'tcx> {
             Origin::CallResult { call, projection } if projection.is_empty()
                 && occurrence_protocol(tcx, self.body, *call).is_none_or(|p| p == "closure-call")
                 && matches!(&self.body[call.block].terminator().kind, TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion()) =>
-                vec![self.written_call(*call).map_or(Part::Unknown, |callee| Part::Returned { callee, resource: ty.needs_drop(tcx, self.body.typing_env(tcx)) })],
+                vec![self.written_call(*call).map_or(Part::Unknown, |callee| Part::Returned { callee, resource: crate::facts::value_flow::always_needs_drop(tcx, ty, self.body.typing_env(tcx)) })],
             Origin::Constant { at: defined } => match self.body[defined.block].statements.get(defined.statement_index).map(|s| &s.kind) {
                 Some(StatementKind::Assign(a)) => match &a.1 {
                     Rvalue::Use(Operand::Constant(c)) => vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],

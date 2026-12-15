@@ -526,7 +526,8 @@ const BOOK: &[Snippet] = &[
             "Move from home to _a",
             "Move from loopback to _b",
             "loopback goes out of scope. No resource is dropped.",
-            "_b goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "_a goes out of scope. No field of V4 needs dropping.",
+            "_b goes out of scope. Rust drops the String in V6.",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "home acquires ownership of a resource"
         ],
         // #873: `IpAddr::V4(127, 0, 0, 1)` builds a new value; the
@@ -581,10 +582,11 @@ const BOOK: &[Snippet] = &[
         id: "c6_05_match_on_ref",
         must_contain: &[
             // (bkfix 2)
-            "L4 s's shared borrow of the Some payload of opt ends",
+            "L4 s's shared borrow of the Some payload of opt ends without moving the value",
+            "If the pattern matches, opt stays borrowed while s is in use",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial immutable borrow from opt to s"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1/REL.R2): "s's shared borrow of the value inside opt ends. This borrow no longer restricts access to opt"
-            "opt goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "opt goes out of scope. Rust drops the String in Some.",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ s's immutable borrow ends"
             // D39/D57: migrated (D20 note with its specifier)
             "L4 s's immutable borrow ends; this is the borrow of opt",
@@ -696,13 +698,14 @@ const BOOK: &[Snippet] = &[
         id: "c6_11_enum_method",
         must_contain: &[
             // (bkfix2 9: s exists only on the Write path)
-            "L10 s's shared borrow of the data behind self ends. This borrow no longer restricts access to the data behind self",
+            "L10 s's shared borrow of the data behind self ends without moving the value",
             // (bkfix 6, 10)
             "L10 The Write payload of *self is immutably borrowed by s; the borrowed place is read-only while the borrow is live",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C2/REL.C3/REL.H1/REL.R1/REL.R2): "L9 self's immutable borrow ends"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "L10 Partial immutable borrow from self to s"
             "m is passed to call by shared reference (as self, implicitly borrowed). call may read it",
-            "m goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "q goes out of scope. No field of Quit needs dropping.",
+            "m goes out of scope. Rust drops the String in Write.",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s no longer borrows the resource self points to"
             "L10 s no longer borrows the value self points to",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s's immutable borrow ends"
@@ -765,7 +768,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 After the reference is copied out of third, the shared borrow of v continues in third₂"
             // The None successor does not copy a reference out of third.
             // Its connector starts before the join's source row.
-            "This segment leads from the None branch to where the branches join. v is the owner of the resource",
+            "Leaving None. v is the owner of the resource",
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value"
             // One line for the end and the copy's borrow (#1450).
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 v's resource is no longer borrowed by third, but is still immutably borrowed by third₂; v is read-only while the borrow is live"
@@ -965,7 +968,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "Move of each element of v to s"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "s takes ownership of an element of v"
-            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
+            "(RustViz shows one pass. Each pass gets fresh local variables.)",
             "v goes out of scope. No resource is dropped.",
         ],
         // #850: was "Move from v to s", as if `s` took the whole Vec.
@@ -1073,7 +1076,7 @@ const BOOK: &[Snippet] = &[
             // place; the caller receives the Result, not the String).
             "The resource returned by String::from becomes part of the value returned to the caller",
             "Move from check to r",
-            "r goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "r goes out of scope. No field of Ok needs dropping.",
         ],
         must_not_contain: &[
             // (bkfix2 5)
@@ -1509,8 +1512,9 @@ const BOOK: &[Snippet] = &[
         note: "was a crash at c2037dd (nested Cons constructor)",
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
+            "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Rust drops the boxed value in Cons.",
             "list goes out of scope. No resource is dropped.",
         ],
         // #768: `Cons` is a constructor, never an actor.
@@ -1933,8 +1937,9 @@ const BOOK: &[Snippet] = &[
         note: "single (non-nested) constructor",
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
+            "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Rust drops the boxed value in Cons.",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],
         ..E
@@ -2003,8 +2008,9 @@ const BOOK: &[Snippet] = &[
         note: "was a crash at c2037dd (nested List::Cons)",
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
+            "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Rust drops the boxed value in Cons.",
             "list goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],

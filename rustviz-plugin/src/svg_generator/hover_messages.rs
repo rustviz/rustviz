@@ -773,14 +773,13 @@ pub(crate) fn event_dot_static_lend<'a>(my_name: &String, target_name: impl Into
 pub(crate) fn event_dot_lend_typed<'a>(
     name: &str, dest: impl Into<Borrower<'a>>, kind: crate::facts::semantics::LoanKind,
     target: crate::facts::semantics::BorrowTarget,
-    value_type: Option<crate::facts::semantics::ValueType>, staged: bool, part: Option<Borrower<'a>>, through_ref: bool,
+    value_type: Option<crate::facts::semantics::ValueType>, staged_field: Option<bool>, part: Option<Borrower<'a>>, through_ref: bool,
 ) -> String {
     use crate::facts::semantics::{BorrowTarget, LoanKind};
     let n = styled_name_html(name);
     let d = borrower_html(dest);
     let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
         LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
-    let by = if staged { format!("this branch's value, which is stored in {d} after the branches join") } else { d };
     let noun = if value_type.is_some_and(|t| t.resource) { "resource" } else { "value" };
     let what = match target {
         BorrowTarget::BindingSlot => format!("The reference stored in {n}"),
@@ -815,7 +814,12 @@ pub(crate) fn event_dot_lend_typed<'a>(
         (_, false) => format!("{n} is read-only while the borrow is live"),
     }};
     let action = if kind == LoanKind::Reserved { how.to_owned() } else { format!("{how} borrowed") };
-    format!("{what} is {action} by {by}; {restriction}")
+    if let Some(field)=staged_field {
+        let result=if field { "the reference" } else { "the result" };
+        let restriction=crate::svg_generator::svg_frontend::statement::upper_first_plain(&restriction);
+        return format!("{what} is {action} in this arm. After the branches join, {d} holds {result}. {restriction}");
+    }
+    format!("{what} is {action} by {d}; {restriction}")
 }
 
 /// tr3: a part with no column of its own lent where its column's dot is
@@ -875,7 +879,7 @@ pub(crate) fn staged_binding_when(dest: &str, pattern: Option<&[String]>, init: 
     let d = styled_name_html(dest);
     let Some(names) = pattern else {
         return match init {
-            LetInit::Branch => format!("it is stored in {d} after the branches join"),
+            LetInit::Branch => format!("{d} holds it after the branches join"),
             LetInit::Block => format!("{d} is initialized with it when the block ends"),
             LetInit::Loop => format!("{d} is initialized with it when the loop ends"),
             LetInit::Expr => format!("{d} is initialized with it when the initializer finishes"),
@@ -900,6 +904,11 @@ fn pattern_receivers(names: &[String]) -> (String, &'static str) {
         [init @ .., last] => format!("{} and {last}", init.join(", ")),
     };
     (who, if names.len() == 1 { "gets its value" } else { "get their values" })
+}
+
+/// The arm writes the slot. At the join the binding holds the result.
+pub(crate) fn staged_observation(dest: &str) -> String {
+    format!("After the branches join, {} holds this value", styled_name_html(dest))
 }
 
 /// S2: a value MIR stores in a `let` binding's slot before the binding
@@ -929,6 +938,9 @@ pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what:
         return format!("The part of {whole} for {} {}; {when}", styled_name_html(dest), what.unwrap_or("is computed here"));
     }
     let when = staged_binding_when(dest, pattern, init);
+    if init == LetInit::Branch && pattern.is_none() {
+        return format!("{value} {}. {}", what.unwrap_or("is computed here"), staged_observation(dest));
+    }
     match what {
         Some(what) => format!("{value} {what}; {when}"),
         None => format!("{value} is computed here; {when}"),
@@ -947,6 +959,11 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
         LetInit::Expr => "the initializer's value",
     };
     let when = staged_binding_when(dest, pattern, init);
+    if init == LetInit::Branch && pattern.is_none() {
+        let what = if component { "its part of this branch's value" } else { "this branch's value" };
+        let d = styled_name_html(dest);
+        return format!("{d} doesn't exist yet. At L{}, {d} holds {what} after the branches join", crate::row_space::shown_line(row));
+    }
     let part = if component && pattern.is_none() { "part of " } else { "" };
     format!("{} doesn't exist yet: {part}{value} is held until {when}, at L{}", styled_name_html(dest), crate::row_space::shown_line(row))
 }
@@ -957,7 +974,12 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
 /// value (`staged_binding_when`; G6: no later row named). `leaves`: an arm
 /// never reaches the end of the branch (`_ => unreachable!()`), and so
 /// produces no value.
-pub(crate) fn staged_fork(dest: &str, when: &str, leaves: bool) -> String {
+/// For a field column (no separate binding), describe the selected
+/// arm's field without suggesting a write at the join.
+pub(crate) fn staged_fork(dest: &str, when: Option<&str>, leaves: bool) -> String {
+    let Some(when) = when else {
+        return format!("The binding isn't in scope yet. After the branches join, {} holds the selected arm's field", styled_name_html(dest));
+    };
     let arms = if leaves { "each arm that reaches the end of the conditional" } else { "each arm" };
     format!("{} doesn't exist yet: {arms} produces a value, and {when}", styled_name_html(dest))
 }
@@ -965,12 +987,14 @@ pub(crate) fn staged_fork(dest: &str, when: &str, leaves: bool) -> String {
 /// D59: the no-value leg from that mark (`staged_fork`) into one arm: the
 /// arm's value, or, for an arm that never reaches the end of the branch,
 /// that `dest` gets no value on its path.
-pub(crate) fn staged_fork_leg(dest: &str, when: &str, leaves: bool) -> String {
+pub(crate) fn staged_fork_leg(dest: &str, when: Option<&str>, leaves: bool) -> String {
     let d = styled_name_html(dest);
     if leaves {
         format!("{d} doesn't exist yet: this arm never reaches the end of the conditional, so {d} is not initialized on its path")
-    } else {
+    } else if let Some(when) = when {
         format!("{d} doesn't exist yet: this arm produces a value, and {when}")
+    } else {
+        format!("This arm supplies the field. After the branches join, {d} holds it")
     }
 }
 
@@ -989,7 +1013,7 @@ pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: 
         };
     }
     match init {
-        LetInit::Branch => format!("{d} gets this branch's value after the branches join"),
+        LetInit::Branch => format!("{d} holds this branch's value after the branches join"),
         LetInit::Block => format!("{d} gets the block's value when the block ends"),
         LetInit::Loop => format!("{d} gets the loop's value when the loop ends"),
         LetInit::Expr => format!("{d} gets the initializer's value when it finishes"),
@@ -1001,7 +1025,7 @@ pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: 
 pub(crate) fn staged_binding_move(what: &str, dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
     let value = match init {
-        LetInit::Branch if pattern.is_none() => return format!("{what} this branch's value, which is stored in {} after the branches join", styled_name_html(dest)),
+        LetInit::Branch if pattern.is_none() => return format!("{what} this branch's value, which {} holds after the branches join", styled_name_html(dest)),
         LetInit::Branch => "this branch's value",
         LetInit::Block => "the block's value",
         LetInit::Loop => "the loop's value",
@@ -1017,11 +1041,11 @@ pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable
     let how = if mutable { "mutably" } else { "immutably" };
     let names: Vec<String> = lenders.iter().map(|l| styled_name_html(l)).collect();
     if component {
-        return format!("A reference supplied by this branch {how} borrows {}; it is stored in {} after the branches join.", names.join(" or "), styled_name_html(dest));
+        return format!("A reference supplied by this branch {how} borrows {}; {} holds it after the branches join.", names.join(" or "), styled_name_html(dest));
     }
     match names.as_slice() {
-        [one] => format!("This branch's value {how} borrows {one}; it is stored in {} after the branches join.", styled_name_html(dest)),
-        _ => format!("The selected branch's value {how} borrows {}; it is stored in {} after the branches join.", names.join(" or "), styled_name_html(dest)),
+        [one] => format!("This branch's value {how} borrows {one}; {} holds it after the branches join.", styled_name_html(dest)),
+        _ => format!("The selected branch's value {how} borrows {}; {} holds it after the branches join.", names.join(" or "), styled_name_html(dest)),
     }
 }
 
@@ -2108,8 +2132,8 @@ pub fn state_inactive_arm_unlit(label: &str) -> String {
 /// The diagonal from the parent's column into an arm's column. It
 /// underlines nothing (#843).
 pub fn state_arm_split(label: &str) -> String {
-    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("This segment leads into the path where {case}."); }
-    format!("This segment leads into the {} branch.", arm_name_html(label))
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Entering the path where {case}."); }
+    format!("Entering {}.", arm_name_html(label))
 }
 
 fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
@@ -2211,11 +2235,8 @@ fn no_else_parts(labels: &str) -> Vec<PathPart> {
 
 /// The diagonal from an arm's column to the join (#843).
 pub fn state_arm_join(label: &str) -> String {
-    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("This segment leads from the path where {case} to where the paths join."); }
-    format!(
-        "This segment leads from the {} branch to where the branches join.",
-        arm_name_html(label)
-    )
+    if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Leaving the path where {case}."); }
+    format!("Leaving {}.", arm_name_html(label))
 }
 
 // FullPrivilege but the owner is a Copy type (i32 etc.), so the
@@ -5002,7 +5023,7 @@ pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_back
     } else if at_most_once {
         "(RustViz draws one pass through this loop, which may not run at all.)".to_owned()
     } else if declares {
-        "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)".to_owned()
+        "(RustViz shows one pass. Each pass gets fresh local variables.)".to_owned()
     } else {
         "(RustViz draws one pass through this loop.)".to_owned()
     }

@@ -553,7 +553,9 @@ impl<'a> Ctx<'a> {
                     o.row == b.row && o.leg == b.leg && o.drops.iter().any(|d| d.at_reassign)
                 }) && text.contains(" may be partially moved")
                 {
-                    format!("Before replacement, {text}")
+                    if self.body.selection.replaced.iter().any(|&(loc,l)|self.place.locals.contains(&l) && at.is_some_and(|a| a.block==loc.block && a.statement_index<=loc.statement_index)) {
+                        format!("Each arm moves one field of {n}, leaving it partially moved. Rust drops the other before replacement")
+                    } else {format!("Before replacement, {text}")}
                 } else {
                     text
                 };
@@ -718,10 +720,20 @@ impl<'a> Ctx<'a> {
                 // that path: its drop clause says so, no "still holds".)
                 let dropped_here = self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg
                     && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop)));
+                let mut took=None;
                 let holds = match before.map(|p| (p.init, p.partial)) {
                     _ if dropped_here => String::new(),
                     Some((_, true) | ("partly", _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
-                        format!("any unmoved parts of {n} stay behind when a value moves out"),
+                        {
+                            let moved=self.place.locals.iter().find_map(|l|self.body.selection.removed.get(l)).filter(|(loc,_)|{
+                                let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::draw_model::ExitKind::Break);
+                                let points=breaks.flat_map(|e| e.departure.iter().map(|(from,_)|*from)).collect::<Vec<_>>();
+                                !points.is_empty() && points.iter().all(|&at|self.body.model.exec_order.dominates(*loc,at))
+                            });
+                            if let Some(who)=moved.and_then(|(_,l)|examples::name(self.body,*l)){
+                                took=Some(who); String::new()
+                            } else {format!("any unmoved parts of {n} stay behind when a value moves out")}
+                        },
                     Some(("maybe", _)) => format!("{n} may hold its {what}"),
                     Some((_, true)) | Some(("partly", _)) => format!("{n} still holds what is left of its {what}"),
                     _ => format!("{n} still holds its {what}"),
@@ -732,14 +744,19 @@ impl<'a> Ctx<'a> {
                 // (G6: no later row is named; the jump's stroke shows where.)
                 let _ = to;
                 let target = if b.looped.is_some() || matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([Exit::BreakLoop])) { "where the loop ends" } else { "where the block ends" };
-                let line = if holds.is_empty() { String::new() }
+                let explicit_break = took.is_some();
+                let line = if let Some(who)=took {
+                    format!("{who} took the only payload before the break at L{}. Execution continues {target}", crate::row_space::shown_line(b.row))
+                } else if holds.is_empty() { String::new() }
                     else if head { format!("On the path that leaves the loop at its head, {holds}: that path skips the loop's body and goes on where the loop ends") }
                     else if self.rap.conditional_payload() && prefixed { format!("{holds}. That path continues {target}") }
                     else if self.rap.conditional_payload() { format!("{}, {holds}. That path continues {target}", cond.text) }
                     else if prefixed { format!("{holds}: that path skips the code below and goes on {target}") }
                     else { format!("{}, {holds}: that path skips the code below and goes on {target}", cond.text) };
                 metas.resize(lines.len(), LineMeta::default());
-                let meta = if !head && !prefixed && cond.loop_exit.is_some() {
+                let meta = if explicit_break {
+                    LineMeta { explicit_break, loop_exit: cond.loop_exit, exit_core: Some(line.clone()), ..Default::default() }
+                } else if !head && !prefixed && cond.loop_exit.is_some() {
                     LineMeta { loop_exit: cond.loop_exit, exit_core: Some(line.clone()), ..Default::default() }
                 } else { LineMeta::default() };
                 if !line.is_empty() {
@@ -2372,8 +2389,11 @@ impl<'a> Ctx<'a> {
                             format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
                         } else { format!("{n}'s value is copied into {into}") });
                     } else {
-                        lines.push(if self.rap.is_ref() && b.at.and_then(|at| self.body.metadata_copies.get(&at)).is_some_and(|l| self.place.locals.contains(l)) {
-                            format!("Rust copies the reference in {n} to read its metadata. This doesn't copy the data it points to")
+                        let metadata = b.at.and_then(|at| self.body.metadata_copies.get(&at))
+                            .filter(|(l, _)| self.rap.is_ref() && self.place.locals.contains(l));
+                        lines.push(if let Some((_, slice)) = metadata {
+                            if *slice { format!("Rust copies {n}'s slice reference to check its length without copying elements") }
+                            else { format!("Rust copies {n}'s reference to read its metadata without copying the data") }
                         } else if self.rap.is_ref() {
                             hm::event_dot_ref_copied(name, self.rap.points_to_copy())
                         } else if to_caller && part_copied {
@@ -2915,8 +2935,7 @@ impl<'a> Ctx<'a> {
                 .unwrap_or_else(|| PlacePhrase::code(holder_word));
             let part_phrase = lend_part(&holder, kind);
             let field = holder.place().is_some_and(|p| !p.projection.is_empty());
-            let h_phrase = if field { PlacePhrase::lead("a reference supplied by this branch, stored in ", h_phrase).with_plain(" after the branches join") } else { h_phrase };
-            let line = hm::event_dot_lend_typed(name, &h_phrase, kind, target, value_type, !field, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
+            let line = hm::event_dot_lend_typed(name, &h_phrase, kind, target, value_type, Some(field), part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
             let sk = if !through {
                 StmtKind::LendTo { place: name.clone(), call: None, through: false }
             } else { StmtKind::Plain };
@@ -2929,7 +2948,7 @@ impl<'a> Ctx<'a> {
         }
         if kind == LoanKind::Unique {
             let part_phrase = lend_part(&holder, kind);
-            lines.push(hm::event_dot_lend_typed(name, &unique_holder, kind, target, value_type, false, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref()));
+            lines.push(hm::event_dot_lend_typed(name, &unique_holder, kind, target, value_type, None, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref()));
             return None;
         }
         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
@@ -3470,7 +3489,7 @@ impl<'a> Ctx<'a> {
             // to, never the reference: the branches below.)
             if matches!(target, BorrowTarget::Unknown | BorrowTarget::Projected) && !through {
                 let part_phrase = lend_part(&holder, kind);
-                let line = hm::event_dot_lend_typed(name, &by, kind, target, value_type, false, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
+                let line = hm::event_dot_lend_typed(name, &by, kind, target, value_type, None, part_phrase.as_ref().map(hm::Borrower::Phrase), self.rap.is_ref());
                 let by_plain = by.to_plain();
                 let call_name = (!by_plain.contains(' ') && !by_plain.is_empty()).then_some(by_plain);
                 let place_key = part_phrase.as_ref().map(PlacePhrase::to_plain).unwrap_or_else(|| name.clone());
@@ -3732,7 +3751,11 @@ impl<'a> Ctx<'a> {
             let k = styled_name_html(keeper);
             // (A reborrow through a reference keeps what it points to borrowed.)
             let lent = if self.rap.is_ref() { format!("the {} {n} points to", if self.rap.points_to_copy() { "value" } else { "resource" }) } else { n.clone() };
-            let text = with_code_spans(&format!("{how}, {k} keeps this borrow: {lent} stays borrowed while {k} is in use"));
+            let text = if self.rap.conditional_payload() && !self.rap.is_ref() && *how == "If the pattern matches" {
+                format!("{how}, {lent} stays borrowed while {k} is in use")
+            } else {
+                with_code_spans(&format!("{how}, {k} keeps this borrow: {lent} stays borrowed while {k} is in use"))
+            };
             if !lines.contains(&text) { lines.push(text); }
         }
         // (tr3: a loan made for a `Deref` call, a deref coercion
@@ -3869,7 +3892,7 @@ impl<'a> Ctx<'a> {
                                     None => format!("{} borrows {operand_html} for formatting through an implicit shared reference{kept}", styled_name_html(m)),
                                 };
                                 push_meta(lines, metas, text,
-                                    LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place, }));
+                                    LineMeta { conditional_payload: self.rap.conditional_payload(), ..LineMeta::kind(StmtKind::FormattingBorrow { call: crate::expr_visitor_utils::display_text(m), place: plain_place }) });
                                 point(metas.last_mut().unwrap());
                             }
                         }
@@ -3937,7 +3960,7 @@ impl<'a> Ctx<'a> {
                                 } else {
                                     line
                                 };
-                                push_meta(lines, metas, line, LineMeta::kind(kind));
+                                push_meta(lines, metas, line, LineMeta { conditional_payload: self.rap.conditional_payload(), ..LineMeta::kind(kind) });
                                 point(metas.last_mut().unwrap());
                             }
                         }
@@ -6527,7 +6550,7 @@ impl<'a> Ctx<'a> {
         let checkpoints = &mut ds.checkpoints;
         // (After the effects' own clauses: none of them says it already.)
         if joined_store && !lines.iter().any(|l| l.contains("after the branches join")) {
-            lines.push(format!("The conditional on this row picks this value: the branch that runs makes it, and it is stored in {} after the branches join", styled_name_html(name)));
+            lines.push(format!("The selected branch produces this value. {} holds it after the branches join", styled_name_html(name)));
         }
         // A loan of a part of this place that has a column of its own
         // (`println!`'s `&holder.r` for `holder`) is lent on the part's
@@ -7028,7 +7051,19 @@ impl<'a> Ctx<'a> {
                 if self.rap.holds_borrow() {
                     lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix(self.rap.holds_value())));
                 } else {
-                    let text = if let Some(parent) = &part_of {
+                    let specific=match (b.drops.as_slice(),self.column_key().places) {
+                        ([d],[p]) if !d.at_reassign && !flagged && !d.flag && part_of.is_none() && self.rap.holds_value()
+                            && d.route==crate::facts::schema::DropRoute::Normal && p.projection.is_empty() && d.place.as_ref()==Some(p)
+                            && !self.drop_note_for(local).holds.is_empty() => self.body.selection.drops.get(&(d.occurrence.at,p.local)),
+                        _=>None,
+                    };
+                    let text = if let Some(value)=specific {
+                        let variant=styled_name_html(&value.variant);
+                        match &value.cleanup {
+                            Some(field)=>format!("{base}. Rust drops the {field} in {variant}."),
+                            None=>format!("{base}. No field of {variant} needs dropping."),
+                        }
+                    } else if let Some(parent) = &part_of {
                         format!("{base}. Its {} is dropped as part of {}{}.{flag}", noun(self.rap), styled_name_html(parent), self.drop_note_for(local).as_suffix())
                     } else if self.rap.holds_value() {
                         format!("{base}. Its value is dropped{}.{flag}", self.drop_note_for(local).as_suffix())
@@ -7037,7 +7072,7 @@ impl<'a> Ctx<'a> {
                     };
                     let mut meta = LineMeta::default();
                     if let ([d], [p]) = (b.drops.as_slice(), self.column_key().places) {
-                        if !d.at_reassign && d.route == crate::facts::schema::DropRoute::Normal
+                        if specific.is_none() && !d.at_reassign && d.route == crate::facts::schema::DropRoute::Normal
                             && d.place.as_ref() == Some(&PlaceId::local(p.local)) && !d.flag {
                             if let Some(fields) = text_claims::Binding::fields(p) {
                                 meta.tokens.push(text_claims::Binding::Drop(d.occurrence.at, fields).token(self.body, p.local, name));
@@ -7215,6 +7250,7 @@ impl<'a> Ctx<'a> {
                             && !self.place.boundaries.iter().any(|o| o.at == Some(*write) && o.leg == b.leg) { continue; }
                     }
                     if let Some(text) = note_annotation_text(note, self.rap) {
+                        let text=examples::chain(self.body, self.table, self.place,note).unwrap_or(text);
                         if !lines.contains(&text) {
                             // (txfix23 C030: a note on what happens where this
                             // row's condition turns out false.)
@@ -7397,7 +7433,7 @@ impl<'a> Ctx<'a> {
             let is_return_cond = matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([Exit::Return]));
             metas.resize(lines.len(), LineMeta::default());
             for (i, line) in lines.iter_mut().enumerate() {
-                if !loop_exit && path_placed.contains(&i) { continue; }
+                if metas[i].explicit_break || !loop_exit && path_placed.contains(&i) { continue; }
                 if is_return_cond && metas[i].qualifiers.is_empty() {
                     if !self.body.vacuous_exit(Exit::Return) { metas[i].qualifiers.push(PathQualifier::phrase(cond.text.clone(), cond.text.clone(), true)); }
                     continue;
