@@ -750,6 +750,9 @@ pub(crate) struct ReceiverStore {
     /// Every normal continuation from the issue reaches this store
     /// along a straight-line sequence of blocks.
     pub straight: bool,
+    /// A mutable borrow coerced/downgraded to a shared reference when stored
+    /// in the receiver (e.g. `Vec<&T>::push(&mut a)` or `Vec<&T>::push(id(&mut a))`).
+    pub shared_downgrade: bool,
 }
 
 impl ArrowRecord {

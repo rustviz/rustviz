@@ -6327,11 +6327,15 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             })
             .flat_map(|(at, callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
                 .map(move |operand| {
-                    let issue = facts.loans.iter().find(|l| l.loan == operand.loan).and_then(|l| l.issue);
+                    let loan = facts.loans.iter().find(|l| l.loan == operand.loan);
+                    let issue = loan.and_then(|l| l.issue);
+                    let shared_downgrade = operand.operand == crate::facts::StoredOperand::SharedReference
+                        && loan.is_some_and(|l| l.kind == crate::facts::FactBorrowKind::Mut);
                     (operand.loan, ReceiverStore {
                         at, callee: callee.clone(), place: receiver.place.id(), receiver: receiver.place.name.clone(),
                         exact: receiver.stored_exact.contains(&operand.argument),
                         straight: straight_to_store(body, issue, at),
+                        shared_downgrade,
                     })
                 }))
             .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<ReceiverStore>>, (loan, store)| {

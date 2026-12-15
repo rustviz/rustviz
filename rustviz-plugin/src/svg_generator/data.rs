@@ -938,7 +938,9 @@ pub fn no_else_case(label: &str) -> Option<&str> {
         NO_ELSE_ARM => Some("the condition is false"),
         NO_ELSE_LET_ARM => Some("the pattern doesn't match"),
         LET_ELSE_MATCH_ARM => Some("the pattern matches"),
-        _ => label.strip_prefix("condition false: "),
+        _ => label
+            .strip_prefix("condition false: ")
+            .or_else(|| label.strip_prefix("condition true: ")),
     }
 }
 
@@ -947,8 +949,9 @@ pub fn no_else_case(label: &str) -> Option<&str> {
 /// a note, `println!("{}", s)` or `s.len()` reads like it moves `s`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ImplicitRef {
-    /// Borrowed operand(s) inside a by-value aggregate argument.
-    ArgumentParts(Vec<(String, String)>),
+    /// Borrowed operand(s) inside a by-value aggregate argument: `(source, component, mutable)`
+    /// where `mutable` reflects the final component's MIR reference type.
+    ArgumentParts(Vec<(String, String, bool)>),
     /// Written (`f(&s)`, `(&s).len()`), or the argument already is a
     /// reference (`r.len()` with `r: &String`).
     No,

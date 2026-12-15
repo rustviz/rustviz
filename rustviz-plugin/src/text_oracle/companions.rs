@@ -387,9 +387,19 @@ fn reference(g: &Graph<'_>, c: &Claim, obs: &[Obs], slot: &str, text: &str) -> O
             };
             let prefix = if mutable {
                 binding::exclusive(g, h, obs)?;
-                format!(
-                    "{slot} holds a mutable reference; it can read and write the borrowed {noun}"
-                )
+                let shared_slot = m
+                    .ref_types
+                    .get(&h)
+                    .is_some_and(|ty| ty.starts_with("&mut &") && !ty.starts_with("&mut &mut "));
+                if shared_slot {
+                    format!(
+                        "{slot} mutably borrows a shared reference. You can replace *{slot}, but direct assignment to **{slot} is forbidden"
+                    )
+                } else {
+                    format!(
+                        "{slot} holds a mutable reference; it can read and write the borrowed {noun}"
+                    )
+                }
             } else {
                 if c.template == "binding.write" {
                     return None;

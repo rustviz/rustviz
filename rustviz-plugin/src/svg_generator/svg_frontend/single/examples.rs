@@ -31,6 +31,16 @@ pub(super) fn stroke(
     what: &str,
     title: &str,
 ) -> Option<String> {
+    let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
+    if !typed.is_empty() && typed.iter().all(|p| body.shared_ref_slots.contains(p)) {
+        for copy in [true, false] {
+            let old = crate::svg_generator::hover_messages::state_mut_ref_full_privilege(&place.name, copy);
+            if title.contains(&old) {
+                let new = crate::svg_generator::hover_messages::state_mut_ref_shared_slot(&place.name);
+                return Some(title.replacen(&old, &new, 1));
+            }
+        }
+    }
     let sel = &body.selection;
     if place.locals.len() != 1 {
         return None;
@@ -38,10 +48,6 @@ pub(super) fn stroke(
     let local = *place.locals.first()?;
     let label = |l| name(body, l);
     let me = label(local)?;
-    if body.shared_ref_slots.contains(&local)
-        && title == format!("{me} holds a mutable reference; it can read and write the borrowed value") {
-        return Some(format!("{me} mutably borrows a shared reference. You can replace *{me}, but direct assignment to **{me} is forbidden"));
-    }
     let point = |s| body.model.sites.resolved_point(s).map(location);
     let start = point(span.sites.from?)?;
     let end = point(span.sites.to?)?;

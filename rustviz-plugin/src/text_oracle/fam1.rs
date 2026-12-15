@@ -1802,6 +1802,83 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         }
         // If an edge itself selects the asserted arm, other tests in
         // the function need not be disambiguated.
+        if let Some(vals) = paths::nested_bool_arms(&r.qualifier) {
+            let chain_for = |o: &Obs| -> Option<Vec<(Loc, u32)>> {
+                let target_bb = o.start.at.0;
+                // Collect every strictly-enclosing switch of `target_bb` plus `o.start.via` if it is a switch.
+                let mut entries: Vec<(Loc, u32, u128)> = Vec::new();
+                for (&at, sw) in &g.switches {
+                    if o.start.via == Some(at) {
+                        if !sw.boolean {
+                            return None;
+                        }
+                        let v = if sw.target(1) == Some(target_bb) {
+                            1
+                        } else if sw.target(0) == Some(target_bb) {
+                            0
+                        } else {
+                            return None;
+                        };
+                        entries.push((at, target_bb, v));
+                        continue;
+                    }
+                    let enclosing_succ = g.edges.get(&at.0).and_then(|(_, succs)| {
+                        let mut matching = succs
+                            .iter()
+                            .filter(|&&(to, _)| g.switch_strictly_encloses(at, to, target_bb));
+                        let first = matching.next()?;
+                        matching.next().is_none().then_some(first.0)
+                    });
+                    if let Some(sel) = enclosing_succ {
+                        if !sw.boolean {
+                            return None;
+                        }
+                        let v = if sw.target(1) == Some(sel) {
+                            1
+                        } else if sw.target(0) == Some(sel) {
+                            0
+                        } else {
+                            return None;
+                        };
+                        entries.push((at, sel, v));
+                    }
+                }
+                if entries.len() != vals.len() {
+                    return None;
+                }
+                // Sort strictly outermost -> innermost by CFG dominance.
+                entries.sort_by(|a, b| {
+                    if a.0 == b.0 {
+                        std::cmp::Ordering::Equal
+                    } else if !reaches(g, 0, b.0.0, Some(a.0.0)) {
+                        std::cmp::Ordering::Less
+                    } else if !reaches(g, 0, a.0.0, Some(b.0.0)) {
+                        std::cmp::Ordering::Greater
+                    } else {
+                        a.0.cmp(&b.0)
+                    }
+                });
+                // Verify strict total nesting order and exact arm value sequence.
+                for w in entries.windows(2) {
+                    if !g.switch_strictly_encloses(w[0].0, w[0].1, w[1].0.0) {
+                        return None;
+                    }
+                }
+                if entries.iter().map(|e| e.2).eq(vals.iter().copied()) {
+                    Some(entries.into_iter().map(|(at, sel, _)| (at, sel)).collect())
+                } else {
+                    None
+                }
+            };
+            let first = chain_for(obs.first()?)?;
+            if obs[1..].iter().all(|o| chain_for(o).as_ref() == Some(&first)) {
+                return Some(Scope {
+                    tests: first,
+                    ..Scope::default()
+                });
+            }
+            return None;
+        }
         let val = match r.qualifier.as_str() {
             "On the If path" => 1,
             "On the Else path" => 0,

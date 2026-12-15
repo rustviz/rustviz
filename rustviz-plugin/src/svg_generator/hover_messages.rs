@@ -2200,7 +2200,11 @@ enum PathPart { Written(Vec<String>), Case(String) }
 fn no_else_parts(labels: &str) -> Vec<PathPart> {
     use crate::svg_generator::data::{no_else_case, NO_ELSE_ARM, NO_ELSE_LET_ARM};
     fn case(run: &[&str]) -> String {
-        if run.iter().any(|l| l.starts_with("condition false: ") || *l == crate::svg_generator::data::LET_ELSE_MATCH_ARM) {
+        if run.iter().any(|l| {
+            l.starts_with("condition false: ")
+                || l.starts_with("condition true: ")
+                || *l == crate::svg_generator::data::LET_ELSE_MATCH_ARM
+        }) {
             // (sp2: a run with a `let … else` whose pattern matches beside
             // other patterns, nested: each pattern by its place, outermost
             // first, "the first pattern doesn't match and the second
@@ -2884,6 +2888,14 @@ pub fn state_mut_ref_full_privilege(my_name: &String, pointee_copy: bool) -> Str
     format!(
         "{0} holds a mutable reference; it can read and write the borrowed {1}",
         my_name_fmt, held(pointee_copy)
+    )
+}
+
+pub fn state_mut_ref_shared_slot(my_name: &String) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    format!(
+        "{0} mutably borrows a shared reference. You can replace *{0}, but direct assignment to **{0} is forbidden",
+        my_name_fmt
     )
 }
 
@@ -4949,8 +4961,22 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                 }
             };
             if let ImplicitRef::ArgumentParts(parts) = implicit {
-                let text = parts.iter().map(|(source, part)| format!("A {kind} reference to {source} goes into {part}")).collect::<Vec<_>>().join(". ");
-                two(format!("{text}{alt_suffix}"), format!("{fn_subject} may {access} through the reference"))
+                let text = parts
+                    .iter()
+                    .map(|(source, part, part_mut)| {
+                        let part_kind = if *part_mut { "mutable" } else { "shared" };
+                        format!("A {part_kind} reference to {source} goes into {part}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                let has_mut = parts.iter().any(|(_, _, m)| *m);
+                let has_shared = parts.iter().any(|(_, _, m)| !*m);
+                let access_clause = match (has_mut, has_shared) {
+                    (true, true) => format!("{fn_subject} may read or write through the mutable reference and read through the shared reference"),
+                    (true, false) => format!("{fn_subject} may read or write through the reference"),
+                    (false, _) => format!("{fn_subject} may read through the reference"),
+                };
+                two(format!("{text}{alt_suffix}"), access_clause)
             } else if matches!(arrow, GivenArrow::PassByMutableReference { manually_takes: true, .. }) {
                 vec![Clause::new(format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}{tail_suffix}"))]
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {

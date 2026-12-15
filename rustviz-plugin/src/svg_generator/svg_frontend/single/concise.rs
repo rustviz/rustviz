@@ -385,7 +385,8 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                     && (matches!(&m.kind, StmtKind::BorrowEndsWhenCallReturns { call: k, .. } if *k == call)
                         || matches!(&m.kind, StmtKind::NoLongerBorrowed { call: Some(k), .. } if *k == call)
                         || t.starts_with(&format!("This borrow ends when {c_html} returns"))
-                        || t.starts_with(&format!("This is the end of the borrow {c_html} took")))
+                        || t.starts_with(&format!("This is the end of the borrow {c_html} took"))
+                        || t.starts_with(&format!("{c_html} no longer borrows ")))
             })
             .map(|(i, _)| i)
             .collect();
@@ -433,11 +434,19 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
     }
 
     // (4) Incoming arrival/transfer into {n} before outgoing copy/move from {n}
-    // (when there is no reassignment or shadowing rebind on this dot).
+    // within each matching qualifier group (unqualified or identical qualifier),
+    // excluding self-reassignment staging ("to the value being prepared for {n}").
     let acquire_count = lines.iter().filter(|(_, m)| m.acquire_kind.is_some()).count();
+    let qual_key = |m: &LineMeta| -> String {
+        let mut ks: Vec<String> = m.qualifiers.iter().map(PathQualifier::key).collect();
+        ks.sort();
+        ks.join("|")
+    };
     if !has_reassign && acquire_count <= 1 {
         let is_incoming = |t: &str, m: &LineMeta| {
-            unqual(m, t)
+            !m.depending_on_path
+                && !m.fail_path_note
+                && !t.contains(&format!("from the value previously taken from {n}"))
                 && (t.starts_with(&format!("{n} acquires ownership from the caller"))
                     || t.starts_with(&format!("{n} is a copy of the caller's value"))
                     || t.starts_with(&format!("{n} is bound to a value from the caller"))
@@ -447,30 +456,150 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                         && !t.starts_with(&format!("Move from {n} ")))
         };
         let is_outgoing = |t: &str, m: &LineMeta| {
-            unqual(m, t)
+            !m.depending_on_path
+                && !m.fail_path_note
+                && !t.contains(&format!("to the value being prepared for {n}"))
                 && (t == format!("{n}'s value is copied")
                     || t == format!("{n}'s value is copied.")
                     || t.starts_with(&format!("Copy from {n} to "))
                     || t.starts_with(&format!("Move from {n} to "))
                     || t.starts_with(&format!("{n}'s resource is moved to "))
-                    || t.starts_with(&format!("{n}'s value is moved to ")))
+                    || t.starts_with(&format!("{n}'s value is moved to "))
+                    || t.starts_with(&format!("Part of {n}'s resource (")) && t.contains(") is moved")
+                    || t.starts_with(&format!("Part of {n}'s value (")) && t.contains(") is moved"))
         };
-        if let Some(first_out) = lines.iter().position(|(t, m)| is_outgoing(t, m)) {
-            let late_in: Vec<usize> = lines
+        let qkeys: Vec<String> = {
+            let mut ks = Vec::new();
+            for (_, m) in lines.iter() {
+                let k = qual_key(m);
+                if !ks.contains(&k) {
+                    ks.push(k);
+                }
+            }
+            ks
+        };
+        for qk in qkeys {
+            if let Some(first_out) = lines.iter().position(|(t, m)| qual_key(m) == qk && is_outgoing(t, m)) {
+                let late_in: Vec<usize> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, (t, m))| *i > first_out && qual_key(m) == qk && is_incoming(t, m))
+                    .map(|(i, _)| i)
+                    .collect();
+                if !late_in.is_empty() {
+                    let mut extracted = Vec::new();
+                    for &idx in late_in.iter().rev() {
+                        extracted.push(lines.remove(idx));
+                    }
+                    extracted.reverse();
+                    for (k, item) in extracted.into_iter().enumerate() {
+                        lines.insert(first_out + k, item);
+                    }
+                }
+            }
+        }
+        // Also handle an arm-scoped binding whose single incoming transfer is arm-qualified
+        // while its outgoing move/use inside that arm is unqualified (e.g. `Expr::Neg(x) => simplify(*x)`).
+        if let Some(first_out) = lines.iter().position(|(t, m)| qual_key(m).is_empty() && is_outgoing(t, m)) {
+            let incoming_indices: Vec<usize> = lines
                 .iter()
                 .enumerate()
-                .filter(|(i, (t, m))| *i > first_out && is_incoming(t, m))
+                .filter(|(_, (t, m))| is_incoming(t, m))
                 .map(|(i, _)| i)
                 .collect();
-            if !late_in.is_empty() {
+            if incoming_indices.len() == 1 && incoming_indices[0] > first_out {
+                let idx = incoming_indices[0];
+                let mut moved = vec![lines.remove(idx)];
+                if idx < lines.len() && lines[idx].0.contains("travels with the moved value into ") {
+                    moved.push(lines.remove(idx));
+                }
+                for (k, item) in moved.into_iter().enumerate() {
+                    lines.insert(first_out + k, item);
+                }
+            }
+        }
+    }
+
+    // (4b) Within any non-empty qualifier group, place scope exit after same-qualifier
+    // borrow-ends and uses (e.g. early-return drop after borrow end on that exit).
+    let non_empty_qkeys: Vec<String> = {
+        let mut ks = Vec::new();
+        for (_, m) in lines.iter() {
+            let k = qual_key(m);
+            if !k.is_empty() && !ks.contains(&k) {
+                ks.push(k);
+            }
+        }
+        ks
+    };
+    for qk in non_empty_qkeys {
+        let is_q_scope = |t: &str, m: &LineMeta| {
+            qual_key(m) == qk
+                && (m.scope_here
+                    || t.contains(&format!("{n} goes out of scope"))
+                    || m.clauses.iter().any(|c| c.text.contains(&format!("{n} goes out of scope"))))
+        };
+        if let Some(first_q_scope) = lines.iter().position(|(t, m)| is_q_scope(t, m)) {
+            let late_same_q: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(i, (t, m))| {
+                    *i > first_q_scope
+                        && qual_key(m) == qk
+                        && !is_q_scope(t, m)
+                        && !m.trailing_note
+                        && !m.unwind_note
+                        && (t.contains("borrow")
+                            || t.contains("last use")
+                            || t.contains("returned to the caller")
+                            || t.contains("passed to "))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if !late_same_q.is_empty() {
                 let mut extracted = Vec::new();
-                for &idx in late_in.iter().rev() {
+                for &idx in late_same_q.iter().rev() {
                     extracted.push(lines.remove(idx));
                 }
                 extracted.reverse();
                 for (k, item) in extracted.into_iter().enumerate() {
-                    lines.insert(first_out + k, item);
+                    lines.insert(first_q_scope + k, item);
                 }
+            }
+        }
+    }
+
+    // (4c) Passing an operand to the `?` operator runs unconditionally before
+    // the `?`'s early-return path can run; place it ahead of any early-return `?`
+    // qualified lines on the same dot (e.g. `gate` / `input` scope exit on early return).
+    let q_mark = styled_name_html("?");
+    let try_pass_pat = format!("passed to the {q_mark} operator");
+    let try_move_pat = format!("moved into the {q_mark} operator");
+    if let Some(first_try_early) = lines.iter().position(|(t, m)| {
+        m.qualifiers.iter().any(|q| q.key().contains("early-return"))
+            || t.contains("On the early-return")
+    }) {
+        let late_try_pass: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, (t, m))| {
+                *i > first_try_early
+                    && unqual(m, t)
+                    && (t.contains(&try_pass_pat)
+                        || t.contains(&try_move_pat)
+                        || t.contains("passed to the ? operator")
+                        || t.contains("moved into the `?` operator"))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !late_try_pass.is_empty() {
+            let mut extracted = Vec::new();
+            for &idx in late_try_pass.iter().rev() {
+                extracted.push(lines.remove(idx));
+            }
+            extracted.reverse();
+            for (k, item) in extracted.into_iter().enumerate() {
+                lines.insert(first_try_early + k, item);
             }
         }
     }

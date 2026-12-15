@@ -92,6 +92,28 @@ pub(crate) fn relations(template: &str, text: &str, x: &str) -> &'static [Relati
     match template {
         "binding.holds" | "binding.bracket" => {
             let bracket = template == "binding.bracket";
+            if !bracket {
+                let shared_slot = format!(
+                    "{x} mutably borrows a shared reference. You can replace *{x}, but direct assignment to **{x} is forbidden"
+                );
+                if t == shared_slot {
+                    return &[Read, Write];
+                }
+                if let Some(tail) = t.strip_prefix(&format!("{shared_slot}. ")) {
+                    if let Some(referent) = tail.strip_prefix(&format!("{x} is a mutable reference to ")) {
+                        let input = format!("the caller's value (initially *{x})");
+                        let caller = referent == input;
+                        if caller || coverage::name(referent) {
+                            return if caller {
+                                &[Read, Write, Reference, Initial]
+                            } else {
+                                &[Read, Write, Reference]
+                            };
+                        }
+                    }
+                    return &[];
+                }
+            }
             let (head, tail) = t.split_once(". ").map_or((t, None), |(a, b)| (a, Some(b)));
             for (hold, mode, access) in [
                 ("an immutable", "shared", "read"),

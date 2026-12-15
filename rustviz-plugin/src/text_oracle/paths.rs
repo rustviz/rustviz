@@ -289,6 +289,11 @@ impl Graph<'_> {
             cond.split(", and ").collect()
         };
         for term in terms {
+            if let Some(vals) = nested_bool_arms(term) {
+                let chain = self.unique_nested_bool_chain(&vals)?;
+                scope.tests.extend(chain);
+                continue;
+            }
             let mut choices = self.switches.iter().filter_map(|(&at, s)| {
                 let v = match term {
                     "On the If path" | "on the If path" | "If branch" if s.boolean => 1,
@@ -337,6 +342,106 @@ impl Graph<'_> {
         }
         Some(scope)
     }
+
+    /// True iff `outer` (taking edge `selected`) strictly dominates `target_bb`
+    /// and no other successor of `outer` can reach `target_bb`.
+    pub(crate) fn switch_strictly_encloses(&self, outer: Loc, selected: u32, target_bb: u32) -> bool {
+        outer.0 != target_bb
+            && !fam1::reaches(self, 0, target_bb, Some(outer.0))
+            && fam1::reaches(self, selected, target_bb, None)
+            && self.edges.get(&outer.0).is_some_and(|(_, succs)| {
+                succs
+                    .iter()
+                    .all(|&(to, _)| to == selected || !fam1::reaches(self, to, target_bb, None))
+            })
+    }
+
+    /// Find the unique strictly-nested chain of boolean switches matching `vals`
+    /// (outermost to innermost, with no enclosing switch above the first and no
+    /// intervening switch between consecutive levels). Fail-closed if 0 or >1.
+    fn unique_nested_bool_chain(&self, vals: &[u128]) -> Option<Vec<(Loc, u32)>> {
+        if vals.len() < 2 || vals.len() > 5 {
+            return None;
+        }
+        let bool_sws: Vec<(Loc, u32, u32)> = self
+            .switches
+            .iter()
+            .filter_map(|(&at, sw)| {
+                if !sw.boolean {
+                    return None;
+                }
+                Some((at, sw.target(0)?, sw.target(1)?))
+            })
+            .collect();
+        let any_encloses = |target_bb: u32| -> bool {
+            self.switches.iter().any(|(&at, _)| {
+                self.edges.get(&at.0).is_some_and(|(_, succs)| {
+                    succs
+                        .iter()
+                        .any(|&(to, _)| self.switch_strictly_encloses(at, to, target_bb))
+                })
+            })
+        };
+        let has_between = |outer: Loc, selected: u32, inner_bb: u32| -> bool {
+            self.switches.iter().any(|(&mid, _)| {
+                mid != outer
+                    && mid.0 != inner_bb
+                    && self.switch_strictly_encloses(outer, selected, mid.0)
+                    && self.edges.get(&mid.0).is_some_and(|(_, succs)| {
+                        succs
+                            .iter()
+                            .any(|&(to, _)| self.switch_strictly_encloses(mid, to, inner_bb))
+                    })
+            })
+        };
+        let pick = |sw: (Loc, u32, u32), val: u128| if val == 1 { sw.2 } else { sw.1 };
+        let mut chains: Vec<Vec<(Loc, u32)>> = bool_sws
+            .iter()
+            .filter(|&&(at, _, _)| !any_encloses(at.0))
+            .map(|&sw| vec![(sw.0, pick(sw, vals[0]))])
+            .collect();
+        for &v in &vals[1..] {
+            let mut next = Vec::new();
+            for chain in chains {
+                let &(prev_loc, prev_sel) = chain.last().unwrap();
+                for &sw in &bool_sws {
+                    if chain.iter().any(|&(l, _)| l == sw.0) {
+                        continue;
+                    }
+                    if self.switch_strictly_encloses(prev_loc, prev_sel, sw.0.0)
+                        && !has_between(prev_loc, prev_sel, sw.0.0)
+                    {
+                        let mut c = chain.clone();
+                        c.push((sw.0, pick(sw, v)));
+                        next.push(c);
+                    }
+                }
+            }
+            chains = next;
+            if chains.is_empty() {
+                return None;
+            }
+        }
+        (chains.len() == 1).then(|| chains.pop().unwrap())
+    }
+}
+
+/// Parse `"On the A_1 / ... / A_k path"` (`k >= 2`) where each segment is `"If"` (`1`)
+/// or `"Else"` (`0`).
+pub(crate) fn nested_bool_arms(q: &str) -> Option<Vec<u128>> {
+    let body = q.strip_prefix("On the ")?.strip_suffix(" path")?;
+    if !body.contains(" / ") {
+        return None;
+    }
+    let mut vals = Vec::new();
+    for seg in body.split(" / ") {
+        match seg {
+            "If" => vals.push(1),
+            "Else" => vals.push(0),
+            _ => return None,
+        }
+    }
+    (vals.len() >= 2).then_some(vals)
 }
 
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]

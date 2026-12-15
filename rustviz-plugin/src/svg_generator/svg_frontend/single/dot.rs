@@ -1853,8 +1853,18 @@ impl<'a> Ctx<'a> {
                 } else {
                     match endpoint_destination(&self.body.model, to).as_deref() {
                         Some("drop") | Some("std::mem::drop") => format!("{what} is moved into drop, which drops it"),
-                        // (D22: not `into_iter`, the call the loop makes.)
-                        Some(_) if self.into_loop_endpoint(b.row, to) => format!("{what} is moved into {}", hm::LOOP_ITERATOR_HOLDER),
+                        // (D22: not `into_iter`, the call the loop makes;
+                        // except for a local `IntoIterator` impl whose body may
+                        // drop `self` rather than storing it in the iterator.)
+                        Some(_) if self.into_loop_endpoint(b.row, to) => {
+                            let local_iter = to.call_at().is_some_and(|c| self.body.flow.local_iter.contains(&c))
+                                || self.body.model.records_of(moved[0]).any(|r| r.at.is_some_and(|c| self.body.flow.local_iter.contains(&c)));
+                            if local_iter {
+                                format!("{what} is moved into the call to `into_iter` for the `for` loop")
+                            } else {
+                                format!("{what} is moved into {}", hm::LOOP_ITERATOR_HOLDER)
+                            }
+                        }
                         Some(t) if self.body.model.records_of(moved[0]).any(|r| r.preparing) =>
                             format!("{what} is moved into the value being prepared for {}", styled_name_html(t)),
                         Some(t) => format!("{what} is moved to {}", styled_name_html(t)),
@@ -3653,19 +3663,60 @@ impl<'a> Ctx<'a> {
             lines.push(if mutable { format!("The {what} {held} points to is mutably borrowed by {by} through {n}; {n} can't be used while the borrow is live") }
                 else { format!("The {what} {held} points to is immutably borrowed by {by} through {n}") });
         } else {
-            let shared_holder = mutable && holder.place().is_some_and(|p| !lend_loans.is_empty()
-                && lend_loans.iter().all(|&id| self.table.loan(self.body.function, id).is_some_and(|l|
-                    l.holder_stores.iter().any(|s| s.place.id() == *p && s.kind == FactBorrowKind::Shared))));
-            // A sibling field of the same array element can remain
-            // writable. Only the whole array and the selected field
-            // need this restriction.
-            let field = lend_loans.first().and_then(|&id| self.table.loan(self.body.function, id))
+            let shared_holder = mutable && !lend_loans.is_empty() && (
+                holder.place().is_some_and(|p|
+                    lend_loans.iter().all(|&id| self.table.loan(self.body.function, id).is_some_and(|l|
+                        l.holder_stores.iter().any(|s| s.place.id() == *p && s.kind == FactBorrowKind::Shared))))
+                || holder.call_at().is_some_and(|call_at| {
+                    let stored_shared = lend_loans.iter().all(|&id|
+                        self.body.model.stored_in_receiver.get(&id).is_some_and(|ss|
+                            ss.iter().any(|s| s.at == call_at && s.shared_downgrade)));
+                    let coerced_shared_arg = lend_loans.iter().all(|&id| {
+                        self.table.loan(self.body.function, id)
+                            .and_then(|l| l.issue)
+                            .is_some_and(|issue| self.body.flow.reborrow_argument(call_at, issue, false).is_some())
+                    });
+                    stored_shared || coerced_shared_arg
+                })
+            );
+            // A sibling field of the same array element, a constant array/slice index
+            // (`data[0]`, `data[1]`), or a struct/tuple field (`s.a`) borrowed on the
+            // parent column can leave sibling elements/fields usable. Only the whole
+            // parent and the selected part need this restriction.
+            let part_place: Option<String> = lend_loans.first().and_then(|&id| self.table.loan(self.body.function, id))
                 .and_then(|l| l.projected.as_ref()).filter(|p| p.base == *name
                     && matches!(p.steps.as_slice(), [crate::facts::PlaceStep::Element, crate::facts::PlaceStep::Field(_), ..])
                     && lend_loans.iter().all(|&id| self.table.loan(self.body.function, id)
-                        .is_some_and(|l| l.projected.as_ref() == Some(*p))));
-            lines.push(if let Some(field) = field {
-                let place = hm::projected_place_html(field);
+                        .is_some_and(|l| l.projected.as_ref() == Some(*p))))
+                .map(hm::projected_place_html)
+                .or_else(|| {
+                    let first = self.table.loan(self.body.function, *lend_loans.first()?)?;
+                    let is_disjoint_part = |l: &crate::facts::LoanInfo| {
+                        l.part_of.iter().any(|p| self.column_key().places.contains(p))
+                            && l.lender_place.as_ref().is_some_and(|lp| {
+                                !lp.projection.is_empty()
+                                    && lp.projection.iter().all(|s| matches!(
+                                        s,
+                                        crate::facts::EndProjection::ConstantIndex { .. }
+                                            | crate::facts::EndProjection::Field(_)
+                                    ))
+                            })
+                    };
+                    if !is_disjoint_part(first) {
+                        return None;
+                    }
+                    let phrase = first.reference_phrase.as_ref()?.to_html();
+                    if phrase == *n {
+                        return None;
+                    }
+                    lend_loans.iter().all(|&id| {
+                        self.table.loan(self.body.function, id).is_some_and(|l| {
+                            is_disjoint_part(l)
+                                && l.reference_phrase.as_ref().map(|p| p.to_html()).as_deref() == Some(phrase.as_str())
+                        })
+                    }).then_some(phrase)
+                });
+            lines.push(if let Some(place) = part_place {
                 let agent = hm::borrower_html(&by);
                 if shared_holder {
                     format!("{agent} receives a shared reference based on a mutable borrow of {place}. You can't use {n} as a whole during the borrow")
@@ -3909,18 +3960,20 @@ impl<'a> Ctx<'a> {
         // (Where the new reference goes: a call that stores
         // it in its receiver, `rows.push(&row)`, T087.)
         let holder_call = holder.is_call().then(|| endpoint_shown(&self.body.model, &holder)).flatten();
-        let stored: BTreeSet<(&String, bool)> = self.body.model.arrow_records.iter()
+        let stored: BTreeSet<(&String, bool, bool)> = self.body.model.arrow_records.iter()
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan))).flatten()
             .filter(|s| !self.column_key().places.contains(&s.place) && holder.call_at() == Some(s.at))
-            .map(|s| (&s.receiver, s.exact)).collect();
-        if let ([(receiver, exact)], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
+            .map(|s| (&s.receiver, s.exact, s.shared_downgrade)).collect();
+        if let ([(receiver, exact, shared_downgrade)], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let callee = callee.rsplit("::").next().unwrap_or(callee);
             // (txfix27 C077: `store(&mut self, x: &'a mut String, ..)`
             // pushes `&*x`, a shared reborrow, into `self.items`: what v
             // gets keeps the borrow, but isn't the new reference itself.)
-            lines.push(if *exact {
+            lines.push(if *shared_downgrade {
+                format!("{} stores a shared reference in {}, which keeps this mutable borrow live", styled_name_html(callee), styled_name_html(receiver))
+            } else if *exact {
                 format!("{} stores the new reference in {}", styled_name_html(callee), styled_name_html(receiver))
             } else {
                 format!("{} stores a value in {} that keeps this borrow", styled_name_html(callee), styled_name_html(receiver))
@@ -3933,7 +3986,7 @@ impl<'a> Ctx<'a> {
         // reference, `v.store(&mut j, &k)`: what store returns
         // keeps nothing; a later call that stores v's reference,
         // `out.push(first(&v))`, is that call's.)
-        let passed_on: BTreeSet<(Location, &String, &String, bool)> = if stored.is_empty() { self.body.model.arrow_records.iter()
+        let passed_on: BTreeSet<(Location, &String, &String, bool, bool)> = if stored.is_empty() { self.body.model.arrow_records.iter()
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
@@ -3941,12 +3994,16 @@ impl<'a> Ctx<'a> {
             .flatten()
             .filter(|s| !self.column_key().places.contains(&s.place) && holder.call_at().is_some_and(|at|
                 self.body.model.exec_order.strictly_can_reach(at, s.at)))
-            .map(|s| (s.at, &s.receiver, &s.callee, s.straight)).collect() } else { BTreeSet::new() };
-        if let ([(_, receiver, callee, straight)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
+            .map(|s| (s.at, &s.receiver, &s.callee, s.straight, s.shared_downgrade)).collect() } else { BTreeSet::new() };
+        if let ([(_, receiver, callee, straight, shared_downgrade)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let call = call.rsplit("::").next().unwrap_or(call);
             let (call, callee, receiver) = (styled_name_html(call), styled_name_html(callee), styled_name_html(receiver));
-            let text = if *straight {
+            let text = if *straight && *shared_downgrade {
+                format!("The shared reference {call} returns keeps this mutable borrow live; {callee} stores it in {receiver}, so the borrow lasts while {receiver} is in use")
+            } else if *straight {
                 format!("The value {call} returns keeps this borrow; {callee} stores it in {receiver}, so the borrow lasts while {receiver} is in use")
+            } else if *shared_downgrade {
+                format!("If {callee} runs, it stores a shared reference from {call} in {receiver}. Rust keeps {n} mutably borrowed while {receiver} is in use")
             } else {
                 format!("If {callee} runs, it stores a reference from {call} in {receiver}. Rust keeps {n} borrowed while {receiver} is in use")
             };
@@ -6062,7 +6119,17 @@ impl<'a> Ctx<'a> {
                         lmeta.kind = StmtKind::Plain;
                     } else if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
                         && !text.contains(&format!(" borrow of {lender} ends")) && !text.contains("through the previous reference in") {
-                        if plain_end.contains(text) && holder.is_some_and(|h|
+                        let shared_only_container_mut_end = end.kind == LoanKind::Mutable
+                            && !self.rap.is_mutref()
+                            && !self.column_key().places.is_empty()
+                            && self.column_key().places.iter().all(|p| self.body.shared_only_holders.contains(p));
+                        if plain_end.contains(text) && shared_only_container_mut_end {
+                            *text = if some_paths || end.issued_on_some_paths || end.conditional || end.qualify_path {
+                                format!("On paths where {n} keeps the mutable borrow of {lender} live, that borrow ends here")
+                            } else {
+                                format!("The mutable borrow of {lender} tracked through {n} ends here")
+                            };
+                        } else if plain_end.contains(text) && holder.is_some_and(|h|
                             self.body.flow.references.uncertain_result(&self.body.model, &h.place.id(), end.occurrence.at)) {
                             *text = format!("The borrow checker no longer tracks the {kind}borrow of {lender} through {n}");
                         } else if some_paths || alternatives && text.contains("the mutable borrow it relies on ends")

@@ -1378,3 +1378,5 @@ mod cov3g;
 
 #[path = "fixtures/text_claims/neon1.rs"]
 mod neon1;
+#[path = "fixtures/text_claims/neon2.rs"]
+mod neon2;

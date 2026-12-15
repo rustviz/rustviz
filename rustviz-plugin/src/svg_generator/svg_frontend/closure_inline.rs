@@ -170,6 +170,82 @@ pub(crate) fn closure_name(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crat
 /// where it is written (`|x| {`), so its frame starts on that row; a
 /// closure without starts on its first statement's row (`let f = || {`
 /// on its own row stays outside, with the captures drawn there).
+/// Returns `true` iff the closure's MIR body actually moves a non-Copy captured
+/// field out of its environment (`_1.i`), forcing `FnOnce` regardless of any
+/// outer call-site `FnOnce` trait bound.
+fn closure_body_consumes_capture<'tcx>(tcx: TyCtxt<'tcx>, closure: LocalDefId) -> bool {
+    use rustc_middle::mir::{Local, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, closure).body;
+    let env = Local::from_usize(1);
+    let typing_env = body.typing_env(tcx);
+    let moves_env_field = |op: &Operand<'tcx>| {
+        let Operand::Move(p) = op else { return false };
+        if p.local != env { return false; }
+        if !p.projection.iter().any(|e| matches!(e, ProjectionElem::Field(..))) { return false; }
+        let ty = p.ty(body, tcx).ty;
+        !tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(ty))
+    };
+    for bb in body.basic_blocks.iter() {
+        for stmt in &bb.statements {
+            let StatementKind::Assign(a) = &stmt.kind else { continue };
+            match &a.1 {
+                Rvalue::Use(op) | Rvalue::Cast(_, op, _) | Rvalue::UnaryOp(_, op) | Rvalue::Repeat(op, _) => {
+                    if moves_env_field(op) { return true; }
+                }
+                Rvalue::BinaryOp(_, ops) => {
+                    if moves_env_field(&ops.0) || moves_env_field(&ops.1) { return true; }
+                }
+                Rvalue::Aggregate(_, ops) => {
+                    if ops.iter().any(&moves_env_field) { return true; }
+                }
+                _ => {}
+            }
+        }
+        match &bb.terminator().kind {
+            TerminatorKind::Call { func, args, .. } => {
+                if moves_env_field(func) || args.iter().any(|a| moves_env_field(&a.node)) {
+                    return true;
+                }
+            }
+            TerminatorKind::Yield { value, .. } => {
+                if moves_env_field(value) { return true; }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether the immediate enclosing call/method-call passing `closure` has a
+/// `FnOnce` trait predicate in its own signature (true for `thread::spawn`,
+/// `Option::map`, `apply<F: FnOnce()>`, etc.; false for `Box::new<T>(x: T)`).
+fn enclosing_call_has_fnonce_bound(tcx: TyCtxt<'_>, closure: LocalDefId) -> bool {
+    use rustc_hir::{ExprKind, Node};
+    let hir_id = tcx.local_def_id_to_hir_id(closure);
+    let Node::Expr(e) = tcx.parent_hir_node(hir_id) else { return false };
+    let typeck = tcx.typeck(hir_id.owner);
+    let def_id = match e.kind {
+        ExprKind::MethodCall(_, _, args, _) if args.iter().any(|a| a.hir_id == hir_id) => {
+            typeck.type_dependent_def_id(e.hir_id)
+        }
+        ExprKind::Call(callee, args) if args.iter().any(|a| a.hir_id == hir_id) => {
+            match typeck.node_type(callee.hir_id).kind() {
+                rustc_middle::ty::TyKind::FnDef(did, _) => Some(*did),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let Some(did) = def_id else { return false };
+    let fn_once = tcx.lang_items().fn_once_trait();
+    tcx.predicates_of(did).predicates.iter().any(|(clause, _)| {
+        matches!(
+            clause.kind().skip_binder(),
+            rustc_middle::ty::ClauseKind::Trait(tr) if Some(tr.def_id()) == fn_once
+        )
+    })
+}
+
 pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr_visitor_utils::BindingNameCache) -> ClosureFrame {
     use crate::row_space::RowOf;
     let sm = tcx.sess.source_map();
@@ -201,8 +277,10 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     };
     let is_copy = tcx.type_is_copy_modulo_regions(crate::expr_visitor_utils::typing_env(tcx, tcx.local_def_id_to_hir_id(closure).owner), closure_ty);
     let captures = tcx.closure_captures(closure);
-    let once = by_value && !is_copy && captures.iter().any(|c|
+    let has_by_value_capture = captures.iter().any(|c|
         matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue));
+    let once = by_value && !is_copy && has_by_value_capture && closure_body_consumes_capture(tcx, closure);
+    let callee_fnonce = enclosing_call_has_fnonce_bound(tcx, closure);
     let runs = if once { "runs when" } else { "runs each time" };
     let kind=closure_name(tcx, closure, bindings);
     let direct_copy=matches!(kind,ClosureName::Passed(_)) && tcx.closure_captures(closure).is_empty();
@@ -213,6 +291,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
             else if by_value && is_copy && !captures.is_empty() {
                 text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+            }
+            else if by_value && has_by_value_capture {
+                text.push_str(&format!(" Calling {n} through a FnOnce bound consumes it (its body does not move its captures out)."));
             }
             if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
             (text, name)
@@ -225,12 +306,33 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
             if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
             else if by_value && is_copy && !captures.is_empty() {
-                text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+                if callee_fnonce {
+                    text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+                } else {
+                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes a copy of it (each call consumes one copy).");
+                }
+            }
+            else if by_value && has_by_value_capture {
+                if callee_fnonce {
+                    text.push_str(" The FnOnce bound allows the callee to consume the closure (its body does not move its captures out).");
+                } else {
+                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it (its body does not move its captures out).");
+                }
             }
             else if by_value && !captures.is_empty() {
-                text.push_str(" The FnOnce bound allows the callee to consume the closure.");
+                if callee_fnonce {
+                    text.push_str(" The FnOnce bound allows the callee to consume the closure.");
+                } else {
+                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it.");
+                }
             }
-            else if by_value { text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy."); }
+            else if by_value {
+                if callee_fnonce {
+                    text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy.");
+                } else {
+                    text.push_str(" This closure captures nothing; calling it through a FnOnce trait or bound consumes its copy.");
+                }
+            }
             if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
             (text, "closure".to_owned())
         }

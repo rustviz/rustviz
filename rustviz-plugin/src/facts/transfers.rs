@@ -1020,11 +1020,20 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
         let Some(label) = labels.operand(op, at, &BTreeSet::new()) else { continue };
         let ty = op.ty(body, tcx);
         let borrow = matches!(read.effect, OperandEffect::Borrow { .. });
-        let how = if !borrow && tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { how };
+        let base_how = if !borrow && tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty)) { "copy" } else { how };
         for dest in destinations {
             // The borrowed-place path belongs to the reference's referent,
             // not to a component of an owned destination aggregate.
             if borrow && !matches!(dest, ResultDestination::Argument(..)) { continue; }
+            let how = if borrow && base_how == "mut" {
+                match dest {
+                    ResultDestination::Argument(call, arg, _, Some(path))
+                        if !path.is_empty() && argument_part_is_shared_ref(tcx, body, *call, *arg, path) => "shared",
+                    _ => base_how,
+                }
+            } else {
+                base_how
+            };
             let mut argument_part = Vec::new();
             let (destination_phrase, returned, element_base) = match dest {
                 // Whole-variable returns already have the source and caller
@@ -1821,6 +1830,50 @@ fn downcast_matches(projection: &[rustc_middle::mir::PlaceElem<'_>], kind: &rust
         (Some(ProjectionElem::Downcast(_, read)), rustc_middle::mir::AggregateKind::Adt(_, built, ..)) => read == built,
         _ => true,
     }
+}
+
+/// Whether the destination component `path` inside call `call`'s argument `arg`
+/// has a final MIR type that is a shared reference (`&T`, not `&mut T`).
+/// Used so `&mut b` coerced to `&i32` inside `v.push((&mut a, &mut b))` reports
+/// the stored field as a shared reference rather than mutable.
+fn argument_part_is_shared_ref<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    call: Location,
+    arg: usize,
+    path: &[ReturnPart],
+) -> bool {
+    let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else {
+        return false;
+    };
+    let Some(mut ty) = args.get(arg).map(|a| a.node.ty(body, tcx)) else {
+        return false;
+    };
+    for step in path {
+        ty = match (step, ty.kind()) {
+            (ReturnPart::Tuple(i), rustc_middle::ty::TyKind::Tuple(tys)) => match tys.get(*i) {
+                Some(&t) => t,
+                None => return false,
+            },
+            (ReturnPart::Array(_), rustc_middle::ty::TyKind::Array(elem, _) | rustc_middle::ty::TyKind::Slice(elem)) => *elem,
+            (ReturnPart::Field(i, _, _), rustc_middle::ty::TyKind::Adt(adt, substs)) if !adt.is_enum() => {
+                match adt.non_enum_variant().fields.get(rustc_abi::FieldIdx::from_usize(*i)) {
+                    Some(f) => f.ty(tcx, substs),
+                    None => return false,
+                }
+            }
+            (ReturnPart::Variant(vname, i, _), rustc_middle::ty::TyKind::Adt(adt, substs)) if adt.is_enum() => {
+                match adt.variants().iter().find(|v| v.name.as_str() == vname)
+                    .and_then(|v| v.fields.get(rustc_abi::FieldIdx::from_usize(*i)))
+                {
+                    Some(f) => f.ty(tcx, substs),
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+    }
+    matches!(ty.kind(), rustc_middle::ty::TyKind::Ref(_, _, rustc_middle::ty::Mutability::Not))
 }
 
 fn location<S: serde::Serializer>(at: &Location, s: S) -> Result<S::Ok, S::Error> {

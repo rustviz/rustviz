@@ -90,7 +90,7 @@ fn break_can_skip_push() {
         include_str!("../../../../rustviz-plugin/tests/known_bugs/1715_nested_downgrade.rs"),
         &[(
             102,
-            "If push runs, it stores a reference from downgrade in items",
+            "If push runs, it stores a shared reference from downgrade in items",
         )],
         &[],
     );

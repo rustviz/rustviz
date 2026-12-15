@@ -1678,13 +1678,13 @@ fn prepare_arrow_call_titles_and_sites<'b>(
 /// effect (`push((&b, &c))`: field 0 of the argument passed to push()), as
 /// (source, component) phrases in HTML. Empty: each record's value is an
 /// argument itself, or no transfer says.
-fn argument_components(body: &SingleBody, recs: &[&crate::facts::draw_model::ArrowRecord], call: rustc_middle::mir::Location) -> BTreeSet<(String, String)> {
+fn argument_components(body: &SingleBody, recs: &[&crate::facts::draw_model::ArrowRecord], call: rustc_middle::mir::Location) -> BTreeSet<(String, String, bool)> {
     recs.iter().filter_map(|r| {
         let effect = r.effect.as_ref()?;
         body.model.transfers.iter().find(|t| t.source_side && t.proof.final_at == Some(call)
             && t.proof.argument.is_some() && !t.proof.destination_component.is_empty()
             && t.proof.effects.contains(effect))
-            .map(|t| (t.source_phrase.to_html(), t.destination_phrase.to_html()))
+            .map(|t| (t.source_phrase.to_html(), t.destination_phrase.to_html(), t.how == "mut"))
     }).collect()
 }
 
@@ -2364,6 +2364,7 @@ fn build_release_event<'b>(
             (rap.is_ref() && !rap.is_mutref())
                 || registered_places(vd, body.function.body, rap).iter()
                     .any(|p| vd.state_table.option_ref_copy(body.function, p, ends.first().map(|e| e.row)) == Some(true))
+                || (!holder_places.is_empty() && holder_places.iter().all(|p| body.shared_only_holders.contains(p)))
         });
         let downgraded_end = info.kind == FactBorrowKind::Mut && shared_only_from;
         let possible_title = (!definite && (alternatives || several) && !ends.is_empty() && info.projected.is_none()
@@ -2731,7 +2732,7 @@ fn build_arrow_override_title<'b>(
         // `take_opt(Some(if c { g } else { h }))`: the component, by the
         // transfer the source's dot states, never the call as receiver.)
         let verb = if matches!(ev, GivenArrow::Copy { .. }) { "Copy" } else { "Move" };
-        titles.insert(id, parts.iter().map(|(src, part)| format!("{verb} from {src} to {part}")).collect::<Vec<_>>().join(". "));
+        titles.insert(id, parts.iter().map(|(src, part, _)| format!("{verb} from {src} to {part}")).collect::<Vec<_>>().join(". "));
     } else if let (true, GivenArrow::Move { .. } | GivenArrow::Copy { .. }) = (alternative, &ev) {
         let (from_ty, to_ty) = ev.endpoints();
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_ty.name()), PlacePhrase::to_html);
@@ -3898,7 +3899,7 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
         for (i, (_, consumers, title, _, _, _)) in folded.iter().enumerate() { groups.entry((title.clone(), consumers.clone())).or_default().push(i); }
         const ORDINALS: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
         for (_, mut members) in groups.into_iter().filter(|(_, m)| m.len() > 1) {
-            let key = |i: &usize| folded[*i].0.iter().copied().min();
+            let key = |i: &usize| folded[*i].0.iter().map(|&l| body.model.exec_key(l)).min();
             // (Distinct producing calls only: no MIR location shared.)
             let distinct = members.iter().enumerate().all(|(k, i)| members[k + 1..].iter().all(|j| folded[*i].0.is_disjoint(&folded[*j].0)));
             if !distinct || members.iter().any(|i| key(i).is_none()) { continue; }
@@ -3915,6 +3916,14 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
             }
         }
     }
+    // Order folded chain transfers by MIR execution order so chained call notes
+    // on a single logo (e.g. `into_iter` -> `filter` -> `collect`) read
+    // chronologically from producer to consumer.
+    folded.sort_by_key(|(ats, consumers, _, _, _, _)| {
+        let p = ats.iter().map(|&l| body.model.exec_key(l)).min();
+        let c = consumers.iter().map(|&l| body.model.exec_key(l)).min();
+        (p, c)
+    });
     // D43: each folded transfer is stated by the call its value went
     // into: the logo on that call's arrow into a column, else its icon
     // beside a column it borrows; or, when that call's own result went

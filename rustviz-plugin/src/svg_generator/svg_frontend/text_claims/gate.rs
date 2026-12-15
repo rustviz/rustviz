@@ -49,7 +49,14 @@ fn uncertain<'a>(
             )
         }
     } else {
-        let (prefix, tail) = body.split_once(". ")?;
+        let shared_slot_prefix = format!(
+            "{slot} mutably borrows a shared reference. You can replace *{slot}, but direct assignment to **{slot} is forbidden"
+        );
+        let (prefix, tail) = if let Some(rest) = body.strip_prefix(&format!("{shared_slot_prefix}. ")) {
+            (shared_slot_prefix.as_str(), rest)
+        } else {
+            body.split_once(". ")?
+        };
         if tail.contains(". ")
             || !tail.starts_with(&format!("{slot} is a "))
             || !tail.contains(" reference to ")
@@ -60,7 +67,9 @@ fn uncertain<'a>(
             return None;
         }
         let (_, target) = tail.split_once(" reference to ")?;
-        if prefix.starts_with(&format!(
+        if prefix == shared_slot_prefix {
+            format!("If {slot} mutably borrows a shared reference to {target} with exclusive access, you can replace *{slot}, but direct assignment to **{slot} is forbidden")
+        } else if prefix.starts_with(&format!(
             "{slot} holds a mutable reference; it can read and write the borrowed "
         )) {
             let noun = prefix.split_whitespace().last()?;

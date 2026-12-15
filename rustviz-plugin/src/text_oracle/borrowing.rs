@@ -482,18 +482,19 @@ pub(super) fn qualified(g: &Graph<'_>, at: Loc, q: &str) -> bool {
     let Some(scope) = g.scope(q, false) else {
         return false;
     };
-    let [(test, to)] = scope.tests.as_slice() else {
+    if scope.except || scope.tests.is_empty() {
         return false;
-    };
-    !scope.except
-        && fam1::reaches(g, 0, test.0, None)
-        && fam1::reaches(g, *to, at.0, None)
-        && !fam1::reaches(g, 0, at.0, Some(test.0))
-        && g.edges[&test.0].1.iter().any(|e| e.0 == *to)
-        && g.edges[&test.0]
-            .1
-            .iter()
-            .all(|e| e.0 == *to || !fam1::reaches(g, e.0, at.0, None))
+    }
+    scope.tests.iter().all(|&(test, to)| {
+        fam1::reaches(g, 0, test.0, None)
+            && fam1::reaches(g, to, at.0, None)
+            && !fam1::reaches(g, 0, at.0, Some(test.0))
+            && g.edges[&test.0].1.iter().any(|e| e.0 == to)
+            && g.edges[&test.0]
+                .1
+                .iter()
+                .all(|e| e.0 == to || !fam1::reaches(g, e.0, at.0, None))
+    })
 }
 
 pub(super) fn judge(

@@ -831,9 +831,14 @@ fn qualify_and_record_boundary_dot<'a>(
             let on = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo <= b.row && b.row <= hi);
             let sibling_code = |rows: Option<(usize, usize)>| rows.is_some_and(|(lo, hi)| lo == b.row && hi == b.row || lo < b.row && b.row < hi);
             pb.arms.iter().any(|x| x.index == a.index && on(x.rows)) && pb.arms.iter().any(|x| x.index != a.index && sibling_code(x.rows))
-        })));
-    if shared_path && b.effects.iter().any(|e| !matches!(e,
-        crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)) {
+        })))
+        || (b.merge || b.structure == "join") && !b.leg.0.is_empty() && place.boundaries.iter().any(|other|
+            other.row == b.row
+                && cc.text_lane_at(&other.leg, other.row) == b.after_join.clone().unwrap_or_else(|| cc.text_lane_at(&b.leg, b.row))
+                && (other.merge || other.structure == "join")
+                && other.leg != b.leg);
+    if shared_path && (b.merge || b.structure == "join" || b.effects.iter().any(|e| !matches!(e,
+        crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead))) {
         // (Not a line that names its path already, "On the If path: …".)
         // (lfO, #1884: effects in a let-chain's part are on the path
         // of the parts before it, not the arm's: `take(r)` in `if let
@@ -1137,14 +1142,17 @@ fn qualify_and_record_boundary_dot<'a>(
         let remaining_keep = key.is_some_and(|(_, _, phase)| phase == 1)
             && l.starts_with("The borrow checker keeps ")
             && l.ends_with(" is in use.");
-        let loans: BTreeSet<usize> = key.filter(|_| l.contains("borrow") && !remaining_keep).into_iter().flat_map(|(x, y, phase)|
+        let is_last_use = matches!(meta.kind, StmtKind::LastUseIn { is_ref: true, .. });
+        let loans: BTreeSet<usize> = key.filter(|_| (l.contains("borrow") || is_last_use) && !remaining_keep).into_iter().flat_map(|(x, y, phase)|
             body.model.effect_ids.iter().filter(move |(id, _)| body.model.exec_key(id.occurrence.at) == (x, y)
                 && match phase {
                     0 => id.role == crate::facts::draw_model::EffectKind::Borrow,
                     1 => matches!(id.role, crate::facts::draw_model::EffectKind::BorrowEnd | crate::facts::draw_model::EffectKind::HoldEnd),
                     _ => false,
                 }).filter_map(|(id, _)| match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
-            .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info| registered_places(vd, body.function.body, rap).iter().any(|p| info.columns.contains(p))))
+            .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info|
+                registered_places(vd, body.function.body, rap).iter().any(|p|
+                    info.columns.contains(p) || (is_last_use && info.direct_holders.contains(p)))))
             .collect();
         if loans.len() == 1 {
             // Two issues on mutually exclusive arms can share a mark
@@ -2754,11 +2762,11 @@ fn emit_lane_span_segments(
                         // something about a path, a lender or a payload.
                         let fields = text_claims::Binding::fields(subject);
                         let reference = subject.projection.is_empty() && rap.is_ref()
-                            && [true, false].into_iter().any(|copy| {
+                            && ([true, false].into_iter().any(|copy| {
                                 let prefix = if rap.is_mutref() { hm::state_mut_ref_full_privilege(rap.name(), copy) }
                                     else { hm::state_static_ref_full_privilege(rap.name(), copy) };
                                 title.starts_with(&prefix)
-                            });
+                            }) || (rap.is_mutref() && title.starts_with(&hm::state_mut_ref_shared_slot(rap.name()))));
                         if let Some(path) = fields.as_ref().filter(|_| reference
                             || title == hm::state_full_privilege_copyable(rap.name())
                             || (!conditional || !subject.projection.is_empty()) && title == hm::state_full_privilege_value(rap.name())
@@ -4971,6 +4979,47 @@ struct ClauseHomeResult {
     about: Vec<String>,
 }
 
+/// MIR execution-order key `(rpo_block, stmt_idx, phase)` for a `MarginClause`,
+/// so margin clauses homed onto dots or call logos appear in true MIR execution
+/// order rather than falling after scope exits or sorting alphabetically.
+fn margin_clause_key(body: &SingleBody, clause: &MarginClause, identity: &MarkIdentity) -> Option<LineKey> {
+    if let Some(t) = clause.transfer.and_then(|i| body.model.transfers.get(i)) {
+        let (x, y) = body.model.exec_key(t.at);
+        return Some((x, y, 0));
+    }
+    if !clause.ends.is_empty() {
+        return clause.ends.iter().map(|e| {
+            let (x, y) = body.model.exec_key(e.occurrence.at);
+            (x, y, 1)
+        }).min();
+    }
+    if !clause.drops.is_empty() {
+        let phase = if clause.kind == MarginKind::ScopeEnd { 2 } else { 0 };
+        return clause.drops.iter().map(|d| {
+            let (x, y) = body.model.exec_key(d.occurrence.at);
+            (x, y, phase)
+        }).min();
+    }
+    if let Some(k) = clause.tries.iter().map(|t| {
+        let (x, y) = body.model.exec_key(t.at);
+        (x, y, 0)
+    }).min() {
+        return Some(k);
+    }
+    if !identity.effects.is_empty() {
+        return identity.effects.iter().map(|e| {
+            let (x, y) = body.model.exec_key(e.occurrence.at);
+            let phase = match e.role {
+                Fx::BorrowEnd | Fx::HoldEnd => 1,
+                _ if clause.kind == MarginKind::ScopeEnd => 2,
+                _ => 0,
+            };
+            (x, y, phase)
+        }).min();
+    }
+    None
+}
+
 /// Stage 3d1: groups margin entries per row, computes clause contract tokens and
 /// temporary-drop operands, calls `find_clause_home`, and pushes unplaced items
 /// onto `unplaced` (recording contract coverage when homed).
@@ -5010,11 +5059,13 @@ fn place_body_margin_entries<'a>(
         let Some((display_row, y)) = rs.y_of(row) else {
             continue;
         };
-        // Preserve the existing presentation order at the output boundary;
-        // note grouping above compares the compiler effect identities.
+        // Order margin groups by their earliest MIR execution point first,
+        // falling back to (name, effect_tokens) as a deterministic tiebreaker.
         let mut grouped: Vec<_> = grouped.into_iter().collect();
-        grouped.sort_by_cached_key(|((name, _), (_, _, identity))|
-            (name.clone(), identity.effect_tokens().join(" ")));
+        grouped.sort_by_cached_key(|((name, _), (clauses, _, identity))| {
+            let min_key = clauses.iter().filter_map(|c| margin_clause_key(body, c, identity)).min();
+            (min_key.is_none(), min_key, name.clone(), identity.effect_tokens().join(" "))
+        });
         for ((name, _), (clauses, transfers, identity)) in grouped.iter() {
             // D41: unwind notes are off by default; with RV_UNWIND_NOTES=1
             // they go where the rest of the note goes, below.
@@ -5209,6 +5260,7 @@ fn find_clause_home(
     let at_home = |elem: &'static str, var: &str| contract::Home {
         elem, var: crate::expr_visitor_utils::display_text(var), line, at: None, inside: None,
     };
+    let clause_key = margin_clause_key(body, clause, identity);
     let mut no_home = false;
     let mut about: Vec<String> = Vec::new();
     let homed: Option<contract::Home> = 'place: {
@@ -5220,9 +5272,9 @@ fn find_clause_home(
         if let Some(index) = pending_dots.iter().position(|d| ops(d) && d.row == display_row) {
             let var = pending_dots[index].var.clone();
             if exit_only && clause.on_this_path_body.is_none() {
-                append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+                append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
             } else {
-                append_drop_note(&mut pending_dots, index, said, identity, None);
+                append_drop_note(&mut pending_dots, index, said, identity, clause_key);
             }
             break 'place Some(at_home("dot", &var));
         }
@@ -5311,9 +5363,9 @@ fn find_clause_home(
             // (In the prefix form its scope end on that path has, "If the
             // function returns through the `return` at L25, the value …".)
             em.qualifiers = vec![PathQualifier::phrase(cond.clone(), cond, true)];
-            append_drop_note_meta(&mut pending_dots, index, &et, identity, None, em);
+            append_drop_note_meta(&mut pending_dots, index, &et, identity, clause_key, em);
         } else {
-            append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+            append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
         }
         if let Some(transfer) = transfer.map(|t| &body.model.transfers[t]) { carried_receipt_gives_value(&mut pending_dots[index], transfer); }
         break 'place Some(at_home("dot", &var));
@@ -5358,7 +5410,7 @@ fn find_clause_home(
         let callable = producer.and_then(|at| body.model.calls.get(&at)).and_then(|c| c.callable_place.as_ref()).map(|p| p.local);
         if let Some(index) = callable.and_then(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(&l))) {
             let var = pending_dots[index].var.clone();
-            append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+            append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
             break 'place Some(at_home("dot", &var));
         }
         if let Some(&(_, r, id, _)) = producer.and_then(|at| arrows.logos.iter().find(|(b, r, _, sites)| *b == ix && *r == row
@@ -5374,7 +5426,7 @@ fn find_clause_home(
         }
         let Some(index) = pending_dots.iter().enumerate().filter(|(_, d)| on_row(d)).min_by_key(|(_, d)| (crate::svg_generator::hover_messages::is_temporary_name(&d.var), d.x)).map(|(i, _)| i) else { break 'place None };
         let var = pending_dots[index].var.clone();
-        append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
         break 'place Some(at_home("dot", &var));
     }
     // (The stroke of the transport's place, by its MIR local.)
@@ -5565,7 +5617,7 @@ fn find_clause_home(
     }
     if let Some(index) = stored.iter().find_map(|l| pending_dots.iter().position(|d| on_row(d) && !d.dead && d.locals.contains(l))) {
         let var = pending_dots[index].var.clone();
-        append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
         break 'place Some(at_home("dot", &var));
     }
     let subject = candidates.iter().find(|c| body_drawn.iter().any(|(_, n)| *n == c.as_str())).cloned()
@@ -5762,7 +5814,7 @@ fn find_clause_home(
         } else { lent };
         if let [index] = lent[..] {
             let var = pending_dots[index].var.clone();
-            append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+            append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
             break 'place Some(at_home("dot", &var));
         }
     }
@@ -5775,7 +5827,7 @@ fn find_clause_home(
     // variable's mark of the row first.)
     if let Some(index) = pending_dots.iter().enumerate().filter(|(_, d)| on_row(d)).min_by_key(|(_, d)| (crate::svg_generator::hover_messages::is_temporary_name(&d.var), d.x)).map(|(i, _)| i) {
         let var = pending_dots[index].var.clone();
-        append_drop_note_meta(&mut pending_dots, index, text, identity, None, clause.meta.clone());
+        append_drop_note_meta(&mut pending_dots, index, text, identity, clause_key, clause.meta.clone());
         break 'place Some(at_home("dot", &var));
     }
     // (A stroke of any column across the row.)

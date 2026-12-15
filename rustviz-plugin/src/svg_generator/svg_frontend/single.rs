@@ -91,7 +91,11 @@ pub(crate) struct SingleBody {
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     // A signature can keep a container borrowed while the receiving
     // reference has an entirely different referent type.
-    shared_ref_slots: BTreeSet<rustc_middle::mir::Local>,
+    shared_ref_slots: BTreeSet<PlaceId>,
+    /// Places whose MIR type holds only shared references (at least one `&T` and
+    /// zero `&mut T`, no `UnsafeCell`/generic/opaque escape hatches), e.g.
+    /// `struct H<'a> { v: Vec<&'a str> }`, `Vec<&str>`, `Option<&str>`.
+    shared_only_holders: BTreeSet<PlaceId>,
     different_pointee: BTreeSet<(usize, rustc_middle::mir::Local)>,
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
@@ -108,6 +112,10 @@ pub(crate) struct SingleBody {
     pub match_branches: BTreeSet<BranchId>,
     /// MIR item bindings and the loans their yielded references carry.
     pub iterator_items: BTreeMap<rustc_middle::mir::Local, BTreeSet<usize>>,
+    /// Iterator item bindings whose `Iterator::next` ties the item's lifetime
+    /// opaquely to the loan without proving the yielded reference points into
+    /// the collection (e.g. a custom iterator returning a leaked or external ref).
+    pub opaque_iterator_items: BTreeMap<rustc_middle::mir::Local, BTreeSet<usize>>,
     /// vfix1 (NC1): the arms (by `arm_labels`' branch key and index)
     /// whose pattern has an or-pattern, each with the MIR locations whose
     /// statement is one alternative's own (rustc's binding of `x` in
@@ -1558,9 +1566,27 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
     // for the path where c is true and the pattern matches.)
     for branch in facts.switches.iter().filter_map(|s| s.branch)
         .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch))) {
-        if matches!(tcx.hir_node(branch), Node::LetStmt(stmt) if stmt.els.is_some()) {
-            labels.insert(crate::facts::draw_model::branch_key(branch),
-                vec![crate::svg_generator::data::NO_ELSE_LET_ARM.to_owned(), crate::svg_generator::data::LET_ELSE_MATCH_ARM.to_owned()]);
+        match tcx.hir_node(branch) {
+            Node::LetStmt(stmt) if stmt.els.is_some() => {
+                labels.insert(crate::facts::draw_model::branch_key(branch),
+                    vec![crate::svg_generator::data::NO_ELSE_LET_ARM.to_owned(), crate::svg_generator::data::LET_ELSE_MATCH_ARM.to_owned()]);
+            }
+            Node::Expr(expr) => {
+                if let ExprKind::Binary(op, lhs, _) = expr.kind {
+                    if matches!(op.node, rustc_hir::BinOpKind::And | rustc_hir::BinOpKind::Or) && !lhs.span.from_expansion() {
+                        if let Ok(snip) = tcx.sess.source_map().span_to_snippet(lhs.span) {
+                            let cond = crate::utils::one_line(&snip).replace('`', "&#96;");
+                            let (arm0, arm1) = if op.node == rustc_hir::BinOpKind::And {
+                                (format!("condition true: `{cond}` is true"), format!("condition false: `{cond}` is false"))
+                            } else {
+                                (format!("condition false: `{cond}` is false"), format!("condition true: `{cond}` is true"))
+                            };
+                            labels.entry(crate::facts::draw_model::branch_key(branch)).or_insert_with(|| vec![arm0, arm1]);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     // (A macro's own branch, `assert_eq!`'s `if`, is no path the student
@@ -2912,9 +2938,158 @@ pub(crate) fn single_body<'tcx>(
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
         metadata_copies,
-        shared_ref_slots: body.local_decls.iter_enumerated().filter_map(|(l, d)|
-            (d.ty.is_mutable_ptr() && d.ty.builtin_deref(true).is_some_and(|t| t.is_ref() && !t.is_mutable_ptr()))
-                .then_some(l)).collect(),
+        shared_ref_slots: {
+            use crate::facts::EndProjection;
+            let mut slots = BTreeSet::new();
+            let is_shared_ref_slot = |place: &PlaceId| -> bool {
+                let Some(decl) = body.local_decls.get(place.local) else { return false };
+                let mut ty = decl.ty;
+                let mut variant: Option<rustc_abi::VariantIdx> = None;
+                for step in &place.projection {
+                    match step {
+                        EndProjection::Deref => {
+                            let Some(inner) = ty.builtin_deref(true) else { return false };
+                            ty = inner;
+                            variant = None;
+                        }
+                        EndProjection::Field(idx) => {
+                            let field_idx = rustc_abi::FieldIdx::from_usize(*idx);
+                            ty = match ty.kind() {
+                                rustc_middle::ty::TyKind::Adt(adt, args) => {
+                                    let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
+                                    let Some(f) = adt.variant(v).fields.get(field_idx) else { return false };
+                                    f.ty(tcx, args)
+                                }
+                                rustc_middle::ty::TyKind::Tuple(elems) => {
+                                    let Some(t) = elems.get(*idx) else { return false };
+                                    *t
+                                }
+                                rustc_middle::ty::TyKind::Closure(_, args) => {
+                                    let Some(t) = args.as_closure().upvar_tys().get(*idx) else { return false };
+                                    *t
+                                }
+                                _ => return false,
+                            };
+                            variant = None;
+                        }
+                        EndProjection::Downcast(v) => {
+                            variant = Some(rustc_abi::VariantIdx::from_usize(*v));
+                        }
+                        EndProjection::Index(_) | EndProjection::ConstantIndex { .. } => {
+                            let Some(inner) = ty.builtin_index() else { return false };
+                            ty = inner;
+                            variant = None;
+                        }
+                        _ => return false,
+                    }
+                }
+                ty.is_mutable_ptr() && ty.builtin_deref(true).is_some_and(|t| t.is_ref() && !t.is_mutable_ptr())
+            };
+            for l in body.local_decls.indices() {
+                let p = PlaceId::local(l);
+                if is_shared_ref_slot(&p) {
+                    slots.insert(p);
+                }
+            }
+            for sp in &model.sites.places {
+                for p in &sp.typed {
+                    if is_shared_ref_slot(p) {
+                        slots.insert(p.clone());
+                    }
+                }
+            }
+            slots
+        },
+        shared_only_holders: {
+            use crate::facts::EndProjection;
+            let mut holders = BTreeSet::new();
+            let place_ty = |place: &PlaceId| -> Option<rustc_middle::ty::Ty<'tcx>> {
+                let mut ty = body.local_decls.get(place.local)?.ty;
+                let mut variant: Option<rustc_abi::VariantIdx> = None;
+                for step in &place.projection {
+                    match step {
+                        EndProjection::Deref => {
+                            ty = ty.builtin_deref(true)?;
+                            variant = None;
+                        }
+                        EndProjection::Field(idx) => {
+                            let field_idx = rustc_abi::FieldIdx::from_usize(*idx);
+                            ty = match ty.kind() {
+                                rustc_middle::ty::TyKind::Adt(adt, args) => {
+                                    let v = variant.unwrap_or(rustc_abi::FIRST_VARIANT);
+                                    adt.variant(v).fields.get(field_idx)?.ty(tcx, args)
+                                }
+                                rustc_middle::ty::TyKind::Tuple(elems) => *elems.get(*idx)?,
+                                rustc_middle::ty::TyKind::Closure(_, args) => *args.as_closure().upvar_tys().get(*idx)?,
+                                _ => return None,
+                            };
+                            variant = None;
+                        }
+                        EndProjection::Downcast(v) => variant = Some(rustc_abi::VariantIdx::from_usize(*v)),
+                        EndProjection::Index(_) | EndProjection::ConstantIndex { .. } => {
+                            ty = ty.builtin_index()?;
+                            variant = None;
+                        }
+                        _ => return None,
+                    }
+                }
+                Some(ty)
+            };
+            let only_shared = |root: rustc_middle::ty::Ty<'tcx>| -> bool {
+                let mut stack = vec![(root, 0u8)];
+                let mut seen = std::collections::HashSet::new();
+                let mut has_shared = false;
+                while let Some((cur, depth)) = stack.pop() {
+                    if depth > 6 { return false; }
+                    let erased = tcx.erase_and_anonymize_regions(cur);
+                    if !seen.insert(erased) { continue; }
+                    match cur.kind() {
+                        rustc_middle::ty::TyKind::Ref(_, inner, mutbl) => {
+                            if mutbl.is_mut() { return false; }
+                            has_shared = true;
+                            stack.push((*inner, depth + 1));
+                        }
+                        rustc_middle::ty::TyKind::RawPtr(..)
+                        | rustc_middle::ty::TyKind::FnPtr(..)
+                        | rustc_middle::ty::TyKind::Param(..)
+                        | rustc_middle::ty::TyKind::Dynamic(..)
+                        | rustc_middle::ty::TyKind::Alias(..) => return false,
+                        rustc_middle::ty::TyKind::Tuple(elems) => {
+                            for e in elems.iter() { stack.push((e, depth + 1)); }
+                        }
+                        rustc_middle::ty::TyKind::Array(elem, _) | rustc_middle::ty::TyKind::Slice(elem) => {
+                            stack.push((*elem, depth + 1));
+                        }
+                        rustc_middle::ty::TyKind::Adt(adt, args) => {
+                            if adt.is_unsafe_cell() { return false; }
+                            for arg in args.types() { stack.push((arg, depth + 1)); }
+                            if !adt.is_box() && !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) {
+                                for v in adt.variants() {
+                                    for f in &v.fields {
+                                        stack.push((f.ty(tcx, args), depth + 1));
+                                    }
+                                }
+                            }
+                        }
+                        rustc_middle::ty::TyKind::Closure(_, args) => {
+                            for u in args.as_closure().upvar_tys() { stack.push((u, depth + 1)); }
+                        }
+                        _ => {}
+                    }
+                }
+                has_shared
+            };
+            for l in body.local_decls.indices() {
+                let p = PlaceId::local(l);
+                if place_ty(&p).is_some_and(only_shared) { holders.insert(p); }
+            }
+            for sp in &model.sites.places {
+                for p in &sp.typed {
+                    if place_ty(p).is_some_and(only_shared) { holders.insert(p.clone()); }
+                }
+            }
+            holders
+        },
         different_pointee: facts.loans.iter().flat_map(|info| {
             let src = info.issue.and_then(|at| body[at.block].statements.get(at.statement_index))
                 .and_then(|st| match &st.kind {
@@ -2946,6 +3121,12 @@ pub(crate) fn single_body<'tcx>(
         iterator_items: facts.iterators.iter().flat_map(|i| &i.bindings)
             .filter(|b| body.local_decls[b.local].ty.is_ref())
             .map(|b| (b.local, b.loans.clone())).collect(),
+        opaque_iterator_items: facts.iterators.iter()
+            .flat_map(|i| i.bindings.iter()
+                .filter(|b| body.local_decls[b.local].ty.is_ref())
+                .map(move |b| (b.local, i.opaque_item_loans.clone())))
+            .filter(|(_, loans)| !loans.is_empty())
+            .collect(),
         alternative_labels: alternative_labels(tcx, body, facts),
         macro_branches: facts.switches.iter().filter_map(|s| s.branch)
             .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
@@ -3998,6 +4179,7 @@ impl DotEntry {
 /// use"). Never a prefix and a colon before another full sentence.
 fn loan_sentence(at: &str, line: &str, conditional: bool) -> String {
     let site = format!("The borrow written at {at}");
+    if let Some(rest) = line.strip_prefix("This is the last use of this ") { return format!("For the borrow written at {at}, this is the last use of this {rest}"); }
     if let Some(rest) = line.strip_prefix("This borrow ends") { return format!("{site} ends{rest}"); }
     if let Some(rest) = line.strip_prefix("The borrow checker keeps ") { return format!("{site} keeps {rest}"); }
     if let Some(who) = line.strip_suffix(" uses this borrow for the last time here.") { return format!("{site} is used by {who} for the last time here."); }
@@ -4455,22 +4637,18 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
 /// An arm path's label (`PathKind::Arm`), after its enclosing arms' where
 /// another branch forking on this row uses the same label, or after the
 /// leg's innermost labelled arm when the leg doesn't show its branch.
-fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize) -> Option<String> {
+fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, _row: usize) -> Option<String> {
     let path = end.path.as_ref().filter(|p| p.kind == crate::facts::draw_model::PathKind::Arm)?;
     let leg: Vec<(BranchId, String)> = leg_arms(&end.leg).into_iter()
         .filter_map(|(branch, arm)| Some((branch.clone(), body.path_labels.get(&branch)?.get(arm)?.clone()))).collect();
     let label = body.path_labels.get(&path.branch)?.get(path.arm)?.clone();
-    // (sp2 C653: off the branch's own fork row, the row doesn't show which
-    // branch a bare label means: "Else" at a mark before both forks of
-    // `if a { if b {} else {} } else { … }` could be either. Then any other
-    // branch of the body with the same label makes it ambiguous.)
-    let own_fork = body.model.branch_rows.get(&path.branch).is_some_and(|(fork, _)| *fork == Some(row));
-    let ambiguous = body.path_labels.iter().any(|(other, paths)| *other != path.branch
-        && (body.model.branch_rows.get(other).is_some_and(|(fork, _)| *fork == Some(row)) || !own_fork)
-        && paths.contains(&label));
+    // Always retain enclosing outer branch arms `leg[..at]` so nested branch
+    // ends never drop their enclosing condition/arm (e.g. `Else / If / If`
+    // collapsing to bare `If` when an outer `if` skips the inner test).
     let mut labels: Vec<String> = match leg.iter().position(|(branch, _)| *branch == path.branch) {
-        Some(at) if ambiguous => leg[..at].iter().map(|(_, l)| l.clone()).collect(),
-        Some(_) => Vec::new(),
+        Some(at) => leg[..at].iter().enumerate()
+            .filter(|(i, (branch, _))| !leg[i + 1..at].iter().any(|(b, _)| b == branch))
+            .map(|(_, (_, l))| l.clone()).collect(),
         None => leg.last().map(|(_, l)| l.clone()).into_iter().collect(),
     };
     labels.push(label);
@@ -5922,6 +6100,31 @@ fn transfer_title_meta(
     let base_text = match destination_local.filter(|_| transfer.source_side && matches!(transfer.how, "move" | "copy"))
         .and_then(|d| receipt_words(body, &PlaceId::local(d), transfer.row, transfer.at)) {
         Some(words) => format!("{base_text}; {} gets it only {}", transfer.destination_phrase.to_html(), words.to_html()),
+        None if transfer.staged && transfer.source_side && matches!(transfer.how, "move" | "copy") && leg.is_empty() => {
+            // When one scrutinee move feeds different bindings on alternative
+            // match arms (e.g. `match (&mut x, y) { (Some(s), c) => ..., z => ... }`),
+            // name which arm receives each staged destination.
+            let alt_arm = transfer.proof.final_at
+                .and_then(|fat| body.required_arms.get(&fat.block))
+                .filter(|arm_leg| {
+                    body.model.transfers.iter().any(|other| {
+                        other.staged
+                            && other.source_side
+                            && other.at == transfer.at
+                            && other.proof.final_at
+                                .and_then(|ofat| body.required_arms.get(&ofat.block))
+                                .is_some_and(|other_leg| other_leg != *arm_leg)
+                    })
+                })
+                .and_then(|arm_leg| path_qualifier(body, arm_leg));
+            match alt_arm {
+                Some(q) => {
+                    let head = render_qualifiers_head(&[q]);
+                    format!("{base_text}; {} gets it only {}", transfer.destination_phrase.to_html(), lower_first(&head))
+                }
+                None => base_text,
+            }
+        }
         None => base_text,
     };
     // (D46.2: past a call that never returns, `NeverReturning`, the
@@ -6054,12 +6257,33 @@ fn transfer_title_meta(
             if let Some(q) = path_qualifier(body, arm) { meta.qualifiers.push(q); }
         }
     }
+    let effective_leg: &Leg = if !leg.is_empty() {
+        leg
+    } else if transfer.source_side {
+        body.required_arms.get(&transfer.at.block).unwrap_or(leg)
+    } else {
+        leg
+    };
+    let label_of = |branch: &BranchId, arm: usize| -> Option<String> {
+        body.arm_labels.get(branch).and_then(|l| l.get(arm)).cloned().or_else(|| {
+            let p = body.path_labels.get(branch).and_then(|l| l.get(arm))?;
+            let extra = p.starts_with("condition true: ")
+                || p.starts_with("condition false: ")
+                || (transfer.source_side
+                    && matches!(
+                        p.as_str(),
+                        crate::svg_generator::data::LET_ELSE_MATCH_ARM
+                            | crate::svg_generator::data::NO_ELSE_LET_ARM
+                    ));
+            extra.then(|| p.clone())
+        })
+    };
     if let Some(cond) = exit.filter(|_| !nested_return) {
         meta.qualifiers.push(PathQualifier::phrase(cond, cond, false));
-    } else if !leg.is_empty() {
+    } else if !effective_leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
         // student wrote: its arm is no label.)
-        let arms: Vec<(BranchId, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
+        let arms: Vec<(BranchId, usize)> = leg_arms(effective_leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
             // (fx8: not the label of an arm whose entry the transfer's effect
             // comes before, on a path that goes on into the arm: it runs
             // whichever way the later tests go.)
@@ -6074,7 +6298,7 @@ fn transfer_title_meta(
         // (A branch forking on the row itself, `if a { x = 1 } else { … }`
         // on one line, is such an arm.)
         let unlabeled = arms.iter().any(|(branch, arm)| !inside(branch, *arm)
-            && body.arm_labels.get(branch).and_then(|l| l.get(*arm)).is_none()
+            && label_of(branch, *arm).is_none()
             && body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(transfer.row)));
         // (vfix1, NC1: on an or-pattern's arm, a statement of one
         // alternative is said on that alternative's path, "On the
@@ -6094,11 +6318,11 @@ fn transfer_title_meta(
         // enclose the transfer, `if x > 1 { let m = x; … }`: "If `x > 2` is
         // false" alone says the copy runs whenever that test fails.)
         let whole = arms.iter().any(|(branch, arm)| alternative(branch, *arm).is_some()
-            || stated(branch, *arm) && body.arm_labels.get(branch).and_then(|l| l.get(*arm)).is_some());
+            || stated(branch, *arm) && label_of(branch, *arm).is_some());
         let labels: Vec<_> = arms.iter()
             .filter_map(|(branch, arm)| alternative(branch, *arm).or_else(||
                 (whole || stated(branch, *arm))
-                    .then(|| body.arm_labels.get(branch)?.get(*arm).cloned()).flatten()))
+                    .then(|| label_of(branch, *arm)).flatten()))
             .collect();
         if !labels.is_empty() {
             let joined = labels.join(" / ");
@@ -8729,7 +8953,20 @@ fn stroke_loan_lines(
                     if !title.contains("iterator") && keeper.is_some_and(|p|
                         p.locals.iter().any(|local| body.iterator_items.get(local)
                             .is_some_and(|loans| loans.contains(&lent.loan)))) {
-                        let origin = format!("{s} received this borrow through the `for` loop's iterator");
+                        let opaque = keeper.is_some_and(|p|
+                            p.locals.iter().any(|local| body.opaque_iterator_items.get(local)
+                                .is_some_and(|loans| loans.contains(&lent.loan))));
+                        let origin = if opaque {
+                            if cell.may_lend {
+                                format!("On paths where this borrow was taken, {s}'s lifetime is tied to it through the `for` loop's iterator")
+                            } else {
+                                format!("{s}'s lifetime is tied to this borrow through the `for` loop's iterator")
+                            }
+                        } else if cell.may_lend {
+                            format!("On paths where this borrow was taken, {s} received it through the `for` loop's iterator")
+                        } else {
+                            format!("{s} received this borrow through the `for` loop's iterator")
+                        };
                         if !lines.contains(&origin) { lines.push(origin); }
                     }
                     (&mut holders, h, s)
@@ -8812,6 +9049,7 @@ fn stroke_loan_lines(
     let (mut lenders, mut named) = (Vec::new(), false);
     if !title.contains("It holds no reference here") {
     for (row, cell) in &cells {
+        if matches!(cell.occupancy, crate::facts::semantics::Occupancy::Empty) { continue; }
         // (rtfix1 F16: not a loan the borrow checker now keeps for other
         // holders only, where the lender's own cell names them, `found`
         // after `if let Some(found) = target` moved target's reference.)

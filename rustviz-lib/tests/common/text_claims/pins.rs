@@ -2002,3 +2002,67 @@ fn demo(flag: bool) -> i32 {
         }).unwrap();
     }
 }
+
+// Nested boolean arm qualifiers ("On the Else / If path") must require the
+// exact strictly-nested switch chain: pass on the true path, and never pass on
+// a wrong outer/inner arm or when dropping the enclosing outer arm.
+#[test]
+fn neon2_nested_bool_qualifier_soundness() {
+    let src = r#"
+fn demo(a: bool, b: bool) -> i32 {
+    let mut x = 0;
+    if a {
+        x = 1;
+    } else if b {
+        x = 2;
+    } else {
+        x = 3;
+    }
+    x
+}
+"#;
+    let bodies = holders::nll_bodies(src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == "demo").unwrap();
+    let graph = paths::Graph::new(b, &bodies);
+    let m = &b.mir;
+    let (&x_local, _) = m.names.iter().find(|(_, n)| *n == "x").unwrap();
+    let (&at, _) = m
+        .steps
+        .iter()
+        .find(|(_, s)| s.defs.contains(&x_local) && s.stmt.contains("const 2_i32"))
+        .unwrap();
+    let loc_s = format!("bb{}[{}]", at.0, at.1);
+    for (qual, expect_pass) in [
+        ("On the Else / If path", true),
+        ("On the Else / Else path", false),
+        ("On the If / If path", false),
+        ("On the If path", false),
+    ] {
+        let body_text = "x is assigned a new value.";
+        let mut v = record(m.id.unwrap(), &m.function, x_local, "x", &loc_s, "yes");
+        {
+            let r = &mut v["records"][0];
+            r["text"] = json!(body_text);
+            let c = &mut r["claims"][0];
+            c["family"] = json!("State");
+            c["template"] = json!("binding.install");
+            c["predicate"] = json!("State(Install)");
+            c["witness"] = json!(format!("Point(AfterNormal({loc_s}))"));
+            c["marks"] = json!([format!("Operand({loc_s})")]);
+            c["audit"] = json!("unassessed");
+            c["selected"] = json!([]);
+            c["support"]["atoms"] = json!([]);
+            c["support"]["yes"] = json!([]);
+            c["evidence"] = json!([]);
+        }
+        restrict(&mut v, qual);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph, c, &obs, &r, "x");
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), expect_pass, "{qual}: {verdict:?}");
+            Ok(())
+        }).unwrap();
+    }
+}

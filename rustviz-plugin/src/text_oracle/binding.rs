@@ -607,7 +607,15 @@ fn reference(
         };
         if mutable {
             exclusive(g, l, obs)?;
-            format!("{slot} holds a mutable reference; it can read and write the borrowed {target}")
+            let shared_slot = m
+                .ref_types
+                .get(&l)
+                .is_some_and(|ty| ty.starts_with("&mut &") && !ty.starts_with("&mut &mut "));
+            if shared_slot {
+                format!("{slot} mutably borrows a shared reference. You can replace *{slot}, but direct assignment to **{slot} is forbidden")
+            } else {
+                format!("{slot} holds a mutable reference; it can read and write the borrowed {target}")
+            }
         } else {
             format!("{slot} holds an immutable reference; it can read the borrowed {target}")
         }
