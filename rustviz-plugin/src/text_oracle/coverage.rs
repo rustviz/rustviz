@@ -24,23 +24,47 @@ fn transfer(t: &str, action: &str) -> bool {
         .is_some_and(|(from, to)| name(from) && (name(to) || to == "the caller"))
 }
 
-// A single scalar copied into a component is one transfer. The
-// binding.install predicate checks its integer value and index or
-// field against the same aggregate operand. Multi-element captions
-// require the separate list proof, even when the literals repeat.
-fn literal_copy(t: &str, slot: &str) -> bool {
+// A single component transfer into a field, element, or Some payload.
+// binding::prove + movement::component independently verify the exact
+// aggregate/array/variant constructor, operand mode, and producer/source.
+fn component_transfer(t: &str, slot: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let Some((value, part)) = t
-        .strip_prefix("Copy from ")
-        .and_then(|s| s.strip_suffix(&format!(" of {slot}")))
-        .and_then(|s| s.split_once(" to "))
-    else {
-        return false;
-    };
-    digits(value)
-        && (part == "the Some payload"
+    if let Some(call) = t
+        .strip_prefix("The result of ")
+        .and_then(|s| s.strip_suffix(&format!(" moves into {slot}'s Some payload")))
+    {
+        return name(call);
+    }
+    if let Some(call) = t
+        .strip_prefix("Move from the value returned by ")
+        .and_then(|s| s.strip_suffix(&format!(" to {slot}")))
+    {
+        return name(call);
+    }
+    for (prefix, allow_digits) in [("Copy from ", true), ("Move from ", false)] {
+        let Some((src, part)) = t
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(&format!(" of {slot}")))
+            .and_then(|s| s.split_once(" to "))
+        else {
+            continue;
+        };
+        let valid_part = part == "the Some payload"
             || part.strip_prefix("element ").is_some_and(digits)
-            || part.strip_prefix("field ").is_some_and(name))
+            || part.strip_prefix("field ").is_some_and(name);
+        if !valid_part {
+            continue;
+        }
+        let valid_src = (allow_digits && digits(src))
+            || name(src)
+            || src
+                .strip_prefix("the value returned by ")
+                .is_some_and(name);
+        if valid_src {
+            return true;
+        }
+    }
+    false
 }
 
 /// Called only for a PASS. `destination` is a separate MIR proof for
@@ -51,11 +75,17 @@ pub(super) fn complete(
     slot: &str,
     destination: Option<&str>,
 ) -> bool {
-    if !name(slot) || !r.qualifier.is_empty() {
+    if !name(slot) {
+        return false;
+    }
+    if !r.qualifier.is_empty()
+        && (r.qualifier_range.is_none() || r.text.starts_with(&r.qualifier))
+    {
         return false;
     }
     if !r.complete {
-        return c.template == "moved"
+        return r.qualifier.is_empty()
+            && c.template == "moved"
             && r.text == format!("Move from {slot}")
             && r.destination.as_deref().is_some_and(name)
             && destination.is_some();
@@ -102,6 +132,7 @@ fn atomic(template: &str, t: &str, x: &str) -> bool {
                 " acquires ownership of a resource"
                     | " is bound to a copyable value"
                     | " is bound to a value"
+                    | " is assigned a new value"
                     | " holds a value"
                     | " receives the value created by vec!"
             ) || suffix
@@ -109,7 +140,7 @@ fn atomic(template: &str, t: &str, x: &str) -> bool {
                 .is_some_and(name)
                 || transfer(t, "Move from ")
                 || transfer(t, "Copy from ")
-                || literal_copy(t, x)
+                || component_transfer(t, x)
         }
         "binding.fork" => {
             suffix == " has a separate timeline path for each branch of this conditional"
@@ -131,7 +162,9 @@ fn atomic(template: &str, t: &str, x: &str) -> bool {
                     .strip_prefix(prefix)
                     .is_some_and(|s| s == "the caller" || s == "a tuple" || name(s))
             }),
-        "binding.format" => t == format!("A shared reference to {x} is passed to println!"),
+        "binding.format" => t
+            .strip_prefix(&format!("A shared reference to {x} is passed to "))
+            .is_some_and(|m| m.ends_with('!') && name(m)),
         "binding.last" | "last_use.path" => ["reference", "value"]
             .iter()
             .any(|what| t == format!("This is the last use of this {what} in {x} on this path")),
@@ -159,10 +192,34 @@ fn atomic(template: &str, t: &str, x: &str) -> bool {
                     | " is no longer mutably borrowed"
                     | " is no longer immutably borrowed"
             ) || t
+                .strip_suffix(" isn't used while it holds this borrow, so the borrow ends right away")
+                .is_some_and(name)
+                || t
                 .strip_prefix("This borrow ends when ")
                 .and_then(|s| s.strip_suffix(" returns"))
                 .is_some_and(name)
+                || t
+                    .strip_prefix("This is the end of the borrow ")
+                    .and_then(|s| s.strip_suffix(" took"))
+                    .is_some_and(name)
         }
+        "borrow.stops" => {
+            suffix == " doesn't use this borrow again on this path"
+                || t == format!(
+                    "The borrow ended here; its holder {x} doesn't use it again on this path"
+                )
+                || ["shared", "mutable"].iter().any(|mode| {
+                    suffix
+                        .strip_prefix(&format!(
+                            " stops using its {mode} reference; the borrow continues: "
+                        ))
+                        .and_then(|s| s.strip_suffix(" stays borrowed"))
+                        .is_some_and(name)
+                })
+        }
+        "borrow.continues" => t.strip_suffix(" stays borrowed").is_some_and(name),
+        "borrow.held" => suffix == " held this borrow",
+        "flow.called" => suffix == " is called here",
         // One MIR store, with both the indirect destination and its
         // independently resolved place. A following drop needs more.
         "flow.write" => t

@@ -190,18 +190,18 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     // runs at most once.)
     // A FnOnce bound at the call site alone does not require
     // consuming the environment of a noncapturing closure.
-    let by_value = match tcx
+    let closure_ty = tcx
         .typeck(closure)
-        .node_type(tcx.local_def_id_to_hir_id(closure))
-        .kind()
-    {
+        .node_type(tcx.local_def_id_to_hir_id(closure));
+    let by_value = match closure_ty.kind() {
         rustc_middle::ty::TyKind::Closure(_, args) => {
             args.as_closure().kind() == rustc_middle::ty::ClosureKind::FnOnce
         }
         _ => false,
     };
+    let is_copy = tcx.type_is_copy_modulo_regions(crate::expr_visitor_utils::typing_env(tcx, tcx.local_def_id_to_hir_id(closure).owner), closure_ty);
     let captures = tcx.closure_captures(closure);
-    let once = by_value && captures.iter().any(|c|
+    let once = by_value && !is_copy && captures.iter().any(|c|
         matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue));
     let runs = if once { "runs when" } else { "runs each time" };
     let kind=closure_name(tcx, closure, bindings);
@@ -211,6 +211,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             let n = styled_name_html(&name);
             let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
             if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
+            else if by_value && is_copy && !captures.is_empty() {
+                text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+            }
             if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
             (text, name)
         }
@@ -221,6 +224,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             };
             let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
             if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
+            else if by_value && is_copy && !captures.is_empty() {
+                text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+            }
             else if by_value && !captures.is_empty() {
                 text.push_str(" The FnOnce bound allows the callee to consume the closure.");
             }

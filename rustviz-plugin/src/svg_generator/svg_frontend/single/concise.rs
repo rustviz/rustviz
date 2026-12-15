@@ -281,6 +281,265 @@ pub(super) fn fold(
     }
     receivers(name, lines);
     lines.retain(|(t, _)| !t.is_empty());
+    chronological_order(name, locals, lines);
+    lines.retain(|(t, _)| !t.is_empty());
+}
+
+/// Normalize presentation order of unqualified statements on a single dot into
+/// true MIR chronological order without dropping any teaching clause or claim:
+/// 1. Absorb redundant bare `x's resource/value is moved` into exact `moved to <dest>`.
+/// 2. Place RefMut guard writes/drops before the borrow-end of `borrow_mut`.
+/// 3. For a single call C on this dot, place borrow/pass to C before C's borrow end.
+/// 4. On single-local dots without reassignment, place incoming arrival/transfer before outgoing copy/move.
+/// 5. On single-local dots, place unqualified scope-exit (+ its drop note) after non-scope-exit uses/borrows/ends.
+fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Line>) {
+    if lines.len() <= 1 {
+        return;
+    }
+    let n = styled_name_html(name);
+    let unqual = |m: &LineMeta, text: &str| {
+        m.qualifiers.is_empty()
+            && !m.depending_on_path
+            && m.exit_route.is_none()
+            && m.bare_exit.is_none()
+            && !m.fail_path_note
+            && !text.starts_with("On ")
+            && !text.starts_with("If ")
+    };
+
+    // (1) Absorb bare "{n}'s resource is moved" / "{n}'s value is moved" into a later
+    // specific "{n}'s resource is moved to ..." on the same dot (e.g. Book B09, P72, P86).
+    let has_reassign = lines.iter().any(|(t, m)| {
+        matches!(m.acquire_kind, Some(AcquireKind::Reassign { .. }))
+            || t.starts_with(&format!("{n} is assigned a new "))
+    });
+    if !has_reassign {
+        for noun in ["resource", "value"] {
+            let bare = format!("{n}'s {noun} is moved");
+            let prefix = format!("{n}'s {noun} is moved to ");
+            if let (Some(i), Some(j)) = (
+                lines.iter().position(|(t, m)| plain(m) && (*t == bare || *t == format!("{bare}."))),
+                lines.iter().rposition(|(t, m)| plain(m) && t.starts_with(&prefix)),
+            ) {
+                if i < j {
+                    absorb(lines, j, i);
+                }
+            }
+        }
+        lines.retain(|(t, _)| !t.is_empty());
+    }
+
+    // (2) RefMut guard write / drop must appear BEFORE borrow_mut's borrow-end lines
+    // (Book B06 c15_08_rc_refcell #11, Book B13 x05_refcell_deref_assign #6).
+    let guard_write_pos = lines.iter().position(|(t, m)| {
+        unqual(m, t) && t.starts_with("This assignment writes through the RefMut guard's mutable reference.")
+    });
+    if let Some(gw) = guard_write_pos {
+        let first_end = lines.iter().position(|(t, m)| {
+            unqual(m, t)
+                && (matches!(m.kind, StmtKind::NoLongerBorrowed { .. } | StmtKind::BorrowEndsWhenCallReturns { .. })
+                    || t.contains("is no longer immutably borrowed")
+                    || t.contains("This is the end of the borrow "))
+        });
+        if let Some(fe) = first_end.filter(|&fe| fe < gw) {
+            let mut moved = vec![lines.remove(gw)];
+            // Also bring the immediately-following temporary RefMut guard drop with it.
+            if let Some(gd) = lines[fe..].iter().position(|(t, m)| {
+                unqual(m, t) && t.contains("temporary RefMut guard is dropped here")
+            }) {
+                moved.push(lines.remove(fe + gd));
+            }
+            for (k, item) in moved.into_iter().enumerate() {
+                lines.insert(fe + k, item);
+            }
+        }
+    }
+
+    // (3) For any call C with a single unqualified return-end on this dot, ensure
+    // unqualified borrow/pass lines to C precede the end of C's borrow.
+    let mut single_calls: Vec<String> = Vec::new();
+    for (t, m) in lines.iter() {
+        if !unqual(m, t) {
+            continue;
+        }
+        let call = match &m.kind {
+            StmtKind::BorrowEndsWhenCallReturns { call, .. } => Some(call.clone()),
+            _ => t
+                .strip_prefix("This borrow ends when ")
+                .and_then(|s| s.strip_suffix(" returns").or_else(|| s.strip_suffix(" returns.")))
+                .map(|c| crate::expr_visitor_utils::display_text(c)),
+        };
+        if let Some(c) = call {
+            if !c.is_empty() && !c.contains(' ') && !single_calls.contains(&c) {
+                single_calls.push(c);
+            }
+        }
+    }
+    for call in single_calls {
+        let c_html = styled_name_html(&call);
+        let end_indices: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, m))| {
+                unqual(m, t)
+                    && (matches!(&m.kind, StmtKind::BorrowEndsWhenCallReturns { call: k, .. } if *k == call)
+                        || matches!(&m.kind, StmtKind::NoLongerBorrowed { call: Some(k), .. } if *k == call)
+                        || t.starts_with(&format!("This borrow ends when {c_html} returns"))
+                        || t.starts_with(&format!("This is the end of the borrow {c_html} took")))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let return_count = lines
+            .iter()
+            .filter(|(t, m)| {
+                unqual(m, t)
+                    && (matches!(&m.kind, StmtKind::BorrowEndsWhenCallReturns { call: k, .. } if *k == call)
+                        || t.starts_with(&format!("This borrow ends when {c_html} returns")))
+            })
+            .count();
+        if return_count != 1 || end_indices.is_empty() {
+            continue;
+        }
+        let first_end = end_indices[0];
+        let mut to_move = Vec::new();
+        for (i, (t, m)) in lines.iter().enumerate() {
+            if i <= first_end || !unqual(m, t) {
+                continue;
+            }
+            let is_pass_or_lend = matches!(
+                &m.kind,
+                StmtKind::LendTo { call: Some(k), .. }
+                    | StmtKind::MethodPass { call: k, .. }
+                    | StmtKind::FormattingBorrow { call: k, .. }
+                    | StmtKind::SharedRefPassedToCall { call: k, .. }
+                    if *k == call
+            ) || t.contains(&format!("is passed to {c_html}"))
+                || t.contains(&format!("borrows {n} for formatting")) && call == "println!"
+                || t.contains(&format!("borrowed by {c_html}"));
+            if is_pass_or_lend {
+                to_move.push(i);
+            }
+        }
+        if !to_move.is_empty() {
+            let mut extracted = Vec::new();
+            for &idx in to_move.iter().rev() {
+                extracted.push(lines.remove(idx));
+            }
+            extracted.reverse();
+            for (k, item) in extracted.into_iter().enumerate() {
+                lines.insert(first_end + k, item);
+            }
+        }
+    }
+
+    // (4) Incoming arrival/transfer into {n} before outgoing copy/move from {n}
+    // (when there is no reassignment or shadowing rebind on this dot).
+    let acquire_count = lines.iter().filter(|(_, m)| m.acquire_kind.is_some()).count();
+    if !has_reassign && acquire_count <= 1 {
+        let is_incoming = |t: &str, m: &LineMeta| {
+            unqual(m, t)
+                && (t.starts_with(&format!("{n} acquires ownership from the caller"))
+                    || t.starts_with(&format!("{n} is a copy of the caller's value"))
+                    || t.starts_with(&format!("{n} is bound to a value from the caller"))
+                    || (t.starts_with("Copy from ") || t.starts_with("Move from "))
+                        && (t.ends_with(&format!(" to {n}")) || t.ends_with(&format!(" to {n}.")))
+                        && !t.starts_with(&format!("Copy from {n} "))
+                        && !t.starts_with(&format!("Move from {n} ")))
+        };
+        let is_outgoing = |t: &str, m: &LineMeta| {
+            unqual(m, t)
+                && (t == format!("{n}'s value is copied")
+                    || t == format!("{n}'s value is copied.")
+                    || t.starts_with(&format!("Copy from {n} to "))
+                    || t.starts_with(&format!("Move from {n} to "))
+                    || t.starts_with(&format!("{n}'s resource is moved to "))
+                    || t.starts_with(&format!("{n}'s value is moved to ")))
+        };
+        if let Some(first_out) = lines.iter().position(|(t, m)| is_outgoing(t, m)) {
+            let late_in: Vec<usize> = lines
+                .iter()
+                .enumerate()
+                .filter(|(i, (t, m))| *i > first_out && is_incoming(t, m))
+                .map(|(i, _)| i)
+                .collect();
+            if !late_in.is_empty() {
+                let mut extracted = Vec::new();
+                for &idx in late_in.iter().rev() {
+                    extracted.push(lines.remove(idx));
+                }
+                extracted.reverse();
+                for (k, item) in extracted.into_iter().enumerate() {
+                    lines.insert(first_out + k, item);
+                }
+            }
+        }
+    }
+
+    // (5) Unqualified scope exit ("{n} goes out of scope...") + its attached drop/no-drop
+    // explanation belong AFTER all unqualified non-scope-exit, non-trailing lines on this dot,
+    // provided no new binding/acquire for a shadowed local follows the scope exit.
+    let is_scope_exit = |t: &str, m: &LineMeta| {
+        unqual(m, t)
+            && !m.trailing_note
+            && !m.unwind_note
+            && (m.scope_here
+                || t == format!("{n} goes out of scope")
+                || t.starts_with(&format!("{n} goes out of scope."))
+                || t.ends_with(&format!(" {n} goes out of scope"))
+                || t.ends_with(&format!(" {n} goes out of scope."))
+                || m.clauses.iter().any(|c| {
+                    c.text == format!("{n} goes out of scope")
+                        || c.text.starts_with(&format!("{n} goes out of scope."))
+                }))
+    };
+    let first_scope = lines.iter().position(|(t, m)| is_scope_exit(t, m));
+    let has_rebind_after_scope = first_scope.is_some_and(|fs| {
+        lines[fs + 1..].iter().any(|(t, m)| {
+            m.acquire_kind.is_some()
+                || t.starts_with(&format!("{n} is bound to "))
+                || t.starts_with(&format!("{n} acquires ownership"))
+                || t.starts_with(&format!("{n} gets a new "))
+                || t.starts_with(&format!("{n} receives "))
+        })
+    });
+    if first_scope.is_none() || has_rebind_after_scope {
+        let _ = locals;
+        return;
+    }
+    let is_scope_companion = |t: &str, m: &LineMeta| {
+        unqual(m, t)
+            && (t.starts_with("No resource is dropped")
+                || t.starts_with("Its resource is dropped")
+                || t.starts_with("Its value is dropped")
+                || t.starts_with("Its captured "))
+    };
+    let is_trailing = |t: &str, m: &LineMeta| {
+        m.trailing_note || m.unwind_note || !unqual(m, t)
+    };
+    let mut scope_group = Vec::new();
+    let mut other_body = Vec::new();
+    let mut trailing = Vec::new();
+    let mut in_scope = false;
+    let mut seen_trailing = false;
+    for item in lines.drain(..) {
+        if is_scope_exit(&item.0, &item.1) {
+            in_scope = true;
+            scope_group.push(item);
+        } else if in_scope && is_scope_companion(&item.0, &item.1) {
+            scope_group.push(item);
+        } else {
+            in_scope = false;
+            if is_trailing(&item.0, &item.1) && (seen_trailing || item.1.trailing_note || item.1.unwind_note) {
+                seen_trailing = true;
+                trailing.push(item);
+            } else {
+                other_body.push(item);
+            }
+        }
+    }
+    lines.extend(other_body);
+    lines.extend(scope_group);
+    lines.extend(trailing);
 }
 
 /// The item receipt already names the element and the reference

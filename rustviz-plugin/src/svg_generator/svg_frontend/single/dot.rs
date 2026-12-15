@@ -2526,6 +2526,49 @@ impl<'a> Ctx<'a> {
                 ds.metas.resize(ds.lines.len(), LineMeta::default());
                 ds.metas[first].kind = StmtKind::Plain;
             }
+            if ds.lines.len() > first
+                && !lend_loans.is_empty()
+                && !self.place.boundaries.iter().any(|o| o.row == di.b.row && o.effects.contains(&Fx::Init))
+                && !lend_loans.iter().any(|&k| self.alternate_projection(k))
+            {
+                ds.metas.resize(ds.lines.len(), LineMeta::default());
+                if !ds.metas[first].qualifiers.iter().any(PathQualifier::is_arm) {
+                    let mut same_row_legs: BTreeSet<Leg> = BTreeSet::new();
+                    let mut all_in_arm = true;
+                    for &k in &lend_loans {
+                        if let Some(issue) = self.table.loan(self.body.function, k).and_then(|i| i.issue) {
+                            if let Some(leg) = self.body.required_arms.get(&issue.block) {
+                                let same_row = Leg(leg.0.iter().filter(|(branch, _)| {
+                                    let on_row = self.body.branches.get(branch).is_some_and(|(fork, _)| *fork == Some(di.b.row))
+                                        || self.body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(di.b.row));
+                                    let no_else = self.body.arm_labels.get(branch)
+                                        .is_some_and(|v| v.iter().any(|l| crate::svg_generator::data::no_else_case(l).is_some()));
+                                    on_row && no_else
+                                }).cloned().collect());
+                                if same_row.0.is_empty() {
+                                    all_in_arm = false;
+                                    break;
+                                }
+                                same_row_legs.insert(same_row);
+                            } else {
+                                all_in_arm = false;
+                                break;
+                            }
+                        } else {
+                            all_in_arm = false;
+                            break;
+                        }
+                    }
+                    if all_in_arm && same_row_legs.len() == 1 {
+                        let leg = same_row_legs.into_iter().next().unwrap();
+                        if let Some(q) = path_qualifier(self.body, &leg) {
+                            if !ds.metas[first].qualifiers.contains(&q) {
+                                ds.metas[first].qualifiers.push(q);
+                            }
+                        }
+                    }
+                }
+            }
             if let (Some(reg), Some(l)) = (&self.body.claims, di.local) {
                 if ds.lines.len() > first {
                     ds.metas.resize(ds.lines.len(), LineMeta::default());
@@ -3450,22 +3493,37 @@ impl<'a> Ctx<'a> {
         let stored = self.loans_issue(lend_loans)
             .and_then(|at| self.body.flow.references.written_slot(at))
             .filter(|r| !mutable && self.rap.is_ref() && holder.place().is_some_and(|p| p.local==r.other_pointer))
-            .and_then(|r| self.body.model.place_wording(&PlaceId::local(r.slot)));
-        if let Some(slot) = stored {
-            lines.push(format!("The call stores a shared reference to {n} in {}. {n} is read-only while borrowed", styled_name_html(slot)));
+            .and_then(|r| {
+                let dest = if r.slot_stable {
+                    styled_name_html(self.body.model.place_wording(&PlaceId::local(r.slot))?)
+                } else {
+                    styled_name_html(&format!("*{}", self.body.model.place_wording(&PlaceId::local(r.slot_pointer))?))
+                };
+                let target = if self.rap.is_ref() && through {
+                    self.body.model.place_wording(&PlaceId::local(r.after.2)).map(styled_name_html)
+                } else {
+                    None
+                };
+                Some((dest, target))
+            });
+        if let Some((slot, target)) = stored {
+            let referent = target.as_deref().unwrap_or(n.as_str());
+            lines.push(format!("The call stores a shared reference to {referent} in {slot}. {referent} is read-only while borrowed"));
         } else if let Some(pointer) = indirect.filter(|_| stored_through.is_none() && !mutable && !self.rap.is_ref()) {
             let what = if self.rap.holds_value() { "value" } else { "resource" };
             let access = if self.interior_or_generic() { hm::shared_borrow_interior_clause(n) }
                 else { format!("{n} is read-only while the borrow is live") };
             lines.push(format!("{n}'s {what} is immutably borrowed by the reference written through {}. {access}", styled_name_html(pointer)));
         } else if let Some(by) = stored_through {
-            if self.rap.is_ref() {
+            if self.rap.is_ref() && through {
                 // A store through another reference can itself reborrow
                 // through several dereferences, just like a direct lend.
                 let pointer = self.deeper_through(lend_loans.iter().copied())
                     .map(|p| styled_name_html(&p)).unwrap_or_else(|| n.clone());
                 let what = if value_type.is_none_or(|t| !t.resource) { "value" } else { "resource" };
                 lines.push(format!("The {what} {pointer} points to is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
+            } else if self.rap.is_ref() {
+                lines.push(format!("The reference slot {n} is {} borrowed by {by}", if mutable { "mutably" } else { "immutably" }));
             } else {
                 let what = if self.rap.holds_value() { "value" } else { "resource" };
                 lines.push(if mutable { format!("{n}'s {what} is mutably borrowed by {by}; {n} can't be used while the borrow is live") }
@@ -4576,10 +4634,37 @@ impl<'a> Ctx<'a> {
                         let same_call_loans: BTreeSet<usize> = same_call.iter().map(|&(l, _)| l).collect();
                         let mut seen_lenders: BTreeSet<(Option<rustc_middle::mir::Local>, String)> = BTreeSet::new();
                         tied_alternatives = same_call.into_iter()
-                            .filter(|&(loan, _)| self.table.loan(self.body.function, loan)
-                                .is_none_or(|i| !i.made_through.iter().any(|m| *m != loan && same_call_loans.contains(m))
-                                    && seen_lenders.insert((i.lender_local, i.lender.clone()))))
-                            .map(|(_, l)| styled_name_html(&l)).collect();
+                            .filter_map(|(loan, l)| {
+                                let i = self.table.loan(self.body.function, loan)?;
+                                if i.made_through.iter().any(|m| *m != loan && same_call_loans.contains(m)) {
+                                    return None;
+                                }
+                                // A reborrow through a reference (`&*x`, `&*y`) borrows
+                                // the referenced data, not the reference bindings `x`/`y`.
+                                // Resolve to the underlying owned lender when available,
+                                // or name "the data behind x".
+                                if i.through.is_some() || i.lender.starts_with('*') {
+                                    let mut cur = i;
+                                    let mut depth = 0;
+                                    while depth < 8 && (cur.through.is_some() || cur.lender.starts_with('*')) {
+                                        if let Some(parent) = cur.made_through.first().and_then(|&p| self.table.loan(self.body.function, p)) {
+                                            cur = parent;
+                                            depth += 1;
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    if cur.through.is_none() && !cur.lender.starts_with('*') && cur.source == LoanSource::Borrow {
+                                        return seen_lenders.insert((cur.lender_local, cur.lender.clone()))
+                                            .then(|| styled_name_html(&cur.lender));
+                                    }
+                                    return seen_lenders.insert((i.lender_local, i.lender.clone()))
+                                        .then(|| crate::facts::place_wording::data_behind(&styled_name_html(&l)));
+                                }
+                                seen_lenders.insert((i.lender_local, i.lender.clone()))
+                                    .then(|| styled_name_html(&l))
+                            })
+                            .collect();
                     }
                 }
                 let (possible, earlier) = if possible.is_empty() && tied_alternatives.len() > 1 {
@@ -5081,6 +5166,8 @@ impl<'a> Ctx<'a> {
                 let partial = end.why.iter().any(|why| matches!(why, EndWhy::Dead(h)
                     if !h.projection.is_empty() && end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths)));
                 let s1 = match lender {
+                    Some(l) if end.issued_on_some_paths && end.released_after_issue => format!("On paths where this{word} borrow of {l} is still live, it ends here; that loan no longer restricts access."),
+                    None if end.issued_on_some_paths && end.released_after_issue => format!("On paths where this{word} borrow is still live, it ends here; that loan no longer restricts access."),
                     Some(l) if end.issued_on_some_paths => format!("On paths where this{word} borrow of {l} was made, it ends here; that loan no longer restricts access."),
                     None if end.issued_on_some_paths => format!("On paths where this{word} borrow was made, it ends here; that loan no longer restricts access."),
                     Some(l) if end.ended_earlier || partial => format!("The{word} borrow of {l}{site} ends here if it is still live; that loan no longer restricts access."),
@@ -5561,7 +5648,8 @@ impl<'a> Ctx<'a> {
                 info.and_then(|i| i.issue).is_some_and(|issue| next.block == issue.block && next.statement_index < issue.statement_index)) {
                 // On entry to a loop arm this can be the first visit.
                 let kind = if mutable { "mutable" } else { "shared" };
-                push_end_plain(&mut end_lines, format!("This {kind} borrow of {n} ends here on the paths where it was made, so that loan no longer restricts access."));
+                let cond = if end.released_after_issue { "is still live" } else { "was made" };
+                push_end_plain(&mut end_lines, format!("This {kind} borrow of {n} ends here on the paths where it {cond}, so that loan no longer restricts access."));
             } else {
                 push_end_kind(&mut end_lines,
                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
@@ -5957,6 +6045,8 @@ impl<'a> Ctx<'a> {
                 let holder_end = || {
                     if end.conditional || end.qualify_path {
                         format!("Any {kind}borrow of {lender} that {n} still holds ends here")
+                    } else if end.issued_on_some_paths && end.released_after_issue {
+                        format!("On paths where {n} still holds {article} {kind}borrow of {lender}, that borrow ends here")
                     } else if end.issued_on_some_paths {
                         format!("On the paths that gave {n} {article} {kind}borrow of {lender}, that borrow ends here")
                     } else {
@@ -6192,7 +6282,8 @@ impl<'a> Ctx<'a> {
             // The loan comes from this exact end occurrence, never the
             // other loans which happen to be drawn on the same dot.
             if let (Some(reg), Some(l)) = (&self.body.claims, local) {
-                if !emeta.tokens.iter().any(|t| t.starts_with('@')) &&
+                let is_remaining_keep = text.starts_with("The borrow checker keeps ") && text.ends_with(" is in use.");
+                if !is_remaining_keep && !emeta.tokens.iter().any(|t| t.starts_with('@')) &&
                     matches!(emeta.kind, StmtKind::Plain | StmtKind::HolderBorrowEnds { .. } | StmtKind::HolderStopsRef { .. }
                         | StmtKind::HolderStopsCallerBorrow { .. } | StmtKind::LoanContinuesThroughAnother
                         | StmtKind::CallerBorrowContinues | StmtKind::HandoffContinues | StmtKind::NoLongerBorrowed { .. }
@@ -6614,9 +6705,31 @@ impl<'a> Ctx<'a> {
                     });
                     let partly = before_cell.is_some_and(|c| c.init == Init::Partly || titles::has_partial_move(c));
                     let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let element_reassign_drop = !b.reassigned_value
+                        && b.drops.iter().filter(|d| d.at_reassign).all(|d| {
+                            d.place.as_ref().is_some_and(|p| {
+                                !p.projection.is_empty()
+                                    && !p.projection.iter().any(|e| matches!(e, crate::facts::EndProjection::Deref))
+                                    && p.projection.iter().any(|e| {
+                                        matches!(
+                                            e,
+                                            crate::facts::EndProjection::Index(_)
+                                                | crate::facts::EndProjection::ConstantIndex { .. }
+                                        )
+                                    })
+                            })
+                        });
                     // (Every part moved out: the facts' `nothing_to_drop`,
                     // the REASSIGN.R2 arm above.)
-                    if self.rap.holds_value() && !assigned_none && !partly && how != Some(DropHow::DropsRest) {
+                    if element_reassign_drop && how != Some(DropHow::NothingToDrop) {
+                        let condition = if flagged || how == Some(DropHow::DropsIfInit) {
+                            " if it still holds one"
+                        } else { "" };
+                        let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
+                        let text = format!("The replaced element of {n} drops its previous value{condition}.{flag}");
+                        push_meta(lines, metas, text, LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
+                        if can_draw_drop { draw_drop = true; }
+                    } else if self.rap.holds_value() && !assigned_none && !partly && how != Some(DropHow::DropsRest) {
                         let note = self.drop_note_for(local);
                         let condition = if flagged || how == Some(DropHow::DropsIfInit) {
                             " if it still holds it"

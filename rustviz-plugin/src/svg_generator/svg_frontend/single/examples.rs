@@ -40,7 +40,7 @@ pub(super) fn stroke(
     let me = label(local)?;
     if body.shared_ref_slots.contains(&local)
         && title == format!("{me} holds a mutable reference; it can read and write the borrowed value") {
-        return Some(format!("{me} mutably borrows a shared reference. You can replace *{me}, but cannot write through **{me}"));
+        return Some(format!("{me} mutably borrows a shared reference. You can replace *{me}, but direct assignment to **{me} is forbidden"));
     }
     let point = |s| body.model.sites.resolved_point(s).map(location);
     let start = point(span.sites.from?)?;

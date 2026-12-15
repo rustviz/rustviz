@@ -76,7 +76,7 @@ pin!(
 pin!(
     shared_slot,
     "known_bugs/1131_mut_ref_to_temp_ref",
-    ("r@L5-6:line:full_privilege", "cannot write through **r", "write the borrowed value"),
+    ("r@L5-6:line:full_privilege", "direct assignment to **r is forbidden", "write the borrowed value"),
 );
 
 pin!(

@@ -475,7 +475,7 @@ pub(super) fn borrow_call(
     None
 }
 
-fn qualified(g: &Graph<'_>, at: Loc, q: &str) -> bool {
+pub(super) fn qualified(g: &Graph<'_>, at: Loc, q: &str) -> bool {
     if q.is_empty() {
         return true;
     }

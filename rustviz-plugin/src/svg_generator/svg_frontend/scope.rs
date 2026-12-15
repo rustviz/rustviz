@@ -223,8 +223,28 @@ impl DropFacts {
             // which the student didn't write: into the loop's iterator.)
             let into_call = if moved_at.statement_index == body[moved_at.block].statements.len() { Some(*moved_at) }
                 else { staged_into.map(|(_, bb)| Location { block: bb, statement_index: body[bb].statements.len() }) };
-            let to = if into_call.is_some_and(|call| crate::facts::draw_model::occurrence_protocol(tcx, body, call) == Some("for-loop")) {
-                crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER.to_owned()
+            let to = if let Some(call) = into_call.filter(|&call| crate::facts::draw_model::occurrence_protocol(tcx, body, call) == Some("for-loop")) {
+                let local_into_iter = matches!(
+                    &body[call.block].terminator().kind,
+                    rustc_middle::mir::TerminatorKind::Call { func, .. }
+                        if func.const_fn_def().is_some_and(|(id, types)| {
+                            tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter)
+                                && rustc_middle::ty::Instance::try_resolve(
+                                    tcx,
+                                    body.typing_env(tcx),
+                                    id,
+                                    tcx.erase_and_anonymize_regions(types),
+                                )
+                                .ok()
+                                .flatten()
+                                .is_some_and(|i| i.def_id().is_local())
+                        })
+                );
+                if local_into_iter {
+                    "the call to `into_iter` for the `for` loop".to_owned()
+                } else {
+                    crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER.to_owned()
+                }
             } else { to };
             let dominates = |from: Location, at: Location| dominators.is_reachable(from.block) && dominators.is_reachable(at.block) && dominators.dominates(from.block, at.block)
                 && (from.block != at.block || from.statement_index <= at.statement_index);
@@ -471,7 +491,8 @@ impl DropFacts {
             format!("its value became part of the value returned to the caller{line}")
         } else if to == "<return>" {
             format!("its value was moved to the caller{line}")
-        } else if to == crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER {
+        } else if to == crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER
+            || to == "the call to `into_iter` for the `for` loop" {
             format!("its value was moved into {to}{line}")
         } else if let Some(expression) = crate::facts::draw_model::operator_written(to) {
             format!("its value was moved into {}{line}", styled_name_html(expression))

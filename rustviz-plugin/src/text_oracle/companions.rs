@@ -23,6 +23,12 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     {
         return None;
     }
+    if !r.qualifier.is_empty()
+        && r.claims[0].template.starts_with("binding.")
+        && !matches!(obs, [o] if borrowing::qualified(g, o.start.at, &r.qualifier))
+    {
+        return None;
+    }
     let m = &g.b.mir;
     let h = c.subject.binding;
     let text = r.text.strip_suffix('.').unwrap_or(&r.text);
@@ -33,7 +39,11 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     ) {
         return reference(g, c, obs, slot, text);
     }
-    if matches!(c.template.as_str(), "borrow.method" | "borrow.projection") {
+    if matches!(c.template.as_str(), "borrow.method" | "borrow.projection")
+        || c.template == "borrow.restriction"
+            && r.claims[0].template == "borrow.origin"
+            && text.starts_with("The ")
+    {
         return through(
             g,
             c,
@@ -790,11 +800,24 @@ fn through(
         "value"
     };
     if origin {
-        let head = format!("The {noun} {slot} points to is immutably borrowed by {name}");
-        if !matches!(obs,[o] if o.start.at==at && o.start.via.is_none() && o.start.phase==Phase::At)
-            || src.mode != "shared"
-            || text != head && text != format!("{head} through {slot}")
-        {
+        if !matches!(obs,[o] if o.start.at==at && o.start.via.is_none() && o.start.phase==Phase::At) {
+            return None;
+        }
+        if src.mode == "shared" {
+            let head = format!("The {noun} {slot} points to is immutably borrowed by {name}");
+            if text != head && text != format!("{head} through {slot}") {
+                return None;
+            }
+        } else if src.mode == "mut" {
+            if !m.mutable.contains(&h)
+                || text
+                    != format!(
+                        "The {noun} {slot} points to is mutably borrowed by {name} through {slot}; {slot} can't be used while the borrow is live"
+                    )
+            {
+                return None;
+            }
+        } else {
             return None;
         }
     } else {
@@ -807,6 +830,23 @@ fn through(
         {
             return None;
         }
+    }
+    if c.template == "borrow.restriction" {
+        let unused_before_call = *call > at
+            && !m.steps.range((at.0, at.1 + 1)..*call).any(|(p, s)| {
+                m.indirect.contains(p)
+                    || s.defs.contains(&h)
+                    || s.uses.contains(&h)
+                    || s.operands.iter().any(|(v, _, _)| *v == h)
+            });
+        if src.mode != "mut" || !m.mutable.contains(&h) || !(def.direct_ref || unused_before_call) {
+            return None;
+        }
+        return Some(format!(
+            "region '?{region_id} {} {} exclusive reborrow of _{h}",
+            fmt(at),
+            def.stmt
+        ));
     }
     if c.template == "borrow.projection" {
         return Some(format!(

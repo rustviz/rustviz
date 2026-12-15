@@ -2380,6 +2380,7 @@ fn build_release_event<'b>(
                     else { styled_name_html(&to.name()) };
                 let val = if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
                 let conditional = ends.iter().any(|e| e.issued_on_some_paths);
+                let still_live = ends.iter().any(|e| e.released_after_issue);
                 use crate::svg_generator::hover_messages::ReleaseLink;
                 let field = match (holder_places.as_slice(), info.lender_place.as_ref()) {
                     ([h], Some(_)) if from.is_ref() && ends.len() == 1 && !conditional =>
@@ -2402,7 +2403,7 @@ fn build_release_event<'b>(
                     ReleaseLink::Tracked
                 };
                 crate::svg_generator::hover_messages::possible_lender_end_title(
-                    &from_name, kind, &lender_html, val, conditional, downgraded_end, link)
+                    &from_name, kind, &lender_html, val, conditional, still_live, downgraded_end, link)
             });
         // (bkfix2 9: no "On this path" where the holder is
         // given a value only by this loan, `Message::Write(s)`
@@ -3030,11 +3031,17 @@ fn build_arrow_override_title<'b>(
         let lender = styled_name_html(&from_ty.name());
         let store = rec.and_then(|r| body.flow.references.written_slot(r.at?))
             .filter(|r| matches!(arrow, Arrow::Borrow {holder:Endpoint::Place(p),..} if p.local==r.other_pointer))
-            .and_then(|r| body.model.place_wording(&PlaceId::local(r.slot)));
+            .and_then(|r| {
+                if r.slot_stable {
+                    Some(styled_name_html(body.model.place_wording(&PlaceId::local(r.slot))?))
+                } else {
+                    Some(styled_name_html(&format!("*{}", body.model.place_wording(&PlaceId::local(r.slot_pointer))?)))
+                }
+            });
         let title = if let Some(slot) = store {
             let mode = if what == "Mutable borrow" { "mutable" } else { "shared" };
-            format!("{} ties the lifetime of {source}'s borrow to {}. It stores the {mode} reference in {}",
-                styled_name_html(v), styled_name_html(&to_name), styled_name_html(slot))
+            format!("{} ties the lifetime of {source}'s borrow to {}. It stores the {mode} reference in {slot}",
+                styled_name_html(v), styled_name_html(&to_name))
         } else if let Some((tied, can)) = tied {
             let holder = styled_name_html(&to_name);
             let lenders: Vec<Option<String>> = tied.iter().map(|l| Some(styled_name_html(l))).collect();
@@ -3274,9 +3281,24 @@ fn finalize_arrow_event_and_notes<'b>(
         let how = if copied || matches!(arrow, Arrow::Copy { .. }) { "copied" } else { "moved" };
         titles.insert(id, format!("The value {} returns is {how} into {}, which holds it", styled_name_html(call), styled_name_html(&to_name)));
     }
-    if loop_iterator.is_some() {
+    if let Some(iter_temp) = loop_iterator {
         let how = if copied || matches!(arrow, Arrow::Copy { .. }) { "Copy" } else { "Move" };
-        titles.insert(id, format!("{how} from {} into {}, {}", styled_name_html(&from_name), styled_name_html(&to_name), crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER));
+        let local_into_iter = iter_temp.place()
+            .and_then(|p| body.model.temporaries.get(&p.local.index()))
+            .and_then(|t| t.for_loop_call)
+            .is_some_and(|call| body.flow.local_iter.contains(&call))
+            || recs.iter().any(|r| {
+                let to_call = match &r.arrow {
+                    Arrow::Move { to, .. } | Arrow::Copy { to, .. } => to.call_at(),
+                    _ => None,
+                };
+                to_call.or(r.at).is_some_and(|at| body.flow.local_iter.contains(&at))
+            });
+        if local_into_iter {
+            titles.insert(id, format!("{how} from {} into {} for the call to `into_iter` for the `for` loop", styled_name_html(&from_name), styled_name_html(&to_name)));
+        } else {
+            titles.insert(id, format!("{how} from {} into {}, {}", styled_name_html(&from_name), styled_name_html(&to_name), crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER));
+        }
     }
     if let Some((_, parent)) = bctx.part_arrows.iter().find(|(a, _)| a == arrow) {
         let how = if matches!(arrow, Arrow::Copy { .. }) { "Copy" } else { "Move" };

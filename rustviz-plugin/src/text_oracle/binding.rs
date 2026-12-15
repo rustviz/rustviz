@@ -46,10 +46,23 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     } else {
         ("", binding.copy, binding.resource)
     };
+    let qualified_ok = if r.qualifier.is_empty() {
+        c.stated.force == "Universal" && c.stated.asserted.is_empty()
+    } else {
+        matches!(
+            c.template.as_str(),
+            "binding.install"
+                | "binding.consume"
+                | "binding.scope"
+                | "binding.drop"
+                | "binding.last"
+        ) && r.qualifier_range.is_some()
+            && c.stated.force == "Conditional"
+            && !c.stated.asserted.is_empty()
+            && matches!(obs, [o] if borrowing::qualified(g, o.start.at, &r.qualifier))
+    };
     if c.template != "binding.format" && format!("{name}{suffix}") != slot
-        || !r.qualifier.is_empty()
-        || c.stated.force != "Universal"
-        || !c.stated.asserted.is_empty()
+        || !qualified_ok
         || !obs.iter().all(|o| g.valid(o))
     {
         return None;
@@ -177,8 +190,13 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
         {
             return None;
         }
+        let scope = if r.qualifier.is_empty() {
+            Scope::default()
+        } else {
+            g.scope(&r.qualifier, false)?
+        };
         let mut result = Results::default();
-        g.walk(c, l, o, 0, &Scope::default(), &mut result, false)
+        g.walk(c, l, o, 0, &scope, &mut result, false)
             .ok()?;
         if result.no.is_some() || result.partition.is_some() {
             return None;

@@ -7907,8 +7907,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "w2 is another Weak pointing to the same value (Weak::clone increases the weak count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "w3 is another Weak pointing to the same value (Weak::clone increases the weak count; nothing is copied)"
-            "clone makes another Weak pointing to the same value (the payload isn't copied), now owned by w2",
-            "Weak::clone makes another Weak pointing to the same value (the payload isn't copied), now owned by w3",
+            "clone clones the weak handle without copying the payload, now owned by w2",
+            "Weak::clone clones the weak handle without copying the payload, now owned by w3",
             "w2 goes out of scope. Its resource is dropped (a Weak doesn't keep the value alive).",
         ],
         must_not_contain: &[
@@ -22864,7 +22864,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If r holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
             "x's resource is no longer immutably borrowed",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "r mutably borrows a temporary that immutably borrows a resource"
-            "r mutably borrows a shared reference. You can replace *r, but cannot write through **r",
+            "r mutably borrows a shared reference. You can replace *r, but direct assignment to **r is forbidden",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends"
             // D39/D57: retired; covered by the contract census (REL.C3,H1,R1,R2): "If h.r holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z"
             "z's resource is no longer immutably borrowed",
@@ -26164,7 +26164,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t1's resource is immutably borrowed by refs; t1 is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "refs holds a resource that immutably borrows t1's resource (refs isn't a reference itself)"
             // D39/D57: retired; optional (D41: unwind/panic-path notes are off by default): "A mutable reference is reborrowed through tr before indexing. It is stored in the indexed destination only if indexing succeeds. An out-of-bounds index panics before the store"
-            "If refs holds a mutable borrow affecting the data behind tr, that borrow ends here. It no longer restricts access to the data behind tr",
+            "If refs keeps a mutable borrow affecting the data behind tr live, that borrow ends here. It no longer restricts access to the data behind tr",
         ],
         must_not_contain: &[
             "t1's resource is immutably borrowed, and the reference is stored in a place that isn't drawn",
@@ -26864,10 +26864,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "On the Else / If path: This branch's value immutably borrows b; best holds it after the branches join.",
             // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to best takes place after the branches join. Immutable borrow from e to best"
             "On the 3 path: This branch's value immutably borrows e; best holds it after the branches join.",
-            "On paths where this shared borrow of a was made, it ends here. The borrow checker kept a borrowed because best could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
-            "On paths where this shared borrow of b was made, it ends here. The borrow checker kept b borrowed because best could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            "On paths where this shared borrow of a is still live, it ends here. The borrow checker kept a borrowed because best could refer to it. This borrow no longer restricts access to a" /* bkfix2 2, D78; neon1: ver20 earlier release */,
+            "On paths where this shared borrow of b is still live, it ends here. The borrow checker kept b borrowed because best could refer to it. This borrow no longer restricts access to b" /* bkfix2 2, D78; neon1: ver20 earlier release */,
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
-            "On paths where this shared borrow of e was made, it ends here. The borrow checker kept e borrowed because best could refer to it. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
+            "On paths where this shared borrow of e is still live, it ends here. The borrow checker kept e borrowed because best could refer to it. This borrow no longer restricts access to e. Ending the borrow doesn't move the resource" /* bkfix2 2, D78; neon1: ver20 earlier release */,
             // D57 (agg1): migrated; the fact is stated in current words; was "The assignment to m takes place after the branches join. Mutable borrow from t to m"
             "This branch's reference mutably borrows t; m holds it after the branches join",
             "The mutable borrow of s ends. The borrow checker kept s borrowed because m could refer to it. This borrow no longer restricts access to s" /* bkfix2 2, D78 */,
@@ -27459,8 +27459,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If h holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If h holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If h holds a borrow affecting d, that borrow ends here. It no longer restricts access to d"
-            "On paths where this shared borrow of a was made, it ends here. Rust tracks this loan through the reference that g can hold in Some. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
-            "On paths where this shared borrow of b was made, it ends here. Rust tracks this loan through the reference that g can hold in Some. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            "On paths where this shared borrow of a is still live, it ends here. Rust tracks this loan through the reference that g can hold in Some. This borrow no longer restricts access to a" /* bkfix2 2, D78; neon1: ver20 earlier release */,
+            "On paths where this shared borrow of b is still live, it ends here. Rust tracks this loan through the reference that g can hold in Some. This borrow no longer restricts access to b" /* bkfix2 2, D78; neon1: ver20 earlier release */,
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t.0 holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If t.0 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b"
             // D39/D57: retired; covered by the contract census (OWN.R1): "u.0 owns a value that can hold references (u.0 isn't a reference itself). u.0 holds a copyable value. The borrow checker keeps a and b borrowed while u.0 is in use"
@@ -29167,7 +29167,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
             "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
             "If r2 holds a shared borrow affecting a2, that borrow ends here. It no longer restricts access to a2. Ending the borrow doesn't move the resource",
-            "On paths where this shared borrow of a3 was made, it ends here. The borrow checker kept a3 borrowed because r3 could refer to it. This borrow no longer restricts access to a3. Ending the borrow doesn't move the resource" /* bkfix2 2, D78 */,
+            "On paths where this shared borrow of a3 is still live, it ends here. The borrow checker kept a3 borrowed because r3 could refer to it. This borrow no longer restricts access to a3. Ending the borrow doesn't move the resource" /* bkfix2 2, D78; neon1: ver20 earlier release */,
         ],
         must_not_contain: &[],
     },
@@ -30260,7 +30260,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "issue_1909_review_exits",
         must_contain: &[
             "t's resource is moved to the caller",
-            "b's resource is immutably borrowed by z; b is read-only while the borrow is live",
+            "On the path where the if body is skipped (its condition is false): b's resource is immutably borrowed by z; b is read-only while the borrow is live",
             "On the path where the if body is skipped (its condition is false): Immutable borrow from b to z, if the block ended with its last expression, &b",
         ],
         must_not_contain: &[
@@ -32379,7 +32379,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix8_one_line_dead_row",
         must_contain: &[
-            "If the function returns through the `return` at L11, s's resource is immutably borrowed by r; s is read-only while the borrow is live.",
+            "If the function returns through the `return` at L11, on the If path: s's resource is immutably borrowed by r; s is read-only while the borrow is live.",
             "Immutable borrow from s to _r",
         ],
         must_not_contain: &[

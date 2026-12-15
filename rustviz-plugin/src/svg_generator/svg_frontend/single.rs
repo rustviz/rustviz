@@ -4750,6 +4750,27 @@ fn end_why_holder(why: &crate::facts::draw_model::EndWhy) -> Option<String> {
 /// Such a holder neither "held" nor "uses" this borrow as a reference to the
 /// lender; only its lifetime covers the loan. `None` where the contents are
 /// unknown, or may be the lender, a caller's value or a constant.
+/// Whether `holder` is reassigned later on the same `row` strictly after
+/// `end.occurrence.at` (e.g. `r = pick(&a, &b, flag); read(r); r = &c; read(r);`).
+/// In that case the end-of-row contents reflect the *later* assignment, not
+/// what `holder` held when this borrow ended.
+fn holder_reassigned_later_same_row(
+    body: &SingleBody,
+    end: &crate::facts::draw_model::EndOccurrence,
+    holder: &crate::facts::PlaceId,
+    row: usize,
+) -> bool {
+    let Some(place) = body.model.place_at(holder) else { return false };
+    place.boundaries.iter().any(|b| {
+        b.row == row
+            && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint))
+            && body.model.boundary_pos(b).is_some_and(|at| {
+                at != end.occurrence.at.into()
+                    && body.model.exec_order.strictly_acyclic_reaches(end.occurrence.at, at)
+            })
+    })
+}
+
 fn holder_points_elsewhere(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, holder: &crate::facts::PlaceId, row: usize) -> Option<Vec<String>> {
     let Some(Lender::Column(Endpoint::Place(lender))) = &end.lender else { return None };
     // (txfix23 C046: a holder the facts prove reads this loan's reference
@@ -4757,6 +4778,7 @@ fn holder_points_elsewhere(body: &SingleBody, end: &crate::facts::draw_model::En
     // there; the row's contents below are those after a later store on the
     // same row.)
     if end.holders.iter().any(|h| h.place.id() == *holder && h.proven && !h.repointed_away) { return None; }
+    if holder_reassigned_later_same_row(body, end, holder, row) { return None; }
     let place = body.model.place_at(holder)?;
     let at = place.contents.keys().filter(|(_, r)| *r <= row).map(|(_, r)| *r).max()?;
     let mut names = BTreeSet::new();
@@ -4912,6 +4934,13 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             && end.why.iter().any(|w| matches!(w, EndWhy::Region(_))) => return None,
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.raw_slots.contains(&h.id().local) =>
             format!("The borrow checker tracks this borrow until the last use of the current reference in {} here.", shown_holder(&h.name)),
+        EndWhy::LastUse(h, _) | EndWhy::Named(h, _)
+            if holder_reassigned_later_same_row(body, end, &h.id(), row)
+                && !end.holders.iter().any(|eh| eh.place.id() == h.id() && eh.proven && !eh.repointed_away) =>
+        {
+            let holder = shown_holder(&h.name);
+            format!("This borrow ends at this use of {holder}, before {holder} is reassigned on this line.")
+        }
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) => match holder_points_elsewhere(body, end, &h.id(), row) {
             Some(targets) => {
                 let holder = shown_holder(&h.name);
@@ -7411,7 +7440,7 @@ fn arm_gives(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_m
     holds(last.2, last.1) != holds(source, entry)
 }
 
-fn stroke_cell<'a>(
+pub(super) fn stroke_cell<'a>(
     body: &SingleBody,
     table: &'a StateTable,
     place: &crate::facts::draw_model::PlaceModel,
@@ -8781,6 +8810,7 @@ fn stroke_loan_lines(
         if let Some(clause) = with.strip_prefix(title).and_then(|c| c.strip_prefix(". ")).filter(|c| !c.is_empty()) { lines.push(clause.to_owned()); }
     }
     let (mut lenders, mut named) = (Vec::new(), false);
+    if !title.contains("It holds no reference here") {
     for (row, cell) in &cells {
         // (rtfix1 F16: not a loan the borrow checker now keeps for other
         // holders only, where the lender's own cell names them, `found`
@@ -8817,6 +8847,7 @@ fn stroke_loan_lines(
             if title.contains(&shown) || place_lender && hm::names_place(title, lender) { named = true }
             else if !lenders.contains(&shown) { lenders.push(shown) }
         }
+    }
     }
     if !lenders.is_empty() {
         lines.push(hm::state_value_keeps_borrowed(rap.name(), &lenders, named));

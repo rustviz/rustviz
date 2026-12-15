@@ -144,6 +144,11 @@ pub(crate) struct Operands {
     pub(crate) mem_drop: BTreeSet<Location>,
     pub(crate) local_iter: BTreeSet<Location>,
     pub(crate) result_iter: BTreeSet<Location>,
+    /// Local calls whose MIR body does not derive its return value from any
+    /// reference argument (e.g. `Wrapped::deref_mut` or `produce` returning
+    /// `Box::leak`). A write through the returned reference must not claim to
+    /// write to the lender's data.
+    pub(crate) opaque_return_calls: BTreeSet<Location>,
     // Multiple formatting arguments can share an outer call and a
     // source span. Select each constructor by the actual tuple slot.
     format_pack: BTreeMap<Location, Local>,
@@ -231,14 +236,31 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             if func.const_fn_def().is_some_and(|(id, _)| tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)) {
                 out.mem_drop.insert(b.terminator_loc(block));
             }
-            if let Some((id, types)) = func.const_fn_def().filter(|(id,_)| tcx.is_lang_item(*id, rustc_hir::LangItem::IntoIterIntoIter)) {
+            if let Some((id, types)) = func.const_fn_def() {
                 let at = b.terminator_loc(block);
-                if types.type_at(0).peel_refs().ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result,d.did())) {
-                    out.result_iter.insert(at);
+                if tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter) {
+                    if types.type_at(0).peel_refs().ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result, d.did())) {
+                        out.result_iter.insert(at);
+                    }
+                    if rustc_middle::ty::Instance::try_resolve(tcx, b.typing_env(tcx), id, tcx.erase_and_anonymize_regions(types))
+                        .ok().flatten().is_some_and(|i| i.def_id().is_local()) {
+                        out.local_iter.insert(at);
+                    }
                 }
-                if rustc_middle::ty::Instance::try_resolve(tcx,b.typing_env(tcx),id,tcx.erase_and_anonymize_regions(types))
-                    .ok().flatten().is_some_and(|i| i.def_id().is_local()) {
-                    out.local_iter.insert(at);
+                if let Some(local_def) = rustc_middle::ty::Instance::try_resolve(
+                    tcx,
+                    b.typing_env(tcx),
+                    id,
+                    tcx.erase_and_anonymize_regions(types),
+                )
+                .ok()
+                .flatten()
+                .and_then(|i| i.def_id().as_local())
+                {
+                    let has_ref_arg = args.iter().any(|a| a.node.ty(b, tcx).is_ref());
+                    if has_ref_arg && !local_callee_flows_arg_to_return(tcx, local_def) {
+                        out.opaque_return_calls.insert(at);
+                    }
                 }
             }
             let mut e = Event {
@@ -563,5 +585,97 @@ impl Monitor for Trace<'_> {
         } else {
             Step::Continue(next)
         }
+    }
+}
+
+/// Returns `true` iff a local callee's MIR body has a value-flow path from any
+/// reference argument (`_1..=arg_count`) into `RETURN_PLACE` (`_0`).
+/// If `false` (e.g. `Wrapped::deref_mut` or `produce` returning `Box::leak`),
+/// the returned reference does not point into the argument despite the lifetime
+/// constraint in the signature.
+fn local_callee_flows_arg_to_return(tcx: TyCtxt<'_>, local_def: rustc_hir::def_id::LocalDefId) -> bool {
+    if !tcx.is_mir_available(local_def.to_def_id())
+        || !matches!(
+            tcx.def_kind(local_def),
+            rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn
+        )
+    {
+        return true;
+    }
+    let callee = &crate::portable::get_body_with_borrowck_facts(tcx, local_def).body;
+    let mut tainted: BTreeSet<Local> = BTreeSet::from([RETURN_PLACE]);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for bb in callee.basic_blocks.iter() {
+            for stmt in &bb.statements {
+                let StatementKind::Assign(a) = &stmt.kind else { continue };
+                if !tainted.contains(&a.0.local) {
+                    continue;
+                }
+                let mut add_op = |op: &Operand<'_>| {
+                    if let Some(p) = op.place() {
+                        if tainted.insert(p.local) {
+                            changed = true;
+                        }
+                    }
+                };
+                match &a.1 {
+                    Rvalue::Use(op) | Rvalue::Cast(_, op, _) => add_op(op),
+                    Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => {
+                        if tainted.insert(p.local) {
+                            changed = true;
+                        }
+                    }
+                    Rvalue::Aggregate(_, ops) => {
+                        for op in ops.iter() {
+                            add_op(op);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let TerminatorKind::Call { args, destination, .. } = &bb.terminator().kind {
+                if tainted.contains(&destination.local) {
+                    for arg in args {
+                        if let Some(p) = arg.node.place() {
+                            if tainted.insert(p.local) {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (1..=callee.arg_count).any(|i| {
+        let local = Local::from_usize(i);
+        callee.local_decls[local].ty.is_ref() && tainted.contains(&local)
+    })
+}
+
+impl Operands {
+    /// Whether `start`'s value-flow provenance passes through a local call in
+    /// `opaque_return_calls` (whose body does not derive its return from its
+    /// reference argument).
+    pub(crate) fn derived_through_opaque_call(&self, start: Local) -> bool {
+        let mut todo = vec![start];
+        let mut seen = BTreeSet::new();
+        while let Some(local) = todo.pop() {
+            if !seen.insert(local) {
+                continue;
+            }
+            for (&at, ev) in &self.events {
+                if ev.dest.as_ref().is_some_and(|d| d.local == local) {
+                    if self.opaque_return_calls.contains(&at) {
+                        return true;
+                    }
+                    for &(_, ref p, _, _) in &ev.inputs {
+                        todo.push(p.local);
+                    }
+                }
+            }
+        }
+        false
     }
 }

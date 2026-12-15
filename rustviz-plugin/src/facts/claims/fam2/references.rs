@@ -137,6 +137,7 @@ pub(crate) struct References {
 pub(crate) struct Replacement {
     pub source_loans: BTreeSet<Location>,
     pub other_pointer: Local,
+    pub slot_pointer: Local,
     pub call: Location,
     pub original_stable: bool,
     pub slot_stable: bool,
@@ -285,7 +286,12 @@ impl Operands {
                     continue;
                 };
                 if a.0.is_indirect() {
-                    if let Some(&slot) = pointers.get(&a.0.local) {
+                    let target_slot = pointers.get(&a.0.local).copied().or_else(|| {
+                        (a.0.projection.as_slice() == [ProjectionElem::Deref])
+                            .then(|| addresses.get(&a.0.local).copied())
+                            .flatten()
+                    });
+                    if let Some(slot) = target_slot {
                         if let Some(name) = b.var_debug_info.iter().find_map(|d| match d.value {
                             VarDebugInfoContents::Place(p) if p.as_local() == Some(a.0.local) => {
                                 Some(d.name)
@@ -714,7 +720,7 @@ impl Operands {
             p.projection.is_empty().then_some((at, p.local))
         };
         let (untouched, first_stable, other_pointer) = slot(other)?;
-        let (slot, second_stable, _) = slot(dest)?;
+        let (slot, second_stable, slot_pointer) = slot(dest)?;
         let (source_loans, src) = self.argument(tcx, b, argument(source)?, exposure)?;
         let q = src.local;
         let (issue, target) = direct(q)?;
@@ -730,6 +736,7 @@ impl Operands {
         Some(Replacement {
             source_loans,
             other_pointer,
+            slot_pointer,
             call,
             original_stable: first_stable,
             slot_stable: second_stable,

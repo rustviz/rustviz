@@ -303,12 +303,22 @@ pub(super) fn companions(record: &mut Value, next: &mut u32) {
     let Some([first]) = record["claims"].as_array().map(Vec::as_slice) else {
         return;
     };
-    if record["qualifier"] != ""
+    let qual = record["qualifier"].as_str().unwrap_or("");
+    let qual_ok = if qual.is_empty() {
+        first["stated"]["force"] == "Universal"
+            && first["stated"]["asserted"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+    } else {
+        !record["qualifier_range"].is_null()
+            && !record["text"].as_str().unwrap_or("").starts_with(qual)
+            && first["stated"]["force"] == "Conditional"
+            && first["stated"]["asserted"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+    };
+    if !qual_ok
         || record["range"].is_null()
-        || first["stated"]["force"] != "Universal"
-        || !first["stated"]["asserted"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
         || first["kind"] != "EventAtMark" && first["kind"] != "State"
     {
         return;

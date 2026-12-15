@@ -432,13 +432,23 @@ fn collapse_roles(notes: &mut Vec<Statement>) {
 
     let mut gone = vec![false; notes.len()];
     for members in sorted_groups {
-        let first = *members.iter().min().expect("members");
+        // Chronological order: if a Hold group includes GoesOutOfScope, place the
+        // merged bullet at the scope-exit position (max) so it never jumps ahead of
+        // a call's borrow-end (Book B16, Ver19 P84).
+        let has_scope_exit = members
+            .iter()
+            .any(|&m| matches!(notes[m].kind, StmtKind::GoesOutOfScope { .. }));
+        let anchor = if has_scope_exit {
+            *members.iter().max().expect("members")
+        } else {
+            *members.iter().min().expect("members")
+        };
         let mut combined: Vec<_> = members.iter().flat_map(|&m| notes[m].clauses.clone()).collect();
         if let Some(last) = combined.last_mut() {
             if !last.text.trim_end().ends_with(['.', '?', '!']) { last.text = format!("{}.", last.text.trim_end()); }
         }
-        notes[first].clauses = combined;
-        for &m in &members { if m != first { gone[m] = true; absorb_subsumed(notes, first, m); } }
+        notes[anchor].clauses = combined;
+        for &m in &members { if m != anchor { gone[m] = true; absorb_subsumed(notes, anchor, m); } }
     }
     let mut k = 0;
     notes.retain(|_| { let keep = !gone[k]; k += 1; keep });
@@ -543,8 +553,8 @@ mod tests {
             format!("• On the {some} path: Copy from the payload to {t}."),
             format!("• {t} is immutably borrowed by {p}; {t} is read-only while the borrow is live."),
             format!("• {t}'s immutable borrow ends; this is the borrow of {v}."),
-            format!("• This is the last use of this reference in {t} on this path. {t} goes out of scope."),
             format!("• {t} is no longer immutably borrowed. This borrow ends when {p} returns."),
+            format!("• This is the last use of this reference in {t} on this path. {t} goes out of scope."),
         ]);
     }
 

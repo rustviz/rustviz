@@ -850,6 +850,11 @@ pub(crate) struct EndOccurrence {
     /// Some predecessor leaves the borrowck scope before this join.
     #[serde(skip)]
     pub ended_earlier: bool,
+    /// A normal path from `info.issue` to this release leaves `info.trace.live`
+    /// before reaching this release (without re-issuing). On such paths, saying
+    /// "where this borrow was made" is false; say "where it is still live".
+    #[serde(skip)]
+    pub released_after_issue: bool,
     /// The issuing arm and the asserted end are incompatible.
     #[serde(skip)]
     pub excluded_issue: bool,
@@ -886,6 +891,38 @@ fn earlier_end(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<r
             if matches!(body[pred].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
                 | TerminatorKind::FalseUnwind { real_target, .. } if real_target != end.block) { continue; }
             todo.push(body.terminator_loc(pred));
+        }
+    }
+    false
+}
+
+/// Forward reachability from `info.issue` to `at`: true iff some normal path
+/// issues the loan, leaves `info.trace.live` on an intervening point, and
+/// reaches `at` without re-issuing the loan.
+fn released_after_issue(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
+    if info.source != LoanSource::Borrow || info.trace.live.is_empty() { return false; }
+    let Some(issue) = info.issue else { return false };
+    let mut todo = vec![(issue.block, issue.statement_index + 1, false)];
+    let mut seen = BTreeSet::new();
+    while let Some((bb, start_stmt, mut expired)) = todo.pop() {
+        if !seen.insert((bb, start_stmt, expired)) { continue; }
+        let last_stmt = body[bb].statements.len();
+        for stmt_idx in start_stmt..=last_stmt {
+            let loc = Location { block: bb, statement_index: stmt_idx };
+            if loc == at && expired {
+                return true;
+            }
+            if loc == issue {
+                expired = false;
+            } else if !info.trace.live.contains(&loc) {
+                expired = true;
+            }
+        }
+        for succ in body[bb].terminator().successors() {
+            if !runs.contains(&succ) || body[succ].is_cleanup { continue; }
+            if matches!(body[bb].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+                | TerminatorKind::FalseUnwind { real_target, .. } if real_target != succ) { continue; }
+            todo.push((succ, 0, expired));
         }
     }
     false
@@ -1945,6 +1982,7 @@ pub(super) fn resolve<'tcx>(
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
         ended_earlier: earlier_end(body, info, at, runs),
+        released_after_issue: released_after_issue(body, info, at, runs),
         excluded_issue: info.issue.and_then(|issue| opposite_retest(body, issue, ev.occurrence)).unwrap_or(false),
         pending_argument: info.issue.is_some_and(|issue| pending_argument(body, issue, at)),
         empty_at_entry: if info.source == LoanSource::Untracked {

@@ -205,17 +205,30 @@ pub(crate) fn relations(template: &str, text: &str, x: &str) -> &'static [Relati
         }
         "borrow.origin" => {
             for noun in ["value", "resource"] {
-                let Some(by) = t.strip_prefix(&format!(
+                if let Some(by) = t.strip_prefix(&format!(
                     "The {noun} {x} points to is immutably borrowed by "
-                )) else {
-                    continue;
-                };
-                if coverage::name(by)
-                    || by
-                        .strip_suffix(&format!(" through {x}"))
-                        .is_some_and(coverage::name)
+                )) {
+                    if coverage::name(by)
+                        || by
+                            .strip_suffix(&format!(" through {x}"))
+                            .is_some_and(coverage::name)
+                    {
+                        return &[Through, Method];
+                    }
+                }
+                if let Some(by) = t
+                    .strip_prefix(&format!(
+                        "The {noun} {x} points to is mutably borrowed by "
+                    ))
+                    .and_then(|s| {
+                        s.strip_suffix(&format!(
+                            " through {x}; {x} can't be used while the borrow is live"
+                        ))
+                    })
                 {
-                    return &[Through, Method];
+                    if coverage::name(by) {
+                        return &[Through, Method, Restriction];
+                    }
                 }
             }
             let Some((lend, restriction)) = t.split_once("; ") else {
@@ -545,9 +558,17 @@ pub(super) fn bundle(r: &surface::Record, slot: &str) -> bool {
         return false;
     }
     let needs = relations(&source.template, &r.text, slot);
+    let qual_ok = if r.qualifier.is_empty() {
+        source.stated.force == "Universal" && source.stated.asserted.is_empty()
+    } else {
+        r.qualifier_range.is_some()
+            && !r.text.starts_with(&r.qualifier)
+            && source.stated.force == "Conditional"
+            && !source.stated.asserted.is_empty()
+    };
     !needs.is_empty()
         && needs.len() == others.len()
-        && r.qualifier.is_empty()
+        && qual_ok
         && r.slots
             .as_ref()
             .is_some_and(|slots| slots.iter().all(|s| s.text == slot))
@@ -566,7 +587,7 @@ pub(super) fn bundle(r: &surface::Record, slot: &str) -> bool {
                 && c.kind == source.kind
                 && c.window == source.window
                 && c.view == source.view
-                && c.stated.force == "Universal"
-                && c.stated.asserted.is_empty()
+                && c.stated.force == source.stated.force
+                && c.stated.asserted == source.stated.asserted
         })
 }

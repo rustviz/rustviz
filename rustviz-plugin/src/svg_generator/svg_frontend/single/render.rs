@@ -1134,7 +1134,10 @@ fn qualify_and_record_boundary_dot<'a>(
     let same_holders = |a: &BTreeSet<usize>, b: &BTreeSet<usize>| holders(a).is_some() && holders(a) == holders(b);
     metas.resize(lines.len(), LineMeta::default());
     for ((l, key), meta) in lines.into_iter().zip(keys).zip(metas) {
-        let loans: BTreeSet<usize> = key.filter(|_| l.contains("borrow")).into_iter().flat_map(|(x, y, phase)|
+        let remaining_keep = key.is_some_and(|(_, _, phase)| phase == 1)
+            && l.starts_with("The borrow checker keeps ")
+            && l.ends_with(" is in use.");
+        let loans: BTreeSet<usize> = key.filter(|_| l.contains("borrow") && !remaining_keep).into_iter().flat_map(|(x, y, phase)|
             body.model.effect_ids.iter().filter(move |(id, _)| body.model.exec_key(id.occurrence.at) == (x, y)
                 && match phase {
                     0 => id.role == crate::facts::draw_model::EffectKind::Borrow,
@@ -1404,7 +1407,9 @@ fn attach_column_returns_and_release_notes(
             clauses
         } else {
             vec![
-                Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
+                Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths && body.model.ends[i].released_after_issue) {
+                    format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it is still live, so that loan no longer restricts access.")
+                } else if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
                     format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it was made, so that loan no longer restricts access.")
                 } else {
                     format!("{whose}{kind} borrow of {target}{site} ends, so that loan no longer restricts access.")
@@ -1758,6 +1763,7 @@ fn attach_column_writes_and_owner_notes(
             && (body.flow.defs(write.local).nth(1).is_some()
                 || lenders.keys().any(|p| body.flow.defs(p.local).nth(1).is_some()));
         let writer_only=stale_candidates || lenders.len()==1 && (body.item_constructors.get(&write.local).is_some_and(|a|body.flow.local_iter.contains(a))
+            || body.flow.derived_through_opaque_call(write.local)
             || body.flow.repointed(&body.model,write.local,own.place.local,write.site.at));
         let target = write.target_local.filter(|l| write.update && !write.through_stored_reference && write.whole_referent
             && lenders.len() > 1 && lenders.contains_key(&PlaceId::local(*l)));

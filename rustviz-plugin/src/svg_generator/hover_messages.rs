@@ -467,7 +467,7 @@ pub fn arrow_rc_call(fn_name: &String, to_name: &String, call: RcCall) -> String
     let (fn_fmt, to_fmt) = (styled_name_html(fn_name), styled_name_html(to_name));
     match call {
         RcCall::Clone(k) if k.is_weak() => format!(
-            "{0} makes another Weak pointing to the same value (the payload isn't copied), now owned by {1}",
+            "{0} clones the weak handle without copying the payload, now owned by {1}",
             fn_fmt, to_fmt),
         RcCall::Clone(k) => format!(
             "{0} makes another {1} to the same value (the payload isn't copied), now owned by {2}",
@@ -4469,11 +4469,13 @@ pub(crate) enum ReleaseLink {
 /// &string2)`): the borrow checker kept each borrowed until the holder's
 /// last use. This is a restriction on the lender, not proof of which
 /// reference reached the holder at run time.
-pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool, link: ReleaseLink) -> String {
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, still_live: bool, downgraded: bool, link: ReleaseLink) -> String {
     // (`lender` is the place as words, already styled.)
     let holder = styled_name_html(holder);
     let end = if downgraded {
         format!("On paths where {holder}'s shared reference relies on the mutable borrow of {lender}, that borrow ends here")
+    } else if conditional && still_live {
+        format!("On paths where this {kind} borrow of {lender} is still live, it ends here")
     } else if conditional {
         format!("On paths where this {kind} borrow of {lender} was made, it ends here")
     } else {
@@ -4544,7 +4546,24 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy,
         }
     }
     let borrow = kind.map_or_else(|| "borrow".to_string(), |kind| format!("{kind} borrow"));
-    let mut title = format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}");
+    let downgraded_holder = kind == Some("mutable")
+        && !from.extract_rap().is_some_and(|r| r.is_mutref())
+        && loan.is_some_and(|l| {
+            let mut_store = from_places.iter().any(|p| {
+                l.holder_stores.iter().any(|s| {
+                    s.place.local == p.local.index() && s.kind == crate::facts::FactBorrowKind::Mut
+                })
+            });
+            !mut_store
+                && !from_places
+                    .iter()
+                    .any(|p| l.direct_holders.iter().any(|h| h.local == p.local))
+        });
+    let mut title = if downgraded_holder {
+        format!("If {holder} keeps a {borrow} affecting {place} live, that borrow ends here. It no longer restricts access to {place}")
+    } else {
+        format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}")
+    };
     // (lfQ, 1888: a reference slot's possible end states only the slot's
     // restriction. The slot's reference was never moved into the holder,
     // and the movement clause is per-kind boilerplate (teaching contract §2).)

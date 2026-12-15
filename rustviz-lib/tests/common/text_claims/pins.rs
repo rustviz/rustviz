@@ -468,7 +468,9 @@ fn fam1b_callee_can_retarget() {
 #[test]
 fn fam1b_conditional_capture() {
     // bb6 has a normal route through bb10 bypassing _11 = &mut _1
-    // and _10 = {closure ...} in bb8. Option::as_ref preserves Some.
+    // and _10 = {closure ...} in bb8. Static semantics must NOT decide from
+    // `let o = Some(1)` that the None bypass cannot run: an unqualified
+    // universal claim must not pass (matching the parameter case below).
     let src = include_str!("../../../../rustviz-plugin/tests/closure_in_one_line_arm_1420.rs");
     let v = loan_record(
         7,
@@ -485,7 +487,7 @@ fn fam1b_conditional_capture() {
     );
     let result = run(src, &v, &panel(&v)).unwrap();
     let count = &result.counts["borrow.origin"];
-    assert_eq!((count.tested, count.failed), (1, 0), "{:?}", count.skips);
+    assert_eq!((count.tested, count.failed), (0, 0), "{:?}", count.skips);
 
     // Retain the bypass check with an actual Option argument. None
     // takes bb0 -> bb4 and skips _6 = &mut _2 at bb2[4].
@@ -1874,6 +1876,128 @@ fn cov3c_drop_flag_is_place_specific() {
             c.validate(&obs, &r.kind)?;
             let verdict = evaluate(&graph, c, &obs, &r, &slot);
             assert_eq!(matches!(verdict, Verdict::Pass(_)), pass, "{slot} {words} {verdict:?}");
+            Ok(())
+        }).unwrap();
+    }
+}
+
+// Ver20 checker soundness pin: when a loan is issued and released on an earlier
+// arm before a later join release, "was made" MUST fail ("loan expired before
+// join") while "is still live" passes.
+#[test]
+fn neon1_was_made_vs_still_live_oracle_soundness() {
+    let src = include_str!("../../../../rustviz-plugin/tests/assign_branch_keeps_ref_1430.rs");
+    let bodies = holders::nll_bodies(src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == "main").unwrap();
+    let graph = paths::Graph::new(b, &bodies);
+    let m = &b.mir;
+    let (&a_local, _) = m.names.iter().find(|(_, n)| *n == "a").unwrap();
+    let (&loan_id, loan) = b.borrows.iter().find(|(_, l)| l.base == Some(a_local)).unwrap();
+    let region = &b.regions[&loan.region];
+    // Find the later join exit edge where the loan drops out of scope after
+    // another path already released it (max block id is the post-join exit).
+    let (&end_loc, to_loc) = b
+        .succ
+        .iter()
+        .filter_map(|(from, succs)| {
+            (from.0 != loan.at.0 && region.contains(from))
+                .then(|| succs.iter().find(|s| !region.contains(s)).map(|&to| (from, to)))
+                .flatten()
+        })
+        .max_by_key(|(from, _)| *from)
+        .unwrap();
+    let witness = format!(
+        "Edge(bb{}[{}], bb{}[{}])",
+        end_loc.0, end_loc.1, to_loc.0, to_loc.1
+    );
+    let issue = format!("bb{}[{}]", loan.at.0, loan.at.1);
+    for (phrase, expect_pass, expect_fail) in [
+        ("On paths where this shared borrow of a is still live, it ends here; that loan no longer restricts access.", true, false),
+        ("On paths where this shared borrow of a was made, it ends here; that loan no longer restricts access.", false, true),
+    ] {
+        let mut v = record(m.id.unwrap(), &m.function, a_local, "a", "bb0[0]", "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(phrase);
+        r["range"] = json!([0, phrase.len()]);
+        let c = &mut r["claims"][0];
+        c["family"] = json!("Borrow");
+        c["template"] = json!("borrow.end");
+        c["predicate"] = json!("Borrow(End)");
+        c["witness"] = json!(witness);
+        c["marks"] = json!(["DotEffect(SiteId(1))"]);
+        c["subject"]["loan"] = json!(loan_id);
+        c["subject"]["origin"] = json!({"local": a_local, "projection": []});
+        c["subject"]["issue"] = json!(issue);
+        c["audit"] = json!("unassessed");
+        c["selected"] = json!([]);
+        c["support"]["atoms"] = json!([]);
+        c["support"]["yes"] = json!([]);
+        c["evidence"] = json!([]);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph, c, &obs, &r, "a");
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), expect_pass, "{phrase}: {verdict:?}");
+            assert_eq!(matches!(verdict, Verdict::Fail(_)), expect_fail, "{phrase}: {verdict:?}");
+            Ok(())
+        }).unwrap();
+    }
+}
+
+// Step 5 soundness pin: a qualified binding.install range passes with
+// complete=true ONLY under the true branch qualifier and fails/skips if flipped
+// to the opposite branch.
+#[test]
+fn neon1_qualified_binding_rejects_opposite_arm() {
+    let src = r#"
+fn demo(flag: bool) -> i32 {
+    let mut x = 0;
+    if flag {
+        x = 1;
+    } else {
+        x = 2;
+    }
+    x
+}
+"#;
+    let bodies = holders::nll_bodies(src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == "demo").unwrap();
+    let graph = paths::Graph::new(b, &bodies);
+    let m = &b.mir;
+    let (&x_local, _) = m.names.iter().find(|(_, n)| *n == "x").unwrap();
+    // Find the store `x = const 1_i32;` inside the `if` arm.
+    let (&at, _) = m
+        .steps
+        .iter()
+        .find(|(_, s)| s.defs.contains(&x_local) && s.stmt.contains("const 1_i32"))
+        .unwrap();
+    let loc_s = format!("bb{}[{}]", at.0, at.1);
+    for (qual, expect_pass) in [("On the If path", true), ("On the Else path", false)] {
+        let body_text = "x is assigned a new value.";
+        let mut v = record(m.id.unwrap(), &m.function, x_local, "x", &loc_s, "yes");
+        {
+            let r = &mut v["records"][0];
+            r["text"] = json!(body_text);
+            let c = &mut r["claims"][0];
+            c["family"] = json!("State");
+            c["template"] = json!("binding.install");
+            c["predicate"] = json!("State(Install)");
+            c["witness"] = json!(format!("Point(AfterNormal({loc_s}))"));
+            c["marks"] = json!([format!("Operand({loc_s})")]);
+            c["audit"] = json!("unassessed");
+            c["selected"] = json!([]);
+            c["support"]["atoms"] = json!([]);
+            c["support"]["yes"] = json!([]);
+            c["evidence"] = json!([]);
+        }
+        restrict(&mut v, qual);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph, c, &obs, &r, "x");
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), expect_pass, "{qual}: {verdict:?}");
             Ok(())
         }).unwrap();
     }

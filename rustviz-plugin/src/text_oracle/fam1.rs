@@ -139,12 +139,18 @@ fn sibling_origins(g: &Graph<'_>, issue: Loc) -> BTreeSet<Loc> {
 struct Release<'a> {
     holder: Option<&'a str>,
     borrow: &'a str,
+    was_made: bool,
 }
 
 impl<'a> Release<'a> {
     fn parse(text: &'a str) -> Option<Self> {
-        if let Some(head) =
-            text.strip_suffix(" ends here on the paths where it was made, so that loan no longer restricts access")
+        if let Some((head, was_made)) = text
+            .strip_suffix(" ends here on the paths where it was made, so that loan no longer restricts access")
+            .map(|h| (h, true))
+            .or_else(|| {
+                text.strip_suffix(" ends here on the paths where it is still live, so that loan no longer restricts access")
+                    .map(|h| (h, false))
+            })
         {
             let (holder, borrow) = match head.split_once("'s ") {
                 Some((h, b)) => (Some(h), b),
@@ -156,7 +162,7 @@ impl<'a> Release<'a> {
                         .or_else(|| head.strip_prefix("this "))?,
                 ),
             };
-            return Some(Self { holder, borrow });
+            return Some(Self { holder, borrow, was_made });
         }
         if let Some(head) = text
             .strip_prefix("On the paths that gave ")
@@ -166,6 +172,7 @@ impl<'a> Release<'a> {
             return Some(Self {
                 holder: Some(h),
                 borrow,
+                was_made: true,
             });
         }
         if let Some(head) = text
@@ -177,6 +184,7 @@ impl<'a> Release<'a> {
             return Some(Self {
                 holder: Some(h),
                 borrow,
+                was_made: false,
             });
         }
         let condition = text.strip_prefix("On paths where ")?;
@@ -185,13 +193,20 @@ impl<'a> Release<'a> {
             return Some(Self {
                 holder: Some(h),
                 borrow: borrow.strip_prefix("an ").or_else(|| borrow.strip_prefix("a "))?,
+                was_made: false,
             });
         }
         if let Some(head) = condition.strip_prefix("this ") {
-            let borrow = head
+            let (borrow, was_made) = head
                 .strip_suffix(" was made, it ends here; that loan no longer restricts access")
-                .or_else(|| head.strip_suffix(" was made, it ends here"))?;
-            return Some(Self { holder: None, borrow });
+                .or_else(|| head.strip_suffix(" was made, it ends here"))
+                .map(|b| (b, true))
+                .or_else(|| {
+                    head.strip_suffix(" is still live, it ends here; that loan no longer restricts access")
+                        .or_else(|| head.strip_suffix(" is still live, it ends here"))
+                        .map(|b| (b, false))
+                })?;
+            return Some(Self { holder: None, borrow, was_made });
         }
         if let Some((h, tail)) = condition.split_once(" holds this ") {
             let (borrow, when) = tail.split_once(", it ends ")?;
@@ -205,6 +220,7 @@ impl<'a> Release<'a> {
                 return Some(Self {
                     holder: Some(h),
                     borrow,
+                    was_made: false,
                 });
             }
         }
@@ -215,6 +231,7 @@ impl<'a> Release<'a> {
         borrow.starts_with("mutable borrow of ").then_some(Self {
             holder: Some(h),
             borrow,
+            was_made: false,
         })
     }
 
@@ -945,59 +962,11 @@ fn reserved_field(g: &Graph<'_>, base: u32, o: &Obs, text: &str) -> Option<Verdi
     None
 }
 
-// A direct Option::as_ref preserves the tag. Prove the whole chain
-// in one block, then follow Some through rustc's false-edge shim to
-// the unique closure store. Do not infer a tag from an arbitrary call.
-fn some_capture(g: &Graph<'_>, issue: Loc, base: u32, text: &str) -> Option<String> {
-    let m = &g.b.mir;
-    let source = &m.steps[&issue];
-    let capture = m.steps.get(&(issue.0, issue.1 + 1))?;
-    if operand(source, "Borrow") != Some(base)
-        || !capture.stmt.contains(" = {closure@")
-        || operand(capture, "Move")? != operand(source, "Store")?
-    {
-        return None;
-    }
-    let noun = if m.bindings.get(&base)?.resource { "resource" } else { "value" };
-    let name = m.names.get(&base)?;
-    let closure = m.names.get(&operand(capture, "Store")?)?;
-    if text
-        != format!("{name}'s {noun} is mutably borrowed by {closure}; {name} can't be used while the borrow is live.")
-    {
-        return None;
-    }
-    let shim = predecessor(g, issue.0)?;
-    let switch = predecessor(g, shim.0)?;
-    let sw = g.switches.get(&switch)?;
-    if !sw.option || sw.target(1)? != shim.0 || g.edges[&shim.0].1.as_slice() != [(issue.0, 0)] {
-        return None;
-    }
-    let tag = m.steps.get(&(switch.0, switch.1.checked_sub(1)?))?;
-    let call = predecessor(g, switch.0)?;
-    let convert = &m.steps[&call];
-    if !convert.stmt.contains(" = std::option::Option::<")
-        || !convert.stmt.contains(">::as_ref(")
-        || operand(convert, "Call")? != operand(tag, "Inspect")?
-    {
-        return None;
-    }
-    let borrow = m.steps.get(&(call.0, call.1.checked_sub(1)?))?;
-    if operand(convert, "Move")? != operand(borrow, "Store")? {
-        return None;
-    }
-    let input = operand(borrow, "SharedBorrow")?;
-    let (_, init) = m
-        .steps
-        .range((call.0, 0)..call)
-        .rev()
-        .find(|(_, s)| s.defs.contains(&input))?;
-    if init.flag != "aggregate" || init.value != Some(1) || !init.stmt.contains(" = std::option::Option::<") {
-        return None;
-    }
-    Some(format!(
-        "{} -> {} -> {} -> {}",
-        init.stmt, convert.stmt, source.stmt, capture.stmt
-    ))
+// Static semantics: never prove an unqualified capture from an Option
+// constructor tag (e.g. `Some(1)` vs `None`). Capture inside a pattern arm
+// must be qualified on the pattern edge.
+fn some_capture(_g: &Graph<'_>, _issue: Loc, _base: u32, _text: &str) -> Option<String> {
+    None
 }
 
 // Only certify a projected stop when even the entire enclosing
@@ -1978,6 +1947,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 Release {
                     holder: Some(h),
                     borrow,
+                    was_made: false,
                 }
                 .matches(b, k, base)
             });
@@ -2357,7 +2327,12 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                             // Require an independent NLL boundary proof.
                             "guard not taken"
                         }
-                        "borrow.end" if scoped_end && v.issued && !live_before => "loan expired before join",
+                        "borrow.end" if (scoped_end || guard.is_some_and(|g| g.was_made)) && v.issued && !live_before => {
+                            "loan expired before join"
+                        }
+                        "borrow.end" if guard.is_some_and(|g| !g.was_made) && v.issued && !live_before => {
+                            "guard not taken"
+                        }
                         "borrow.end" if until && !v.used => return Skip("tracking without read"),
                         "borrow.end" if call_end && before_call && v.issued => "coercion loan ended before call",
                         _ if holder && v.escaped => return Skip("possible callee retarget through &mut"),

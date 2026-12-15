@@ -401,6 +401,40 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
                 ))
             .then_some(())
         }
-        Flow::PassedByRef { .. } | Flow::Replaced { .. } | Flow::Called { .. } => Some(()),
+        Flow::Called { callee } => {
+            if t.contains("An early exit skips the call") {
+                return Some(());
+            }
+            let n = root()?;
+            if t != format!("{n} is called here") {
+                return None;
+            }
+            let s = m.steps.get(callee)?;
+            let closure_call = (s.operation.ends_with("::Fn::call")
+                || s.operation.ends_with("::FnMut::call_mut")
+                || s.operation.ends_with("::FnOnce::call_once"))
+                && s.inputs.first().is_some_and(|a| {
+                    a.path == "_"
+                        && (a.local == q.root
+                            || m.derived.iter().any(|&(l, p)| {
+                                l == a.local
+                                    && m.steps.get(&p).is_some_and(|r| {
+                                        r.operation == "ref"
+                                            && matches!(r.inputs.as_slice(), [i] if i.local == q.root && i.path == "_")
+                                    })
+                            })
+                            || m.steps.values().any(|r| {
+                                matches!(r.operation.as_str(), "use" | "ref")
+                                    && r.dest.as_ref().is_some_and(|(d, p, _)| *d == a.local && p == "_")
+                                    && matches!(r.inputs.as_slice(), [i] if i.local == q.root && i.path == "_")
+                            }))
+                });
+            let fn_ptr_call = s.operation == "call:"
+                && s.operands
+                    .iter()
+                    .any(|(l, role, _)| *l == q.root && matches!(role.as_str(), "Copy" | "Move"));
+            (closure_call || fn_ptr_call).then_some(())
+        }
+        Flow::PassedByRef { .. } | Flow::Replaced { .. } => Some(()),
     }
 }

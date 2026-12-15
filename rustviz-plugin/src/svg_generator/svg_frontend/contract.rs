@@ -1150,10 +1150,23 @@ fn stroke(
                     else { "moved" };
                 m.required.push(req("OWN.C3", kind, "maybe_why", &[why]));
             }
-            let ls = lenders(ctx, &cell.holds);
-            if !ls.is_empty() {
-                let args: Vec<&str> = ls.iter().map(String::as_str).collect();
-                m.required.push(req("OWN.C4", kind, "names_all", &args));
+            let source = ctx.place.plan.lanes.get(leg).and_then(|lp| {
+                lp.spans.iter().find(|sp| sp.from == row && sp.to == source_end)
+                    .or_else(|| lp.spans.iter().find(|sp| sp.from <= row && row < sp.to))
+                    .map(|sp| &sp.leg)
+            });
+            let lane_of = |l: &Leg, r: usize| crate::facts::draw_model::lane_of(&ctx.place.plan.branches, l, r, true);
+            let span_empty = super::stroke_cell(
+                ctx.body, ctx.table, ctx.place, leg, row, state, &lane_of, source, false, false,
+            )
+            .and_then(|c| c.cell.ok())
+            .is_some_and(|c| matches!(c.occupancy, crate::facts::semantics::Occupancy::Empty));
+            if !matches!(cell.occupancy, crate::facts::semantics::Occupancy::Empty) && !span_empty {
+                let ls = lenders(ctx, &cell.holds);
+                if !ls.is_empty() {
+                    let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+                    m.required.push(req("OWN.C4", kind, "names_all", &args));
+                }
             }
         }
         if u == "partial" { m.forbidden.push(req("OWN.F1", kind, "owner_word", &[&var])); }
