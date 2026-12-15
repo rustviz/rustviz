@@ -109,7 +109,7 @@ fn visible(html: &str) -> String {
     out.push_str(rest);
     decode(&out)
 }
-fn raw(s: &str) -> String {
+pub(super) fn raw(s: &str) -> String {
     visible(&decode(s))
 }
 type Range = [usize; 2];
@@ -277,6 +277,7 @@ impl Inventory {
         let mut ordinal = 0;
         let mut next_point = u32::MAX;
         let mut next_binding = u32::MAX / 2;
+        let forks = crate::text_oracle::Forks::new(&doc);
         for node in doc.descendants().filter(|n| n.is_element()) {
             let carrier = node.attribute("data-tooltip-text");
             let mut ids = vec![];
@@ -418,6 +419,13 @@ impl Inventory {
                             } else {
                                 rest.starts_with(" to ") || rest.starts_with(" into ")
                             };
+                            // Keep both arguments in a single sentence. The
+                            // checker must establish this exact destination.
+                            if fragment == &source && a == 0 && rest.starts_with(" to ")
+                                && kind == rv_attrs::ARROW && qualifier.is_empty()
+                            {
+                                return Some([a, text.len()]);
+                            }
                             valid.then_some([a, b])
                         });
                         found
@@ -508,7 +516,7 @@ impl Inventory {
                     record["kind"] = json!(kind);
                     record["ordinal"] = json!(ordinal);
                     record["clause"] = json!(index);
-                    checker.check(record);
+                    checker.check_at(record, Some((&forks, node)));
                 }
                 let mut changes=Vec::new();
                 let changed = gate::apply(computed.as_deref().unwrap_or(&svg[attr.clone()]), &mut records, &mut changes, checker);

@@ -66,10 +66,14 @@ pub(super) fn bind(
                 };
                 before
             }
+            Binding::Consume(_) if text.starts_with("Part of ") => "Part of ",
             Binding::Last(..) if text.starts_with("This is the last use of this reference in ") => {
                 "This is the last use of this reference in "
             }
             Binding::Last(..) => "This is the last use of this value in ",
+            Binding::Drop(..) if text.starts_with("On this path, any initialized value still held by ") => {
+                "On this path, any initialized value still held by "
+            }
             Binding::Format(_) => "A shared reference to ",
             Binding::Join(..) => "On every path that reaches this point, ",
             _ => "",
@@ -85,6 +89,7 @@ pub(super) fn bind(
         let mut subject = json!({"binding":local});
         if let Binding::Install(_, path)
         | Binding::Join(_, path)
+        | Binding::Fork(_, path)
         | Binding::Scope(_, path)
         | Binding::Drop(_, path)
         | Binding::Holds { fields: path, .. } = &binding
@@ -124,6 +129,18 @@ pub(super) fn bind(
             ),
             Binding::Install(at, _) => point("binding.install", "Install", "EventAtMark", "AfterNormal", at),
             Binding::Join(at, _) => point("binding.join", "Join", "State", "Before", at),
+            Binding::Fork(branch, _) => {
+                let mut exits = f.switches.iter().filter(|e|
+                    e.branch.map(crate::facts::draw_model::branch_key) == Some(branch));
+                let (Some(a), Some(b), None) = (exits.next(), exits.next(), exits.next()) else { continue };
+                if a.edge.switch != b.edge.switch || a.edge.successor == b.edge.successor
+                    || !matches!((a.arm, b.arm), (Some(0), Some(1)) | (Some(1), Some(0))) {
+                    continue;
+                }
+                subject["fork"] = json!(branch.0);
+                point("binding.fork", "Fork", "EventAtMark", "At", a.edge.switch)
+            }
+            Binding::Consume(at) => point("binding.consume", "Consume", "EventAtMark", "At", at),
             Binding::Format(at) => point("binding.format", "Format", "EventAtMark", "At", at),
             Binding::Last(at, issue) => {
                 if let Some(issue) = issue {
@@ -184,6 +201,7 @@ pub(super) fn bind(
             "binding.scope" => ("Drop", "Drop(ScopeEnd)".to_owned()),
             "binding.drop" if !subject["fields"].is_null() => ("Drop", "Drop(Field)".to_owned()),
             "binding.drop" => ("Drop", "Drop(Whole)".to_owned()),
+            "binding.consume" => ("Transfer", "Transfer(Consume)".to_owned()),
             "binding.format" => ("Transfer", "Transfer(Format)".to_owned()),
             _ => ("State", format!("State({predicate})")),
         };

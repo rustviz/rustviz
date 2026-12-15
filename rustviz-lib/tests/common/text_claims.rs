@@ -121,7 +121,7 @@ pub fn check(name: &str, src: &str, side: &Value, code: &str, timeline: &str) ->
             };
             if let Some(cache) = &cache {
                 let target = if status=="pass" && r.destination.is_some() {
-                    b.and_then(|b|paths::movement_target(&b.mir,c,&obs,&slot.text,&r))
+                    graphs.get(&c.body).and_then(|g|paths::movement_target(g,c,&obs,&slot.text,&r))
                 } else {None};
                 run.ledger.push(serde_json::json!({"name":name,"target":r.target,"complete":r.complete||target.is_some(),"relation":target,"cache":cache,"compiler":b.map(|x|&x.mir.function),"ordinal":r.ordinal,"row":r.row,"clause":r.clause,"id":c.id,"template":c.template,"function":c.function,"subject":c.subject.binding,"flow":c.subject.flow,"loan":c.subject.loan,"issue":c.subject.issue,"origin":c.subject.origin,"range":r.range,"qualifier":r.qualifier,"text":r.text,"old":c.computed.as_ref().map(|v|&v.old),"status":status,"why":why,"witness":c.witness}));
             }

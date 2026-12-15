@@ -112,7 +112,9 @@ impl Body {
                 },
             );
         }
-        if !b.borrows.is_empty() {
+        let needed: BTreeSet<_> = b.borrows.values().map(|x| x.region)
+            .chain(b.mir.steps.values().filter_map(typed::Step::shared_region)).collect();
+        if !needed.is_empty() {
             let opts = &tcx.sess.opts.unstable_opts;
             if opts.dump_mir.as_deref() != Some("nll") {
                 return None;
@@ -126,7 +128,6 @@ impl Body {
                 .ok()?;
             let (_, rest) = dump.split_once("| Inferred Region Values")?;
             let (values, constraints) = rest.split_once("| Inference Constraints")?;
-            let needed: BTreeSet<_> = b.borrows.values().map(|x| x.region).collect();
             for line in values.lines().filter_map(|s| s.strip_prefix("| '?")) {
                 let (r, rest) = line.split_once(' ')?;
                 let r = r.parse().ok()?;

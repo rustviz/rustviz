@@ -9,6 +9,9 @@ pub(super) fn monitors_initialization(c: &Claim) -> bool {
     )
 }
 
+/// Drop and field-drop claims describe modeled normal completion. In
+/// particular they assume earlier destructors return normally. A destructor
+/// that calls process::exit can prevent a later field from being dropped.
 pub(super) fn judge(
     g: &Graph<'_>,
     c: &Claim,
@@ -31,6 +34,7 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             "binding.holds"
                 | "binding.lent"
                 | "binding.install"
+                | "binding.fork"
                 | "binding.join"
                 | "binding.scope"
                 | "binding.drop"
@@ -87,8 +91,7 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             } else {
                 String::new()
             };
-            if !resource
-                || t != format!("{slot} goes out of scope. Its resource is dropped{suffix}")
+            if (!resource && (projected || !m.needs_drop.contains(&l)))
                 || o.start.phase != Phase::At
                 || o.start.via.is_some()
                 || c.marks != [format!("Operand({})", fmt(at))]
@@ -96,6 +99,23 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                 || step.flag == "replace"
                 || !ends_storage(g, l, at)
             {
+                return None;
+            }
+            // Conditional drops need a real runtime test for *this*
+            // place. An enclosing aggregate's or sibling's flag won't do.
+            if t == format!("On this path, any initialized value still held by {slot} is dropped here")
+                || resource && t == format!("{slot} goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized") {
+                let block = if projected {
+                    *step.guarded_fields.get(&c.subject.fields)?
+                } else {
+                    step.elaborated.filter(|(_, flag)| *flag)?.0
+                };
+                return fam1::reaches(g, 0, at.0, None)
+                    .then(|| format!("{} {} guarded at runtime bb{block}", fmt(at), step.stmt));
+            }
+            let text = if projected { t } else { without_contents(m, l, t) };
+            if text != format!("{slot} goes out of scope. Its value is dropped{suffix}")
+                && !(resource && text == format!("{slot} goes out of scope. Its resource is dropped{suffix}")) {
                 return None;
             }
         } else if c.template == "binding.bracket" || m.refs.contains(&l) {
@@ -112,6 +132,19 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     let at = o.start.at;
     if o.start.via.is_some() || c.marks != [format!("Operand({})", fmt(at))] {
         return None;
+    }
+    if c.template == "binding.fork" {
+        let id = c.subject.fork?;
+        let s = &m.steps[&at];
+        return (o.start.phase == Phase::At && s.fork == Some(id)
+            && t == format!("{slot} has a separate timeline path for each branch of this conditional")
+            && g.switches.contains_key(&at) && g.edges.get(&at.0)?.1.len() == 2
+            && fam1::reaches(g, 0, at.0, None)
+            && r.drawn_fork == Some((c.body, id)))
+            .then(|| format!("{} {} binary split with both strokes", fmt(at), s.stmt));
+    }
+    if c.template == "binding.consume" && o.start.phase == Phase::At && !copy {
+        return movement::consume(g, at, l, slot, t, resource);
     }
     if c.template == "binding.last" {
         // A holder endpoint can be folded into another event. Require a
@@ -134,7 +167,8 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                     .issue
                     .as_deref()
                     .and_then(witness::loc)
-                    .is_some_and(|p| m.derived.contains(&(l, p)))
+                    .is_some_and(|p| m.derived.contains(&(l, p))
+                        || epochs::arrives(g, l, p, &[at]).is_some())
         {
             return None;
         }
@@ -182,7 +216,13 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                 return None;
             };
             let src = source.local;
-            let (from, source_copy) = describe_place(m, src, &source.path)?;
+            let (from, source_copy) = if movement::some_payload(m, source) {
+                // Option<T> implements Copy exactly when T does.
+                let base = place_name(m, src, "_")?;
+                (format!("the Some payload of {base}"), m.bindings.get(&src)?.copy)
+            } else {
+                describe_place(m, src, &source.path)?
+            };
             let mode = match (source.mode.as_str(), source_copy, copy) {
                 ("copy", true, true) => "Copy",
                 ("move", false, false) => "Move",
@@ -196,6 +236,13 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             .then_some(())
         };
         let matches = transfer().is_some()
+            || (store || call && step.vec_list) && !projected && movement::component(g, at, l, slot, t).is_some()
+            || store && !projected && !copy
+                && t.strip_prefix("Move from the value previously taken from ")
+                    .and_then(|rest| rest.strip_suffix(&format!(" to {slot}")))
+                    .is_some_and(|source| movement::previous(g, at, source).is_some())
+            || t == format!("{slot} is bound to a value")
+            || binding.mutable && t == format!("{slot} is assigned a new value")
             || (copy && t == format!("{slot} is bound to a copyable value"))
             || (resource && t == format!("{slot} acquires ownership of a resource"))
             || (call
@@ -513,6 +560,11 @@ fn reference(
         }
     };
     let kind = if mutable { "mutable" } else { "shared" };
+    // Bare type/capability captions do not assert a particular
+    // origin. Initialization and (for writes) exclusivity still apply.
+    if text == prefix {
+        return Some(());
+    }
     let expected = text.strip_prefix(&format!("{prefix}. {slot} is a {kind} reference to "))?;
     let fixed = || -> Option<String> {
         let root = if l <= m.args && m.input_refs.contains(&l) {
@@ -690,4 +742,15 @@ pub(super) fn returned(m: &Mir, at: Loc, name: &str) -> Option<()> {
         return None;
     };
     (place_name(m, i.local, &i.path).as_deref() == Some(receiver)).then_some(())
+}
+
+// In the normal-completion model, standard Option and Vec drop their
+// owned elements. This does not imply that any element is present.
+pub(super) fn without_contents<'a>(m: &Mir, local: u32, text: &'a str) -> &'a str {
+    let note = match m.strings.get(&local).map(String::as_str) {
+        Some("optional") => " (including the String it holds, if any)",
+        Some("all") => " (including every String it holds)",
+        _ => return text,
+    };
+    text.strip_suffix(note).unwrap_or(text)
 }

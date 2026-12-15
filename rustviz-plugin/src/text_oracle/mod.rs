@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 mod paths;
 mod surface;
+pub(crate) use surface::Forks;
 mod witness;
 include!("claims.rs");
 
@@ -118,10 +119,17 @@ impl<'a> Checker<'a> {
     }
 
     pub fn check(&self, record: &mut Value) {
+        self.check_at(record, None);
+    }
+
+    pub fn check_at(&self, record: &mut Value, drawing: Option<(&Forks, roxmltree::Node<'_, '_>)>) {
         if record["claims"].as_array().is_none_or(Vec::is_empty) {
             return;
         }
-        let r = surface::Record::deserialize(&*record).expect("renderer record");
+        let mut r = surface::Record::deserialize(&*record).expect("renderer record");
+        if let Some((forks, node)) = drawing {
+            r.observe_fork(forks, node);
+        }
         for (i, (c, slot)) in r
             .claims
             .iter()

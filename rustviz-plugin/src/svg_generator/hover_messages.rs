@@ -597,7 +597,11 @@ pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, n
         styled_name_html(my_name),
         styled_name_html(fn_name),
         held(value),
-        note.as_suffix()
+        if value && !note.after.is_empty() {
+            let mut explanation = note.after.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
+            if let Some(first) = explanation.get_mut(..1) { first.make_ascii_uppercase(); }
+            format!(". {explanation}")
+        } else { note.as_suffix().to_owned() }
     )
 }
 
@@ -606,6 +610,9 @@ pub fn event_dot_move_to_drop(my_name: &String, fn_name: &String, value: bool, n
 /// and with it the value. `into` is already styled.
 pub fn event_dot_move_into_part_dropped(my_name: &String, into: &str, value: bool, note: &DropNote) -> String {
     let (n, res) = (styled_name_html(my_name), held(value));
+    if value && !note.is_empty() {
+        return format!("{n}'s value is moved to {into}. Calling drop drops the whole argument, including {n}'s value{}", note.as_suffix());
+    }
     format!("{n}'s {res} is moved to {into}; drop drops the value it is part of, and with it {n}'s {res}{}", note.as_suffix())
 }
 
@@ -1066,6 +1073,8 @@ pub(crate) fn event_dot_reserved_lend<'a>(my_name: &str, pointer: &str, by: impl
     } else if through {
         format!("The {} {ptr} points to is reserved for a mutable borrow by {by} through {ptr}: until that call starts, it can still be read through {ptr}{as_}, but not changed; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
+    } else if holds_value && !readers.is_empty() {
+        format!("{me}'s value is reserved for a mutable borrow by {by}. Until that call starts, {me} can still be read{as_}, but not changed or moved. Once it starts, {me} can't be used while the borrow is live")
     } else {
         format!("{me}'s {} is reserved for a mutable borrow by {by}: until that call starts, {me} can still be read{as_}, but not changed or moved; once it starts, {me} can't be used while the borrow is live",
             held(holds_value))
@@ -2560,7 +2569,11 @@ pub fn state_maybe_shared(name: &str, holder: Option<&str>, value: bool, read_on
     let by = holder.map_or(String::new(), |h| format!(" by {}", styled_name_html(h)));
     let restriction = if read_only { "is read-only" } else { "can't be changed or moved as a whole" };
     let why = if ended { "the borrow ended on some paths" } else { some_paths_why(false) };
-    format!("{me}'s {} may be immutably borrowed{by} here ({why}), so {me} {restriction} until that borrow ends", held(value))
+    if value && !read_only {
+        format!("{me}'s value may be immutably borrowed{by} here ({why}). Until that borrow ends, {me} {restriction}")
+    } else {
+        format!("{me}'s {} may be immutably borrowed{by} here ({why}), so {me} {restriction} until that borrow ends", held(value))
+    }
 }
 
 /// RustViz 3: `state_maybe_lent_out` for a borrow that is a closure's
@@ -2877,8 +2890,8 @@ pub(crate) fn stored_shared_reference(method: Option<&str>, h: &str, kind: &str,
 // `Vec<&T>`, a `Box<dyn Fn() + '_>`): its resource is dropped (#484). A
 // holder with nothing to drop (an `Iter`) never gets this suffix: its
 // scope end claims no drop.
-pub fn event_dot_holder_drop_suffix() -> String {
-    ". Its resource is dropped, but not the data it borrowed.".to_owned()
+pub fn event_dot_holder_drop_suffix(value: bool) -> String {
+    format!(". Its {} is dropped, but not the data it borrowed.", held(value))
 }
 
 pub fn state_closure_full_privilege_no_resource(my_name: &String) -> String {
@@ -2984,7 +2997,7 @@ fn part_loan_kind(kind: &str) -> &'static str {
 /// owner a new value doesn't touch it, so `s = ..` is still allowed (and so
 /// is reading `s`, for a shared loan). `moved`: part of the owner was moved
 /// out, which `teaching` says already keeps it from being used as a whole.
-pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: bool, behind_ref: bool, moved: bool, copy: bool) -> String {
+pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: bool, behind_ref: bool, moved: bool, copy: bool, conditional_payload: bool) -> String {
     let me = styled_name_html(owner);
     if moved {
         return format!("{teaching}. {}{}", reason[..1].to_uppercase(), &reason[1..]);
@@ -2998,6 +3011,9 @@ pub fn state_part_lent(teaching: &str, owner: &str, reason: &str, exclusive: boo
         (false, false) => "change or move",
         (false, true) => "move or mutably borrow",
     };
+    if conditional_payload && !exclusive && !behind_ref && !copy {
+        return format!("{teaching}; {reason}. You can't {restriction} {me} as a whole");
+    }
     format!("{teaching}; {reason}, so you can't {restriction} {me} as a whole")
 }
 
@@ -3376,7 +3392,7 @@ fn join_and(items: &[String]) -> String {
 /// every arm moved it, or a path moved it and assigned it again).
 #[expect(clippy::too_many_arguments, reason = "the join's facts")]
 pub fn event_dot_branch_merge_move_on_paths(
-    my_name: &String, value: bool, mutable: bool, note: &DropNote, by_cond: Option<&str>,
+    my_name: &String, drop_noun: Option<&str>, mutable: bool, note: &DropNote, by_cond: Option<&str>,
     cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool, whole_moved: Option<&str>,
 ) -> String {
     let my_name_fmt = styled_name_html(my_name);
@@ -3403,23 +3419,40 @@ pub fn event_dot_branch_merge_move_on_paths(
         branch_merge_moved(&my_name_fmt, by_cond)
     };
     let mut out = format!("{moved}{again}.");
-    if value { return out; }
+    let Some(noun) = drop_noun else { return out };
 
     let (holds, rest) = (note.holds.as_str(), note.after.as_str());
     if reassigned.is_some() {
         let assigned = whole_moved.map_or_else(|| my_name_fmt.clone(), |w| styled_name_html(w));
-        out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old resource{holds}, that resource is dropped{rest} when {assigned} is assigned again."));
+        if noun == "value" {
+            out.push_str(&format!(" If {assigned} is assigned again, Rust drops the old value{holds} if {my_name_fmt} still holds it{rest}."));
+        } else {
+            out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old {noun}{holds}, that {noun} is dropped{rest} when {assigned} is assigned again."));
+        }
     }
     if cell.is_some_and(|c| c.unwind_before_write) {
-        out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the resource {my_name_fmt} still holds."));
+        out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the {noun} {my_name_fmt} still holds."));
     }
     if reassigned != Some(true) {
         let condition = if partial || by_cond.is_some() || any_path || !moved_in_arm {
-            format!("If execution reaches the end of {my_name_fmt}'s scope while it still holds its resource{holds}")
+            format!("If execution reaches the end of {my_name_fmt}'s scope while it still holds its {noun}{holds}")
         } else {
-            format!("If the branch that ran didn't move it, and execution reaches the end of {my_name_fmt}'s scope with the resource{holds} still held")
+            format!("If the branch that ran didn't move it, and execution reaches the end of {my_name_fmt}'s scope with the {noun}{holds} still held")
         };
-        out.push_str(&format!(" {condition}, it is dropped{rest} there."));
+        if noun == "value" {
+            out.push_str(&format!(" If {my_name_fmt} still holds its value{holds} at scope end, Rust drops it there."));
+            if let Some(why) = rest.strip_prefix(" (").and_then(|s| s.strip_suffix(')')) {
+                let mut chars = why.chars();
+                if let Some(initial) = chars.next() {
+                    out.push_str(&format!(" {}{}.", initial.to_uppercase(), chars.as_str()));
+                }
+            } else if !rest.is_empty() {
+                out.pop();
+                out.push_str(&format!("{rest}."));
+            }
+        } else {
+            out.push_str(&format!(" {condition}, it is dropped{rest} there."));
+        }
     }
     out
 }
@@ -3458,7 +3491,7 @@ fn drop_time(name: &str, reassigned: Option<bool>) -> String {
 /// `every_path`: every branch moved it, and only some gave it a new value
 /// (`if c { s = s; } else { drop(s); }`): no branch "didn't move it".
 pub fn event_dot_branch_merge_replaced_or_moved(
-    my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &DropNote,
+    my_name: &String, drop_noun: Option<&str>, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &DropNote,
 ) -> String {
     let name = styled_name_html(my_name);
     let mut text = if every_path && by_cond.is_none() {
@@ -3467,9 +3500,13 @@ pub fn event_dot_branch_merge_replaced_or_moved(
         branch_merge_moved(&name, by_cond)
     };
     text.push_str(if mutable { " until it's assigned again." } else { "." });
-    if !value {
+    if let Some(noun) = drop_noun {
         let (holds, rest) = (note.holds.as_str(), note.after.as_str());
-        text.push_str(&format!(" If {name} still holds a value, its resource{holds} is dropped{rest} {}.", drop_time(&name, reassigned)));
+        if noun == "value" && reassigned == Some(false) {
+            text.push_str(&format!(" If {name} still holds its value{holds}, Rust drops it{rest} on reassignment or at scope end."));
+        } else {
+            text.push_str(&format!(" If {name} still holds a value, its {noun}{holds} is dropped{rest} {}.", drop_time(&name, reassigned)));
+        }
     }
     text
 }

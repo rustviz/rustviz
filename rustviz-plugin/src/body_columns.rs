@@ -194,6 +194,11 @@ pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -
     !tcx.type_is_copy_modulo_regions(env, ty) && !ty.needs_drop(tcx, env)
 }
 
+fn conditional_payload<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
+    let t = crate::facts::semantics::ValueType::of(tcx, typing_env(tcx, owner), ty);
+    t.needs_drop && !t.resource
+}
+
 fn ty_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> bool {
     let env = typing_env(tcx, owner);
     let ty = tcx.erase_and_anonymize_regions(ty);
@@ -608,6 +613,7 @@ pub fn register_body<'tcx>(
                                     is_mut,
                                     is_copy: false,
                                     is_plain_value: ty_is_plain(tcx, pointee, owner_id),
+                                    conditional_payload: conditional_payload(tcx, pointee, owner_id),
                                     interior_mut: ty_has_interior_mut(
                                         tcx,
                                         typing_env(tcx, owner_id),
@@ -833,6 +839,7 @@ pub fn register_body<'tcx>(
             is_mut,
             is_copy,
             is_plain_value,
+            conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut,
             is_static: true,
             static_def: Some(def),
@@ -984,6 +991,7 @@ fn register_local_column<'tcx>(
             is_member: false,
             is_copy: parent_copy,
             is_plain_value: parent_plain,
+            conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: parent_im,
             is_manually_drop: ty_is_manually_drop(tcx, ty),
             is_union,
@@ -1034,6 +1042,7 @@ fn register_local_column<'tcx>(
             is_mut,
             is_copy,
             is_plain_value,
+            conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut,
             is_closure,
             is_union,
@@ -1228,6 +1237,7 @@ fn register_member_columns<'tcx>(
                 is_member: true,
                 is_copy: field_copy,
                 is_plain_value: field_plain,
+                conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: field_im,
                 is_manually_drop: ty_is_manually_drop(tcx, field_ty),
                 is_union,
@@ -1329,6 +1339,7 @@ fn register_temp_member_columns<'tcx>(
                 is_member: true,
                 is_copy: ty_is_copy(tcx, field_ty, owner_id),
                 is_plain_value: ty_is_plain(tcx, field_ty, owner_id),
+                conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty),
                 is_manually_drop: ty_is_manually_drop(tcx, field_ty),
                 is_union,
@@ -1414,6 +1425,7 @@ fn register_temp_column<'tcx>(
             is_member: false,
             is_copy: ty_is_copy(tcx, ty, owner_id),
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
+            conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
             is_manually_drop: ty_is_manually_drop(tcx, ty),
             is_union,
@@ -1434,6 +1446,7 @@ fn register_temp_column<'tcx>(
             is_mut,
             is_copy: ty_is_copy(tcx, ty, owner_id),
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
+            conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
             is_closure: matches!(ty.kind(), TyKind::Closure(..)),
             is_union,

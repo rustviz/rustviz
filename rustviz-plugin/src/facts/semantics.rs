@@ -69,15 +69,10 @@ impl ValueType {
     }
 }
 
-/// A nominal destructor (Box/Vec included) is a proof even with type
-/// parameters. A type parameter, an unresolved alias or an erased trait
-/// object can also be a no-drop value (for example &String coerced to
-/// dyn Debug), so `needs_drop` alone keeps those neutral.
+/// Drop glue is a possible action. A resource noun requires a payload
+/// in every variant, or a destructor on the container itself.
 fn owns_resource<'tcx>(tcx: TyCtxt<'tcx>, env: TypingEnv<'tcx>, ty: Ty<'tcx>) -> bool {
-    use rustc_middle::ty::{TyKind, TypeVisitableExt};
-    let unknown = ty.has_non_region_param()
-        || ty.walk().any(|arg| arg.as_type().is_some_and(|t| matches!(t.kind(), TyKind::Dynamic(..) | TyKind::Alias(..))));
-    ty.needs_drop(tcx, env) && (!unknown || super::value_flow::always_needs_drop(tcx, ty, env))
+    super::value_flow::always_needs_drop(tcx, ty, env)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]

@@ -90,6 +90,9 @@ pub struct Owner {
     /// (`ExprVisitor::ty_is_plain`): tooltips say "value", not
     /// "resource" (#484).
     pub is_plain_value: bool,
+    /// Drop glue can run even though a value like None owns no resource.
+    /// This changes the noun only. Keep the actual drop and move semantics.
+    pub conditional_payload: bool,
     /// Whether this owner's type can be mutated through a shared
     /// reference (`Cell`, `RefCell`, `Mutex`, `Rc<RefCell<T>>`, ...);
     /// see `ExprVisitor::ty_has_interior_mut`. An immutable borrow of
@@ -192,6 +195,9 @@ pub struct Struct {
     pub is_copy: bool,
     /// Same as Owner::is_plain_value.
     pub is_plain_value: bool,
+    /// Drop glue can run even though a value like None owns no resource.
+    /// This changes the noun only. Keep the actual drop and move semantics.
+    pub conditional_payload: bool,
     /// Same as Owner::interior_mut.
     pub interior_mut: InteriorMut,
     /// Same as Owner::is_manually_drop, for a `ManuallyDrop<T>` field.
@@ -833,9 +839,15 @@ impl ResourceAccessPoint {
     }
 
     /// True iff what this owner holds is called a "value" in tooltips:
-    /// a Copy type, or a non-Copy one with nothing to drop.
+    /// a Copy type, a plain owner or a type with no guaranteed payload.
     pub fn holds_value(&self) -> bool {
-        self.is_copy_owner() || self.is_plain_value()
+        self.is_copy_owner() || self.is_plain_value() || self.conditional_payload()
+    }
+
+    pub fn conditional_payload(&self) -> bool {
+        matches!(self,
+            Self::Owner(Owner { conditional_payload: true, .. })
+            | Self::Struct(Struct { conditional_payload: true, .. }))
     }
 
     pub fn is_copy_owner(&self) -> bool {

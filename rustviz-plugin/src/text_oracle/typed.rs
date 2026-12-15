@@ -21,6 +21,9 @@ pub struct Mir {
     pub ref_types: BTreeMap<u32, String>,
     pub input_refs: BTreeSet<u32>,
     pub targets: BTreeMap<u32, bool>,
+    pub options: BTreeSet<u32>,
+    pub strings: BTreeMap<u32, String>,
+    pub param_drop: BTreeSet<u32>,
     pub needs_drop: BTreeSet<u32>,
     pub resource: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
@@ -52,15 +55,20 @@ pub struct Input {
 pub struct Step {
     pub format_macro: Option<String>,
     pub direct_ref: bool,
+    pub tuple: bool,
     pub product: bool,
     pub slice_iter: bool,
     pub iterator_next: bool,
+    pub for_next: bool,
     pub method: bool,
     pub local_call: Option<u32>,
     pub string_deref: bool,
     pub constructor: Option<String>,
+    pub guarded_fields: BTreeMap<Vec<usize>, u32>,
     pub elaborated: Option<(u32, bool)>,
     pub vec_macro: bool,
+    pub vec_list: bool,
+    pub mem_drop: bool,
     pub into_iter: Option<u32>,
     pub result_iter: bool,
     pub ignores_input: bool,
@@ -86,6 +94,7 @@ pub struct Step {
     pub origin: (u32, u32),
     pub expansion: bool,
     pub switch_source: String,
+    pub fork: Option<u32>,
 }
 
 impl Mir {
@@ -126,8 +135,17 @@ impl Mir {
             "REFERENT_FIELD" => {
                 self.referent_fields.insert((a, b), rest(f));
             }
+            "PARAM_DROP" => {
+                self.param_drop.insert(a);
+            }
             "NEEDS_DROP" => {
                 self.needs_drop.insert(a);
+            }
+            "OPTION" => {
+                self.options.insert(a);
+            }
+            "STRINGS" => {
+                self.strings.insert(a, rest(f));
             }
             "LAYOUT" => {
                 self.layouts.insert(a);
@@ -179,16 +197,26 @@ impl Mir {
             _ => {
                 let s = self.steps.entry((a, b)).or_default();
                 match tag {
+                    "FOR_NEXT" => s.for_next = true,
                     "NEXT" => s.iterator_next = true,
                     "SLICE" => s.slice_iter = true,
                     "LOCAL" => s.local_call = Some(num(f.next().unwrap())),
+                    "FORK" => s.fork = Some(num(f.next().unwrap())),
+                    "MEM_DROP" => s.mem_drop = true,
                     "VEC_MACRO" => s.vec_macro = true,
+                    "VEC_LIST" => s.vec_list = true,
                     "CONSTRUCTOR" => s.constructor = Some(rest(f)),
+                    "GUARDED_FIELD" => {
+                        let block = num(f.next().unwrap());
+                        let path = f.next().unwrap().split('.').skip(1).map(|i| i.parse().unwrap()).collect();
+                        s.guarded_fields.insert(path, block);
+                    }
                     "ELABORATED" => {
                         s.elaborated = Some((num(f.next().unwrap()), f.next() == Some("1")))
                     }
                     "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
+                    "TUPLE" => s.tuple = true,
                     "PRODUCT" => s.product = true,
                     "DIRECT_REF" => s.direct_ref = true,
                     "FORMAT" => s.format_macro = Some(rest(f)),
@@ -249,5 +277,24 @@ impl Mir {
                 }
             }
         }
+    }
+}
+
+// rustc can elide the BorrowIndex for an immutable reborrow of &T.
+// Recover the *fresh* region from the assignment in the NLL MIR
+// itself. Require an exact, whole-place Ref, including both local ids.
+// The test driver reads this from its own -Zidentify-regions dump.
+impl Step {
+    pub fn shared_region(&self) -> Option<u32> {
+        let [arg] = self.inputs.as_slice() else { return None };
+        let (dest, path, _) = self.dest.as_ref()?;
+        if self.operation != "ref" || !self.direct_ref || path != "_"
+            || arg.path != "_*" || arg.mode != "shared" {
+            return None;
+        }
+        self.stmt
+            .strip_prefix(&format!("_{dest} = &'?"))?
+            .strip_suffix(&format!(" (*_{});", arg.local))?
+            .parse().ok()
     }
 }

@@ -956,6 +956,10 @@ fn qualify_and_record_boundary_dot<'a>(
                         // (txfix17: a line that already opens with this
                         // path, "On the If path: …", isn't said on it twice.)
                         PathQualifier::Arm { plain, .. } if crate::svg_generator::svg_frontend::statement::lead_in_names(&rendered_line(line, meta), &format!("On the {plain} path")) => {}
+                        PathQualifier::Arm { plain, styled } if meta.compact_arm && matches!(plain.as_str(), "If" | "Else") => {
+                            meta.qualifiers.push(PathQualifier::phrase(format!("{styled} branch"), format!("{plain} branch"), false));
+                            meta.leg_qualifier = false;
+                        }
                         _ => { meta.qualifiers.push(q.clone()); meta.leg_qualifier = true; }
                     }
                 } else if let Some(q) = leg_qual.as_ref().filter(|q| q.guard_false_test().is_some()) {
@@ -2661,7 +2665,11 @@ fn emit_lane_span_segments(
                     use crate::svg_generator::hover_messages as hm;
                     // Match only the exact producer fragment, never infer
                     // the subject, arm or MIR home from rendered text.
-                    let owner = hm::state_full_privilege(rap.name());
+                    // Keep the same whole-owner observations across a change
+                    // of noun. The payload question is separate from occupancy.
+                    let conditional = rap.holds_value() && !rap.drops_nothing() && !rap.is_copy_owner();
+                    let owner = if conditional { hm::state_full_privilege_value(rap.name()) }
+                        else { hm::state_full_privilege(rap.name()) };
                     let staged = place
                         .boundaries
                         .iter()
@@ -2670,7 +2678,14 @@ fn emit_lane_span_segments(
                         .map(|(_, sb)| sb);
                     let fragment = if let Some(sb) = staged.filter(|sb| sb.pattern.is_none()) {
                         let when = hm::staged_binding_when(rap.name(), None, sb.init);
-                        title.contains(&when).then_some((ClaimTemplate::Init(sb.at), when))
+                        // The arm value and the later binding form one
+                        // proposition. Carry both through label folding.
+                        let arm = title.rfind("This branch's value ")
+                            .filter(|&i| i == 0 || title[..i].ends_with(". "))
+                            .map(|i| &title[i..])
+                            .filter(|value| value.trim_end_matches('.').ends_with(&when));
+                        title.contains(&when).then(|| (ClaimTemplate::Init(sb.at),
+                            arm.unwrap_or(&when).to_owned()))
                     } else {
                         title.contains(&owner).then_some((ClaimTemplate::Owns, owner))
                     };
@@ -2696,7 +2711,7 @@ fn emit_lane_span_segments(
                             });
                         if let Some(path) = fields.as_ref().filter(|_| reference
                             || title == hm::state_full_privilege_copyable(rap.name())
-                            || title == hm::state_full_privilege_value(rap.name())
+                            || (!conditional || !subject.projection.is_empty()) && title == hm::state_full_privilege_value(rap.name())
                             || !subject.projection.is_empty() && title == hm::state_full_privilege(rap.name())) {
                             fragments.push((vec![Proof::Binding { fields: path.clone(), lent: None }], title.clone()));
                         }
@@ -4160,6 +4175,15 @@ fn collect_body_scope_notes(
                 (full, LineMeta { states_drop, definite_drop_here, trailing_note, clauses, ..Default::default() })
             }
         };
+        let mut line_meta = line_meta;
+        if line_meta.trailing_note && end.site.is_none() && matches!(end.effect, crate::facts::schema::ScopeDrop::ByPath | crate::facts::schema::ScopeDrop::Conditional) {
+            let mut drops = body.model.drop_records.iter().filter(|d|
+                d.route == crate::facts::schema::DropRoute::Normal && !d.at_reassign
+                && d.place == *place && end.effect_locations.contains(&d.id.occurrence.at));
+            if let (Some(drop), None, Some(fields)) = (drops.next(), drops.next(), text_claims::Binding::fields(place)) {
+                line_meta.tokens.push(text_claims::Binding::Drop(drop.id.occurrence.at, fields).token(body, *local, name));
+            }
+        }
         let identity = scope_end_identity(&body.model, *local, end);
         let line_key = end.effect_locations.iter().map(|&at| { let (x, y) = body.model.exec_key(at); (x, y, 2) }).min();
         let end = original;

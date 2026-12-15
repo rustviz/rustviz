@@ -95,6 +95,8 @@ pub(crate) enum Binding {
     Argument,
     Install(Location, Vec<usize>),
     Format(Location),
+    Consume(Location),
+    Fork(draw_model::BranchId, Vec<usize>),
     Drop(Location, Vec<usize>),
     Scope(Location, Vec<usize>),
     Join(Location, Vec<usize>),

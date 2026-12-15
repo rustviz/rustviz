@@ -239,7 +239,7 @@ fn cov3b_independent_controls() {
                         let full = format!("Move from value to {n}");
                         assert!(!surface::complete(&full, &[], [0, 15], None));
                         r.destination = Some(n.into());
-                        let target = paths::movement_target(m, c, &obs, "value", &r);
+                        let target = paths::movement_target(&g, c, &obs, "value", &r);
                         eprintln!("CHECK\t{case}\t{f}\tmoved.target\tvalue\t{to}\t{}\t{full}\t{expected}\t{target:?}",m.steps[&at].stmt);
                         assert_eq!(target.is_some(), expected);
                     }

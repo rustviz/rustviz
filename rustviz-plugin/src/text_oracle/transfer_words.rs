@@ -284,6 +284,12 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
                 return m.components.iter().any(|((l,_),(suffix,_,_))| *l==q.root &&
                     tail==format!("{n}{suffix} is part of {n}, which is moved on this line, so {n}{suffix} is moved with it")).then_some(());
             }
+            if q.source == "_#1.0" && m.options.contains(&q.root) {
+                let dst = name(m, (*to)?)?;
+                let mode = if q.copying { "Copy" } else { "Move" };
+                return (call.is_none() && q.copying == m.bindings.get(&q.root)?.copy
+                    && t == format!("{mode} from the Some payload of {n} to {dst}")).then_some(());
+            }
             let src = field(m, q.root, &q.source)?;
             if q.copying && t == format!("{src}'s value is copied") {
                 return Some(());
@@ -310,6 +316,12 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
             ..
         } => {
             let src = field(m, q.root, &q.source)?;
+            if !*copy && !*reborrow && q.source == "_" && obs.iter().all(|o| m.steps[&o.start.at].tuple)
+                && (t == format!("{src}'s value is moved to a tuple")
+                    || m.bindings.get(&q.root).is_some_and(|b| b.resource)
+                        && t == format!("{src}'s resource is moved to a tuple")) {
+                return Some(());
+            }
             let dst = name(m, place.local)?;
             if *reborrow {
                 return (q.target=="_#1.0" && t==format!("Rust moves {src} into a temporary and stores a fresh mutable reborrow in the Some payload of {dst}. The data it points to stays in place")).then_some(());

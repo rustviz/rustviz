@@ -18,6 +18,12 @@ mod relations;
 mod places;
 #[path = "epochs.rs"]
 mod epochs;
+#[path = "staging.rs"]
+mod staging;
+#[path = "movement.rs"]
+mod movement;
+#[path = "endpoint.rs"]
+mod endpoint;
 #[path = "binding.rs"]
 mod binding;
 #[path = "owner.rs"]
@@ -313,7 +319,7 @@ fn words(c: &Claim, slot: &str, r: &surface::Record) -> Result<String, &'static 
     let t = r.text.trim_end_matches('.');
     let mut condition = r.qualifier.clone();
     let ok = match c.template.as_str() {
-        "owns" => t == format!("{slot} is the owner of the resource"),
+        "owns" => t == format!("{slot} is the owner of the resource") || t == format!("{slot} holds a value"),
         "scope_end" => [
             "",
             " at the end of each pass; nothing is dropped",
@@ -328,10 +334,11 @@ fn words(c: &Claim, slot: &str, r: &surface::Record) -> Result<String, &'static 
             format!("{slot} is moved into"),
             format!("{slot} is moved into the call"),
         ]
-        .contains(&t.to_string()),
+        .contains(&t.to_string()) || t.starts_with(&format!("Move from {slot} to ")),
         "moved.unusable" => t == "can't be used after it",
         "init.staged" => {
-            t == format!("it is stored in {slot} after the branches join")
+            staging::description(t, slot).is_some()
+                || t == format!("it is stored in {slot} after the branches join")
                 || ["loop", "block"]
                     .iter()
                     .any(|k| t == format!("{slot} is initialized with it when the {k} ends"))
@@ -404,8 +411,8 @@ impl Graph<'_> {
         for term in terms {
             let mut choices = self.switches.iter().filter_map(|(&at, s)| {
                 let v = match term {
-                    "On the If path" | "on the If path" if s.boolean => 1,
-                    "On the Else path" if s.boolean => 0,
+                    "On the If path" | "on the If path" | "If branch" if s.boolean => 1,
+                    "On the Else path" | "Else branch" if s.boolean => 0,
                     "If the pattern matches" | "the pattern matches" if s.option && s.source.starts_with("Some(") => 1,
                     "If the pattern doesn't match" | "if the pattern doesn't match" | "the pattern doesn't match"
                         if s.option && s.source.starts_with("Some(") =>
@@ -966,22 +973,27 @@ impl Graph<'_> {
     }
 }
 
-// Supplemental census obligation for an arrow split into "Move
+// Also used when replaying older arrows split into "Move
 // from x" and " to f". Require the actual call at this observation,
 // consuming x or the very temporary filled by the preceding move.
 // An unrelated call on the same line or a differently named function
 // cannot certify the clipped source. This never upgrades a failed or
 // skipped movement proof and gives no credit to an unclaimed fragment.
 pub(super) fn movement_target(
-    m: &Mir,
+    g: &Graph<'_>,
     c: &Claim,
     obs: &[Obs],
     slot: &str,
     r: &surface::Record,
 ) -> Option<String> {
-    let name = r.destination.as_deref()?;
+    let m = &g.b.mir;
+    let prefix = format!("Move from {slot}");
+    let name = if r.text == prefix {
+        r.destination.as_deref()?
+    } else {
+        r.text.strip_prefix(&prefix)?.strip_prefix(" to ")?
+    };
     if c.template != "moved"
-        || r.text != format!("Move from {slot}")
         || name.is_empty()
         || !r.qualifier.is_empty()
         || r.kind != "arrow"
@@ -1013,8 +1025,14 @@ pub(super) fn movement_target(
         _ => return None,
     };
     let call = m.steps.get(&at)?;
+    if !call.operation.starts_with("call:") {
+        return movement::stored(g, at, src, name);
+    }
     let f = call.operation.strip_prefix("call:")?;
-    if !(f == name || f.rsplit("::").next() == Some(name))
+    let method = call.method && call.inputs.first().is_some_and(|i|
+        i.index == 0 && i.local == src && i.path == "_" && i.mode == "move")
+        && name == format!("{slot}.{}()", f.rsplit("::").next()?);
+    if !(f == name || f.rsplit("::").next() == Some(name) || method)
         || !call
             .inputs
             .iter()
@@ -1031,13 +1049,20 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
         let m = &graph.b.mir;
         let t = r.text.trim_end_matches('.');
         match c.template.as_str() {
-            "owns" if !m.needs_drop.contains(&c.subject.binding) => {
-                return Verdict::Skip("owner type has no drop glue");
+            "owns" if t.ends_with("the resource")
+                && !m.param_drop.contains(&c.subject.binding)
+                && !m.bindings.get(&c.subject.binding).is_some_and(|b| b.resource) => {
+                return Verdict::Skip("no guaranteed resource payload");
             }
             // StorageDead alone proves neither a trip count nor an
             // absence of destruction on the path leading to that point.
             "scope_end" if t.ends_with("nothing is dropped") => {
                 return Verdict::Skip("unproved iteration scope");
+            }
+            "init.staged" if staging::description(t, slot)
+                .is_some_and(|label| staging::proves(graph, c, obs, label).is_none()) =>
+            {
+                return Verdict::Skip("unproved arm value");
             }
             // ForLet and liveness establish completion. A branch join
             // additionally requires distinct incoming compiler edges.
@@ -1051,6 +1076,10 @@ pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Reco
                         .is_some_and(|(bb, _)| graph.joins.contains(&(bb, 0))) =>
             {
                 return Verdict::Skip("unproved staged join");
+            }
+            "moved" if t.starts_with(&format!("Move from {slot} to ")) => {
+                return movement_target(graph, c, obs, slot, r)
+                    .map_or(Verdict::Skip("unproved move destination"), Verdict::Pass);
             }
             "moved"
                 if t.starts_with("Closure capture")

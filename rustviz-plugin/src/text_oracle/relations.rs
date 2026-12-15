@@ -121,7 +121,7 @@ pub(super) fn whole_release(g: &Graph<'_>, k: u32, obs: &[Obs], base: u32, label
         return false;
     };
     let subject = if matches!(i.ty.as_str(), "shared" | "mut") {
-        place
+        place.clone()
     } else {
         format!(
             "{place}'s {}",
@@ -132,7 +132,11 @@ pub(super) fn whole_release(g: &Graph<'_>, k: u32, obs: &[Obs], base: u32, label
             }
         )
     };
-    label == format!("{subject} is no longer {kind} borrowed") &&
+    // The short form names the entire option, including None. A
+    // downcast or field loan cannot justify that whole-place release.
+    (label == format!("{subject} is no longer {kind} borrowed")
+        || i.path == "_" && m.options.contains(&base)
+            && label == format!("{place} is no longer {kind} borrowed")) &&
         // With overlapping loans, the end of one is not a release
         // of the lender. An issue at the next cut has not run yet.
         !b.borrows.iter().any(|(&id, loan)| id != k && loan.base == Some(base) &&
@@ -344,6 +348,9 @@ pub(super) fn complete_end(
                 "{dst}'s {mode} borrow ends; the borrow checker tracks a borrow of {owner} here"
             )
     {
+        if h != base && m.refs.contains(&h) && epochs::ends_in(g, h, loan.at, obs) {
+            return Some(());
+        }
         return (arg.path == "_"
             && h != base
             && m.refs.contains(&h)
@@ -873,7 +880,7 @@ pub(super) fn installed(m: &Mir, at: Loc, h: u32, name: &str) -> Option<Loc> {
     }
     route(m, at, Some((h, name)), None)
 }
-fn passed(m: &Mir, at: Loc, name: &str) -> Option<Loc> {
+pub(super) fn passed(m: &Mir, at: Loc, name: &str) -> Option<Loc> {
     route(m, at, None, Some(name))
 }
 

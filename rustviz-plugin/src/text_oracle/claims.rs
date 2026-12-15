@@ -6,6 +6,7 @@ use witness::Obs;
 
 #[derive(Deserialize, Debug)]
 struct Subject {
+    fork: Option<u32>,
     flow: Option<Value>,
     loan: Option<u32>,
     issue: Option<String>,
@@ -146,6 +147,14 @@ impl Claim {
             "binding.join" => {
                 require(carrier == "dot", "join carrier")?;
                 ("State", "State(Join)", "State", "At", "operand")
+            }
+            "binding.fork" => {
+                require(carrier == "dot" && self.subject.fork.is_some(), "fork carrier")?;
+                ("State", "State(Fork)", "EventAtMark", "At", "operand")
+            }
+            "binding.consume" => {
+                require(carrier == "dot", "consumption carrier")?;
+                ("Transfer", "Transfer(Consume)", "EventAtMark", "At", "operand")
             }
             "binding.format" => {
                 require(carrier == "dot", "format carrier")?;

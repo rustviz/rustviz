@@ -3867,7 +3867,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
 
         let title = if param.is_copy_owner() {
             hover_messages::event_dot_copy_init_from_caller(&param.name().to_string())
-        } else if param.is_plain_value() {
+        } else if param.holds_value() {
             hover_messages::event_dot_owner_init_from_caller_value(&param.name().to_string())
         } else {
             hover_messages::event_dot_owner_init_from_caller(&param.name().to_string())

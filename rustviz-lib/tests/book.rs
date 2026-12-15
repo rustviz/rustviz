@@ -526,7 +526,7 @@ const BOOK: &[Snippet] = &[
             "Move from home to _a",
             "Move from loopback to _b",
             "loopback goes out of scope. No resource is dropped.",
-            "_b goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "_b goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "home acquires ownership of a resource"
         ],
         // #873: `IpAddr::V4(127, 0, 0, 1)` builds a new value; the
@@ -584,12 +584,12 @@ const BOOK: &[Snippet] = &[
             "L4 s's shared borrow of the Some payload of opt ends",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial immutable borrow from opt to s"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1/REL.R2): "s's shared borrow of the value inside opt ends. This borrow no longer restricts access to opt"
-            "opt goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "opt goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ s's immutable borrow ends"
             // D39/D57: migrated (D20 note with its specifier)
             "L4 s's immutable borrow ends; this is the borrow of opt",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ opt's resource is no longer immutably borrowed"
-            "L4 opt's resource is no longer immutably borrowed",
+            "L4 opt's value is no longer immutably borrowed",
         ],
         must_not_contain: &[
             // (bkfix 2)
@@ -702,9 +702,9 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C2/REL.C3/REL.H1/REL.R1/REL.R2): "L9 self's immutable borrow ends"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "L10 Partial immutable borrow from self to s"
             "m is passed to call by shared reference (as self, implicitly borrowed). call may read it",
-            "m goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "m goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s no longer borrows the resource self points to"
-            "L10 s no longer borrows the resource self points to",
+            "L10 s no longer borrows the value self points to",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s's immutable borrow ends"
             // D39/D57: migrated (D20 note with its specifier)
             "L10 s's immutable borrow ends; this is the borrow of the data behind self",
@@ -1073,7 +1073,7 @@ const BOOK: &[Snippet] = &[
             // place; the caller receives the Result, not the String).
             "The resource returned by String::from becomes part of the value returned to the caller",
             "Move from check to r",
-            "r goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            "r goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
             // (bkfix2 5)
@@ -1510,7 +1510,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
-            "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
             "list goes out of scope. No resource is dropped.",
         ],
         // #768: `Cons` is a constructor, never an actor.
@@ -1934,7 +1934,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
-            "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],
         ..E
@@ -2004,7 +2004,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
-            "_l goes out of scope. Its resource is dropped (including the Box&lt;List&gt; it holds, if any).",
+            "_l goes out of scope. Its value is dropped (including the Box&lt;List&gt; it holds, if any).",
             "list goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],

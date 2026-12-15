@@ -16,6 +16,8 @@ pub(super) struct Record {
     pub complete: bool,
     #[serde(skip)]
     pub destination: Option<String>,
+    #[serde(skip)]
+    pub drawn_fork: Option<(u32, u32)>,
     panel: String,
     pub(super) target: Option<String>,
     part: Option<String>,
@@ -130,6 +132,7 @@ pub(super) fn visit(
     let mut legacy = BTreeMap::new();
     for (panel, svg) in ["code", "timeline"].into_iter().zip(panels) {
         let doc = roxmltree::Document::parse(svg).map_err(|e| e.to_string())?;
+        let forks = Forks::new(&doc);
         let mut ordinal = 0;
         for n in doc.descendants().filter(|n| n.is_element()) {
             let tagged = n.attribute("data-rv-claim").unwrap_or("");
@@ -162,6 +165,7 @@ pub(super) fn visit(
                     "incomplete record",
                 )?;
                 let mut rec = Record::deserialize(r).map_err(|e| format!("record {ordinal}: {e}"))?;
+                rec.observe_fork(&forks, n);
                 // Only the regression key uses the displayed row.
                 rec.row = n.attribute("data-rv-line").and_then(|s| s.parse().ok()).unwrap_or(0);
                 require(
@@ -251,4 +255,98 @@ pub(super) fn visit(
         side["carriers"] == serde_json::json!(counts) && side["unbound"] == serde_json::json!(legacy),
         "carrier totals",
     )
+}
+
+// Drawing obligation of the split caption. A switch alone cannot prove
+// anything about a student's picture. Recover the actual outgoing
+// strokes, pairing both sides of a hollow stroke by their SVG part id.
+type Line = [f64; 4];
+type Lane = (u32, u32, u64, String);
+#[derive(Default)]
+pub(crate) struct Forks(BTreeMap<Lane, [Vec<Line>; 2]>);
+
+fn mark_body(node: roxmltree::Node<'_, '_>) -> Option<u32> {
+    node.attribute("data-rv-mark")?
+        .split(';').find_map(|s| s.strip_prefix("b="))?.parse().ok()
+}
+
+// The renderer emits absolute coordinates here. Reject transformed
+// or explicitly hidden elements rather than comparing different frames.
+fn visible_mark(node: roxmltree::Node<'_, '_>) -> bool {
+    node.ancestors().all(|n| n.attribute("transform").is_none()
+        && n.attribute("display") != Some("none")
+        && n.attribute("visibility") != Some("hidden")
+        && n.attribute("opacity").is_none_or(|x| x.parse::<f64>().is_ok_and(|a| a > 0.)))
+}
+
+impl Forks {
+    pub(crate) fn new(doc: &roxmltree::Document<'_>) -> Self {
+        let mut forks = Self::default();
+        let mut sides = BTreeMap::new();
+        for node in doc.descendants().filter(|n| n.has_tag_name("line")
+            && n.attribute("data-rv-kind") == Some("branch_line")
+            && n.attribute("data-rv-jump").is_none()
+            && n.attribute("stroke") != Some("none")
+            && visible_mark(*n))
+        {
+            let Some(body) = mark_body(node) else { continue };
+            let Some(hash) = node.attribute("data-hash").and_then(|s| s.parse::<u64>().ok()) else { continue };
+            let Some((branch, arm)) = node.attribute("data-rv-leg")
+                .and_then(|leg| leg.rsplit('/').next()?.split_once('.')) else { continue };
+            let Ok(id) = branch.parse::<u32>() else { continue };
+            let arm = match arm { "0" => 0, "1" => 1, _ => continue };
+            let Some(var) = node.attribute("data-rv-var") else { continue };
+            let key = (body, id, hash, var.to_owned());
+            let xy = ["x1","y1","x2","y2"].map(|k| node.attribute(k)
+                .and_then(|v| v.parse::<f64>().ok()).unwrap_or(f64::NAN));
+            if !xy.iter().all(|v| v.is_finite()) || xy[3] <= xy[1] { continue }
+            let line = match node.attribute("data-rv-part") {
+                Some("line") => xy,
+                Some(part @ ("side1" | "side2")) => {
+                    let Some((base, suffix)) = node.attribute("data-rv-id").and_then(|s| s.rsplit_once('/')) else { continue };
+                    if suffix != part { continue }
+                    let Some((other, other_part)) = sides.insert((key.clone(), arm, base), (xy, part)) else { continue };
+                    if other_part == part { continue }
+                    std::array::from_fn(|i| (xy[i]+other[i])*0.5)
+                }
+                _ => continue,
+            };
+            forks.0.entry(key).or_default()[arm].push(line);
+        }
+        forks
+    }
+}
+
+impl Record {
+    pub(super) fn observe_fork(&mut self, forks: &Forks, n: roxmltree::Node<'_, '_>) {
+        if self.kind != "dot" || !n.has_tag_name("circle") { return }
+        for c in self.claims.iter().filter(|c| c.template == "binding.fork") {
+            let Some(id) = c.subject.fork else { continue };
+            if mark_body(n) != Some(c.body) { continue }
+            let Some(hash) = n.attribute("data-hash").and_then(|s| s.parse().ok()) else { continue };
+            let Some(var) = n.attribute("data-rv-var") else { continue };
+            // Repeated names have a presentation ID such as p@b8_p0.x.
+            // Compare the reader-facing label, but join the actual rays
+            // using the *full* registered ID, body, hash and switch.
+            let label = n.attribute("data-rv-label").unwrap_or(var);
+            if var != label {
+                let Some((root, suffix)) = var.split_once(&format!("@b{}_p", c.body)) else { continue };
+                let digits = suffix.bytes().take_while(u8::is_ascii_digit).count();
+                let field = &suffix[digits..];
+                if digits == 0 || !field.is_empty() && !field.starts_with('.')
+                    || label != format!("{root}{field}") { continue }
+            }
+            if !visible_mark(n) || !self.slots.as_ref().is_some_and(|v| v.iter().any(|s| s.text == label)) {
+                continue;
+            }
+            let Some([a,b]) = forks.0.get(&(c.body, id, hash, var.to_owned())) else { continue };
+            let [Some(x),Some(y)] = ["cx","cy"].map(|k| n.attribute(k).and_then(|s|s.parse::<f64>().ok())) else { continue };
+            let begins = |p: &Line| (x-p[0]).abs()<0.001 && (y-p[1]).abs()<0.001;
+            // Separate rays from the dot, in either left/right order.
+            if a.iter().any(|p| begins(p) && b.iter().any(|q| begins(q)
+                && ((p[2]-x)*(q[3]-y)-(q[2]-x)*(p[3]-y)).abs()>0.01)) {
+                self.drawn_fork = Some((c.body,id));
+            }
+        }
+    }
 }

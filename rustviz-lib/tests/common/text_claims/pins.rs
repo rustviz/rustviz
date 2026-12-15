@@ -1817,3 +1817,51 @@ fn cov3_binding_controls() {
 
 #[path = "cov3b.rs"]
 mod cov3b;
+
+// The two fields share one pre-elaboration Drop. Only parts.0 can
+// have been moved. Replaying the same guard for parts.1 must fail.
+#[test]
+fn cov3c_drop_flag_is_place_specific() {
+    let src = include_str!("../../fixtures/text_claims/cov3c/arms.rs")
+        .replace("include!(\"exercise.inc\");", include_str!("../../fixtures/text_claims/cov3c/exercise.inc"));
+    let bodies = holders::nll_bodies(&src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == "flags").unwrap();
+    let graph = paths::Graph::new(b, &bodies);
+    let m = &b.mir;
+    let (&local, _) = m.names.iter().find(|(_, name)| *name == "parts").unwrap();
+    let (&(bb, index), _) = m.steps.iter().find(|(at, s)| {
+        b.succ.contains_key(at) && s.parts.iter().any(|(l, k, p)| *l == local && k == "Drop" && p == "_")
+    }).unwrap();
+    let at = format!("bb{bb}[{index}]");
+    for (field, flag, pass) in [(0, true, true), (1, true, false), (0, false, false)] {
+        let slot = format!("parts.{field}");
+        let words = if flag {
+            format!("{slot} goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.")
+        } else {
+            format!("{slot} goes out of scope. Its resource is dropped as part of parts.")
+        };
+        let mut v = record(m.id.unwrap(), &m.function, local, &slot, &at, "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(words);
+        r["range"] = json!([0, words.len()]);
+        let c = &mut r["claims"][0];
+        c["subject"]["fields"] = json!([field]);
+        c["family"] = json!("Drop");
+        c["template"] = json!("binding.drop");
+        c["predicate"] = json!("Drop(Field)");
+        c["marks"] = json!([format!("Operand({at})")]);
+        c["audit"] = json!("unassessed");
+        c["selected"] = json!([]);
+        c["support"]["atoms"] = json!([]);
+        c["support"]["yes"] = json!([]);
+        c["evidence"] = json!([]);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph, c, &obs, &r, &slot);
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), pass, "{slot} {words} {verdict:?}");
+            Ok(())
+        }).unwrap();
+    }
+}

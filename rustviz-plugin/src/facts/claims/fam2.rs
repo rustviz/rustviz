@@ -141,6 +141,8 @@ pub(crate) struct Operands {
     slice_stores: BTreeMap<Location, (Local, Option<u128>, Option<String>)>,
     events: BTreeMap<Location, Event>,
     pub(crate) guards: BTreeSet<Local>,
+    /// Exact std::mem::drop calls. A local function can also be named drop.
+    pub(crate) mem_drop: BTreeSet<Location>,
     pub(crate) local_iter: BTreeSet<Location>,
     pub(crate) result_iter: BTreeSet<Location>,
     // Multiple formatting arguments can share an outer call and a
@@ -224,6 +226,9 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             map.insert(Location { block, statement_index }, e);
         }
         if let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind {
+            if func.const_fn_def().is_some_and(|(id, _)| tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)) {
+                out.mem_drop.insert(b.terminator_loc(block));
+            }
             if let Some((id, types)) = func.const_fn_def().filter(|(id,_)| tcx.is_lang_item(*id, rustc_hir::LangItem::IntoIterIntoIter)) {
                 let at = b.terminator_loc(block);
                 if types.type_at(0).peel_refs().ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::Result,d.did())) {

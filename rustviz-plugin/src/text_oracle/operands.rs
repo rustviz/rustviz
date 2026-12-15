@@ -3,9 +3,9 @@ pub(crate) mod alias;
 use rustc_middle::mir::{visit::*, *};
 use std::fmt::Write;
 
-struct Places(String);
+struct Places<'a, 'tcx>(String, &'a Body<'tcx>, rustc_middle::ty::TyCtxt<'tcx>);
 
-impl<'tcx> Visitor<'tcx> for Places {
+impl<'tcx> Visitor<'tcx> for Places<'_, 'tcx> {
     fn visit_place(&mut self, p: &Place<'tcx>, cx: PlaceContext, at: Location) {
         let role = match cx {
             PlaceContext::NonMutatingUse(k) => format!("{k:?}"),
@@ -19,7 +19,7 @@ impl<'tcx> Visitor<'tcx> for Places {
                 at.block.index(),
                 at.statement_index,
                 p.local.index(),
-                projection(*p)
+                part_path(*p, self.1, self.2)
             )
             .unwrap();
         }
@@ -33,6 +33,35 @@ impl<'tcx> Visitor<'tcx> for Places {
         )
         .unwrap();
     }
+}
+
+// Only the initialization mask treats an exact array index like a
+// field. A length bound on a slice is not evidence of its length.
+fn part_path<'tcx>(
+    place: Place<'tcx>,
+    body: &Body<'tcx>,
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+) -> String {
+    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::ConstantIndex { .. })) {
+        return projection(place);
+    }
+    let mut path = String::from("_");
+    for (base, e) in place.iter_projections() {
+        match e {
+            ProjectionElem::Field(i, _) => write!(path, ".{}", i.index()).unwrap(),
+            ProjectionElem::ConstantIndex { offset, from_end, .. } => {
+                let rustc_middle::ty::Array(_, n) = *base.ty(body, tcx).ty.kind() else {
+                    return "_?".into();
+                };
+                let Some(n) = n.try_to_target_usize(tcx) else { return "_?".into() };
+                let i = if from_end { n.wrapping_sub(offset) } else { offset };
+                if i >= n { return "_?".into() }
+                write!(path, ".{i}").unwrap();
+            }
+            _ => return "_?".into(),
+        }
+    }
+    path
 }
 
 // Positional operands, including constants. Keep the MIR projection and
@@ -96,7 +125,11 @@ fn transfers<'tcx>(
         if let Operand::Constant(c) = op {
             if c.const_.ty().is_integral() {
                 if let Some(v) = c.const_.try_to_scalar_int() {
-                    writeln!(out, "INT {bb} {i} {n} {}", v.to_bits_unchecked()).unwrap();
+                    // Unsigned bits cannot identify a negative literal.
+                    let bits = v.to_bits_unchecked();
+                    if !c.const_.ty().is_signed() || bits >> (v.size().bits() - 1) == 0 {
+                        writeln!(out, "INT {bb} {i} {n} {bits}").unwrap();
+                    }
                 }
             }
         }
@@ -151,6 +184,9 @@ fn transfers<'tcx>(
             for (n, op) in ops.iter().enumerate() {
                 operand(n, op, upvars.get(n).copied());
             }
+            if matches!(**k, AggregateKind::Tuple) {
+                writeln!(out, "TUPLE {bb} {i}").unwrap();
+            }
             if matches!(**k, AggregateKind::Tuple)
                 || matches!(**k,AggregateKind::Adt(id,..) if id.is_local() && tcx.adt_def(id).is_struct())
             {
@@ -179,11 +215,17 @@ fn transfers<'tcx>(
                 // Require both a standard macro expansion and its actual
                 // builder. A nested user call in the expansion is not vec!.
                 let diagnostic = |name| tcx.is_diagnostic_item(rustc_span::Symbol::intern(name), id);
+                if tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id) {
+                    writeln!(out, "MEM_DROP {bb} {i}").unwrap();
+                }
                 if ["vec_new", "vec_from_elem", "box_assume_init_into_vec_unsafe"].into_iter().any(diagnostic)
                     && body[at.block].terminator().source_info.span.macro_backtrace().any(|e|
                         e.macro_def_id.is_some_and(|mac| tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_macro"), mac)))
                 {
                     writeln!(out, "VEC_MACRO {bb} {i}").unwrap();
+                    if diagnostic("box_assume_init_into_vec_unsafe") {
+                        writeln!(out, "VEC_LIST {bb} {i}").unwrap();
+                    }
                 }
                 if tcx.trait_of_assoc(id).is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::From, d))
                     && args.type_at(0).ty_adt_def().is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String))
@@ -203,6 +245,9 @@ fn transfers<'tcx>(
                     writeln!(out, "STRING_DEREF {bb} {i}").unwrap();
                 }
                 if tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext) {
+                    if body[at.block].terminator().source_info.span.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop) {
+                        writeln!(out, "FOR_NEXT {bb} {i}").unwrap();
+                    }
                     writeln!(out, "NEXT {bb} {i}").unwrap();
                 }
                 if tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter) {
@@ -260,7 +305,7 @@ pub fn operands<'tcx>(
         id.local_def_index.as_u32(),
         body.arg_count,
         tcx.def_path_str(id)
-    ));
+    ), body, tcx);
     if matches!(
         tcx.def_kind(id),
         rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn
@@ -306,7 +351,7 @@ pub fn operands<'tcx>(
     // Read the declared regions before MIR erasure. Only a reference
     // parameter tied to a non-static output lifetime can be a root.
     use rustc_hir::def::DefKind;
-    use rustc_middle::ty::{self, TypeVisitableExt};
+    use rustc_middle::ty;
     if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
         let sig = tcx
             .fn_sig(id)
@@ -384,17 +429,19 @@ pub fn operands<'tcx>(
         // REF below describes a different type, the referent.
         if d.ty.needs_drop(tcx, body.typing_env(tcx)) {
             writeln!(p.0, "NEEDS_DROP {} 0", l.index()).unwrap();
+            // A parameter destructured by a pattern can have a drawn
+            // column but no user-variable declaration of its own.
+            if l.index() > 0 && l.index() <= body.arg_count && owns_payload(tcx, d.ty, &mut 64) {
+                writeln!(p.0, "PARAM_DROP {} 1", l.index()).unwrap();
+            }
         }
         if let ty::Ref(_, target, mutability) = d.ty.kind() {
             let ty = tcx.erase_and_anonymize_regions(*target);
-            if d.is_user_variable() {
-                let drop = ty.needs_drop(tcx, body.typing_env(tcx));
-                if !drop || owns_payload(tcx, ty, &mut 64) {
-                    writeln!(p.0, "TARGET {} {}", l.index(), drop as u8).unwrap();
-                }
-            }
             let resource = ty.needs_drop(tcx, body.typing_env(tcx))
-                && (!ty.has_non_region_param() || ty.ty_adt_def().is_some_and(|a| a.has_dtor(tcx)));
+                && owns_payload(tcx, ty, &mut 64);
+            if d.is_user_variable() {
+                writeln!(p.0, "TARGET {} {}", l.index(), resource as u8).unwrap();
+            }
             writeln!(
                 p.0,
                 "REF {} {} {} {}",
@@ -643,6 +690,25 @@ pub fn operands<'tcx>(
                 None,
             );
         }
+        if matches!(term, TerminatorKind::SwitchInt { .. }) {
+            // Identify the enclosing binary conditional independently
+            // of the producer's edge inventory. Stop at the first fork.
+            let hir = body.source_scopes[block.terminator().source_info.scope].local_data.as_ref().unwrap_crate_local().lint_root;
+            for (h, node) in std::iter::once((hir, tcx.hir_node(hir))).chain(tcx.hir_parent_iter(hir)) {
+                use rustc_hir::{ExprKind, Node};
+                let Node::Expr(expr) = node else { continue };
+                match expr.kind {
+                    ExprKind::If(..) => (),
+                    ExprKind::Match(_, arms, _) if arms.len() == 2 && arms.iter().all(|arm| arm.guard.is_none()) => (),
+                    ExprKind::Match(..) | ExprKind::Loop(..) | ExprKind::Closure(..) => break,
+                    _ => continue,
+                }
+                if h.owner.def_id == id {
+                    writeln!(p.0, "FORK {} {} {}", bb.index(), block.statements.len(), h.local_id.as_u32()).unwrap();
+                }
+                break;
+            }
+        }
         if let TerminatorKind::SwitchInt {
             discr: Operand::Copy(place),
             ..
@@ -758,12 +824,12 @@ pub fn operands<'tcx>(
         }
     }
     if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
-        replacement_drops(tcx, body, &mut p.0);
+        runtime_drops(tcx, body, &mut p.0);
     }
     p.0
 }
 
-// Only expose unconditional components of local structs and tuples.
+// Only expose unconditional components of local structs, arrays and tuples.
 // Even when glue is present an enum may be empty at run time. Resource
 // evidence is positive, bounded and independent of renderer type tags.
 fn binding_types<'tcx>(
@@ -778,6 +844,25 @@ fn binding_types<'tcx>(
     let mut todo = vec![(ty, String::new(), String::new(), 0)];
     let mut budget = 64usize;
     while let Some((ty, path, suffix, depth)) = todo.pop() {
+        // Include only statically identified standard drop-glue notes.
+        if depth == 0 {
+            if let ty::Adt(a, args) = *ty.kind() {
+                let kind = if Some(a.did()) == tcx.lang_items().option_type() {
+                    writeln!(out, "OPTION {} 1", local.index()).unwrap();
+                    Some("optional")
+                } else if tcx.is_diagnostic_item(rustc_span::sym::Vec, a.did()) {
+                    Some("all")
+                } else {
+                    None
+                };
+                if let Some(kind) = kind {
+                    if args.type_at(0).ty_adt_def().is_some_and(|d|
+                        tcx.is_lang_item(d.did(), rustc_hir::LangItem::String)) {
+                        writeln!(out, "STRINGS {} 1 {kind}", local.index()).unwrap();
+                    }
+                }
+            }
+        }
         let copy = tcx.type_is_copy_modulo_regions(env, ty);
         let resource = ty.needs_drop(tcx, env) && owns_payload(tcx, ty, &mut 64);
         if depth == 0 {
@@ -819,6 +904,14 @@ fn binding_types<'tcx>(
             budget -= 1;
         };
         match *ty.kind() {
+            ty::Array(child, n) => {
+                if let Some(length @ 1..=16) = n.try_to_target_usize(tcx) {
+                    for i in (0..length).take(remaining) {
+                        todo.push((child, format!("{path}.{i}"), format!("{suffix}[{i}]"), depth + 1));
+                        budget -= 1;
+                    }
+                }
+            }
             ty::Tuple(ts) => {
                 for (i, child) in ts.iter().enumerate().take(remaining) {
                     push(i, i.to_string(), child);
@@ -849,14 +942,17 @@ fn owns_payload<'tcx>(
     }
     *budget -= 1;
     match *ty.kind() {
+        // A union's fields supply no automatic destructor, but
+        // a Drop impl on the union itself still runs.
+        ty::Adt(a, _) if a.has_dtor(tcx) => true,
         ty::Adt(a, args) if !a.is_manually_drop() && !a.is_union() => {
-            a.has_dtor(tcx)
-                || tcx.is_lang_item(a.did(), rustc_hir::LangItem::String)
+            tcx.is_lang_item(a.did(), rustc_hir::LangItem::String)
                 || (!a.variants().is_empty()
                     && a.variants()
                         .iter()
                         .all(|v| v.fields.iter().any(|f| owns_payload(tcx, f.ty(tcx, args), budget))))
         }
+        ty::Closure(_, args) => owns_payload(tcx, args.as_closure().tupled_upvars_ty(), budget),
         ty::Tuple(ts) => ts.iter().any(|t| owns_payload(tcx, t, budget)),
         ty::Array(elem, n) => n.try_to_target_usize(tcx).is_some_and(|n| n > 0) && owns_payload(tcx, elem, budget),
         _ => false,
@@ -864,11 +960,11 @@ fn owns_payload<'tcx>(
 }
 
 // A Drop in NLL MIR can be unconditional, guarded or entirely removed.
-// Identify a specific replacement by a private source scope, then require
+// Identify a specific Drop by a private source scope, then require
 // rustc's normal drop elaboration to retain a Drop of the very same place.
 // Accept simple conditional drops only if the false edge bypasses that
 // Drop and both normal routes rejoin immediately.
-fn replacement_drops<'tcx>(
+fn runtime_drops<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     original: &Body<'tcx>,
     out: &mut String,
@@ -877,7 +973,7 @@ fn replacement_drops<'tcx>(
         !b.is_cleanup
             && matches!(
                 b.terminator().kind,
-                TerminatorKind::Drop { replace: true, .. }
+                TerminatorKind::Drop { place, replace, .. } if replace || original.local_decls[place.local].is_user_variable()
             )
     }) {
         return;
@@ -893,13 +989,21 @@ fn replacement_drops<'tcx>(
     }
     let mut promoted = Promoted(false);
     promoted.visit_body(original);
-    if promoted.0
-        || original.local_decls.iter().any(|d| d.ty.is_closure())
-            && original
-                .basic_blocks
-                .iter()
-                .any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. }))
-    {
+    // Layout of a coroutine or a closure (including a returned
+    // opaque type) may itself depend on the enclosing function's
+    // borrowck results. Check nested generic arguments as well.
+    use rustc_middle::ty;
+    // Retain the previous narrow case for closure reassignment:
+    // normal replacement, no calls and no opaque or coroutine types.
+    let simple_replacement = original.basic_blocks.iter().any(|b|
+        !b.is_cleanup && matches!(b.terminator().kind, TerminatorKind::Drop { replace: true, .. }))
+        && !original.basic_blocks.iter().any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. }));
+    if promoted.0 || original.local_decls.iter().any(|d| {
+        d.ty.walk().filter_map(|a| a.as_type()).any(|ty|
+            !simple_replacement && ty.is_closure()
+            || matches!(ty.kind(), ty::Coroutine(..) | ty::CoroutineClosure(..)
+                | ty::CoroutineWitness(..) | ty::Alias(..)))
+    }) {
         return;
     }
     let mut body = original.clone();
@@ -935,7 +1039,10 @@ fn replacement_drops<'tcx>(
         let TerminatorKind::Drop { place, target, .. } = t.kind else {
             continue;
         };
-        if p != place {
+        // Only a projection relative to this exact root may witness
+        // a field's conditional destruction. No derefs or downcasts.
+        if p != place && (p.local != place.local || !p.projection.is_empty()
+            || !place.projection.iter().all(|e| matches!(e, ProjectionElem::Field(..)))) {
             continue;
         }
         let flag = body
@@ -959,6 +1066,13 @@ fn replacement_drops<'tcx>(
                     && targets.target_for_value(0) == target
                     && bb != target
             });
+        if p != place {
+            if flag {
+                writeln!(out, "GUARDED_FIELD {} {} {} {}", at.block.index(),
+                    at.statement_index, bb.index(), projection(place)).unwrap();
+            }
+            continue;
+        }
         writeln!(
             out,
             "ELABORATED {} {} {} {}",

@@ -1348,3 +1348,6 @@ fn cov3_method_access() {
 
 #[path = "fixtures/text_claims/relations.rs"]
 mod relations;
+
+#[path = "fixtures/text_claims/cov3c.rs"]
+mod cov3c;

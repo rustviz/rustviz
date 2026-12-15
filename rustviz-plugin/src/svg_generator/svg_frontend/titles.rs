@@ -142,7 +142,7 @@ pub(crate) fn model_owner_fallback_title(
             _ => {}
         }
     }
-    if rap.is_plain_value() {
+    if rap.holds_value() {
         match state {
             State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name()),
             State::PartialPrivilege { .. } => return hover_messages::state_partial_privilege(rap.name(), true),
@@ -1151,7 +1151,7 @@ pub(crate) fn part_loan_state<'a>(
     });
     let mut title =
         hover_messages::state_part_lent(&teaching, col, &reason, strongest == 2, behind_ref, moved,
-            table.column_value_type(fn_line, &cell.place).is_some_and(|ty| ty.copy));
+            table.column_value_type(fn_line, &cell.place).is_some_and(|ty| ty.copy), rap.conditional_payload());
     if let Some((h, sources)) = cell
         .may_lend
         .then(|| {

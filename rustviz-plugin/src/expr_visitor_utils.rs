@@ -547,18 +547,10 @@ pub(crate) fn pat_is_irrefutable(pat: &Pat, typeck: &rustc_middle::ty::TypeckRes
 /// Whether what a reference of type `ref_ty` points to is `Copy` or a plain
 /// value needing no drop.
 pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  use rustc_middle::ty::TyKind;
-  let ref_ty = tcx.erase_and_anonymize_regions(ref_ty);
-  let is_copy = |ty: Ty<'tcx>| tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty);
-  match ref_ty.kind() {
-    TyKind::Ref(_, inner, _) => match inner.kind() {
-      TyKind::Str => true,
-      TyKind::Ref(..) => true,
-      TyKind::Slice(elem) => is_copy(*elem) || ty_is_plain(tcx, *elem, owner),
-      _ => is_copy(*inner) || (inner.is_adt() && ty_is_plain(tcx, *inner, owner)),
-    },
-    _ => false,
-  }
+  // This flag selects the noun for the referent, including unsized
+  // referents and enums with a possibly empty payload.
+  matches!(ref_ty.kind(), rustc_middle::ty::TyKind::Ref(_, inner, _)
+    if !crate::facts::value_flow::always_needs_drop(tcx, *inner, typing_env(tcx, owner)))
 }
 
 /// Whether `ty` is a non-`Copy` owner with nothing to drop (worded as "value",

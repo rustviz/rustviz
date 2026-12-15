@@ -897,10 +897,11 @@ pub(super) fn covered(g: &Graph<'_>, o: &Obs, k: u32) -> bool {
 fn holder_span(g: &Graph<'_>, o: &Obs, base: u32, k: u32, text: &str) -> Option<String> {
     let b = g.b;
     let m = &b.mir;
+    let noun = if m.bindings.get(&base)?.resource { "resource" } else { "value" };
     let name = m.names.get(&base)?;
     let at = b.borrows[&k].at;
     let s = &m.steps[&at];
-    if let Some(list) = text.strip_prefix(&format!("{name}'s resource is being shared by one or more variables. {name} stays borrowed while any of these holders still uses a borrow of it: ")) {
+    if let Some(list) = text.strip_prefix(&format!("{name}'s {noun} is being shared by one or more variables. {name} stays borrowed while any of these holders still uses a borrow of it: ")) {
         let (first,second) = list.split_once(" and ")?;
         let loans: Vec<_> = b.borrows.iter().filter_map(|(&id,l)| {
             (l.base == Some(base) && b.issued.contains(&(id,l.at)) &&
@@ -917,7 +918,7 @@ fn holder_span(g: &Graph<'_>, o: &Obs, base: u32, k: u32, text: &str) -> Option<
     }
     let h = operand(s, "Store")?;
     let who = m.names.get(&h)?;
-    if text != format!("{name}'s resource stays mutably borrowed during iteration. While the iterator or a reference it yielded keeps the borrow live, {name} can't be used. {name} stays borrowed while {who} is in use") ||
+    if text != format!("{name}'s {noun} stays mutably borrowed during iteration. While the iterator or a reference it yielded keeps the borrow live, {name} can't be used. {name} stays borrowed while {who} is in use") ||
         operand(s,"Borrow")!=Some(base) || !covered(g,o,k) || reaches(g,0,o.start.at.0,Some(at.0)) {return None;}
     let holders = b.holders(k);
     let region = b.regions.get(&b.borrows[&k].region)?;
@@ -1107,10 +1108,11 @@ fn some_capture(g: &Graph<'_>, issue: Loc, base: u32, text: &str) -> Option<Stri
     {
         return None;
     }
+    let noun = if m.bindings.get(&base)?.resource { "resource" } else { "value" };
     let name = m.names.get(&base)?;
     let closure = m.names.get(&operand(capture, "Store")?)?;
     if text
-        != format!("{name}'s resource is mutably borrowed by {closure}; {name} can't be used while the borrow is live.")
+        != format!("{name}'s {noun} is mutably borrowed by {closure}; {name} can't be used while the borrow is live.")
     {
         return None;
     }
@@ -1347,8 +1349,9 @@ fn guarded_arm(g: &Graph<'_>, o: &Obs, q: &str) -> Option<Scope> {
 fn replacement_use(g: &Graph<'_>, o: &Obs, k: u32, base: u32, text: &str) -> Option<String> {
     let b = g.b;
     let m = &b.mir;
+    let noun = if m.bindings.get(&base)?.resource { "resource" } else { "value" };
     let name = m.names.get(&base)?;
-    let who=text.strip_prefix(&format!("{name}'s resource is no longer immutably borrowed. The borrow checker tracks this borrow until the last use of the replacement value in "))?.strip_suffix(" here.")?;
+    let who=text.strip_prefix(&format!("{name}'s {noun} is no longer immutably borrowed. The borrow checker tracks this borrow until the last use of the replacement value in "))?.strip_suffix(" here.")?;
     let l = &b.borrows[&k];
     let h = b
         .holders(k)
@@ -1475,6 +1478,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let k = c.subject.loan.unwrap();
     let h = c.subject.binding;
     let Some(loan) = b.borrows.get(&k) else {
+        if let [o] = obs {
+            if let Some(proof) = endpoint::shared_call(g, c, o, r) {
+                return Pass(proof);
+            }
+        }
         if let ("borrow.last_holder", [o]) = (c.template.as_str(), obs) {
             if g.valid(o) {
                 if r.text.ends_with(" uses this borrow for the last time here.") {
@@ -1525,6 +1533,11 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         }
     }
     if let ("borrow.end", [o]) = (c.template.as_str(), obs) {
+        if r.qualifier.is_empty() && c.stated.force == "Universal" && c.stated.asserted.is_empty() {
+            if let Some(proof) = endpoint::prove(g, k, h, o, &r.text) {
+                return Pass(proof);
+            }
+        }
         if r.qualifier.is_empty() && r.text.ends_with("so the borrow ends right away.") {
             if let Some(proof) = unused_reference(g, k, h, o, &r.text) {
                 return Pass(proof);
@@ -1779,7 +1792,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             .text
             .strip_prefix(&format!("{}: ", r.qualifier))
             .unwrap_or(&r.text)
-            .replace(condition.as_deref().unwrap_or(" in this alternative"), "");
+            .replacen(condition.as_deref().unwrap_or(" in this alternative"), "", 1);
         if siblings.is_empty() || !obs.iter().all(|o| o.start.at == issue) {
             return Skip("unresolved projection alternatives");
         }
@@ -1816,9 +1829,16 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 line.trim_end_matches('.')==format!("{who} immutably borrows the Some payload of field {field} of the temporary created by {tuple}"))
         } else {
             h == base && b.mir.names.get(&base).is_some_and(|n| {
-                let p=format!("{n}.{field}");
-                let noun = if dest.is_some_and(|d|b.mir.resource.contains(&d)) {"resource"}else{"value"};
-                line.trim_end_matches('.')==format!("{p}'s {noun} is immutably borrowed by {who}; {p} is read-only while the borrow is live")
+                let place = format!("{n}.{field}");
+                let noun = if dest.is_some_and(|d| b.mir.resource.contains(&d)) { "resource" } else { "value" };
+                let line = line.trim_end_matches('.');
+                // The outer Option need not always contain a resource.
+                // The shorter permission is still about the same
+                // projected issue and the same discriminant tests.
+                line == format!("{place}'s {noun} is immutably borrowed by {who}; {place} is read-only while the borrow is live")
+                    || matches!(src.inputs.as_slice(), [i] if i.local == base && i.mode == "shared"
+                        && i.path == format!("_.{field}#1.0"))
+                        && line == format!("{place}'s value is immutably borrowed by {who}. {place} is read-only while the borrow is live")
             })
         };
         if ok {
@@ -2957,7 +2977,8 @@ pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surf
         return true;
     }
     let issue_at = c.subject.issue.as_deref().and_then(witness::loc);
-    let proved = issue_at.is_some_and(|at| m.derived.contains(&(h, at)));
+    let proved = issue_at.is_some_and(|at| m.derived.contains(&(h, at))
+        || c.template == "borrow.end" && m.refs.contains(&h) && epochs::ends_in(g, h, at, obs));
     if c.template == "borrow.continues" {
         // A restriction ("stays borrowed") does not identify a holder.
         // A handoff does. Its continuing slot can differ from h, which

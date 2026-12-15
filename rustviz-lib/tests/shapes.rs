@@ -268,7 +268,7 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
             // (d46r1, maintainer 12-12: clone's result is a new String, not x's: the
             // sentence moved off x's L5 dot to clone's own return ƒ, clone>caller.)
             "clone: On the (Some(x), None) | (None, Some(x)) path: the value returned by x.clone is returned to the caller",
-            "a's reference is copied into a tuple (not the resource it points to).",
+            "a's reference is copied into a tuple (not the value it points to).",
         ],
         must_not_contain: &[
             "x is a shared reference to the caller's value (initially the Some payload of *a)",

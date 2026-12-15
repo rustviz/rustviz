@@ -134,6 +134,9 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         || t.contains(" into the indexing ")
         || t.contains(", if ")
         || !t.contains(" on one pattern alternative") && t.contains(" is moved to a ")
+            && !(t.ends_with(" is moved to a tuple")
+                && matches!(query.flow, Flow::StoredInto { copy:false, reborrow:false, .. })
+                && query.source == "_" && obs.iter().all(|o| m.steps[&o.start.at].tuple))
         || t.contains(" is moved to an ")
         || t.contains(" with ") && t.contains(" is moved to ")
     {
@@ -150,7 +153,12 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         obs.len() > 1 && (t.contains(" gets the block's value: ") || t.contains(" gets the loop's value: "));
     let payload_reborrow = t.starts_with(&format!("Rust moves {slot} into a temporary and stores a fresh mutable reborrow in "))
         && t.ends_with(". The data it points to stays in place");
-    if t.contains(" payload of ") && !query.result_payload && !payload_reborrow && !matches!(query.flow, Flow::StoredInto { .. })
+    // Keep the ordinary reachability and reaching-definition walk.
+    // A numeric downcast alone does not identify a standard variant.
+    let option_source = query.source == "_#1.0" && m.options.contains(&query.root)
+        && matches!(query.flow, Flow::Moved { to: Some(_), callee: None, .. }
+            | Flow::Copied { to: Some(_), callee: None, .. });
+    if t.contains(" payload of ") && !option_source && !query.result_payload && !payload_reborrow && !matches!(query.flow, Flow::StoredInto { .. })
         || t.contains(" to field ")
         || t.starts_with("Move from field ")
         || t.starts_with("Copy from field ")

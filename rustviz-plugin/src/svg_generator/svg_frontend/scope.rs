@@ -650,6 +650,10 @@ pub(super) fn exit_text(
     let (holds, rest) = (note.holds.as_str(), note.after.as_str());
     let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
     let (detail, tag, scope_detail, definite_drop_here, has_drop_flag) = match end.effect {
+        ScopeDrop::Whole if end.may_have_empty_variant && res == "value" =>
+            (format!("{scope}. Any value{holds} in its active variant is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithPeriod, true, false),
+        ScopeDrop::Conditional if res == "value" && !holds.is_empty() =>
+            (format!("{scope}. Its value{holds} is dropped here if initialized{flag}{rest}"), ClauseTag::Normal, ScopeDetail::WithPeriod, !end.flag, end.flag),
         ScopeDrop::Whole if end.may_have_empty_variant => (format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
         ScopeDrop::Whole => (format!("{scope}; {n}'s {res}{holds} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
         ScopeDrop::Conditional => (format!("{scope}; {n}'s {res}{holds} is dropped here if it is initialized{flag}{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, !end.flag, end.flag),
@@ -658,6 +662,10 @@ pub(super) fn exit_text(
         ScopeDrop::Remaining => (format!("{scope}; the initialized parts remaining in {n} are dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
         ScopeDrop::ByPath => (format!("{scope}; any initialized {res}{holds} still held by {n} is dropped here{rest}"), ClauseTag::Normal, ScopeDetail::WithSemicolon, true, false),
         ScopeDrop::Empty if end.unassigned => (format!("{scope}; no {res} is dropped because it has no initialized value"), ClauseTag::Normal, ScopeDetail::WithSemicolon, false, false),
+        ScopeDrop::Empty if end.moved && res == "value" => (match moved {
+            Some(reason) => format!("{scope}. No value is dropped{reason}"),
+            None => format!("{scope}. No value is dropped because its value was moved out"),
+        }, ClauseTag::Normal, ScopeDetail::WithPeriod, false, false),
         ScopeDrop::Empty if end.moved => (match moved {
             Some(reason) => format!("{scope}; no {res} is dropped{reason}"),
             None => format!("{scope}; no {res} is dropped because its value was moved out"),

@@ -799,7 +799,7 @@ pub(crate) struct StatedStaged {
 
 fn staged_drop_clause(lead: &str, name: &str, kind: &crate::facts::StagedDrop, temp: Option<&str>) -> String {
     let (words, what) = staged_drop_words(name, kind);
-    let temp = temp.map(|t| format!(" On that path, {}", lower_first(t))).unwrap_or_default();
+    let temp = temp.map(|t| format!(" On early return, {}", lower_first(t))).unwrap_or_default();
     format!("{lead}, {words}. If the `?` succeeds, that {what} isn't dropped by the `?`.{temp}")
 }
 
@@ -3621,6 +3621,9 @@ struct LineMeta {
     /// `if` condition turns out false: never qualified with that `if`'s own
     /// body path ("On the If path: … turns out false, … the body is skipped").
     fail_path_note: bool,
+    /// A long reborrow already names both participants and the restriction.
+    /// Use a short branch heading when the arm supplies a path prefix.
+    compact_arm: bool,
     unwind_note: bool,
     bare_temp_scope: bool,
     temp_dropped_by_creator: bool,
@@ -4254,7 +4257,18 @@ fn merge_single_dot_lines(
         }
         match items.as_mut_slice() {
             [(only, ometa)] => {
-                if ometa.clauses.is_empty() { ometa.clauses = vec![Clause::new(only.trim_end().trim_end_matches('.'))]; }
+                if ometa.clauses.is_empty() {
+                    // The original single clause still owns its proof.
+                    // The appended sentence has its own tokens below.
+                    let mut first = Clause::new(only.trim_end().trim_end_matches('.'));
+                    ometa.tokens.retain(|token| {
+                        if token.starts_with("@binding:") {
+                            first.tokens.0.push(token.clone());
+                            false
+                        } else { true }
+                    });
+                    ometa.clauses.push(first);
+                }
                 // (S5: the note's clause keeps the note's tokens.)
                 let mut note_clause = Clause::new(rendered_line(&note, &nmeta));
                 note_clause.tokens.0 = nmeta.tokens.clone();
@@ -5721,10 +5735,15 @@ fn transfer_title_meta(
     }
     if clauses.len() > 1 { meta.clauses = clauses; }
     let direct = matches!(transfer.how, "copy" | "move") && transfer.element_target.is_none()
-        && transfer.proof.source.as_ref().is_some_and(|p| p.local.index() != 0 && text_claims::Binding::fields(p).is_some())
+        && transfer.proof.source.as_ref().is_some_and(|p| p.local.index() != 0 && (text_claims::Binding::fields(p).is_some()
+            || matches!(p.projection.as_slice(), [crate::facts::schema::EndProjection::Downcast(_), crate::facts::schema::EndProjection::Field(_)])))
         && transfer.proof.store.as_ref().is_some_and(|p| p.local == transfer.local && p.projection.is_empty())
         && transfer.proof.destination_component.is_empty();
-    if (transfer.how == "receipt" || direct) && !transfer.source_side && !transfer.staged && !transfer.alternative {
+    let component_install = matches!(transfer.how, "move" | "copy" | "constant")
+        && !transfer.reference && !transfer.proof.destination_component.is_empty();
+    if component_install && !transfer.source_side && !transfer.staged && !transfer.alternative {
+        meta.loan_token(text_claims::Binding::Install(at, vec![]).token(body, transfer.local, &transfer.column));
+    } else if (transfer.how == "receipt" || direct) && !transfer.source_side && !transfer.staged && !transfer.alternative {
         meta.loan_token(text_claims::Binding::Install(at, vec![]).token(body, transfer.local, &transfer.destination));
     }
     // Only the first clause describes this argument. The explanatory
@@ -6826,11 +6845,14 @@ fn typed_rap(rap: &ResourceAccessPoint, table: &StateTable, body: &SingleBody, p
     let ty = table.place_value_type(body.function, places)
         .or_else(|| place.and_then(|p| body.model.sites.places[p.place_ix.0 as usize].synthetic.as_ref().and_then(|id| body.model.synthetic_types.get(id).copied())));
     let copy = ty.is_some_and(|t| t.copy);
-    let value = !ty.is_some_and(|t| t.resource);
+    // A conditional payload needs drop glue even when the current
+    // variant carries no resource. Keep that distinct from plain data.
+    let plain = !copy && !ty.is_some_and(|t| t.needs_drop);
+    let conditional = ty.is_some_and(|t| t.needs_drop && !t.resource);
     let mut out = rap.clone();
     match &mut out {
-        ResourceAccessPoint::Owner(o) => { o.is_copy = copy; o.is_plain_value = value && !copy; }
-        ResourceAccessPoint::Struct(o) => { o.is_copy = copy; o.is_plain_value = value && !copy; }
+        ResourceAccessPoint::Owner(o) => { o.is_copy = copy; o.is_plain_value = plain; o.conditional_payload = conditional; }
+        ResourceAccessPoint::Struct(o) => { o.is_copy = copy; o.is_plain_value = plain; o.conditional_payload = conditional; }
         ResourceAccessPoint::StaticRef(r) => { r.pointee_copy = !ty.and_then(|t| t.referent_resource).unwrap_or(false); }
         ResourceAccessPoint::MutRef(r) => { r.pointee_copy = !ty.and_then(|t| t.referent_resource).unwrap_or(false); }
         _ => {}
@@ -7373,7 +7395,7 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
         ResourceAccessPoint::StaticRef(_) => hm::state_static_ref_full_privilege(name, rap.points_to_copy()),
         ResourceAccessPoint::MutRef(_) => hm::state_mut_ref_full_privilege(name, rap.points_to_copy()),
         _ if rap.is_copy_owner() => hm::state_full_privilege_copyable(name),
-        _ if rap.is_plain_value() => hm::state_full_privilege_value(name),
+        _ if rap.holds_value() => hm::state_full_privilege_value(name),
         _ => hm::state_full_privilege(name),
     }
 }
@@ -9274,7 +9296,8 @@ fn stroke_title(
         .local
         .and_then(|l| body.model.temporaries.get(&l))
         .is_some_and(|t| !t.moves.is_empty())
-        && title == crate::svg_generator::hover_messages::state_full_privilege(rap.name())
+        && (title == crate::svg_generator::hover_messages::state_full_privilege(rap.name())
+            || title == crate::svg_generator::hover_messages::state_full_privilege_value(rap.name()))
     {
         return format!(
             "{} owns only the parts of its value that haven't been moved out",
@@ -12432,7 +12455,7 @@ impl<'a> Ctx<'a> {
                 let by_cond = change.test_moved.then(|| branch.and_then(|b| self.body.branch_keywords.get(&b).copied())).flatten();
                 if change.test_moved || change.replaces_moved {
                     let reassigned = cell.reassigned;
-                    hm::event_dot_branch_merge_replaced_or_moved(name, self.rap.holds_value(), self.rap.is_mut(), reassigned, by_cond,
+                    hm::event_dot_branch_merge_replaced_or_moved(name, (!self.rap.drops_nothing()).then(|| noun(self.rap)), self.rap.is_mut(), reassigned, by_cond,
                         change.moves_on_all_paths && !change.test_moved, &self.rap.drop_note())
                 } else {
                     // (gd2, D18: else what the incoming paths did: an arm's
@@ -12457,7 +12480,7 @@ impl<'a> Ctx<'a> {
                             self.table.join_cell(self.body.function.body, b, &roots)
                                 .is_some_and(|root| matches!(root.cell.init, Init::Maybe | Init::Moved))
                         }));
-                    hm::event_dot_branch_merge_move_on_paths(name, self.rap.holds_value() || nothing_after, self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
+                    hm::event_dot_branch_merge_move_on_paths(name, (!self.rap.drops_nothing() && !nothing_after).then(|| noun(self.rap)), self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
                         change.moved, change.moves_on_all_paths, whole_moved.as_deref())
                 }
             } else if cell.init == Init::Maybe && cell.cause == Some("unassigned") && jc.runtime_init == Some(Init::Own)
@@ -12660,7 +12683,7 @@ impl<'a> Ctx<'a> {
             || self.place.boundaries.iter().any(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row));
         if unassigned && drops_here && breaks_arrive {
             let text = self.merge_exits_suffix(b, format!(
-                "On the paths that drop it here, {n} holds its {res} until this point; the paths that leave the loop through a `break` no longer hold it when they arrive"));
+                "On the paths that drop it here, {n} holds its {res} until this point. Paths that leave the loop through a `break` no longer hold it when they arrive"));
             return format!("{}. After this point the borrow checker considers {n} unassigned; it cannot be used", text.trim_end_matches('.'));
         }
         let text = match (cell, merged) {
@@ -12747,13 +12770,20 @@ impl<'a> Ctx<'a> {
 /// a reference. More than three operands: the first two, then a count.
 fn construction_title(name: &str, resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
     let n = styled_name_html(name);
-    let what = construction_value(resource, c);
-    if resource { format!("{n} acquires ownership of {what}") } else { format!("{n} is bound to {what}") }
+    if resource {
+        format!("{n} acquires ownership of {}", construction_value(true, c))
+    } else {
+        format!("{n} is bound to {}", construction_description(false, c, true))
+    }
 }
 
 /// What `construction_title` says the binding gets: "a new Point value
 /// holding …", or "the value inside a new One value: …".
 fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
+    construction_description(resource, c, false)
+}
+
+fn construction_description(resource: bool, c: &crate::facts::draw_model::transfers::Construction, wrap: bool) -> String {
     use crate::facts::draw_model::transfers::Built;
     let new = match &c.built {
         Built::Tuple => "a new tuple".to_owned(),
@@ -12785,7 +12815,14 @@ fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::C
         }
         clean.to_html()
     };
-    let list = construction_list(&c.parts, &written, true, &c.fields);
+    // Split long descriptions at actual outer operand boundaries,
+    // never inside styled code, string literals or nested constructors.
+    let list = construction_list(&c.parts, &written, true, &c.fields, wrap && !c.inside);
+    if wrap && !c.inside {
+        if let Some(parts) = list.as_ref().filter(|l| text_claims::raw(&format!("{new} holding {l}")).split_whitespace().count() > 21) {
+            return format!("{new}. It holds {parts}");
+        }
+    }
     // (A pattern's binding gets one operand of the new value.)
     match (c.inside, list) {
         (true, list) => format!("the {} inside {new}{}", if resource { "resource" } else { "value" }, list.map(|l| format!(": {l}")).unwrap_or_default()),
@@ -12799,7 +12836,7 @@ fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::C
 /// count. A nested aggregate names one inner level, "a P value (which
 /// holds 6)"; below that its operands are counted, "(which holds 2
 /// values)". `None`: nothing nameable.
-fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], written: &dyn Fn(&PlacePhrase) -> String, outer: bool, fields: &[Option<String>]) -> Option<String> {
+fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], written: &dyn Fn(&PlacePhrase) -> String, outer: bool, fields: &[Option<String>], wrap: bool) -> Option<String> {
     use crate::facts::draw_model::transfers::{Built, Part};
     let noun = |built: &Built| built.noun_phrase().to_html();
     let values = |n: usize| format!("{n} value{}", if n == 1 { "" } else { "s" });
@@ -12823,7 +12860,7 @@ fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], writte
             // (One inner level is named; deeper ones, or operands we can't
             // name, are counted.)
             let deeper = parts.iter().any(|p| matches!(p, Part::Nested { .. }) || !p.named());
-            let inner = if outer && !deeper { construction_list(parts, written, false, &[]) } else { None };
+            let inner = if outer && !deeper { construction_list(parts, written, false, &[], false) } else { None };
             format!("{} (which holds {})", noun(built), inner.unwrap_or_else(|| values(parts.iter().map(Part::leaves).sum())))
         }
         Part::Other(label) => written(label),
@@ -12843,6 +12880,9 @@ fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], writte
     // (Nothing nameable: say what was built, not a bare count.)
     let more = if items.is_empty() { 0 } else { total - items.len() };
     if more > 0 { items.push(format!("{more} more {}", if more == 1 { "value" } else { "values" })); }
+    if wrap && text_claims::raw(&items.join(" and ")).split_whitespace().count() > 23 {
+        return Some(items.join(". It also holds "));
+    }
     match items.as_slice() {
         [] => None,
         [one] => Some(one.clone()),

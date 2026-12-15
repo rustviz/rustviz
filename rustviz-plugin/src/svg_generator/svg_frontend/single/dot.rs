@@ -468,7 +468,13 @@ impl<'a> Ctx<'a> {
         match if closure_mark { "never_returns" } else { b.structure } {
             "fork" => {
                 events.push("branch");
-                lines.push(format!("{n} has a separate timeline path for each branch of this conditional"));
+                let mut meta = LineMeta::default();
+                if let (Some(branch), [p]) = (b.branch, self.column_key().places) {
+                    if let Some(fields) = text_claims::Binding::fields(p) {
+                        meta.loan_token(text_claims::Binding::Fork(branch, fields).token(self.body, p.local, name));
+                    }
+                }
+                push_meta(lines, metas, format!("{n} has a separate timeline path for each branch of this conditional"), meta);
             }
             "join" => {
                 events.push("branch_join");
@@ -728,6 +734,8 @@ impl<'a> Ctx<'a> {
                 let target = if b.looped.is_some() || matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([Exit::BreakLoop])) { "where the loop ends" } else { "where the block ends" };
                 let line = if holds.is_empty() { String::new() }
                     else if head { format!("On the path that leaves the loop at its head, {holds}: that path skips the loop's body and goes on where the loop ends") }
+                    else if self.rap.conditional_payload() && prefixed { format!("{holds}. That path continues {target}") }
+                    else if self.rap.conditional_payload() { format!("{}, {holds}. That path continues {target}", cond.text) }
                     else if prefixed { format!("{holds}: that path skips the code below and goes on {target}") }
                     else { format!("{}, {holds}: that path skips the code below and goes on {target}", cond.text) };
                 metas.resize(lines.len(), LineMeta::default());
@@ -1190,8 +1198,15 @@ impl<'a> Ctx<'a> {
                         .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
                     let what = refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0);
                     let component = self.column_key().places.iter().any(|p| !p.projection.is_empty());
-                    ds.lines.push(self.staged_ref_line(b, staged).filter(|_| self.rap.is_ref())
-                        .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), what, staged.init, component)));
+                    if let Some(description) = what.filter(|_| self.rap.conditional_payload()
+                        && staged.init == crate::facts::draw_model::LetInit::Loop && !component
+                        && staged_pattern(self.body, staged).is_none() && construction.is_some())
+                    {
+                        ds.lines.push(format!("The loop's value {description}. {n} is initialized with it when the loop ends"));
+                    } else {
+                        ds.lines.push(self.staged_ref_line(b, staged).filter(|_| self.rap.is_ref())
+                            .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), what, staged.init, component)));
+                    }
                 }
                 // D13: a value the desugaring hands over (the loop's next
                 // item, a closure call's result) is stated as the written
@@ -1210,7 +1225,8 @@ impl<'a> Ctx<'a> {
                     if let (Some(at), Some((l, path))) = (b.at, subject) {
                         let (_, wording) = self.binding_value(Some(l));
                         for i in first..ds.lines.len() {
-                            if !self.rap.is_ref() && ds.lines[i] == wording {
+                            if !self.rap.is_ref() && (ds.lines[i] == wording
+                                || b.reassigned_value && ds.lines[i] == hm::event_dot_copyable_assign(di.name)) {
                                 ds.metas.resize_with(ds.metas.len().max(i + 1), LineMeta::default);
                                 ds.metas[i].loan_token(text_claims::Binding::Install(at, path.clone()).token(self.body, l, di.name));
                             }
@@ -1324,7 +1340,7 @@ impl<'a> Ctx<'a> {
                     hm::event_dot_ref_init_from_caller(name, self.rap.is_mutref())
                 } else if destination_copy {
                     hm::event_dot_copy_init_from_caller(name)
-                } else if self.rap.is_plain_value() {
+                } else if self.rap.holds_value() {
                     hm::event_dot_owner_init_from_caller_value(name)
                 } else {
                     hm::event_dot_owner_init_from_caller(name)
@@ -1528,7 +1544,7 @@ impl<'a> Ctx<'a> {
                     ));
                 }
             }
-            Fx::Init if destination_copy || self.rap.is_plain_value() => {
+            Fx::Init if destination_copy || self.rap.holds_value() => {
                 events.push("acquire");
                 let from = self.arrows_at(b.row).find_map(|a| match a {
                     Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if self.body.model.endpoint_is(to, self.place) => {
@@ -1543,14 +1559,17 @@ impl<'a> Ctx<'a> {
                 if let Some(part) = b.assigned_part.as_deref().filter(|_| !b.reassigned_value && before.is_some_and(has_value)) {
                     lines.push(if union_write { union_field_assigned_title(name, part) } else { part_assigned_title(name, part) });
                 } else if reassigned_val && before.is_some_and(has_value) && (self.rap.is_copy_owner() || assigned_here || b.reassigned_value) {
-                    lines.push(match from {
+                    let text = match from {
                         Some(f) if destination_copy && whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
                         _ => hm::event_dot_copyable_assign(name),
-                    });
+                    };
+                    let meta = if self.rap.drops_nothing() { LineMeta::default() }
+                        else { LineMeta::acquire(AcquireKind::Plain { subject: name.to_owned() }) };
+                    push_meta(lines, metas, text, meta);
                 } else if let Some((line, meta)) = constructed.clone() {
                     push_meta(lines, metas, line, meta);
                 } else {
-                    let copyable = !self.rap.is_plain_value();
+                    let copyable = destination_copy;
                     let line = if copyable { hm::event_dot_acquire_copyable(name) } else { hm::event_dot_acquire_value(name) };
                     match self.parent_receipt(b) {
                         Some(source) => lines.push(format!("{line}, part of {source}")),
@@ -1697,6 +1716,15 @@ impl<'a> Ctx<'a> {
         for i in first..ds.lines.len() {
             let line=&ds.lines[i];
             let n=&di.n;
+            // Keep the value, recipient and any claim of destruction
+            // together. The operand checker must prove all of them.
+            if !copy && !self.rap.is_ref()
+                && (line.starts_with(&format!("{n}'s {} is moved ", di.res)) || line.starts_with(&format!("Part of {n}'s ")))
+                && matches!(self.column_key().places, [p] if p.local == l && p.projection.is_empty())
+            {
+                ds.metas.resize_with(ds.metas.len().max(i + 1), LineMeta::default);
+                ds.metas[i].loan_token(text_claims::Binding::Consume(at).token(self.body, l, di.name));
+            }
             let mut marks=vec![at];
             let pred = if copy && line == &hm::event_dot_copy_to(di.name) {
                 let mut places=self.column_key().places.iter().filter(|p|p.local==l);
@@ -1885,7 +1913,9 @@ impl<'a> Ctx<'a> {
                             (None, None) => self.fact_destination(i),
                         }?;
                         Some((i.from.clone(), match to.as_str() {
-                            "drop" | "std::mem::drop" | "the caller" => to,
+                            "the caller" => to,
+                            "drop" | "std::mem::drop" if parent.is_some_and(|r| matches!(&r.arrow, Arrow::Move { to, .. }
+                                if to.call_at().is_some_and(|at| self.body.flow.mem_drop.contains(&at)))) => to,
                             _ if to.starts_with("into ") || to.starts_with("to ") => to,
                             _ => format!("to {}", styled_name_html(&to)),
                         }))
@@ -1921,6 +1951,8 @@ impl<'a> Ctx<'a> {
                     let exact_to_ep = exact_transfer.and_then(|r| match &r.arrow { Arrow::Move { to, .. } => Some(to), _ => None });
                     let row_to_ep = self.arrows_at(b.row).filter(mine).find_map(|a| match a { Arrow::Move { to, .. } => Some(to), _ => None });
                     let folded_ep = exact_to_ep.or(row_to_ep);
+                    let mem_drop = exact_to_ep.and_then(|ep| ep.call_at()).or(b.at)
+                        .is_some_and(|at| self.body.flow.mem_drop.contains(&at));
                     let folded = folded_ep.and_then(|ep| protocol_of_endpoint(self.body, ep))
                         .filter(|p| *p != Protocol::Deref
                             && (*p != Protocol::Call || folded_ep.is_some_and(|ep| {
@@ -2084,9 +2116,9 @@ impl<'a> Ctx<'a> {
                         // `drop((x, guard))`: drop gets the tuple, and x is
                         // moved to it, said below; the tuple's transfer line
                         // names the component.)
-                        (Some("drop") | Some("std::mem::drop"), None) if into_part_of_argument.is_some() =>
+                        (Some("drop") | Some("std::mem::drop"), None) if mem_drop && into_part_of_argument.is_some() =>
                             hm::event_dot_move_into_part_dropped(name, into_part_of_argument.as_deref().expect("guarded"), self.rap.holds_value(), &self.rap.drop_note()),
-                        (Some("drop") | Some("std::mem::drop"), None) => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
+                        (Some("drop") | Some("std::mem::drop"), None) if mem_drop => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
                         (_, None) if (!to_caller || !moves_whole) && partial_move.is_some() => {
                             let (record, to) = partial_move.unwrap();
                             let source_phrase = payload_source_phrase(self.body, &record.arrow)
@@ -2423,13 +2455,23 @@ impl<'a> Ctx<'a> {
             let Some(by_out) = self.dot_borrow_lend_resolve_by(di, ds, &scan, &holder, kind, &lend_loans, &spec) else { continue };
             let first = ds.lines.len();
             self.dot_borrow_lend_primary_clause(di, ds, &scan, &holder, kind, target, value_type, &lend_loans, &spec, &by_out);
+            if ds.lines.len() > first && self.rap.is_mutref() && kind.exclusive()
+                && value_type.is_some_and(|ty| ty.needs_drop && !ty.resource)
+            {
+                ds.metas.resize(ds.lines.len(), LineMeta::default());
+                ds.metas[first].compact_arm = true;
+            }
             if ds.lines.len() > first && lend_loans.len() == 1 && lend_loans.iter().any(|&k| self.alternate_projection(k)) {
                 let condition = self.projection_condition(*lend_loans.iter().next().unwrap());
                 let labelled = leg_arms(&di.b.leg).iter().any(|(branch, arm)| self.body.path_labels.get(branch)
                     .and_then(|labels| labels.get(*arm)).is_some_and(|label| matches!(label.as_str(), "If" | "Else")));
                 let condition = if labelled && condition == " in this alternative" { String::new() } else { condition };
                 if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
-                    ds.lines[first] = format!("{subject}{condition}; {effect}");
+                    ds.lines[first] = if self.rap.conditional_payload() && !condition.is_empty() {
+                        format!("{subject}{condition}. {effect}")
+                    } else {
+                        format!("{subject}{condition}; {effect}")
+                    };
                 } else {
                     ds.lines[first].push_str(&condition);
                 }
@@ -3400,6 +3442,9 @@ impl<'a> Ctx<'a> {
             } else if same_name {
                 lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs; {n} is read-only while the borrow is live",
                     what = if self.rap.holds_value() { "value" } else { "resource" })));
+            } else if self.rap.conditional_payload() {
+                lines.push(with_code_spans(&format!("{n}'s value is immutably borrowed while {test} runs. {x} refers to {target} there. While borrowed, {n} is read-only",
+                    x = styled_name_html(&binding))));
             } else {
                 lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {target} there; {n} is read-only while the borrow is live",
                     what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
@@ -3464,7 +3509,8 @@ impl<'a> Ctx<'a> {
                 // new reference while kept's borrow is live, and
                 // slot is used through it.)
                 let what = if value_type.is_none_or(|t| !t.resource) { "value" } else { "resource" };
-                lines.push(format!("the {what} {n} points to is mutably borrowed by {} through {n}; the reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference",
+                let join = if value_type.is_some_and(|ty| ty.needs_drop && !ty.resource) { ". The" } else { "; the" };
+                lines.push(format!("the {what} {n} points to is mutably borrowed by {} through {n}{join} reference {n} holds can't be used while the borrow is live, but {n} itself can be given a new reference",
                     by.to_html()));
                 lend_through = Some(true);
             } else if through && !lend_loans.is_empty() && lend_loans.iter().all(|&l| self.table.loan(self.body.function, l).is_some_and(|i|
@@ -5313,7 +5359,9 @@ impl<'a> Ctx<'a> {
                     // the same C033 case as the arm above, is removed: the
                     // arm above states it from borrowck's made_through loan.)
                     (BorrowTarget::Referent, ..) => push_end_plain(&mut end_lines, hm::event_dot_reacquire_through_ref(name, borrower.as_ref().map(hm::Borrower::Phrase), mutable, self.rap.is_mutref(),
-                        value)),
+                        // A droppable field does not prove a droppable
+                        // payload for the entire referent.
+                        value || self.rap.points_to_copy())),
                     (BorrowTarget::BindingSlot, ..) if mutable => push_end_kind(&mut end_lines, hm::event_dot_mut_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: true, call: end.call_return.clone() }),
                     (BorrowTarget::BindingSlot, ..) => push_end_kind(&mut end_lines, hm::event_dot_static_reacquire_ref_var(name), StmtKind::NoLongerBorrowed { place: name.clone(), mutable: false, call: end.call_return.clone() }),
                     // (#2026: a loan of a part of the data this
@@ -5367,7 +5415,13 @@ impl<'a> Ctx<'a> {
             } else {
                 push_end_kind(&mut end_lines,
                     if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
-                    else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) },
+                    // A failed let-chain already names the condition and
+                    // the operand. Keep the qualified endpoint short.
+                    else if self.rap.conditional_payload() && end.qualify_path
+                        && self.annotations(b.row, AnnKind::Note).iter().any(|a| a.ingredients.iter().any(|i|
+                            matches!(i, Ingredient::Note(BodyNote::ChainFailUse { loans, .. }) if loans.contains(&end.loan)))) {
+                        format!("{n} is no longer immutably borrowed")
+                    } else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) },
                     StmtKind::NoLongerBorrowed { place: name.clone(), mutable, call: end.call_return.clone() });
                 // (txfix6 item 4: on the path that leaves a loop the
                 // end is drawn where that path arrives, a row where
@@ -6331,7 +6385,7 @@ impl<'a> Ctx<'a> {
                 && drop_reassigns && !deref_write_here && !has_whole_move_out && !events.contains(&"move")
                 // (A place moved out whole has its clause on its acquiring
                 // mark, below.)
-                && before.is_some_and(has_value) && !self.rap.is_ref() && !self.rap.holds_value() =>
+                && before.is_some_and(has_value) && !self.rap.is_ref() && !self.rap.drops_nothing() =>
             {
                 let moved: Vec<String> = before_cell.and_then(|c| c.parts.as_ref()).map(|p| p.moved.iter().map(|m| styled_name_html(m)).collect()).unwrap_or_default();
                 // (Its parts the right-hand side moves out on this row,
@@ -6397,9 +6451,14 @@ impl<'a> Ctx<'a> {
                     let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial);
                     // (Every part moved out: the facts' `nothing_to_drop`,
                     // the REASSIGN.R2 arm above.)
-                    if self.rap.holds_value() {
-                        let condition = if flagged { " if initialized (a runtime drop flag decides)" } else { "" };
-                        lines.push(format!("{n} gets a new value. Its previous value is dropped{condition}; any drop glue for its type runs here"));
+                    if self.rap.holds_value() && !assigned_none && !partly && how != Some(DropHow::DropsRest) {
+                        let note = self.drop_note_for(local);
+                        let condition = if flagged || how == Some(DropHow::DropsIfInit) {
+                            " if it still holds it"
+                        } else { "" };
+                        let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
+                        let text = format!("{n} gets a new value. Its previous value is dropped{condition}{}.{flag}", note.as_suffix());
+                        push_meta(lines, metas, text, LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
                         if can_draw_drop { draw_drop = true; }
                     } else if box_emptied {
                         push_meta(&mut lines, &mut metas,
@@ -6410,7 +6469,9 @@ impl<'a> Ctx<'a> {
                         let flag = if flagged {
                             " A runtime drop flag tracks which parts still need to be dropped."
                         } else { "" };
-                        let (lead, _) = hm::reassign_lead(name, assigned_none);
+                        let lead = if self.rap.holds_value() && !assigned_none {
+                            format!("{n} gets a new value")
+                        } else { hm::reassign_lead(name, assigned_none).0 };
                         push_meta(&mut lines, &mut metas,
                             format!("{lead}. Rust drops the initialized parts of its previous value.{flag}"),
                             LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
@@ -6848,7 +6909,7 @@ impl<'a> Ctx<'a> {
                 if can_draw_drop { draw_drop = true; }
             // (needs_drop without a resource proof: a trait object or an
             // unresolved alias may hold a no-drop value, G2.)
-            } else if dropped_fact && needs_drop && self.rap.holds_value() && before.is_some_and(has_value) {
+            } else if dropped_fact && needs_drop && self.rap.drops_nothing() && before.is_some_and(has_value) {
                 let condition = if before.is_some_and(|p| p.init == "maybe") { " if it is initialized (a runtime drop flag decides)" } else { "" };
                 lines.push(format!("{base}. Its value is dropped{condition}; any drop glue for its type runs here"));
                 if can_draw_drop { draw_drop = true; }
@@ -6937,7 +6998,21 @@ impl<'a> Ctx<'a> {
                     let hedge = hm::box_allocation_hedge(self.table.box_allocates(self.body.function, self.column_key().places));
                     lines.push(format!("{base}. Its contents were moved out earlier, so the Box doesn't drop them; if {} still holds the Box (a runtime drop flag decides), only its heap allocation{hedge} is freed.", styled_name_html(name)));
                 } else {
-                    lines.push(format!("{base}. Any initialized resource{} still held here is dropped{}{flag}.", note.holds, note.after));
+                    let text = format!("{base}. Any initialized resource{} still held here is dropped{}{flag}.", note.holds, note.after);
+                    let mut meta = LineMeta::default();
+                    // The parent's aggregate Drop and its per-field
+                    // facts can share a boundary. Bind the exact place
+                    // at this occurrence, not just any of the effects.
+                    if let (Some(at), [p]) = (b.at, self.column_key().places) {
+                        if b.drops.iter().any(|d| !d.at_reassign && d.occurrence.at == at
+                            && d.route == crate::facts::schema::DropRoute::Normal
+                            && d.place.as_ref() == Some(p) && d.flag) {
+                            if let Some(fields) = text_claims::Binding::fields(p) {
+                                meta.tokens.push(text_claims::Binding::Drop(at, fields).token(self.body, p.local, name));
+                            }
+                        }
+                    }
+                    push_meta(lines, metas, text, meta);
                 }
                 // Only set the drop triangle when a stroke reaches this dot or the wording
                 // names a runtime drop flag (matching `drop-without-value`'s rule).
@@ -6951,10 +7026,12 @@ impl<'a> Ctx<'a> {
                     && self.column_key().places.contains(&d.place)));
                 let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
                 if self.rap.holds_borrow() {
-                    lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix()));
+                    lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix(self.rap.holds_value())));
                 } else {
                     let text = if let Some(parent) = &part_of {
-                        format!("{base}. Its resource is dropped as part of {}{}.{flag}", styled_name_html(parent), self.drop_note_for(local).as_suffix())
+                        format!("{base}. Its {} is dropped as part of {}{}.{flag}", noun(self.rap), styled_name_html(parent), self.drop_note_for(local).as_suffix())
+                    } else if self.rap.holds_value() {
+                        format!("{base}. Its value is dropped{}.{flag}", self.drop_note_for(local).as_suffix())
                     } else {
                         format!("{base}{}{flag}", hm::event_dot_resource_dropped_suffix(&self.drop_note_for(local)))
                     };
@@ -7189,7 +7266,13 @@ impl<'a> Ctx<'a> {
                 Some(to) => format!("{part} is moved {to}"),
                 None => format!("{part} is moved out"),
             };
-            lines.push(self.with_move_condition(b, name, line));
+            let mut meta = LineMeta::default();
+            if let (Some(at), [p]) = (b.at, self.column_key().places) {
+                if p.projection.is_empty() {
+                    meta.tokens.push(text_claims::Binding::Consume(at).token(self.body, p.local, name));
+                }
+            }
+            push_meta(lines, metas, self.with_move_condition(b, name, line), meta);
         }
         // An aggregate's fields receive their call results at its MIR store,
         // even when the calls appear on other rows of a multiline literal.
@@ -7486,7 +7569,7 @@ impl<'a> Ctx<'a> {
                             _ => scope::exit_text(name, noun(self.rap), &note, end, needs_drop && !self.rap.is_ref(), generic_drop, None, temp_creator).text,
                         };
                         let words: Vec<String> = staged.iter().map(|s| staged_drop_words(name, &s.kind).0).collect::<BTreeSet<_>>().into_iter().collect();
-                        let temp = staged.iter().filter_map(|s| self.body.staged_temp_text(s)).next().map(|t| format!(" On that path, {}", lower_first(&t))).unwrap_or_default();
+                        let temp = staged.iter().filter_map(|s| self.body.staged_temp_text(s)).next().map(|t| format!(" On early return, {}", lower_first(&t))).unwrap_or_default();
                         text = format!("{lead}, {}; then {own}. If the `?` succeeds, neither is dropped by the `?`.{temp}", words.join(", and "));
                         stmt_clauses.clear();
                         rewrote_staged = true;
@@ -7835,13 +7918,15 @@ impl<'a> Ctx<'a> {
         // reassignment (the facts' `nothing_to_drop`): nothing is dropped.
         // Said on the acquiring mark; a first assignment of a `let x;` has
         // no old value.)
-        if events.contains(&"acquire") && !self.rap.is_ref() && !self.rap.holds_value()
+        if events.contains(&"acquire") && !self.rap.is_ref() && !self.rap.drops_nothing()
             && before_cell.is_some_and(|c| c.init == Init::Moved)
             && self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && !o.drops.is_empty()
                 && o.drops.iter().all(|d| d.at_reassign && d.how == DropHow::NothingToDrop))
             && !lines.iter().any(|l| l.contains("nothing is dropped") || l.contains("Nothing is dropped"))
         {
-            let (lead, _) = hm::reassign_lead(name, assigned_none);
+            let lead = if self.rap.holds_value() && !assigned_none {
+                format!("{n} gets a new value")
+            } else { hm::reassign_lead(name, assigned_none).0 };
             let text = format!("{lead}. Its previous value was moved out earlier, so nothing is dropped");
             let meta = LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() });
             // (In place of the plain acquisition, which it says too.)
@@ -7855,7 +7940,7 @@ impl<'a> Ctx<'a> {
         // right-hand side moved out before the stores, `(left, right) =
         // (right, left)`: MIR's drop at the reassignment finds nothing.
         // Said beside the acquisition.)
-        if events.contains(&"acquire") && !self.rap.is_ref() && !self.rap.holds_value()
+        if events.contains(&"acquire") && !self.rap.is_ref() && !self.rap.drops_nothing()
             && before_cell.is_some_and(|c| c.init == Init::Own)
             && self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg
                 && o.at.is_some_and(|at| self.body.rhs_moved_stores.contains(&(at, name.to_string()))))
@@ -7882,7 +7967,9 @@ impl<'a> Ctx<'a> {
         // (The store's acquisition and its drop clause, in place of the
         // plain acquisition where there is one.)
         if let Some(i) = reassign_clause {
-            let (lead, _) = hm::reassign_lead(name, assigned_none);
+            let lead = if self.rap.holds_value() && !assigned_none {
+                format!("{n} gets a new value")
+            } else { hm::reassign_lead(name, assigned_none).0 };
             let meta = LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() });
             metas.resize(lines.len(), LineMeta::default());
             match metas.iter().position(|m| matches!(&m.acquire_kind, Some(AcquireKind::Plain { subject }) if subject == name)) {
