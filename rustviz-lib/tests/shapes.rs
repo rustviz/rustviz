@@ -413,18 +413,13 @@ fn render(name: &str) -> Result<Arc<Rustviz>, String> {
     .clone()
 }
 
-/// Renders `names` on all cores, so the serial checks hit the cache.
+/// Renders `names` on the shared worker pool, so the serial checks hit the cache.
 fn prerender(names: &[String]) {
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len()).max(1);
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(name) = names.get(i) else { break };
-                let _ = render(name);
-            });
-        }
+    common::workers::run(names.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(name) = names.get(i) else { break };
+        let _ = render(name);
     });
 }
 

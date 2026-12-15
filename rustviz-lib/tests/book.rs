@@ -965,7 +965,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "Move of each element of v to s"
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/CENSUS.TRANSFER/INIT.R1): "s takes ownership of an element of v"
-            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
             "v goes out of scope. No resource is dropped.",
         ],
         // #850: was "Move from v to s", as if `s` took the whole Vec.
@@ -2742,23 +2742,23 @@ fn book_corpus() {
         .iter()
         .filter(|s| only.is_empty() || only.iter().any(|p| s.id.starts_with(p.as_str())))
         .collect();
-    let jobs: usize = env::var("RV_BOOK_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())).max(1);
+    let jobs = env::var("RV_BOOK_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or_else(common::workers::limit)
+        .max(1);
     let dump_dir = env::var("RV_BOOK_DUMP").ok();
 
     let next = AtomicUsize::new(0);
     let outcomes: Mutex<Vec<Option<Outcome>>> = Mutex::new((0..selected.len()).map(|_| None).collect());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs.min(selected.len()) {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(s) = selected.get(i) else { break };
-                let outcome = run(s.id);
-                if let Some(dir) = &dump_dir {
-                    dump(dir, s.id, &outcome);
-                }
-                outcomes.lock().unwrap()[i] = Some(outcome);
-            });
+    common::workers::run(jobs.min(selected.len()), || loop {
+        let i = next.fetch_add(1, Ordering::SeqCst);
+        let Some(s) = selected.get(i) else { break };
+        let outcome = run(s.id);
+        if let Some(dir) = &dump_dir {
+            dump(dir, s.id, &outcome);
         }
+        outcomes.lock().unwrap()[i] = Some(outcome);
     });
     let outcomes = outcomes.into_inner().unwrap();
 

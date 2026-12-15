@@ -8,11 +8,20 @@ pub struct Mir {
     pub guards: BTreeSet<u32>,
     pub tied: BTreeSet<(u32, String)>,
     pub bindings: BTreeMap<u32, Binding>,
+    pub parts: BTreeSet<u32>,
+    pub capture: Option<String>,
+    pub closure_body: bool,
+    pub drop_fields: BTreeMap<(u32, u32), String>,
+    pub breaks: Vec<(u32, u32, u32, String)>,
+    pub slice_refs: BTreeSet<u32>,
+    pub referent_fields: BTreeMap<(u32, u32), String>,
+    pub layouts: BTreeSet<u32>,
     pub components: BTreeMap<(u32, Vec<usize>), (String, bool, bool)>,
     pub mutable: BTreeSet<u32>,
     pub ref_types: BTreeMap<u32, String>,
     pub input_refs: BTreeSet<u32>,
     pub targets: BTreeMap<u32, bool>,
+    pub needs_drop: BTreeSet<u32>,
     pub resource: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
     pub derived: BTreeSet<(u32, Loc)>,
@@ -43,12 +52,14 @@ pub struct Input {
 pub struct Step {
     pub format_macro: Option<String>,
     pub direct_ref: bool,
+    pub product: bool,
     pub slice_iter: bool,
     pub iterator_next: bool,
     pub method: bool,
     pub local_call: Option<u32>,
     pub string_deref: bool,
     pub constructor: Option<String>,
+    pub elaborated: Option<(u32, bool)>,
     pub vec_macro: bool,
     pub into_iter: Option<u32>,
     pub result_iter: bool,
@@ -67,6 +78,7 @@ pub struct Step {
     pub written: Option<String>,
     pub projection: Option<(u32, String)>,
     pub may_unwind: bool,
+    pub parts: Vec<(u32, String, String)>,
     pub operands: Vec<(u32, String, String)>,
     pub defs: BTreeSet<u32>,
     pub uses: BTreeSet<u32>,
@@ -101,6 +113,24 @@ impl Mir {
             }
             "TIED" => {
                 self.tied.insert((a, rest(f)));
+            }
+            "CLOSURE_BODY" => self.closure_body = true,
+            "DROP_FIELD" => {
+                self.drop_fields.insert((a, b), rest(f));
+            }
+            "CAPTURE_NAME" => self.capture = Some(rest(f)),
+            "BREAK" => self.breaks.push((a, b, num(f.next().unwrap()), rest(f))),
+            "SLICE_REF" => {
+                self.slice_refs.insert(a);
+            }
+            "REFERENT_FIELD" => {
+                self.referent_fields.insert((a, b), rest(f));
+            }
+            "NEEDS_DROP" => {
+                self.needs_drop.insert(a);
+            }
+            "LAYOUT" => {
+                self.layouts.insert(a);
             }
             "COMPONENT" => {
                 let resource = f.next() == Some("1");
@@ -154,8 +184,12 @@ impl Mir {
                     "LOCAL" => s.local_call = Some(num(f.next().unwrap())),
                     "VEC_MACRO" => s.vec_macro = true,
                     "CONSTRUCTOR" => s.constructor = Some(rest(f)),
+                    "ELABORATED" => {
+                        s.elaborated = Some((num(f.next().unwrap()), f.next() == Some("1")))
+                    }
                     "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
+                    "PRODUCT" => s.product = true,
                     "DIRECT_REF" => s.direct_ref = true,
                     "FORMAT" => s.format_macro = Some(rest(f)),
                     "ITER" => {
@@ -182,6 +216,15 @@ impl Mir {
                     "RANGE" => s.range = Some((f.next().unwrap().parse().unwrap(), f.next().unwrap().parse().unwrap())),
                     "C" => s.value = f.next().unwrap().parse().ok(),
                     "M" => s.stmt = rest(f),
+                    "PART" => {
+                        let l = num(f.next().unwrap());
+                        let role = f.next().unwrap().to_owned();
+                        let path = rest(f);
+                        if path != "_" {
+                            self.parts.insert(l);
+                        }
+                        s.parts.push((l, role, path));
+                    }
                     "P" => {
                         let l = num(f.next().unwrap());
                         let role = f.next().unwrap().to_owned();

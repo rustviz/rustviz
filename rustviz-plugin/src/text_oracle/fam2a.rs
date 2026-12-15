@@ -3,7 +3,67 @@
 use super::*;
 use fam2b::{Flow, Origins, Query};
 
-pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
+pub(super) fn judge(
+    g: &Graph<'_>,
+    c: &Claim,
+    obs: &[Obs],
+    r: &surface::Record,
+    slot: &str,
+) -> Verdict {
+    let verdict = judge_flow(g, c, obs, r, slot);
+    if matches!(verdict, Verdict::Pass(_)) && c.template != "flow.access" {
+        let t = r.text.trim_end_matches('.');
+        let Some(mut q) = Query::new(c) else {
+            return Verdict::Skip("unsupported place");
+        };
+        q.guard = g.b.mir.guards.contains(&q.root);
+        q.alternative = t.ends_with(" on one pattern alternative");
+        q.result_payload = t.starts_with("The Ok payload of ");
+        // The same range can have a move to an anonymous temporary
+        // and a second claim for the reborrow. Re-prove the latter,
+        // including both printed names, before accepting the former.
+        if matches!(
+            q.flow,
+            Flow::Moved {
+                to: None,
+                callee: None,
+                ..
+            }
+        ) && q.source == "_"
+            && t.starts_with("Rust moves ")
+            && obs.iter().all(|o| {
+                g.b.mir.steps[&o.start.at]
+                    .dest
+                    .as_ref()
+                    .is_some_and(|d| d.1 == "_" && !g.b.mir.bindings.contains_key(&d.0))
+            })
+            && r.claims.iter().any(|other| {
+                let Some(stored) = Query::new(other) else {
+                    return false;
+                };
+                if other.body != c.body
+                    || stored.root != q.root
+                    || !matches!(stored.flow, Flow::StoredInto { reborrow: true, .. })
+                {
+                    return false;
+                }
+                let Some(points) = witness::parse(&other.witness) else {
+                    return false;
+                };
+                matches!(judge_flow(g, other, &points, r, slot), Verdict::Pass(_))
+                    && transfer_words::complete(g, &stored, &points, t).is_some()
+            })
+        {
+            return verdict;
+        }
+        if transfer_words::complete(g, &q, obs, t).is_none() {
+            return Verdict::Skip("unproved transfer relation");
+        }
+    }
+    verdict
+}
+
+fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
     use Verdict::*;
     let Some(mut query) = Query::new(c) else {
         return Skip("unsupported place");
@@ -37,10 +97,16 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     if !slot.is_empty() && !t.contains(slot) {
         return Skip("unstated endpoint");
     }
-    if c.template == "flow.passed" && r.qualifier.is_empty()
-        && m.names.get(&query.root).map(String::as_str) != Some(slot)
+    if c.template == "flow.passed"
+        && r.qualifier.is_empty()
+        && t.contains(" for formatting through an implicit shared reference")
     {
-        if let Flow::PassedByRef { mutable: false, callee, arg: Some(0) } = query.flow {
+        if let Flow::PassedByRef {
+            mutable: false,
+            callee,
+            arg: Some(0),
+        } = query.flow
+        {
             if matches!(obs,[o] if o.start.at == callee && o.start.via.is_none())
                 && c.marks == [format!("Operand({})",fmt(callee))]
             {
@@ -538,7 +604,7 @@ fn prepared_argument(g: &Graph<'_>, issue: Loc, call: Loc, root: u32, mutable: b
 
 // Reconstruct the destination independently, starting at the write,
 // not at the temporary's label. Require unique definitions throughout.
-fn definition(m: &Mir, local: u32) -> Option<&Step> {
+pub(super) fn definition(m: &Mir, local: u32) -> Option<&Step> {
     let mut defs = m.steps.values().filter(|s| s.dest.as_ref().is_some_and(|d| d.0 == local && d.1 == "_"));
     let s = defs.next()?;
     defs.next().is_none().then_some(s)
@@ -575,7 +641,7 @@ fn slice_destination(m: &Mir, store: &Step) -> Option<String> {
 
 // Check that both real copies require successful comparisons, and
 // evaluate the discriminating tuple fields from rustc's literal operands.
-fn missed_copies(g: &Graph<'_>, root: u32, dest: u32, obs: &[Obs]) -> Option<String> {
+pub(super) fn missed_copies(g: &Graph<'_>, root: u32, dest: u32, obs: &[Obs]) -> Option<String> {
     let m = &g.b.mir;
     let tuple = definition(m, root)?;
     let mut arms = BTreeMap::new();

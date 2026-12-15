@@ -678,7 +678,21 @@ fn qualify_and_record_boundary_dot<'a>(
     let mut stored_refs: Vec<crate::facts::draw_model::StoredReference> = Vec::new();
     if rap.is_ref() && events.contains(&"acquire") {
         if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
-            let lenders = titles::reference_target_labels(targets);
+            // The value can have come from an earlier iteration. Copying
+            // the saved reference doesn't reborrow through today's element.
+            let lenders = if events.contains(&"copy")
+                && targets.iter().any(|t| t.element && t.reborrow.is_some())
+            {
+                let mut origins = targets.clone();
+                for t in &mut origins {
+                    if t.element {
+                        t.reborrow = None;
+                    }
+                }
+                titles::reference_target_labels(&origins)
+            } else {
+                titles::reference_target_labels(targets)
+            };
             let another = before.is_some_and(has_value);
             if b.parent_store && lines.is_empty() {
                 slot_store.push((format!("{} is given {} reference", styled_name_html(rap.name()), if another { "another" } else { "a" }), LineMeta::default()));
@@ -1978,7 +1992,15 @@ fn attach_column_constructions_forks_and_folds(
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
         match fork_site { Some(site) => entry.identity.site(site), None => entry.identity.origin("staged_fork") }
         if !entry.events.contains(&"branch") { entry.events.push("branch"); }
-        let when = crate::svg_generator::hover_messages::staged_binding_when(rap.name(), staged_pattern(body, sb), sb.init);
+        let when = if staged_pattern(body, sb).is_none() && body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty()) {
+            format!("part of it is stored in {} after the branches join", styled_name_html(rap.name()))
+        } else {
+            crate::svg_generator::hover_messages::staged_binding_when(
+                rap.name(),
+                staged_pattern(body, sb),
+                sb.init,
+            )
+        };
         entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), &when, leaves), None);
         if entry.mark.is_none() { entry.mark = Some((false, (*key).clone())); }
         staged_forks.push(((*key).clone(), parent, fork, when, arms));
@@ -3127,8 +3149,6 @@ fn draw_column_fork_and_join_geometry(
     let recording = cc.recording;
     let body_ix = cc.body_ix;
     let y_of = |line: usize| rs.display.get(&ModelRow(line)).map(|&SvgRow(row)| (row, get_y_axis_pos(row)));
-    let vd = rs.vd;
-    let body_cols = &rs.body_cols;
     let mut bottom = rs.bottom;
     let strokes = &mut rs.strokes;
     let at = &cs.at;
@@ -3137,7 +3157,6 @@ fn draw_column_fork_and_join_geometry(
     let entry_slants = &cs.entry_slants;
     let exits_at = &cs.exits_at;
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| cc.ends_at(at, lane, row);
-    let lane_of_cell = |leg: &Leg, row: usize| cc.lane_at(leg, row);
     for key in forked {
         let branch = &plan[*key];
         // (A branch whose arms all leave has no join: its region ends
@@ -3335,8 +3354,28 @@ fn draw_column_fork_and_join_geometry(
                     if y2 <= y1 { continue; }
                     let mark = stroke_mark(recording, body_ix, hash, &lane, p, q, Some(&state), (!label.is_empty()).then_some(label.as_str()));
                     let title = if label.is_empty() {
-                        let entry_state = state_of(rap, &state);
-                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
+                        // The skipped arm cannot exercise a reference permission.
+                        if rap.is_mutref() && rap.is_mut() && !rap.is_member() && branch.loop_test {
+                            format!("This gray segment shows skipped code. {} has mutable reference type", styled_name_html(rap.name()))
+                        } else {
+                            let entry_state = state_of(rap, &state);
+                            stroke_title(
+                                body,
+                                rs.vd,
+                                &rs.body_cols,
+                                place,
+                                rap,
+                                &parent,
+                                fork,
+                                &state,
+                                &entry_state,
+                                &|leg, row| cc.lane_at(leg, row),
+                                None,
+                                false,
+                                false,
+                                fork,
+                            )
+                        }
                     }
                         // Single mode draws no hover underlines, so the
                         // stroke never points at "the underlined code".
@@ -3854,6 +3893,13 @@ fn fold_floating_dots_and_emit_pending_dots(
         // what is dropped) is a repeat (G4).
         // (Each kept clause keeps its `LineKey` and `LineMeta`.)
         metas.resize(lines.len(), LineMeta::default());
+        if events.contains(&"exit_path_drop") && events.contains(&"owner_drop_at_reassign") {
+            for (line, meta) in lines.iter_mut().zip(&metas) {
+                if meta.acquire_kind.is_some() && meta.qualifiers.is_empty() {
+                    *line = format!("If the assignment runs, {line}");
+                }
+            }
+        }
         let full: Vec<String> = lines.iter().zip(&metas).map(|(l, m)| rendered_line(l, m)).collect();
         let repeat = |r: &str| full.iter().any(|m| m.len() > r.len() && m.starts_with(r)
             && matches!(m.as_bytes()[r.len()], b'.' | b';'));

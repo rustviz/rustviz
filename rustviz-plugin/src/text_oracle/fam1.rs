@@ -247,9 +247,15 @@ impl<'a> Release<'a> {
                 })
         }) && self.holder.is_none_or(|h| {
             let root = h.split('.').next().unwrap();
-            b.holders(k)
-                .iter()
-                .any(|i| b.mir.names.get(i).is_some_and(|n| n == root))
+            b.holders(k).iter().any(|i| {
+                b.mir
+                    .numbered
+                    .get(i)
+                    .or_else(|| b.mir.names.get(i))
+                    .is_some_and(|n| n == root)
+                    && (h == root
+                        || relations::installed(&b.mir, b.borrows[&k].at, *i, h).is_some())
+            })
         })
     }
 }
@@ -537,8 +543,7 @@ fn kept_after_write(b: &Body, issue: Loc, base: u32, o: &Obs, text: &str) -> Opt
         )));
     }
     (text == format!("The borrow checker stops tracking this loan through the data behind {slot}.")
-        || text.starts_with(&format!("Giving *{slot} another reference ends"))
-            && text.contains(&format!("{name} still holds its reference and uses it later")))
+        || text==format!("Giving *{slot} another reference ends the borrow checker's loan of the data behind *{slot}, but {name} still holds its reference and uses it later: what *{slot} pointed to stays borrowed through {name}."))
     .then_some(Verdict::Pass(proof))
 }
 
@@ -643,7 +648,7 @@ fn empty_stop(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record) -> Opt
 // result. Require a single such definition and a single static read,
 // the receiver borrow feeding next. Check the region at that use and
 // at the call on every visit, independently of the loop's trip count.
-fn iterator_use(g: &Graph<'_>, k: u32, issue: Loc) -> Option<String> {
+pub(super) fn iterator_use(g: &Graph<'_>, k: u32, issue: Loc) -> Option<String> {
     let b = g.b;
     let steps = &b.mir.steps;
     let region = b.regions.get(&b.borrows.get(&k)?.region)?;
@@ -1221,8 +1226,7 @@ fn sibling_read(g: &Graph<'_>, o: &Obs, k: u32, h: u32, text: &str) -> Option<St
     let (yes, no) = (sw.target(1)?, sw.target(0)?);
     if !sw.boolean
         || !b.holders(k).contains(&h)
-        || !text.starts_with(&format!("On the If path, the shared reference {name}."))
-        || !text.contains("the borrow checker still tracks the borrow on another path through the containing value")
+        || !relations::sibling(g, l.at, h, name, text, at)
         || !o.stops.iter().any(|s| s.via == Some(at) && s.at.0 == no)
     {
         return None;
@@ -1602,40 +1606,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         let src = &b.mir.steps[&issue];
         let names = &b.mir.names;
         let subject = names.get(&base);
-        if chain && at == issue && h == base && r.qualifier.is_empty() && r.text.contains(". If ") {
-            if let (Some(lender), Some(who)) = (subject, dest.and_then(|d| names.get(&d))) {
-                // Prove an unconditional first binding only along a
-                // straight-line entry prefix. Later bindings need an
-                // explicit condition on their own receipt.
-                let mut block = 0;
-                let mut seen = BTreeSet::new();
-                while block != issue.0 && seen.insert(block) {
-                    let [to] = g.edges[&block].1.as_slice() else { break };
-                    block = to.0;
-                }
-                let shared = src
-                    .operands
-                    .iter()
-                    .any(|(i, r, p)| *i == base && whole(p, *i) && r == "SharedBorrow");
-                let gated = r.text.contains(&format!(
-                    "If {who} was bound, it borrowed {lender} by shared reference and goes out of scope"
-                ));
-                if shared
-                    && (gated
-                        || block == issue.0
-                            && r.text
-                                .starts_with(&format!("{who} borrows {lender} by shared reference,")))
-                    && b.mir
-                        .steps
-                        .values()
-                        .any(|s| s.stmt == format!("StorageDead(_{});", dest.unwrap()))
-                {
-                    return Pass(format!(
-                        "{} {} -> {who}, binding conditional: {gated}",
-                        fmt(issue),
-                        src.stmt
-                    ));
-                }
+        if chain && at == issue && h == base && r.qualifier.is_empty() {
+            if let Some(proof) = relations::chain(g, base, issue, &r.text) {
+                return Pass(proof);
             }
         }
         // Unlike a row-level path assertion the new wording names the
@@ -1645,8 +1618,8 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             && r.text.starts_with("By this write, ")
             && dest == Some(h)
             && subject.zip(names.get(&h)).is_some_and(|(l, n)| {
-                r.text
-                    .starts_with(&format!("By this write, {n}'s borrow of {l} is already over."))
+                r.text == format!("By this write, {n}'s borrow of {l} is already over. The reference is no longer used.")
+                    && relations::no_more_reads(g, h, at)
             })
             && s.operands
                 .iter()
@@ -1697,7 +1670,8 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             || !operand(s, "Store").and_then(|l| b.mir.names.get(&l)).is_some_and(|n| {
                 r.text.contains(&format!("mutably borrowed by closure {n};"))
                     || shared_capture
-                        && r.text.contains(&format!("while closure {n} holds a shared reborrow."))
+                        && b.mir.names.get(&base).is_some_and(|owner| b.mir.bindings.get(&base).is_some_and(|binding|
+                            binding.resource && r.text==format!("{owner}'s resource stays mutably borrowed while closure {n} holds a shared reborrow. {owner} can't be used until the mutable borrow ends")))
                         && operand(&b.mir.steps[&issue], "Borrow") == Some(base)
             })
             || s.operands
@@ -1752,6 +1726,8 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         return Skip("write path scope");
     }
     let qualified_write = dead_note
+        && b.mir.names.get(&h).zip(b.mir.names.get(&base)).is_some_and(|(n,l)|
+            r.text == format!("{n} isn't used again, so {n}'s borrow of {l} is already over here; {l} stays borrowed only on the other paths."))
         && matches!(r.qualifier.as_str(), "On the If path" | "On the Else path")
         && g.switches.len() == 1
         && g.switches.iter().any(|(p, sw)| {
@@ -1836,17 +1812,14 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             }
         }
         let ok = if received {
-            dest == Some(h)
-                && line.starts_with(&format!(
-                    "{who} immutably borrows the Some payload of field {field} of the temporary"
-                ))
-                && p.contains(" as Some)")
+            dest == Some(h) && p.contains(" as Some)") && relations::tuple_inputs(&b.mir,base).is_some_and(|tuple|
+                line.trim_end_matches('.')==format!("{who} immutably borrows the Some payload of field {field} of the temporary created by {tuple}"))
         } else {
-            h == base
-                && b.mir.names.get(&base).is_some_and(|n| {
-                    line.starts_with(&format!("{n}.{field}'s "))
-                        && line.contains(&format!("immutably borrowed by {who};"))
-                })
+            h == base && b.mir.names.get(&base).is_some_and(|n| {
+                let p=format!("{n}.{field}");
+                let noun = if dest.is_some_and(|d|b.mir.resource.contains(&d)) {"resource"}else{"value"};
+                line.trim_end_matches('.')==format!("{p}'s {noun} is immutably borrowed by {who}; {p} is read-only while the borrow is live")
+            })
         };
         if ok {
             return Pass(format!(
@@ -2008,6 +1981,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     } else {
         text
     };
+    let whole_text = text;
     let text = text.split(". ").next().unwrap().trim_end_matches('.');
     let text = text.split("; on the paths").next().unwrap();
     let text = text.strip_prefix("On this path, ").unwrap_or(text);
@@ -2157,6 +2131,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         && !stroke
         && (text.contains(", if ")
             || text.contains("the borrow checker tracks")
+                && !(c.template == "borrow.end"
+                    && text.contains(" borrow ends; the borrow checker tracks a borrow of ")
+                    && text.ends_with(" here")
+                    && relations::complete_end(g, k, h, obs, text, whole_text, false).is_some())
             || text.starts_with("If ")
             || text.starts_with("On ")
             || text.starts_with("When ")
@@ -2188,13 +2166,15 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     // loan's end and reject a release directly before issue. An
     // anonymous call end needs the normal return of a MIR call.
     let released = h == base
-        && lender.is_some_and(|name| {
+        && (c.template=="borrow.end" && text.contains(" is no longer ")
+            && relations::whole_release(g,k,obs,base,text)
+        || lender.is_some_and(|name| {
             ["", "'s resource", "'s value"].iter().any(|noun| {
                 ["mutably", "immutably"]
                     .iter()
                     .any(|kind| text == format!("{name}{noun} is no longer {kind} borrowed"))
             })
-        });
+        }));
     if released && r.text.contains("single lifetime also covered") {
         // A release at this edge cannot establish the extra assertion
         // that the previous reference extended this loan.
@@ -2213,7 +2193,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let call_end = text.starts_with("This is the end of the borrow ") && text.ends_with(" took");
     let call_history = text.starts_with("this was the borrow ") || text.starts_with("This was the borrow ");
     let preparing = text == "The temporary borrow used to prepare the argument ends here";
-    let current = b.mir.names.get(&h).is_some_and(|n| {
+    let through_read =
+        c.template == "borrow.last_holder" && relations::through_read(g, k, h, obs, &r.text);
+    let current = through_read || b.mir.names.get(&h).is_some_and(|n| {
         text == format!("The borrow checker tracks this borrow until the last use of the current reference in {n} here")
             || r.text.ends_with(&format!(". The borrow checker kept it borrowed until the last use of the current reference in {n}, because the same lifetime also covered the earlier reference."))
     });
@@ -2325,6 +2307,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     });
     let provenance = named_holder
         && (text.contains("this is the borrow of")
+            || text.contains("the borrow checker tracks a borrow of")
             || text.contains("mutable borrow it relies on")
             || text.contains("points to holds")
             || field.is_some());
@@ -2804,6 +2787,43 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     if ambiguous {
         return Skip("alternative or implicit loan");
     }
+    // A boundary or a use cannot certify additional relations in the
+    // same range. Consume the complete wording before granting PASS.
+    if c.template == "borrow.origin"
+        && (whole_text.contains(". ")
+            || whole_text.contains("; on the paths")
+            || relations::origin(g, issue, text).is_none())
+    {
+        return Skip("unproved origin relation");
+    }
+    if matches!(
+        c.template.as_str(),
+        "borrow.held" | "borrow.stops" | "borrow.continues" | "borrow.received"
+    ) && relations::other(g, k, h, obs, &c.template, whole_text).is_none()
+    {
+        return Skip("unproved holder relation");
+    }
+    if c.template == "borrow.end"
+        && relations::complete_end(g, k, h, obs, text, whole_text, guard.is_some()).is_none()
+    {
+        return Skip("unproved endpoint relation");
+    }
+    if c.template == "borrow.last_holder"
+        && !through_read
+        && (whole_text.contains(". ")
+            || whole_text.contains("; on the paths")
+            || !borrower.is_some_and(|name| {
+                text == format!("{name} uses this borrow for the last time here")
+                    || text
+                        == format!(
+                            "The borrow checker tracks this borrow until {name}'s last use here"
+                        )
+                    || selected
+                    || relations::match_end(g, k, h, name, obs, text).is_some()
+            }))
+    {
+        return Skip("unproved last-use relation");
+    }
     proof.map_or(Skip("empty loan domain"), Pass)
 }
 
@@ -2988,6 +3008,23 @@ pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surf
             }
         }
     }
+    // This release names the borrowed place only. The column
+    // need not still hold the loan (a pointer can be repointed).
+    if c.template == "borrow.end" && r.qualifier.is_empty()
+        && c.subject.loan.filter(|k| g.b.borrows.contains_key(k)).is_some_and(|k| {
+            let loan = &g.b.borrows[&k];
+            loan.base.is_some_and(|l| m.numbered.get(&l).or_else(||m.names.get(&l)).is_some_and(|n|
+                matches!(m.steps[&loan.at].inputs.as_slice(), [i] if i.local==l && i.path=="_"
+                    && r.text == format!("The {} borrow of {n} ends here.",if i.mode=="mut" {"mutable"} else {"shared"}))))
+        }) {return false}
+    if c.template == "borrow.last_holder"
+        && c.subject
+            .loan
+            .filter(|k| g.b.borrows.contains_key(k))
+            .is_some_and(|k| relations::through_read(g, k, h, obs, &r.text))
+    {
+        return false;
+    }
     if matches!(c.template.as_str(),"borrow.last_holder" | "borrow.end") && m.names.get(&h).is_some_and(|n|
         (r.text.starts_with("The borrow checker tracks ") || r.text.starts_with("If this borrow is selected, the borrow checker tracks "))
             && r.text.ends_with(&format!("until {n}'s last use here."))
@@ -2996,6 +3033,30 @@ pub(super) fn uncertain_identity(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surf
     }
     // A later change of the source cannot change a snapshot. Exposures
     // that can reach the copy have already propagated to its destination.
+    // A naked call boundary and a whole-place release say nothing
+    // about the current contents of a reference slot. Both require
+    // the exact issued loan and ending edge, even after a repoint.
+    if c.template == "borrow.end"
+        && r.qualifier.is_empty()
+        && (r.text.starts_with("This borrow ends when ")
+            || r.text.ends_with(" is no longer immutably borrowed.")
+            || r.text.ends_with(" is no longer mutably borrowed."))
+        && c.subject.loan.is_some_and(|k| {
+            g.b.borrows.contains_key(&k)
+                && relations::complete_end(
+                    g,
+                    k,
+                    h,
+                    obs,
+                    r.text.trim_end_matches('.'),
+                    &r.text,
+                    false,
+                )
+                .is_some()
+        })
+    {
+        return false;
+    }
     if exposed(h) || dst.is_some_and(exposed) {
         return true;
     }

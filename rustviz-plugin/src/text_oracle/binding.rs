@@ -9,7 +9,13 @@ pub(super) fn monitors_initialization(c: &Claim) -> bool {
     )
 }
 
-pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
+pub(super) fn judge(
+    g: &Graph<'_>,
+    c: &Claim,
+    obs: &[Obs],
+    r: &surface::Record,
+    slot: &str,
+) -> Verdict {
     prove(g, c, obs, r, slot).map_or(Verdict::Skip("unproved binding"), Verdict::Pass)
 }
 
@@ -53,7 +59,9 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
         } else if c.template == "binding.join" {
             let [o] = obs else { return None };
             let at = o.start.at;
-            let what = t.strip_prefix(&format!("On every path that reaches this point, {slot} holds "))?;
+            let what = t.strip_prefix(&format!(
+                "On every path that reaches this point, {slot} holds "
+            ))?;
             if o.start.phase != Phase::Before
                 || o.start.via.is_some()
                 || c.marks != [format!("Operand({})", fmt(at))]
@@ -80,7 +88,6 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                 String::new()
             };
             if !resource
-                || c.subject.fields.len() > 1
                 || t != format!("{slot} goes out of scope. Its resource is dropped{suffix}")
                 || o.start.phase != Phase::At
                 || o.start.via.is_some()
@@ -117,10 +124,9 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             || t != format!("This is the last use of this {what} in {slot} on this path")
             || m.exposed.contains_key(&l)
             || g.b.fake_reads.contains(&at)
-            || !s
-                .operands
-                .iter()
-                .any(|(v, k, _)| *v == l && matches!(k.as_str(), "Copy" | "Move" | "Borrow" | "SharedBorrow"))
+            || !s.operands.iter().any(|(v, k, _)| {
+                *v == l && matches!(k.as_str(), "Copy" | "Move" | "Borrow" | "SharedBorrow")
+            })
             || reference
                 && !m.input_refs.contains(&l)
                 && !c
@@ -133,7 +139,8 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             return None;
         }
         let mut result = Results::default();
-        g.walk(c, l, o, 0, &Scope::default(), &mut result).ok()?;
+        g.walk(c, l, o, 0, &Scope::default(), &mut result, false)
+            .ok()?;
         if result.no.is_some() || result.partition.is_some() {
             return None;
         }
@@ -145,7 +152,9 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
             && t == format!("{slot} goes out of scope")
             && (s.stmt == format!("StorageDead(_{l});")
                 || l <= m.args && s.flag == "return"
-                || operand(s, "Drop") == Some(l) && s.flag != "replace" && ends_storage(g, l, at))
+                || operand(s, "Drop") == Some(l)
+                    && s.flag != "replace"
+                    && ends_storage(g, l, at))
             && fam1::reaches(g, 0, at.0, None))
         .then(|| format!("{} {} ends storage of _{l}", fmt(at), s.stmt));
     }
@@ -154,10 +163,17 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     }
     if c.template == "binding.install" {
         let step = &m.steps[&at];
-        let store = operand(step, "Store") == Some(l);
-        let call = operand(step, "Call") == Some(l) && !g.edges[&at.0].1.is_empty();
-        if o.start.phase != Phase::AfterNormal || !(store || call) || !fam1::reaches(g, 0, at.0, None) {
+        let store = places::installs(step, l, "Store", &c.subject.fields);
+        let call =
+            places::installs(step, l, "Call", &c.subject.fields) && !g.edges[&at.0].1.is_empty();
+        if o.start.phase != Phase::AfterNormal
+            || !(store || call)
+            || !fam1::reaches(g, 0, at.0, None)
+        {
             return None;
+        }
+        if resource && t.starts_with(&format!("{slot} acquires ownership of a new resource")) {
+            return places::replacement(g, c, at, t, slot);
         }
         // No temporaries or indirect places. Verify both endpoints of the
         // same Use assignment and distinguish MIR Copy from Move.
@@ -188,10 +204,14 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                 && t == format!("{slot} receives the value created by vec!"))
             || (call
                 && !projected
-                && step
-                    .constructor
-                    .as_ref()
-                    .is_some_and(|callee| t == format!("{slot} receives the value returned by {callee}")))
+                && (t
+                    .strip_prefix(&format!("{slot} receives the value returned by "))
+                    .or_else(|| {
+                        t.strip_prefix("Move from the value returned by ")
+                            .and_then(|s| s.strip_suffix(&format!(" to {slot}")))
+                            .filter(|_| !copy)
+                    })
+                    .is_some_and(|callee| returned(m, at, callee).is_some())))
             || t == format!("{slot} holds a value");
         return matches.then(|| {
             format!(
@@ -206,26 +226,36 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     }
     match c.template.as_str() {
         "binding.declaration" => {
-            let mode = if binding.mutable { "mutable" } else { "immutable" };
+            let mode = if binding.mutable {
+                "mutable"
+            } else {
+                "immutable"
+            };
             (t == format!("{slot}, {mode}")).then(|| format!("user binding _{l} is {mode}"))
         }
         "binding.argument" if l <= m.args && !m.refs.contains(&l) => {
             let matches = (copy && t == format!("{slot} is a copy of the caller's value"))
                 || (resource && t == format!("{slot} acquires ownership from the caller"))
                 || t == format!("{slot} is bound to a value from the caller");
-            matches.then(|| format!("argument _{l} of {}, Copy={copy} resource={resource}", m.args))
+            matches.then(|| {
+                format!(
+                    "argument _{l} of {}, Copy={copy} resource={resource}",
+                    m.args
+                )
+            })
         }
         _ => None,
     }
 }
 
-fn initialized(g: &Graph<'_>, c: &Claim, obs: &[Obs], l: u32) -> Option<String> {
+pub(super) fn initialized(g: &Graph<'_>, c: &Claim, obs: &[Obs], l: u32) -> Option<String> {
     let m = &g.b.mir;
     // Inline assembly can have conditionally committed outputs.
-    if m.steps
-        .values()
-        .any(|s| s.operands.iter().any(|(v, k, _)| *v == l && k == "AsmOutput"))
-    {
+    if m.steps.values().any(|s| {
+        s.operands
+            .iter()
+            .any(|(v, k, _)| *v == l && k == "AsmOutput")
+    }) {
         return None;
     }
     let mut proof = String::new();
@@ -241,7 +271,8 @@ fn initialized(g: &Graph<'_>, c: &Claim, obs: &[Obs], l: u32) -> Option<String> 
             continue;
         }
         let mut result = Results::default();
-        g.walk(c, l, o, i, &Scope::default(), &mut result).ok()?;
+        g.walk(c, l, o, i, &Scope::default(), &mut result, true)
+            .ok()?;
         if result.no.is_some() || result.partition.is_some() {
             return None;
         }
@@ -307,7 +338,7 @@ pub(super) fn format_argument(
     local: u32,
     slot: &str,
     t: &str,
-    field_borrow: bool,
+    implicit_borrow: bool,
 ) -> Option<(Loc, String)> {
     let m = &g.b.mir;
     let call = &m.steps[&at];
@@ -315,8 +346,9 @@ pub(super) fn format_argument(
     let [arg] = call.inputs.as_slice() else {
         return None;
     };
-    let wording = if field_borrow {
-        let first = format!("{mac}! borrows {slot} for formatting through an implicit shared reference");
+    let wording = if implicit_borrow {
+        let first =
+            format!("{mac}! borrows {slot} for formatting through an implicit shared reference");
         t == first || t == format!("{first}, so {slot} isn't moved")
     } else {
         t == format!("A shared reference to {slot} is passed to {mac}!")
@@ -350,9 +382,9 @@ pub(super) fn format_argument(
             let s = &m.steps[&p];
             if m.indirect.contains(&p)
                 || s.defs.contains(&local)
-                || s.operands
-                    .iter()
-                    .any(|(l, k, _)| (*l == temp || *l == local) && matches!(k.as_str(), "Move" | "Drop"))
+                || s.operands.iter().any(|(l, k, _)| {
+                    (*l == temp || *l == local) && matches!(k.as_str(), "Move" | "Drop")
+                })
             {
                 return None;
             }
@@ -391,7 +423,6 @@ pub(super) fn format_argument(
         || borrow.operation != "ref"
         || source.mode != "shared"
         || source.local != local
-        || field_borrow && source.path == "_"
         || place_name(m, local, &source.path)? != slot
         || !m.derived.contains(&(item.local, issue))
     {
@@ -417,7 +448,9 @@ pub(super) fn format_argument(
 // closure capture that can precede a stop, even on a previous lap.
 fn exclusive(g: &Graph<'_>, l: u32, obs: &[Obs]) -> Option<()> {
     for o in obs {
-        let [stop] = o.stops.as_slice() else { return None };
+        let [stop] = o.stops.as_slice() else {
+            return None;
+        };
         if stop.via.is_some() || stop.phase != Phase::Before {
             return None;
         }
@@ -446,7 +479,14 @@ fn exclusive(g: &Graph<'_>, l: u32, obs: &[Obs]) -> Option<()> {
 
 // A bracket describes the reference itself. Being initialized is not
 // evidence that a local loan is still live.
-fn reference(g: &Graph<'_>, l: u32, slot: &str, obs: &[Obs], text: &str, bracket: bool) -> Option<()> {
+fn reference(
+    g: &Graph<'_>,
+    l: u32,
+    slot: &str,
+    obs: &[Obs],
+    text: &str,
+    bracket: bool,
+) -> Option<()> {
     let b = g.b;
     let m = &b.mir;
     if !m.refs.contains(&l) || m.exposed.contains_key(&l) {
@@ -460,7 +500,11 @@ fn reference(g: &Graph<'_>, l: u32, slot: &str, obs: &[Obs], text: &str, bracket
             format!("{slot} holds an immutable reference")
         }
     } else {
-        let target = if *m.targets.get(&l)? { "resource" } else { "value" };
+        let target = if *m.targets.get(&l)? {
+            "resource"
+        } else {
+            "value"
+        };
         if mutable {
             exclusive(g, l, obs)?;
             format!("{slot} holds a mutable reference; it can read and write the borrowed {target}")
@@ -469,14 +513,16 @@ fn reference(g: &Graph<'_>, l: u32, slot: &str, obs: &[Obs], text: &str, bracket
         }
     };
     let kind = if mutable { "mutable" } else { "shared" };
-    let root = if l <= m.args && m.input_refs.contains(&l) {
-        format!("the caller's value (initially *{slot})")
-    } else {
-        // A shared reference may be copied. Check the actual Use
-        // operand as well as the positive, noncycling origin proof for
-        // both bindings. A reborrow, coercion or function result cannot
-        // stand in for a direct copy.
-        let (k, loan) = b.borrows.iter().find(|(_, loan)| {
+    let expected = text.strip_prefix(&format!("{prefix}. {slot} is a {kind} reference to "))?;
+    let fixed = || -> Option<String> {
+        let root = if l <= m.args && m.input_refs.contains(&l) {
+            format!("the caller's value (initially *{slot})")
+        } else {
+            // A shared reference may be copied. Check the actual Use
+            // operand as well as the positive, noncycling origin proof for
+            // both bindings. A reborrow, coercion or function result cannot
+            // stand in for a direct copy.
+            let (k, loan) = b.borrows.iter().find(|(_, loan)| {
             if !m.derived.contains(&(l, loan.at)) { return false; }
             let Some(holder) = operand(&m.steps[&loan.at], "Store") else {return false};
             holder == l || !mutable && m.derived.contains(&(holder, loan.at)) && m.steps.values().any(|step| {
@@ -484,24 +530,29 @@ fn reference(g: &Graph<'_>, l: u32, slot: &str, obs: &[Obs], text: &str, bracket
                     && matches!(step.inputs.as_slice(), [i] if i.mode == "copy" && i.path == "_" && i.local == holder)
             })
         })?;
-        let at = loan.at;
-        let s = &m.steps[&at];
-        let [source] = s.inputs.as_slice() else {
-            return None;
+            let at = loan.at;
+            let s = &m.steps[&at];
+            let [source] = s.inputs.as_slice() else {
+                return None;
+            };
+            if !b.issued.contains(&(*k, at))
+                || !s.direct_ref
+                || s.operation != "ref"
+                || loan.base != Some(source.local)
+                || !m.bindings.contains_key(&source.local)
+                || source.mode != if mutable { "mut" } else { "shared" }
+            {
+                return None;
+            }
+            live_loan(g, obs, *k, at)?;
+            place_name(m, source.local, &source.path)?
         };
-        if !b.issued.contains(&(*k, at))
-            || !s.direct_ref
-            || s.operation != "ref"
-            || loan.base != Some(source.local)
-            || !m.bindings.contains_key(&source.local)
-            || source.mode != if mutable { "mut" } else { "shared" }
-        {
-            return None;
-        }
-        live_loan(g, obs, *k, at)?;
-        place_name(m, source.local, &source.path)?
+        Some(root)
     };
-    (text == format!("{prefix}. {slot} is a {kind} reference to {root}")).then_some(())
+    if fixed().as_deref() == Some(expected) {
+        return Some(());
+    }
+    epochs::proves(g, l, expected, obs, None)
 }
 
 // Prove the common lender titles from a user binding installed by an
@@ -521,17 +572,15 @@ fn lent(g: &Graph<'_>, issue: Loc, root: u32, slot: &str, obs: &[Obs], text: &st
         || place_name(m, root, &source.path)? != slot
         || source.local != root
         || source.mode != if mutable { "mut" } else { "shared" }
-        || !m.derived.contains(&(holder, issue))
         || m.exposed.contains_key(&holder)
         || !m.bindings.contains_key(&holder)
         || m.refs.contains(&root)
     {
         return None;
     }
-    let (&k, _) = b
-        .borrows
-        .iter()
-        .find(|(k, loan)| loan.at == issue && loan.base == Some(root) && b.issued.contains(&(**k, issue)))?;
+    let (&k, _) = b.borrows.iter().find(|(k, loan)| {
+        loan.at == issue && loan.base == Some(root) && b.issued.contains(&(**k, issue))
+    })?;
     let h = m.numbered.get(&holder).or_else(|| m.names.get(&holder))?;
     let noun = if *m.targets.get(&holder)? {
         "resource"
@@ -541,12 +590,18 @@ fn lent(g: &Graph<'_>, issue: Loc, root: u32, slot: &str, obs: &[Obs], text: &st
     let expected = if mutable {
         format!("{slot}'s {noun} is mutably borrowed by {h}; {slot} can't be used until the borrow ends")
     } else {
-        format!("{slot}'s {noun} is being shared by one or more variables. {h} holds a shared borrow")
+        format!(
+            "{slot}'s {noun} is being shared by one or more variables. {h} holds a shared borrow"
+        )
     };
     if text != expected {
         return None;
     }
-    live_loan(g, obs, k, issue)?;
+    if m.derived.contains(&(holder, issue)) {
+        live_loan(g, obs, k, issue)?;
+    } else {
+        epochs::proves(g, holder, slot, obs, Some(issue))?;
+    }
     Some(holder)
 }
 
@@ -595,4 +650,44 @@ fn live_loan(g: &Graph<'_>, obs: &[Obs], k: u32, issue: Loc) -> Option<()> {
         }
     }
     Some(())
+}
+
+// Verify a normal call's result and the name on the same occurrence.
+// Resolve a named method receiver only through a direct preparation
+// in the same block. Never fold two unrelated calls with the same name.
+pub(super) fn returned(m: &Mir, at: Loc, name: &str) -> Option<()> {
+    let s = m.steps.get(&at)?;
+    if s.constructor.as_deref() == Some(name) {
+        return Some(());
+    }
+    if !s.method {
+        return None;
+    }
+    let op = s.operation.strip_prefix("call:")?.rsplit("::").next()?;
+    if op.is_empty() {
+        return None;
+    }
+    if name == op {
+        return Some(());
+    }
+    let receiver = name.strip_suffix(op)?.strip_suffix('.')?;
+    let arg = s.inputs.iter().find(|x| x.index == 0)?;
+    if place_name(m, arg.local, &arg.path).as_deref() == Some(receiver) {
+        return Some(());
+    }
+    if arg.path != "_" || m.bindings.contains_key(&arg.local) || m.exposed.contains_key(&arg.local)
+    {
+        return None;
+    }
+    let (_, def) = m.steps.range((at.0, 0)..at).rev().find(|(_, step)| {
+        step.defs.contains(&arg.local) || step.parts.iter().any(|(l, _, _)| *l == arg.local)
+    })?;
+    if operand(def, "Store") != Some(arg.local) || !matches!(def.operation.as_str(), "use" | "ref")
+    {
+        return None;
+    }
+    let [i] = def.inputs.as_slice() else {
+        return None;
+    };
+    (place_name(m, i.local, &i.path).as_deref() == Some(receiver)).then_some(())
 }

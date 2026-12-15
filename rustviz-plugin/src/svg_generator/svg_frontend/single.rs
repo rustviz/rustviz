@@ -85,6 +85,7 @@ use crate::svg_generator::svg_frontend::text_claims;
 pub(crate) struct SingleBody {
     pub(crate) claims: Option<Registry>,
     flow: std::rc::Rc<crate::facts::claims::fam2::Operands>,
+    metadata_copies: BTreeMap<Location, rustc_middle::mir::Local>,
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
@@ -2852,7 +2853,29 @@ pub(crate) fn single_body<'tcx>(
     let (guard_arm, guard_bypassed_arms, guard_false_blocks) = guard_arm_info(tcx, body, facts);
     let required = facts.required_arms(body);
     let flow = std::rc::Rc::new(crate::facts::claims::fam2::freeze(tcx, body));
+    let mut metadata_copies = BTreeMap::new();
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind, UnOp};
+        for (statement_index, stmt) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(assignment) = &stmt.kind else {
+                continue;
+            };
+            let Rvalue::UnaryOp(UnOp::PtrMetadata, Operand::Copy(p)) = &assignment.1 else {
+                continue;
+            };
+            if p.projection.is_empty() {
+                metadata_copies.insert(
+                    Location {
+                        block,
+                        statement_index,
+                    },
+                    p.local,
+                );
+            }
+        }
+    }
     let mut out = SingleBody {
+        metadata_copies,
         item_constructors: facts.iterators.iter().flat_map(|it|it.bindings.iter().map(move |b|(b.local,it.constructor))).collect(),
         claims: Registry::new(flow.clone(), body),
         flow,
@@ -4634,7 +4657,7 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             let at = end.occurrence.at;
             let local = h.id().local;
             if body.flow.later_than_result(&body.model,local,issue) && !refs.exposure.at.contains_key(&local) {
-                return Some(format!("The borrow checker keeps this loan live until {}'s last use here. This loan began after the call returned.", shown_holder(&h.name)));
+                return Some(format!("The borrow checker keeps this loan live through {}'s last use here. This loan began after the call returned.", shown_holder(&h.name)));
             }
             let direct_history = matches!(why, EndWhy::Held(_)) && table.loan(body.function,end.loan)
                 .is_some_and(|l| l.direct_holders.contains(&h.id()));
@@ -4651,9 +4674,9 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
                     _ => "here".to_owned(),
                 };
                 if let Some(source) = body.flow.reference_source(&body.model, local, at) {
-                    return Some(format!("The borrow checker keeps this loan live until {holder}'s last use {when}. {source}."));
+                    return Some(format!("The borrow checker keeps this loan live through {holder}'s last use {when}. {source}."));
                 }
-                return Some(format!("The borrow checker keeps this loan live until {holder}'s last use {when}, even if the reference in {holder} has changed."));
+                return Some(format!("The borrow checker keeps this loan live through {holder}'s last use {when}, even if the reference in {holder} has changed."));
             }
             if !matches!(why, EndWhy::Held(_)) && refs.other_input.contains(&(h.id(), issue)) {
                 return Some(format!("The read of {} uses the other argument's reference. The borrow checker tracks both argument loans until here.", shown_holder(&h.name)));
@@ -4677,8 +4700,25 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         EndWhy::Region(r) if !going_on && end.region_replaced =>
             format!("The borrow checker tracks this borrow until the last use of the replacement value in {} here.", shown_holder(r)),
         EndWhy::Region(r) if !going_on && end.region_holder.as_ref().is_some_and(|p| end.raw_slots.contains(&p.local)) =>
-            format!("The borrow checker kept it borrowed until the last use of the current reference in {r}, because the same lifetime also covered the earlier reference.", r = shown_holder(r)),
-        EndWhy::Region(r) => region_line(r, going_on),
+            format!("The borrow checker tracks this loan through this read of {r}.", r = shown_holder(r)),
+        // A common lifetime can also arrive via a different local
+        // (e.g. an argument to replace). Only a direct installation
+        // supports explaining the constraint with this holder's history.
+        EndWhy::Region(r) if table.loan(body.function, end.loan).is_some_and(|l| {
+            let target = end.region_holder.as_ref().map(|p|p.local)
+                .or_else(||end.holders.iter().find(|h|h.rewritten).map(|h|h.place.id().local));
+            target.is_some_and(|p| l.direct_holders.iter().any(|q| q.local == p)
+                || l.via_call.iter().any(|q| q.local == p)
+                || l.direct_holders.is_empty() && l.via_call.is_empty()
+                    && l.holders.iter().any(|q| q.local == p && q.projection.is_empty())
+                || l.holder_stores.iter().any(|s| s.complete && s.place.local == p.index())
+                || table.loans(body.function).any(|(_, outer)| outer.lender_place.as_ref().is_some_and(|inner|
+                    l.direct_holders.contains(inner)) && outer.direct_holders.iter().any(|q| q.local == p)))
+        }) =>
+            region_line(r, going_on),
+        EndWhy::Region(r) if !going_on =>
+            format!("The borrow checker kept it borrowed until {}'s last use.", shown_holder(r)),
+        EndWhy::Region(r) => format!("The borrow checker keeps this loan live through {}'s last use.", shown_holder(r)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if column.contains(&h.id()) => return None,
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.lender.as_ref().is_some_and(Lender::is_caller)
             && table.loans(body.function).any(|(_, i)| i.source == LoanSource::Untracked && !i.issuance_path.is_empty()
@@ -4833,7 +4873,7 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
 fn region_line(r: &str, going_on: bool) -> String {
     let r = styled_name_html(r);
     if going_on {
-        format!("The borrow checker keeps this loan live until {r}'s last use, because {r}'s single lifetime also covers the reference {r} held before.")
+        format!("The borrow checker keeps this loan live through {r}'s last use, because {r}'s single lifetime also covers the reference {r} held before.")
     } else {
         format!("The borrow checker kept it borrowed until {r}'s last use, because {r}'s single lifetime also covered the reference {r} held before.")
     }
@@ -8964,8 +9004,13 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
         clauses.extend(stored.iter().map(|component| {
             let mut targets = titles::reference_target_labels(&component.targets);
             targets.extend(titles::reference_target_labels(&in_arms(component)));
+            if component.optional && place.locals.iter().any(|id|
+                body.flow.references.exposure.at.contains_key(id)
+                || table.loans(body.function).any(|(_,i)| i.kind.is_exclusive() && i.lender_place.as_ref().is_some_and(|p| p.local==*id))) {
+                return format!("A write through a mutable reference can change whether {} points to {}", component.component.to_html(),targets.into_iter().collect::<Vec<_>>().join(" or "));
+            }
             if exposed_rows(body, place, leg, row..through) {
-                return format!("The reference stored in {} may refer to {}", component.component.to_html(), targets.into_iter().collect::<Vec<_>>().join(" or "));
+                return format!("A write through an alias can change the reference in {}", component.component.to_html());
             }
             // (txfix14: data moved out since the reference was stored,
             // `drop(z)`: the reference no longer refers to it; using it
@@ -8991,6 +9036,10 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
                 for (r, t) in stored_targets_within(body, &component.component, leg, row, through) {
                     if t != last { later.push((r, t.clone())); last = t; }
                 }
+            }
+            if !component.optional && later.is_empty() && component.targets.iter().any(|t| t.within
+                && table.loans(body.function).any(|(_,loan)|loan.kind.is_exclusive() && loan.lender_local.is_some_and(|l|l.index()==t.place.local))) {
+                return format!("The reference in {} came from {}",component.component.to_html(), targets.into_iter().collect::<Vec<_>>().join(" or "));
             }
             let refers = |t: &BTreeSet<String>| format!("{} {}", if t.len() == 1 { "refers to" } else { "can refer to" },
                 t.iter().cloned().collect::<Vec<_>>().join(" or "));
@@ -9194,8 +9243,44 @@ fn stroke_title(
     gives_value: bool,
     through: usize,
 ) -> String {
-    let title = stroke_title_inner(body, vd, columns, place, rap, leg, row, state, shown_state, lane_of, source, entering, gives_value, through);
-    let title = explain_vague(body, &vd.state_table, place, rap, leg, row, through, state, title);
+    let title = stroke_title_inner(
+        body,
+        vd,
+        columns,
+        place,
+        rap,
+        leg,
+        row,
+        state,
+        shown_state,
+        lane_of,
+        source,
+        entering,
+        gives_value,
+        through,
+    );
+    let title = explain_vague(
+        body,
+        &vd.state_table,
+        place,
+        rap,
+        leg,
+        row,
+        through,
+        state,
+        title,
+    );
+    if place
+        .local
+        .and_then(|l| body.model.temporaries.get(&l))
+        .is_some_and(|t| !t.moves.is_empty())
+        && title == crate::svg_generator::hover_messages::state_full_privilege(rap.name())
+    {
+        return format!(
+            "{} owns only the parts of its value that haven't been moved out",
+            styled_name_html(rap.name())
+        );
+    }
     // Captures happen at closure creation, but its body is drawn
     // inline. The ownership and capture clauses describe the completed
     // binding, which cannot be used inside its own initializer.
@@ -9222,6 +9307,23 @@ fn stroke_title(
                 format!("the borrow checker still tracks the borrow on another path through the containing value")
             } else if direct { format!("{n} is still used on another path") }
                 else { format!("on another path {n}, or a reference reborrowed from it, is still in use") };
+            // After the last use, the former referent can already
+            // have been moved out or replaced on this arm.
+            let title = if body.model.transfer_inventory.iter().any(|t| {
+                t.how == "move"
+                    && t.runs
+                    && t.row < through
+                    && matches!(&t.id.slot,crate::facts::draw_model::EffectSlot::Place(p)
+                    if vd.state_table.loans(body.function).any(|(_,i)| i.lender_local==Some(p.local)
+                        && i.holders.iter().any(|h|place.locals.contains(&h.local))))
+            }) {
+                title.replace(
+                    &format!("{n} is a {kind} to "),
+                    &format!("{n} was a {kind} to "),
+                )
+            } else {
+                title
+            };
             let said = format!("On {}, the {kind} {n} holds here is not used again. Its line goes on because {why}", path_phrase(body, &arm_leg));
             match found {
                 Some((_, p)) => format!("{said}{}", &title[p.len()..]),
@@ -9587,23 +9689,47 @@ fn stroke_title_inner(
             };
             // A break on a sibling leg can prepare a result before
             // the continuing leg has even evaluated its tail expression.
-            let preparing = place.boundaries.iter().any(|b| b.staged == Some(sb) && b.leg == *leg && b.row > row)
-                && !place.boundaries.iter().any(|b| b.staged == Some(sb) && b.row == row);
-            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init,
-                body.model.sites.places[place.place_ix.0 as usize].typed.iter().any(|p| !p.projection.is_empty()));
+            let preparing = place
+                .boundaries
+                .iter()
+                .any(|b| b.staged == Some(sb) && b.row > row)
+                || place.boundaries.iter().any(|b| {
+                    b.staged == Some(sb)
+                        && b.row == row
+                        && b.at.is_some_and(|at| {
+                            body.required_arms
+                                .get(&at.block)
+                                .is_some_and(|l| !l.0.is_empty())
+                        })
+                });
+            let title = crate::svg_generator::hover_messages::staged_binding_value(
+                rap.name(),
+                staged_pattern(body, sb),
+                what.as_deref(),
+                sb.init,
+                body.model.sites.places[place.place_ix.0 as usize]
+                    .typed
+                    .iter()
+                    .any(|p| !p.projection.is_empty()),
+            );
             // (sp3 V: a stroke that carries one arm's value past rows of
             // the branch's other arms, which leave it without a value, `Err(_)
             // => continue`: the value is on the producing arm's path alone,
             // the arm that dominates its MIR store.)
             let producers: BTreeSet<Leg> = place.boundaries.iter().filter(|b| b.staged == Some(sb))
                 .filter_map(|b| b.at).map(|at| labelled_arms(body, body.required_arms.get(&at.block).map_or(&[][..], |l| &l.0[..]))).collect();
+            let alternative_results = producers.len() > 1;
             let title = match &producers.into_iter().collect::<Vec<_>>()[..] {
                 [producer] if sb.init == crate::facts::draw_model::LetInit::Branch && !producer.0.is_empty() && !producer.0.iter().all(|arm| leg.0.contains(arm))
                     && producer.0.last().and_then(|arm| body.model.arm_rows.get(arm)).is_some_and(|&(lo, hi)| row < lo || hi < row)
                     && !leg_path_labels(body, producer).is_empty() => lead_with_path(body, producer, &title),
                 _ => title,
             };
-            if preparing && !dead && sb.init == crate::facts::draw_model::LetInit::Block {
+            if preparing
+                && alternative_results
+                && !dead
+                && sb.init == crate::facts::draw_model::LetInit::Block
+            {
                 return format!("Once computed, {}", lower_first(&title));
             }
             return if dead { titles::unreachable_title(true, &title) } else { title };
@@ -9745,6 +9871,11 @@ fn stroke_title_inner(
             titles::model_owner_fallback_title(rap, st, captures, cell_opt)
         };
         let mut side = SideFacts::for_model(unreached, &fallback);
+        side.in_arm = !leg.0.is_empty();
+        side.installing = place
+            .boundaries
+            .iter()
+            .any(|b| row <= b.row && b.row < rows.end && b.reassigned_value);
         side.protocol_calls = Some(&body.protocol_calls);
         let call_result_holder = |loan: usize| loan_call_result(body, loan);
         side.call_result_holder = Some(&call_result_holder);
@@ -11176,7 +11307,7 @@ impl<'a> Ctx<'a> {
         // (r57k4 C2a: the code after this drop is also reached on a path
         // that never created the temporary, a let chain's earlier test
         // failing: the drop runs only where it was created.)
-        if d.bypassed { text.push_str(" if it was created (a path that never creates it also reaches this point)"); }
+        if d.bypassed { text.push_str(" if it was created"); }
         if d.generic { text.push_str(" if its concrete type needs drop"); }
         if d.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
         if d.extended { text.push_str(". A let binding extended its lifetime beyond its statement"); }

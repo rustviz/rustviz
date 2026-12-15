@@ -536,8 +536,21 @@ impl<'a> Ctx<'a> {
                         Some(c) if c.init == Init::Maybe => crate::svg_generator::hover_messages::state_maybe_init(name, c),
                         _ => self.merge_title(cell, b, before),
                     }
-                } else { self.join_title(branch, b.row, before) };
-                let at = b.branch.as_ref().and_then(|k| self.body.model.branch_joins.get(k).copied());
+                } else {
+                    self.join_title(branch, b.row, before)
+                };
+                let at = b
+                    .branch
+                    .as_ref()
+                    .and_then(|k| self.body.model.branch_joins.get(k).copied());
+                let text = if self.place.boundaries.iter().any(|o| {
+                    o.row == b.row && o.leg == b.leg && o.drops.iter().any(|d| d.at_reassign)
+                }) && text.contains(" may be partially moved")
+                {
+                    format!("Before replacement, {text}")
+                } else {
+                    text
+                };
                 push_meta(lines, metas, text, self.join_meta(at));
                 // (A loan that ended on an incoming path and is lent again
                 // here, because another incoming path still carries it.)
@@ -701,6 +714,8 @@ impl<'a> Ctx<'a> {
                     && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop)));
                 let holds = match before.map(|p| (p.init, p.partial)) {
                     _ if dropped_here => String::new(),
+                    Some((_, true) | ("partly", _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
+                        format!("any unmoved parts of {n} stay behind when a value moves out"),
                     Some(("maybe", _)) => format!("{n} may hold its {what}"),
                     Some((_, true)) | Some(("partly", _)) => format!("{n} still holds what is left of its {what}"),
                     _ => format!("{n} still holds its {what}"),
@@ -1500,8 +1515,17 @@ impl<'a> Ctx<'a> {
                     if b.reassigned_value {
                         lines.push(format!("{n} is assigned a new value"));
                     }
-                    if let Some((line, meta)) = constructed.clone() { push_meta(lines, metas, line, meta); }
-                    lines.push(titles::model_holder_title(self.rap, self.table, self.body.function, cell, self.cols));
+                    if let Some((line, meta)) = constructed.clone() {
+                        push_meta(lines, metas, line, meta);
+                    }
+                    lines.push(titles::model_holder_title(
+                        self.rap,
+                        self.table,
+                        self.body.function,
+                        cell,
+                        self.cols,
+                        false,
+                    ));
                 }
             }
             Fx::Init if destination_copy || self.rap.is_plain_value() => {
@@ -2316,7 +2340,9 @@ impl<'a> Ctx<'a> {
                             format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
                         } else { format!("{n}'s value is copied into {into}") });
                     } else {
-                        lines.push(if self.rap.is_ref() {
+                        lines.push(if self.rap.is_ref() && b.at.and_then(|at| self.body.metadata_copies.get(&at)).is_some_and(|l| self.place.locals.contains(l)) {
+                            format!("Rust copies the reference in {n} to read its metadata. This doesn't copy the data it points to")
+                        } else if self.rap.is_ref() {
                             hm::event_dot_ref_copied(name, self.rap.points_to_copy())
                         } else if to_caller && part_copied {
                             format!("Part of {n}'s value is copied")
@@ -3850,6 +3876,21 @@ impl<'a> Ctx<'a> {
                                     (format!("{receiver} is passed to {} by {how} reference{note}", styled_name_html(c)),
                                         StmtKind::MethodPass { place: receiver_plain, call: crate::expr_visitor_utils::display_text(c), through: false })
                                 };
+                                // The MIR receiver adjustment may precede the call.
+                                // An intervening argument can even exit the function.
+                                let prepared = self.body.model.arrow_records.iter().any(|r|
+                                    r.loan.is_some_and(|k| lend_loans.contains(&k))
+                                    && (r.receiver_call_row.is_some_and(|row| row != b.row)
+                                        || r.call.is_none() && self.body.model.arrow_records.iter().any(|later|
+                                            later.call.is_some() && arrow_row(&later.arrow) != b.row
+                                            && (later.loan == r.loan || crate::facts::draw_model::one_transfer(r,later))
+                                            && self.body.model.record_pos(r).zip(self.body.model.record_pos(later))
+                                                .is_some_and(|(a,b)| self.body.model.exec_order.strictly_can_reach(a,b)))));
+                                let line = if prepared {
+                                    line.replacen(" is passed to ", " is prepared for ", 1)
+                                } else {
+                                    line
+                                };
                                 push_meta(lines, metas, line, LineMeta::kind(kind));
                                 point(metas.last_mut().unwrap());
                             }
@@ -4485,15 +4526,10 @@ impl<'a> Ctx<'a> {
                                 Some(Lender::Deref(l @ Endpoint::Place(_))) => format!(" of the data behind {}", styled_name_html(self.body.model.endpoint_wording(l))),
                                 _ => String::new(),
                             };
-                            let kind = if mutable { "mutable" } else { "immutable" };
-                            let replaced = info.and_then(|i| i.issue).is_some_and(|issue| self.body.writes.iter().any(|(w, _)|
-                                w.local == holder.place.id().local && w.whole_referent
-                                && self.body.model.exec_order.between(issue, w.site.at, end.occurrence.at)));
-                            let text = if replaced {
-                                format!("The borrow checker tracks the {kind} borrow{lender} until {n}'s last use here")
-                            } else {
-                                format!("The value {n} points to holds the {kind} borrow{lender}; that borrow ends with {n}'s last use here")
-                            };
+                            // The referent can pass the loan on. Its end need
+                            // not be a use of the pointer to that referent.
+                            let kind = if mutable { "mutable" } else { "shared" };
+                            let text = format!("The {kind} borrow{lender} ends here");
                             (text, StmtKind::Plain)
                         }
                         LoanKind::Mutable | LoanKind::Shared if overwritten.is_some() && !downgraded =>

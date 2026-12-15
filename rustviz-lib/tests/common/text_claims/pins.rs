@@ -1814,3 +1814,6 @@ fn cov3_binding_controls() {
         }
     }
 }
+
+#[path = "cov3b.rs"]
+mod cov3b;

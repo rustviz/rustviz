@@ -12,6 +12,12 @@ mod fam1;
 mod borrowing;
 #[path = "range.rs"]
 mod range;
+#[path = "relations.rs"]
+mod relations;
+#[path = "places.rs"]
+mod places;
+#[path = "epochs.rs"]
+mod epochs;
 #[path = "binding.rs"]
 mod binding;
 #[path = "owner.rs"]
@@ -20,6 +26,8 @@ mod owner;
 mod fam2a;
 #[path = "fam2b.rs"]
 mod fam2b;
+#[path = "transfer_words.rs"]
+mod transfer_words;
 use holders::typed::{Mir, Step};
 use std::collections::{HashSet, VecDeque};
 use witness::{Cut, Phase};
@@ -442,6 +450,7 @@ struct State {
     loss: Option<Loc>,
     fresh_ranges: BTreeSet<Loc>,
     live: bool,
+    initialized: u64,
     started: bool,
     stopped: bool,
     bad: Option<Loc>,
@@ -451,7 +460,16 @@ struct State {
     choices: BTreeMap<Loc, u32>,
 }
 impl State {
-    fn update(&mut self, m: &Mir, at: Loc, l: u32, last: bool, moved: bool, whole_value: bool) {
+    fn update(
+        &mut self,
+        m: &Mir,
+        at: Loc,
+        l: u32,
+        last: bool,
+        moved: bool,
+        whole_value: bool,
+        layout: Option<&places::Layout>,
+    ) {
         let s = &m.steps[&at];
         // Moves take effect at the call. Only the returning state gets
         // the new value, after the possible failure has been recorded.
@@ -517,6 +535,9 @@ impl State {
             self.live = true;
             self.loss = None;
         }
+        if let Some(layout) = layout {
+            layout.apply(at, self, false);
+        }
         if old && !self.live {
             self.loss = Some(at);
         }
@@ -554,14 +575,38 @@ struct Results {
     partition: Option<String>,
 }
 impl Graph<'_> {
-    fn walk(&self, c: &Claim, l: u32, obs: &Obs, index: usize, scope: &Scope, out: &mut Results) -> Result<(), &'static str> {
+    fn walk(
+        &self,
+        c: &Claim,
+        l: u32,
+        obs: &Obs,
+        index: usize,
+        scope: &Scope,
+        out: &mut Results,
+        monitor_storage: bool,
+    ) -> Result<(), &'static str> {
         let m = &self.b.mir;
         let last = c.template.starts_with("last_use") || c.template == "binding.last";
         let loans = if last { fam1::roots(self.b, l) } else { BTreeMap::new() };
         let moved = c.template.starts_with("moved");
         let init = c.template == "init.staged";
-        let whole_value = binding::monitors_initialization(c);
+        let whole_value = binding::monitors_initialization(c)
+            || c.template == "binding.install"
+            || monitor_storage;
         let owns = c.template == "owns" || whole_value;
+        let layout = if whole_value {
+            places::Layout::new(
+                m,
+                l,
+                if c.template == "binding.lent" {
+                    &[]
+                } else {
+                    &c.subject.fields
+                },
+            )
+        } else {
+            None
+        };
         let end = c.template == "scope_end";
         let mut ranges = BTreeMap::new();
         if owns && m.steps.values().any(|s| s.range.is_some()) {
@@ -630,6 +675,7 @@ impl Graph<'_> {
             0,
             None,
             State {
+                initialized: layout.as_ref().filter(|_| l <= m.args).map_or(0, |v| v.all),
                 live: l <= m.args,
                 arms: vec![false; obs.arms.len()],
                 ..Default::default()
@@ -685,6 +731,13 @@ impl Graph<'_> {
                                 if last && st.started {
                                     st.finished = true;
                                 }
+                            }
+                        }
+                    }
+                    if phase == Phase::AfterNormal {
+                        if let Some(layout) = &layout {
+                            for st in &mut states {
+                                layout.apply(at, st, true);
                             }
                         }
                     }
@@ -768,7 +821,7 @@ impl Graph<'_> {
                             }
                             if !st.finished && !end && (!owns || !st.stopped) {
                                 fam1::advance(self.b, &loans, at, st);
-                                st.update(m, at, l, last, moved, whole_value);
+                                st.update(m, at, l, last, moved, whole_value, layout.as_ref());
                                 if first && last {
                                     st.handoff = operand(s, "Store")
                                         .filter(|w| st.aliases.contains(w) && !m.names.contains_key(w));
@@ -780,7 +833,7 @@ impl Graph<'_> {
                     if let Some(mut p) = prefix {
                         if phase == Phase::At {
                             fam1::advance(self.b, &loans, at, &mut p);
-                            p.update(m, at, l, last, moved, whole_value);
+                            p.update(m, at, l, last, moved, whole_value, layout.as_ref());
                         }
                         states.push(p);
                     }
@@ -913,8 +966,121 @@ impl Graph<'_> {
     }
 }
 
+// Supplemental census obligation for an arrow split into "Move
+// from x" and " to f". Require the actual call at this observation,
+// consuming x or the very temporary filled by the preceding move.
+// An unrelated call on the same line or a differently named function
+// cannot certify the clipped source. This never upgrades a failed or
+// skipped movement proof and gives no credit to an unclaimed fragment.
+pub(super) fn movement_target(
+    m: &Mir,
+    c: &Claim,
+    obs: &[Obs],
+    slot: &str,
+    r: &surface::Record,
+) -> Option<String> {
+    let name = r.destination.as_deref()?;
+    if c.template != "moved"
+        || r.text != format!("Move from {slot}")
+        || name.is_empty()
+        || !r.qualifier.is_empty()
+        || r.kind != "arrow"
+        || obs
+            .iter()
+            .any(|o| o.start.phase != Phase::At || o.start.via.is_some() || !o.stops.is_empty())
+    {
+        return None;
+    }
+    let l = c.subject.binding;
+    let (src, at) = match obs {
+        [one] => (l, one.start.at),
+        [first, second] => {
+            let a = first.start.at;
+            let b = second.start.at;
+            let step = m.steps.get(&a)?;
+            if b != (a.0, a.1 + 1)
+                || step.operation != "use"
+                || !matches!(step.inputs.as_slice(),[i] if i.local==l && i.mode=="move" && i.path=="_")
+            {
+                return None;
+            }
+            let tmp = operand(step, "Store")?;
+            if m.bindings.contains_key(&tmp) || m.exposed.contains_key(&tmp) {
+                return None;
+            }
+            (tmp, b)
+        }
+        _ => return None,
+    };
+    let call = m.steps.get(&at)?;
+    let f = call.operation.strip_prefix("call:")?;
+    if !(f == name || f.rsplit("::").next() == Some(name))
+        || !call
+            .inputs
+            .iter()
+            .any(|i| i.local == src && i.path == "_" && i.mode == "move")
+    {
+        return None;
+    }
+    Some(format!("full arrow to {name} at {} {}", fmt(at), call.stmt))
+}
+
 pub(super) fn judge(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str) -> Verdict {
     let result = judge_claim(graph, c, obs, r, slot);
+    if matches!(result, Verdict::Pass(_)) {
+        let m = &graph.b.mir;
+        let t = r.text.trim_end_matches('.');
+        match c.template.as_str() {
+            "owns" if !m.needs_drop.contains(&c.subject.binding) => {
+                return Verdict::Skip("owner type has no drop glue");
+            }
+            // StorageDead alone proves neither a trip count nor an
+            // absence of destruction on the path leading to that point.
+            "scope_end" if t.ends_with("nothing is dropped") => {
+                return Verdict::Skip("unproved iteration scope");
+            }
+            // ForLet and liveness establish completion. A branch join
+            // additionally requires distinct incoming compiler edges.
+            // A block/loop label needs a separate proof.
+            "init.staged"
+                if !t.ends_with("after the branches join")
+                    || !c
+                        .completion
+                        .as_deref()
+                        .and_then(witness::loc)
+                        .is_some_and(|(bb, _)| graph.joins.contains(&(bb, 0))) =>
+            {
+                return Verdict::Skip("unproved staged join");
+            }
+            "moved"
+                if t.starts_with("Closure capture")
+                    && obs
+                        .iter()
+                        .any(|o| m.steps[&o.start.at].operation != "closure") =>
+            {
+                return Verdict::Skip("move outside closure construction");
+            }
+            "moved"
+                if t.ends_with("into the call")
+                    && obs
+                        .iter()
+                        .any(|o| !m.steps[&o.start.at].operation.starts_with("call:")) =>
+            {
+                return Verdict::Skip("indirect move into a call");
+            }
+            _ => {}
+        }
+    }
+    // A whole-local path proof cannot certify an intact aggregate
+    // after a projected move. Only veto a positive here: loss of an
+    // opaque leaf (e.g. a Box dereference) needn't be a counterexample.
+    if c.template == "owns"
+        && matches!(result, Verdict::Pass(_))
+        && graph.b.mir.parts.contains(&c.subject.binding)
+        && binding::initialized(graph, c, obs, c.subject.binding).is_none()
+    {
+        return Verdict::Skip("whole value after projected effects");
+    }
     if matches!(result, Verdict::Pass(_)) && fam1::uncertain_identity(graph, c, obs, r) {
         return Verdict::Skip("reference identity unproven");
     }
@@ -959,6 +1125,29 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
         })
     {
         return Skip("source projection absent from subject");
+    }
+    if c.template == "last_use.path" && r.text.contains("last use of the caller's") {
+        let l = c.subject.binding;
+        let kind = if m.mutable.contains(&l) {
+            "mutable"
+        } else {
+            "shared"
+        };
+        if l == 0
+            || l > m.args
+            || !m.input_refs.contains(&l)
+            || !m.refs.contains(&l)
+            || !r.text.contains(&format!(
+                "last use of the caller's {kind} reference in this {}",
+                if m.closure_body {
+                    "closure"
+                } else {
+                    "function"
+                }
+            ))
+        {
+            return Skip("unproved caller parameter");
+        }
     }
     if c.template.starts_with("last_use") && obs.iter().any(|o| o.start.phase != Phase::At) {
         return Fail("wrong read phase".into());
@@ -1010,7 +1199,7 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
     let mut result = Results::default();
     let mut unknown = None;
     for (i, o) in obs.iter().enumerate() {
-        if let Err(why) = graph.walk(c, c.subject.binding, o, i, &scope, &mut result) {
+        if let Err(why) = graph.walk(c, c.subject.binding, o, i, &scope, &mut result, false) {
             // A union can contain multiple StorageDead instructions for
             // the same local, including an unreachable guard cleanup.
             // Such a cleanup cannot contradict the scope boundary. Check

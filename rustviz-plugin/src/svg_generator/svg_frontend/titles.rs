@@ -32,6 +32,8 @@ pub(crate) trait ColumnIndex {
 /// Model inputs for stroke and cell titles.
 pub(crate) struct SideFacts<'a> {
     pub unreached_value: bool,
+    pub in_arm: bool,
+    pub installing: bool,
     pub pending: Option<&'a dyn Fn(&crate::facts::PlaceId) -> bool>,
     /// Fallback owner/closure title for a given `State` and whether to use the row.
     pub fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
@@ -69,6 +71,8 @@ impl<'a> SideFacts<'a> {
     ) -> Self {
         Self {
             unreached_value,
+            in_arm: false,
+            installing: false,
             pending: None,
             fallback_owner_title,
             protocol_calls: None,
@@ -389,7 +393,7 @@ pub(crate) fn owner_value_title(
     let holds_value = || rap.holds_value();
     if cell.holder_type != Some(HolderType::Primitive)
         && (rap.holds_borrow() || cell.option_ref_copy().is_some()) {
-        return model_holder_title(rap, table, fn_line, cell, columns);
+        return model_holder_title(rap, table, fn_line, cell, columns, side.installing);
     }
     if let Some(copy) = cell.option_ref_copy() {
         let mut lenders = BTreeSet::new();
@@ -439,8 +443,12 @@ pub(crate) const REFERENCES_UNKNOWN: &str = "; this does not establish which ref
 /// Contents and lifetime restrictions have separate evidence in the cell.
 /// Use the same clause at initialization and on the following stroke.
 pub(crate) fn model_holder_title(
-    rap: &ResourceAccessPoint, table: &StateTable, function: FunctionStart,
-    cell: &Cell, columns: &impl ColumnIndex,
+    rap: &ResourceAccessPoint,
+    table: &StateTable,
+    function: FunctionStart,
+    cell: &Cell,
+    columns: &impl ColumnIndex,
+    installing: bool,
 ) -> String {
     use crate::facts::semantics::Occupancy;
     let name = rap.name();
@@ -450,7 +458,16 @@ pub(crate) fn model_holder_title(
         None => format!("{n} can hold references ({n} isn't a reference itself)"),
     };
     let ids = match &cell.occupancy {
-        Occupancy::Empty => { title.push_str(". It holds no reference here"); None }
+        Occupancy::Empty => {
+            // Empty at an observation need not mean empty throughout
+            // this stroke. In particular a branch can install Some.
+            if installing && cell.option_ref_copy().is_some() {
+                title.push_str(". Only the Some variant contains a reference");
+            } else {
+                title.push_str(". It holds no reference here");
+            }
+            None
+        }
         Occupancy::Definite(ids) | Occupancy::Alternatives(ids) | Occupancy::RegionRestrictionOnly(ids) => Some(ids),
         Occupancy::Unknown => None,
     };
@@ -1473,6 +1490,14 @@ pub(crate) fn reference_segment(
     if !nested && loans.iter().any(|(l, target)| l.kind == crate::facts::schema::LentKind::Shared && *target == Referent) {
         let title = if may_lend {
             format!("{held}. The borrow checker allows only shared access through {styled} while the borrow may be live")
+        } else if side.in_arm
+            && loans.iter().any(|(l, _)| {
+                table
+                    .loan(function, l.loan)
+                    .is_some_and(|info| info.issuance_path.is_empty())
+            })
+        {
+            format!("{held}. While the data behind {styled} is shared, you can only use it the way a shared reference can")
         } else {
             hover_messages::state_mut_ref_partial_privilege(name, rap.points_to_copy())
         };
@@ -1729,7 +1754,12 @@ pub(crate) fn partly_moved_cell_title<'a>(
             (*init == Init::Own && !has_partial_move(cell)).then_some((field, cell))
         })
         .collect();
-    let others_usable = complete
+    // A field can remain initialized after the reference it
+    // contains has ceased to be usable. The move fact establishes
+    // which fields remain, not a new loan on their referents.
+    let others_usable = retained.iter().all(|(_, c)| {
+        c.reference_live().is_none() && c.borrowed_from.is_empty() && c.holds.is_empty()
+    }) && complete
         && maybe.is_empty()
         && partly.is_empty()
         && partly_maybe.is_empty()

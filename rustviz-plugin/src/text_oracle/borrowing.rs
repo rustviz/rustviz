@@ -201,6 +201,20 @@ fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) ->
     let mutable = arg.mode == "mut";
     let how = if mutable { "mutably" } else { "immutably" };
     let kind = if mutable { "mutable" } else { "shared" };
+    // Actual passage through a compiler receiver adjustment also
+    // proves the weaker preparation wording. Never use the converse.
+    let normalized;
+    let t = if !arrow
+        && c.subject.binding == arg.local
+        && (t.starts_with(&format!("{slot} is prepared for "))
+            || t.starts_with(&format!(
+                "A {kind} reference through {slot} is prepared for "
+            ))) {
+        normalized = t.replacen(" is prepared for ", " is passed to ", 1);
+        &normalized
+    } else {
+        t
+    };
     let noun = if m.resource.contains(dst) {
         "resource"
     } else {
@@ -321,7 +335,14 @@ fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) ->
         // A call annotation must identify the same issued operand.
         // For a two-phase receiver this asserts passage at activation,
         // not exclusivity during argument evaluation.
-        let call = borrow_call(g, at, local, *dst, mutable, slot, t)?;
+        let call = borrow_call(g, at, local, *dst, mutable, slot, t).or_else(|| {
+            let method = t
+                .strip_prefix(&format!("{slot} is passed to "))?
+                .strip_suffix(&format!(
+                    " by {kind} reference (as self, implicitly borrowed)"
+                ))?;
+            relations::slice_method(g, at, method)
+        })?;
         proof.push_str(&format!(" -> {} {}", fmt(call), m.steps[&call].stmt));
     } else {
         return None;
@@ -332,7 +353,7 @@ fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) ->
 // Formatting uses a tuple of temporary references. Follow its fields
 // through the sequence of Argument constructors, which need not all
 // be in the issue block. Stop at joins, escapes or another definition.
-fn borrow_call(
+pub(super) fn borrow_call(
     g: &Graph<'_>,
     at: Loc,
     local: u32,
@@ -479,7 +500,9 @@ pub(super) fn judge(
         && c.marks == [format!("Operand({})", fmt(at))] && r.qualifier.is_empty()
         && c.stated.force == "Universal" && c.subject.issue.as_deref() == Some(&fmt(at))
     {
-        if let Some(proof) = field_issue(g, c, r, at, slot) {
+        if let Some(proof) =
+            installation(g, c, r, at, slot).or_else(|| field_issue(g, c, r, at, slot))
+        {
             return Pass(proof);
         }
     }
@@ -645,4 +668,135 @@ fn field_issue(g: &Graph<'_>, c: &Claim, r: &surface::Record, at: Loc, slot: &st
         _ => false,
     };
     matches.then(|| format!("bw{k} {} {}", fmt(at), s.stmt))
+}
+
+// Match the actual installation rather than requiring the first
+// temporary of a chain to be the user binding. An immediate arrow
+// asserts a transfer. A "keeps borrowed" line additionally needs
+// a unique initialization and coverage of every use by this region.
+fn installation(
+    g: &Graph<'_>,
+    c: &Claim,
+    r: &surface::Record,
+    at: Loc,
+    slot: &str,
+) -> Option<String> {
+    let m = &g.b.mir;
+    let s = &m.steps[&at];
+    let [source] = s.inputs.as_slice() else {
+        return None;
+    };
+    if s.operation != "ref"
+        || !s.direct_ref
+        || m.indirect.contains(&at)
+        || !fam1::reaches(g, 0, at.0, None)
+    {
+        return None;
+    }
+    let k = c.subject.loan?;
+    let loan = g.b.borrows.get(&k)?;
+    if loan.at != at || loan.base != Some(source.local) || !g.b.issued.contains(&(k, at)) {
+        return None;
+    }
+    let (adj, adv, kind) = match source.mode.as_str() {
+        "mut" => ("Mutable", "mutably", "mutable"),
+        "shared" => ("Immutable", "immutably", "shared"),
+        _ => return None,
+    };
+    let local = c.subject.binding;
+    let from = if source.path == "_*" && m.refs.contains(&source.local) {
+        format!("*{}", named(m, source.local)?)
+    } else {
+        binding::place_name(m, source.local, &source.path)?
+    };
+    let t = r.text.trim_end_matches('.');
+    let end = if r.kind == "arrow" {
+        if source.local != local || !(from == slot || from == format!("*{slot}")) {
+            return None;
+        }
+        let target = t.strip_prefix(&format!("{adj} borrow from {from} to "))?;
+        m.bindings
+            .keys()
+            .find_map(|&l| relations::installed(m, at, l, target))?
+    } else if r.kind == "dot" {
+        let h = local;
+        let first = operand(s, "Store")?;
+        let installed = relations::installed(m, at, h, slot);
+        let tracking =
+            t == format!("The borrow checker keeps {from} borrowed while {slot} is in use");
+        let (end, field) = if let Some(p) = installed {
+            (p, false)
+        } else {
+            // A shared destructuring borrow (&(*tmp).field) comes
+            // from the parent, but doesn't designate the whole parent.
+            if source.mode != "shared"
+                || named(m, h) != Some(slot)
+                || m.exposed.contains_key(&first)
+            {
+                return None;
+            }
+            let (&p, def) = m
+                .steps
+                .range((at.0, at.1 + 1)..=(at.0, u32::MAX))
+                .find(|(_, d)| {
+                    d.defs.contains(&first) || d.dest.as_ref().is_some_and(|v| v.0 == h)
+                })?;
+            let [arg] = def.inputs.as_slice() else {
+                return None;
+            };
+            if def.operation != "ref"
+                || operand(def, "Store") != Some(h)
+                || arg.local != first
+                || arg.mode != "shared"
+                || !arg.path.starts_with("_*.")
+                || arg.path.matches('*').count() != 1
+                || m.indirect.contains(&p)
+                || !m.refs.contains(&h)
+            {
+                return None;
+            }
+            (p, true)
+        };
+        let noun = if m.resource.contains(&(if field { h } else { first })) {
+            "resource"
+        } else {
+            "value"
+        };
+        if tracking {
+            let region = g.b.regions.get(&loan.region)?;
+            if h <= m.args || source.path != "_" || m.exposed.contains_key(&h) {
+                return None;
+            }
+            let mut read = false;
+            for (&p, step) in &m.steps {
+                if p != end && step.dest.as_ref().is_some_and(|v| v.0 == h) {
+                    return None;
+                }
+                if step.uses.contains(&h) && !g.b.fake_reads.contains(&p) {
+                    if !region.contains(&p) {
+                        return None;
+                    }
+                    read = true;
+                }
+            }
+            if !read {
+                return None;
+            }
+        } else if !(t == format!("{slot} {adv} borrows a {noun}")
+            || t == format!("The reference being prepared for {slot} {adv} borrows a {noun}")
+            || !field && t == format!("{slot} is a {kind} reference to {from}"))
+        {
+            return None;
+        }
+        end
+    } else {
+        return None;
+    };
+    Some(format!(
+        "bw{k} {} {} -> {} {}",
+        fmt(at),
+        s.stmt,
+        fmt(end),
+        m.steps[&end].stmt
+    ))
 }

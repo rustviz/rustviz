@@ -2549,7 +2549,7 @@ fn some_paths_why(overwritten: bool) -> &'static str {
     if overwritten {
         "on some paths, what held the borrow was given another value"
     } else {
-        "a branch above borrowed it on some paths only"
+        "the borrow checker considers loans from different paths"
     }
 }
 
@@ -3078,7 +3078,7 @@ pub fn state_maybe_lent_out(my_name: &String, overwritten: bool) -> String {
 pub fn state_reserved(my_name: &String, call: Option<&str>) -> String {
     let me = styled_name_html(my_name);
     let by = call.map_or(" by a method call".to_owned(), |c| format!(" by the call to {}", styled_name_html(&c.to_owned())));
-    format!("{0} is reserved for a mutable borrow{1}: until that call starts, {0} can still be read, but not changed or moved", me, by)
+    format!("While {me} is reserved for a mutable borrow{by}, it can still be read, but not changed or moved")
 }
 
 /// A two-phase reservation on a reference column. Reserving the referent
@@ -3919,7 +3919,27 @@ pub fn event_dot_chain_fail_use(
         FailPath::Else => "the else branch runs",
         FailPath::Guard(_) => "matching goes on with the next pattern",
     };
-    let mut out = if uses.iter().any(|u| u.call_receiver) || definite && uses.iter().any(|u| u.binding && !u.definite) {
+    let mut out = if !definite && uses.iter().any(|u| u.binding) && uses.iter().any(|u| !u.binding)
+    {
+        // Failure need not reach every test or every borrower.
+        let bound: Vec<_> = uses
+            .iter()
+            .filter(|u| u.binding && !u.to.is_empty())
+            .map(|u| u.to.clone())
+            .collect();
+        let mut note = format!("{what} may have been {kind}borrowed while evaluating {cond}. When {cond} turns out false, {then}");
+        for u in uses.iter().filter(|u| !u.binding && !u.to.is_empty()) {
+            let call = styled_name_html(&u.to);
+            note.push_str(&format!(". The condition may borrow {obj} for {call}"));
+        }
+        for binding in bound {
+            let to = styled_name_html(&binding);
+            note.push_str(&format!(". If {to} was bound, it goes out of scope"));
+        }
+        note
+    } else if uses.iter().any(|u| u.call_receiver)
+        || definite && uses.iter().any(|u| u.binding && !u.definite)
+    {
         // The receiver and other uses may occur on different iterations of
         // a guard or on disjoint paths through its condition.
         let mut descriptions = Vec::new();
@@ -3993,10 +4013,8 @@ pub fn event_dot_chain_fail_assign(
     let what = if drops_old { "resource" } else { "value" };
     let mut out = if let FailPath::Guard(line) = path {
         format!(
-            "{0} may have been assigned a new {1}: when the guard on line {2} assigns to {0} and \
-             then turns out false, matching goes on with the later arms after that assignment, so \
-             here {0} holds either its previous {1} or the new one.",
-            name, what, line)
+            "If the guard on line {line} assigns a new {what} to {name} and then fails, matching continues with later arms. \
+             The assignment still takes effect.")
     } else if path == FailPath::NoElse {
         format!(
             "{0} may have been assigned a new {1}: when the condition assigns to {0} and then \
@@ -4947,9 +4965,9 @@ pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_back
     } else if at_most_once {
         "(RustViz draws one pass through this loop, which may not run at all.)".to_owned()
     } else if declares {
-        "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)".to_owned()
+        "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)".to_owned()
     } else {
-        "(RustViz draws one pass through this loop, which may run many times.)".to_owned()
+        "(RustViz draws one pass through this loop.)".to_owned()
     }
 }
 

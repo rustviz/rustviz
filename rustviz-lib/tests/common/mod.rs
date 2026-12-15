@@ -9,6 +9,7 @@ pub mod marks;
 pub mod oracle;
 pub mod svg;
 pub mod text_claims;
+pub mod workers;
 
 /// Serve this binary's renders from the render cache shared by every test
 /// binary, `<target>/tmp/rv-render-cache` (rustviz-lib's

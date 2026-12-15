@@ -10,6 +10,12 @@ pub(super) struct Slot {
 pub(super) struct Record {
     #[serde(skip)]
     pub row: u32,
+    /// Computed from the actual SVG. Never deserialize this from a
+    /// producer assertion. A valid claim can cover only a fragment.
+    #[serde(skip)]
+    pub complete: bool,
+    #[serde(skip)]
+    pub destination: Option<String>,
     panel: String,
     pub(super) target: Option<String>,
     part: Option<String>,
@@ -24,12 +30,56 @@ pub(super) struct Record {
     pub slots: Option<Vec<Slot>>,
     pub claims: Vec<Claim>,
 }
-fn visible(html: &str) -> String {
+// A range inside a sentence cannot be credited on the strength of
+// just one relation. Keep explicit SVG line breaks, bullets and full
+// stops. Reject ambiguous neighbours, including a semicolon and a
+// destination outside a "Move from x" range. Bound qualifiers have
+// already been checked against the visible slice.
+pub(super) fn complete(
+    text: &str,
+    breaks: &[usize],
+    [a, b]: [usize; 2],
+    qualifier: Option<[usize; 2]>,
+) -> bool {
+    let start = match qualifier {
+        Some([i, j])
+            if j <= a
+                && text[j..a]
+                    .chars()
+                    .all(|c| c.is_whitespace() || matches!(c, ':' | ',')) =>
+        {
+            i
+        }
+        Some([i, j]) if i >= a && j <= b => a,
+        // A path qualifier can govern a list of complete bullet
+        // sentences. Each relation still has to prove that qualifier.
+        Some([_, j]) if j <= a && text[j..a].contains('•') => a,
+        Some(_) => return false,
+        None => a,
+    };
+    let left = text[..start].trim_end();
+    let right = text[b..].trim_start();
+    let boundary = |i, j| breaks.iter().any(|&p| i <= p && p <= j);
+    let begins = left.is_empty() || left.ends_with(['.', '•']) || boundary(left.len(), start);
+    let ends = right.is_empty()
+        || right.starts_with('•')
+        || text[a..b].trim_end().ends_with('.')
+        || right.strip_prefix('.').is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with('•')
+        })
+        || boundary(b, text.len() - right.len());
+    begins && ends
+}
+
+fn visible(html: &str, breaks: &mut Vec<usize>) -> String {
     let mut s = html;
     let mut out = String::new();
     while !s.is_empty() {
         if let Some((tag, tail)) = s.strip_prefix('<').and_then(|v| v.split_once('>')) {
             if matches!(tag, "span" | "/span" | "br" | "br/" | "br /") || tag.starts_with("span ") {
+                if tag.starts_with("br") {
+                    breaks.push(out.len());
+                }
                 s = tail;
                 continue;
             }
@@ -87,7 +137,8 @@ pub(super) fn visit(
                 require(tagged.is_empty(), "orphan claim tag")?;
                 continue;
             };
-            let text = visible(tip);
+            let mut breaks = Vec::new();
+            let text = visible(tip, &mut breaks);
             let kind = n.attribute("data-rv-kind").unwrap_or(n.tag_name().name());
             *counts.entry(kind.to_owned()).or_insert(0usize) += 1;
             let mut ids = vec![];
@@ -142,6 +193,17 @@ pub(super) fn visit(
                 };
                 slice(rec.range, &rec.text)?;
                 slice(rec.qualifier_range, &rec.qualifier)?;
+                rec.complete = rec
+                    .range
+                    .is_some_and(|range| complete(&text, &breaks, range, rec.qualifier_range));
+                if !rec.complete
+                    && rec.qualifier.is_empty()
+                    && rec.claims.iter().any(|c| c.template == "moved")
+                {
+                    if let Some([0, end]) = rec.range {
+                        rec.destination = text[end..].strip_prefix(" to ").map(str::to_owned);
+                    }
+                }
                 let mut here = BTreeSet::new();
                 for (slot, c) in slots.iter().zip(&rec.claims) {
                     if let Some([a, b]) = slot.range {

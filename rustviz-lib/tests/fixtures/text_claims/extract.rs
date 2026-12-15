@@ -6,6 +6,7 @@ extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
+extern crate rustc_mir_transform;
 extern crate rustc_span;
 #[path = "../../../../rustviz-plugin/src/text_oracle/operands.rs"]
 mod extract;

@@ -143,6 +143,10 @@ pub(crate) struct Operands {
     pub(crate) guards: BTreeSet<Local>,
     pub(crate) local_iter: BTreeSet<Location>,
     pub(crate) result_iter: BTreeSet<Location>,
+    // Multiple formatting arguments can share an outer call and a
+    // source span. Select each constructor by the actual tuple slot.
+    format_pack: BTreeMap<Location, Local>,
+    format_uses: BTreeMap<(Local, PlaceId), Vec<Location>>,
 }
 impl std::ops::Deref for Operands {
     type Target = BTreeMap<Location, Event>;
@@ -245,6 +249,68 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
             map.insert(b.terminator_loc(block), e);
         }
     }
+    // Temporary assignments and constructors are linked by MIR
+    // locals, never by iteration order or the printed argument.
+    let mut unique = BTreeMap::new();
+    for (at, event) in &out.events {
+        if let Some(p) = &event.dest {
+            unique
+                .entry(p.local)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(*at));
+        }
+    }
+    let def = |l: &Local| {
+        unique
+            .get(l)
+            .copied()
+            .flatten()
+            .and_then(|a| out.events.get(&a))
+    };
+    for (&at, event) in out.events.iter().filter(|(_, e)| e.call && e.arity == 1) {
+        let TerminatorKind::Call { func, .. } = &b.basic_blocks[at.block].terminator().kind else {
+            continue;
+        };
+        let Some((id, _)) = func.const_fn_def() else {
+            continue;
+        };
+        if !tcx
+            .def_path_str(id)
+            .starts_with("core::fmt::rt::Argument::")
+        {
+            continue;
+        }
+        let Some((_, arg, _, _)) = event.inputs.first() else {
+            continue;
+        };
+        let Some(read) = def(&arg.local) else {
+            continue;
+        };
+        let [(_, place, Kind::Shared, _)] = read.inputs.as_slice() else {
+            continue;
+        };
+        let [EndProjection::Field(field), EndProjection::Deref] = place.projection.as_slice()
+        else {
+            continue;
+        };
+        let Some(pack) = def(&place.local).filter(|e| e.aggregate.is_some()) else {
+            continue;
+        };
+        let Some((_, item, _, _)) = pack.inputs.iter().find(|(i, _, _, _)| i == field) else {
+            continue;
+        };
+        let Some(borrow) = def(&item.local) else {
+            continue;
+        };
+        let [(_, source, Kind::Shared, _)] = borrow.inputs.as_slice() else {
+            continue;
+        };
+        out.format_pack.insert(at, place.local);
+        out.format_uses
+            .entry((place.local, source.clone()))
+            .or_default()
+            .push(at);
+    }
     out.places(tcx, b);
     out.references = out.references_in_calls(tcx, b);
     out
@@ -282,6 +348,18 @@ impl Registry {
                 qualifier: Some(String::new()),
             },
         )
+    }
+    pub(crate) fn format_use(&self, anchor: Location, src: &PlaceId) -> Option<Location> {
+        let pack = *self.transfers.format_pack.get(&anchor)?;
+        let [at] = self
+            .transfers
+            .format_uses
+            .get(&(pack, src.clone()))?
+            .as_slice()
+        else {
+            return None;
+        };
+        Some(*at)
     }
     pub(crate) fn single_argument(&self, call: Location) -> Option<usize> {
         (self.transfers.get(&call)?.arity == 1).then_some(0)

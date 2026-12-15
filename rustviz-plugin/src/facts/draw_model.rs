@@ -610,6 +610,10 @@ pub(crate) struct ArrowRecord {
     pub call_result: Option<CallResultOrigin>,
     /// A region constraint alone does not establish pointer provenance.
     pub provenance_known: bool,
+    /// This step takes an Option by value. Its result can preserve
+    /// a lifetime that was already present in the input payload.
+    #[serde(skip)]
+    pub takes_option: bool,
     /// G5: every lender column a call's result is tied to by its signature
     /// alone, when it is more than one (`longest(&a, &b)`): the result can
     /// refer to any of them, and each stays borrowed while it is in use.

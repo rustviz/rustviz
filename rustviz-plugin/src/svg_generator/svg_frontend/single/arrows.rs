@@ -2944,8 +2944,13 @@ fn build_arrow_override_title<'b>(
             let source = if named.is_none() && from_ty.extract_rap().is_some_and(|r| r.is_ref()) {
                 format!("the binding {source}")
             } else { source };
-            format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
-                source, styled_name_html(&to_name), styled_name_html(v))
+            if rec.is_some_and(|r| r.takes_option) {
+                format!("The {kind} borrow of {source} stays live while {} is in use. The input to {} can already carry this borrow",
+                    styled_name_html(&to_name), styled_name_html(v))
+            } else {
+                format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
+                    source, styled_name_html(&to_name), styled_name_html(v))
+            }
         } else {
             format!("{what} from {source} to {} (via {})", styled_name_html(&to_name), styled_name_html(v))
         };
@@ -3566,6 +3571,7 @@ fn finalize_arrow_event_and_notes<'b>(
                 } else if prepared {
                     issue.map(|at|(P::Prepared{mutable,call:point(call)},at))
                 } else {
+                    let call=if mutable {call} else {reg.format_use(call,src).unwrap_or(call)};
                     let args: BTreeSet<_> = recs.iter().flat_map(|r| &r.operand_of)
                         .filter_map(|(o,i)| (o.at == call).then_some(*i)).collect();
                     let arg = (args.len() == 1).then(|| *args.first().unwrap()).or_else(|| reg.single_argument(call));

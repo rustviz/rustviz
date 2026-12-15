@@ -12,6 +12,17 @@ impl<'tcx> Visitor<'tcx> for Places {
             PlaceContext::MutatingUse(k) => format!("{k:?}"),
             PlaceContext::NonUse(_) => return,
         };
+        if matches!(role.as_str(), "Move" | "Store" | "Drop" | "Call") {
+            writeln!(
+                self.0,
+                "PART {} {} {} {role} {}",
+                at.block.index(),
+                at.statement_index,
+                p.local.index(),
+                projection(*p)
+            )
+            .unwrap();
+        }
         writeln!(
             self.0,
             "P {} {} {} {role} {:?}",
@@ -140,6 +151,11 @@ fn transfers<'tcx>(
             for (n, op) in ops.iter().enumerate() {
                 operand(n, op, upvars.get(n).copied());
             }
+            if matches!(**k, AggregateKind::Tuple)
+                || matches!(**k,AggregateKind::Adt(id,..) if id.is_local() && tcx.adt_def(id).is_struct())
+            {
+                writeln!(out, "PRODUCT {bb} {i}").unwrap();
+            }
         }
         Some(Rvalue::BinaryOp(_, ops)) => {
             operand(0, &ops.0, None);
@@ -245,6 +261,48 @@ pub fn operands<'tcx>(
         body.arg_count,
         tcx.def_path_str(id)
     ));
+    if matches!(
+        tcx.def_kind(id),
+        rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn
+    ) {
+        rustc_hir::intravisit::Visitor::visit_expr(
+            &mut Breaks(tcx, &mut p.0),
+            tcx.hir_body_owned_by(id).value,
+        );
+    }
+    for (l, d) in body.local_decls.iter_enumerated() {
+        let Some(ty) = d.ty.builtin_deref(true) else {
+            continue;
+        };
+        if ty.is_slice() {
+            writeln!(p.0, "SLICE_REF {} 1", l.index()).unwrap();
+        }
+        if let Some(adt) = ty.ty_adt_def().filter(|adt| adt.is_struct()) {
+            for (f, field) in adt.non_enum_variant().fields.iter_enumerated() {
+                writeln!(
+                    p.0,
+                    "REFERENT_FIELD {} {} {}",
+                    l.index(),
+                    f.index(),
+                    field.name
+                )
+                .unwrap();
+            }
+        }
+    }
+    if matches!(tcx.def_kind(id), rustc_hir::def::DefKind::Closure) {
+        writeln!(p.0, "CLOSURE_BODY 0 0").unwrap();
+        if let [cap] = tcx.closure_captures(id) {
+            if cap.place.projections.is_empty() {
+                writeln!(
+                    p.0,
+                    "CAPTURE_NAME 0 0 {}",
+                    tcx.hir_name(cap.get_root_variable())
+                )
+                .unwrap();
+            }
+        }
+    }
     // Read the declared regions before MIR erasure. Only a reference
     // parameter tied to a non-static output lifetime can be a root.
     use rustc_hir::def::DefKind;
@@ -321,6 +379,11 @@ pub fn operands<'tcx>(
             let env = body.typing_env(tcx);
             let ty = tcx.erase_and_anonymize_regions(d.ty);
             binding_types(&mut p.0, tcx, env, l, ty, d.mutability.is_mut());
+        }
+        // G2 calls a local a resource only if its own type needs drop.
+        // REF below describes a different type, the referent.
+        if d.ty.needs_drop(tcx, body.typing_env(tcx)) {
+            writeln!(p.0, "NEEDS_DROP {} 0", l.index()).unwrap();
         }
         if let ty::Ref(_, target, mutability) = d.ty.kind() {
             let ty = tcx.erase_and_anonymize_regions(*target);
@@ -558,9 +621,16 @@ pub fn operands<'tcx>(
             }
             let trace = block.terminator().source_info.span.macro_backtrace();
             for id in trace.filter_map(|e| e.macro_def_id) {
-                if let Some(name) = ["print", "println", "eprint", "eprintln"].into_iter()
-                    .find(|name| tcx.is_diagnostic_item(rustc_span::Symbol::intern(&format!("{name}_macro")),id)) {
-                    writeln!(p.0,"FORMAT {} {at} {name}",bb.index()).unwrap();
+                if let Some(name) = ["print", "println", "eprint", "eprintln", "format"]
+                    .into_iter()
+                    .find(|name| {
+                        tcx.is_diagnostic_item(
+                            rustc_span::Symbol::intern(&format!("{name}_macro")),
+                            id,
+                        )
+                    })
+                {
+                    writeln!(p.0, "FORMAT {} {at} {name}", bb.index()).unwrap();
                     break;
                 }
             }
@@ -687,6 +757,9 @@ pub fn operands<'tcx>(
             .unwrap();
         }
     }
+    if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
+        replacement_drops(tcx, body, &mut p.0);
+    }
     p.0
 }
 
@@ -708,6 +781,16 @@ fn binding_types<'tcx>(
         let copy = tcx.type_is_copy_modulo_regions(env, ty);
         let resource = ty.needs_drop(tcx, env) && owns_payload(tcx, ty, &mut 64);
         if depth == 0 {
+            // Naming a field of a Drop type for a conditional loan
+            // doesn't permit disassembling it into independent owners.
+            if let ty::Adt(a, _) = *ty.kind() {
+                if a.did().is_local() && a.is_struct() && a.has_dtor(tcx) {
+                    for (i, f) in a.non_enum_variant().fields.iter_enumerated() {
+                        writeln!(out, "DROP_FIELD {} {} {}", local.index(), i.index(), f.name)
+                            .unwrap();
+                    }
+                }
+            }
             writeln!(
                 out,
                 "BIND {} {} {} {}",
@@ -749,6 +832,10 @@ fn binding_types<'tcx>(
             _ => {}
         }
     }
+    // A truncated sibling set cannot reconstitute the parent.
+    if budget > 0 && budget < 64 {
+        writeln!(out, "LAYOUT {} 1", local.index()).unwrap();
+    }
 }
 
 fn owns_payload<'tcx>(
@@ -773,5 +860,146 @@ fn owns_payload<'tcx>(
         ty::Tuple(ts) => ts.iter().any(|t| owns_payload(tcx, t, budget)),
         ty::Array(elem, n) => n.try_to_target_usize(tcx).is_some_and(|n| n > 0) && owns_payload(tcx, elem, budget),
         _ => false,
+    }
+}
+
+// A Drop in NLL MIR can be unconditional, guarded or entirely removed.
+// Identify a specific replacement by a private source scope, then require
+// rustc's normal drop elaboration to retain a Drop of the very same place.
+// Accept simple conditional drops only if the false edge bypasses that
+// Drop and both normal routes rejoin immediately.
+fn replacement_drops<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    original: &Body<'tcx>,
+    out: &mut String,
+) {
+    if !original.basic_blocks.iter().any(|b| {
+        !b.is_cleanup
+            && matches!(
+                b.terminator().kind,
+                TerminatorKind::Drop { replace: true, .. }
+            )
+    }) {
+        return;
+    }
+    // Extraction can be running inside mir_promoted. Its own
+    // promoted constants or nested closure queries could re-enter
+    // borrowck during the runtime passes. Decline those bodies.
+    struct Promoted(bool);
+    impl<'tcx> Visitor<'tcx> for Promoted {
+        fn visit_const_operand(&mut self, c: &ConstOperand<'tcx>, _: Location) {
+            self.0 |= matches!(c.const_,Const::Unevaluated(u,_) if u.promoted.is_some());
+        }
+    }
+    let mut promoted = Promoted(false);
+    promoted.visit_body(original);
+    if promoted.0
+        || original.local_decls.iter().any(|d| d.ty.is_closure())
+            && original
+                .basic_blocks
+                .iter()
+                .any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. }))
+    {
+        return;
+    }
+    let mut body = original.clone();
+    let mut sites = std::collections::BTreeMap::new();
+    for (bb, data) in body
+        .basic_blocks
+        .as_mut_preserves_cfg()
+        .iter_enumerated_mut()
+    {
+        if data.is_cleanup {
+            continue;
+        }
+        let t = data.terminator_mut();
+        let TerminatorKind::Drop { place, .. } = t.kind else {
+            continue;
+        };
+        let parent = t.source_info.scope;
+        let mut marker = body.source_scopes[parent].clone();
+        marker.parent_scope = Some(parent);
+        let scope = body.source_scopes.push(marker);
+        t.source_info.scope = scope;
+        sites.insert(scope.index(), (original.terminator_loc(bb), place));
+    }
+    rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        if data.is_cleanup {
+            continue;
+        }
+        let t = data.terminator();
+        let Some(&(at, p)) = sites.get(&t.source_info.scope.index()) else {
+            continue;
+        };
+        let TerminatorKind::Drop { place, target, .. } = t.kind else {
+            continue;
+        };
+        if p != place {
+            continue;
+        }
+        let flag = body
+            .basic_blocks
+            .iter()
+            .filter(|b| !b.is_cleanup)
+            .any(|pred| {
+                let test = pred.terminator();
+                let TerminatorKind::SwitchInt {
+                    discr: Operand::Copy(f),
+                    ref targets,
+                } = test.kind
+                else {
+                    return false;
+                };
+                test.source_info.scope == t.source_info.scope
+                    && f.local.index() >= original.local_decls.len()
+                    && f.projection.is_empty()
+                    && body.local_decls[f.local].ty.is_bool()
+                    && targets.target_for_value(1) == bb
+                    && targets.target_for_value(0) == target
+                    && bb != target
+            });
+        writeln!(
+            out,
+            "ELABORATED {} {} {} {}",
+            at.block.index(),
+            at.statement_index,
+            bb.index(),
+            u8::from(flag)
+        )
+        .unwrap();
+    }
+}
+
+// Record the compiler-resolved target of a value-producing break.
+// The printed line is a separate obligation, never a selector for a MIR path.
+struct Breaks<'a, 'tcx>(rustc_middle::ty::TyCtxt<'tcx>, &'a mut String);
+impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Breaks<'_, 'tcx> {
+    fn visit_expr(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
+        use rustc_hir::{ExprKind, Node};
+        if let ExprKind::Break(dest, Some(value)) = expr.kind {
+            if let Ok(id) = dest.target_id {
+                let kind = match self.0.hir_node(id) {
+                    Node::Block(_) => "block",
+                    Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => "loop",
+                    _ => "unknown",
+                };
+                let span = value.span.source_callsite();
+                let line = self
+                    .0
+                    .sess
+                    .source_map()
+                    .lookup_char_pos(expr.span.source_callsite().lo())
+                    .line;
+                writeln!(
+                    self.1,
+                    "BREAK {line} {} {} {kind}",
+                    span.lo().0,
+                    span.hi().0
+                )
+                .unwrap();
+            }
+        }
+        rustc_hir::intravisit::walk_expr(self, expr)
     }
 }

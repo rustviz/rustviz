@@ -271,6 +271,58 @@ fn summary(line: &str) {
     }
 }
 
+// SMT and cache contention can raise *CPU* time too. If a Linux run
+// exceeded its limit, look for a quiet window before spending the retry.
+// Use recent runnable counts instead of a one-minute average that can
+// outlast a burst. No extra margin or exemption, even on a busy runner.
+fn busy(sample: &str, cpus: usize) -> Option<bool> {
+    let runnable: usize = sample
+        .split_whitespace()
+        .nth(3)?
+        .split_once('/')?
+        .0
+        .parse()
+        .ok()?;
+    Some(runnable > (cpus / 2).max(1))
+}
+
+fn before_retry() {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(n) = std::thread::available_parallelism().ok().map(usize::from) else {
+            return;
+        };
+        let congested = || {
+            std::fs::read_to_string("/proc/loadavg")
+                .ok()
+                .and_then(|s| busy(&s, n))
+                == Some(true)
+        };
+        if !congested() {
+            return;
+        }
+        let mut quiet = 0;
+        for seconds in 1..=120 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            quiet = if congested() { 0 } else { quiet + 1 };
+            if quiet == 3 || seconds == 120 {
+                summary(&format!(
+                    "render budget: waited {seconds}s before retry, quiet samples {quiet}"
+                ));
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn short_term_contention() {
+    assert_eq!(busy("0 0 0 50/2300 3", 64), Some(true));
+    assert_eq!(busy("100 100 100 1/100 3", 64), Some(false));
+    assert_eq!(busy("0 0 0 1/100 3", 1), Some(false));
+    assert_eq!(busy("unknown", 64), None);
+}
+
 #[test]
 fn long_programs_render_within_budget() {
     let scale = match std::env::var("RV_RENDER_BUDGET").ok().as_deref() {
@@ -310,6 +362,7 @@ fn long_programs_render_within_budget() {
         let src = std::fs::read_to_string(shapes_dir().join(format!("{name}.rs"))).unwrap();
         let mut runs = vec![render_time(&clock, &src)];
         if runs[0].cpu > budget {
+            before_retry();
             runs.push(render_time(&clock, &src));
         }
         let best = runs.iter().map(|s| s.cpu).fold(f64::INFINITY, f64::min);

@@ -6,6 +6,78 @@ fn bounds(v: &Value) -> Option<Range> {
     Some([v[0].as_u64()? as usize, v[1].as_u64()? as usize])
 }
 
+// A skipped check is not a counterexample. Narrow only a simple
+// holder or permission assertion on an unstable stroke. In particular
+// preserve separate explanations about paths and remaining holders.
+fn uncertain<'a>(
+    record: &'a Value,
+    checker: &crate::text_oracle::Checker,
+) -> Option<(&'a str, String)> {
+    let claims = record["claims"].as_array()?;
+    let template = claims.first()?["template"].as_str()?;
+    if !matches!(template, "binding.lent" | "binding.holds")
+        || !claims.iter().any(|c| c["oracle"] == "skip")
+    {
+        return None;
+    }
+    let uncertain = |h| {
+        claims
+            .iter()
+            .any(|c| c["oracle"] == "skip" && checker.unstable(c, h))
+    };
+    let text = record["text"].as_str()?;
+    let slot = record["slots"][0]["text"].as_str()?;
+    let body = text.strip_suffix('.').unwrap_or(text);
+    let words = if template == "binding.lent" {
+        if let Some((owner, who)) = body.split_once(" is being shared by one or more variables. ") {
+            let h = who.strip_suffix(" holds a shared borrow")?;
+            if h.contains(". ") || !uncertain(Some(h)) {
+                return None;
+            }
+            format!("If {owner} is shared through {h}, {slot} is read-only while that borrow lasts")
+        } else {
+            let (owner, who) = body.split_once(" is mutably borrowed by ")?;
+            let h = who.strip_suffix(&format!("; {slot} can't be used until the borrow ends"))?;
+            if h.contains(". ") || !uncertain(Some(h)) {
+                return None;
+            }
+            format!(
+                "If {owner} is mutably borrowed by {h}, {slot} can't be used until the borrow ends"
+            )
+        }
+    } else {
+        let (prefix, tail) = body.split_once(". ")?;
+        if tail.contains(". ")
+            || !tail.starts_with(&format!("{slot} is a "))
+            || !tail.contains(" reference to ")
+        {
+            return None;
+        }
+        if !uncertain(None) {
+            return None;
+        }
+        let (_, target) = tail.split_once(" reference to ")?;
+        if prefix.starts_with(&format!(
+            "{slot} holds a mutable reference; it can read and write the borrowed "
+        )) {
+            let noun = prefix.split_whitespace().last()?;
+            format!("If {slot} holds a mutable reference to {target} with exclusive access, it can read and write the borrowed {noun}")
+        } else if prefix.starts_with(&format!(
+            "{slot} holds an immutable reference; it can read the borrowed "
+        )) {
+            let noun = prefix.split_whitespace().last()?;
+            if claims.iter().any(|c| checker.changed_by_call(c)) {
+                format!("The call can change which {noun} {slot} refers to. Its shared reference need not point to {target}")
+            } else {
+                format!("If {slot} is a shared reference to {target}, it can read that {noun} while the reference is valid")
+            }
+        } else {
+            return None;
+        }
+    };
+    Some((template, punctuate(words, text)))
+}
+
 fn fallback(record: &Value) -> Option<(&str, String)> {
     let claims = record["claims"].as_array()?;
     let text = record["text"].as_str()?;
@@ -145,7 +217,9 @@ pub(super) fn apply(
         let Some([a, b]) = bounds(&records[i]["range"]) else {
             continue;
         };
-        let Some((template, words)) = fallback(&records[i]) else {
+        let Some((template, words)) =
+            fallback(&records[i]).or_else(|| uncertain(&records[i], checker))
+        else {
             continue;
         };
         let template = template.to_owned();
@@ -184,7 +258,9 @@ pub(super) fn apply(
         };
         for r in records.iter_mut() {
             if bounds(&r["range"]) == Some([a, b]) {
-                r["fallback"] = json!(template);
+                if !template.starts_with("binding.") {
+                    r["fallback"] = json!(template);
+                }
                 if let Some(alt) = &alt {
                     r["claims"] = alt["claims"].clone();
                     r["slots"] = alt["slots"].clone();

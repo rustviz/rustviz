@@ -163,10 +163,19 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
     // (c13_02: a closure the type checker infers to be only `FnOnce` (its
     // body moves a captured value out) is consumed by its call: its code
     // runs at most once.)
-    let once = match tcx.typeck(closure).node_type(tcx.local_def_id_to_hir_id(closure)).kind() {
-        rustc_middle::ty::TyKind::Closure(_, args) => args.as_closure().kind() == rustc_middle::ty::ClosureKind::FnOnce,
+    // A FnOnce bound at the call site alone does not require
+    // consuming the environment of a noncapturing closure.
+    let by_value = match tcx
+        .typeck(closure)
+        .node_type(tcx.local_def_id_to_hir_id(closure))
+        .kind()
+    {
+        rustc_middle::ty::TyKind::Closure(_, args) => {
+            args.as_closure().kind() == rustc_middle::ty::ClosureKind::FnOnce
+        }
         _ => false,
     };
+    let once = by_value && !tcx.closure_captures(closure).is_empty();
     let runs = if once { "runs when" } else { "runs each time" };
     let (text, label) = match closure_name(tcx, closure, bindings) {
         ClosureName::Bound(name) => {
@@ -183,6 +192,7 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             };
             let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
             if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
+            else if by_value { text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy."); }
             if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
             (text, "closure".to_owned())
         }

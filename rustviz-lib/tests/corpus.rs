@@ -19173,7 +19173,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // agg5 (rowplan2's queued false text): no path that runs skips
             // the assignment.
             "y may have no value here because it hasn't been assigned on every path",
-            "which may run many times; the variables declared inside it are new on each pass",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
             "f still owns its resource here",
             "p still owns its resource here",
             "s still owns its resource here",
@@ -20222,7 +20222,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "e goes out of scope. Its resource is dropped."
         ],
         must_not_contain: &[
-            "which may run many times; the variables declared inside it are new on each pass",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
             "g's resource is immutably borrowed by len",
             "q's resource is immutably borrowed by len",
             "e's resource is immutably borrowed by len",
@@ -24249,7 +24249,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // `for w in words.iter()`: w borrows from words (#1347).
             "w immutably borrows a resource",
-            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
         ],
         must_not_contain: &[
             // The first wording, before review.
@@ -24262,7 +24262,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "each pass has its own n.",
             "each pass has its own msg.",
             // Every loop here declares a variable.
-            "=(RustViz draws one pass through this loop, which may run many times.)",
+            "=(RustViz draws one pass through this loop.)",
         ],
     },
     TooltipExpect {
@@ -24272,8 +24272,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // the note without "the variables … are new on each pass". Rows pinned by
         // `loop_notes_sit_on_each_loops_first_dot`.
         must_contain: &[
-            "(RustViz draws one pass through this loop, which may run many times.)",
-            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+            "(RustViz draws one pass through this loop.)",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
         ],
         must_not_contain: &[
             "each pass has its own row.",
@@ -29613,7 +29613,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "branch_extended_temp_1397",
         must_contain: &[
-            "s's resource may be immutably borrowed here (a branch above borrowed it on some paths only), so s is read-only until that borrow ends. The borrow checker tracks borrowed data from (temporary) and s through r",
+            "s's resource may be immutably borrowed here (the borrow checker considers loans from different paths), so s is read-only until that borrow ends. The borrow checker tracks borrowed data from (temporary) and s through r",
         ],
         must_not_contain: &[
             // D39/D57: forbid removed, the text is true: the temporary is created by String::from("x") and dropped at the block end only if its branch ran (witness: probes/fh/branch_temp_drop.rs): "String::from("
@@ -29623,7 +29623,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "arm_binding_value_1327",
         must_contain: &[
-            "a6's resource may be immutably borrowed here (a branch above borrowed it on some paths only), so a6 is read-only until that borrow ends. The borrow checker tracks borrowed data from a6 and b6 through r6",
+            "a6's resource may be immutably borrowed here (the borrow checker considers loans from different paths), so a6 is read-only until that borrow ends. The borrow checker tracks borrowed data from a6 and b6 through r6",
         ],
         must_not_contain: &[
             // D39/D57: forbid removed, the text is true: as 150 (witness: fixture compiles): "On every path"
@@ -29695,7 +29695,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "branch_legs_table_review_1866",
         must_contain: &[
             // v is borrowed by `maybe` only on the path where `choose` was true.
-            "v's resource may be immutably borrowed here (a branch above borrowed it on some paths only), so v is read-only until that borrow ends",
+            "v's resource may be immutably borrowed here (the borrow checker considers loans from different paths), so v is read-only until that borrow ends",
         ],
         must_not_contain: &[
             // (The PR's first version also said "v's resource is being
@@ -31204,7 +31204,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "const_range_loop_enters_second",
         must_contain: &[
             "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)",
-            "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)",
+            "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)",
         ],
         must_not_contain: &["may not run at all"],
     },
@@ -31411,7 +31411,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/temporary_drop_if_let_no_else",
         // (r57k4 C719: the path where `ok` is false never calls boxed(), and
         // it reaches this drop's block too: the drop is hedged.)
-        must_contain: &["On the If path and the path where ok && let Some(_) = boxed() is false: (temporary 3), the temporary created by boxed(), is dropped here if it was created (a path that never creates it also reaches this point)."],
+        must_contain: &["On the If path and the path where ok && let Some(_) = boxed() is false: (temporary 3), the temporary created by boxed(), is dropped here if it was created."],
         must_not_contain: &["On the If and Else paths: (temporary 3)", "is dropped here (on the path where the condition is false)."],
     },
     // ─── intR10 (merge) ───────────────────────────────────────────────
@@ -33364,7 +33364,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // from the start avoids the temporary's assignment and its drop).
     TooltipExpect {
         name: "edition2024/scrutinee_temp_split_chain_1386",
-        must_contain: &["(temporary), the temporary created by make_res(1), is dropped here if it was created (a path that never creates it also reaches this point)"],
+        must_contain: &["(temporary), the temporary created by make_res(1), is dropped here if it was created"],
         must_not_contain: &["=(temporary), the temporary created by make_res(1), is dropped here"],
     },
     // C3 (C1911): lt is given a new value inside the loop, which drops what
@@ -34499,7 +34499,7 @@ fn one_line_arm_cell_and_maybe_shared_leg_1866() {
         assert!(!maybe.is_empty() && maybe.iter().all(|e| e.1.contains("maybe owns a value that can hold references")),
             "maybe's lane after its dot, got {maybe:?}");
         let later: Vec<String> = rv_elements(&tl, "v@L12-14:line:partial_privilege").into_iter().map(|e| e.1).collect();
-        assert!(!later.is_empty() && later.iter().all(|t| t.starts_with("v's resource may be immutably borrowed here (a branch above borrowed it on some paths only)")),
+        assert!(!later.is_empty() && later.iter().all(|t| t.starts_with("v's resource may be immutably borrowed here (the borrow checker considers loans from different paths)")),
             "the `if e` arm: v only maybe borrowed, got {later:?}");
         return;
     }
@@ -35977,24 +35977,19 @@ fn render_cell(name: &str) -> Result<Arc<Rustviz>, String> {
     cell.get_or_init(|| render_fixture(name).map(Arc::new)).clone()
 }
 
-/// Render `names` on all cores so the serial loops that follow hit the cache.
+/// Render `names` on the shared worker pool so the serial loops that follow hit the cache.
 /// Failures are cached and reported by the caller that asks for the fixture.
 fn prerender<'a>(names: impl IntoIterator<Item = &'a str>) {
     let names: Vec<&str> = names.into_iter().collect();
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len());
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(name) = names.get(i) else { break };
-                let _ = render_cell(name);
-            });
-        }
+    common::workers::run(names.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(name) = names.get(i) else { break };
+        let _ = render_cell(name);
     });
 }
 
-/// `items.iter().map(f).collect()`, with `f` run on all cores (the
+/// `items.iter().map(f).collect()`, with `f` run on the shared worker pool (the
 /// `prerender` pattern): the results come back in `items`' order, so a
 /// test that folds them asserts and reports exactly as its serial loop did.
 /// The workers take the test's name, so a panic in `f` prints as the
@@ -36003,18 +35998,11 @@ fn prerender<'a>(names: impl IntoIterator<Item = &'a str>) {
 fn par_map<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<std::thread::Result<T>>>> = items.iter().map(|_| Mutex::new(None)).collect();
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(items.len().max(1));
-    let test = std::thread::current().name().map(str::to_owned);
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            let builder = match &test { Some(name) => std::thread::Builder::new().name(name.clone()), None => std::thread::Builder::new() };
-            builder.spawn_scoped(sc, || loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(item) = items.get(i) else { break };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)));
-                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-            }).expect("spawn a par_map worker");
-        }
+    common::workers::run(items.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(item) = items.get(i) else { break };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(item)));
+        *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
     });
     slots.into_iter().map(|slot| match slot.into_inner().unwrap_or_else(|e| e.into_inner()).expect("every item ran") {
         Ok(t) => t,
@@ -37422,7 +37410,7 @@ fn is_end_qualifier(line: &str) -> bool {
     let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern") || q.starts_with("If ") && q.ends_with(" is false"))
         .map_or(line, |(_, rest)| rest);
     // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
-    line.starts_with("The borrow checker keeps this loan live until ")
+    line.starts_with("The borrow checker keeps this loan live through ")
         || line.starts_with("The borrow checker tracks this loan through ") && line.contains("'s last use ")
         || line.starts_with("The borrow checker includes this loan among the possible sources of ")
         || line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
@@ -41222,19 +41210,18 @@ fn corpus_oracle_holds() {
     prerender(names.iter().map(|n| n.as_str()));
     let results: Mutex<Vec<(String, Result<(Checked, Stats), String>)>> = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len().max(1));
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(name) = names.get(i) else { break };
-                let r = render_cell(name).map(|rv| {
-                    let (v, tested, st) = check(&read_corpus(name), &rv.timeline_panel_string(), &rv.code_panel_string());
-                    ((v, tested), st)
-                });
-                results.lock().unwrap().push((name.clone(), r));
-            });
-        }
+    common::workers::run(names.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(name) = names.get(i) else { break };
+        let r = render_cell(name).map(|rv| {
+            let (v, tested, st) = check(
+                &read_corpus(name),
+                &rv.timeline_panel_string(),
+                &rv.code_panel_string(),
+            );
+            ((v, tested), st)
+        });
+        results.lock().unwrap().push((name.clone(), r));
     });
     let mut checked: BTreeMap<String, Checked> = BTreeMap::new();
     let mut failed = Vec::new();
@@ -41355,30 +41342,27 @@ fn corpus_facts_oracle_holds() {
     prerender(names.iter().map(|n| n.as_str()));
     let results: Mutex<Vec<(String, Result<(Checked, Stats), String>)>> = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len().max(1));
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(name) = names.get(i) else { break };
-                let r = render_cell(name).and_then(|rv| {
-                    let facts = rv.facts().ok_or_else(|| format!("{name}: the plugin gave no facts (RV3_FACTS)"))?;
-                    if let Some(e) = facts["errors"].as_array().filter(|e| !e.is_empty()) {
-                        return Err(format!("{name}: the fact layer failed: {e:?}"));
-                    }
-                    let src = read_corpus(name);
-                    // A program with a fn has facts (none at all is a broken
-                    // dump, not a pass).
-                    if src.contains("fn ") && facts["bodies"].as_array().is_none_or(|b| b.is_empty()) {
-                        return Err(format!("{name}: the fact dump has no bodies"));
-                    }
-                    let states = fact_states(facts).map_err(|e| format!("{name}: {e}"))?;
-                    let (v, tested, st) = check_states(&src, &states);
-                    Ok(((v, tested), st))
-                });
-                results.lock().unwrap().push((name.clone(), r));
-            });
-        }
+    common::workers::run(names.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(name) = names.get(i) else { break };
+        let r = render_cell(name).and_then(|rv| {
+            let facts = rv
+                .facts()
+                .ok_or_else(|| format!("{name}: the plugin gave no facts (RV3_FACTS)"))?;
+            if let Some(e) = facts["errors"].as_array().filter(|e| !e.is_empty()) {
+                return Err(format!("{name}: the fact layer failed: {e:?}"));
+            }
+            let src = read_corpus(name);
+            // A program with a fn has facts (none at all is a broken
+            // dump, not a pass).
+            if src.contains("fn ") && facts["bodies"].as_array().is_none_or(|b| b.is_empty()) {
+                return Err(format!("{name}: the fact dump has no bodies"));
+            }
+            let states = fact_states(facts).map_err(|e| format!("{name}: {e}"))?;
+            let (v, tested, st) = check_states(&src, &states);
+            Ok(((v, tested), st))
+        });
+        results.lock().unwrap().push((name.clone(), r));
     });
     let mut checked: BTreeMap<String, Checked> = BTreeMap::new();
     let mut failed = Vec::new();
@@ -41447,16 +41431,11 @@ fn corpus_holder_claims_hold() {
     let rendered = started.elapsed();
     let results: Mutex<Vec<(String, Result<(Checked, Stats), String>)>> = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(names.len().max(1));
-    std::thread::scope(|sc| {
-        for _ in 0..workers {
-            sc.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(name) = names.get(i) else { break };
-                let r = render_cell(name).map(|rv| check(&read_corpus(name), &rv.timeline_panel_string()));
-                results.lock().unwrap().push((name.clone(), r));
-            });
-        }
+    common::workers::run(names.len(), || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let Some(name) = names.get(i) else { break };
+        let r = render_cell(name).map(|rv| check(&read_corpus(name), &rv.timeline_panel_string()));
+        results.lock().unwrap().push((name.clone(), r));
     });
     let mut checked: BTreeMap<String, Checked> = BTreeMap::new();
     let mut failed = Vec::new();
@@ -43377,7 +43356,7 @@ fn part_loan_titles_say_what_rustc_counts() {
 #[test]
 fn part_loan_titles_keep_names_and_hedges() {
     for (snippet, want, forbidden) in [
-        ("arm_ref_binding_value_1327", Some("o2's resource may be immutably borrowed here (a branch above borrowed it on some paths only)"), "o2 is read-only as a whole"),
+        ("arm_ref_binding_value_1327", Some("o2's resource may be immutably borrowed here (the borrow checker considers loans from different paths)"), "o2 is read-only as a whole"),
         ("arm_ref_binding_value_1327", None, " as Some)"),
         ("ref_binding_borrows_owned", Some("name's resource is mutably borrowed by n"), " as Some)"),
         ("rv3_facts_constructs", None, " as Some)"),
@@ -49668,8 +49647,8 @@ fn a_boxed_closure_borrowing_through_a_reference_keeps_it_until_dropped() {
 /// `loop`'s on s's dot, on the same row).
 #[test]
 fn loop_notes_sit_on_each_loops_first_dot() {
-    let plain = "(RustViz draws one pass through this loop, which may run many times.)";
-    let declares = "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)";
+    let plain = "(RustViz draws one pass through this loop.)";
+    let declares = "(RustViz draws one pass through this loop. The variables declared inside it are new on each pass.)";
     // N2: under the single renderer a `loop` that breaks on its first pass
     // (no back edge runs, #1467) also gets its note, which says it never
     // runs a second pass (the teaching contract's "at most once"); on a row
@@ -59913,9 +59892,8 @@ fn approximation_guard_note_follows_the_reachable_call() {
     assert_eq!(mark.attribute("data-rv-line"), Some("16"));
     assert!(mark.attribute("data-rv-event").is_some_and(|events|
         events.split_whitespace().any(|event| event == "static_lend")), "{notes:?}");
-    // (The renderer states the same receiver borrow as the passing of cell
-    // to borrow by shared reference, `&self`.)
-    let receiver = "cell is passed to borrow by shared reference";
+    // The receiver is prepared on L16. The actual call is on L17.
+    let receiver = "cell is prepared for borrow by shared reference";
     assert_review_title(&notes[0].1, &[receiver], &["as_ptr borrows", "as_ptr by shared reference"]);
 }
 
@@ -66353,7 +66331,7 @@ fn contract_checker_catches_dropped_and_garbled_statements_s5() {
     /// items at a time, in order, and stops when every class is full; the
     /// choice is the same.
     fn first_k<T: Sync>(items: &[T], k: usize, class: impl Fn(&T) -> Option<&'static str> + Sync, ok: impl Fn(&T) -> bool + Sync) -> Vec<bool> {
-        let chunk = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let chunk = common::workers::limit();
         let classes: Vec<Option<&'static str>> = items.iter().map(&class).collect();
         let mut chosen = vec![false; items.len()];
         let mut n: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -67268,9 +67246,19 @@ fn single_n2_notes_follow_compiler_reachability() {
     // Nested loops: the outer `loop` never goes round; its note, on a row of
     // the `for` inside it, names it. The `for` can run many times.
     let v = tip("v@L44:dot:");
-    assert!(v.contains("(RustViz draws one pass through the loop at L43, and it never runs a second"), "{v}");
-    assert!(!v.contains("through this loop, and it never runs a second"), "{v}");
-    assert!(tip("s@L44:dot:").contains("one pass through this loop, which may run many times"), "{}", tip("s@L44:dot:"));
+    assert!(
+        v.contains("(RustViz draws one pass through the loop at L43, and it never runs a second"),
+        "{v}"
+    );
+    assert!(
+        !v.contains("through this loop, and it never runs a second"),
+        "{v}"
+    );
+    assert!(
+        tip("s@L44:dot:").contains("one pass through this loop"),
+        "{}",
+        tip("s@L44:dot:")
+    );
     // The shadowed arm: rustc's imaginary edge is its only way in.
     // (D15: k's runtime path jumps beside the shadowed arm's rows.)
     assert!(tip("k@L57-61:line:").contains("This path goes around L58–L60, code that never runs"), "{}", tip("k@L57-61:line:"));
@@ -67895,7 +67883,7 @@ fn single_ends1_end_reasons_and_paths() {
         // D2 where the loan goes on: present tense (rustc: c.push between
         // h2's and o2's last uses is E0499).
         ("borrow_end_nll", "h2@L44:dot:", &["h2 stops using its mutable reference; the borrow continues",
-            "The borrow checker keeps this loan live until o2's last use, because o2's single lifetime also covers the reference o2 held before."],
+            "The borrow checker keeps this loan live through o2's last use, because o2's single lifetime also covers the reference o2 held before."],
             &["The borrow checker kept it borrowed until"]),
         // A caller's loan goes on (D14), on the `?`'s early return.
         // (bkfix2 3: one statement of b's stop on that path.)
@@ -70207,7 +70195,7 @@ fn single_xc1_reference_to_call_temporary_holder_ends_1155() {
     let svg = run_with_local_backend("borrow_call_result_no_drop_1155").timeline_panel_string();
     // (it holds v's loan only through the iterator it points to, not as a
     // shared reference of its own: it is a `&mut`.)
-    check_review_tip(&svg, "it@L18:dot:", &["The value it points to holds the immutable borrow of v; that borrow ends with it's last use here"],
+    check_review_tip(&svg, "it@L18:dot:", &["The shared borrow of v ends here"],
         &["it's immutable borrow ends"]);
     check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "The borrow checker tracks this loan through it's last use here"], &[]);
     assert!(common::svg::has_id(&svg, "it>v@L18:arrow:static_die", true), "borrow_call_result_no_drop_1155: no release arrow from it to v");
@@ -75934,12 +75922,12 @@ fn s6fix1_class3_let_chain_fail_keeps_pattern_bindings() {
     assert!(tips.iter().any(|t| t.contains("x may have been mutably borrowed: when the condition lends x to a and then turns out false, a goes out of scope, and the else branch runs.")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("edition2024/progen_1906_1127_53_oracle_usable").timeline_panel_string());
-    assert!(tips.iter().any(|t| t.contains("v may have been immutably borrowed: when the condition lends v to x3 and last and then turns out false, x3 goes out of scope, and the body is skipped.")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("v may have been immutably borrowed while evaluating the condition. When the condition turns out false, the body is skipped. The condition may borrow v for last. If x3 was bound, it goes out of scope.")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("when the condition lends v to last and then turns out false")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("rv3_issues/1686_e_nested_let_chains_body").timeline_panel_string());
-    assert!(tips.iter().any(|t| t.contains("when the condition lends v to x, len and last and then turns out false, x goes out of scope")), "{tips:#?}");
-    assert!(tips.iter().any(|t| t.contains("when the condition lends v to x2, len and last and then turns out false, x2 goes out of scope")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The condition may borrow v for len. The condition may borrow v for last. If x was bound, it goes out of scope")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The condition may borrow v for len. The condition may borrow v for last. If x2 was bound, it goes out of scope")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("when the condition lends v to len and last and then turns out false")), "{tips:#?}");
 }
 
@@ -78331,8 +78319,18 @@ fn vfix14c_nc10_closure_frame_line_is_the_panel_line() {
 fn vfix14c_nc13_undivided_reference_says_the_arm_path() {
     let fixture = "geometry_1907/rv3_1907_2711_17_arrow_along_leg";
     for rows in ["L3-4", "L5-6", "L8-9"] {
-        cn2_pin(fixture, &format!("m@{rows}:line"),
-            &["On the If path, the mutable reference m holds here is not used again", "m is a mutable reference to the Some payload of o"], &[]);
+        // At the later cuts this is a historical origin. The If arm
+        // can already mutate the payload through o.
+        let origin = if rows == "L3-4" { "m is" } else { "m was" };
+        cn2_pin(
+            fixture,
+            &format!("m@{rows}:line"),
+            &[
+                "On the If path, the mutable reference m holds here is not used again",
+                &format!("{origin} a mutable reference to the Some payload of o"),
+            ],
+            &[],
+        );
     }
     cn2_pin(fixture, "m@L9-10:line", &["m holds a mutable reference; it can read and write the borrowed resource"], &[]);
     let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -78466,7 +78464,7 @@ fn vfix14a2_nc5_break_value_names_its_break() {
 #[test]
 fn vfix14a2_nc6_slice_length_test_is_not_the_first_arm() {
     cn2_pin("shapes/v13_s27_slice_pattern_first_last", "v@b3_p0@L6:dot",
-        &["v's reference is copied (not the resource it points to).",
+        &["Rust copies the reference in v to read its metadata. This doesn't copy the data it points to.",
           // (intR48: txfix17 puts the path first.)
           "On the [only] path: (*v)[0] is immutably borrowed by only; the borrowed place is read-only while the borrow is live",
           "On the [only] path: v's last use of the caller's shared reference in this function; the caller's borrow continues at least until the call returns"],
@@ -78597,7 +78595,7 @@ fn geo10_a_break_carried_moves_stay_stated_on_their_marks() {
     geo10_pin("wt1_destructuring_lets", "p@b13_p1@L52:dot", &["p acquires ownership of a resource"], &[]);
     geo10_pin("wt1_destructuring_lets", "p@b13_p1@L53:dot", &[], &["p acquires ownership"]);
     geo10_pin("scrutinee_temp_split_1386", "(temporary)@b24_p11@L132:dot",
-        &["If the loop ends through the `break` at L132, (temporary) still holds what is left of its resource"], &[]);
+        &["If the loop ends through the `break` at L132, any unmoved parts of (temporary) stay behind when a value moves out"], &[]);
 }
 
 // geo10 item B (loop_back_edge_move_992 `field`, sibling contexts in
@@ -79456,7 +79454,7 @@ fn intr48_raw_cast() {
 #[test]
 fn intr48_copy_once() {
     txfix16_pin("shapes/cr_utf8_u24", "closure@L6-9:closure_frame",
-        &["The closure can be called at most once: calling it consumes it."],
+        &["This closure captures nothing. A FnOnce bound allows the callee to consume its copy."],
         &["Each call consumes one copy of the closure", "Other copies can still be called"]);
 }
 
@@ -81287,8 +81285,11 @@ fn fam1_release_wording() {
         ("skip_field_move_guards_1869", "the borrow checker still tracks the borrow: t stays borrowed",
             "the borrow goes on through another reference: t stays borrowed"),
         // *r = &y replaces the old &x.
-        ("mut_ref_to_shared_temp_1131", "The borrow checker tracks the immutable borrow of x until r's last use here",
-            "The value r points to holds the immutable borrow of x"),
+        (
+            "mut_ref_to_shared_temp_1131",
+            "The shared borrow of x ends here",
+            "The value r points to holds the immutable borrow of x",
+        ),
         // The literal arm bypasses the wildcard's reborrow.
         ("crfix2_strlit_arm_ref", "If the borrow written at L4:C48 is taken", "The borrow written at L4:C48 makes"),
         // Some(a) also reaches the print. Only the residual skips that use.
@@ -81362,7 +81363,7 @@ fn fam1c_wording() {
     check("rv3_v2_reference_contents", &["The borrow checker includes b among the possible sources of incomplete"], &[]);
     // The second assignment is indirect. The region can persist after
     // the slot no longer points at b.
-    check("repoint_review", &["kept it borrowed until the last use of the current reference in r, because", "no longer tracks the shared borrow of b through r"],
+    check("repoint_review", &["tracks this loan through this read of r", "no longer tracks the shared borrow of b through r"],
         &["r refers to b, but its one lifetime also covers this borrow"]);
     check("borrow_ends_at_condition_exit_1525", &["If the loop's iterator is exhausted, the shared borrow of o ends"],
         &["If x3.is_empty() is false, the shared borrow of o ends"]);
@@ -81454,8 +81455,19 @@ fn fam1d_wording() {
         "edition2024/or_pattern_if_let_chain_ref_different_places", "or_pattern_if_let_ref_different_places"] {
         check(name, &["when field 0 is Some", "when field 0 is None and field 1 is Some"], &["in this alternative"]);
     }
-    check("rv3_part_loan_arms", &["p.a's resource is mutably borrowed by r;", "p.b's resource is mutably borrowed by r;"], &["in this alternative"]);
-    check("repoint_review", &["last use of the current reference in r, because"], &["tracks this borrow until r's last use here"]);
+    check(
+        "rv3_part_loan_arms",
+        &[
+            "p.a's resource is mutably borrowed by r;",
+            "p.b's resource is mutably borrowed by r;",
+        ],
+        &["in this alternative"],
+    );
+    check(
+        "repoint_review",
+        &["tracks this loan through this read of r"],
+        &["tracks this borrow until r's last use here"],
+    );
     // No second trip into this arm. Keep the actual issuance.
     for (name, lender) in [("fubatch4_cond_assign_ref_loop_slant", "s"),
         ("shapes/cr_o18_loop_later", "b"), ("shapes/str8_loop_repoint_bottom_read_top", "b")] {
@@ -81541,7 +81553,7 @@ review_pin!(merge_selection, "aggregate_hold_end_1941", "copy@L86:dot:",
     ["L73: if this borrow is selected", "L74: if this borrow is selected", "tracks the tuple copy as a whole"],
     ["L73: the borrow checker keeps this borrow", "L74: the borrow checker keeps this borrow"]);
 review_pin!(merge_current, "repoint_review", "a@L74:dot:",
-    ["last use of the current reference in r, because the same lifetime also covered the earlier reference"],
+    ["tracks this loan through this read of r"],
     ["tracks this borrow until the last use of the current reference in r here"]);
 
 #[test]
@@ -81697,3 +81709,35 @@ identity_pin!(identity_setter, "a", "10", "a");
 identity_pin!(identity_phase, "a", "12", "a");
 identity_pin!(identity_loop, "a", "12", "a");
 identity_pin!(identity_closure, "a", "9", "a");
+
+#[test]
+fn simultaneous_maps_share_the_worker_cap() {
+    // Exercise nested maps too. A permit-holding worker must not wait
+    // for another permit when the budget is exhausted.
+    let Ok(value) = std::env::var("RV_TEST_WORKERS") else {
+        return;
+    };
+    let Ok(n) = value.parse::<usize>() else {
+        return;
+    };
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                let values = par_map(&[1, 2, 3, 4], |i| {
+                    par_map(&[10, 20], |j| {
+                        peak.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        i + j
+                    })
+                });
+                assert_eq!(values[2], [13, 23]);
+            });
+        }
+    });
+    let peak = peak.load(Ordering::SeqCst);
+    eprintln!("RV_TEST_WORKERS={n}, peak active {peak}");
+    assert!(peak > 0 && peak <= n.max(1));
+}

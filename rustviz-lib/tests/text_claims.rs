@@ -1345,3 +1345,6 @@ fn cov3_method_access() {
     binding_pin("flow.access", "call", "len may read it", 3, &[]);
     binding_pin("flow.access", "call", "len may read through it", 173, &[]);
 }
+
+#[path = "fixtures/text_claims/relations.rs"]
+mod relations;
