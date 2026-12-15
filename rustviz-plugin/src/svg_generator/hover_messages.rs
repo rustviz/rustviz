@@ -467,13 +467,13 @@ pub fn arrow_rc_call(fn_name: &String, to_name: &String, call: RcCall) -> String
     let (fn_fmt, to_fmt) = (styled_name_html(fn_name), styled_name_html(to_name));
     match call {
         RcCall::Clone(k) if k.is_weak() => format!(
-            "{0} makes another Weak pointing to the same value (nothing is copied), now owned by {1}",
+            "{0} makes another Weak pointing to the same value (the payload isn't copied), now owned by {1}",
             fn_fmt, to_fmt),
         RcCall::Clone(k) => format!(
-            "{0} makes another {1} to the same value (nothing is copied), now owned by {2}",
+            "{0} makes another {1} to the same value (the payload isn't copied), now owned by {2}",
             fn_fmt, k.strong_name(), to_fmt),
         RcCall::Downgrade(k) => format!(
-            "{0} makes a Weak pointing to the same value ({1}'s strong count is unchanged; nothing is copied), now owned by {2}",
+            "{0} makes a Weak pointing to the same value ({1}'s strong count is unchanged; the payload isn't copied), now owned by {2}",
             fn_fmt, k.strong_name(), to_fmt),
     }
 }
@@ -971,17 +971,19 @@ pub(crate) fn staged_binding_held(dest: &str, pattern: Option<&[String]>, init: 
 /// D59 (lanerev §4 A, m_11): the mark at the switch of a branch whose arms
 /// produce the value `dest`'s `let` is initialized with: `dest` doesn't
 /// exist yet (E0425 inside its own initializer), and `when` it gets the
-/// value (`staged_binding_when`; G6: no later row named). `leaves`: an arm
-/// never reaches the end of the branch (`_ => unreachable!()`), and so
-/// produces no value.
+/// value (`staged_binding_when`; G6: no later row named). Nested exits can
+/// bypass a binding even in an arm with a normal edge into the join.
 /// For a field column (no separate binding), describe the selected
 /// arm's field without suggesting a write at the join.
-pub(crate) fn staged_fork(dest: &str, when: Option<&str>, leaves: bool) -> String {
+pub(crate) fn staged_fork(dest: &str, when: Option<&str>, simple_branch: bool) -> String {
+    if simple_branch {
+        let d = styled_name_html(dest);
+        return format!("{d} doesn't exist yet. After the branches join, {d} holds the chosen arm's value");
+    }
     let Some(when) = when else {
         return format!("The binding isn't in scope yet. After the branches join, {} holds the selected arm's field", styled_name_html(dest));
     };
-    let arms = if leaves { "each arm that reaches the end of the conditional" } else { "each arm" };
-    format!("{} doesn't exist yet: {arms} produces a value, and {when}", styled_name_html(dest))
+    format!("{} doesn't exist yet. Each path reaching the join produces a value, and {when}", styled_name_html(dest))
 }
 
 /// D59: the no-value leg from that mark (`staged_fork`) into one arm: the
@@ -2111,10 +2113,14 @@ pub fn state_uninitialized(my_name: &String) -> String {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmKind { Conditional, Match }
+
 /// How the tooltips name an arm: "if" / "else" / "if let" for an `if`,
 /// the pattern for a `match` arm. `label` is the arm's label (see
 /// `BranchType`).
-fn arm_name_html(label: &str) -> String {
+fn arm_name_html(label: &str, kind: ArmKind) -> String {
+    if kind == ArmKind::Match { return styled_name_html(label); }
     let name = match label {
         "If" => "if".to_owned(),
         "Else" => "else".to_owned(),
@@ -2125,25 +2131,28 @@ fn arm_name_html(label: &str) -> String {
 }
 
 /// A dashed arm stretch that has no other arm's code to underline.
-pub fn state_inactive_arm_unlit(label: &str) -> String {
+pub(crate) fn state_inactive_arm_unlit(label: &str, kind: ArmKind) -> String {
     if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("This segment is for the path where {case}."); }
-    format!("This segment is for the {} branch.", arm_name_html(label))
+    if kind == ArmKind::Match && matches!(label, "If" | "Else" | IF_LET_ARM) {
+        return format!("This segment is for the {} arm.", arm_name_html(label, kind));
+    }
+    format!("This segment is for the {} branch.", arm_name_html(label, kind))
 }
 
 // These are diagram locations, including on paths the example skips.
-fn arm_boundary(edge: &str, label: &str) -> String {
+fn arm_boundary(edge: &str, label: &str, kind: ArmKind) -> String {
     match label {
         "_" => format!("{edge} of the wildcard arm."),
-        "If" | "Else" | IF_LET_ARM => format!("{edge} of the {} branch.", arm_name_html(label)),
-        _ => format!("{edge} of the {} arm.", arm_name_html(label)),
+        _ if kind == ArmKind::Conditional => format!("{edge} of the {} branch.", arm_name_html(label, kind)),
+        _ => format!("{edge} of the {} arm.", arm_name_html(label, kind)),
     }
 }
 
 /// The diagonal from the parent's column into an arm's column. It
 /// underlines nothing (#843).
-pub fn state_arm_split(label: &str) -> String {
+pub(crate) fn state_arm_split(label: &str, kind: ArmKind) -> String {
     if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Entering the path where {case}."); }
-    arm_boundary("Start", label)
+    arm_boundary("Start", label, kind)
 }
 
 fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
@@ -2244,9 +2253,9 @@ fn no_else_parts(labels: &str) -> Vec<PathPart> {
 }
 
 /// The diagonal from an arm's column to the join (#843).
-pub fn state_arm_join(label: &str) -> String {
+pub(crate) fn state_arm_join(label: &str, kind: ArmKind) -> String {
     if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Leaving the path where {case}."); }
-    arm_boundary("End", label)
+    arm_boundary("End", label, kind)
 }
 
 // FullPrivilege but the owner is a Copy type (i32 etc.), so the
@@ -2985,6 +2994,14 @@ pub(crate) fn part_name_html(place: &str) -> String {
         format!("a part of {}", styled_name_html(c))
     } else {
         styled_name_html(place)
+    }
+}
+
+pub(crate) fn pair_permissions(shared: usize) -> &'static str {
+    if shared == 0 {
+        "In each pair, the first reference is shared and the second is mutable"
+    } else {
+        "In each pair, the first reference is mutable and the second is shared"
     }
 }
 
@@ -4056,14 +4073,17 @@ pub fn event_dot_chain_fail_use(
             format!("During {cond}, {what} may be {kind}borrowed{purpose}. If {cond} fails, {scope}{then}")
         }
     };
-    // A mutable borrow can have changed it on the way.
-    let by: Vec<String> = uses.iter().filter(|u| u.changes && !u.binding && !u.to.is_empty())
-        .map(|u| format!("by {}", styled_name_html(&u.to))).collect();
-    let through: Vec<String> = uses.iter().filter(|u| u.changes && u.binding && !u.to.is_empty())
-        .map(|u| format!("through {}", styled_name_html(&u.to))).collect();
-    let agents: Vec<String> = by.into_iter().chain(through).collect();
-    if !agents.is_empty() {
-        out.push_str(&format!(". By then, {} may have been changed {}.", what, agents.join(" or ")));
+    // A write may precede a later failed test, even if it writes the old value.
+    let writes: Vec<_> = uses.iter().filter(|u| u.changes && !u.to.is_empty()).map(|u| {
+        let to = styled_name_html(&u.to);
+        if u.binding {
+            format!("The condition may already have written to {what} through {to}")
+        } else {
+            format!("{to} may already have written to {what}")
+        }
+    }).collect();
+    if !writes.is_empty() {
+        out.push_str(&format!(". {}.", writes.join(". ")));
     }
     out
 }
@@ -4715,7 +4735,7 @@ pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
 /// The title of the call icon on the dot of an argument passed by
 /// reference (`f(&s)`, `f(&mut s)`): `from_variable` is lent to
 /// `function`.
-pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
+pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::GivenArrow, function: &Function, from_variable: &ResourceTy, shared_argument: bool) -> Vec<crate::svg_generator::svg_frontend::statement::Clause> {
     use crate::svg_generator::data::GivenArrow;
     use crate::svg_generator::svg_frontend::statement::Clause;
     let styled_from_name = styled_name_html(&from_variable.name());
@@ -4746,7 +4766,7 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
 
         let (implicit, of_ref_var, mutable, reborrow, part) = match arrow {
             GivenArrow::PassByStaticReference { implicit, of_ref_var, part, .. } => (implicit, *of_ref_var, false, false, part.as_deref()),
-            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, part, .. } => (implicit, *of_ref_var, true, *is_reborrow, part.as_deref()),
+            GivenArrow::PassByMutableReference { implicit, of_ref_var, is_reborrow, part, .. } => (implicit, *of_ref_var, !shared_argument, *is_reborrow, part.as_deref()),
             _ => unreachable!("expected a pass-by-reference arrow"),
         };
         let reborrow_suffix: String = match arrow {
@@ -5047,10 +5067,9 @@ pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_back
     if at_most_once && constant_pruned_backedge {
         let fresh = if declares { " The variables declared inside it are new on each pass." } else { "" };
         format!("(RustViz draws one pass through this loop. Its body runs at most once.{fresh})")
-    } else if at_most_once && declares {
-        "(RustViz draws one pass through this loop, which may not run at all. The variables declared inside it are new on each pass.)".to_owned()
     } else if at_most_once {
-        "(RustViz draws one pass through this loop, which may not run at all.)".to_owned()
+        let fresh = if declares { " Each pass gets fresh local variables." } else { "" };
+        format!("(RustViz shows one pass. The body runs at most once.{fresh})")
     } else if declares {
         "(RustViz shows one pass. Each pass gets fresh local variables.)".to_owned()
     } else {

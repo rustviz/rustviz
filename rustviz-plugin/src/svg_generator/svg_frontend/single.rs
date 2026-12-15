@@ -100,6 +100,8 @@ pub(crate) struct SingleBody {
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<BranchId, Vec<String>>,
+    /// Branch identity comes from HIR. A pattern named If is not a keyword.
+    pub match_branches: BTreeSet<BranchId>,
     /// MIR item bindings and the loans their yielded references carry.
     pub iterator_items: BTreeMap<rustc_middle::mir::Local, BTreeSet<usize>>,
     /// vfix1 (NC1): the arms (by `arm_labels`' branch key and index)
@@ -2916,6 +2918,10 @@ pub(crate) fn single_body<'tcx>(
         branches: model.branch_rows.clone(),
         branch_hirs,
         arm_labels: arm_labels(tcx, facts, true),
+        match_branches: facts.switches.iter().filter_map(|s| s.branch)
+            .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e)
+                if matches!(e.kind, rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal))))
+            .map(crate::facts::draw_model::branch_key).collect(),
         iterator_items: facts.iterators.iter().flat_map(|i| &i.bindings)
             .filter(|b| body.local_decls[b.local].ty.is_ref())
             .map(|b| (b.local, b.loans.clone())).collect(),
@@ -3625,7 +3631,8 @@ fn ordered_lines(lines: Vec<String>, keys: &[Option<LineKey>], metas: Vec<LineMe
         let meta = metas_iter.next().unwrap_or_default();
         (own.or(latest), i, line, meta)
     }).collect();
-    keyed.sort_by_key(|(key, i, _, _)| (*key, *i));
+    // A signature is context for both paths, not a later event.
+    keyed.sort_by_key(|(key, i, _, m)| (!m.signature_note, *key, *i));
     keyed.into_iter().map(|(_, _, line, meta)| (line, meta)).collect()
 }
 
@@ -3660,6 +3667,7 @@ mod examples;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LineMeta {
+    signature_note: bool,
     loop_back: bool,
     /// Index into this body's MIR transfers, including margin receipts.
     transport: Option<usize>,
@@ -4449,6 +4457,14 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
     Some(labels.join(" / "))
 }
 
+impl SingleBody {
+    /// A loan can be reserved and then abandoned by an argument
+    /// returning early, even on the source row of the call.
+    fn cancelled_reservation(&self, loan: usize) -> bool {
+        self.model.ends.iter().any(|e| e.loan == loan && e.reserved_only)
+    }
+}
+
 /// S4: structured path qualifier for an end occurrence.
 fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize) -> Option<PathQualifier> {
     use crate::facts::draw_model::PathKind;
@@ -4460,7 +4476,35 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
         .map(|(_, (_, l))| l.clone()).collect();
     let esc = crate::svg_generator::hover_messages::escape_tooltip_name;
     let on = |labels: &[String]| crate::svg_generator::hover_messages::on_arm_path(&labels.join(" / "), esc);
-    if path.kind == PathKind::Arm { return end_arm_labels(body, end, row).map(|labels| PathQualifier::from_arm_label(&labels, esc)); }
+    if path.kind == PathKind::Arm {
+        // A wildcard can also be entered without binding anything.
+        // Only the guard's actual failure edge carries this end.
+        let o = &end.occurrence;
+        let failed = body.guard_arm.get(&o.at)
+            .filter(|key| key.0 == path.branch && key.1 != path.arm
+                && body.guard_bypassed_arms.get(*key).is_some_and(|arms| arms.contains(&path.arm)))
+            .and_then(|key| Some((key, body.guard_false_blocks.get(key)?)))
+            .filter(|(_, (blocks, _))| blocks.contains(&o.successor.unwrap_or(o.at).block));
+        let label = end_arm_labels(body, end, row)?;
+        if let Some((_, (_, Some(test)))) = failed {
+            let name = crate::svg_generator::hover_messages::on_arm_path(&label, esc);
+            let text = format!("{name}, if the guard {} is false", with_code_spans(test));
+            return Some(PathQualifier::phrase(text.clone(), text, false));
+        }
+        // Merging an If from one switch with an Else from a
+        // different switch must not imply an exhaustive pair.
+        if let Some((Some(line), _)) = body.branches.get(&path.branch) {
+            if *line > row && matches!(label.as_str(), "If" | "Else")
+                && !body.match_branches.contains(&path.branch)
+                && row != end.row && body.model.ends.iter().any(|e| e.loan == end.loan
+                && e.holders.iter().any(|h| h.last_use == Some(row)) && e.row != end.row
+                && e.path.as_ref().is_some_and(|p| p.kind == PathKind::Arm && p.branch != path.branch)) {
+                let text = format!("On the {label} path of the later test");
+                return Some(PathQualifier::phrase(text.clone(), text, false));
+            }
+        }
+        return Some(PathQualifier::from_arm_label(&label, esc));
+    }
     // (sp2: a `let … else` arm has a label: its path is its leg's labels
     // through its own arm, as one path, "On the If path, if the pattern
     // matches", "If neither pattern matches", the leg's own qualifier.)
@@ -4478,6 +4522,13 @@ fn end_path_qualifier(body: &SingleBody, end: &crate::facts::draw_model::EndOccu
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches", false),
         PathKind::LetElseFails if leg_labels.is_empty() => return Some(PathQualifier::NoElse(NoElseKind::PatternNoMatch)),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match", false),
+        PathKind::InMacro if on_panic_leg(body, end)
+            && let Some((Some(site), _)) = body.branches.get(&path.branch)
+            && *site != row => {
+            let when = if *site > row { "later" } else { "earlier" };
+            let label = format!("If the {when} macro doesn't return");
+            return Some(PathQualifier::phrase(label.clone(), label, false));
+        }
         PathKind::InMacro if on_panic_leg(body, end) => ("On the path inside this macro invocation that panics", "on the path inside this macro invocation that panics", true),
         PathKind::InMacro => return (!leg_labels.is_empty()).then(|| PathQualifier::from_arm_label(&leg_labels.join(" / "), esc)),
         PathKind::Chain | PathKind::TestFails | PathKind::LoopBreak => {
@@ -4698,7 +4749,9 @@ fn holder_points_elsewhere(body: &SingleBody, end: &crate::facts::draw_model::En
             if body.temp_sources.contains_key(&rustc_middle::mir::Local::from_usize(t.place.local)) { return None; }
             if body.model.places.values().chain(body.model.places_by_local.values())
                 .any(|p| p.local == Some(t.place.local) && !p.contents.is_empty()) { return None; }
-            names.insert(styled_name_html(&t.place.name));
+            // Keep the projection. A loan of a Vec can yield &T and
+            // a loan of a String can yield &str.
+            names.extend(titles::reference_target_labels(std::slice::from_ref(t)));
         }
     }
     (!names.is_empty()).then(|| names.into_iter().collect())
@@ -4840,8 +4893,11 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) if end.raw_slots.contains(&h.id().local) =>
             format!("The borrow checker tracks this borrow until the last use of the current reference in {} here.", shown_holder(&h.name)),
         EndWhy::LastUse(h, _) | EndWhy::Named(h, _) => match holder_points_elsewhere(body, end, &h.id(), row) {
-            Some(targets) => format!("{} refers to {}, but its one lifetime also covers this borrow, so the borrow ends with {}'s last use here.",
-                shown_holder(&h.name), targets.join(" or "), styled_name_html(&h.name)),
+            Some(targets) => {
+                let holder = shown_holder(&h.name);
+                let refers = if targets.len() == 1 { "refers to" } else { "can refer to" };
+                format!("{holder} {refers} {}. The lifetime of {holder} also covers this borrow, which ends at {holder}'s last use here.", targets.join(" or "))
+            }
             // The elements share a region. A read of one slot can
             // end another slot's loan without reading that reference.
             None if table.loan(body.function, end.loan).is_some_and(|l| l.holder_stores.iter().any(|s|
@@ -5928,6 +5984,14 @@ fn transfer_title_meta(
     // Keep the nested arm even when the exit condition is shared.
     let nested_return = leg.0.len() > 1 && body.exits.get(&transfer.row)
         .is_some_and(|exits| exits.contains(&Exit::Return));
+    // Two returned statics on the same row can share one arrow.
+    // The return place has no lane. Its MIR store still has an arm.
+    if static_item.is_some() && transfer.returned && transfer.alternative && leg.is_empty() && exit.is_none() {
+        if let Some(q) = body.required_arms.get(&transfer.at.block).and_then(|arm| path_qualifier(body, arm)) {
+            meta.qualifiers.push(q);
+            return (base_text, meta);
+        }
+    }
     if let Some(cond) = exit.filter(|_| !nested_return) {
         meta.qualifiers.push(PathQualifier::phrase(cond, cond, false));
     } else if !leg.is_empty() {
@@ -8608,7 +8672,26 @@ fn stroke_loan_lines(
                     }
                     (&mut holders, h, s)
                 }
-                Some(Keeper::Staged(h, ph)) => { let s = format!("the value being prepared for {}", ph.to_html()); (&mut holders, h, s) }
+                Some(Keeper::Staged(h, ph)) => {
+                    let copied = lent.holder_place.as_ref().filter(|p| p.projection.is_empty()).and_then(|p| {
+                        let loan = table.loan(body.function, lent.loan)?;
+                        let issue = loan.issue?;
+                        let target = body.model.place_at(p)?;
+                        let mut sources = target.boundaries.iter().filter(|b| b.leg == *lane && b.staged.is_some() && b.row <= *row)
+                            .filter_map(|b| b.at).filter_map(|at| {
+                                let src = body.flow.shared_copy(at, p.local)?;
+                                (body.flow.references.proves_read(src, issue, Some(at)) && loan.direct_holders.contains(src))
+                                    .then(|| body.model.place_wording(src)).flatten()
+                            });
+                        let source = sources.next()?;
+                        sources.next().is_none().then_some(source)
+                    });
+                    let s = match copied {
+                        Some(src) => format!("the copy of {} this arm supplies to {}", styled_name_html(src), ph.to_html()),
+                        None => format!("the value being prepared for {}", ph.to_html()),
+                    };
+                    (&mut holders, h, s)
+                }
                 // (CR26: a call whose result keeps the loan once it has
                 // returned: that result holds it while it is in use.)
                 Some(Keeper::Call(_)) if loan_call_result(body, lent.loan).is_some_and(|r| title.contains(r.strip_prefix("the ").unwrap_or(&r))) => { named = true; continue }
@@ -11541,6 +11624,10 @@ impl<'a> Ctx<'a> {
         // block runs; that block leaves, so the statement never ends.)
         let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, t.statement_scope && !d.extended) {
             _ if d.before_else => " here, before the `else` block runs",
+            (true, true, _) if self.body.model.drop_records.iter().any(|other|
+                other.place == d.place && other.id.occurrence.exit.is_some()
+                && self.body.exits.get(&other.row).is_some_and(|e| e.contains(&Exit::BreakLoop))) =>
+                " here if the iterator runs out of items",
             (true, true, _) => " here, when the `for` loop ends",
             // (txfix16 C011: a destructuring assignment's temporary ends
             // with the `let` it desugars to, before the assignment stores
@@ -13099,7 +13186,12 @@ fn construction_list(parts: &[crate::facts::draw_model::transfers::Part], writte
             // name, are counted.)
             let deeper = parts.iter().any(|p| matches!(p, Part::Nested { .. }) || !p.named());
             let inner = if outer && !deeper { construction_list(parts, written, false, &[], false) } else { None };
-            format!("{} (which holds {})", noun(built), inner.unwrap_or_else(|| values(parts.iter().map(Part::leaves).sum())))
+            // Count immediate members. A tuple in an array is one element.
+            if matches!(built, Built::Array) && matches!(parts.as_slice(), [Part::Nested { built: Built::Tuple, .. }]) {
+                "an array containing one tuple".to_owned()
+            } else {
+                format!("{} (which holds {})", noun(built), inner.unwrap_or_else(|| values(parts.len())))
+            }
         }
         Part::Other(label) => written(label),
         Part::Unknown => return None,

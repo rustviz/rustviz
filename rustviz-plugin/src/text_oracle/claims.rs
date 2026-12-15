@@ -1,12 +1,14 @@
 #[path = "coverage.rs"]
 mod coverage;
+#[path = "obligations.rs"]
+mod obligations;
 use super::holders::{self, Body, Loc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use witness::Obs;
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, PartialEq)]
 struct Subject {
     fork: Option<u32>,
     flow: Option<Value>,
@@ -111,6 +113,146 @@ impl Claim {
                 };
                 ("Borrow", pred, "EventAtMark", "At", "operand")
             }
+            "binding.read" | "binding.write" | "binding.referent" | "binding.initial" => {
+                let p = match self.template.as_str() {
+                    "binding.read" => "State(Read)",
+                    "binding.write" => "State(Write)",
+                    "binding.initial" => "State(InitialReferent)",
+                    _ => "State(Referent)",
+                };
+                ("State", p, "State", "Throughout", "stroke")
+            }
+            "borrow.source" | "borrow.release" | "borrow.preserved" => {
+                let p = match self.template.as_str() {
+                    "borrow.source" => "Borrow(Source)",
+                    "borrow.release" => "Borrow(Release)",
+                    _ => "Borrow(Preserved)",
+                };
+                require(matches!(carrier, "dot" | "arrow"), "loan relation carrier")?;
+                let site = if self.template == "borrow.source"
+                    && self.marks.iter().all(|m| m.starts_with("Operand("))
+                {
+                    "operand"
+                } else if carrier == "arrow" {
+                    "arrow"
+                } else {
+                    "dot"
+                };
+                ("Borrow", p, "EventAtMark", "At", site)
+            }
+            "binding.sharer" => ("State", "State(Sharer)", "State", "Throughout", "stroke"),
+            "binding.restricted" => (
+                "State",
+                "State(Restricted)",
+                "State",
+                "Throughout",
+                "stroke",
+            ),
+            "borrow.receiver" | "borrow.autoref" | "borrow.read" | "borrow.write" => {
+                require(matches!(carrier, "dot" | "call"), "method argument carrier")?;
+                let p = match self.template.as_str() {
+                    "borrow.receiver" => "Borrow(Receiver)",
+                    "borrow.autoref" => "Borrow(AutoRef)",
+                    "borrow.read" => "Borrow(Read)",
+                    _ => "Borrow(Write)",
+                };
+                ("Borrow", p, "EventAtMark", "At", "operand")
+            }
+            "borrow.projection" | "borrow.method" => {
+                require(
+                    matches!(carrier, "dot" | "arrow") && self.subject.loan.is_some(),
+                    "method loan carrier",
+                )?;
+                let p = if self.template == "borrow.projection" {
+                    "Borrow(Projection)"
+                } else {
+                    "Borrow(Method)"
+                };
+                (
+                    "Borrow",
+                    p,
+                    "EventAtMark",
+                    "At",
+                    if carrier == "dot" { "dot" } else { "arrow" },
+                )
+            }
+            "borrow.duration" => ("Borrow", "Borrow(Duration)", "EventAtMark", "At", "operand"),
+            "binding.contents" | "binding.member" | "binding.destruction" => {
+                require(carrier == "dot", "drop description carrier")?;
+                let pred = match self.template.as_str() {
+                    "binding.contents" => "Drop(Contents)",
+                    "binding.member" => "Drop(Member)",
+                    _ => "Drop(Consumed)",
+                };
+                ("Drop", pred, "EventAtMark", "At", "operand")
+            }
+            "transfer.payload" => {
+                require(matches!(carrier, "dot" | "arrow"), "payload carrier")?;
+                (
+                    "Transfer",
+                    "Transfer(Payload)",
+                    "EventAtMark",
+                    "At",
+                    "operand",
+                )
+            }
+            "borrow.restriction" => {
+                require(
+                    carrier == "dot" && self.subject.issue.is_some(),
+                    "restriction carrier",
+                )?;
+                ("Borrow", "Borrow(Restriction)", "EventAtMark", "At", "dot")
+            }
+            "borrow.target" => {
+                require(carrier == "arrow", "target carrier")?;
+                ("Borrow", "Borrow(Target)", "EventAtMark", "At", "operand")
+            }
+            "format.implicit" | "format.retained" => {
+                require(
+                    matches!(carrier, "dot" | "call" | "arrow"),
+                    "format carrier",
+                )?;
+                let pred = if self.template == "format.implicit" {
+                    "Transfer(ImplicitFormat)"
+                } else {
+                    "Transfer(Retained)"
+                };
+                ("Transfer", pred, "EventAtMark", "At", "operand")
+            }
+            "binding.flag" => {
+                require(carrier == "dot", "flag carrier")?;
+                ("Drop", "Drop(Flag)", "EventAtMark", "At", "operand")
+            }
+            "init.source" => (
+                "Staging",
+                "Staging(Source)",
+                "EventAtMark",
+                "Throughout",
+                "stroke",
+            ),
+            "init.second" => (
+                "Staging",
+                "Staging(SecondSource)",
+                "EventAtMark",
+                "Throughout",
+                "stroke",
+            ),
+            "binding.assignment" => ("State", "State(Assignment)", "State", "At", "operand"),
+            "transfer.write" => {
+                require(
+                    carrier == "call" && self.subject.antecedent.is_some(),
+                    "call permission",
+                )?;
+                (
+                    "Transfer",
+                    "Transfer(WriteAccess)",
+                    "EventAtMark",
+                    "At",
+                    "operand",
+                )
+            }
+            "transfer.result" => ("Transfer", "Transfer(Result)", "EventAtMark", "At", "operand"),
+            "init.producer" => ("Staging", "Staging(Producer)", "EventAtMark", "Throughout", "stroke"),
             t if t.starts_with("borrow.") => {
                 let (p, kind) = match t {
                     "borrow.in_use" => ("Borrow(InUse)", "State"),
@@ -242,6 +384,10 @@ impl Claim {
         require(
             match site {
                 "stroke" if self.template == "binding.bracket" => carrier == "bracket",
+                "stroke" if carrier == "bracket" => matches!(
+                    self.template.as_str(),
+                    "binding.referent" | "binding.initial"
+                ),
                 "stroke" => matches!(carrier, "line" | "branch_line"),
                 "operand" if self.template == "binding.declaration" => carrier == "header",
                 "operand" => matches!(carrier, "arrow" | "fn" | "call" | "dot" | "line" | "branch_line" | "note"),
@@ -263,7 +409,7 @@ impl Claim {
         require(
             self.completion
                 .as_ref()
-                .is_none_or(|s| self.template == "init.staged" && witness::loc(s).is_some()),
+                .is_none_or(|s| matches!(self.template.as_str(), "init.staged" | "init.producer" | "init.source" | "init.second") && witness::loc(s).is_some()),
             "invalid completion",
         )?;
         require(

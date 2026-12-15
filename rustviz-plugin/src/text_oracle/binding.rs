@@ -63,7 +63,12 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
         } else if c.template == "binding.join" {
             let [o] = obs else { return None };
             let at = o.start.at;
-            let what = t.strip_prefix(&format!(
+            let state = if obligations::bundle(r, slot) {
+                obligations::assigned(t, slot)?
+            } else {
+                t
+            };
+            let what = state.strip_prefix(&format!(
                 "On every path that reaches this point, {slot} holds "
             ))?;
             if o.start.phase != Phase::Before
@@ -183,7 +188,8 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     if c.template == "binding.scope" {
         let s = &m.steps[&at];
         return (o.start.phase == Phase::At
-            && t == format!("{slot} goes out of scope")
+            && (t == format!("{slot} goes out of scope")
+                || obligations::bundle(r, slot) && r.claims[0].template == "binding.drop")
             && (s.stmt == format!("StorageDead(_{l});")
                 || l <= m.args && s.flag == "return"
                 || operand(s, "Drop") == Some(l)
@@ -197,6 +203,9 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
     }
     if c.template == "binding.install" {
         let step = &m.steps[&at];
+        if resource && obligations::replacement_pair(r, slot) {
+            return places::incoming(g, c, r, slot, t, at);
+        }
         let store = places::installs(step, l, "Store", &c.subject.fields);
         let call =
             places::installs(step, l, "Call", &c.subject.fields) && !g.edges[&at.0].1.is_empty();
@@ -235,6 +244,32 @@ fn prove(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: &str)
                 && t == format!("{mode} from {from} to {slot}"))
             .then_some(())
         };
+        // A list of literal copies has one distinct claim per position.
+        // Check each position separately, even for repeated constants.
+        if !projected && obligations::literal_elements(r, slot) {
+            let index = r.claims.iter().position(|claim| claim.id == c.id)?;
+            let array = if step.vec_list {
+                movement::vector_array(g, at)?
+            } else {
+                at
+            };
+            let source = &m.steps[&array];
+            let input = source.inputs.get(index)?;
+            if source.operation != "array"
+                || input.mode != "constant"
+                || input.index as usize != index
+                || source.inputs.len() != r.claims.len()
+            {
+                return None;
+            }
+            movement::component(g, at, l, slot, t)?;
+            let literal = source.literals.get(&input.index)?;
+            return Some(format!(
+                "{} {} element {index} of _{l} receives {literal}",
+                fmt(array),
+                source.stmt
+            ));
+        }
         let matches = transfer().is_some()
             || (store || call && step.vec_list) && !projected && movement::component(g, at, l, slot, t).is_some()
             || store && !projected && !copy
@@ -493,7 +528,7 @@ pub(super) fn format_argument(
 // Allow the definition and ordinary data access only. Reject any
 // reborrow (including a shared one through *r), exposure, move or
 // closure capture that can precede a stop, even on a previous lap.
-fn exclusive(g: &Graph<'_>, l: u32, obs: &[Obs]) -> Option<()> {
+pub(super) fn exclusive(g: &Graph<'_>, l: u32, obs: &[Obs]) -> Option<()> {
     for o in obs {
         let [stop] = o.stops.as_slice() else {
             return None;
@@ -659,7 +694,7 @@ fn lent(g: &Graph<'_>, issue: Loc, root: u32, slot: &str, obs: &[Obs], text: &st
 
 // Require uninterrupted NLL coverage from the issue up to and across
 // the stroke. Region overlap after a kill is not a reaching loan.
-fn live_loan(g: &Graph<'_>, obs: &[Obs], k: u32, issue: Loc) -> Option<()> {
+pub(super) fn live_loan(g: &Graph<'_>, obs: &[Obs], k: u32, issue: Loc) -> Option<()> {
     let region = g.b.regions.get(&g.b.borrows[&k].region)?;
     for o in obs {
         let [stop] = o.stops.as_slice() else {

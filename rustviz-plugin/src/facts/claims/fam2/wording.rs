@@ -29,6 +29,15 @@ impl Operands {
     pub(crate) fn borrow(&self, at: Location, src: &PlaceId, mutable: bool) -> bool {
         self.get(&at).is_some_and(|e|matches!(e.inputs.as_slice(), [(_,p,k,_)] if p==src && *k==if mutable {Kind::Mutable}else{Kind::Shared}))
     }
+    /// The nested binding read by this arm, with no intervening
+    /// move, projection, or call that could select a different value.
+    pub(crate) fn shared_copy(&self, at: Location, dest: Local) -> Option<&PlaceId> {
+        let e = self.get(&at)?;
+        let [(_, source, Kind::Copy, Some(false))] = e.inputs.as_slice() else { return None };
+        (!e.call && e.aggregate.is_none() && source.projection.is_empty()
+            && e.dest.as_ref() == Some(&PlaceId::local(dest))).then_some(source)
+    }
+
     pub(crate) fn aggregate_move(&self, at: Location, src: &PlaceId) -> bool {
         self.get(&at).is_some_and(|e| {
             matches!(e.inputs.as_slice(),[(_,p,Kind::Move,_)] if p==src)
@@ -161,6 +170,25 @@ impl Operands {
     }
     pub(crate) fn wrapped_closure(&self, call: Location) -> bool {
         self.get(&call).is_some_and(|e| e.call && !e.receives_closure)
+    }
+    /// Match an argument by its actual reborrow, not by the type of
+    /// the loan used to build it. In particular, a mutable receiver
+    /// says nothing about the access granted by another argument.
+    pub(crate) fn reborrow_argument(&self, call: Location, issue: Location, mutable: bool) -> Option<usize> {
+        let loan = self.get(&issue)?;
+        let [(_, _, Kind::Mutable, _)] = loan.inputs.as_slice() else { return None };
+        let tmp = loan.dest.as_ref()?;
+        if !tmp.projection.is_empty() || self.unique(tmp.local) != Some(issue) { return None; }
+        let mut matches = self.get(&call)?.inputs.iter().filter_map(|(i, arg, _, access)| {
+            if *access != Some(mutable) || !arg.projection.is_empty() { return None; }
+            if mutable && arg == tmp { return Some(*i); }
+            let at = self.unique(arg.local)?;
+            let [(_, via, kind, _)] = self[&at].inputs.as_slice() else { return None };
+            if *kind != if mutable { Kind::Mutable } else { Kind::Shared } { return None; }
+            (via.local == tmp.local && via.projection == [EndProjection::Deref]).then_some(*i)
+        });
+        let i = matches.next()?;
+        matches.next().is_none().then_some(i)
     }
     pub(crate) fn single_input(&self, call: Location) -> Option<Option<bool>> {
         let e = self.get(&call)?;

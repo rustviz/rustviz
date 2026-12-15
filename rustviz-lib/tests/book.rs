@@ -1549,7 +1549,7 @@ const BOOK: &[Snippet] = &[
             "Move from Rc::new to a",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "b goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by b",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by b",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
         ],
         must_not_contain: &["b goes out of scope. Its resource is dropped.", "Move from Rc::clone to b"],
@@ -1561,7 +1561,7 @@ const BOOK: &[Snippet] = &[
             "a is passed to clone by shared reference (as self, implicitly borrowed). clone may read it",
             "Move from Rc::new to a",
             "b goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
-            "clone makes another Rc to the same value (nothing is copied), now owned by b",
+            "clone makes another Rc to the same value (the payload isn't copied), now owned by b",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.RESULT/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2): "b is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
         ],
         must_not_contain: &["b goes out of scope. Its resource is dropped.", "Move from clone to b"],
@@ -1596,7 +1596,7 @@ const BOOK: &[Snippet] = &[
             // (bkfix3: Rc::clone only reads value; it never touches the RefCell's contents)
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by a",
             "println! borrows a for formatting through an implicit shared reference, so a isn't moved",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",

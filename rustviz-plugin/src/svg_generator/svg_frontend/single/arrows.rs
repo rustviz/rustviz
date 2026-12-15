@@ -1565,10 +1565,19 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             // call starts: `r.len()` in `r.push(r.len())` reads through r
             // in between, as the borrow checker allows.)
             let two_phase = loans.iter().filter_map(|&l| vd.state_table.loan(body.function, l)).any(|i| i.two_phase);
-            let reborrow = if kind.exclusive() && is_ref && two_phase {
+            let cancellable = loans.iter().any(|k| body.cancelled_reservation(*k));
+            let reborrow = if kind.exclusive() && is_ref && two_phase && cancellable {
+                format!(". You can read {n} until {callee} starts. During the call's mutable reborrow, you can't use {n}")
+            } else if kind.exclusive() && is_ref && two_phase {
                 format!(" (mutable reborrow — until {callee} is called, {n} can still be read; after that, {n} can't be used while the reborrow is live)")
             } else if kind.exclusive() && is_ref { format!(" (mutable reborrow — {n} can't be used while the reborrow is live)") } else { String::new() };
-            call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {callee} is called at L{} and may {access} through it{reborrow}", crate::row_space::shown_line(call_row)));
+            let line = crate::row_space::shown_line(call_row);
+            let call = if cancellable {
+                format!("If {callee} runs at L{line}, it may {access} through this reference")
+            } else {
+                format!("{callee} is called at L{line} and may {access} through it")
+            };
+            call_titles.insert(id, format!("A {how} reference {via} is made here for {callee}'s argument{receiver}. {call}{reborrow}"));
         }
     }
     // (CR25: a borrow of a payload of the column, `s.len()` in the
@@ -2383,6 +2392,9 @@ fn build_release_event<'b>(
                     ReleaseLink::Call
                 } else if holder_places.iter().any(|p| vd.state_table.option_ref_copy(body.function, p, Some(ends[0].row)).is_some()) {
                     ReleaseLink::Option
+                } else if from.is_ref() && holder_places.iter().any(|p| ends.iter().any(|e|
+                    super::holder_points_elsewhere(body, e, p, e.row).is_some())) {
+                    ReleaseLink::Tracked
                 } else if from.is_ref() && ends.iter().all(|end| direct(end.loan)) {
                     ReleaseLink::Direct
                 } else {
@@ -2427,10 +2439,26 @@ fn build_release_event<'b>(
                 // the gate above requires h to be live after this point.)
                 format!("{r} goes out of scope here, so the borrow checker no longer tracks {h}'s {kind} reborrow through {r}; {h} still holds the reference it made.{rest}")
             });
+        let vector = match holder_places.as_slice() {
+            [p] if p.projection.is_empty() => Some(p.local),
+            _ => None,
+        };
+        let shared_vector = vector.is_some_and(|p| body.model.shared_vectors.contains(&p));
+        let pair = vector.and_then(|p| body.model.mixed_pairs.get(&p));
         if let Some(title) = region_title.clone() {
             titles.insert(id, title);
         } else if let Some(title) = scope_title {
             titles.insert(id, title);
+        } else if !definite && info.runs && !behind && info.kind == FactBorrowKind::Mut
+            && (pair.is_some() || shared_vector && of_ref_var)
+            && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p))) {
+            let h = styled_name_html(&from_name);
+            let l = styled_name_html(&to.name());
+            let place = if of_ref_var { crate::facts::place_wording::reference_slot(&l) } else { l };
+            let access = pair.map_or("Each entry is a shared reference",
+                |&i| crate::svg_generator::hover_messages::pair_permissions(i));
+            let movement = if of_ref_var { "" } else { " Ending the borrow doesn't move the value." };
+            titles.insert(id, format!("If the mutable borrow of {place} is still live through {h}, it ends here and stops restricting access.{movement} {access}"));
         } else if let Some(title) = possible_title {
             titles.insert(id, title);
         } else if !definite && info.runs && !of_ref_var && !behind && info.kind == FactBorrowKind::Mut
@@ -2515,8 +2543,14 @@ fn build_release_event<'b>(
                 let path=if on_path { "On this path, " } else { "" };
                 format!("{path}{}'s shared borrow of {place} ends without moving the value",styled_name_html(&from.name()))
             } else {
-                crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place, val, on_path)
+                let issued = (on_path && info.line > 0 && ends.iter().all(|e| e.issued_on_some_paths && e.path.is_none() && e.row != info.line))
+                    .then(|| crate::row_space::shown_line(info.line));
+                let title = crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place, val, on_path && issued.is_none());
+                issued.map_or_else(|| title.clone(), |line| format!("If the borrow at L{line} was taken, {title}"))
             });
+        } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives && shared_vector && info.kind == FactBorrowKind::Mut) {
+            let place = crate::svg_generator::hover_messages::projected_place_html(proj);
+            titles.insert(id, format!("The mutable borrow of {place} tracked through {} ends. Each entry is a shared reference", styled_name_html(&from_name)));
         } else if let Some(proj) = info.projected.as_ref().filter(|_| !alternatives) {
             let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                 .map_or(String::new(), |k| format!(" {k}"));
@@ -2871,11 +2905,16 @@ fn build_arrow_override_title<'b>(
             _ => unreachable!(),
         };
         titles.insert(id, title);
+    } else if rec.is_some_and(|r| r.coercion_input) && matches!(&ev, GivenArrow::MutableBorrow { .. })
+        && ev.endpoints().1.extract_rap().is_some_and(|r| r.is_mutref()) && via.is_none() {
+        let (src, dst) = (styled_name_html(&from_name), styled_name_html(to_name));
+        titles.insert(id, format!("{dst} gets a mutable reborrow through {src}. This also borrows {src} mutably"));
     } else if matches!(&ev, GivenArrow::MutableBorrow { .. })
         && ev.endpoints().1.extract_rap().is_some_and(|r| r.is_ref() && !r.is_mutref())
         && via.is_none() {
         let src = named_phrase.as_ref().map_or_else(|| styled_name_html(&from_name), PlacePhrase::to_html);
-        titles.insert(id, format!("{} receives a shared reference that relies on a mutable borrow of {src}", styled_name_html(to_name)));
+        let dst = styled_name_html(to_name);
+        titles.insert(id, format!("{dst} receives a shared reference that relies on a mutable borrow of {src}. You can read through {dst}, but can't assign to *{dst}"));
     } else if let Some(origin) = rec.and_then(|r| r.call_result.as_ref())
         .filter(|o| !o.projection.is_empty() || o.borrow.is_some()) {
         let (_, to_ty) = ev.endpoints();
@@ -3015,6 +3054,12 @@ fn build_arrow_override_title<'b>(
             format!("{what} from {source} to {}: {keeper}", styled_name_html(&to_name))
         } else if let Some(stored) = rec.and_then(|r| projected_store_title(body, &vd.state_table, r, &r.to_places, &to_name)) {
             format!("{what} from {source} to {} (via {v}): {stored}", styled_name_html(&to_name))
+        } else if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) && rec.is_some_and(|r|
+            matches!(r.to_places.as_slice(), [p] if p.projection.is_empty() && body.model.shared_vectors.contains(&p.local))
+            && r.stored_by.is_some() && r.loan.and_then(|k| vd.state_table.loan(body.function, k)).and_then(|l| l.issue)
+                .zip(r.at).is_some_and(|(issue, call)| body.flow.reborrow_argument(call, issue, true).is_some())) {
+            format!("{} takes a mutable reference to {source}. The borrow stays live through {}, whose entries are shared references",
+                styled_name_html(v), styled_name_html(&to_name))
         } else if rec.is_some_and(|r| !r.provenance_known) {
             let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
             let source = if named.is_none() && from_ty.extract_rap().is_some_and(|r| r.is_ref()) {
@@ -3603,7 +3648,7 @@ fn finalize_arrow_event_and_notes<'b>(
                 && match ev.endpoints() {
                     (v, ResourceTy::Value(ResourceAccessPoint::Function(f))) => {
                         let kind = if mutable { "mutable" } else { "shared" };
-                        let clauses = crate::svg_generator::hover_messages::arrow_call_title_clauses(&ev, f, v);
+                        let clauses = crate::svg_generator::hover_messages::arrow_call_title_clauses(&ev, f, v, false);
                         clauses.first().is_some_and(|c| {
                             c.text.trim_end_matches('.') == format!("{slot} is passed to {callee} by {kind} reference")
                                 || c.text.trim_end_matches('.')
@@ -3625,6 +3670,15 @@ fn finalize_arrow_event_and_notes<'b>(
                 && (direct == Some(None)
                     || direct == Some(Some(mutable))
                         && issue.is_some_and(|a| !body.model.exec_order.dominates(a, call)));
+            // A displayed projection can be wider than the MIR source.
+            // Keep the precise part, path and storage suffix, but state
+            // the permission of the argument that reaches the callee.
+            let coerced = if mutable && !capture && !call_titles.contains_key(&id) {
+                let issues: BTreeSet<_> = recs.iter().filter_map(|r| r.at).filter(|&at| at != call).collect();
+                if let [at] = issues.into_iter().collect::<Vec<_>>().as_slice() {
+                    body.flow.reborrow_argument(call, *at, false)
+                } else { None }
+            } else { None };
             if wrapped {
                 let kind = if mutable { "mutable" } else { "shared" };
                 call_titles.insert(id, format!("The closure captures {slot} by {kind} reference"));
@@ -3637,7 +3691,13 @@ fn finalize_arrow_event_and_notes<'b>(
                     format!("The arm borrowing {slot} would pass a {kind} reference to {callee}. In that case {callee} may {access} through it")
                 };
                 call_titles.insert(id, text);
-            } else if plain && !capture && mutable && direct == Some(Some(false)) && issue.is_some() {
+            } else if coerced.is_some() && !plain {
+                if let (v, ResourceTy::Value(ResourceAccessPoint::Function(f))) = ev.endpoints() {
+                    mutable = false;
+                    let clauses = crate::svg_generator::hover_messages::arrow_call_title_clauses(&ev, f, v, true);
+                    call_titles.insert(id, clauses.into_iter().map(|c| c.text).collect::<Vec<_>>().join(" "));
+                }
+            } else if plain && !capture && mutable && (coerced.is_some() || direct == Some(Some(false)) && issue.is_some()) {
                 mutable = false;
                 call_titles.insert(
                     id,
@@ -3653,7 +3713,7 @@ fn finalize_arrow_event_and_notes<'b>(
                     let call=if mutable {call} else {reg.format_use(call,src).unwrap_or(call)};
                     let args: BTreeSet<_> = recs.iter().flat_map(|r| &r.operand_of)
                         .filter_map(|(o,i)| (o.at == call).then_some(*i)).collect();
-                    let arg = (args.len() == 1).then(|| *args.first().unwrap()).or_else(|| reg.single_argument(call));
+                    let arg = coerced.or_else(|| (args.len() == 1).then(|| *args.first().unwrap())).or_else(|| reg.single_argument(call));
                     Some((P::PassedByRef { mutable, callee: point(call), arg }, call))
                 };
                 if let Some((p, at)) = pred {

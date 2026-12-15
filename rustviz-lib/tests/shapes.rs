@@ -318,7 +318,7 @@ const SHAPE_TOOLTIPS: &[ShapeExpect] = &[
     // exists on the panic arm, unlike an earlier binding whose value moved.
     ShapeExpect {
         name: "cxrt1_f3_unbound_panic",
-        must_contain: &["this arm never reaches the end of the conditional", "each arm that reaches the end of the conditional produces a value"],
+        must_contain: &["this arm never reaches the end of the conditional", "holds the chosen arm's value"],
         must_not_contain: &["each arm produces a value"],
     },
     // str8 (CR50): "later" means CFG execution order, not source row order.

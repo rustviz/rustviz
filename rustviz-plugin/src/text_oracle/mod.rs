@@ -7,6 +7,7 @@ mod surface;
 pub(crate) use surface::Forks;
 mod witness;
 include!("claims.rs");
+pub(crate) use obligations::relations;
 
 pub(crate) struct Checker<'a>(BTreeMap<u32, paths::Graph<'a>>);
 impl<'a> Checker<'a> {

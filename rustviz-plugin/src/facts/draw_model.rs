@@ -5764,6 +5764,10 @@ pub(crate) struct BodyModel {
     /// providing a mutable reference to the element's referent.
     #[serde(skip)]
     pub shared_vectors: BTreeSet<rustc_middle::mir::Local>,
+    /// Vec of pairs of references with different access. The index
+    /// identifies the shared component, independently of any input loan.
+    #[serde(skip)]
+    pub mixed_pairs: BTreeMap<rustc_middle::mir::Local, usize>,
     /// An explicit PlaceMention in MIR reads no data. Label the visualizer’s use marker accordingly.
     #[serde(skip)]
     pub mentions: BTreeMap<Location, rustc_middle::mir::Local>,

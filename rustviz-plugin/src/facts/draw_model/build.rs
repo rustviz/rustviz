@@ -6296,6 +6296,18 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             (tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
                 && args.type_at(0).ref_mutability() == Some(rustc_middle::mir::Mutability::Not)).then_some(local)
         }).collect(),
+        mixed_pairs: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
+            use rustc_middle::mir::Mutability::{Mut, Not};
+            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
+            if !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) { return None; }
+            let rustc_middle::ty::Tuple(pair) = args.type_at(0).kind() else { return None };
+            if pair.len() != 2 { return None; }
+            match (pair[0].ref_mutability()?, pair[1].ref_mutability()?) {
+                (Not, Mut) => Some((local, 0)),
+                (Mut, Not) => Some((local, 1)),
+                _ => None,
+            }
+        }).collect(),
         mentions: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| {
             data.statements.iter().enumerate().filter_map(move |(statement_index, stmt)| {
                 let StatementKind::PlaceMention(place) = &stmt.kind else { return None };

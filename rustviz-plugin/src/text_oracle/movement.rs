@@ -160,7 +160,7 @@ fn produced(g: &Graph<'_>, at: Loc, l: u32, name: &str) -> Option<()> {
 // Follow the argument back to the actual array store. This projection
 // is specific to the pinned toolchain. Neither a user macro nor the
 // repeat form has this proof.
-fn vector_array(g: &Graph<'_>, at: Loc) -> Option<Loc> {
+pub(super) fn vector_array(g: &Graph<'_>, at: Loc) -> Option<Loc> {
     let m = &g.b.mir;
     let moved = |s: &Step| {
         let [i] = s.inputs.as_slice() else {

@@ -1229,6 +1229,7 @@ fn attach_column_returns_and_release_notes(
             };
             let entry = at.entry((cc.lane_at(&path.leg, path.row), path.row)).or_default();
             if !entry.events.contains(&"tied_input") { entry.events.push("tied_input"); }
+            let meta = LineMeta { signature_note: true, ..meta };
             entry.add_line_meta(line, Some({ let (x, y) = body.model.exec_key(path.at); (x, y, 0) }), meta);
             entry.at.insert(path.at);
             // (Task A: the place's own observation where this return
@@ -1762,7 +1763,12 @@ fn attach_column_writes_and_owner_notes(
         // the reference it came through. Only name the actual writer.
         let writer_only=lenders.len()==1 && (body.item_constructors.get(&write.local).is_some_and(|a|body.flow.local_iter.contains(a))
             || body.flow.repointed(&body.model,write.local,own.place.local,write.site.at));
-        let text = if writer_only {
+        let target = write.target_local.filter(|l| write.update && !write.through_stored_reference && write.whole_referent
+            && lenders.len() > 1 && lenders.contains_key(&PlaceId::local(*l)));
+        if target.is_some_and(|l| own.place != PlaceId::local(l)) { continue; }
+        let text = if target.is_some() {
+            format!("{r} points to {n}. This write through {r} updates {n}")
+        } else if writer_only {
             if write.update {format!("The value at {place_html} is modified through {r}")}else{assignment}
         } else if lenders.len() > 1 {
             if rap.is_ref() && label == *rap.name() { continue; }
@@ -2002,7 +2008,6 @@ fn attach_column_constructions_forks_and_folds(
         let arms: Vec<(Leg, bool)> = branch.arms.iter().map(|a| (arm_lane(&parent, key, a.index), a.leaves_branch())).collect();
         // (Only where every arm's lane starts below the switch.)
         if arms.iter().any(|(lane, _)| at.keys().any(|(l, r)| l == lane && *r <= fork)) { continue; }
-        let leaves = arms.iter().any(|(_, l)| *l);
         let entry = at.entry((parent.clone(), fork)).or_default();
         let fork_site = body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some((*key).clone()), role: "fork", point: None },
             &crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: Leg::default() });
@@ -2018,7 +2023,9 @@ fn attach_column_constructions_forks_and_folds(
         } else {
             Some(crate::svg_generator::hover_messages::staged_binding_when(rap.name(), pattern, sb.init))
         };
-        entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), when.as_deref(), leaves), None);
+        let simple_branch = pattern.is_none() && projected.iter().all(|p| p.projection.is_empty())
+            && matches!(sb.init, crate::facts::draw_model::LetInit::Branch);
+        entry.add_line(crate::svg_generator::hover_messages::staged_fork(rap.name(), when.as_deref(), simple_branch), None);
         if entry.mark.is_none() { entry.mark = Some((false, (*key).clone())); }
         staged_forks.push(((*key).clone(), parent, fork, when, arms));
     }
@@ -2351,6 +2358,7 @@ fn emit_lane_span_segments(
     let drawn_spans = &mut cs.drawn_spans;
     let arm_segments = &mut cs.arm_segments;
     let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
+    let kind_of_arm = arm_kind(body, arm.map(|(a, _)| a.branch));
     let ends_at = |at: &BTreeMap<(Leg, usize), DotEntry>, lane: &Leg, row: usize| cc.ends_at(at, lane, row);
     let lane_of_cell = |leg: &Leg, row: usize| cc.lane_at(leg, row);
     let PreparedLaneSpans {
@@ -2568,7 +2576,7 @@ fn emit_lane_span_segments(
                 // kind, what it allows and what it can refer to; an
                 // owner's, who keeps it borrowed on the stroke, sk1.)
                 let title = label.as_deref().map_or_else(&seg_title, |label| {
-                    let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                    let path = crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm);
                     // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
                     // why, or which part left, as its stroke does.)
                     // (OWN.C5: a closure's, what it captures, as its stroke does.)
@@ -2637,9 +2645,9 @@ fn emit_lane_span_segments(
                     });
                 let title = if let Some(title) = named_move { title } else { match label.as_deref() {
                     // (with the state the dot left, where it changed)
-                    Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label), &out_title()),
+                    Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label, kind_of_arm), &out_title()),
                     Some(label) => {
-                        let path = crate::svg_generator::hover_messages::state_arm_join(label);
+                        let path = crate::svg_generator::hover_messages::state_arm_join(label, kind_of_arm);
                         // (S2: not the binding's value or reference yet, before its `let` finishes:
                         // the arm's value, as its stroke says it.)
                         let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
@@ -2961,6 +2969,7 @@ fn draw_column_entry_and_exit_slants(
         let parent = lane_plan.parent.clone().unwrap_or_default();
         let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
         let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
+        let kind_of_arm = arm_kind(body, Some(arm.branch));
         let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row));
         // (lv1: an owner's slant into a labelled arm is drawn and titled in
         // the state the loans live on that path leave it in, as the fork
@@ -2990,7 +2999,7 @@ fn draw_column_entry_and_exit_slants(
             .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row));
         let title = if let Some(staged) = staged {
             match label.as_deref() {
-                Some(label) => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_split(label), &staged),
+                Some(label) => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm), &staged),
                 None => staged,
             }
         } else { label.as_deref().map_or_else(
@@ -2999,7 +3008,7 @@ fn draw_column_entry_and_exit_slants(
                 |state| fallback_permission_title(rap, state),
             ),
             |label| {
-                let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                let path = crate::svg_generator::hover_messages::state_arm_split(label, kind_of_arm);
                 // (sk1: a reference's slant says what its stroke says, with
                 // what the fork's reference refers to where the arm has no
                 // contents of its own yet.)
@@ -3419,7 +3428,7 @@ fn draw_column_fork_and_join_geometry(
                     }
                         // Single mode draws no hover underlines, so the
                         // stroke never points at "the underlined code".
-                        else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
+                        else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label, arm_kind(body, Some(**key))) };
                     let title=examples::gray(body, &rs.vd.state_table,place,noun(rap),&title).unwrap_or(title);
                     // Slanted in from the fork, out to the join, vertical on
                     // the arm's column between.
@@ -6413,4 +6422,9 @@ fn finalize_dots_and_render_arrows(
             r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
     }
     (bottom.max(painted.ceil() as i64), right)
+}
+
+fn arm_kind(body: &super::SingleBody, branch: Option<crate::facts::draw_model::BranchId>) -> crate::svg_generator::hover_messages::ArmKind {
+    use crate::svg_generator::hover_messages::ArmKind;
+    if branch.is_some_and(|id| body.match_branches.contains(&id)) { ArmKind::Match } else { ArmKind::Conditional }
 }

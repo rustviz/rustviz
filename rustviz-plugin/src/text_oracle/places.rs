@@ -137,7 +137,13 @@ pub(super) fn replacement(
     let (runtime, flag) = before.elaborated?;
     let lead = format!("{slot} acquires ownership of a new resource");
     if flag {
-        if text!=format!("{lead}. Its previous resource is dropped here if it still holds it. Rust tracks this with a runtime drop flag") {return None}
+        if text
+            != format!(
+                "{lead}. Its previous resource is dropped here if it still holds it. Rust tracks this with a runtime drop flag"
+            )
+        {
+            return None;
+        }
     } else {
         if text != format!("{lead}; its previous resource is dropped") {
             return None;
@@ -162,4 +168,75 @@ pub(super) fn replacement(
         fmt(at),
         step.stmt
     ))
+}
+
+/// A folded replacement with separate operand and store occurrences.
+/// Check the drop of the exact previous value, and the incoming value
+/// crossing that drop in a fresh unnamed local. Without both proofs
+/// the whole explanation remains unverified.
+pub(super) fn incoming(
+    g: &Graph<'_>,
+    c: &Claim,
+    r: &surface::Record,
+    slot: &str,
+    text: &str,
+    at: Loc,
+) -> Option<String> {
+    let m = &g.b.mir;
+    let mut points = Vec::new();
+    for claim in &r.claims {
+        let observations = witness::parse(&claim.witness)?;
+        let [o] = observations.as_slice() else {
+            return None;
+        };
+        let p = o.start.at;
+        if o.start.phase != Phase::AfterNormal
+            || o.start.via.is_some()
+            || !g.valid(o)
+            || claim.marks != [format!("Operand({})", fmt(p))]
+        {
+            return None;
+        }
+        points.push(p);
+    }
+    let root = c.subject.binding;
+    let target = |p: Loc| installs(&m.steps[&p], root, "Store", &c.subject.fields);
+    let (src, dst) = match (target(points[0]), target(points[1])) {
+        (true, false) => (points[1], points[0]),
+        (false, true) => (points[0], points[1]),
+        _ => return None,
+    };
+    let tmp = operand(&m.steps[&src], "Store")?;
+    let [input] = m.steps[&dst].inputs.as_slice() else {
+        return None;
+    };
+    let (drop, edges) = &g.edges[&src.0];
+    if tmp <= m.args
+        || m.bindings.contains_key(&tmp)
+        || m.exposed.contains_key(&tmp)
+        || *drop != (src.0, src.1 + 1)
+        || edges.as_slice() != [dst]
+        || input.local != tmp
+        || input.mode != "move"
+        || input.path != "_"
+        || m.steps[&dst].operation != "use"
+        || !fam1::reaches(g, 0, src.0, None)
+        || m.steps[drop].operands.iter().any(|(v, _, _)| *v == tmp)
+    {
+        return None;
+    }
+    let previous = replacement(g, c, dst, text, slot)?;
+    if at == dst {
+        Some(previous)
+    } else if at == src {
+        Some(format!(
+            "{} {} -> {} {} via _{tmp}",
+            fmt(src),
+            m.steps[&src].stmt,
+            fmt(dst),
+            m.steps[&dst].stmt
+        ))
+    } else {
+        None
+    }
 }

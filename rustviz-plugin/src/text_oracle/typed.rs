@@ -55,12 +55,14 @@ pub struct Input {
 pub struct Step {
     pub format_macro: Option<String>,
     pub direct_ref: bool,
+    pub frozen_ref: bool,
     pub tuple: bool,
     pub product: bool,
     pub slice_iter: bool,
     pub iterator_next: bool,
     pub for_next: bool,
     pub method: bool,
+    pub auto_receiver: bool,
     pub local_call: Option<u32>,
     pub string_deref: bool,
     pub constructor: Option<String>,
@@ -216,9 +218,11 @@ impl Mir {
                     }
                     "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
+                    "AUTO_RECEIVER" => s.auto_receiver = true,
                     "TUPLE" => s.tuple = true,
                     "PRODUCT" => s.product = true,
                     "DIRECT_REF" => s.direct_ref = true,
+                    "FROZEN_REF" => s.frozen_ref = true,
                     "FORMAT" => s.format_macro = Some(rest(f)),
                     "ITER" => {
                         s.into_iter = Some(num(f.next().unwrap()));

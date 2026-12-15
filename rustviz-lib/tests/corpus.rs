@@ -898,7 +898,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // described as another Rc to the same value, not a copy (#373).
         must_contain: &[
             "Move from Rc::new to r",
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by r2",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by r2",
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "r2 is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             "r2 goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "r is passed to Rc::clone by shared reference. Rc::clone may read it",
@@ -1752,7 +1752,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // (bkfix3: Rc::clone only reads value; it never changes the RefCell's contents)
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by a",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by a",
             "borrow_mut borrows value immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)", // #203
             "value goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
             "a goes out of scope. Its resource is dropped (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc).",
@@ -7812,10 +7812,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "c is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "t is another Arc to the same value (Arc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "w is a Weak pointing to the same value (Rc::downgrade increases the weak count; nothing is copied)"
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by b",
-            "clone makes another Rc to the same value (nothing is copied), now owned by c",
-            "Arc::clone makes another Arc to the same value (nothing is copied), now owned by t",
-            "Rc::downgrade makes a Weak pointing to the same value (Rc's strong count is unchanged; nothing is copied), now owned by w",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by b",
+            "clone makes another Rc to the same value (the payload isn't copied), now owned by c",
+            "Arc::clone makes another Arc to the same value (the payload isn't copied), now owned by t",
+            "Rc::downgrade makes a Weak pointing to the same value (Rc's strong count is unchanged; the payload isn't copied), now owned by w",
         ],
         must_not_contain: &[
             "a goes out of scope. Its resource is dropped.",
@@ -7866,7 +7866,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from Maker to m",
             "r is another Rc to the same value",
             "t is another Rc to the same value",
-            "makes another Rc to the same value (nothing is copied), now owned by r",
+            "makes another Rc to the same value (the payload isn't copied), now owned by r",
         ],
     },
     TooltipExpect {
@@ -7886,9 +7886,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (CENSUS.STORE; INIT.R1): "m.shared is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "q is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "r is another Rc to the same value (Rc::clone increases the reference count; nothing is copied)"
-            "Rc::clone makes another Rc to the same value (nothing is copied), now owned by q",
-            "clone makes another Rc to the same value (nothing is copied), now owned by r",
-            "clone makes another Rc to the same value (nothing is copied), now owned by m.shared",
+            "Rc::clone makes another Rc to the same value (the payload isn't copied), now owned by q",
+            "clone makes another Rc to the same value (the payload isn't copied), now owned by r",
+            "clone makes another Rc to the same value (the payload isn't copied), now owned by m.shared",
         ],
         must_not_contain: &[
             "p.shared goes out of scope. Its resource is dropped.",
@@ -7911,8 +7911,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "w2 is another Weak pointing to the same value (Weak::clone increases the weak count; nothing is copied)"
             // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE,TRANSFER; INIT.R1,R2): "w3 is another Weak pointing to the same value (Weak::clone increases the weak count; nothing is copied)"
-            "clone makes another Weak pointing to the same value (nothing is copied), now owned by w2",
-            "Weak::clone makes another Weak pointing to the same value (nothing is copied), now owned by w3",
+            "clone makes another Weak pointing to the same value (the payload isn't copied), now owned by w2",
+            "Weak::clone makes another Weak pointing to the same value (the payload isn't copied), now owned by w3",
             "w2 goes out of scope. Its resource is dropped (a Weak doesn't keep the value alive).",
         ],
         must_not_contain: &[
@@ -11992,7 +11992,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/if_let_chain_else_borrows",
         must_contain: &[
             "During the condition, x may be immutably borrowed by a. If the condition fails, any binding of a ends and the else branch runs.",
-            "During the condition, y may be mutably borrowed by take. If the condition fails, the else branch runs. By then, y may have been changed by take.",
+            "During the condition, y may be mutably borrowed by take. If the condition fails, the else branch runs. take may already have written to y.",
         ],
         must_not_contain: &[
             // Borrowed, not moved or assigned.
@@ -12016,7 +12016,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_else_write_through",
         must_contain: &[
-            "During the condition, x may be mutably borrowed by a. If the condition fails, any binding of a ends and the else branch runs. By then, x may have been changed through a.",
+            "During the condition, x may be mutably borrowed by a. If the condition fails, any binding of a ends and the else branch runs. The condition may already have written to x through a.",
             // Nothing writes through `b` before `n > 0`.
             "During the condition, y may be mutably borrowed by b. If the condition fails, any binding of b ends and the else branch runs.",
         ],
@@ -19149,7 +19149,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the `if` never runs (#1004).
         name: "edition2024/irrefutable_iflet_inline_995",
         must_contain: &[
-            "(RustViz draws one pass through this loop, which may not run at all. The variables declared inside it are new on each pass.)",
+            "(RustViz shows one pass. The body runs at most once. Each pass gets fresh local variables.)",
             "Move from f to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1): "x goes out of scope. Its resource is dropped."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.C1,R1,R2): "g goes out of scope. Its resource is dropped."
@@ -20205,7 +20205,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // and h are still drawn at their scope ends, which say so: #1020.)
         name: "inline_exit_nested_1013",
         must_contain: &[
-            "(RustViz draws one pass through this loop, which may not run at all. The variables declared inside it are new on each pass.)",
+            "(RustViz shows one pass. The body runs at most once. Each pass gets fresh local variables.)",
             "Move from f to x",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1): "x goes out of scope. Its resource is dropped."
             "g goes out of scope. Its resource is dropped.",
@@ -20614,7 +20614,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // guard's events in its own arm only.
         must_contain: &[
             // agg2 (D82.3): stated at the join, from the test's MIR effects (`CondFall`)
-            "During the guard on line 5, v may be borrowed by push and len. If the guard on line 5 fails, matching goes on with the next pattern. By then, v may have been changed by push.",
+            "During the guard on line 5, v may be borrowed by push and len. If the guard on line 5 fails, matching goes on with the next pattern. push may already have written to v.",
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -21789,7 +21789,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // i32, to bump: "the value r points to", as r's other dots say.
         must_contain: &[
             // D57 (agg1): migrated; the fact is stated in current words; was "the value r points to may have been mutably borrowed: when the condition lends it to bump and then turns out false, the else branch runs. By then, the value r points to may have been changed by bump."
-            "If o matches Some(x): During the condition, the value r points to may be mutably borrowed by bump. If the condition fails, the else branch runs. By then, the value r points to may have been changed by bump.",
+            "If o matches Some(x): During the condition, the value r points to may be mutably borrowed by bump. If the condition fails, the else branch runs. bump may already have written to the value r points to.",
         ],
         must_not_contain: &[
             "the resource r points to",
@@ -26942,7 +26942,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Mutable borrow from f to pairs",
             "Immutable borrow from g to pairs",
-            "If pairs holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f",
+            "If the mutable borrow of f is still live through pairs, it ends here and stops restricting access",
             "If pairs holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3): "pairs holds a resource that mutably borrows f's resource (pairs isn't a reference itself)"
             "Immutable borrow from g to shared",
@@ -28059,7 +28059,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "u may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its ..."
             "The borrow checker can't prove that u holds a value here. This is where the paths that leave the loop meet",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "u acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned u (Rust tracks this with a runtime drop flag)."
-            "(RustViz draws one pass through this loop, which may not run at all.)",
+            "(RustViz shows one pass. The body runs at most once.)",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and p.name still holds its old resource, that resource is dropped when p.name is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource p.name still holds. If the branch that ran didn't move it, and execution reaches the end of p.name's scope with the resource still held, it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "p.name may have no value after the loop: a branch above may have moved it, and the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it or no branch above moved it, its resource is dropped when p.name goes out of scope."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "p.name goes out of scope. Its resource is dropped here only if the loop above assigned p.name or no branch above moved it (Rust tracks this with a runtime drop flag)."
@@ -29954,7 +29954,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "push stores a shared reference in refs (refs isn't a reference itself). While that reference is in use, the borrow checker keeps the mutable borrow of the `.0` of an element of b.0 live",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             // D57: the ending loan is the mutable one retained by v's shared reference.
-            "v's mutable borrow of the `.0` of an element of a.0 ends",
+            "The mutable borrow of the `.0` of an element of a.0 tracked through v ends. Each entry is a shared reference",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
             "After extend, empty holds a resource that can contain references (empty isn't a reference itself). The borrow checker keeps the shared borrow of the `.0` of an element of a.0 live while empty is in use",
             // D39/D57: R-required (left failing; agg1 class B, cluster STORE-PROJECTED (known_bugs))
@@ -31224,7 +31224,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // CR22 control: `0..n` may be empty.
     TooltipExpect {
         name: "param_range_loop_may_skip",
-        must_contain: &["(RustViz draws one pass through this loop, which may not run at all.)"],
+        must_contain: &["(RustViz shows one pass. The body runs at most once.)"],
         must_not_contain: &["it never runs a second"],
     },
     // CR22: `for _ in 0..1 { ..; break; }` (in_loop) and `while true { if c
@@ -37426,7 +37426,7 @@ fn is_end_qualifier(line: &str) -> bool {
         || line.ends_with(" held this borrow.")
         // (txfix15 C076: a holder that refers elsewhere, whose lifetime
         // still covers the loan.)
-        || line.contains(", but its one lifetime also covers this borrow, so the borrow ends with ") && line.ends_with(" last use here.")
+        || line.contains(". The lifetime of ") && line.contains(" also covers this borrow, which ends at ") && line.ends_with("'s last use here.")
 }
 
 /// Like `dots_with_tooltip`, for a dot that may share its event with
@@ -48896,6 +48896,11 @@ fn chain_reference_borrows_end_on_each_path() {
                 if definite == Some(lender) {
                     check_review_tip(&svg, &format!("r>{lender}@L{read}:arrow:static_die"),
                         &[&format!("r's shared borrow of {lender} ends"), &format!("no longer restricts access to {lender}")], &["If r holds"]);
+                } else if definite.is_some() {
+                    let end = if read == 14 { format!("On paths where this shared borrow of {lender} was made, it ends here") }
+                        else { format!("The shared borrow of {lender} ends") };
+                    check_review_tip(&svg, &format!("r>{lender}@L{read}:arrow:static_die"),
+                        &[&end, "tracked this loan through r", &format!("no longer restricts access to {lender}")], &["r could refer to it"]);
                 } else {
                     check_chain_release(&svg, "r", lender, read, false, false);
                 }
@@ -54378,6 +54383,10 @@ fn stored_call_result_keeps_each_input_loan_kind_1888() {
     }
     for (slot, kind, event) in [("p", "mutable", "mutable_die"), ("q", "shared", "static_die")] {
         let tip = tooltip_of_id(&svg, &format!("nested>{slot}@L71:arrow:{event}")).unwrap();
+        if slot == "p" {
+            assert_eq!(tip, "If the mutable borrow of the reference slot p is still live through nested, it ends here and stops restricting access. Each entry is a shared reference");
+            continue;
+        }
         assert_eq!(tip, format!("If nested holds a {kind} borrow affecting the reference slot {slot}, that borrow ends here. It no longer restricts access to the reference slot {slot}"));
     }
 }
@@ -54553,7 +54562,7 @@ fn extend_borrowing_a_field_inside_an_element_still_draws_the_holder_1888() {
     let call = tooltip_of_id(&svg, "p2.0@L60:dot:").unwrap();
     // (lfJ, K2/D23: z, which extend stores the reference in, keeps the
     // borrow, as the issue arrow says; was "borrowed by extend".)
-    assert!(call.contains("p2.0's value is mutably borrowed by z"), "{call}");
+    assert!(call.contains(&format!("A mutable borrow of {part} starts for z")), "{call}");
     // p2.1 can be written while z still holds the loan of p2.0[0].0.
     assert_owner_title("known_bugs/1632_extend_field_loan", "p2.1", 58, 62, Some("full_privilege"),
         "p2.1 holds a copyable value", "borrowed");
@@ -54570,7 +54579,7 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
         let tip = tooltip_of_id(&svg, "a.0@L5:dot:").unwrap();
         // (lfJ, K2/D23: v, which push stores the reference in, keeps the
         // borrow; was "borrowed by push".)
-        for clause in ["a.0's value is mutably borrowed by v", "a.0 can't be used while the borrow is live", "push stores the new reference in v"] {
+        for clause in ["A mutable borrow of the `.0` of an element of a.0 starts for v", "You can't use a.0 as a whole during the borrow", "push stores the new reference in v"] {
             assert!(tip.contains(clause), "{tip}");
         }
     }
@@ -54585,8 +54594,9 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
                 assert!(tip.contains(&format!("{word} borrow from field {field} of an element of {from} to {holder} (via {method})")), "{tip}");
                 assert!(!tip.contains(" as Some)"), "{tip}");
                 let dot = tooltip_of_id(&svg, &format!("{from}@L{row}:dot:")).unwrap();
-                let lend = if field == 0 { "immutably" } else { "mutably" };
-                assert!(dot.contains(&format!("{from}'s value is {lend} borrowed by {method}")), "{dot}");
+                let lend = if field == 0 { format!("{method} borrows the `.0` of an element of {from} immutably") }
+                    else { format!("A mutable borrow of the `.1` of an element of {from} starts for {method}") };
+                assert!(dot.contains(&lend), "{dot}");
                 if method == "push" {
                     assert!(dot.contains(&format!("Field {field} of the argument passed to push() receives a {kind} reference to {place}.0[0].{field}")), "{dot}");
                 }
@@ -60960,7 +60970,7 @@ fn issue_1954_failed_guard_describes_call_without_assuming_arity_or_receiver_mut
     check_review_tip(&svg, "f@L20:dot:",
         &["f may have been borrowed for this call", "takes a mutable reference as its receiver",
             "matching goes on with the next pattern"],
-        &["lends f to f", "for the call f()", "f may have been changed by f"]);
+        &["lends f to f", "for the call f()", "f may have been written to by f"]);
 }
 
 #[test]
@@ -65717,7 +65727,7 @@ fn single_t2_call_results_keep_their_target() {
         // (D17: "The value returned by String::from", the callee as written.)
         ("String::from>ip@L24:arrow:move", "The value returned by String::from is moved into the V6 payload of ip", "Move from String::from to ip"),
         ("Box::new>list@L25:arrow:move", "The value returned by Box::new is moved into field 1 of the Cons payload of list", "Move from Box::new to list"),
-        ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
+        ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (the payload isn't copied), now owned by b", "Move from Rc::clone to b"),
         ("f@L19:dot:", "The caller receives the value returned by f", "f's value is moved"),
         // (D21: a macro creates its value; it has no callee the student wrote.)
         ("v@L28:dot:", "v receives the value created by vec!", "returned by vec!"),
@@ -65762,7 +65772,7 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
         ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons payload of list", "Move from Box::new to list"),
         ("book/x07_cons_qualified", "Box::new>list@", "of the Cons payload of list", "Move from Box::new to list"),
         ("book/c6_01_enum_data", "String::from>loopback@L8:arrow:move", "moved into the V6 payload of loopback", "Move from String::from to loopback"),
-        ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (nothing is copied)", "Move from Rc::clone to b"),
+        ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (the payload isn't copied)", "Move from Rc::clone to b"),
         ("book/c8_10_format_macro", "s@L5:dot:", "s receives the value returned by format!", "moved"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -69941,7 +69951,7 @@ fn single_geof1_two_loans_into_one_holder_keep_their_kinds_1898() {
     // shared reference is made from it) is given back to a.0, not to a.
     let name = "known_bugs/projected_receiver_loans_1898";
     let svg = run_with_local_backend(name).timeline_panel_string();
-    check_review_tip(&svg, "v>a.0@L6:arrow:mutable_die", &["v's mutable borrow of the `.0` of an element of a.0 ends"], &[]);
+    check_review_tip(&svg, "v>a.0@L6:arrow:mutable_die", &["The mutable borrow of the `.0` of an element of a.0 tracked through v ends. Each entry is a shared reference"], &[]);
     assert!(rv_elements(&svg, "v>a@L6").is_empty() && rv_elements(&svg, "refs>b@L12").is_empty(), "releases go to a.0 and b.0");
     assert_eq!(geof1_keys(name, &svg, "borrow-kind-mismatch"), Vec::<String>::new());
     assert_eq!(geof1_keys(name, &svg, "return-without-lend"), Vec::<String>::new());
@@ -74013,7 +74023,7 @@ fn geow2_a_panic_arm_departs_with_its_drop_on_its_own_lane() {
 #[test]
 fn geow2_staged_arm_values_fork_at_the_switch() {
     let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
-    check_review_tip(&svg, "s@L3:dot:", &["s doesn't exist yet: each arm that reaches the end of the conditional produces a value, and s holds it after the branches join"],
+    check_review_tip(&svg, "s@L3:dot:", &["s doesn't exist yet. After the branches join, s holds the chosen arm's value"],
         &["owner", "acquires", "at L7"]);
     let legs = rv_elements_by_id(&svg, "s@L3-");
     for (row, text) in [("4", "this arm produces a value"), ("5", "this arm produces a value"),
@@ -74022,7 +74032,7 @@ fn geow2_staged_arm_values_fork_at_the_switch() {
     }
     check_review_tip(&svg, "s@L6:stop_bar", &["This branch stops here"], &[]);
     let svg = run_with_local_backend("book/c6_10_match_guard").timeline_panel_string();
-    check_review_tip(&svg, "msg@L3:dot:", &["msg doesn't exist yet: each arm produces a value, and msg holds it after the branches join"], &["owner"]);
+    check_review_tip(&svg, "msg@L3:dot:", &["msg doesn't exist yet. After the branches join, msg holds the chosen arm's value"], &["owner"]);
     for row in ["4", "5", "6"] {
         assert!(!rv_elements_by_id(&svg, &format!("msg@L3-{row}:line:full_privilege_uninit")).is_empty(), "msg's leg to L{row}");
     }
@@ -75433,9 +75443,9 @@ fn str3f_c006_multi_lender_hedge_restored() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tips = timeline_tooltips(&svg);
         let w = if within { "data within " } else { "" };
-        let hedge = if holder == "p4.text" {
-            // part(&s4, &t4) has two possible sources in borrowck.
-            format!("The borrow checker considers {l1} and {l2} possible sources for {holder}; neither stays borrowed through {holder} after this")
+        let hedge = if fixture == "outlives_bound_1125" {
+            // part returns a slice of its first argument. Both loans remain live.
+            format!("{holder} refers to data within {l1}. The borrow checker kept {l1} and {l2} borrowed through {holder} until here")
         } else {
             format!("{holder} can refer to {w}{l1} or {w}{l2}; neither stays borrowed through {holder} after this")
         };
@@ -77752,7 +77762,7 @@ fn txfix11_r45_c058_1823_o9_shared_ref_relies_on_mut_borrow() {
 fn txfix11_r45_c059_projected_array_into_iter_not_borrow_by_into_iter() {
     let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
     check_review_tip(&svg, "a.0@L20:dot:static_lend",
-        &["a.0's value is immutably borrowed by a reference in an array"],
+        &["A reference in an array borrows the `.0` of an element of a.0 immutably"],
         &["immutably borrowed by into_iter"]);
     assert!(rv_elements(&svg, "a.0@L20:call:").is_empty(),
         "must not emit pass_by_static_reference call icon for array-by-value into_iter");
@@ -78799,7 +78809,7 @@ fn txfix15_c076_region_only_holder_is_not_said_to_hold() {
     let tips = txfix15_tips("rv3_arrow_operand_provenance", "a@L28:dot");
     assert!(!tips.iter().any(|t| t.contains("pair.left held this borrow")), "{tips:#?}");
     cn2_pin("rv3_arrow_operand_provenance", "b@L28:dot",
-        &["pair.right refers to a, but its one lifetime also covers this borrow, so the borrow ends with pair.right's last use here"], &[]);
+        &["pair.right refers to a. The lifetime of pair.right also covers this borrow, which ends at pair.right's last use here"], &[]);
     // (intR48: txfix16's C012 fix (`not_carried`) rewrites this same end
     // first: q.inner.r was given &f at L56, and e stays borrowed only by q's
     // one lifetime, to q's last use here. Both rounds' sentences are true;
@@ -79850,7 +79860,7 @@ fn txfix23_caller_borrow_alternative() {
 fn txfix23_holder_still_refers_at_end() {
     let svg = run_with_local_backend("fork_release_marks_1884").timeline_panel_string();
     check_review_tip(&svg, "x@L19:dot",
-        &["r uses this borrow for the last time here"], &["its one lifetime also covers this borrow"]);
+        &["r uses this borrow for the last time here"], &["also covers this borrow"]);
 }
 
 // C059: `(Some(ref x), _) | (_, Some(ref x))` borrows a's part or b's.
@@ -80572,7 +80582,7 @@ fn r57k5_checked_join_keeps_the_skipped_referent() {
     assert!(!tip.contains(must_not_contain), "{tip}");
     assert!(tip.contains("c can refer to x or y"), "{tip}");
     let end = tooltip_of_id(&svg, "x@L12:dot").unwrap();
-    assert!(end.contains("c refers to y, but its one lifetime also covers this borrow"), "{end}");
+    assert!(end.contains("c refers to y. The lifetime of c also covers this borrow"), "{end}");
 }
 
 // In three, the store _0 = copy _2 is reached via the outer false
@@ -80834,7 +80844,7 @@ fn r57k2_b5a_stored_reference_overwritten_inside_the_stroke() {
 #[test]
 fn r57k2_f7_holder_read_later_through_a_borrow_of_it() {
     let svg = run_with_local_backend("closure_value_not_resource").timeline_panel_string();
-    check_review_tip(&svg, "f@L7:dot", &["f still holds this reference, and a borrow of f still in use can reach that reference through f"],
+    check_review_tip(&svg, "f@L7:dot", &["f still holds this reference. Borrowing f gives access to that reference, so the original borrow continues"],
         &["This is the last use of this value in f", "f stops using this reference"]);
     let svg = run_with_local_backend("rv3_issues/1627_closure_unique_capture_of_mut_ref").timeline_panel_string();
     forbid_on(&svg, "r@L8:dot", &["r was last used at L4"]);
@@ -81380,7 +81390,7 @@ fn fam1c_wording() {
     // The second assignment is indirect. The region can persist after
     // the slot no longer points at b.
     check("repoint_review", &["tracks this loan through this read of r", "no longer tracks the shared borrow of b through r"],
-        &["r refers to b, but its one lifetime also covers this borrow"]);
+        &["r refers to b. The lifetime of r also covers this borrow"]);
     check("borrow_ends_at_condition_exit_1525", &["If the loop's iterator is exhausted, the shared borrow of o ends"],
         &["If x3.is_empty() is false, the shared borrow of o ends"]);
     check("boxed_closure_drop_1107", &["By this write, p's borrow of w is already over"], &[]);

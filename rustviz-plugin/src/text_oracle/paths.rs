@@ -14,6 +14,8 @@ mod borrowing;
 mod range;
 #[path = "relations.rs"]
 mod relations;
+#[path = "companions.rs"]
+mod companions;
 #[path = "places.rs"]
 mod places;
 #[path = "epochs.rs"]
@@ -1124,6 +1126,16 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
     }
     if obs.is_empty() || c.marks.is_empty() {
         return Skip("unresolved mark");
+    }
+    if matches!(c.template.as_str(), "borrow.restriction" | "borrow.target" | "format.implicit"
+        | "init.source" | "init.second" | "binding.assignment" | "transfer.write" | "transfer.result"
+        | "format.retained" | "init.producer" | "binding.flag" | "borrow.source"
+        | "borrow.release" | "borrow.preserved" | "binding.read" | "binding.write"
+        | "binding.referent" | "binding.initial" | "binding.sharer" | "binding.restricted"
+        | "borrow.receiver" | "borrow.autoref" | "borrow.read" | "borrow.write"
+        | "borrow.projection" | "borrow.method" | "borrow.duration" | "transfer.payload"
+        | "binding.contents" | "binding.member" | "binding.destruction") {
+        return companions::judge(graph, c, obs, r, slot);
     }
     if matches!(c.template.as_str(), "borrow.issue" | "borrow.parameter" | "borrow.caller" | "borrow.type") {return borrowing::judge(graph,c,obs,r,slot)}
     if c.template.starts_with("binding.") {

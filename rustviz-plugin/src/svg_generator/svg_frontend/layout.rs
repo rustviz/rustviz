@@ -450,7 +450,7 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
             {
                 // The connector underlines nothing (#843).
                 let bevel_title = prev_seg.inactive_arm.as_deref()
-                    .map_or_else(|| seg_titles[wi].clone(), |arm| super::statement::serialize_plain(&hover_messages::state_inactive_arm_unlit(arm)));
+                    .map_or_else(|| seg_titles[wi].clone(), |arm| super::statement::serialize_plain(&hover_messages::state_inactive_arm_unlit(arm, hover_messages::ArmKind::Conditional)));
                 svg.push_str(&format!(
                     "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} data-underline=\"none\" style=\"stroke-dasharray: {};\"/>\n",
                     hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title,

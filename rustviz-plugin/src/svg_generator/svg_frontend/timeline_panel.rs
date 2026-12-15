@@ -3677,7 +3677,7 @@ fn render_generic_arrow(
             let given = ctx.arrows.call_titles.get(&id).cloned();
             let mut clauses = match given {
                 Some(g) => vec![super::statement::Clause::new(g)],
-                None => hover_messages::arrow_call_title_clauses(arrow, function, from_variable),
+                None => hover_messages::arrow_call_title_clauses(arrow, function, from_variable, false),
             };
             if let Some(note) = ctx.arrows.call_store_notes.get(&id).cloned() {
                 clauses.push(super::statement::Clause::new(note));

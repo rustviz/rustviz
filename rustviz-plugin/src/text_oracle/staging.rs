@@ -99,7 +99,7 @@ pub(super) fn proves(g: &Graph<'_>, c: &Claim, obs: &[Obs], label: &str) -> Opti
 // store or on a call's normal continuation. Walk back only over
 // unambiguous, straight-line edges and require the actual producer.
 // A common definition preceding a split is not an arm's value.
-fn producer(g: &Graph<'_>, start: Cut, l: u32) -> Option<Loc> {
+pub(super) fn producer(g: &Graph<'_>, start: Cut, l: u32) -> Option<Loc> {
     let m = &g.b.mir;
     if start.phase == Phase::AfterNormal && start.via.is_none() {
         return Some(start.at);

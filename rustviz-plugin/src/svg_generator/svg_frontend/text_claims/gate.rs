@@ -20,10 +20,13 @@ fn uncertain<'a>(
     {
         return None;
     }
+    // A skipped companion with a stricter span requirement is not
+    // evidence against the holder. A later move can be outside this
+    // stroke. Narrow only on a skipped primary identity check.
     let uncertain = |h| {
         claims
             .iter()
-            .any(|c| c["oracle"] == "skip" && checker.unstable(c, h))
+            .any(|c| c["template"] == template && c["oracle"] == "skip" && checker.unstable(c, h))
     };
     let text = record["text"].as_str()?;
     let slot = record["slots"][0]["text"].as_str()?;

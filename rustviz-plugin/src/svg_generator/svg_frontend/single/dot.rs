@@ -1754,6 +1754,17 @@ impl<'a> Ctx<'a> {
                         read
                     } else {from}
                 } else {from};
+                // On a row with several exits, a later test need
+                // not execute. Its dominating switch edge decides.
+                if let Some(leg) = self.body.required_arms.get(&at.block)
+                    .filter(|_| di.b.leg.is_empty() && self.body.exits.contains_key(&di.b.row)) {
+                    let same_row = Leg(leg.0.iter().filter(|(branch, _)|
+                        m.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(di.b.row))).cloned().collect());
+                    if let Some(q) = path_qualifier(self.body, &same_row) {
+                        ds.metas.resize(ds.metas.len().max(i + 1), LineMeta::default());
+                        ds.metas[i].qualifiers.push(q);
+                    }
+                }
                 FlowClaim::Copied {from:from.clone(), to:None, callee:None}
             } else if !copy {
                 let mut records = m.arrow_records.iter().filter(|r| r.at==Some(at) &&
@@ -3565,7 +3576,25 @@ impl<'a> Ctx<'a> {
             let shared_holder = mutable && holder.place().is_some_and(|p| !lend_loans.is_empty()
                 && lend_loans.iter().all(|&id| self.table.loan(self.body.function, id).is_some_and(|l|
                     l.holder_stores.iter().any(|s| s.place.id() == *p && s.kind == FactBorrowKind::Shared))));
-            lines.push(if shared_holder {
+            // A sibling field of the same array element can remain
+            // writable. Only the whole array and the selected field
+            // need this restriction.
+            let field = lend_loans.first().and_then(|&id| self.table.loan(self.body.function, id))
+                .and_then(|l| l.projected.as_ref()).filter(|p| p.base == *name
+                    && matches!(p.steps.as_slice(), [crate::facts::PlaceStep::Element, crate::facts::PlaceStep::Field(_), ..])
+                    && lend_loans.iter().all(|&id| self.table.loan(self.body.function, id)
+                        .is_some_and(|l| l.projected.as_ref() == Some(*p))));
+            lines.push(if let Some(field) = field {
+                let place = hm::projected_place_html(field);
+                let agent = hm::borrower_html(&by);
+                if shared_holder {
+                    format!("{agent} receives a shared reference based on a mutable borrow of {place}. You can't use {n} as a whole during the borrow")
+                } else if mutable {
+                    format!("A mutable borrow of {place} starts for {agent}. You can't use {n} as a whole during the borrow")
+                } else {
+                    format!("{agent} borrows {place} immutably. You can't change {n} as a whole during the borrow")
+                }
+            } else if shared_holder {
                 format!("{} receives a shared reference that relies on a mutable borrow of {n}; {n} can't be used while the borrow is live", hm::borrower_html(&by))
             } else if mutable {
                 hm::event_dot_mut_lend(name, &by, self.rap.holds_value())
@@ -3963,7 +3992,12 @@ impl<'a> Ctx<'a> {
                                 } else {
                                     line
                                 };
-                                push_meta(lines, metas, line, LineMeta { conditional_payload: self.rap.conditional_payload(), ..LineMeta::kind(kind) });
+                                let mut meta = LineMeta { conditional_payload: self.rap.conditional_payload(), ..LineMeta::kind(kind) };
+                                if !prepared && lend_loans.iter().any(|&k| self.body.cancelled_reservation(k)) {
+                                    let cond = format!("If {} runs", styled_name_html(c));
+                                    meta.qualifiers.push(PathQualifier::phrase(cond.clone(), cond, true));
+                                }
+                                push_meta(lines, metas, line, meta);
                                 point(metas.last_mut().unwrap());
                             }
                         }
@@ -4102,6 +4136,7 @@ impl<'a> Ctx<'a> {
                     };
                     let from = lenders.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(", ");
                     lines.push(if from.is_empty() { format!("Closure {n} captures a {how} reference") }
+                    else if lenders.len() > 1 { format!("Closure {n} captures separate {how} references to {from}") }
                     else { format!("Closure {n} captures a {how} reference to {from}") });
                 } else {
                     // (HOLD.R2, D28: a borrowed temporary, by its creator.)
@@ -4548,7 +4583,8 @@ impl<'a> Ctx<'a> {
                     // element of v" for `v.iter().next().unwrap()`: the
                     // loans' lenders, "a or v", name the vector, which the
                     // reference doesn't refer to.)
-                    let referents = (!earlier).then(|| super::reference_contents_at(self.place, &b.leg, b.row)).flatten().flatten()
+                    let contents = (!earlier).then(|| super::reference_contents_at(self.place, &b.leg, b.row)).flatten().flatten();
+                    let referents = contents
                         .map(|t| {
                             // (A bare caller target is named as the place it
                             // is, "the data behind s" for `*s`, `self.items`
@@ -4565,12 +4601,15 @@ impl<'a> Ctx<'a> {
                             }));
                             labels.into_iter().collect::<Vec<_>>()
                         })
-                        // (Only where a lender it lists names a place the
-                        // reference doesn't point to: a lender worded as a
-                        // dereference, "the data behind x", already names
-                        // what it points to.)
-                        .filter(|t| (t.len() == possible.len() || t.len() == 1 && self.returned_by(&self.body.component_returns)) && possible.iter().any(|p| !t.contains(p)
-                            && !p.starts_with(&crate::facts::place_wording::data_behind(""))))
+                        // A guard can overwrite a reference on all real
+                        // edges, and multiple loans can name the same
+                        // target. Don't promote a lender to a referent.
+                        .filter(|t| !t.is_empty() && t.len() <= possible.len()
+                            && (t.len() < possible.len() && self.rap.is_ref()
+                                && (t.len() > 1 || contents.is_some_and(|targets| targets.iter().all(|p| p.within || p.element)))
+                                || (t.len() == possible.len() || self.returned_by(&self.body.component_returns))
+                                    && possible.iter().any(|p| !t.contains(p)
+                                        && !p.starts_with(&crate::facts::place_wording::data_behind("")))))
                         .unwrap_or_else(|| possible.clone());
                     let subject = if earlier { format!("The earlier reference in {n}") } else if self.rap.is_ref() { n.clone() } else { format!("The reference in {n}") };
                     let call_field = info.is_some_and(|i| i.via_call.iter().any(|p|
@@ -4583,7 +4622,13 @@ impl<'a> Ctx<'a> {
                         let reference = if earlier && !installed { format!("the earlier reference in {n}") } else { n.clone() };
                         format!("The borrow checker considers {} possible sources for {reference}; {none} stays borrowed through {n} after this", possible.join(" and "))
                     } else if referents.len() < possible.len() {
-                        format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], possible.join(" and "))
+                        if referents.len() == 1 {
+                            format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], possible.join(" and "))
+                        } else {
+                            let others = possible.iter().filter(|p| !referents.contains(p)).cloned().collect::<Vec<_>>();
+                            let tracked = others.join(" and ");
+                            format!("{subject} can refer to {}. The borrow checker also tracks {tracked} through {n} until these loans end here", referents.join(" or "))
+                        }
                     } else {
                         format!("{subject} can refer to {}; {none} stays borrowed through {n} after this", referents.join(" or "))
                     };
@@ -4617,6 +4662,11 @@ impl<'a> Ctx<'a> {
                         // mutable borrow on some paths only, `if flag {
                         // Some(r) } else { Some(&s) }`: it relies on it on
                         // those paths.)
+                        LoanKind::Mutable if holder.place.id().projection.is_empty() && self.body.model.mixed_pairs.contains_key(&holder.place.id().local) => {
+                            let permissions = hm::pair_permissions(self.body.model.mixed_pairs[&holder.place.id().local]);
+                            let source = info.map_or(String::new(), |l| format!(" of {}", stored_lender_words(l)));
+                            (format!("The mutable borrow{source} tracked through {n} ends. {permissions}"), StmtKind::Plain)
+                        }
                         LoanKind::Mutable if self.body.model.shared_vectors.contains(&holder.place.id().local) => {
                             let source = self.table.loan(self.body.function, end.loan)
                                 .and_then(|l| l.lender_place.as_ref())
@@ -4763,8 +4813,15 @@ impl<'a> Ctx<'a> {
             // (r57k2 C387: a holder borrowed itself, `let g = || f();`
             // capturing f by reference: it doesn't stop; what borrows it
             // reads its reference later.)
-            EndReason::HolderStopsUsing if holder.lent_itself_after => push_end_plain(&mut end_lines,
-                format!("{n} still holds {what}, and a borrow of {n} still in use can reach that reference through {n}; the borrow continues.")),
+            EndReason::HolderStopsUsing if holder.lent_itself_after => {
+                let target = reference_contents_at(self.place, &b.leg, b.row).flatten()
+                    .map(|t| titles::reference_target_labels(t))
+                    .filter(|t| t.len() == 1 && !holder.reassigned_here)
+                    .and_then(|t| t.into_iter().next())
+                    .map_or(String::new(), |t| format!(" to {t}"));
+                push_end_plain(&mut end_lines,
+                    format!("{n} still holds {what}{target}. Borrowing {n} gives access to that reference, so the original borrow continues."));
+            }
             // The initial reference may have been replaced through
             // an alias. Report its continuing restriction below.
             EndReason::HolderStopsUsing if info.and_then(|i| i.issue)
@@ -6065,6 +6122,11 @@ impl<'a> Ctx<'a> {
                     emeta.qualifiers.push(q);
                 }
             }
+            if let Some(call) = info.filter(|i| i.two_phase && !end.reserved_only && end.path.is_none()
+                && self.body.cancelled_reservation(end.loan)).and_then(|i| i.to_call.as_ref()) {
+                let cond = format!("If {} runs", styled_name_html(call));
+                emeta.qualifiers.push(PathQualifier::phrase(cond.clone(), cond, true));
+            }
             // The loan comes from this exact end occurrence, never the
             // other loans which happen to be drawn on the same dot.
             if let (Some(reg), Some(l)) = (&self.body.claims, local) {
@@ -7137,6 +7199,24 @@ impl<'a> Ctx<'a> {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
                 } else {
                     push_meta(lines, metas, base, bare_scope());
+                }
+            }
+            // A while-let chain can bind a variable, then fail a
+            // later test before entering the loop body. Its break
+            // exit and condition-false exit are alternatives.
+            if local.is_some_and(|l| self.body.loop_notes.iter().any(|lp| lp.declared.contains(&l)
+                && lp.end == b.row && lp.at_most_once
+                && self.place.boundaries.iter().any(|init| init.row == lp.head && init.effects.contains(&Fx::Init))
+                && b.leg.0.iter().any(|(branch, arm)| {
+                    self.body.branches.get(branch).is_some_and(|(fork, _)| *fork == Some(lp.head))
+                        && self.place.boundaries.iter().any(|other| other.effects.contains(&Fx::ScopeEnd)
+                            && other.leg.0.iter().any(|(br, a)| br == branch && a != arm)
+                            && self.body.exits.get(&other.row).is_some_and(|e| e.contains(&Exit::BreakLoop)))
+                }))) {
+                metas.resize(lines.len(), LineMeta::default());
+                for meta in &mut metas[scope_lines_from..] {
+                    let q = format!("If the loop test fails after binding {n}");
+                    meta.qualifiers.push(PathQualifier::phrase(q.clone(), q, true));
                 }
             }
             // A moved value can still have an unconditional end of

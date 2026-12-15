@@ -195,13 +195,6 @@ impl Part {
         }
     }
 
-    /// The values it stands for, counting a nested aggregate's operands.
-    pub(crate) fn leaves(&self) -> usize {
-        match self {
-            Part::Nested { parts, .. } => parts.iter().map(Part::leaves).sum(),
-            _ => 1,
-        }
-    }
 }
 
 /// A binding initialized with a newly built aggregate: the store, what it

@@ -152,6 +152,9 @@ pub(crate) struct ReferenceWrite {
     pub reference: String,
     pub place: String,
     pub referent: Option<String>,
+    /// A definite whole local, from the slot contents at this store.
+    /// The loan set can also include a superseded loop item.
+    pub target_local: Option<Local>,
     /// The resolved place is reached through an incoming reference parameter.
     pub caller_referent: bool,
     /// The resolved place lies behind a nested incoming reference parameter
@@ -729,6 +732,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         }
         Some(ReferenceWrite { site: self.site(at, 0), inputs, local: written.local, column: written.column,
             reference, place, referent, caller_referent, caller_nested_ref, passed_as,
+            target_local: resolved.filter(|_| !indexed && !caller_referent).and_then(|p| p.as_local()),
             whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old,
             through_stored_reference: derefs >= 2 })
     }

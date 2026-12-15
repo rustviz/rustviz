@@ -277,6 +277,7 @@ impl Inventory {
         let mut ordinal = 0;
         let mut next_point = u32::MAX;
         let mut next_binding = u32::MAX / 2;
+        let mut next_relation = u32::MAX / 4;
         let forks = crate::text_oracle::Forks::new(&doc);
         for node in doc.descendants().filter(|n| n.is_element()) {
             let carrier = node.attribute("data-tooltip-text");
@@ -516,6 +517,7 @@ impl Inventory {
                     record["kind"] = json!(kind);
                     record["ordinal"] = json!(ordinal);
                     record["clause"] = json!(index);
+                    binding::companions(record, &mut next_relation);
                     checker.check_at(record, Some((&forks, node)));
                 }
                 let mut changes=Vec::new();

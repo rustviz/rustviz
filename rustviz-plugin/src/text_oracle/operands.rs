@@ -154,6 +154,11 @@ fn transfers<'tcx>(
             if matches!(k, BorrowKind::Shared | BorrowKind::Mut { kind: MutBorrowKind::Default }) {
                 writeln!(out, "DIRECT_REF {bb} {i}").unwrap();
             }
+            if matches!(k, BorrowKind::Shared) && tcx
+                .erase_and_anonymize_regions(p.ty(body, tcx).ty)
+                .is_freeze(tcx, body.typing_env(tcx)) {
+                writeln!(out, "FROZEN_REF {bb} {i}").unwrap();
+            }
             let mode = if matches!(k, BorrowKind::Mut { .. }) {
                 "mut"
             } else {
@@ -306,12 +311,13 @@ pub fn operands<'tcx>(
         body.arg_count,
         tcx.def_path_str(id)
     ), body, tcx);
+    let mut receivers = std::collections::HashMap::new();
     if matches!(
         tcx.def_kind(id),
         rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn
     ) {
         rustc_hir::intravisit::Visitor::visit_expr(
-            &mut Breaks(tcx, &mut p.0),
+            &mut Expressions(tcx, &mut p.0, &mut receivers),
             tcx.hir_body_owned_by(id).value,
         );
     }
@@ -663,8 +669,14 @@ pub fn operands<'tcx>(
         }
         if let TerminatorKind::Call { destination, func, .. } = term {
             let at = block.statements.len();
-            if func.const_fn_def().is_some_and(|(id,_)| tcx.opt_associated_item(id).is_some_and(|item| item.is_method())) {
-                writeln!(p.0,"METHOD {} {at}",bb.index()).unwrap();
+            if let Some((def, _)) = func.const_fn_def().filter(|(id, _)| {
+                tcx.opt_associated_item(*id).is_some_and(|item| item.is_method())
+            }) {
+                writeln!(p.0, "METHOD {} {at}", bb.index()).unwrap();
+                let span = block.terminator().source_info.span;
+                if receivers.get(&span) == Some(&Some(def)) {
+                    writeln!(p.0, "AUTO_RECEIVER {} {at}", bb.index()).unwrap();
+                }
             }
             let trace = block.terminator().source_info.span.macro_backtrace();
             for id in trace.filter_map(|e| e.macro_def_id) {
@@ -1087,10 +1099,22 @@ fn runtime_drops<'tcx>(
 
 // Record the compiler-resolved target of a value-producing break.
 // The printed line is a separate obligation, never a selector for a MIR path.
-struct Breaks<'a, 'tcx>(rustc_middle::ty::TyCtxt<'tcx>, &'a mut String);
-impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Breaks<'_, 'tcx> {
+// Record only compiler-inserted argument borrows. An associated
+// function invoked with an explicit &x is not an implicit borrow.
+type Receivers = std::collections::HashMap<rustc_span::Span, Option<rustc_hir::def_id::DefId>>;
+struct Expressions<'a, 'tcx>(rustc_middle::ty::TyCtxt<'tcx>, &'a mut String, &'a mut Receivers);
+impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Expressions<'_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx rustc_hir::Expr<'tcx>) {
         use rustc_hir::{ExprKind, Node};
+        if let ExprKind::MethodCall(_, receiver, _, _) = expr.kind {
+            use rustc_middle::ty::adjustment::{Adjust, AutoBorrow};
+            let results = self.0.typeck(expr.hir_id.owner.def_id);
+            let def = results.type_dependent_def_id(expr.hir_id).filter(|_| {
+                results.expr_adjustments(receiver).last().is_some_and(|adj|
+                    matches!(adj.kind, Adjust::Borrow(AutoBorrow::Ref(..))))
+            });
+            self.2.entry(expr.span).and_modify(|old| *old = None).or_insert(def);
+        }
         if let ExprKind::Break(dest, Some(value)) = expr.kind {
             if let Ok(id) = dest.target_id {
                 let kind = match self.0.hir_node(id) {
