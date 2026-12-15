@@ -2425,7 +2425,13 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // its written destination (`stored_keepers`): the holder role.
         let loan = recs.iter().filter_map(|r| r.loan).chain(match &id.slot {
             crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }).next();
-        let keepers: Vec<String> = if loan_kind.is_some() { stored_keepers(body, row, to, loan) } else { Vec::new() };
+        let keepers = if loan_kind.is_some() {
+            let calls = recs.iter().filter(|r| r.loan == loan).filter_map(|r| match &r.arrow {
+                Arrow::Borrow { holder, .. } => holder.call_at(),
+                _ => None,
+            }).collect::<BTreeSet<_>>();
+            stored_keepers(body, row, &calls, loan)
+        } else { Vec::new() };
         let kept_elsewhere = !keepers.is_empty() && t.as_ref().is_none_or(|t| !keepers.contains(t));
         let exempt = (status.starts_with("exempt:")
             || matches!(status.as_str(), "drawn" | "folded:self_call" | "folded:unit_return"))
@@ -2902,15 +2908,15 @@ fn param_arrival(&mut self, body: &SingleBody, panel: &dyn Fn(usize) -> Option<u
 /// signature (`rows.push(&row)`, `w.push(first(rx))`: `rows`, `w`), or
 /// what the reference it is stored through points to (`*el = &t1`: refs;
 /// `*q = &v`: z). Empty where the destination keeps it.
-fn stored_keepers(body: &SingleBody, row: usize, to: &str, loan: Option<usize>) -> Vec<String> {
-    // (Only the call this borrow goes to on its row: a later call that
-    // stores what holds the reference, `vr.push(r)`, is that call's.)
-    // (agg4: the store by the call this borrow goes to, `to`, where the loan
-    // is stored more than once; else the last, as before.)
-    let call = to.strip_suffix("()").map(|c| c.rsplit("::").next().unwrap_or(c));
-    if let Some((receiver, ..)) = loan.filter(|_| to.ends_with("()")).and_then(|l| body.model.stored_in_receiver.get(&l))
-        .and_then(|stores| stores.iter().find(|(_, callee, _)| Some(callee.as_str()) == call).or(stores.last())) {
-        return endpoint(receiver).into_iter().collect();
+fn stored_keepers(body: &SingleBody, row: usize, calls: &BTreeSet<Location>, loan: Option<usize>) -> Vec<String> {
+    // Prefer the receiver of the actual borrowing call. A distinct
+    // later call can store a returned reference in its own receiver.
+    if let Some(stores) = loan.and_then(|l| body.model.stored_in_receiver.get(&l)) {
+        let exact = stores.iter().any(|s| calls.contains(&s.at));
+        let keepers: BTreeSet<_> = stores.iter().filter(|s| if exact { calls.contains(&s.at) }
+            else { calls.iter().any(|&at| body.model.exec_order.strictly_can_reach(at, s.at)) })
+            .filter_map(|s| endpoint(&s.receiver)).collect();
+        if !keepers.is_empty() { return keepers.into_iter().collect(); }
     }
     let Some((_, targets)) = super::deref_store_targets(body, &body.model.arrow_records.iter().filter(|r| r.loan == loan && super::arrow_row(&r.arrow) == row).filter_map(|r| r.destination_place.clone()).collect::<Vec<_>>(), row) else { return Vec::new() };
     let mut out: Vec<String> = targets.iter().filter_map(|t| endpoint(&t.place.name)).collect();
@@ -2952,6 +2958,9 @@ fn transport_req(body: &SingleBody, transfer: &crate::facts::draw_model::transfe
     let source = super::typed_source(body, transfer, &|n: &str| n.to_owned()).unwrap_or_else(|| crate::expr_visitor_utils::display_text(&transfer.source));
     // (A destination's code spans, the `for` loop, are set in code font: no backticks in the text.)
     let destination = crate::expr_visitor_utils::display_text(&transfer.destination).replace('`', "");
+    let (source, destination) = if super::aggregate_successes(body, transfer).is_some() {
+        (super::successful_operand(&source), super::successful_operand(&destination))
+    } else { (source, destination) };
     req("CENSUS.STORE", "census:receipt", "transport_clause", &[transfer.how, &source, &destination])
 }
 

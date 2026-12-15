@@ -768,7 +768,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 After the reference is copied out of third, the shared borrow of v continues in third₂"
             // The None successor does not copy a reference out of third.
             // Its connector starts before the join's source row.
-            "Leaving None. v is the owner of the resource",
+            "End of the None arm. v is the owner of the resource",
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value"
             // One line for the end and the copy's borrow (#1450).
             // D39/D57: retired (Book pass list); optional (contract §2: route narration); the state after the join is stated: "L5 v's resource is no longer borrowed by third, but is still immutably borrowed by third₂; v is read-only while the borrow is live"
@@ -1266,8 +1266,8 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L9 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.STORE/CENSUS.TRANSFER/INIT.R1/INIT.R2/LEND.R1/LEND.R2/LEND.R3/REF.R1/REF.R2): "L9 Immutable borrow from string2 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use"
             // (bkfix2 2, D78: result's region holds both loans until L10, so each end is definite.)
-            "L10 The shared borrow of string1 ends. The borrow checker kept string1 borrowed because result could refer to it. This borrow no longer restricts access to string1",
-            "L10 The shared borrow of string2 ends. The borrow checker kept string2 borrowed because result could refer to it. This borrow no longer restricts access to string2",
+            "L10 The shared borrow of string1 ends. The borrow checker kept string1 borrowed while result was in use. This borrow no longer restricts access to string1",
+            "L10 The shared borrow of string2 ends. The borrow checker kept string2 borrowed while result was in use. This borrow no longer restricts access to string2",
             "L11 string2 goes out of scope. Its resource is dropped.",
             // (nrfix5 2)
             // (txfix18 C077: longest returns a `&str` into the strings' data.)

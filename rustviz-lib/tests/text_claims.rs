@@ -1354,3 +1354,6 @@ mod cov3c;
 
 #[path = "fixtures/text_claims/cov3d.rs"]
 mod cov3d;
+
+#[path = "fixtures/text_claims/cov3e.rs"]
+mod cov3e;

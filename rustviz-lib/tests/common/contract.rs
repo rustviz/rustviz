@@ -638,6 +638,10 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "end_path" => clauses_keeping(text, args).iter().any(|c| states("exact_path", args, c)
             && (states("released", &[], c) || states("still_borrowed", &[], c))),
         "exact_path" => clauses_keeping(text, args).iter().any(|c| {
+            if let Some(label) = c.strip_prefix("Start of the ").or_else(|| c.strip_prefix("End of the "))
+                .and_then(|s| s.trim_end_matches('.').strip_suffix(" arm").or_else(|| s.trim_end_matches('.').strip_suffix(" branch"))) {
+                return matches!(args, [only] if label == only || label == "wildcard" && *only == "_");
+            }
             if let Some(label) = c.strip_prefix("Entering ").or_else(|| c.strip_prefix("Leaving ")) {
                 return matches!(args, [only] if label == only || label.strip_suffix('.') == Some(only));
             }

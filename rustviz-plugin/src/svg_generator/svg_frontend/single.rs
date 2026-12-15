@@ -126,6 +126,13 @@ pub(crate) struct SingleBody {
     /// (a let-chain's else arm is entered from every failing test, also
     /// after the earlier tests' bindings moved a payload).
     pub before_arm: BTreeMap<(BranchId, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
+    /// Exclusive arm entries, for identifying which arm executed a call folded onto a join.
+    pub committed: Vec<(BranchId, usize, rustc_middle::mir::BasicBlock)>,
+    /// Calls to the compiler's Try::branch lang item.
+    pub try_calls: BTreeSet<Location>,
+    /// Standard Result::Err payloads, by MIR place. A user enum can
+    /// use the same spelling for an unrelated variant.
+    pub errors: BTreeSet<PlaceId>,
     /// lv1 item 5: the locations of the body's `SwitchInt` and `FalseEdge`
     /// terminators: an edge from one enters an arm (or a match's next
     /// test); an edge from any other terminator (a call's return) runs
@@ -1341,12 +1348,24 @@ pub(crate) fn boundary_hirs(
     out
 }
 
+const CHAIN_FAILURE: &str = "a test in the chain fails";
+
 /// The arm names of every branch of a body (`hover_messages`'s arm texts
 /// take them: "If", "Else", "If let", a match arm's pattern).
 pub(crate) fn arm_labels(
-    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts,
+    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts, compact: bool,
 ) -> BTreeMap<BranchId, Vec<String>> {
     use rustc_hir::{ExprKind, Node};
+    // A let-chain is a series of pattern tests, not a Rust expression
+    // that can sensibly be followed by "is false".
+    fn let_chain(test: &rustc_hir::Expr<'_>) -> bool {
+        match test.kind {
+            ExprKind::Let(..) => true,
+            ExprKind::Binary(op, a, b) if op.node == rustc_hir::BinOpKind::And =>
+                let_chain(a) || let_chain(b),
+            _ => false,
+        }
+    }
     let mut out = BTreeMap::new();
     for switch in &facts.switches {
         let Some(branch) = switch.branch else { continue };
@@ -1369,6 +1388,9 @@ pub(crate) fn arm_labels(
                 let literal = matches!(test.kind, ExprKind::Lit(lit) if matches!(lit.node, rustc_ast::LitKind::Bool(_)));
                 let second = if second == crate::svg_generator::data::NO_ELSE_ARM && literal {
                     format!("condition false: {}", crate::svg_generator::data::SKIPPED_BODY_CASE)
+                } else if compact && second == crate::svg_generator::data::NO_ELSE_ARM
+                    && let_chain(test) && matches!(test.kind, ExprKind::Binary(..)) {
+                    format!("condition false: {CHAIN_FAILURE}")
                 } else if second == crate::svg_generator::data::NO_ELSE_ARM && !cond.span.from_expansion() {
                     tcx.sess.source_map().span_to_snippet(cond.span).ok()
                         .map(|s| format!("condition false: `{}` is false", crate::utils::one_line(&s).replace('`', "&#96;")))
@@ -1492,7 +1514,7 @@ fn alternative_text(sm: &rustc_span::source_map::SourceMap, pattern: rustc_span:
 
 fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts) -> BTreeMap<BranchId, Vec<String>> {
     use rustc_hir::{ExprKind, LangItem, MatchSource, Node, PatKind};
-    let mut labels = arm_labels(tcx, facts);
+    let mut labels = arm_labels(tcx, facts, false);
     // (bkfix 14: a `?` is named by its column only where its line has
     // another `?`: "the early-return `?` at L2", else "at L2:C13".)
     let tries: BTreeSet<(usize, usize)> = facts.switches.iter().filter_map(|s| s.branch)
@@ -2893,7 +2915,7 @@ pub(crate) fn single_body<'tcx>(
         // join where the arms meet, never above the arms' rows.)
         branches: model.branch_rows.clone(),
         branch_hirs,
-        arm_labels: arm_labels(tcx, facts),
+        arm_labels: arm_labels(tcx, facts, true),
         iterator_items: facts.iterators.iter().flat_map(|i| &i.bindings)
             .filter(|b| body.local_decls[b.local].ty.is_ref())
             .map(|b| (b.local, b.loans.clone())).collect(),
@@ -2906,6 +2928,27 @@ pub(crate) fn single_body<'tcx>(
             .map(|(&bb, path)| (bb, crate::facts::draw_model::leg_label(path))).collect(),
         try_success: try_success(tcx, body, facts),
         before_arm: before_arm(body, facts),
+        errors: model.arrow_records.iter().filter_map(|r| {
+            use crate::facts::EndProjection::{Downcast, Field};
+            let place = r.source_place.as_ref()?;
+            let [Downcast(v), Field(0)] = place.projection.as_slice() else { return None };
+            let adt = body.local_decls[place.local].ty.ty_adt_def()?;
+            let variant = adt.variants().get(rustc_abi::VariantIdx::from_usize(*v))?;
+            (tcx.lang_items().result_err_variant() == Some(variant.def_id)).then(|| place.clone())
+        }).collect(),
+        // An incoming arm's transfer may be attached to a shared join
+        // dot. Only exclusive entry edges can identify it there.
+        committed: facts.switches.iter().filter_map(|s| {
+            let target = s.edge.successor;
+            let preds = &body.basic_blocks.predecessors()[target];
+            (preds.len() == 1 && preds[0] == s.edge.switch.block)
+                .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
+        }).collect(),
+        try_calls: body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
+            let rustc_middle::mir::TerminatorKind::Call { func, .. } = &data.terminator().kind else { return None };
+            let rustc_middle::ty::FnDef(def, _) = func.ty(&body.local_decls, tcx).kind() else { return None };
+            (tcx.lang_items().branch_fn() == Some(*def)).then_some(Location { block, statement_index: data.statements.len() })
+        }).collect(),
         switch_terminators: body.basic_blocks.iter_enumerated()
             .filter(|(_, data)| matches!(data.terminator().kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. } | rustc_middle::mir::TerminatorKind::FalseEdge { .. }))
             .map(|(block, data)| rustc_middle::mir::Location { block, statement_index: data.statements.len() }).collect(),
@@ -3313,7 +3356,7 @@ fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTree
         }
         dots[i].push_note_once(titles::DotNote::Loop(text));
         if lp.iterator_exhaustion {
-            dots[i].push_note_once(titles::DotNote::Loop("The loop ends when next() returns None.".to_owned()));
+            dots[i].push_note_once(titles::DotNote::Loop("If the iterator's next() returns None, the loop ends.".to_owned()));
         }
     }
 }
@@ -3617,6 +3660,7 @@ mod examples;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LineMeta {
+    loop_back: bool,
     /// Index into this body's MIR transfers, including margin receipts.
     transport: Option<usize>,
     conditional_payload: bool,
@@ -4233,6 +4277,7 @@ fn merge_single_dot_lines(
     note_tokens: &[String],
     dead: bool,
 ) -> (String, Vec<crate::svg_generator::svg_frontend::statement::Seg>) {
+    let loop_back = lines.iter().any(|(_, meta)| meta.loop_back);
     let mut items: Vec<(String, LineMeta)> = Vec::new();
     for (text, meta) in lines {
         let rendered = rendered_line(&text, &meta);
@@ -4295,7 +4340,13 @@ fn merge_single_dot_lines(
     }
     let multi = items.len() > 1;
     let mut stmts: Vec<Statement> = Vec::new();
-    if dead { stmts.push(Statement::plain("This path never runs. Rust's borrow checker still checks it. The following describes the checked path only.")); }
+    if dead {
+        stmts.push(Statement::plain(if loop_back {
+            "The loop can repeat. Only the exit here is unreachable. Rust still checks that exit."
+        } else {
+            "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only."
+        }));
+    }
     let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess(_));
     let push_notes = |stmts: &mut Vec<Statement>, filter: bool| {
         for note in notes.iter().filter(|n| qualifies(n) == filter) {
@@ -4821,7 +4872,13 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             None if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
                 format!("{} uses this borrow for the last time here on the paths where it holds it.", shown_holder(&h.name)),
             None if !proved(&h.id()) => {
-                let source = if let Some((call, input)) = body.flow.references.field_inputs.get(&h.id()) {
+                let source = if end.issued_on_some_paths && table.option_ref_copy(body.function, &h.id(), Some(row)).is_some() {
+                    let source = table.loan(body.function, end.loan)
+                        .and_then(|l| l.lender_place.as_ref())
+                        .and_then(|p| body.model.place_wording(p))
+                        .map_or(String::new(), |s| format!(" to {}", styled_name_html(s)));
+                    format!(" A branch can store a reference{source} in {} as Some.", shown_holder(&h.name))
+                } else if let Some((call, input)) = body.flow.references.field_inputs.get(&h.id()) {
                     format!(" {call} fills this field from its {} argument.", if *input == 0 { "first" } else { "second" })
                 } else {
                     body.flow.reference_source(&body.model, h.id().local, end.occurrence.at)
@@ -4869,6 +4926,10 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         }
         // (txfix8 item 3: its last read isn't the borrow's last use.)
         EndWhy::Held(h) if holder_points_elsewhere(body, end, &h.id(), row).is_some() && !holder_ever_held(end, &h.id()) => return None,
+        EndWhy::Held(h) if body.model.shared_vectors.contains(&h.id().local)
+            && body.model.stored_in_receiver.get(&end.loan).is_some_and(|stores|
+                stores.iter().any(|s| !s.straight && s.place == h.id())) =>
+            format!("The borrow checker ties this loan to {}'s lifetime even if execution skips the store.", shown_holder(&h.name)),
         EndWhy::Held(h) if table.loan(body.function, end.loan).is_some_and(|l|
             !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id()) && l.via_call.contains(&h.id())) =>
             format!("The borrow checker includes this loan among the possible sources of {}.", by_holder(&h.name)),
@@ -4922,6 +4983,17 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         // (D19: an operator is evaluated, its expression as written; it has no
         // method the student called.)
         EndWhy::CallReturns(_, Some(operator)) => format!("This borrow ends when {} has been evaluated.", with_code_spans(operator)),
+        // Do not merge an outer loan on one path with a different
+        // receiver loan on another just because both calls have the
+        // same label.
+        EndWhy::CallReturns(call, None) if end.path.is_some()
+            && body.model.ends.iter().any(|other| other.kind != end.kind && other.lender == end.lender
+                && other.why.iter().any(|w| matches!(w, EndWhy::CallReturns(c, None) if c == call))) => {
+            let kind = table.loan(body.function, end.loan)
+                .and_then(crate::svg_generator::hover_messages::loan_kind_word)
+                .map(|k| format!("{k} ")).unwrap_or_default();
+            format!("This {kind}borrow ends when {} returns.", styled_name_html(call))
+        }
         EndWhy::CallReturns(call, None) => format!("This borrow ends when {} returns.", styled_name_html(call)),
     })
 }
@@ -5619,6 +5691,44 @@ fn payload_move(source: &str, dest: &str) -> String {
     format!("Rust moves {source} into a temporary and stores a fresh mutable reborrow in {dest}. The data it points to stays in place")
 }
 
+// A successful first operand is insufficient for storing into an
+// aggregate that needs later Try::branch calls. Use the same typed
+// destination cut for the displayed operands and the receipt contract.
+pub(super) fn aggregate_successes<'a>(
+    body: &'a SingleBody,
+    transfer: &crate::facts::draw_model::transfers::Transfer,
+) -> Option<&'a [String]> {
+    if transfer.alternative || transfer.proof.destination_component.is_empty() { return None; }
+    let tests = body.try_success.get(&transfer.proof.final_at?)?;
+    (tests.len() > 1).then_some(tests)
+}
+
+// Only prose written by PlacePhrase is shortened. Keep the variant,
+// original input, field number and destination, including nested payloads.
+// The qualifier already names the required successful `?` operations.
+pub(super) fn successful_operand(phrase: &str) -> String {
+    let short = phrase.replace(" on the successful `?` path", "")
+        .replace(" payload of the value previously taken from ", " payload taken from ")
+        .replace(" of the argument passed to ", " in the argument to ");
+    if let Some((inner, outer)) = short.strip_suffix(" payload of the return value for the caller")
+        .and_then(|p| p.rsplit_once(" payload of the ")) {
+        return format!("{inner} in returned {outer}");
+    }
+    short
+}
+
+fn try_condition(tests: &[String]) -> PathQualifier {
+    if tests.len() > 1 {
+        let sites: Vec<_> = tests.iter().map(|s| s.trim_start_matches("successful `?` at ").to_owned()).collect();
+        let text = format!("If the `?`s at {} succeed", crate::svg_generator::svg_frontend::statement::and_list(&sites));
+        return PathQualifier::phrase(text.clone(), text, false);
+    }
+    let all: Vec<_> = tests.iter().map(|s| format!("the {}", s.trim_start_matches("successful "))).collect();
+    let verb = if tests.len() == 1 { "succeeds" } else { "succeed" };
+    let text = format!("If {} {verb}", crate::svg_generator::svg_frontend::statement::and_list(&all));
+    PathQualifier::phrase(text.clone(), text, false)
+}
+
 fn transfer_title_meta(
     body: &SingleBody,
     transfer: &crate::facts::draw_model::transfers::Transfer,
@@ -5905,6 +6015,36 @@ fn transfer_title_meta(
     // label of its own, `let ((Some(x), _) | (_, Some(x))) = t else { … }`:
     // it runs only where that alternative matches, as the source's own
     // line says (`with_move_condition`).)
+    if meta.qualifiers.is_empty() && !meta.depending_on_path && !transfer.alternative {
+        // The operand can be ready before a later ? short-circuits
+        // construction of the aggregate. Test the destination as well.
+        if transfer.how == "argument" && body.try_calls.contains(&transfer.at) {
+            if let Some(tests) = body.try_success.get(&transfer.at) {
+                meta.qualifiers.push(try_condition(tests));
+            }
+        } else if let Some(tests) = aggregate_successes(body, transfer) {
+            meta.qualifiers.push(try_condition(tests));
+            // Reading an operand and returning it in a nested field
+            // can describe the same move twice. Use identical wording
+            // for the two obligations so the mark can retain both tags
+            // on one statement. The component is at the final store,
+            // not at the intermediate extraction by Try::branch.
+            let also_moves = transfer.how == "return" && transfer.returned
+                && transfer.producer.is_some()
+                && body.model.transfers.iter().any(|t| t.how == "move" && t.returned
+                    && !t.staged && !t.alternative && !t.reference
+                    && t.producer == transfer.producer && t.proof.final_at == transfer.proof.final_at
+                    && t.proof.destination_component == transfer.proof.destination_component
+                    && t.source == transfer.source && t.destination == transfer.destination);
+            let short = if also_moves {
+                successful_operand(&format!("Move from {source} to {destination}"))
+            } else {
+                successful_operand(&base_text)
+            };
+            if let Some(first) = meta.clauses.first_mut() { first.text.clone_from(&short); }
+            return (short, meta);
+        }
+    }
     if meta.qualifiers.is_empty() && !meta.depending_on_path && alternative_move_at(body, transfer.at) {
         let text = format!("{base_text}, depending on which alternative of the pattern matches");
         if let Some(first) = meta.clauses.first_mut() { first.text.clone_from(&text); }
@@ -9529,7 +9669,7 @@ fn explain_vague(
     for maybe in [true, false] {
         let unnamed = crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), maybe);
         if title.contains(&unnamed) {
-            if let Some(named) = moved_part_title(body, table, place, rap, maybe) {
+            if let Some(named) = moved_part_title(body, table, place, rap, maybe, None) {
                 title = title.replacen(&unnamed, &named, 1);
             }
         }
@@ -9638,6 +9778,7 @@ fn moved_part_title(
     place: &crate::facts::draw_model::PlaceModel,
     rap: &ResourceAccessPoint,
     maybe: bool,
+    arm: Option<(&str, usize)>,
 ) -> Option<String> {
     use crate::svg_generator::hover_messages as hm;
     let col = place_column(body, place);
@@ -9680,7 +9821,7 @@ fn moved_part_title(
         }
     }
     if contents && table.is_box(body.function, col.places) {
-        return Some(hm::state_box_contents_moved(rap.name(), maybe, table.box_allocates(body.function, col.places)));
+        return arm.is_none().then(|| hm::state_box_contents_moved(rap.name(), maybe, table.box_allocates(body.function, col.places)));
     }
     let row = moves.first()?.2;
     if moves.iter().any(|m| m.2 != row) { return None; }
@@ -9698,6 +9839,23 @@ fn moved_part_title(
     // that matches: after the pattern, the part may have been moved, never
     // was, whatever path the stroke is on.)
     let maybe = maybe || alternative;
+    if let Some((label, start)) = arm {
+        // A single named payload transfer explains both the path and
+        // the restriction. Preserve separate origin notes for references.
+        let [(phrase, Some(dest), _, Some(src), (false, _))] = moves.as_slice() else { return None };
+        if maybe || before.is_some() || !src.projection.iter().any(|p| matches!(p, crate::facts::EndProjection::Downcast(_))) {
+            return None;
+        }
+        let path = hm::on_arm_path(label, styled_name_html);
+        let n = styled_name_html(rap.name());
+        // The exit can be several statements past the actual move.
+        // Keep its location unless the connector already starts there.
+        let when = if start == said_row { String::new() }
+            else { format!(" (L{})", crate::row_space::shown_line(said_row)) };
+        let part = if body.errors.contains(src) { "the error".to_owned() } else { phrase.to_html() };
+        let moved = format!("{path}, {part} moves to {dest}{when}");
+        return Some(format!("{moved}, so you can't use {n} as a whole"));
+    }
     let verb = if maybe { "may have been" } else { "was" };
     let items: Vec<String> = moves.iter().map(|(phrase, dest, _, source, (reference, noun))| {
         // (What the moved part referred to: the place's stored references
@@ -12324,11 +12482,14 @@ impl<'a> Ctx<'a> {
         let labels = self.body.arm_labels.get(&key)?;
         let mut causes = Vec::new();
         let mut moved_on = 0;
+        let mut chain = false;
         for arm in pb.arms.iter().filter(|a| a.leaves.is_empty()) {
             let raw_label = labels.get(arm.index)?;
             let label = hm::escape_tooltip_name(raw_label);
             // ("the X path", D71.3's words for an `if` with no `else`.)
             let the_path = hm::the_arm_path(raw_label, hm::escape_tooltip_name);
+            let chain_failure = crate::svg_generator::data::no_else_case(raw_label) == Some(CHAIN_FAILURE);
+            chain |= chain_failure;
             let on = |b: &&ModelBoundary| arm.legs.contains(&b.leg);
             // (A move on a branch nested in the arm happens on some of the
             // arm's paths only: no single cause for the arm, say less.)
@@ -12367,7 +12528,12 @@ impl<'a> Ctx<'a> {
                     .find(|b| b.at.is_some_and(|at| region.contains(&at.block))).map(|b| b.row)
             }).flatten();
             if let Some(row) = moved_before.filter(|_| !self.body.fieldless_arms.contains(&(key.clone(), arm.index))) {
-                causes.push(format!("on {the_path}, {n} may already have been partly moved out at L{}: some routes into this path run after that move", crate::row_space::shown_line(row)));
+                let line = crate::row_space::shown_line(row);
+                causes.push(if chain_failure {
+                    format!("rust checks for a partial move from {n} at L{line} even if a later test fails")
+                } else {
+                    format!("on {the_path}, {n} may already have been partly moved out at L{line}: some routes into this path run after that move")
+                });
             } else if !moves.is_empty() {
                 moved_on += 1;
                 causes.push(format!("on {the_path}, {}", moves.join(" and ")));
@@ -12388,8 +12554,10 @@ impl<'a> Ctx<'a> {
             }
         }
         (moved_on > 0 && causes.len() > moved_on).then(|| {
-            let mut text = causes.join("; ");
-            text.replace_range(..1, &text[..1].to_ascii_uppercase());
+            for cause in causes.iter_mut().take(if chain { usize::MAX } else { 1 }) {
+                cause.replace_range(..1, &cause[..1].to_ascii_uppercase());
+            }
+            let text = causes.join(if chain { ". " } else { "; " });
             format!("{text}. The borrow checker treats {n} as partly moved after the branches join, so {n} can't be used as a whole")
         })
     }
@@ -12641,7 +12809,7 @@ impl<'a> Ctx<'a> {
             let to: Vec<String> = cw.moved_to.iter().filter(|t| !t.starts_with('<') && *t != name).map(|t| styled_name_html(t)).collect();
             let to = if !to.is_empty() { format!(" to {}", and_list(&to)) }
                 else if cw.moved_to.iter().any(|t| t == name) { " into its own call".to_owned() } else { String::new() };
-            out.push(format!("{n} may have been moved: when {cond} moves {n}{to} and then turns out false, {then} after that move, so {n} can't be used {here}"));
+            out.push(format!("If {cond} fails, {then}. Rust checks for a possible move of {n}{to} during {cond}, so {n} can't be used {here}"));
         }
         if let Some((rhs, lenders)) = &cw.repoint {
             // (Where the false path goes on, the referents it can have, up

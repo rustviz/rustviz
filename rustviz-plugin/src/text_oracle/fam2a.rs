@@ -146,7 +146,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     {
         return Skip("index expression");
     }
-    query.temporary = t.starts_with("When this operand is evaluated, the value returned by ");
+    query.temporary = t.starts_with("At the store, the value returned by ");
     query.result_payload = t.starts_with("The Ok payload of ");
     query.indexed_label = t.contains("[_] is modified through");
     query.alternate_store =
@@ -184,7 +184,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     let literal = match &query.flow {
         Flow::Derived {relation,..} => match relation {
             fam2b::Relation::Reborrow(mutable)=>t.starts_with(&format!("{slot} receives a {} reborrow through the reference returned by ", if *mutable {"mutable"}else{"shared"})),
-            fam2b::Relation::Through=>t.starts_with("When this operand is evaluated, the value returned by ") && (t.contains(" is moved into the place assigned through the temporary reference returned by ") || t.contains(" moves into ")),
+            fam2b::Relation::Through=>t.starts_with("At the store, the value returned by ") && (t.contains(" is moved into the place assigned through the temporary reference returned by ") || t.contains(" moves into ")),
             fam2b::Relation::Wrapped=>t.contains(", Some containing the value returned by ") || t.ends_with("is moved out as part of the closure's return value"),
             fam2b::Relation::Success=>t.contains("the success value of `?` applied to the result of ") || t.starts_with("If the `?` succeeds, the output of applying `?` to ") && t.ends_with(" is moved into the return value for the caller"),
             fam2b::Relation::ShortCircuit(v)=>t.contains(&format!(", {v} if the expression short-circuits, otherwise the value returned by ")),
@@ -237,7 +237,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
             t.starts_with("Move from ")
                 || t.starts_with("Copy from ")
                 || t.contains(" receives the value ") && t.ends_with(" returns")
-                || t.starts_with("When this operand is evaluated, the value returned by ")
+                || t.starts_with("At the store, the value returned by ")
                 || (t.contains(" gets the block's value: ") || t.contains(" gets the loop's value: "))
                     && t.contains(", the value returned by ")
                 || t.ends_with("as the closure's return value")
@@ -263,7 +263,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         }
         Flow::WrittenThrough { .. } => {
             t.contains(" is modified through ")
-                || t.contains(" is assigned a new value through ")
+                || t.contains(" is assigned a new value through ") || t.starts_with("Assigning to ")
                 || t.contains(" is replaced through ")
         }
         Flow::Called { .. } => t == format!("{slot} is called here")

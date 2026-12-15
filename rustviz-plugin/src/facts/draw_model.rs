@@ -584,6 +584,10 @@ pub(crate) struct ArrowRecord {
     /// txfix19: the value reaches `destination_label`'s aggregate through
     /// a conversion (`bound as i32`), not as the copy itself.
     pub destination_converted: bool,
+    /// Numeric casts along the unique chain of unnamed MIR operands,
+    /// in execution order. Never infer a conversion from display types.
+    #[serde(skip)]
+    pub conversions: Vec<String>,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element). It may still be an entire displayed column;
     /// `BodyModel::source_is_part` compares their canonical identities.
@@ -733,6 +737,19 @@ pub(crate) struct ArrowRecord {
     pub to_places: Vec<PlaceId>,
     #[serde(skip)]
     pub destination_place: Option<PlaceId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ReceiverStore {
+    #[serde(serialize_with = "serialize_location")]
+    pub at: Location,
+    pub place: PlaceId,
+    pub receiver: String,
+    pub callee: String,
+    pub exact: bool,
+    /// Every normal continuation from the issue reaches this store
+    /// along a straight-line sequence of blocks.
+    pub straight: bool,
 }
 
 impl ArrowRecord {
@@ -1115,7 +1132,7 @@ fn numeric_cast(kind: &rustc_middle::mir::CastKind) -> bool {
 /// `Ok(bound as i32)`: `converted` is set, since what goes into the
 /// aggregate is the converted copy.
 fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
-    at: rustc_middle::mir::Location, converted: &mut bool) -> Option<place_wording::PlacePhrase> {
+    at: rustc_middle::mir::Location, converted: &mut Vec<String>) -> Option<place_wording::PlacePhrase> {
     if is_macro_expansion(body.source_info(at).span) { return None; }
     let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
     let mut store = at;
@@ -1188,7 +1205,7 @@ fn aggregate_destination_phrase<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, fact
             return transfer_census::written_macro(expansion).filter(|_| call.contains(diverging) && call.contains(operand)).map(place_wording::PlacePhrase::code);
         };
         if consumers.next().is_some() { return None; }
-        if matches!(next.1, Rvalue::Cast(..)) { *converted = true; }
+        if let Rvalue::Cast(_, _, ty) = next.1 { converted.push(ty.to_string()); }
         assign = next.clone();
         store = next_at;
     }
@@ -5742,7 +5759,14 @@ pub(crate) struct BodyModel {
     /// stores it again, in out): one map entry per loan lost the first.
     /// The flag: the receiver gets the argument's own value (txfix27
     /// C077), not a reference the callee made from it.
-    pub stored_in_receiver: BTreeMap<usize, Vec<(String, String, bool)>>,
+    pub stored_in_receiver: BTreeMap<usize, Vec<ReceiverStore>>,
+    /// A vector of shared references can extend a mutable loan without
+    /// providing a mutable reference to the element's referent.
+    #[serde(skip)]
+    pub shared_vectors: BTreeSet<rustc_middle::mir::Local>,
+    /// An explicit PlaceMention in MIR reads no data. Label the visualizer’s use marker accordingly.
+    #[serde(skip)]
+    pub mentions: BTreeMap<Location, rustc_middle::mir::Local>,
     /// Loans whose reference is stored through another reference, and
     /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
     /// element of refs).

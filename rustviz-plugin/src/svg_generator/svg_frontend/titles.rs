@@ -161,13 +161,21 @@ pub(crate) fn has_partial_move(cell: &Cell) -> bool {
 /// Labels are presentation of the model's complete typed target set. Region
 /// occupancy never supplies a missing target, including for call results.
 pub(crate) fn reference_target_labels(targets: &[crate::facts::draw_model::ReferenceTarget]) -> BTreeSet<String> {
+    // Two routes to one MIR place do not imply two referents.
+    // Prefer a common reborrow description only when every route agrees.
     targets.iter().map(|target| {
         let name = target.place.to_html();
         let name = if target.caller { format!("the caller's value (initially {name})") } else { name };
         let name = if target.element { format!("an element of {name}") }
             else if target.within { format!("data within {name}") } else { name };
-        target.reborrow.as_ref().map_or_else(|| name.clone(), |via|
-            format!("{name} (reborrowed through {})", via.to_html()))
+        let same = |other: &crate::facts::draw_model::ReferenceTarget|
+            other.place.id() == target.place.id() && other.caller == target.caller
+            && other.within == target.within && other.element == target.element && other.constant == target.constant;
+        match &target.reborrow {
+            Some(via) if targets.iter().all(|other| !same(other) || other.reborrow == target.reborrow) =>
+                format!("{name} (reborrowed through {})", via.to_html()),
+            _ => name,
+        }
     }).collect()
 }
 
@@ -971,7 +979,9 @@ pub(crate) fn owner_loan_title(
             if ambiguous {
                 let name = styled_name_html(name);
                 let holder = hover_messages::borrower_html(h_b);
-                format!(". The borrow checker keeps {name} borrowed while {holder} is in use because {holder} could refer to more than one place")
+                // A single input can itself carry several loans (e.g.
+                // Cell::get after set). The tracked origins count loans, not arguments.
+                format!(". The borrow checker keeps {name} borrowed while {holder} is in use because it tracks several loans through {holder}")
             } else {
                 hover_messages::state_kept_borrowed_by(name, h_b)
             }

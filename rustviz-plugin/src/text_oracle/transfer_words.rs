@@ -141,9 +141,14 @@ fn write(m: &Mir, q: &Query, s: &Step, t: &str) -> Option<()> {
     if path != "_*" || m.exposed.contains_key(&h) {
         return None;
     }
-    let (_, issue) = m.derived.iter().find(|(l, _)| *l == h)?;
+    // DERIVED requires a single definition outside any cycle. Do not
+    // take the first matching source through a reborrow or projection.
+    let (_, issue) = m
+        .derived
+        .iter()
+        .find(|(l, issue_loc)| *l == h && operand(&m.steps[issue_loc], "Store") == Some(h))?;
     let src = &m.steps[issue];
-    if !src.direct_ref || operand(src, "Store") != Some(h) {
+    if !src.direct_ref {
         return None;
     }
     let [arg] = src.inputs.as_slice() else {
@@ -157,8 +162,8 @@ fn write(m: &Mir, q: &Query, s: &Step, t: &str) -> Option<()> {
     };
     (t == format!("{place} is modified through {n} (at *{n})")
         || t == format!("{place}'s {noun} is modified through {n}")
-        || t == format!("*{n} is assigned a new value through {n}; this changes {place}'s {noun}")
-        || t == format!("*{n} is assigned a new value through {n}, changing {place}"))
+        || t == format!("Assigning to *{n} through {n} writes to {place}'s {noun}")
+        || t == format!("Assigning to *{n} through {n} writes to {place}"))
     .then_some(())
 }
 
@@ -180,7 +185,7 @@ fn derived(
     match (relation, at) {
         (Relation::Through, Some(p)) => {
             let (call, _) = t
-                .strip_prefix("When this operand is evaluated, the value returned by ")?
+                .strip_prefix("At the store, the value returned by ")?
                 .split_once(" moves into ")?;
             // The caller separately checks slice_destination.
             callee(m, p, call).then_some(())
@@ -287,8 +292,10 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
             if q.source == "_#1.0" && m.options.contains(&q.root) {
                 let dst = name(m, (*to)?)?;
                 let mode = if q.copying { "Copy" } else { "Move" };
-                return (call.is_none() && q.copying == m.bindings.get(&q.root)?.copy
-                    && t == format!("{mode} from the Some payload of {n} to {dst}")).then_some(());
+                return (call.is_none()
+                    && q.copying == m.bindings.get(&q.root)?.copy
+                    && t == format!("{mode} from the Some payload of {n} to {dst}"))
+                .then_some(());
             }
             let src = field(m, q.root, &q.source)?;
             if q.copying && t == format!("{src}'s value is copied") {
@@ -316,10 +323,14 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
             ..
         } => {
             let src = field(m, q.root, &q.source)?;
-            if !*copy && !*reborrow && q.source == "_" && obs.iter().all(|o| m.steps[&o.start.at].tuple)
+            if !*copy
+                && !*reborrow
+                && q.source == "_"
+                && obs.iter().all(|o| m.steps[&o.start.at].tuple)
                 && (t == format!("{src}'s value is moved to a tuple")
                     || m.bindings.get(&q.root).is_some_and(|b| b.resource)
-                        && t == format!("{src}'s resource is moved to a tuple")) {
+                        && t == format!("{src}'s resource is moved to a tuple"))
+            {
                 return Some(());
             }
             let dst = name(m, place.local)?;

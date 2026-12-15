@@ -7,6 +7,44 @@
 
 use super::*;
 
+// Walk a unique chain of direct installations back to the loan
+// being released. Each step must be a dereference of the previous
+// holder followed only by field projections. A row alone can't tell
+// us which value reached this use (reassignments, joins, loops).
+fn reborrowed_field(
+    vd: &VisualizationData,
+    body: &SingleBody,
+    holder: &PlaceId,
+    original: usize,
+) -> Option<String> {
+    use crate::facts::schema::EndProjection;
+    let mut current = holder.clone();
+    let mut seen = BTreeSet::new();
+    let mut tail = Vec::new();
+    let mut through: Option<&[usize]> = None;
+    while seen.insert(current.clone()) {
+        // A subsequent assignment to the parent reference does not
+        // change which loan was reborrowed when this field was taken.
+        let mut loans = vd.state_table.loans(body.function)
+            .filter(|(id, loan)| loan.direct_holders.contains(&current)
+                && through.is_none_or(|ids| ids.contains(id)));
+        let (id, loan) = loans.next()?;
+        if loans.next().is_some() || !loan.via_call.is_empty() { return None; }
+        let mut place = loan.lender_place.clone()?;
+        if id == original {
+            if tail.is_empty() { return None; }
+            place.projection.extend(tail);
+            return loan.place_phrase(&place).map(|p| p.to_html());
+        }
+        let [EndProjection::Deref, fields @ ..] = place.projection.as_slice() else { return None };
+        if !fields.iter().all(|p| matches!(p, EndProjection::Field(_))) { return None; }
+        tail.splice(0..0, fields.iter().cloned());
+        current = PlaceId::local(place.local);
+        through = Some(loan.made_through.as_slice());
+    }
+    None
+}
+
 // This override carries its own qualifier instead of using paths[id].
 const BRANCH_VALUE: &str = "On the path where it is the branch's value";
 
@@ -963,8 +1001,8 @@ fn resolve_arrow_dots_and_types<'b>(
                 let target = rec.and_then(|r| r.at).and_then(|at|
                     body.flow.slice_destination(&body.model, at, styled_name_html));
                 match target {
-                    Some(place) => format!("When this operand is evaluated, {value} moves into {place}"),
-                    None => format!("When this operand is evaluated, {value} is moved into the place assigned through the temporary reference returned by {}", styled_name_html(what)),
+                    Some(place) => format!("At the store, {value} moves into {place}"),
+                    None => format!("At the store, {value} is moved into the place assigned through the temporary reference returned by {}", styled_name_html(what)),
                 }
             } else {
                 format!("When this operand is evaluated, {value} is {how} into the temporary created by {}", styled_name_html(what))
@@ -2333,8 +2371,25 @@ fn build_release_event<'b>(
                     else { styled_name_html(&to.name()) };
                 let val = if of_ref_var || crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
                 let conditional = ends.iter().any(|e| e.issued_on_some_paths);
+                use crate::svg_generator::hover_messages::ReleaseLink;
+                let field = match (holder_places.as_slice(), info.lender_place.as_ref()) {
+                    ([h], Some(_)) if from.is_ref() && ends.len() == 1 && !conditional =>
+                        reborrowed_field(vd, body, h, ends[0].loan),
+                    _ => None,
+                };
+                let link = if let Some(field) = field {
+                    ReleaseLink::Field(field)
+                } else if !info.via_call.is_empty() {
+                    ReleaseLink::Call
+                } else if holder_places.iter().any(|p| vd.state_table.option_ref_copy(body.function, p, Some(ends[0].row)).is_some()) {
+                    ReleaseLink::Option
+                } else if from.is_ref() && ends.iter().all(|end| direct(end.loan)) {
+                    ReleaseLink::Direct
+                } else {
+                    ReleaseLink::Tracked
+                };
                 crate::svg_generator::hover_messages::possible_lender_end_title(
-                    &from_name, kind, &lender_html, val, conditional, downgraded_end, !info.via_call.is_empty())
+                    &from_name, kind, &lender_html, val, conditional, downgraded_end, link)
             });
         // (bkfix2 9: no "On this path" where the holder is
         // given a value only by this loan, `Message::Write(s)`
@@ -2378,6 +2433,14 @@ fn build_release_event<'b>(
             titles.insert(id, title);
         } else if let Some(title) = possible_title {
             titles.insert(id, title);
+        } else if !definite && info.runs && !of_ref_var && !behind && info.kind == FactBorrowKind::Mut
+            && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p)))
+            && (shared_only_from || !holder_places.is_empty() && holder_places.iter()
+                .all(|p| p.projection.is_empty() && body.model.shared_vectors.contains(&p.local))) {
+            let h = styled_name_html(&from_name);
+            let l = styled_name_html(&to.name());
+            let value = if crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
+            titles.insert(id, format!("If {h} holds a shared reference backed by the mutable borrow of {l}, that borrow ends here. It no longer restricts access to {l}. Ending the borrow doesn't move the {value}"));
         } else if info.projected.is_none() && !behind && !of_ref_var && !part_lend
             // Distinct issues for the same lender still prove the
             // lender. A loop or a conditional overwrite can instead
@@ -2593,7 +2656,17 @@ fn build_arrow_override_title<'b>(
         .then(|| recs.iter().find_map(|r| r.destination_label.clone().map(|l| (l, recs.iter().any(|r| r.destination_converted))))).flatten();
     let array_copy = matches!(ev, GivenArrow::Copy { .. }).then(|| recs.iter()
         .find_map(|r| body.array_copies.get(&(r.at.clone()?, to_name.clone())))).flatten();
-    if let Some(title) = array_copy {
+    // The source read is a copy. The receiving operand is the
+    // converted value, including for a cast into the return place.
+    let conversions = recs.first().map(|r| &r.conversions)
+        .filter(|c| !c.is_empty() && recs.iter().all(|r| &r.conversions == *c && r.destination_label.is_none()));
+    if let (Some(types), GivenArrow::Copy { .. }) = (conversions, ev) {
+        let src = recs[0].place_words.as_ref().or(named_phrase.as_ref())
+            .map_or_else(|| styled_name_html(&from_name), PlacePhrase::to_html);
+        let ty = types.iter().map(|t| styled_name_html(t)).collect::<Vec<_>>().join(", then to ");
+        let dest = if to_ep.is_caller() { "The caller".to_owned() } else { styled_name_html(to_name) };
+        titles.insert(id, format!("{dest} receives a copy of {src} converted to {ty}"));
+    } else if let Some(title) = array_copy {
         titles.insert(id, title.clone());
     } else if let (Some(wrapper), GivenArrow::Move { .. } | GivenArrow::Copy { .. }, true, false, false) = (&wrapped_in, &ev, from_fn && to_fn && destination_part.is_none(), unique, staged) {
         let (_, to_ty) = ev.endpoints();

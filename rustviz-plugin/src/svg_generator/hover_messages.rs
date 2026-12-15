@@ -1350,7 +1350,7 @@ pub fn event_dot_copyable_assign(my_name: &String) -> String {
     format!("{0} is assigned a new value", styled_name_html(my_name))
 }
 
-/// A MIR store through a reference changes the referent, not its holder.
+/// A store targets the referent. The assigned value can equal the old one.
 pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::ReferenceWrite, conditional: bool) -> String {
     let place = styled_name_html(&write.place);
     let reference = styled_name_html(&write.reference);
@@ -1361,9 +1361,10 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
         format!("{} is modified through {reference} (at {place})",
             target.unwrap_or_else(|| format!("The value at {place}")))
     } else {
-        let target = target.filter(|_| write.referent.as_ref() != Some(&write.place))
-            .map(|name| format!(", changing {name}")).unwrap_or_default();
-        format!("{place} is assigned a new value through {reference}{target}")
+        match target.filter(|_| write.referent.as_ref() != Some(&write.place)) {
+            Some(name) => format!("Assigning to {place} through {reference} writes to {name}"),
+            None => format!("{place} is assigned a new value through {reference}"),
+        }
     };
     match &write.passed_as {
         // (A reference made from a parameter that has since been repointed
@@ -2129,11 +2130,20 @@ pub fn state_inactive_arm_unlit(label: &str) -> String {
     format!("This segment is for the {} branch.", arm_name_html(label))
 }
 
+// These are diagram locations, including on paths the example skips.
+fn arm_boundary(edge: &str, label: &str) -> String {
+    match label {
+        "_" => format!("{edge} of the wildcard arm."),
+        "If" | "Else" | IF_LET_ARM => format!("{edge} of the {} branch.", arm_name_html(label)),
+        _ => format!("{edge} of the {} arm.", arm_name_html(label)),
+    }
+}
+
 /// The diagonal from the parent's column into an arm's column. It
 /// underlines nothing (#843).
 pub fn state_arm_split(label: &str) -> String {
     if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Entering the path where {case}."); }
-    format!("Entering {}.", arm_name_html(label))
+    arm_boundary("Start", label)
 }
 
 fn format_arm_path(labels: &str, name: impl Fn(&str) -> String, written: (&str, &str), case: (&str, &str), skipped: (&str, &str)) -> String {
@@ -2236,7 +2246,7 @@ fn no_else_parts(labels: &str) -> Vec<PathPart> {
 /// The diagonal from an arm's column to the join (#843).
 pub fn state_arm_join(label: &str) -> String {
     if let Some(case) = crate::svg_generator::data::no_else_case(label) { let case = case_code(case, &styled_name_html); return format!("Leaving the path where {case}."); }
-    format!("Leaving {}.", arm_name_html(label))
+    arm_boundary("End", label)
 }
 
 // FullPrivilege but the owner is a Copy type (i32 etc.), so the
@@ -3659,7 +3669,7 @@ pub fn event_dot_lent_with_parent(my_name: &String, parent: &str, to: &str, muta
     if mutable {
         format!("{0} is mutably borrowed along with {1} by {2}, which may change {0}; the borrow ends here", me, p, t)
     } else {
-        format!("{0} is immutably borrowed along with {1} by {2}, which can read {0}; the borrow ends here", me, p, t)
+        format!("{me} is immutably borrowed along with {p} by {t}. This read-only borrow ends here")
     }
 }
 
@@ -4037,7 +4047,13 @@ pub fn event_dot_chain_fail_use(
         if definite {
             format!("{what} was {kind}borrowed: {lends} before it can turn out false; when it does, {gos}{then}")
         } else {
-            format!("{what} may have been {kind}borrowed: when {lends} and then turns out false, {gos}{then}")
+            let purpose = if named.is_empty() { String::new() } else { format!(" by {}", join(&named)) };
+            let scope = match bound.len() {
+                0 => String::new(),
+                1 => format!("any binding of {} ends and ", join(&bound)),
+                _ => format!("any bindings of {} end and ", join(&bound)),
+            };
+            format!("During {cond}, {what} may be {kind}borrowed{purpose}. If {cond} fails, {scope}{then}")
         }
     };
     // A mutable borrow can have changed it on the way.
@@ -4185,7 +4201,7 @@ pub fn unique_closure_capture(from: &ResourceTy, to: &ResourceTy, referent: Opti
 pub fn closure_reborrows_referent(closure: &str, referent: &str) -> String {
     let reference = referent.strip_prefix('*').unwrap_or(referent);
     let (deref, r) = (styled_name_html(&format!("*{reference}")), styled_name_html(reference));
-    format!("{closure} mutably reborrows {deref} (the value {r} points to); {r} can't be used while {closure} is alive")
+    format!("{closure} mutably reborrows {deref} (the value {r} points to); {r} can't be used until this reborrow ends")
 }
 
 // `f()` of a closure rustc inferred to be `FnOnce` (#271): `f` is
@@ -4418,12 +4434,20 @@ pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value
         styled_name_html(holder))
 }
 
+pub(crate) enum ReleaseLink {
+    Field(String),
+    Call,
+    Option,
+    Direct,
+    Tracked,
+}
+
 /// D78: the end of a loan the holder's region contains beside others,
 /// one of several lenders it could refer to (`longest(&string1,
 /// &string2)`): the borrow checker kept each borrowed until the holder's
 /// last use. This is a restriction on the lender, not proof of which
 /// reference reached the holder at run time.
-pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool, via_call: bool) -> String {
+pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, value: &str, conditional: bool, downgraded: bool, link: ReleaseLink) -> String {
     // (`lender` is the place as words, already styled.)
     let holder = styled_name_html(holder);
     let end = if downgraded {
@@ -4433,10 +4457,15 @@ pub(crate) fn possible_lender_end_title(holder: &str, kind: &str, lender: &str, 
     } else {
         format!("The {kind} borrow of {lender} ends")
     };
-    if conditional && via_call {
-        return format!("{end}. The borrow checker includes {lender} among the possible sources of {holder}. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}");
-    }
-    format!("{end}. The borrow checker kept {lender} borrowed because {holder} could refer to it. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
+    let why = match link {
+        ReleaseLink::Field(field) => format!("Using {holder} to access {field} kept {lender} borrowed"),
+        ReleaseLink::Call if conditional => format!("The borrow checker includes {lender} among the possible sources of {holder}"),
+        ReleaseLink::Call => format!("The borrow checker kept {lender} borrowed while {holder} was in use"),
+        ReleaseLink::Option => format!("Rust tracks this loan through the reference that {holder} can hold in Some"),
+        ReleaseLink::Direct => format!("The borrow checker kept {lender} borrowed because {holder} could refer to it"),
+        ReleaseLink::Tracked => format!("The borrow checker tracked this loan through {holder}"),
+    };
+    format!("{end}. {why}. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 
 /// An end arrow is anchored on the lender's column. Only an identified

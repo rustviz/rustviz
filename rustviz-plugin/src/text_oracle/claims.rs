@@ -1,3 +1,5 @@
+#[path = "coverage.rs"]
+mod coverage;
 use super::holders::{self, Body, Loc};
 use serde::Deserialize;
 use serde_json::Value;

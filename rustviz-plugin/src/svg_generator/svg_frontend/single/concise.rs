@@ -176,13 +176,92 @@ fn movement(body: &SingleBody, at: Location, l: Local, name: &str, lines: &mut [
     }
 }
 
+// The leg of a value transported onto a join dot can already be
+// empty. Recover the *call's* arm from compiler edges that dominate
+// the call and do not dominate the join.
+fn joined_arguments(body: &SingleBody, lines: &mut [Line]) {
+    let order = &body.model.exec_order;
+    for (_, meta) in lines {
+        let Some(t) = meta.transport.and_then(|i| body.model.transfers.get(i)) else { continue };
+        if !meta.qualifiers.is_empty() || meta.depending_on_path || t.how != "argument" { continue; }
+        let arms: Vec<_> = body.committed.iter().filter_map(|(branch, arm, entry)| {
+            if body.macro_branches.contains(branch) || !order.block_dominates(*entry, t.at.block) { return None; }
+            let join = *body.model.branch_joins.get(branch)?;
+            if order.block_dominates(*entry, join.block) || !order.strictly_acyclic_reaches(t.at, join) { return None; }
+            body.arm_labels.get(branch)?.get(*arm)
+        }).collect();
+        if let [label] = arms.as_slice() {
+            meta.qualifiers.push(PathQualifier::from_arm_label(label, styled_name_html));
+        }
+    }
+}
+
+// A mark may describe two different residual paths. Earlier failure
+// can skip the later copy and call even when that call has no enclosing
+// success arm (e.g. ? inside a short-circuit test).
+fn separate_try_operands(body: &SingleBody, name: &str, locals: &BTreeSet<Local>, at: &BTreeSet<Location>, lines: &mut [Line]) {
+    use crate::svg_generator::svg_frontend::statement::PhraseKind;
+    let sites: BTreeSet<_> = lines.iter().flat_map(|(_, m)| &m.qualifiers).filter_map(|q| match q {
+        PathQualifier::Phrase { kind: PhraseKind::EarlyReturn { site, .. }, .. } => Some(site),
+        _ => None,
+    }).collect();
+    if sites.len() < 2 { return; }
+    let Some((i, t)) = lines.iter().enumerate().find_map(|(i, (_, m))| {
+        let t = body.model.transfers.get(m.transport?)?;
+        (t.how == "argument" && body.try_calls.contains(&t.at) && !t.proof.definitions.is_empty()
+            && at.iter().all(|p| t.proof.definitions.contains(p))).then_some((i, t))
+    }) else { return };
+    if at.len() != 1 || locals.len() != 1 || !t.proof.selected.as_ref()
+        .is_some_and(|id| id.projection.is_empty() && locals.contains(&id.local)) { return; }
+    if lines[i].1.qualifiers.is_empty() {
+        // The first operand needs no such guard. Its copy can precede
+        // both residuals on this mark.
+        if !body.try_calls.iter().any(|&other| body.model.exec_order.strictly_acyclic_reaches(other, t.at)) {
+            return;
+        }
+        let guard = format!("If execution reaches the `?` on {}", styled_name_html(name));
+        lines[i].1.qualifiers.push(PathQualifier::phrase(guard, format!("If execution reaches the `?` on {name}"), false));
+    }
+    let guard = lines[i].1.qualifiers.clone();
+    let copy = crate::svg_generator::hover_messages::event_dot_copy_to(&name.to_owned());
+    for (text, meta) in lines {
+        if plain(meta) && text == &copy { meta.qualifiers = guard.clone(); }
+    }
+}
+
+// A replacement's incoming transport and an outgoing move may have
+// been summarized together at the first operand. Keep the destination
+// statement at the consuming move, after the actual installation.
+fn replace_then_move(body: &SingleBody, name: &str, at: &BTreeSet<Location>, l: Local, lines: &mut [Line]) {
+    let slot = PlaceId::local(l);
+    let Some(t) = lines.iter().find_map(|(_, m)| {
+        let t = body.model.transfers.get(m.transport?)?;
+        (plain(m) && t.how == "move" && t.proof.store.as_ref() == Some(&slot)
+            && t.proof.final_at == Some(t.at) && at.contains(&t.at)).then_some(t)
+    }) else { return };
+    let order = &body.model.exec_order;
+    if !body.model.arrow_records.iter().any(|r| r.transfer == "move" && r.source_place.as_ref() == Some(&slot)
+        && r.at.is_some_and(|p| at.contains(&p) && order.strictly_acyclic_reaches(t.at, p))) { return; }
+    let n = styled_name_html(name);
+    let summary = format!("{n}'s resource is moved");
+    let Some(i) = lines.iter().position(|(s,m)| plain(m) && *s == summary) else { return };
+    let Some(j) = lines.iter().rposition(|(s,m)| plain(m) && s.starts_with(&format!("{summary} to "))) else { return };
+    if i < j { absorb(lines, j, i); }
+}
+
 pub(super) fn fold(
     body: &SingleBody,
     name: &str,
     at: &BTreeSet<Location>,
     locals: &BTreeSet<Local>,
+    join: bool,
     lines: &mut Vec<Line>,
 ) {
+    if join { joined_arguments(body, lines); }
+    separate_try_operands(body, name, locals, at, lines);
+    if locals.len() == 1 && at.len() > 1 {
+        replace_then_move(body, name, at, *locals.first().unwrap(), lines);
+    }
     if at.len() == 1
         && locals.len() == 1
         && !locals.is_disjoint(&body.variants)

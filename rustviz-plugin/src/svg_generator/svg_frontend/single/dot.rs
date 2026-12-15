@@ -827,7 +827,8 @@ impl<'a> Ctx<'a> {
                             (Some(head), Some(pos)) => self.body.model.exec_order.in_loop(head.block, pos),
                             _ => o.row >= lp.head && o.row <= lp.end,
                         });
-                    lines.push(hm::event_dot_loop_runs_on(name, owns, exits, moved, overwritten));
+                    push_meta(lines, metas, hm::event_dot_loop_runs_on(name, owns, exits, moved, overwritten),
+                        LineMeta { loop_back: true, ..LineMeta::default() });
                 }
             }
             _ => {}
@@ -3803,9 +3804,8 @@ impl<'a> Ctx<'a> {
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan))).flatten()
-            .filter(|(receiver, callee, _)| receiver != name && holder_call.as_deref()
-                .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str())))
-            .map(|(receiver, _, exact)| (receiver, *exact)).collect();
+            .filter(|s| !self.column_key().places.contains(&s.place) && holder.call_at() == Some(s.at))
+            .map(|s| (&s.receiver, s.exact)).collect();
         if let ([(receiver, exact)], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let callee = callee.rsplit("::").next().unwrap_or(callee);
             // (txfix27 C077: `store(&mut self, x: &'a mut String, ..)`
@@ -3824,20 +3824,23 @@ impl<'a> Ctx<'a> {
         // reference, `v.store(&mut j, &k)`: what store returns
         // keeps nothing; a later call that stores v's reference,
         // `out.push(first(&v))`, is that call's.)
-        let passed_on: BTreeSet<(&String, &String)> = if stored.is_empty() { self.body.model.arrow_records.iter()
+        let passed_on: BTreeSet<(Location, &String, &String, bool)> = if stored.is_empty() { self.body.model.arrow_records.iter()
             .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
                 if *row == b.row && lends_here(lender) && *h == holder && LoanKind::from_fact(k) == kind))
             .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
-            .filter(|stores| !stores.iter().any(|(_, callee, _)| holder_call.as_deref()
-                .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str()))))
+            .filter(|stores| !stores.iter().any(|s| holder.call_at() == Some(s.at)))
             .flatten()
-            .filter(|(receiver, callee, _)| receiver != name && holder_call.as_deref()
-                .is_some_and(|h| h.rsplit("::").next() != Some(callee.as_str())))
-            .map(|(receiver, callee, _)| (receiver, callee)).collect() } else { BTreeSet::new() };
-        if let ([(receiver, callee)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
+            .filter(|s| !self.column_key().places.contains(&s.place) && holder.call_at().is_some_and(|at|
+                self.body.model.exec_order.strictly_can_reach(at, s.at)))
+            .map(|s| (s.at, &s.receiver, &s.callee, s.straight)).collect() } else { BTreeSet::new() };
+        if let ([(_, receiver, callee, straight)], Some(call)) = (passed_on.iter().collect::<Vec<_>>().as_slice(), holder_call.as_deref()) {
             let call = call.rsplit("::").next().unwrap_or(call);
-            let text = format!("The value {} returns keeps this borrow; {} stores it in {}, so the borrow lasts while {} is in use",
-                styled_name_html(call), styled_name_html(callee), styled_name_html(receiver), styled_name_html(receiver));
+            let (call, callee, receiver) = (styled_name_html(call), styled_name_html(callee), styled_name_html(receiver));
+            let text = if *straight {
+                format!("The value {call} returns keeps this borrow; {callee} stores it in {receiver}, so the borrow lasts while {receiver} is in use")
+            } else {
+                format!("If {callee} runs, it stores a reference from {call} in {receiver}. Rust keeps {n} borrowed while {receiver} is in use")
+            };
             if !lines.contains(&text) { lines.push(text); }
         }
         // (Or a store through another reference that points
@@ -4614,6 +4617,13 @@ impl<'a> Ctx<'a> {
                         // mutable borrow on some paths only, `if flag {
                         // Some(r) } else { Some(&s) }`: it relies on it on
                         // those paths.)
+                        LoanKind::Mutable if self.body.model.shared_vectors.contains(&holder.place.id().local) => {
+                            let source = self.table.loan(self.body.function, end.loan)
+                                .and_then(|l| l.lender_place.as_ref())
+                                .and_then(|p| self.body.model.place_wording(p))
+                                .map_or(String::new(), |s| format!(" of {}", styled_name_html(s)));
+                            (format!("The mutable borrow{source} tracked through {n} ends here. Each element is a shared reference"), StmtKind::Plain)
+                        }
                         LoanKind::Mutable if downgraded && holder.carried_on_some_paths => (match lender {
                             Some(lender) => format!("{n}'s shared reference is no longer used, so the mutable borrow of {lender} ends; {n} relied on it on the paths that made its reference from it"),
                             None => format!("{n}'s shared reference is no longer used, so the mutable borrow ends; {n} relied on it on the paths that made its reference from it"),
@@ -5708,6 +5718,10 @@ impl<'a> Ctx<'a> {
             let kind_word = info.and_then(hm::loan_kind_word).map_or(String::new(), |k| format!("{k} "));
             let original = info.is_some_and(|info| info.lender_local.is_some() && info.lender_local == local);
             if holder.is_some_and(|h| h.last_use == Some(b.row)) && original {
+                if holder.is_some_and(|h| h.last_at.is_some_and(|at|
+                    self.body.model.mentions.get(&at) == Some(&h.place.id().local))) {
+                    push_end_plain(&mut end_lines, format!("RustViz counts this mention of {n} as a use without reading its value."));
+                }
                 push_end_kind(&mut end_lines,
                     format!("{n}'s last use of the caller's {kind_word}reference in this {}; the caller's borrow continues {}",
                         if self.body.closure_frame.is_some() { "closure" } else { "function" }, self.body.caller_borrow_lasts()),

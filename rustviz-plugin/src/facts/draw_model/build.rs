@@ -285,7 +285,7 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
             Arrow::Release { loan, .. } => Some(*loan),
             _ => None,
         };
-        let mut converted = false;
+        let mut converted = Vec::new();
         ArrowRecord {
             consumer_id: None,
             destination_place: at.and_then(|at| assigned_place(body, at)).map(|p| PlaceId::new(tcx, p)),
@@ -303,7 +303,7 @@ impl<'a, 'tcx> BuildCtx<'a, 'tcx> {
                 .and_then(|(p, _)| payload_phrase(tcx, body, facts, p)),
             result_store: None, destination_stores: Vec::new(), source_stores: Vec::new(),
             destination_label: at.and_then(|at| aggregate_destination_phrase(tcx, body, facts, &flow, at, &mut converted)),
-            destination_converted: converted,
+            destination_converted: !converted.is_empty(), conversions: converted,
             projected: resolved.is_some_and(|(_, proj)| proj),
             from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
             transfer: kind, edge, call: at.and_then(|at| bctx.callee_at(at)), from_call: None, consumer: None, from_protocol: None,
@@ -6007,6 +6007,20 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
     }).count();
 }
 
+// Restrict a definite future store to a unique normal continuation.
+// A branch, early return or cycle leaves the store conditional.
+fn straight_to_store(body: &Body<'_>, issue: Option<Location>, store: Location) -> bool {
+    let Some(mut pos) = issue else { return false };
+    let mut visited = BTreeSet::new();
+    while pos.block != store.block {
+        if !visited.insert(pos.block) { return false; }
+        let next = super::exec::real_successors(body, pos.block);
+        let [block] = next.as_slice() else { return false };
+        pos = Location { block: *block, statement_index: 0 };
+    }
+    pos.statement_index <= store.statement_index
+}
+
 /// Stage 14b: computes per-site reaching definitions, source/destination store chains,
 /// arrow instances, transfer inventory, and place wording, then assembles the final `BodyModel`.
 #[allow(clippy::too_many_arguments)]
@@ -6277,14 +6291,32 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, reborrow_kills, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),
+        shared_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
+            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
+            (tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
+                && args.type_at(0).ref_mutability() == Some(rustc_middle::mir::Mutability::Not)).then_some(local)
+        }).collect(),
+        mentions: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| {
+            data.statements.iter().enumerate().filter_map(move |(statement_index, stmt)| {
+                let StatementKind::PlaceMention(place) = &stmt.kind else { return None };
+                Some((Location { block, statement_index }, place.as_local()?))
+            })
+        }).collect(),
         stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                 let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
                 let callee = callee_name(tcx, func, *fn_span)?;
-                Some((callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
+                Some((call.location, callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
             })
-            .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
-                .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone(), receiver.stored_exact.contains(&operand.argument)))))
-            .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<(String, String, bool)>>, (loan, store)| {
+            .flat_map(|(at, callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
+                .map(move |operand| {
+                    let issue = facts.loans.iter().find(|l| l.loan == operand.loan).and_then(|l| l.issue);
+                    (operand.loan, ReceiverStore {
+                        at, callee: callee.clone(), place: receiver.place.id(), receiver: receiver.place.name.clone(),
+                        exact: receiver.stored_exact.contains(&operand.argument),
+                        straight: straight_to_store(body, issue, at),
+                    })
+                }))
+            .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<ReceiverStore>>, (loan, store)| {
                 let stores = acc.entry(loan).or_default();
                 if !stores.contains(&store) { stores.push(store); }
                 acc

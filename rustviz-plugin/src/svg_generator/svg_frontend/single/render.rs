@@ -1507,7 +1507,15 @@ fn attach_column_returns_and_release_notes(
                     let known = issue.is_some_and(|issue| end.holders.iter().all(|h|
                         body.flow.references.proves_read(&h.place.id(), issue, h.last_at)));
                     let reason = if known { format!("{who} held this borrow.") }
-                        else { format!("The borrow checker includes this loan among the possible sources of {who}.") };
+                        else if held.len() == 1 && body.model.stored_in_receiver.get(&end.loan).is_some_and(|stores|
+                            stores.iter().any(|s| !s.straight
+                                && end.holders.iter().all(|h| h.place.id() == s.place)
+                                && match &end.endpoint {
+                                    crate::facts::draw_model::EndEndpoint::Holder(h) => h.id() == s.place,
+                                    _ => !end.holders.is_empty(),
+                                })) {
+                            format!("The borrow checker ties this loan to {who}'s lifetime even if execution skips the store.")
+                        } else { format!("The borrow checker includes this loan among the possible sources of {who}.") };
                     let (text, mut meta) = apply_cond(reason, StmtKind::Plain);
                     for h in &end.holders {
                         tag(&mut meta,end,P::Held,h.place.id().local,&h.place.name);
@@ -1778,7 +1786,11 @@ fn attach_column_writes_and_owner_notes(
                 crate::svg_generator::hover_messages::event_dot_write_one_of(assignment, rap.name(), rap.is_ref(), holds_value, &reference, &alts, via.as_deref())
             }
         } else if !write.update && !(rap.is_ref() && label == *rap.name()) {
-            format!("{assignment}; this changes {what}")
+            if write.drops_old {
+                format!("{assignment}; this writes to {what}")
+            } else {
+                format!("Assigning to {place_html} through {r} writes to {what}")
+            }
         } else if rap.is_ref() && label == *rap.name() {
             // (The reference slot itself: `*z = &c` with `z = &mut y`.)
             if write.update { format!("{n} is modified through {r}") } else { format!("The reference in {n} is replaced through {r}") }
@@ -2615,7 +2627,15 @@ fn emit_lane_span_segments(
                 let out_title = || if out == *state { seg_title() } else {
                     stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, None, false, false, q)
                 };
-                let title = match label.as_deref() {
+                let named_move = label.as_deref().filter(|_| out.partial && !rap.is_ref()
+                    && !entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell))
+                    .and_then(|label| {
+                        let current = out_title();
+                        let generic = crate::svg_generator::hover_messages::state_unnamed_part(rap.name(), false);
+                        (current == generic || moved_part_title(body, &vd.state_table, place, rap, false, None).as_ref() == Some(&current))
+                            .then(|| moved_part_title(body, &vd.state_table, place, rap, false, Some((label, p)))).flatten()
+                    });
+                let title = if let Some(title) = named_move { title } else { match label.as_deref() {
                     // (with the state the dot left, where it changed)
                     Some(label) if out != *state => crate::svg_generator::svg_frontend::statement::then_sentence(&crate::svg_generator::hover_messages::state_arm_join(label), &out_title()),
                     Some(label) => {
@@ -2634,7 +2654,7 @@ fn emit_lane_span_segments(
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out, crate::svg_generator::svg_frontend::statement::then_sentence(&path, &held))
                         }
                     },
-                    None => out_title(),
+                    None => out_title(), }
                 };
                 parts.push((x, bottom_y, parent_x, y2, title, out));
             }
@@ -6345,7 +6365,7 @@ fn finalize_dots_and_render_arrows(
             let mut lines = lines;
             if !dot.dead && lines.len() > 1 {
                 if let Some(body) = bodies.iter().find(|b| b.function.body.index == dot.body) {
-                    concise::fold(body, &dot.var, &dot.at, &dot.locals, &mut lines);
+                    concise::fold(body, &dot.var, &dot.at, &dot.locals, dot.events.contains(&"branch_join"), &mut lines);
                 }
             }
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)

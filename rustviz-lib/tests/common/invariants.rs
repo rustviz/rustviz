@@ -595,8 +595,9 @@ fn describes_partial_move(segment: &Seg) -> bool {
 fn route_caption(segment: &Seg) -> bool {
     !segment.main && !segment.lines.is_empty()
         && segment.lines.iter().all(|&(x1, _, x2, _)| (x1 - x2).abs() > 0.01)
-        && segment.tip.strip_prefix("Entering ")
-            .and_then(|s| s.strip_suffix('.'))
+        && segment.tip.strip_prefix("Start of the ")
+            .and_then(|s| s.strip_suffix(" arm.").or_else(|| s.strip_suffix(" branch.")))
+            .or_else(|| segment.tip.strip_prefix("Entering the path where ").and_then(|s| s.strip_suffix('.')))
             .is_some_and(|label| !label.is_empty() && !label.contains(" / ") && !label.contains(". "))
 }
 
@@ -1349,14 +1350,14 @@ mod unit {
         let route = r#"<line data-hash="1" x1="70" y1="155" x2="90" y2="175"
             data-rv-id="route" data-rv-kind="branch_line" data-rv-part="line"
             data-rv-var="p" data-rv-state="full_privilege"
-            data-tooltip-text="Entering if."/>"#;
+            data-tooltip-text="Start of the if branch."/>"#;
         let claim = |tip: &str| format!(r#"<line data-hash="1" x1="90" y1="175" x2="90" y2="215"
             data-rv-id="claim" data-rv-kind="branch_line" data-rv-part="line"
             data-rv-var="p" data-rv-state="full_privilege" data-tooltip-text="{tip}"/>"#);
         assert!(!invs(&format!("{start}{route}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
         assert!(invs(&format!("{start}{route}{}", claim("p is the owner of the resource")))
             .contains(&"owner-after-maybe-moved-join"));
-        let lie = route.replace("if.", "if. p is the owner of the resource");
+        let lie = route.replace("if branch.", "if branch. p is the owner of the resource");
         assert!(invs(&format!("{start}{lie}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
         let assigned = dot("p", 1, 175, "acquire", false, "p gets a new value")
             .replace("cx=\"70\"", "cx=\"90\"");

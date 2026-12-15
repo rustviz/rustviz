@@ -278,6 +278,29 @@ pub(super) fn complete_end(
                 return None;
             }
             rest
+        } else if let Some(rest) =
+            tail.strip_prefix("The borrow checker tracked this loan through ")
+        {
+            // Region propagation suffices for tracking, never identity.
+            let (who, rest) = rest.split_once(". ")?;
+            if !b.holders(k).iter().any(|&v| {
+                let n = m.numbered.get(&v).or_else(|| m.names.get(&v));
+                n.is_some_and(|n| n == who)
+                    && !m.exposed.contains_key(&v)
+                    && fam2a::definition(m, v).is_some()
+                    && m.steps.iter().any(|(&at, s)| {
+                        let carries = |l| m.derived.contains(&(l, loan.at));
+                        operand(s, "Store") == Some(v)
+                            && (carries(v)
+                                || s.operation == "closure"
+                                    && s.inputs.iter().any(|a| carries(a.local) && a.path == "_"))
+                            && used_in_region(g, k, v, at).is_some()
+                    })
+                    || possible_use(g, k, v, who).is_some()
+            }) {
+                return None;
+            }
+            rest
         } else {
             tail
         };
@@ -528,9 +551,16 @@ pub(super) fn other(
             if text == format!("{place} stays borrowed") {
                 return Some(());
             }
-            if text==format!("A reference here is no longer used, but the borrow checker still tracks the borrow: {place} stays borrowed") {
+            if text
+                == format!(
+                    "A reference here is no longer used, but the borrow checker still tracks the borrow: {place} stays borrowed"
+                )
+            {
                 // The reference left behind must not have another read.
-                return obs.iter().all(|o| no_more_reads(g,h,o.start.at) && g.b.holders(k).contains(&h)).then_some(());
+                return obs
+                    .iter()
+                    .all(|o| no_more_reads(g, h, o.start.at) && g.b.holders(k).contains(&h))
+                    .then_some(());
             }
             None
         }
@@ -681,7 +711,9 @@ pub(super) fn chain(g: &Graph<'_>, base: u32, issue: Loc, text: &str) -> Option<
     let [(aa, _, a), (ba, _, b)] = made.as_slice() else {
         return None;
     };
-    let expected = format!("{a} borrows {lender} by shared reference, and {a} goes out of scope when the condition turns out false. If {b} was bound, it borrowed {lender} by shared reference and goes out of scope when the condition turns out false. When the condition turns out false, the else branch runs.");
+    let expected = format!(
+        "{a} borrows {lender} by shared reference, and {a} goes out of scope when the condition turns out false. If {b} was bound, it borrowed {lender} by shared reference and goes out of scope when the condition turns out false. When the condition turns out false, the else branch runs."
+    );
     (a != b && [*aa, *ba].contains(&issue) && text == expected).then(|| {
         format!(
             "{} {} and {} {} -> failure bb{}",
@@ -891,21 +923,17 @@ fn possible_use(g: &Graph<'_>, k: u32, h: u32, name: &str) -> Option<()> {
     let b = g.b;
     let loan = b.borrows.get(&k)?;
     let m = &b.mir;
+    // A derived local may point only to a field, or be a closure
+    // capturing a reborrow. Neither establishes referent identity.
+    let install = installed(m, loan.at, h, name)?;
+    used_in_region(g, k, h, install)
+}
+
+fn used_in_region(g: &Graph<'_>, k: u32, h: u32, install: Loc) -> Option<()> {
+    let b = g.b;
+    let loan = b.borrows.get(&k)?;
+    let m = &b.mir;
     let region = b.regions.get(&loan.region)?;
-    let install = installed(m, loan.at, h, name).or_else(|| {
-        let n = m.numbered.get(&h).or_else(|| m.names.get(&h))?;
-        if n != name || m.exposed.contains_key(&h) {
-            return None;
-        }
-        m.steps.iter().find_map(|(&at, s)| {
-            let carries = |l| m.derived.contains(&(l, loan.at));
-            (operand(s, "Store") == Some(h)
-                && (carries(h)
-                    || s.operation == "closure"
-                        && s.inputs.iter().any(|a| carries(a.local) && a.path == "_")))
-            .then_some(at)
-        })
-    })?;
     let mut seen = BTreeSet::new();
     let mut todo = vec![(install.0, install.1 + 1)];
     while let Some(p) = todo.pop() {
