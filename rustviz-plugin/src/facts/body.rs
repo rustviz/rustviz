@@ -329,9 +329,7 @@ fn manually_taken<'tcx>(
 
 /// Walk a shared destructor's suffix back to the continuing inputs. Read
 /// after the incoming effect (including a call initializing its destination).
-fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: &BTreeSet<Location>, folded_edges: &BTreeSet<(BasicBlock, BasicBlock)>, runs: &BTreeSet<BasicBlock>,
-                         original_blocks: &BTreeMap<BasicBlock, BasicBlock>) -> Vec<Location> {
-    let original = |bb: BasicBlock| original_blocks.get(&bb).copied().unwrap_or(bb);
+fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: &BTreeSet<Location>, folded_edges: &BTreeSet<(BasicBlock, BasicBlock)>, runs: &BTreeSet<BasicBlock>) -> Vec<Location> {
     debug_assert!(!exits.is_empty() || !folded_edges.is_empty());
     let mut work = vec![drop];
     let mut seen = BTreeSet::new();
@@ -350,7 +348,7 @@ fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: 
                 .map(|&bb| body.terminator_loc(bb)).collect()
         };
         for p in preds {
-            if exits.contains(&p) || loc.statement_index == 0 && folded_edges.contains(&(original(p.block), original(loc.block))) { continue; }
+            if exits.contains(&p) || loc.statement_index == 0 && folded_edges.contains(&(p.block, loc.block)) { continue; }
             let pass = match body.basic_blocks[p.block].statements.get(p.statement_index) {
                 Some(s) => matches!(s.kind, StatementKind::Nop)
                     || matches!(s.kind, StatementKind::StorageDead(l) if l != local),
@@ -378,9 +376,7 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
     }
     let mut out: BTreeMap<Location, Vec<(Span, Location, bool, (BasicBlock, BasicBlock))>> = BTreeMap::new();
     let dom = body.basic_blocks.dominators();
-    // A loop over a range known to be nonempty enters its body from cloned
-    // blocks, so its head no longer dominates the body in the runtime CFG.
-    // The original MIR still has the loop's shape for finding the back edge.
+    // Check the original MIR as well as the normal edges after drop elaboration.
     let original_dom = original.basic_blocks.dominators();
     let back_edge = |to: BasicBlock, from: BasicBlock| dom.dominates(to, from)
         || to.index() < original.basic_blocks.len() && from.index() < original.basic_blocks.len()
@@ -510,7 +506,7 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
 /// SourceInfo can be shared; child scopes preserve its lint root and
 /// distinguish those drops across CFG simplification. Only switches on
 /// elaboration-created Booleans count as flag tests. Keep these tests
-/// before runtime constant propagation, which can erase constant flags.
+/// on the drop-elaborated CFG, separate from source-level conditions.
 fn tested_drop_flags<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> BTreeMap<Location, Vec<Place<'tcx>>> {
     let mut body = original.clone();
     let mut owners = BTreeMap::new();
@@ -724,7 +720,7 @@ fn is_residual_conversion<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool
 
 #[cfg(test)]
 #[test]
-fn skipped_macro_residual_keeps_its_expansion_identity() {
+fn both_macro_residuals_keep_their_expansion_identities() {
     struct Check;
     impl rustc_driver::Callbacks for Check {
         fn config(&mut self, config: &mut rustc_interface::Config) {
@@ -743,12 +739,14 @@ fn skipped_macro_residual_keeps_its_expansion_identity() {
             }).collect::<Vec<_>>();
             sites.sort_by_key(|site| site.lo());
             let [skipped, live] = sites.as_slice() else { panic!("expected two residual conversions: {sites:?}") };
-            // Pre-elaboration MIR contains both calls; only the second is
-            // reachable after the unconditional break in the first block.
+            // The literal test still has an edge to the first residual.
+            // Both macro expansions have their own drop site.
             assert_eq!(skipped.source_callsite(), live.source_callsite());
-            assert_eq!(facts.skipped_residuals, BTreeSet::from([*skipped]));
-            assert!(facts.residual_drops.iter().any(|drop| drop.site == *live && drop.path.as_deref() == Some("owner")));
-            assert!(facts.residual_drops.iter().all(|drop| drop.site != *skipped));
+            assert_ne!(skipped, live);
+            for &site in &sites {
+                assert!(!facts.skipped_residuals.contains(&site));
+                assert!(facts.residual_drops.iter().any(|drop| drop.site == site && drop.path.as_deref() == Some("owner")));
+            }
             rustc_driver::Compilation::Stop
         }
     }
@@ -1200,137 +1198,6 @@ pub(crate) fn loop_enters_pattern<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, fa
         loc = *next;
     }
     false
-}
-
-/// A repeated test of the same unchanged Boolean argument cannot take
-/// the opposite edge inside a branch that already tested it.
-fn simplify_repeated_argument_tests(body: &mut Body<'_>) -> bool {
-    use rustc_middle::mir::visit::{PlaceContext, Visitor};
-
-    #[derive(Default)]
-    struct Changed(BTreeSet<Local>);
-    impl<'tcx> Visitor<'tcx> for Changed {
-        fn visit_local(&mut self, local: Local, context: PlaceContext, _: Location) {
-            if matches!(context, PlaceContext::MutatingUse(_)) || context.may_observe_address() {
-                self.0.insert(local);
-            }
-        }
-    }
-
-    let tests: Vec<_> = body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| {
-        let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { return None };
-        let local = discr.place()?.as_local()?;
-        let argument = if body.args_iter().any(|arg| arg == local) {
-            local
-        } else {
-            // The temporary is assigned immediately before its test.
-            let StatementKind::Assign(assign) = &data.statements.last()?.kind else { return None };
-            let Rvalue::Use(Operand::Copy(source)) = assign.1 else { return None };
-            if assign.0.as_local() != Some(local) { return None; }
-            source.as_local()?
-        };
-        if !body.args_iter().any(|arg| arg == argument) || !body.local_decls[argument].ty.is_bool() {
-            return None;
-        }
-        Some((bb, argument, targets.target_for_value(0), targets.target_for_value(1)))
-    }).collect();
-    if tests.len() < 2 { return false; }
-    let mut changed = Changed::default();
-    changed.visit_body(body);
-    let preds = body.basic_blocks.predecessors();
-    let doms = body.basic_blocks.dominators();
-    let mut replacements = Vec::new();
-    for &(bb, argument, no, yes) in &tests {
-        if changed.0.contains(&argument) || !doms.is_reachable(bb) { continue; }
-        let edge_enters = |from: BasicBlock, target: BasicBlock| {
-            preds[target].as_slice() == [from] && doms.dominates(target, bb)
-        };
-        for &(prior, arg, if_no, if_yes) in &tests {
-            if arg != argument || prior == bb || if_no == if_yes || !doms.is_reachable(prior) { continue; }
-            if edge_enters(prior, if_no) {
-                replacements.push((bb, no));
-                break;
-            }
-            if edge_enters(prior, if_yes) {
-                replacements.push((bb, yes));
-                break;
-            }
-        }
-    }
-    let changed = !replacements.is_empty();
-    for (bb, target) in replacements {
-        body.basic_blocks_mut()[bb].terminator_mut().kind = TerminatorKind::Goto { target };
-    }
-    changed
-}
-
-/// A comparison on the only edge into a repeated test determines that
-/// test when neither input changes between the two evaluations.
-fn simplify_adjacent_comparisons(body: &mut Body<'_>) -> bool {
-    use rustc_middle::mir::{BasicBlockData, BinOp};
-    use rustc_middle::mir::visit::{PlaceContext, Visitor};
-
-    #[derive(Default)]
-    struct Inputs {
-        addressed: BTreeSet<Local>,
-        writes: BTreeSet<(BasicBlock, Local)>,
-    }
-    impl<'tcx> Visitor<'tcx> for Inputs {
-        fn visit_local(&mut self, local: Local, context: PlaceContext, loc: Location) {
-            if context.may_observe_address() { self.addressed.insert(local); }
-            if matches!(context, PlaceContext::MutatingUse(_)) {
-                self.writes.insert((loc.block, local));
-            }
-        }
-    }
-
-    let comparison = |data: &BasicBlockData<'_>| {
-        let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { return None; };
-        let StatementKind::Assign(assign) = &data.statements.last()?.kind else { return None; };
-        if discr.place()?.as_local()? != assign.0.as_local()? { return None; }
-        let Rvalue::BinaryOp(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), operands) = &assign.1 else {
-            return None;
-        };
-        let source = |operand: &Operand<'_>| {
-            let local = operand.place()?.as_local()?;
-            for st in data.statements[..data.statements.len() - 1].iter().rev() {
-                match &st.kind {
-                    StatementKind::Assign(assign) if assign.0.as_local() == Some(local) => {
-                        let Rvalue::Use(Operand::Copy(place)) = &assign.1 else { return None; };
-                        return place.as_local();
-                    }
-                    StatementKind::Assign(assign) if assign.0.as_local().is_some() => {}
-                    StatementKind::StorageLive(other) | StatementKind::StorageDead(other) if *other != local => {}
-                    _ => return None,
-                }
-            }
-            None
-        };
-        Some(((*op, [source(&operands.0)?, source(&operands.1)?]), targets.target_for_value(0), targets.target_for_value(1)))
-    };
-    let mut inputs = None;
-    let mut replacements = Vec::new();
-    let preds = body.basic_blocks.predecessors();
-    for (bb, data) in body.basic_blocks.iter_enumerated() {
-        let &[prior] = preds[bb].as_slice() else { continue; };
-        if bb == prior { continue; }
-        let Some((key, no, yes)) = comparison(data) else { continue; };
-        let Some((prior_key, prior_no, prior_yes)) = comparison(&body[prior]) else { continue; };
-        if key != prior_key || prior_no == prior_yes { continue; }
-        let inputs = inputs.get_or_insert_with(|| {
-            let mut inputs = Inputs::default();
-            inputs.visit_body(body);
-            inputs
-        });
-        if key.1.iter().any(|&local| inputs.addressed.contains(&local) || inputs.writes.contains(&(bb, local)) || inputs.writes.contains(&(prior, local))) {
-            continue;
-        }
-        replacements.push((bb, if bb == prior_no { no } else { yes }));
-    }
-    for &(bb, target) in &replacements {
-        body.basic_blocks_mut()[bb].terminator_mut().kind = TerminatorKind::Goto { target };
-    }
-    !replacements.is_empty()
 }
 
 impl<'a, 'tcx> Cx<'a, 'tcx> {
@@ -1862,9 +1729,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                             // from_elem takes the staged first argument even when
                             // it returns an empty vector; count evaluation can exit.
                             let repeat = func.const_fn_def().is_some_and(|(d, _)| self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), d));
-                            let count = args.get(1).and_then(|a| a.node.constant()).and_then(|c|
-                                c.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)));
-                            if repeat && (count.is_none_or(|n| n == 0) || self.row_of(loc) != self.row_of(at) || self.replaces_after_call(at) || !self.reaches_without_branch(loc, at)) {
+                            if repeat {
                                 ("<temp>".into(), false, None, FactDest::Temporary(PlaceId::new(self.tcx, place)), false)
                             } else {
                                 let (name, _, dest, _, fact_dest, _) = self.destination_part(*destination, at, depth + 1, None, false);
@@ -2426,20 +2291,17 @@ pub fn body_facts<'tcx>(
     let skipped_closure_returns = skipped_closure_returns(tcx, body);
     let mut notes: Vec<String> = Vec::new();
 
-    // Stage 1: variables, runtime/drop/wording MIR bodies, dataflow cursors, flags, columns.
+    // Stage 1: variables, runtime/drop MIR bodies, dataflow cursors, flags, columns.
     let vars = setup::collect_variables(tcx, body, typing_env, &cx);
     let move_data = MoveData::gather_moves(body, tcx, |_| true);
     let moved_entry = maybe_moved_entry(body, &move_data);
     let unassigned_entry = maybe_unassigned_entry(body, &move_data);
-    let rb = setup::build_runtime_bodies(tcx, body, typing_env);
+    let rb = setup::build_runtime_bodies(body);
     let drop_md = MoveData::gather_moves(&rb.drop_body, tcx, |_| true);
     let rt_md = MoveData::gather_moves(&rb.rt_body, tcx, |_| true);
     let rt_moved_entry = maybe_moved_entry(&rb.rt_body, &rt_md);
     let rt_must_moved_entry = must_moved_entry(&rb.rt_body, &rt_md);
     let rt_unassigned_entry = maybe_unassigned_entry(&rb.rt_body, &rt_md);
-    let wording_moves = (rb.repeated_arguments || rb.repeated_comparisons)
-        .then(|| maybe_moved_entry(&rb.wording_body_owned, &rt_md));
-    let wording_body = if wording_moves.is_some() { &rb.wording_body_owned } else { &rb.rt_body };
     let mut cursors = setup::FlowCursors {
         flow: Flow {
             unwind_from: None,
@@ -2453,20 +2315,6 @@ pub fn body_facts<'tcx>(
             .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
         drop_uninit: MaybeUninitializedPlaces::new(tcx, &rb.drop_body, &drop_md)
             .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
-        wording_init: rb.repeated_comparisons.then(|| {
-            MaybeInitializedPlaces::new(tcx, wording_body, &rt_md).iterate_to_fixpoint(tcx, wording_body, None)
-                .into_results_cursor(wording_body)
-        }),
-        scope_wording: rb.repeated_arguments.then(|| Flow {
-            unwind_from: None,
-            body: wording_body,
-            md: &rt_md,
-            init: MaybeInitializedPlaces::new(tcx, wording_body, &rt_md).exclude_inactive_in_otherwise()
-                .iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
-            uninit: MaybeUninitializedPlaces::new(tcx, wording_body, &rt_md).mark_inactive_variants_as_uninit()
-                .include_inactive_in_otherwise().iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
-            ever: EverInitializedPlaces::new(wording_body, &rt_md).iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
-        }),
         rt: Flow {
             unwind_from: None,
             body: &rb.rt_body,
@@ -2518,13 +2366,13 @@ pub fn body_facts<'tcx>(
         let env = setup::BodyEnv {
             tcx, bwf, body, def_id, typing_env, cx: &cx, bindings, switches: &switches,
             constant_refs: &constant_refs, skipped_closure_returns: &skipped_closure_returns,
-            rt_body: &rb.rt_body, drop_body: &rb.drop_body, wording_body,
-            runs: &rb.runs, checked: &rb.checked, runtime_copies: &rb.runtime_copies,
-            executes: &rb.executes, original_blocks: &rb.original_blocks,
+            rt_body: &rb.rt_body, drop_body: &rb.drop_body,
+            runs: &rb.runs, checked: &rb.checked,
+            executes: &rb.executes,
             move_data: &move_data, drop_md: &drop_md, rt_md: &rt_md,
             moved_entry: &moved_entry, unassigned_entry: &unassigned_entry,
             rt_moved_entry: &rt_moved_entry, rt_must_moved_entry: &rt_must_moved_entry,
-            rt_unassigned_entry: &rt_unassigned_entry, wording_moves: &wording_moves,
+            rt_unassigned_entry: &rt_unassigned_entry,
         };
 
         // Stage 2: Polonius analysis (tracked & untracked) and holder sets.
@@ -2759,15 +2607,11 @@ fn nonempty_extend_input<'tcx>(cx: &Cx<'_, 'tcx>, at: Location, input: Place<'tc
     #[expect(clippy::disallowed_methods, reason = "only tests membership among MIR destinations")]
     cx.vec_results.values().any(|(site, result)| {
         if *result != input { return false; }
-        let TerminatorKind::Call { func, args, .. } = &body[site.block].terminator().kind else { return false };
+        let TerminatorKind::Call { func, .. } = &body[site.block].terminator().kind else { return false };
         let Some((def, _)) = func.const_fn_def() else { return false };
-        if tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), def) {
-            args.get(1).and_then(|a| a.node.constant())
-                .and_then(|c| c.const_.try_eval_target_usize(tcx, body.typing_env(tcx))).is_some_and(|n| n > 0)
-        } else {
-            // The other construction here is vec![element, ...].
-            true
-        }
+        // Only the explicit list supplies element operands. The repeat
+        // constructor takes an input even when it appends no elements.
+        !tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), def)
     })
 }
 

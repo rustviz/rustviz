@@ -13,9 +13,6 @@ return_if_value	either	b	cell-without-stroke	A	7	[]x0
 return_if_value	either	s	exit-end-off-lane	A	7	[]x0	
 return_if_value	either	t	exit-end-off-lane	A	7	[]x0	
 rv3_issues/1692_for_collect_through_shared_ref_b	main	(temporary)	cell-without-stroke	C	4	[107.1]	
-rv3_issues/1743_return_if_rebox	f	_old	exit-end-off-lane	A	8	[26.0]x0	
-rv3_issues/1743_return_if_rebox	f	b	exit-end-off-lane	A	8	[26.0]x0	
-rv3_issues/1743_return_if_rebox	f	c	cell-without-stroke	A	8	[26.0]x0	
 rv3_issues/1743_return_if_rebox	f	q	exit-end-off-lane	A	8	[26.0]x0	
 rv3_issues/1787_box_emptied_return_if	returns_other	q	exit-end-off-lane	A	8	[28.0]x0	
 scope_drop_review	early	plain.0	cell-without-stroke	A	56	[15.0]x0	

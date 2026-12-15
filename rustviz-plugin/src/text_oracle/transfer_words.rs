@@ -267,10 +267,9 @@ pub(super) fn complete(g: &Graph<'_>, q: &Query, obs: &[Obs], t: &str) -> Option
             if t.starts_with("The pattern binding ") {
                 let src = field(m, q.root, &q.source)?;
                 let dst = name(m, (*to)?)?;
-                let end = fam2a::missed_copies(g, q.root, (*to)?, obs)?;
                 return (t
                     == format!(
-                        "The pattern binding {dst} from {src} would copy {src}.0 to {dst}.0. {end}"
+                        "The pattern binding {dst} from {src} would copy {src}.0 to {dst}.0"
                     ))
                 .then_some(());
             }

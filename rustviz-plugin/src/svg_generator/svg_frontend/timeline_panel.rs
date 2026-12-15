@@ -239,7 +239,18 @@ impl DotLayer {
         // (The first glyph at a spot, if two share one.)
         let glyph_of: BTreeMap<(u64, i64, i64), &PaintedGlyph> = glyphs.iter().rev().map(|g| ((g.hash, g.x, g.y), g)).collect();
         let mut icons: BTreeMap<(i64, bool), String> = BTreeMap::new();
-        for dot in dots {
+        for mut dot in dots {
+            // Two calls sharing a glyph can be registered in borrow-kind
+            // order. Keep the operation IDs paired with the physical mark,
+            // but read their statements in MIR order (test before arm).
+            if dot.call && !dot.event && dot.lines.len() > 1
+                && dot.lines.len() == dot.operation_ids.len() && dot.lines.iter().all(|(l, _)| l.is_none()) {
+                if let Some(mut order) = dot.operation_ids.iter().enumerate()
+                    .map(|(i, id)| Some((ctx.arrows.exec.get(id)?.exec?, i))).collect::<Option<Vec<_>>>() {
+                    order.sort();
+                    dot.lines = order.into_iter().map(|(_, i)| dot.lines[i].clone()).collect();
+                }
+            }
             let spot = (dot.hash, dot.x, dot.y);
             match glyph_of.get(&spot) {
                 Some(glyph) if dot.call && !dot.event => icons.entry((glyph.owner_key, glyph.is_member)).or_default()
@@ -1625,6 +1636,16 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
                 None => (y - line_y).max(0),
             };
             max_dy = max_dy.max(dy);
+        }
+        // When an arrow starts below the baseline on an arm slant,
+        // a neighboring return may dip a full row below the arm dot.
+        // The recorder groups those returns independently. Count the
+        // distinct shifted endpoints across the entire original row.
+        let shifted = ctx.arrows.line_map.get(&row).into_iter().flatten()
+            .flat_map(|ev| ctx.arrows.end_ys.range((ev.id(), 0)..=(ev.id(), u64::MAX)))
+            .filter(|(_, y)| **y > line_y && **y < line_y + LINE_SPACE).count();
+        if shifted >= 3 {
+            max_dy = max_dy.max(LINE_SPACE);
         }
         let extra = (max_dy as usize) / (LINE_SPACE as usize);
         if extra > 0 {

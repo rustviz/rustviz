@@ -22,7 +22,7 @@ pub(super) fn cyclic(b: &Body<'_>, bb: BasicBlock) -> bool {
     false
 }
 
-// These observations also apply off the known execution prefix. They are
+// These observations also apply outside the straight-line prefix. They are
 // conditional on reaching the compiler site, including on loop back edges.
 impl<'a, 'tcx> Walk<'a, 'tcx> {
     fn only_payload(&self, rv: &Rvalue<'tcx>) -> Option<Local> {
@@ -103,7 +103,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                     let Some((id, _)) = func.const_fn_def() else { continue };
                     let Some(name) = self.tcx.opt_item_name(id) else { continue };
                     let Some(arg) = args[0].node.place().and_then(|p| p.as_local()) else { continue };
-                    let Some(&(root, moved)) = via.get(&arg) else { continue };
+                    let Some(&(root, _)) = via.get(&arg) else { continue };
                     if !self.named.contains(&root) || !b.local_decls[root].ty.is_ref() {
                         continue;
                     }
@@ -116,17 +116,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                     });
                     if !after && !cyclic(b, bb) && !self.exposed.contains(&root) {
                         self.result.last_call.insert(root, (reads.get(&root).copied().unwrap_or(at), name.to_string()));
-                    }
-                    // Moving an &mut into a generic call consumes it. Require
-                    // an actual &mut *root operand, never just that type.
-                    if !moved
-                        && arg != root
-                        && reads.contains_key(&root)
-                        && self.result.order.contains_key(&at)
-                        && b.local_decls[arg].ty.is_mutable_ptr()
-                        && b.local_decls[root].ty.is_mutable_ptr()
-                    {
-                        self.result.through_call.insert(root, (at, name.to_string()));
                     }
                 }
                 TerminatorKind::Drop { place, target, .. }
@@ -252,7 +241,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
 // the very Option whose payload supplied the String. Check the true
 // successor, receiver adjustments and DefIds, not the printed condition.
 impl<'a, 'tcx> Walk<'a, 'tcx> {
-    fn length_gate(&self, bb: BasicBlock) -> Option<(Local, Location, Local, u128)> {
+    fn length_gate(&self, bb: BasicBlock) -> Option<(Local, Location, Local)> {
         let b = self.body;
         let tcx = self.tcx;
         let method = |bb: BasicBlock, expected: &str| {
@@ -295,7 +284,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         if ops.0.place()?.as_local() != Some(len) || discr.place()?.as_local() != Some(*result) {
             return None;
         }
-        let n = self.read(&ops.1).number()?;
         let last = assigns(next);
         let [(at, r, Rvalue::Ref(_, BorrowKind::Shared, place))] = last.as_slice() else { return None };
         let opt = place.as_local()?;
@@ -328,6 +316,6 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         {
             return None;
         }
-        Some((opt, *at, *bound, n))
+        Some((opt, *at, *bound))
     }
 }

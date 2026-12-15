@@ -201,7 +201,7 @@ fn enum_holds_phrase<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
     let held: Vec<String> = v.fields.iter()
       .map(|f| tcx.normalize_erasing_regions(env, rustc_middle::ty::Unnormalized::new(f.ty(tcx, args))))
       .filter(|t| needs_drop_mono(tcx, *t))
-      .map(|t| short_ty_name(tcx, t))
+      .map(|t| if t.is_box() { "boxed value".to_owned() } else { short_ty_name(tcx, t) })
       .collect();
     if held.is_empty() { some_variant_empty = true; }
     if held.len() > 1 { some_variant_many = true; }

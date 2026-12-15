@@ -330,9 +330,9 @@ fn b1_marks() {
             22,
             loc(1, 5),
             2,
-            // _4 = 3, so Gt(move _7, const 5_i32) cannot take bb2.
-            vec![],
-            vec![vec![]],
+            // The true edge drops m. The false edge only reads r.
+            vec![vec![edge(1, 15, Otherwise)]],
+            vec![vec![edge(1, 15, Case(0))]],
         ),
     ] {
         real_marks(path, name, |f, a, m| {
@@ -733,9 +733,9 @@ fn exit_cuts(f: &BodyFacts, at: Location, normal: Location, can_fail: bool) {
 
 #[test]
 fn b5_assert_cuts() {
-    // Only checked_index admits failure at the assert (i >= 1).
-    for (name, can_fail) in [("checked_index", true), ("safe_index", false)] {
-        fixture("", name, |f, _| exit_cuts(f, loc(0, 7), loc(1, 0), can_fail));
+    // Both assertions have normal and failure continuations in NLL MIR.
+    for name in ["checked_index", "safe_index"] {
+        fixture("", name, |f, _| exit_cuts(f, loc(0, 7), loc(1, 0), true));
     }
 }
 

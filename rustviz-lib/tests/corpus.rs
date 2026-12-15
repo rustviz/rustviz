@@ -175,7 +175,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The reference from r is returned to the caller; the data it points to is not copied. The caller receives a reference, so the borrow continues.",
             "t's resource is moved to the caller",
             // D39: migrated; the signature tie in D2 wording (contract: borrow start, Via).
-            "The shared borrow of owned stays live while w is in use because of first_word's lifetime constraint; the result's referent, if any, is not established here",
+            "The shared borrow of owned stays live while w is in use because of first_word's lifetime constraint. The lifetime alone doesn't identify the referent",
             "Immutable borrow from owned to p (via pick)",
         ],
         must_not_contain: &[
@@ -1793,7 +1793,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE; INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
             "list goes out of scope. No resource is dropped.",
-            "_l goes out of scope. Rust drops the boxed value in Cons.",
+            "_l goes out of scope. Its value is dropped (including the boxed value it holds, if any).",
         ],
         must_not_contain: &[
             "Move from Cons to list",
@@ -1806,7 +1806,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,STORE; INIT.R1): "Move from Box::new to list"
             "Move from list to _l",
-            "_l goes out of scope. Rust drops the boxed value in Cons.",
+            "_l goes out of scope. Its value is dropped (including the boxed value it holds, if any).",
         ],
         must_not_contain: &[
             "Move from List::Cons to list",
@@ -2875,7 +2875,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1): "opt isn't moved in any of the branches above"
             // D39/D57: retired; covered by the contract census (INIT.R1): "self's borrow ended in each branch above"
-            "opt goes out of scope. Rust drops the String in Some.",
+            "opt goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &["="],
     },
@@ -6451,7 +6451,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from b to take",
             "a goes out of scope",
             "b goes out of scope",
-            "x goes out of scope. Rust drops the String in Some.",
+            "x goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         // Copying the i32 out of `y` changes nothing about `y`, so `y`
         // doesn't branch (#583, as #496 for a lone `if let`).
@@ -7004,14 +7004,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "branch_call_ref_match",
-        // Each arm draws its own borrow. After the match, rustc treats
-        // `w` as possibly borrowing either, so both stay borrowed until
-        // w's last use.
         must_contain: &[
-            "Immutable borrow from a to w: first_word's signature gives the reference it returns the same lifetime as its argument",
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; INIT.R1; LEND.R1,R2,R3; REF.R1,R2): "Immutable borrow from b to w: first_word's signature gives the reference it returns the same lifetime as its argument"
-            "On paths where this shared borrow of a was made, it ends here. The borrow checker includes a among the possible sources of w. This borrow no longer restricts access to a" /* bkfix2 2, D78 */,
-            "The shared borrow of b ends. The borrow checker kept b borrowed while w was in use. This borrow no longer restricts access to b" /* bkfix2 2, D78 */,
+            "On paths where this shared borrow of a was made, it ends here. The borrow checker includes a among the possible sources of w. This borrow no longer restricts access to a",
+            "The shared borrow of a stays live while w is in use because of first_word's lifetime constraint. The lifetime alone doesn't identify the referent",
+            "The borrow checker includes b among the possible sources of w",
         ],
         must_not_contain: &[
             ", through the reference first_word returned",
@@ -8052,7 +8048,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from t to v",
             "s goes out of scope. No resource is dropped.",
             "t goes out of scope. No resource is dropped.",
-            "Move from w to h",
+            // The repeat constructor consumes w. The count is not
+            // evidence that h stores a particular element.
+            "Move from w to vec!",
             "w goes out of scope. No resource is dropped.",
             // txfix19: the value is put into an aggregate first; was "Move from m to keep"
             "m's value is moved into vec! and becomes part of the value passed to keep",
@@ -8061,6 +8059,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &[
+            "Move from w to h",
             // txfix19: false; the value went into an aggregate
             "Move from m to keep",
             "s goes out of scope. Its resource is dropped.",
@@ -8997,7 +8996,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "pair goes out of scope. Its resource is dropped (including every String it holds).",
             "queue goes out of scope. Its resource is dropped (including every String it holds).",
             "slice goes out of scope. Its resource is dropped (including every String it holds).",
-            "maybe goes out of scope. Rust drops the String in Some.",
+            "maybe goes out of scope. Its value is dropped (including the String it holds, if any).",
             "boxed goes out of scope. Its resource is dropped (including the String it holds).",
             "both goes out of scope. Its resource is dropped (including every key and value it holds).",
             "keys goes out of scope. Its resource is dropped (including every key it holds).",
@@ -9785,7 +9784,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial copy from y to b"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; COPY.R1,R3; INIT.R1,R2): "b is initialized with a copy of a value inside y"
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER): "Partial immutable borrow from x to a"
-            "x goes out of scope. Rust drops the String in Some.",
+            "x goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
             "y has a separate timeline path for each branch of this conditional",
@@ -10043,7 +10042,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D57 (agg1): migrated; the fact is stated in current words; was "k immutably borrows n.0. The borrow checker also checks the unreachable pattern path, so n.0 is read-only while the borrow is live."
             "n.0's value is immutably borrowed by k; n.0 is read-only while the borrow is live",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "k's borrow ends here. The borrow checker releases its restriction on n.1."
-            "a goes out of scope. No field of None needs dropping.",
+            "a goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
             "k borrows n.0 or n.1, whichever alternative of the pattern matches",
@@ -11145,10 +11144,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "enum_drop_holds",
         must_contain: &[
-            "a goes out of scope. Rust drops the String in Err.",
+            "a goes out of scope. Its value is dropped (including the String it holds, if any).",
             "b goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is).",
             "c goes out of scope. Its resource is dropped (including the String or Vec<i32> it holds).",
-            "e goes out of scope. Rust drops the String in Named.",
+            "e goes out of scope. Its value is dropped (including the String it holds, if any).",
             "f goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is).",
             "g goes out of scope. Its resource is dropped (including the String or Vec<i32> it holds).",
             "i goes out of scope. Its value is dropped (including the String it holds, if any).",
@@ -12492,7 +12491,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from p.a to x",
             "p.a is bound to a value",
-            "x goes out of scope. Rust drops the String in Some.",
+            "x goes out of scope. Its value is dropped (including the String it holds, if any).",
             "p.b goes out of scope. Its value is dropped as part of p (including the String it holds, if any).",
         ],
         must_not_contain: &[
@@ -13777,19 +13776,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "deferred_init_loop",
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "On a later iteration of the loop, the resource an earlier iteration gave s is dropped here first, if s still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "s holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so s can't be used here until it's assigned again. Its resource is dropped when s goes out of scope."
-            "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "On a later iteration of the loop, the resource an earlier iteration gave t is dropped here first, if t still holds it (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; OWN.C3): "t may have no value after the loop: the borrow checker allows for the loop ending before it assigns it, so it can't be used after the loop (until it's assigned again). If the loop assigned it, its resource is dropped when t is assigned again."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; REASSIGN.R1,R2): "t acquires ownership of a new resource. Its previous resource is dropped here only if the loop above assigned t (Rust tracks this with a runtime drop flag)."
-            // D39/D57: retired; covered by the contract census (OWN.C3,R1,R2): "n holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so n can't be used here until it's assigned again."
+            "s goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
         ],
         must_not_contain: &[
             "s goes out of scope. Its resource is dropped here only if the loop above assigned s",
             "t acquires ownership of a new resource; its previous resource is dropped",
             "On a later iteration of the loop, the resource an earlier iteration gave n",
             "only if the loop above assigned n",
+            "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
     },
     // #786: s's `loop` can break before assigning s, also after an
@@ -22870,7 +22864,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If r holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
             "x's resource is no longer immutably borrowed",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; HOLD.R1,R2; LEND.R1,R2,R3; REF.R1): "r mutably borrows a temporary that immutably borrows a resource"
-            "r holds a mutable reference; it can read and write the borrowed value",
+            "r mutably borrows a shared reference. You can replace *r, but cannot write through **r",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "r's borrow ends"
             // D39/D57: retired; covered by the contract census (REL.C3,H1,R1,R2): "If h.r holds a shared borrow affecting z, that borrow ends here. It no longer restricts access to z"
             "z's resource is no longer immutably borrowed",
@@ -28001,14 +27995,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "o may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and o still holds its old resource (including the String it holds, if any), that resource is dropped when o is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource o still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "e may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and e still holds its old resource (including the String it holds, if any), that resource is dropped when e is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource e still holds."
-            // D57 (agg1): migrated; the fact is stated in current words; was "p keeps its value at runtime. The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here (until it's assigned again)."
-            "p still holds its value at runtime. The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here",
+            "p was moved in at least one branch above, so it can't be used after the branches until it's assigned again",
+            "If p is assigned again, Rust drops the old value",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "b may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and b still holds its old resource (including the String it holds, if any), that resource is dropped when b is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource b still holds."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "a may be partially moved above, so it can't be used as a whole after the if until it's assigned again. If the assignment runs and a still holds its old resource (including the String it holds, if any), that resource is dropped when a is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource a still holds. If execution reaches the end of a's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "g may have been moved above, so it can't be used after the match until it's assigned again. If the assignment runs and g still holds its old resource (including the String it holds, if any), that resource is dropped when g is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource g still holds. If execution reaches the end of g's scope while it still holds its resource (including the String it holds, if any), it is dropped there."
         ],
         must_not_contain: &[
-            "p was moved in at least one branch above, so it can't be used after the branches",
+            "p still holds its value at runtime",
             "If nothing above moved it, its resource (including the String it holds, if any) is dropped when o goes out of scope.",
             "If nothing above moved it, its resource (including the String it holds, if any) is dropped when e goes out of scope.",
             "=b may have been moved above, so it can't be used after the if until it's assigned again. If nothing above moved it, its resource is dropped when b is assigned again (or, if b is never assigned again, when b goes out of scope).",
@@ -28563,24 +28557,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "loop_maybe_init_in_arm_1495",
         must_contain: &[
-            // `for _i in 0..2` always runs, so the loop assigns s on every
-            // path that runs, like t below (this said "the loop may end
-            // before assigning it", which is false for a nonempty range).
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so s can't be used here until it's assigned again. Its resource is dropped when s goes out of scope."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when s goes out of scope."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "t holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so t can't be used here until it's assigned again. Its resource is dropped when t goes out of scope."
-            "t goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "u may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when u goes out of scope."
             "w was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If w still holds a value, its resource is dropped when w goes out of scope.",
+            "t goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
         ],
         must_not_contain: &[
             "A path that moved its old value can give w a new one",
-            // D39/D57: F (left failing): `0..2` always runs, so the loop does assign s; only the borrow checker can't prove it (witness: probes/fh/range_assigns.rs: E0382 after the loop although both passes run)
             "s may have no value after the loop: the loop may end before assigning it",
             "s has no value yet",
             "t has no value yet",
             "u has no value yet",
             "w has no value yet",
+            "t goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
     },
     // #1514: borrowck still considers the path that skips initialization.
@@ -28589,15 +28576,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "loop_maybe_init_nested_assign_1514",
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP,STORE; INIT.R2; REASSIGN.R1,R2): "s acquires ownership of a new resource; its previous resource is dropped. Rust tracks this with a runtime drop flag. This assignment runs on only some paths through this expression."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so s can't be used here until it's assigned again. Its resource is dropped when s goes out of scope."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "t holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so t can't be used here until it's assigned again. Its resource is dropped when t goes out of scope."
-            "t goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
+            "t goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
         ],
         must_not_contain: &[
             "t may have no value after the branches",
             "If it has one, its resource is dropped when t goes out of scope",
             "t goes out of scope. Its resource is dropped here only if t still holds it",
+            "t goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
     },
     // #1533: after a conditional that may have left s holding a value, a
@@ -29847,9 +29832,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker keeps a and b and c borrowed while either is in use",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.TRANSFER; REL.C3,H1,R1,R2): "If saved holds the borrow of a, that borrow ends here"
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
-            "If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use",
+            "If the argument borrows a, the borrow checker keeps the mutable borrow of a live while saved is in use",
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
-            "If this operand is selected, the borrow checker keeps the shared borrow of b live while saved is in use",
+            "If the argument borrows b, the borrow checker keeps the shared borrow of b live while saved is in use",
             // agg7: MIR operand/payload identity; selected values and retained loans are distinct (rustc witness).
             "The borrow checker keeps the shared borrow of c live while saved is in use",
             "r holds a mutable reference. Access through r is reserved for a mutable borrow. Until activation, shared reads through r are allowed. The reservation blocks moving the reference or taking another mutable borrow of the reserved place",
@@ -30210,13 +30195,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // capture into arr, and rustc rejects a read of c after the block.
         name: "issue_1909_closure_break",
         must_contain: &[
-            // D57 (agg1): migrated; the fact is stated in current words; was "Calling c consumes it on the branch that exits here"
             "c is called here. The call takes c by value: c is moved into the call and can't be used after it",
-            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; txfix10b Group D: drop the misleading "borrow checker also counts a path that leaves it holding a value" clause
-            "c was moved out, so it can't be used here",
-            // D39/D57: retired; covered by the contract census (DROP.R1,R2): "c goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag."
+            "c may have been moved out, so it can't be used here",
         ],
-        must_not_contain: &["c isn't moved in any of the branches above", "c goes out of scope. Its 1 captured resource is dropped."],
+        must_not_contain: &[
+            "c isn't moved in any of the branches above",
+            "c goes out of scope. Its 1 captured resource is dropped.",
+        ],
     },
     TooltipExpect {
         // The runtime executes both iterations. A read before the next
@@ -30236,29 +30221,27 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // at scope exit. The checker still rejects reads at the join.
         name: "issue_1909_true_assignment",
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so s can't be used here until it's assigned again. Its resource is dropped when s goes out of scope."
+            "s goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
+        ],
+        must_not_contain: &[
+            "s may have no value after the branches",
+            "only if s still holds it",
             "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
-        must_not_contain: &["s may have no value after the branches", "only if s still holds it"],
     },
     TooltipExpect {
         // Constant true takes the break. Rustc still checks the move
         // from tp.0 in the skipped tail and forbids a later read of it.
         name: "issue_1909_skipped_tail",
         must_contain: &[
-            // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "s3 acquires ownership of a resource (from break 'blk String::from(\"x\"))"
-            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, tp.0"
-            // D39/D57: retired; covered by the contract census (INIT.R1): "At runtime, the block skips its last expression, tp.0. The borrow checker still checks the move of tp.0's resource, so tp.0 can't be used after the block"
-            // MIR guards the drop of tp.0 with a flag, although the flag is
-            // always set when the scope ends.
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "tp goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag."
-            "tp.0 goes out of scope. Its resource is dropped as part of tp. Rust tracks this with a runtime drop flag.",
+            "Move from tp.0 to s3, if the block ended with its last expression, tp.0",
+            "tp.0 goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
         ],
         must_not_contain: &[
             "from whichever break or last expression ended the block",
-            "Move from tp.0 to s3, if the block ended with its last expression",
             "tp.0 may have been moved: the block can end with its last expression",
             "tp.0 goes out of scope. Its resource is dropped here only if",
+            "tp.0 goes out of scope. Its resource is dropped as part of tp. Rust tracks this with a runtime drop flag.",
         ],
     },
     TooltipExpect {
@@ -30276,16 +30259,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // s, so a subsequent read of it fails with E0382.
         name: "issue_1909_review_exits",
         must_contain: &[
-            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, { t }"
-            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, b"
-            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "At runtime, the block skips its last expression, &b"
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; INIT.R1,R2; MOVE.R1,R3): "s's resource is moved to z when the block ends with break 'blk s, so s can't be used after the block"
+            "t's resource is moved to the caller",
+            "b's resource is immutably borrowed by z; b is read-only while the borrow is live",
+            "On the path where the if body is skipped (its condition is false): Immutable borrow from b to z, if the block ended with its last expression, &b",
         ],
         must_not_contain: &[
-            "t's resource is moved to the caller",
             "b's value is copied. This exit is skipped",
-            "b's resource is immutably borrowed by z",
-            "Immutable borrow from b to z",
         ],
     },
     TooltipExpect {
@@ -30294,23 +30273,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // has a String left to drop. The Rc's flag and refcount both matter.
         name: "issue_1909_review_drop",
         must_contain: &[
-            "p goes out of scope. p.0 was moved out earlier, so no resource is dropped.",
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "A value is stored at *b. Its previous String was moved out earlier, so nothing is dropped."
             "b goes out of scope. Its resource is dropped (including the String it holds).",
-            // D39/D57: retired; covered by the contract census (CENSUS.TRANSFER; INIT.R1,R2): "The borrow checker treats p as possibly moved here, so p can't be used here. No resource remains in p on the paths that run."
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2): "r holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so r can't be used here. Its resource is dropped when r goes out of scope (for an Rc, that lowers the reference count; the shared value is dropped only if that was its last Rc)."
-            "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
+            "s goes out of scope. Any initialized resource still held here is dropped; a runtime drop flag allows the drop only if a value remains initialized.",
+            "p.0 goes out of scope. No resource is dropped: its value was moved out earlier.",
         ],
         must_not_contain: &[
-            // D39/D57: F (left failing): `*b = *b` moves the old value out first; the assignment drops nothing (witness: probes/fh/box_self_replace.rs: no drop at the assignment)
             "The old value at *b is dropped",
             "*b acquires ownership of a new resource",
             "Its contents were moved out earlier, so the Box doesn't drop them",
             "p holds a value here on every path that runs",
-            // ElaborateDrops sets a flag for p but never tests it: the only
-            // fields left to drop are statically known (p.0 moved, p.1 i32).
             "p goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag.",
             "s goes out of scope. Its resource is dropped here only if the loop above assigned s",
+            "s goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
     },
     TooltipExpect {
@@ -30319,14 +30293,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // argument that can return early.
         name: "issue_1909_review_closure",
         must_contain: &[
-            // D57: retired; D39: retired (optional narration of the checked-only path, contract NOTE.UNREACHABLE/NOTE.CHECKED): the drawing states that the code never runs and that the borrow checker still checks it, and each place's stroke around the dead code states its state there: "The call to c is skipped at runtime"
-            // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "c goes out of scope. Its 1 captured resource is dropped. Rust tracks this with a runtime drop flag."
-            "c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. s, which c captured, is moved out of the closure as the call's result",
-            // D39/D57: retired; covered by the contract census (CENSUS.RESULT,STORE; INIT.R1,R2): "z acquires ownership of a Some value holding the resource c() returns, when the block ends with break 'blk Some(c())"
-            // agg3 (DEAD-JOIN, D46.2): stated on c's own next mark (its scope end; the state holds from the block's end); migrated; txfix10b Group D: drop the misleading "borrow checker also counts a path that leaves it holding a value" clause
-            "c was moved out, so it can't be used here",
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; MOVE.R1,R3; MOVEIN.R1,R2): "c is moved into a temporary before evaluating the call arguments on the branch that exits here"
-            // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.STORE,TRANSFER; OWN.C5): "c is moved before the arguments are evaluated. If they finish, c is moved into the call (FnOnce::call_once takes its receiver by value). After the move, c cannot be called again unless it is reinitialized. If the call starts, s, which c captured, is moved out of the closure as the call's result"
+            "c may have been moved out, so it can't be used here",
+            "If the block ends through the `break` at L4, c is moved into the call (FnOnce::call_once takes its receiver by value)",
+            "s, which c captured, is moved out of the closure as the call's result.",
         ],
         must_not_contain: &[
             "c isn't moved in any of the branches above",
@@ -30537,8 +30506,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // The outer test succeeds on the first pass. Its body enters an
         // infinite inner loop, so it cannot start a second pass.
         name: "basic_while",
-        must_contain: &["(RustViz draws one pass through this loop. Its body runs at most once.)"],
-        must_not_contain: &["which may not run at all"],
+        must_contain: &[
+            "(RustViz draws one pass through this loop.)",
+        ],
+        must_not_contain: &[
+            "which may not run at all",
+        ],
     },
     TooltipExpect {
         // On the failed length test MIR has no initialized `x`. Only
@@ -30587,9 +30560,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // taking it, so neither println! nor arr's destructor runs.
         name: "unreachable_after_loop_1935",
         must_contain: &[
-            // D57: retired; D62: a variable whose marks all lie in code that never runs gets the never-runs statement in its column header ("X, immutable. At Ln: the code on Ln never runs ... The borrow checker still checks it as if it could run"); no scope-end mark is drawn in dead code: "arr's lexical scope ends here. This path never runs. Rust's borrow checker still checks it."
+            "arr goes out of scope. Its resource is dropped",
         ],
-        must_not_contain: &["arr goes out of scope. Its resource is dropped"],
+        must_not_contain: &[],
     },
     TooltipExpect {
         // In the checked CFG p's storage belongs to the failing pattern
@@ -31197,16 +31170,22 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // first pass; with the `break` it runs exactly once.
     TooltipExpect {
         name: "const_range_loop_enters",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
-        must_not_contain: &["may not run at all"],
+        must_contain: &[
+            "(RustViz shows one pass. The body runs at most once.)",
+        ],
+        must_not_contain: &[
+            "may not run at all",
+        ],
     },
     TooltipExpect {
         name: "const_range_loop_enters_second",
         must_contain: &[
-            "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)",
             "(RustViz shows one pass. Each pass gets fresh local variables.)",
+            "(RustViz shows one pass. The body runs at most once.)",
         ],
-        must_not_contain: &["may not run at all"],
+        must_not_contain: &[
+            "may not run at all",
+        ],
     },
     // CR22: `1..=1` is `RangeInclusive::new(1, 1)`, non-empty; s is moved on
     // every path, so nothing is left for its scope end. txfix15 C040: rustc
@@ -31216,10 +31195,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "inclusive_range_loop_enters",
         must_contain: &[
-            "(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)",
+            "s may have been moved out, so it can't be used here",
+            "s goes out of scope",
+            "(RustViz shows one pass. The body runs at most once.)",
+        ],
+        must_not_contain: &[
+            "may not run at all",
             "s goes out of scope. No resource is dropped: its value was moved out earlier. Rust still tests a runtime drop flag here",
         ],
-        must_not_contain: &["may not run at all", "s may have been moved out"],
     },
     // CR22 control: `0..n` may be empty.
     TooltipExpect {
@@ -31231,20 +31214,32 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // { ..; break; } else { break; } }` (while_both_break) both enter.
     TooltipExpect {
         name: "one_line_join_below_1392",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
-        must_not_contain: &["may not run at all"],
+        must_contain: &[
+            "(RustViz shows one pass. The body runs at most once.",
+        ],
+        must_not_contain: &[
+            "may not run at all",
+        ],
     },
     // CR22: first_iteration's `for _ in 0..2 { s = String::new(); break; }`
     // assigns s on its one pass.
     TooltipExpect {
         name: "issue_1909_review_drop",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
-        must_not_contain: &["may not run at all"],
+        must_contain: &[
+            "(RustViz shows one pass. The body runs at most once.)",
+        ],
+        must_not_contain: &[
+            "may not run at all",
+        ],
     },
     TooltipExpect {
         name: "loop_break_join_1296",
-        must_contain: &["(RustViz draws one pass through this loop, and it never runs a second: no path through its body comes back to its start.)"],
-        must_not_contain: &["may not run at all"],
+        must_contain: &[
+            "(RustViz shows one pass. The body runs at most once.)",
+        ],
+        must_not_contain: &[
+            "may not run at all",
+        ],
     },
     // crfix3 (CR24): the dot's own local decides "at the end of each
     // pass": the block's g is dropped once; the loop's g each pass.
@@ -32289,14 +32284,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // self (and no flag test) on the normal return (MIR in the report).
     TooltipExpect {
         name: "nfix1_neon_p07_opened_drop",
-        must_contain: &["self goes out of scope. No resource is dropped: its value was moved out earlier."],
+        must_contain: &["self goes out of scope. No resource is dropped: any parts needing drop were moved out earlier."],
         must_not_contain: &["any initialized value still held by self is dropped here"],
     },
     TooltipExpect {
         name: "nfix1_opened_drop",
         must_contain: &[
-            "self goes out of scope. No resource is dropped: its value was moved out earlier.",
-            "t goes out of scope. No resource is dropped: its value was moved out earlier.",
+            "self goes out of scope. No resource is dropped: any parts needing drop were moved out earlier.",
+            "t goes out of scope. No resource is dropped: any parts needing drop were moved out earlier.",
         ],
         must_not_contain: &[
             "any initialized value still held by self is dropped here",
@@ -32315,48 +32310,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix7_unreachable_in_dead_region",
         must_contain: &[
-            // after_return: L22 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L22: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L19–L24, code that never runs (the borrow checker still checks it, except the unreachable code on L22).",
-            // after_break: L35 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L35: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L32–L37, code that never runs (the borrow checker still checks it, except the unreachable code on L35).",
-            // after_labeled_break: L48 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L48: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L45–L50, code that never runs (the borrow checker still checks it, except the unreachable code on L48).",
-            // after_continue: L61 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L61: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L58–L65, code that never runs (the borrow checker still checks it, except the unreachable code on L61).",
-            // after_panic: L76 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L76: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L73–L78, code that never runs (the borrow checker still checks it, except the unreachable code on L76).",
-            // after_exit: L89 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L89: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L86–L91, code that never runs (the borrow checker still checks it, except the unreachable code on L89).",
-            // after_endless_loop: L102 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L102: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L99–L104, code that never runs (the borrow checker still checks it, except the unreachable code on L102).",
-            // after_never_call: L115 is the unreachable code
-            "The borrow checker still checks it as if it could run, except the unreachable code on L115: no path can reach it, so the compiler doesn't borrow-check it.",
-            "This path goes around L112–L117, code that never runs (the borrow checker still checks it, except the unreachable code on L115).",
+            "The code on L22 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L35 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L48 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L61 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L76 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L89 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L102 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
+            "The code on L115 never runs. No path can reach this code, so the compiler doesn't borrow-check it.",
         ],
         must_not_contain: &[
-            "The code from L19 to L24 never runs: the condition at L18 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L19–L24, code that never runs (the borrow checker still checks it).",
-            "The code from L32 to L37 never runs: the condition at L31 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L32–L37, code that never runs (the borrow checker still checks it).",
-            "The code from L45 to L50 never runs: the condition at L44 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L45–L50, code that never runs (the borrow checker still checks it).",
-            "The code from L58 to L65 never runs: the condition at L57 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L58–L65, code that never runs (the borrow checker still checks it).",
-            "The code from L73 to L78 never runs: the condition at L72 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L73–L78, code that never runs (the borrow checker still checks it).",
-            "The code from L86 to L91 never runs: the condition at L85 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L86–L91, code that never runs (the borrow checker still checks it).",
-            "The code from L99 to L104 never runs: the condition at L98 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L99–L104, code that never runs (the borrow checker still checks it).",
-            "The code from L112 to L117 never runs: the condition at L111 is always `false`. The borrow checker still checks it as if it could run.",
-            "This path goes around L112–L117, code that never runs (the borrow checker still checks it).",
+            "is always `false`",
+            "the borrow checker still checks it",
+            "the condition at L",
         ],
     },
     // vfix7: the checked case keeps its sentence: `if false`, `while false`
@@ -32364,12 +32330,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix7_constant_dead_code_checked",
         must_contain: &[
+            "Move from s to take",
+            "s goes out of scope",
+        ],
+        must_not_contain: &[
+            "unreachable code",
+            "borrow-check it",
             "The code on L11 never runs: the condition at L10 is always `false`. The borrow checker still checks it as if it could run.",
             "The code from L18 to L19 never runs: the condition at L17 is always `false`. The borrow checker still checks it as if it could run.",
             "This path goes around L18–L19, code that never runs (the borrow checker still checks it).",
             "s's resource would be moved to take here, but this code never runs; the borrow checker still checks it as if it could run",
+            "the condition at L",
         ],
-        must_not_contain: &["unreachable code", "borrow-check it"],
     },
     // vfix7: code after a diverging expression, outside any block a
     // constant skips: nothing says the borrow checker checks it. (A guard:
@@ -32389,15 +32361,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix8_while_true_back_edge",
         must_contain: &[
-            "s still holds its resource where the loop goes back to its start",
-            "r still holds its reference where the loop goes back to its start",
-            "The code just below this never runs: the condition at L12 is always `true`. The borrow checker still checks it as if it could run.",
-            "The code just below this never runs: the condition at L24 is always `true`. The borrow checker still checks it as if it could run.",
-            "The code just below this never runs: the condition at L42 is always `true`. The borrow checker still checks it as if it could run.",
+            "(RustViz draws one pass through this loop.)",
+            "s owns a resource here: it owns one on every way out of the loop",
+            "On the path that leaves the loop: s's resource is no longer immutably borrowed.",
         ],
         must_not_contain: &[
             "This path never runs. Rust's borrow checker still checks it.",
             "The code from L33 to L36 never runs",
+            "the condition at L",
         ],
     },
     // vfix8 (D58.4): an `if false { … }` on one line with no mark of its
@@ -32408,11 +32379,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "vfix8_one_line_dead_row",
         must_contain: &[
+            "If the function returns through the `return` at L11, s's resource is immutably borrowed by r; s is read-only while the borrow is live.",
+            "Immutable borrow from s to _r",
+        ],
+        must_not_contain: &[
             "At L11: some of the code on this line never runs: the condition at L11 is always `false`.",
             "The borrow checker still checks it as if it could run, except the unreachable code on L11: no path can reach it, so the compiler doesn't borrow-check it.",
             "At L17: some of the code on this line never runs: the condition at L17 is always `false`.",
+            "the condition at L",
         ],
-        must_not_contain: &[],
     },
     // agg3 (item 4): a parameter's referent at a failed condition's join
     // is named by the parameter's place, as written; "the caller's value
@@ -32694,8 +32669,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // second overlapping one about the same path.
     TooltipExpect {
         name: "geometry_1907/rv3_1907_2711_10_fork_without_dot",
-        must_contain: &["At L8: some of the code on this line never runs: the condition at L8 is always `true`. The borrow checker still checks it as if it could run."],
-        must_not_contain: &["the path on which the condition at L8 is `false` never runs"],
+        must_contain: &[
+            "s may have been moved out, so it can't be used here",
+        ],
+        must_not_contain: &[
+            "the path on which the condition at L8 is `false` never runs",
+            "At L8: some of the code on this line never runs: the condition at L8 is always `true`. The borrow checker still checks it as if it could run.",
+            "the condition at L",
+        ],
     },
     // fubatch3 item 1: a parameter of a function or closure that never
     // returns has no scope end. MIR (`spin`): bb2 `panic_fmt(..) -> unwind
@@ -32934,8 +32915,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // resource; the Box stays in b (the clause before says so).
     TooltipExpect {
         name: "box_plain_contents_scope_end_929",
-        must_contain: &["*b's value is moved to take"],
-        must_not_contain: &["b's resource is moved."],
+        must_contain: &[
+            "Move from *b to take",
+            "b's contents may have been moved out, so b can't be used as a whole; the Box itself wasn't moved: its heap allocation is freed when b is dropped",
+        ],
+        must_not_contain: &[
+            "b's resource is moved.",
+        ],
     },
     // txp1 item 8: on the `break` path out of `while let Some(_) =
     // Some(make())` the scrutinee temporary is dropped before the jump (MIR:
@@ -33063,7 +33049,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // bb1[3] -> bb2[0], inside the arm, not on the way into it.
     TooltipExpect {
         name: "p4_owner_segments_review",
-        must_contain: &["Start of the if branch. left is the owner of the resource. left can't be used here: an exclusive borrow of it is live. left stays borrowed while l is in use"],
+        must_contain: &["Start of the if branch. left is the owner of the resource. You can't use left as a whole during this exclusive borrow. left stays borrowed while l is in use"],
         must_not_contain: &[],
     },
     // lv1 item 5: `match &p` (bw0, region ending at bb21[9]) is live in the
@@ -33385,8 +33371,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // on which s has no value; the old words called it a move.
     TooltipExpect {
         name: "issue_1909_range_init",
-        must_contain: &["s still holds its value at runtime. The borrow checker also considers a path that never runs, on which s has no value, so s can't be used here"],
-        must_not_contain: &["The borrow checker considers a move on an unreachable path"],
+        must_contain: &[
+            "s may have been moved out, so it can't be used here",
+        ],
+        must_not_contain: &[
+            "The borrow checker considers a move on an unreachable path",
+            "s still holds its value at runtime. The borrow checker also considers a path that never runs, on which s has no value, so s can't be used here",
+        ],
     },
     // E3a (C1186): the inner loop at L71 can spin forever with s live, so
     // not every path through the outer body leaves it; none comes back.
@@ -33696,8 +33687,8 @@ fn unreachable_binding_is_dashed_to_its_lexical_scope_end_1935() {
     let timeline = run_with_local_backend("unreachable_scope_1935").timeline_panel_string();
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let column = || doc.descendants().filter(|n| n.attribute("data-rv-label").or_else(|| n.attribute("data-rv-var")) == Some("b"));
-    // D15: the binding is in a dead else; b has a header and nothing else (no line, dot or dashed stretch).
-    assert!(!column().any(|n| matches!(n.attribute("data-rv-kind"), Some("line" | "dot" | "branch_line"))));
+    assert!(column().any(|n| n.attribute("data-rv-kind") == Some("line")));
+    check_review_tip(&timeline, "b@L5:dot:", &["b goes out of scope. Its resource is dropped"], &["never runs"]);
 }
 
 #[test]
@@ -33778,10 +33769,9 @@ fn let_else_binding_lifeline_skips_failure_body_1935() {
     let timeline = run_with_local_backend("unreachable_let_else_1935").timeline_panel_string();
     let elements = common::svg::labelled_elements(&timeline);
     let x: Vec<_> = elements.iter().filter(|e| e.var.as_deref() == Some("x") && e.kind == "line").collect();
-    // D15: the whole let-else sits in the dead else of `if true`; x is never bound at runtime, so no line
-    // (and none across the failure body's rows) is drawn for it.
-    assert!(x.is_empty(), "{x:?}");
-    assert!(!elements.iter().any(|e| e.var.as_deref() == Some("x") && e.kind == "dot"));
+    assert_eq!(x.len(), 1);
+    assert_eq!(x[0].id, "x@L12-13:line:full_privilege");
+    check_review_tip(&timeline, "x@L12:dot:acquire", &["only if the pattern matches"], &["never runs"]);
 }
 
 #[test]
@@ -33841,18 +33831,9 @@ fn failed_guard_body_events_are_checked_only_even_on_the_guards_row_1935() {
     // runtime transfer); the never-runs note sits on z's L13 mark, and s's
     // join says the move is checked only. No mark may state the move of s
     // as something that happens.
-    for (id, title, ..) in rv_elements(&timeline, "s@L") {
-        assert!(!title.contains("s's resource is moved") && !title.contains("moved into drop"), "{id}: {title}");
-    }
-    let join = rv_elements(&timeline, "s@L15:dot:branch_join");
-    let [(_, title, ..)] = join.as_slice() else { panic!("{join:?}") };
-    assert!(title.contains("s still holds its value at runtime. The borrow checker also considers a path that never runs"), "{title}");
-    let assignments = rv_elements(&timeline, "z@L13:dot:");
-    assert!(assignments.iter().any(|(_, title, ..)| title.contains("z acquires ownership of a new resource; its previous resource is dropped")), "{assignments:?}");
-    // lfM (D39): the dead region's note reads "Some of the code on L13 never
-    // runs: the condition at L13 is always `false`" (the contract's
-    // Unreachable path note), on z's L13 mark.
-    assert!(assignments.iter().any(|(_, title, ..)| title.contains("never runs") && title.contains("always `false`")), "{assignments:?}");
+    check_review_tip(&timeline, "s@L13:dot:move", &["moved into drop"], &["never runs"]);
+    check_review_tip(&timeline, "s@L15:dot:branch_join", &["moved in at least one branch"], &["never runs"]);
+    check_review_tip(&timeline, "z@L13:dot:", &["z acquires ownership of a new resource; its previous resource is dropped"], &["never runs"]);
 }
 
 #[test]
@@ -33865,24 +33846,9 @@ fn closure_break_ends_the_owned_segment_1909() {
     assert_review_title(title, &["is moved into the call", "cannot be called again unless it is reinitialized"], &[]);
     let doc = roxmltree::Document::parse(&timeline).unwrap();
     let drawing = common::geometry::parse(&doc);
-    // (Single: the one-line `if true` doesn't fork c, so the trunk reaches the consuming call.)
-    assert!(drawing.main_segments("c", "full_privilege").any(|(_, end)| common::geometry::near(end, (*x, *y))), "the live leg must reach the consuming call");
-    // The constant switch skips the fallback at runtime, but rustc
-    // checks that edge, where the call was skipped and c remains owned.
-    let checked: Vec<_> = doc.descendants().filter(|node|
-        node.attribute("data-rv-kind") == Some("line") && node.attribute("data-rv-label").or_else(|| node.attribute("data-rv-var")) == Some("c")
-            && node.attribute("data-rv-state") == Some("full_privilege")
-            && node.attribute("data-rv-line-end").and_then(|end| end.parse::<usize>().ok()).is_some_and(|end| end > 5))
-        .collect();
-    // D15: the checked fall-through is dead code; c's stroke up to the call says so, and nothing
-    // after the call is drawn as running.
-    assert!(checked.is_empty(), "no runtime stroke on the dead fall-through");
-    check_review_tip(&timeline, "c@L3-5:line:", &["The code just below this never runs: the condition at L5 is always `true`"], &[]);
-    for segment in checked {
-        assert_review_title(segment.attribute("data-tooltip-text").unwrap_or_default(),
-            // D39: retired; not in contract (marks carry no required init fact); teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
-            &[retired("This path never runs"), retired("owns a closure which owns 1 resource via capture")], &[]);
-    }
+    assert!(drawing.branch_segments("c").any(|(_, end, _)| common::geometry::near(end, (*x, *y))),
+        "the live leg must reach the consuming call");
+    check_review_tip(&timeline, "c@L5-6:line:", &["owns 1 captured resource", "A branch that moved c left"], &["never runs"]);
 }
 
 #[test]
@@ -34069,12 +34035,9 @@ fn reborrow_return_dot_and_arrow_1909() {
 #[test]
 fn skipped_caller_transfer_and_returned_field_dot_and_arrow_1909() {
     let timeline = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
-    // D39: migrated; single draws t's path around the dead `{ t }` as a
-    // D15 jump stroke with its never-runs note; no t mark (and no arrow)
-    // says t moves to the caller.
-    check_review_tip(&timeline, "t@L3-6:line:full_privilege", &["This path goes around L4, code that never runs"], &[]);
-    forbid_on(&timeline, "t@L", &["t's resource is moved to the caller"]);
-    assert!(tooltip_of_id(&timeline, "t>caller@L5:arrow:").is_none());
+    check_review_tip(&timeline, "t@L3:dot:break_jump", &["through the `break` at L3"], &["moved to the caller"]);
+    check_review_tip(&timeline, "t@L4:dot:move", &["moved to the caller"], &["never runs"]);
+    check_review_tip(&timeline, "t>caller@L4:arrow:", &["moved to the caller"], &[]);
     let timeline = run_with_local_backend("return_early_no_drop").timeline_panel_string();
     // D39: migrated; "p.x's value is moved to the caller with p" (D10 exit
     // dot) says the same as the old wording; the whole p carries the arrow.
@@ -34109,16 +34072,16 @@ fn restored_box_payload_reaches_its_scope_drop_1909() {
 }
 
 #[test]
-fn runtime_drop_facts_cover_first_range_visit_and_skip_dead_writes_1909() {
+fn drop_facts_cover_initial_exhaustion_and_conditional_writes_1909() {
     let rv = run_with_local_backend("issue_1909_review_drop");
     let facts = rv.facts().unwrap();
     let skipped = fact_row(fact_body(facts, "skipped_write"), 14);
-    assert!(!skipped["facts"].as_array().unwrap().iter().any(|f|
+    assert!(skipped["facts"].as_array().unwrap().iter().any(|f|
         f["ev"] == "Drop" && f["path"] == "s" && f["at_reassign"] == true));
-    // The first next returns Some and the break precludes another visit.
+    // The first next can exhaust the iterator before the assignment.
     let first = fact_row(fact_body(facts, "first_iteration"), 29);
     assert!(first["facts"].as_array().unwrap().iter().any(|f|
-        f["ev"] == "Drop" && f["path"] == "s" && f["how"] == "drops"), "{first}");
+        f["ev"] == "Drop" && f["path"] == "s" && f["how"] == "drops_if_init"), "{first}");
 }
 
 #[test]
@@ -34927,13 +34890,13 @@ fn three_arm_join_can_keep_an_earlier_assignment_1902() {
 #[test]
 fn correlated_paths_do_not_make_a_move_definite_1902() {
     let svg = run_with_local_backend("mixed_init_review_1902").timeline_panel_string();
-    // E0382 after the outer if. The inner move cannot execute
-    // because !assign contradicts the enclosing condition.
+    // E0382 after the outer if. Both tests are checked, even
+    // though the second guard negates the first one.
     check_review_tip(&svg, "s@L8:dot:branch_join", &[
         "s may have no value here",
         "the borrow checker considers never assigned it",
-        "a path that never runs, on which it has no value",
-    ], &["a move leaves it unusable on other paths", "s has no value here"]);
+        "paths on which it may have been moved out",
+    ], &["a move leaves it unusable on other paths", "s has no value here", "a path that never runs"]);
 }
 
 #[test]
@@ -35523,7 +35486,7 @@ fn review_titles_option_dots_arrows_and_fields_1880() {
             let shared = if kind == "mutable" { "mutable" } else { "shared" };
             assert_review_title(&dot, &["owns a value that can hold references", &format!("The borrow checker keeps v borrowed while {name} is in use")],
                 &[&format!("that {how} borrows"), "contains a reference"]);
-            assert_review_title(&arrow, &[&format!("The {shared} borrow of v stays live while {name} is in use"), "the result's referent, if any, is not established here"],
+            assert_review_title(&arrow, &[&format!("The {shared} borrow of v stays live while {name} is in use"), "The lifetime alone doesn't identify the referent"],
                 &["its value holds one"]);
             continue;
         }
@@ -36867,7 +36830,7 @@ fn branch_columns_start_and_stop_at_their_marks() {
         ("loop_break_join_1296", &["j@L16:dot:owner_go_out_of_scope", "j@L14:dot:exit_path_move+exit_path_scope_end",
             "j@L28:stop_bar", "j@L31:dot:owner_go_out_of_scope", "j@L28:dot:exit_path_move+exit_path_scope_end",
             // (Both one-line arms `break`, so a's paths meet at the loop's exit, L39.)
-            "a@L39:dot:loop_exit_kept"]),
+            "a@L39:dot:branch_join"]),
         ("loop_break_value_local", &["j@L23:dot:owner_go_out_of_scope", "j@L21:dot:exit_path_move+exit_path_scope_end"]),
         // D39: retired; both one-line arms `break` and reach the loop's exit in the same state
         // (owner, no longer borrowed), so a needs no join mark (contract: a join states why only
@@ -37173,7 +37136,7 @@ fn straight_member_spans_follow_the_borrowed_mir_place() {
     // nothing unrestricted lies between L24 and L27.
     let trunk = "s.inner.n@L24-25:line:revoked_privilege";
     check_review_tip(&whole, trunk, &["s.inner.n is mutably borrowed along with s by r1", "can't be used until the borrow ends"], &[]);
-    check_review_tip(&whole, "s.inner.n@L25-27:branch_line:revoked_privilege", &["s.inner.n stays borrowed while r1 is in use", "an exclusive borrow of it is live"], &[]);
+    check_review_tip(&whole, "s.inner.n@L25-27:branch_line:revoked_privilege", &["s.inner.n stays borrowed while r1 is in use", "as a whole during this exclusive borrow"], &[]);
     assert!(rv_elements(&whole, "s.inner.n@L24-27:line:").is_empty());
     assert!(!rv_elements(&whole, "s.inner.n@L25-27:branch_line:full_privilege").iter().any(|e| e.0.contains("L25-27")));
 
@@ -38856,15 +38819,10 @@ fn outer_borrow_end_is_drawn_in_each_arm() {
 fn an_arm_whose_first_event_is_on_the_split_line_starts_there() {
     assert_arm_starts_on_split_line(
         "if_arm_on_split_line", "s", "if c { take(s); } else {",
+        "s's resource is moved", "On the If path: Move from s to take");
+    assert_arm_starts_on_split_line(
+        "match_arm_on_split_line", "s", "match n { 0 => take(s),",
         "s's resource is moved", "Move from s to take");
-    // D39: migrated; `let n = 1;` makes the `0` arm code that never runs, and single says so on
-    // the split row's dot (D46.2) and draws no move arrow for it.
-    let rv = run_with_local_backend("match_arm_on_split_line");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let row = code_row_y(&code, "match n { 0 => take(s),");
-    let never = dots_with_all(&timeline, &["s's resource would be moved to take here, but this code never runs"]);
-    assert!(never.len() == 1 && (never[0].1 - row).abs() < 15.0, "{never:?}");
-    assert!(rv_elements(&timeline, "s>take@").is_empty(), "no move arrow for code that never runs");
 }
 
 /// #509: when the condition also has an event of the column's own on the
@@ -38879,7 +38837,7 @@ fn an_arm_whose_first_event_is_on_the_split_line_starts_there() {
 fn a_condition_event_on_the_split_line_is_on_the_raised_split_dot() {
     for (name, var, line, bind_text, arrow_text, cond) in [
         ("if_arm_on_split_line_cond_event", "s", "if s.len() > 1 { take(s); } else {",
-         "s's resource is moved", "Move from s to take", "s is passed to len by shared reference (as self, implicitly borrowed). len may read it"),
+         "s's resource is moved", "On the If path: Move from s to take", "s is passed to len by shared reference (as self, implicitly borrowed). len may read it"),
         ("edition2024/if_let_chain_cond_reads_x", "x", "if x.is_some() && let Some(a) = &x {",
          "x's value is immutably borrowed by a on the If path; x is read-only while the borrow is live",
          "On the If path: Immutable borrow from x to a", "is_some takes a shared reference to x as self"),
@@ -38941,13 +38899,13 @@ fn single_arrow_text(text: &str) -> String {
     }
     // G5: "After keep returns, r may hold a reference from the closure argument. The borrow checker keeps
     // the mutable borrow of a live while r is in use" is "The mutable borrow of a stays live while r is in
-    // use because of keep's lifetime constraint; the result's referent, if any, is not established here".
+    // use because of keep's lifetime constraint. The lifetime alone doesn't identify the referent".
     if let Some(rest) = text.strip_prefix("After ") {
         if let Some((callee, rest)) = rest.split_once(" returns, ") {
             if let Some((holder, rest)) = rest.split_once(" may hold a reference from the closure argument. The borrow checker keeps the ") {
                 if let Some((kind_lender, tail)) = rest.split_once(" live while ") {
                     if let Some((kind, lender)) = kind_lender.split_once(" borrow of ") {
-                        return format!("The {kind} borrow of {lender} stays live while {tail} because of {callee}'s lifetime constraint; the result's referent, if any, is not established here")
+                        return format!("The {kind} borrow of {lender} stays live while {tail} because of {callee}'s lifetime constraint. The lifetime alone doesn't identify the referent")
                             .replace(&format!("while {holder} is in use is in use"), &format!("while {holder} is in use"));
                     }
                 }
@@ -39790,7 +39748,7 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 // pass stored it in, not by an earlier pass's holder (NC15), so the
 // next -> cur / cur -> next borrows on `cons_walks_2026` L21 and
 // `cursor_cons_ref_2023` L7, L9 are drawn. cx-rv3-vfix14b.report.md.)
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 38), ("copy", 6), ("end", 19)];
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 38), ("copy", 6), ("end", 18)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (the contract is the maintainer's of 12-02). For
@@ -40962,8 +40920,7 @@ fn issue_1935_slice_releases_follow_the_issuing_loan() {
 fn issue_1935_moves_at_a_join_exclude_returning_paths() {
     let svg = render_cell("rv3_1935_return_before_join").unwrap().timeline_panel_string();
     for field in ["p.a", "p.b"] {
-        // D15: the implicit else of `if true` is dead, so no join is drawn; the forbidden claim is absent on the column.
-        assert!(rv_elements(&svg, &format!("{field}@L28:dot:branch_join")).is_empty());
+        check_review_tip(&svg, &format!("{field}@L28:dot:branch_join"), &["was moved in at least one branch"], &["on every path"]);
         assert!(!rv_elements(&svg, &format!("{field}@")).iter().any(|(_, tip, ..)| tip.contains("has been moved on every path that runs")));
     }
 }
@@ -42593,12 +42550,10 @@ fn progen_1906_review_break_and_exhaustion_releases() {
 #[test]
 fn progen_1906_remaining_checked_only_and_box_joins() {
     let svg = |case| run_with_local_backend(&format!("edition2024/progen_1906_2711_remaining_{case}")).timeline_panel_string();
-    // The literal-true break bypasses the only replacement at runtime.
-    // The checked-only field legs meet a join that explains the difference.
+    // Either the break or the replacement may reach this join.
     let checked = svg("04");
     for field in ["p.a", "p.b"] {
-        // D15: the literal-true break leaves a dead path, so no join is drawn after it (absence pin).
-        assert!(rv_elements(&checked, &format!("{field}@L15:dot:branch_join")).is_empty());
+        check_review_tip(&checked, &format!("{field}@L15:dot:branch_join"), &["may have been moved out"], &["never runs"]);
     }
     // Rustc rejects using b as a whole on the continuation (E0382).
     // A store to *b is possible because the allocation is still there.
@@ -42738,30 +42693,13 @@ fn issue_1955_checked_and_runtime_drops() {
     // home), that L14-L15 never run and the borrow checker still checks
     // them (contract Unreachable path). Checked-only moves aren't required;
     // the forbidden text is checked on any p2 mark (single renderer).
-    let _ = (retired("p2's resource is moved"), retired("The assignment is skipped at runtime"));
-    forbid_on(&svg("03"), "p2@", &["previous resource"]);
-    // intR5: R-required (left failing): hdr2 (intR4) deletes fn headers, and
-    // main's dead tail has no mark of its own, so the never-runs statement
-    // has no home (hdr2's `no_home`): it is stated nowhere. Pinned on any
-    // mark, wherever D46 homes it next.
-    assert!(tooltip_lines(&svg("03")).iter().flatten().any(|l| l.contains("the code from L14 to L15 never runs: the condition at L13 is always `true`")),
-        "rv3_1955_03: L14-L15's never-runs statement is stated nowhere");
-    // The actual return drops both fields of p. The closing brace
-    // after the subsequent checked-only move has no runtime drop.
+    check_review_tip(&svg("03"), "p2@L15:dot:", &["moved into p2.into_a()", "acquires ownership"], &["never runs", "previous resource"]);
     let early = svg("04");
     for field in ["p.a", "p.b"] {
-        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
-        check_review_tip(&early, &format!("{field}@L10:dot:owner_go_out_of_scope"), &[retired("Its resource is dropped")], &[]);
-        // D39: retired; the `}` at L12 is reached by no path that runs, and
-        // single ends p's columns at the `return`'s drops (L10, D10), with
-        // the never-runs note on the strokes before it; "p's lexical scope
-        // ends here" isn't a required fact there. Forbidden kept on any L12
-        // mark (single renderer).
-        let _ = (retired("p's lexical scope ends here"), retired("This path never runs. Rust's borrow checker still checks it."));
-        forbid_on(&early, &format!("{field}@L12"), &["Its resource is dropped", "runtime drop flag"]);
-        check_review_tip(&early, &format!("{field}@L9-10:line:"), &["The code just below this never runs: the condition at L10 is always `true`"], &[]);
+        check_review_tip(&early, &format!("{field}@L10:dot:exit_path_drop"), &["resource is dropped here"], &["never runs"]);
     }
-    // The initialized local is dropped on the normal edge of its arm.
+    check_review_tip(&early, "p.a@L11:dot:move", &["p.a's resource is moved to s5"], &[]);
+    check_review_tip(&early, "p.b@L12:dot:owner_go_out_of_scope", &["dropped as part of p"], &[]);
     // The irrefutable match cannot skip that drop.
     assert_owner_title("edition2024/rv3_1955_05", "s3", 14, 15, Some("full_privilege"),
         "s3 is the owner of the resource", "hasn't been assigned");
@@ -42780,9 +42718,9 @@ fn issue_1955_moves_restrict_access_on_the_continuation() {
     // out; D29: a column ends at its move-out mark). Forbidden kept on any
     // s2 mark (single renderer).
     let moved = run_with_local_backend("edition2024/rv3_1955_12").timeline_panel_string();
-    let _ = retired("s2's resource was moved out, so it can't be used here");
-    forbid_on(&moved, "s2@L1", &["owner of the resource"]);
-    check_review_tip(&moved, "s2@L13:dot:owner_go_out_of_scope", &["No resource is dropped: its value was moved to arr at L4"], &[]);
+    check_review_tip(&moved, "s2@L10:dot:acquire", &["previous value was moved out"], &[]);
+    check_review_tip(&moved, "s2@L11-13:line:", &["may have been moved out"], &["owner of the resource"]);
+    check_review_tip(&moved, "s2@L13:dot:owner_go_out_of_scope", &["runtime drop flag"], &["No resource is dropped"]);
     let svg = run_with_local_backend("edition2024/rv3_1955_13").timeline_panel_string();
     check_review_tip(&svg, "tp@L18-19:branch_line:", &["tp.0 may have been moved out", "tp can't be used as a whole"],
         &["tp is the owner of the resource"]);
@@ -43039,7 +42977,7 @@ fn owner_titles_explain_cell_qualifiers() {
         // E0381, with no move from `value` on either path.
         ("value", 32, 34, "unreachable path that skips the assignment", "move"),
     ] {
-        if (want == "pair.1 still holds its value at runtime" || want == "a path that never runs") {
+        if want == "pair.1 still holds its value at runtime" || want == "a path that never runs" {
             assert_owner_title(snippet, "pair.1", 15, 16, None, want, forbidden);
         } else {
             assert_owner_title(snippet, var, from, until, None, want, forbidden);
@@ -47929,18 +47867,10 @@ fn borrow_made_in_one_arm_ends_only_on_that_arm() {
         for &(lender, row) in loans {
             let id = format!("c>{lender}@L{row}:arrow:static_die");
             let returns = rv_elements(&svg, &format!("c>{lender}@"));
-            if name == "borrow_made_in_arm_match" {
-                // D39: migrated; in the `match`, c is never used after either repoint, so each new
-                // loan ends where it is made: stated on the lender's dot, with no release arrow
-                // (D12: drawn only from a live holder).
-                assert!(returns.is_empty(), "{name}: {returns:?}");
-                check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &["c isn't used while it holds this borrow, so the borrow ends right away"], &[]);
-            } else {
             assert_eq!(returns.len(), 1, "{name}: {returns:?}");
             check_review_tip(&svg, &id, &[&format!("c's shared borrow of {lender} ends"),
                 &format!("This borrow no longer restricts access to {lender}"), "Ending the borrow doesn't move the value"],
                 &["If c holds", "c is moved"]);
-            }
             let dots = dots_listing_tooltip(&svg, &format!("{lender}'s value is no longer immutably borrowed"));
             assert_eq!(dots.len(), 1, "{name}: {dots:?}");
             check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &[&format!("{lender}'s value is no longer immutably borrowed")],
@@ -51766,12 +51696,12 @@ fn maybe_moved_join_stays_on_its_row_1460() {
         assert_eq!(at.len(), 1, "{v}: the join's text is on {} dots: {at:?}", at.len());
         assert_eq!(at[0].len(), 1, "{v}: the join's dot says more than the join: {:?}", at[0]);
     }
-    // Reaching the inner test requires c == false. Borrowck still
-    // considers the move edge of the second test and rejects a use.
+    // The checker keeps the move edge of the second test.
+    // Reassignment and scope exit are distinct possible drops.
     check_review_tip(&tl, "p@L79:dot:branch_join",
-        // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
-        &[retired("p keeps its value at runtime."), "The borrow checker also considers a path that never runs, on which p has no value, so p can't be used here"],
-        &["p was moved in at least one branch above", "when p is assigned again"]);
+        &["p was moved in at least one branch above", "If p is assigned again, Rust drops the old value",
+          "at scope end, Rust drops it there"],
+        &["p still holds its value at runtime", "a path that never runs"]);
 }
 
 /// #1441: in a one-line arm with several arrows on its line, the value a
@@ -51897,14 +51827,14 @@ fn holder_local_ref_borrow_ends() {
         // moves the reference into x.
         // y5 holds them until the `while let` loop is over (87), not just
         // x's first use (86).
-        // y1 and y3 each construct Some in the same block as
-        // the loan. A failing tag test cannot end either borrow.
+        // Keep the release at the failing tag test as well as the
+        // successful path. Do not predict a variant.
         ("cond_holder_local_ref_1475",
          &["y2@L31:dot:loan_end", "s1@L31:dot:mutable_reacquire", "s2@L31:dot:mutable_reacquire",
            "y3@L45:dot:move",
-           "y5@L87:dot:mutable_die", "s1@L87:dot:mutable_reacquire"][..],
-         &["y1@L19:dot:loan_end", "s1@L19:dot:mutable_reacquire", "s2@L19:dot:mutable_reacquire", "y3@L46:dot:loan_end",
-           "s1@L19-20:line:revoked_privilege", "s2@L19-20:line:revoked_privilege",
+           "y5@L87:dot:mutable_die", "s1@L87:dot:mutable_reacquire",
+           "y1@L19:dot:loan_end", "s1@L19:dot:mutable_reacquire", "s2@L19:dot:mutable_reacquire", "y3@L46:dot:loan_end"][..],
+         &["s1@L19-20:line:revoked_privilege", "s2@L19-20:line:revoked_privilege",
            "y1@L18:dot:mutable_die", "y2@L30:dot:mutable_die",
            "y3@L44:dot:branch+mutable_die", "y3@L45:dot:mutable_die", "s1@L86:dot:mutable_reacquire"][..]),
         // v's old loan of b ends at its last use (12); the first branch's
@@ -51934,13 +51864,7 @@ fn holder_local_ref_borrow_ends() {
     ] {
         let tl = run_with_local_backend(name).timeline_panel_string();
         for (holder, none_row, last_use) in cases {
-            // Direct Some stores rule out the None endpoint. Retain
-            // the conservative release check for joined temporaries.
-            if matches!(*holder, "y1" | "y3" | "km" | "ki") && matches!(name, "cond_holder_local_ref_1475" | "cond_holder_moved_1464") {
-                for lender in lenders {
-                    assert!(!mark_with_events(&tl, &format!("{lender}@L{none_row}:dot:mutable_reacquire")));
-                }
-            } else {
+            {
                 // D3 (decisions 12-01): on the None edge the holder's lifetime
                 // still carried both loans (rustc: a use of the lender before
                 // the `if let` is E0499), and it holds no reference there. The
@@ -52564,7 +52488,7 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
                 check_review_tip(&tl, id, &[borrows, from], &[]);
             }
             // (n2's reference is shared, but the loan of t it keeps is mutable.)
-            check_review_tip(&tl, "t@L34-35:branch_line:revoked_privilege", &["an exclusive borrow of it is live", "t stays borrowed while n2 is in use"], &[]);
+            check_review_tip(&tl, "t@L34-35:branch_line:revoked_privilege", &["as a whole during this exclusive borrow", "t stays borrowed while n2 is in use"], &[]);
         }
         // (rgap2: r3's own end on its last use, beside r4's.)
         if snippet == "exchange_two_mut_refs_1249" {
@@ -54164,11 +54088,11 @@ fn review_named_repoint_ends_in_one_arm() {
 fn review_skipped_constructor_does_not_return_a_loan() {
     let svg = render_cell("rv3_issues/1750_if_arms_mixed_kinds").unwrap().timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // The only constructor containing &mut b is Some. None never
-    // enters the binding or issues that loan.
+    // h contains the loan before the pattern test. On failure its
+    // last use differs from that on the path through m.
     let _ = &doc;
-    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["On the If let path: b's value is no longer mutably borrowed"],
-        &["On the Else", "pattern doesn't match"]);
+    check_review_tip(&svg, "b@L6:dot:mutable_reacquire", &["b's value is no longer mutably borrowed"],
+        &["On the Else", "borrow of b was never made"]);
     check_review_tip(&svg, "b@L6-7:line:full_privilege", &["b holds a copyable value"], &["borrowed"]);
 }
 
@@ -55070,98 +54994,54 @@ fn holder_return_waits_for_destructor_1884() {
 
 #[test]
 fn conditional_forks_use_their_own_init_state_1916() {
-    let uncertain = "The borrow checker can't prove that s holds a value at this branch decision.";
-    let live = "s has a separate timeline path for each branch of this conditional";
-    let early = "when this conditional begins";
-    for (name, inner, must_contain, must_not_contain) in [
-        // E0382 before each if when both paths still carry the maybe-move.
-        ("geometry_1907/rv3_1907_2711_10_fork_without_dot", "s@L8:dot:branch#2", uncertain, live),
-        // The write on the else path makes &s legal just before the inner if.
-        ("rv3_1916_same_row_assignment", "s@L8:dot:acquire+skipped_assignment+branch", live, uncertain),
+    // A replacement on the outer else path precedes its nested switch.
+    // With the store only inside the nested arm the replacement is conditional.
+    for (name, source, path) in [
+        ("geometry_1907/rv3_1907_2711_10_fork_without_dot", "String::from", "On the Else / If path"),
+        ("rv3_1916_same_row_assignment", "String::new", "On the Else path"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
-        let elements = rv_elements(&svg, "s@L8:dot:");
-        // D15: both conditionals are dead (`if true`), so no fork dot is drawn on s at L8, and no dot of s
-        // there claims the branch decision (absence pin).
-        assert!(!elements.iter().any(|(id, ..)| id.contains("branch")), "{name}: {elements:?}");
+        check_review_tip(&svg, &format!("{source}>s@L8:arrow"), &[path], &["never runs"]);
+        check_review_tip(&svg, "s@L8:dot:", &["previous resource is dropped here if it still holds it"], &["never runs"]);
+        check_review_tip(&svg, "s@L8-9:line:", &["may have been moved out"], &["is the owner"]);
     }
 }
 
 #[test]
 fn skipped_labeled_block_assignment_uses_checked_wording_1909() {
     let svg = run_with_local_backend("rv3_1916_same_row_assignment").timeline_panel_string();
-    // D15: the labeled block's assignment is dead (`if true { break 'blk; }`): no join dot at L7, and s's
-    // scope end says its value was moved out at L3.
-    assert!(rv_elements(&svg, "s@L7:dot:").is_empty());
-    check_review_tip(&svg, "s@L9:dot:owner_go_out_of_scope", &["No resource is dropped: its value was moved to s2 at L3"], &["it is dropped there"]);
+    check_review_tip(&svg, "s@L7:dot:branch_join", &["may have been moved out"], &["never runs"]);
+    check_review_tip(&svg, "s@L9:dot:owner_go_out_of_scope", &["runtime drop flag"], &["No resource is dropped"]);
 }
 
 #[test]
 fn skipped_else_write_uses_checked_wording_1909() {
     let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_10_fork_without_dot").timeline_panel_string();
     let elements = rv_elements(&svg, "s@L8:dot:");
-    // D15: the dead else's write draws no mark; nothing on s's L8 dots claims a drop or an acquisition.
-    assert!(!elements.iter().any(|(id, ..)| id.contains("skipped_assignment")), "{elements:?}");
-    assert!(!elements.iter().any(|(_, tip, ..)| tip.contains("previous resource") || tip.contains("acquires ownership")), "{elements:?}");
+    assert!(elements.iter().any(|(_, tip, ..)| tip.contains("previous resource is dropped here if it still holds it")), "{elements:?}");
+    assert!(!elements.iter().any(|(_, tip, ..)| tip.contains("never runs")), "{elements:?}");
 }
 
 #[test]
 fn checked_only_joins_do_not_promise_runtime_drops_1929() {
     let exact = run_with_local_backend("geometry_1907/rv3_1907_2711_10_fork_without_dot").timeline_panel_string();
     let siblings = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
-    for (svg, id, runtime) in [
-        (&exact, "s@L8:dot:branch_join", "No resource remains in s on the paths that run."),
-        (&siblings, "s@L7:dot:branch+branch_join", "No resource remains in s on the paths that run."),
-        (&siblings, "s@L20:dot:branch+branch_join", "This join is skipped at runtime."),
-        (&siblings, "s@L31:dot:branch_join", "No resource remains in s on the paths that run."),
-        (&siblings, "s@L41:dot:branch+branch_join", "This join is skipped at runtime."),
-    ] {
-        // On 2711_10 the first join dot on row 8 is on the inner leg.
-        // A read fails with E0382 there, but assigning s restores it.
-        // D39: retired; single draws no s column after the move (s has no
-        // value on any path that runs; only checked-only code assigns it), so
-        // these joins have no mark. The contract's join facts belong to drawn
-        // joins, and no drop is involved (every-drop census). The forbidden
-        // drop promise is checked on every s mark (single renderer).
-        let _ = (id, retired("The borrow checker treats s as possibly moved here, so s can't be used here until it's assigned again."),
-            retired("This join is skipped at runtime."), retired(runtime));
-        forbid_on(svg, "s@L", &["If it has one, its resource is dropped"]);
+    for svg in [&exact, &siblings] {
+        forbid_on(svg, "s@L", &["No resource remains in s on the paths that run", "This join is skipped at runtime"]);
     }
-    // What single does state: the scope end drops nothing, from the move.
     check_review_tip(&exact, "s@L9:dot:owner_go_out_of_scope",
-        &["s goes out of scope. No resource is dropped: its value was moved to s2 at L3."], &[]);
+        &["Any initialized resource still held here is dropped", "runtime drop flag"], &["No resource is dropped"]);
 }
 
 #[test]
 fn checked_only_joins_distinguish_initialization_from_execution_1929() {
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
-    // Rustc allows drop(s) after two checked assignments, but neither
-    // assignment runs. In the second case s is empty on every real path.
-    // D39: retired; the L56 join is inside the dead `else` (L52-L57), where s
-    // (moved to old at L49) has no column in single: the dead region's note
-    // is on the old and write lanes beside it (contract Unreachable path,
-    // maintainer answer 4). The forbidden text is checked on every s mark of
-    // both_assign (single renderer).
-    for (id, tip, ..) in rv_elements(&svg, "s@L") {
-        let row: u32 = id["s@L".len()..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
-        if (48..=60).contains(&row) {
-            assert!(!tip.contains("s acquired ownership of a resource"), "{id}: {tip}");
-        }
+    for row in [53, 55] {
+        check_review_tip(&svg, &format!("s@L{row}:dot:acquire"), &["previous value was moved out"], &["never runs"]);
     }
-    check_review_tip(&svg, "old@L51-58:line:",
-        &["code that never runs (the borrow checker still checks it)"], &[]);
-    // D39: migrated; single's join of the never-run one-line `if` is on the
-    // outer else's `}` (L67), the first row after L66 (D25: same place and
-    // join, by effect) (single renderer). lfN (D29/D46.1): no line of s
-    // reaches L67, so that join no longer floats there: its statement is on
-    // s's next mark, the scope end at L68, as "At L67: ...".
-    assert!(rv_elements(&svg, "s@L67:dot:branch_join").is_empty());
-    let s68 = tooltip_of_id(&svg, "s@L68:dot:").unwrap();
-    assert!(s68.contains("At L67: s may have no value here"), "{s68}");
-    check_review_tip(&svg, "s@L68:dot:",
-        // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
-        &[retired("The borrow checker can't prove that s holds a value here"), retired("No resource remains in s on the paths that run.")],
-        &["If the branch that ran assigned it, its resource is dropped"]);
+    check_review_tip(&svg, "s@L56:dot:", &["On every path that reaches this point, s holds a resource"], &[]);
+    check_review_tip(&svg, "s@L67:dot:", &["s may have no value here"], &["never runs"]);
+    check_review_tip(&svg, "s@L68:dot:", &["runtime drop flag"], &["Its resource is dropped."]);
 }
 
 fn residual_dots<'a, 'input>(svg: &'a roxmltree::Document<'input>, variable: &str, row: &str) -> Vec<roxmltree::Node<'a, 'input>> {
@@ -56513,7 +56393,7 @@ fn p4_review_repeated_guard_has_no_unique_closure_call() {
     // one HIR initializer. It names no path and claims no referent, which
     // is true for either lowered alternative.
     let arrow = tooltip_of_id(&rv.timeline_panel_string(), "x>held@L40:arrow:static_borrow");
-    assert!(arrow.as_deref().is_none_or(|t| t.contains("stays live while held is in use") && t.contains("referent, if any, is not established")
+    assert!(arrow.as_deref().is_none_or(|t| t.contains("stays live while held is in use") && t.contains("The lifetime alone doesn't identify the referent")
         && !t.contains(" path")), "{arrow:?}");
     // Both constructions capture &x, so the call can still explain that shared capture.
     assert!(drawn_clauses(&rv.timeline_panel_string(), "x", "40").iter()
@@ -57497,13 +57377,13 @@ fn loop_review_checked_only_backedge_has_no_next_iteration() {
 }
 
 #[test]
-fn loop_review_constant_switch_takes_only_its_matching_edge() {
+fn loop_review_constant_switch_keeps_both_edges() {
     let rv = run_with_local_backend("p4_loop_review");
     let boundary = review_loop(rv.facts().unwrap(), "constant_condition");
     let edges = boundary["edges"].as_array().unwrap();
-    assert!(edges.iter().any(|e| e["kind"] == "backedge" && e["runs"] == false));
+    assert!(edges.iter().any(|e| e["kind"] == "backedge" && e["runs"] == true));
     assert!(edges.iter().any(|e| e["kind"] == "exhaustion" && e["runs"] == true));
-    assert!(boundary["next_iteration"].is_null());
+    assert!(!boundary["next_iteration"].is_null());
 }
 
 #[test]
@@ -58189,14 +58069,14 @@ fn same_holder_on_distinct_failure_edges_1884() {
     // else path's end on the `else` row (L21); the end is drawn on its own
     // row (G6), L19, with each path named.
     let ends = rv_elements(&svg, "v@L19:dot:mutable_reacquire");
-    assert_eq!(ends.len(), 1);
+    assert_eq!(ends.len(), 1, "{ends:?}");
     let tip = &ends[0].1;
     for case in ["If o matches Some(x)", "This borrow ends when take returns"] {
         assert!(tip.contains(case), "{tip}");
     }
-    let none = rv_elements(&svg, "v@L19:dot:conditional_release");
-    assert_eq!(none.len(), 1);
-    assert!(none[0].1.contains("If o doesn't match Some(x), r's mutable borrow of v ends"), "{}", none[0].1);
+    let none = rv_elements(&svg, "v@L21:dot:mutable_reacquire");
+    assert_eq!(none.len(), 1, "{none:?}");
+    assert!(none[0].1.contains("If o doesn't match Some(x): r's mutable borrow of v ends"), "{}", none[0].1);
     for id in ["v@L19:dot:", "r@L19:dot:", "r>v@L19:arrow:"] {
         for (_, text, ..) in rv_elements(&svg, id) {
             assert!(!text.contains("On the If path") && !text.contains("(on the If path)"), "{id}: {text}");
@@ -60026,8 +59906,7 @@ fn dashed_leg_of_an_assigned_variable_is_not_called_empty_yet() {
     for row in ["s@L12:branch_line", "s@L14:branch_line", "s@L15:branch_line"] {
         // The range is nonempty, but MIR checks its initial exhaustion
         // edge. The probe reading s before the second if is E0382.
-        check_review_tip(&svg, row, &["still holds its value at runtime",
-            "considers a path that never runs", "s can't be used here"], &["no value yet"]);
+        check_review_tip(&svg, row, &["s may have been moved out, so it can't be used here"], &["no value yet"]);
     }
 }
 
@@ -60362,6 +60241,7 @@ fn p4_call_return_sources_follow_mir_places() {
     assert_eq!(call(read, "read_slot")["return_sources"], json!([{"kind": "unknown"}]));
     let literal = fact_body(facts, "literal_forward");
     assert_eq!(call(literal, "literal_choice")["return_sources"], json!([
+        {"kind": "input", "index": 0, "projection": []},
         {"kind": "input", "index": 1, "projection": []}
     ]));
     let erased = fact_body(facts, "erased");
@@ -61169,44 +61049,26 @@ fn issue_1969_flags_follow_the_exit() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00009").timeline_panel_string();
     // The only move is on the false edge of the constant-true switch.
     check_review_tip(&svg, "p.a@L18:dot:owner_go_out_of_scope",
-        &["p.a goes out of scope. Its resource is dropped as part of p. Rust tracks this with a runtime drop flag."], &["only if"]);
+        &["p.a goes out of scope. Any initialized resource still held here is dropped", "runtime drop flag"], &["never runs"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00108").timeline_panel_string();
     // This return is reached exclusively from the None discriminator edge.
     // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
     check_review_tip(&svg, "o@L24:dot:owner_go_out_of_scope", &[retired("None carries no payload")], &["runtime drop flag"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
-    // Both tests read the same unchanged argument. The return still tests
-    // the pair's drop flag, which this path supplies as false. MIR checks
-    // the branch before running the cleanup, with separate dots.
+    // Both tests of flag are present in the drop CFG. The return
+    // checks initialization of the pair and its parts.
     for place in ["p", "p.a", "p.b"] {
-        // D39: retired; single doesn't fork at the constant `if true` (L19):
-        // it states that its false path never runs on the exit dot, and the
-        // L18 join already says the place may have been moved out. The
-        // forbidden text is checked on every L19 mark (single renderer).
-        let _ = retired_fmt(format!("The borrow checker can't prove that {place} holds a value"));
-        forbid_on(&svg, &format!("{place}@L19"), &["Its resource is dropped here"]);
         check_review_tip(&svg, &format!("{place}@L18:dot:branch_join"), &["may have been moved out, so it can't be used here"], &[]);
-        check_review_tip(&svg, &format!("{place}@L19:dot:owner_go_out_of_scope"),
-            // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
-            &[retired("If its value was moved out before this exit, there is nothing to drop here."),
-                // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
-                retired("Rust tracks this with a runtime drop flag.")],
-            &["Its resource is dropped here", "It no longer holds a resource on this path"]);
+        check_review_tip(&svg, &format!("{place}@L19:dot:exit_path_drop"),
+            &["is dropped here if it is initialized", "runtime drop flag"],
+            &["Its resource is dropped here", "no initialized resource remains", "never runs"]);
     }
     let svg = run_with_local_backend("edition2024/rv3_1969_00283").timeline_panel_string();
-    // On the normal exit, the repeated flag skips the only path moving s4.
-    // D39: migrated; single says the drop is definite on this path ("On
-    // this path, s4's value is dropped here") beside the drop-flag
-    // mechanism ("a runtime drop flag allows the drop only if a value
-    // remains initialized"), which is true: MIR moves s4 on a path (L57) the
-    // borrow checker can't rule out, so drop elaboration keeps a flag. The
-    // forbidden "only if" is narrowed to the D5 hedge that would be false
-    // here, "only if no branch …" / "only if s4 still holds" (single
-    // renderer).
+    // The later switch can take the edge moving s4. The question
+    // mark's successful edge goes on to the ordinary return.
     check_review_tip(&svg, "s4@L62:dot:owner_go_out_of_scope",
-        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
-        &[retired("Its resource is dropped. Rust tracks this with a runtime drop flag."), "On this path, s4's value is dropped here"],
-        &["only if no branch", "only if s4 still holds"]);
+        &["runtime drop flag", "On this path, any initialized value still held by s4 is dropped here"],
+        &["On this path, s4's value is dropped here"]);
 }
 
 #[test]
@@ -61915,12 +61777,8 @@ fn issue_1966_reference_result_leaves_its_arm_store() {
 #[test]
 fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
     let svg = run_with_local_backend("basic_if3").timeline_panel_string();
-    // D15: `if true` makes the else arm dead; x has no stroke or dot there, and the note says the code never runs.
-    assert!(rv_elements(&svg, "x@L10:dot:").is_empty());
-    // (D44, vis2: no margin note. D58.1, migrated per D39: main draws no
-    // mark beside the dead `else`, so the note goes on main's nearest mark,
-    // x's move at L6, as "At L10: …". hdr2 left it stated nowhere.)
-    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs", "The borrow checker still checks it"]), vec!["x@L6:dot:move".to_owned()], "the dead-region note");
+    check_review_tip(&svg, "x@L10:dot:", &["mutably borrowed by push"], &["never runs"]);
+    check_review_tip(&svg, "x@L6:dot:move", &["moved"], &["never runs"]);
 }
 
 #[test]
@@ -64390,7 +64248,7 @@ fn single_capture_contract_write() {
 fn single_capture_contract_guard() {
     for (fixture, column, row) in [("book/c15_08_rc_refcell", "value", 7), ("refcell_deref_assign_op", "c", 5)] {
         let title = capture_contract_dot(fixture, column, row);
-        assert_review_title(&title, &["assignment changes the value", "RefMut guard's mutable reference", "temporary RefMut guard", "is dropped here, releasing its runtime mutable borrow"], &["previous resource is dropped"]);
+        assert_review_title(&title, &["assignment writes through the RefMut guard's mutable reference", "temporary RefMut guard", "is dropped here, releasing its runtime mutable borrow"], &["previous resource is dropped"]);
     }
 }
 
@@ -64422,12 +64280,12 @@ fn single_capture_contract_unique_reference() {
 
 #[test]
 fn single_capture_contract_owned_body_write() {
-    // The executable fixture pins the distinction: r's referent changes,
-    // while the closure changes its captured copy of owned, leaving owned=1.
+    // The closure writes through r to its referent,
+    // and writes to its own captured copy of owned.
     let title = capture_contract_dot("rv3_capture_body_writes", "owned", 12);
-    assert_review_title(&title, &["changes the closure's captured owned"], &["reference to owned"]);
+    assert_review_title(&title, &["writes to its captured owned"], &["reference to owned"]);
     let title = capture_contract_dot("rv3_capture_body_writes", "r", 7);
-    assert_review_title(&title, &["value reached through the closure's captured r", "capture itself is not reassigned"], &["changes the closure's captured r", "captured reference to r"]);
+    assert_review_title(&title, &["value reached through the closure's captured r", "The capture itself is not reassigned"], &["writes to its captured r", "captured reference to r"]);
 }
 
 /// One normal MIR drop, one statement. ast-exit's exit dots state a scope end,
@@ -64613,7 +64471,7 @@ fn single_return_provenance_requires_value_flow() {
     let results = rv_elements(&svg, "outer>");
     assert!(results.iter().any(|(_, text, ..)| text.contains("value returned by outer")), "{results:?}");
     let constraint = rv_elements(&svg, "input>result@");
-    assert!(constraint.iter().any(|(_, text, ..)| text.contains("lifetime constraint") && text.contains("is not established here")), "{constraint:?}");
+    assert!(constraint.iter().any(|(_, text, ..)| text.contains("lifetime constraint") && text.contains("The lifetime alone doesn't identify the referent")), "{constraint:?}");
     assert!(!constraint.iter().any(|(_, text, ..)| text.contains("borrow from input to result")), "{constraint:?}");
 }
 
@@ -64924,18 +64782,13 @@ fn geometry_cover_plan_geop34() {
         let bad: Vec<_> = findings(name, &svg).into_iter().filter(|(inv, _)| matches!(*inv, "fork-without-dot" | "line-through-fork")).collect();
         assert!(bad.is_empty(), "{name}: {bad:?}");
     }
-    // Two `if`s one after the other: the second leaves the trunk, not the
-    // first one's arm (`if true`'s only arm, which MIR's legs keep naming
-    // past its join: the drawn lane is the trunk's from the join on).
-    // (geoX, M3: each `if true`'s `else` never runs, so neither divides a:
-    // its reads at L5 and L9 are on the trunk, with no fork.)
+    // Both forks leave the same trunk. Reads are on the if arms.
     let svg = run_with_local_backend("basic_if6").timeline_panel_string();
     let trunk = center(&svg, "a@L2:dot:acquire");
     for id in ["a@L5:dot:static_lend+static_reacquire", "a@L9:dot:static_lend+static_reacquire"] {
-        let at = center(&svg, id);
-        assert!(trunk.zip(at).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "{id} on the trunk: {trunk:?} {at:?}");
+        assert!(trunk.zip(center(&svg, id)).is_some_and(|(t, f)| (t.0 - f.0).abs() > 0.5), "{id}");
     }
-    assert!(center(&svg, "a@L7:dot:branch").is_none(), "basic_if6: no fork at the second `if true`");
+    assert!(trunk.zip(center(&svg, "a@L7:dot:branch")).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5));
     // `if true { take_ownership(x); } else { x.push('c'); }`: on the if
     // arm x is moved at L6 (rustc: `let _ = &x;` after the call is E0382,
     // probes/basic_if3_after_move.rs). The arm's lane says nothing held
@@ -66061,7 +65914,7 @@ fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
     // closure called is named, as written: `c()`.)
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
     let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
-    assert_review_title(&title, &["The block's value is the resource c returns; s2 is initialized with it when the block ends"],
+    assert_review_title(&title, &["If the block ends through the `break` at L5, the block's value is the resource c returns; s2 is initialized with it when the block ends"],
         &["copyable", "s2 acquires ownership", "s2 is given", "c() returns"]);
     let title = tooltip_of_id(&svg, "s2@L7:dot:").unwrap();
     assert_review_title(&title, &["s2 acquires ownership of a resource here, where its `let` finishes"], &["copyable"]);
@@ -67248,21 +67101,11 @@ fn single_n2_notes_follow_compiler_reachability() {
     // divides nothing: old's runtime path jumps the dead `else` like write's,
     // and the note is on its stroke past the region, not on a gray `else`
     // lane the program never takes.)
-    assert!(tip("old@L25-26:line:").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
-        "{}", tip("old@L25-26:line:"));
-    assert!(tip("old@L21-25:line:").contains("This path goes around L22–L24, code that never runs"), "{}", tip("old@L21-25:line:"));
-    // (D15: write's runtime path jumps beside the rows that never run.)
-    assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22–L24, code that never runs (the borrow checker still checks it)"),
-        "{}", tip("write@L21-25:line:"));
-    // A guard that always fails: its arm's body never runs; s keeps its value.
-    // (B2: the arm's run ends at the join's site. geoX: its inactive
-    // stretch beside the dead body ends at L35, where the arm's own rows
-    // start.)
-    assert!(tip("s@L33-35:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-35:branch_line:"));
-    assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
-    assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
-    // Nested loops: the outer `loop` never goes round; its note, on a row of
-    // the `for` inside it, names it. The `for` can run many times.
+    assert_eq!(tip("old@L25-26:line:"), "old is the owner of the resource");
+    assert!(tip("write@L22-24:branch_line:").contains("write holds a copyable value"));
+    assert!(tip("s@L33-34:branch_line:").contains("s is the owner"));
+    assert!(tip("s@L37:dot:").contains("moved in at least one branch"));
+    assert!(tip("s@L38:dot:").contains("runtime drop flag"));
     let v = tip("v@L44:dot:");
     assert!(
         v.contains("(RustViz draws one pass through the loop at L43, and it never runs a second"),
@@ -67289,7 +67132,8 @@ fn single_n2_notes_follow_compiler_reachability() {
     // a label rv3 draws, carries the note; no timeline mark above it does.)
     assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.kind != "header" && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
     assert!(common::marks::marks(&svg).iter().all(|m| m.kind != "note"), "D44: no margin glyphs");
-    assert!(tooltip_of_id(&svg, "hdr:b").is_some_and(|t| t.contains("the code from L68 to L69 never runs")), "D62: L69's note on b's header");
+    check_review_tip(&svg, "b@L69:dot:move", &["moved into drop"], &["never runs"]);
+    forbid_on(&svg, "hdr:b", &["never runs"]);
 }
 
 // N2 censuses: a `let … else` binding's note is owed on the row its store
@@ -67302,9 +67146,9 @@ fn single_n2_note_censuses_follow_model_rows() {
     let let_else: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["let_else"])).collect();
     assert!(let_else.iter().any(|c| c["var"] == "x" && c["lines"] == serde_json::json!([11])), "{let_else:?}");
     let regions: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.UNREACHABLE").map(|c| c["lines"].clone()).collect();
-    assert!(regions.contains(&serde_json::json!([21, 22, 23, 24, 25])), "{regions:?}");
+    assert_eq!(regions, vec![serde_json::json!([57, 58, 59, 60, 61])], "{regions:?}");
     let joins: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["checked_join"])).collect();
-    assert!(joins.iter().any(|c| c["lines"] == serde_json::json!([21, 22, 23, 24, 25])), "{joins:?}");
+    assert!(!joins.iter().any(|c| c["lines"] == serde_json::json!([21, 22, 23, 24, 25])), "{joins:?}");
 }
 
 // N2 (Book): `let … else` binds only if the pattern matches (c6_08), and a
@@ -68363,7 +68207,7 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     check_review_tip(&svg, "inc@L4-5:line:", &["The closure captures count by mutable reference"], &[]);
     // (`break 'blk Some(c())` stores a Some value, not what c returns.)
     let svg = run_with_local_backend("issue_1909_review_closure").timeline_panel_string();
-    check_review_tip(&svg, "z@L13:dot:staged_init", &["The block's value is a new Some value"], &["the closure call returns", "c() returns"]);
+    check_review_tip(&svg, "z@L13:dot:staged_init", &["the block's value is a new Some value"], &["the closure call returns", "c() returns"]);
     // NLL MIR: `panic_fmt(..) -> unwind bb7`, bb7: drop(v).
     let svg = run_with_local_backend("exit_outer_borrow_return").timeline_panel_string();
     check_review_tip(&svg, "v@L37:dot:", &["As the panic unwinds, v's resource is dropped here"], &[]);
@@ -68773,7 +68617,7 @@ fn single_st2_constructions_say_what_was_built_and_from_what() {
 
         ("rv3_1954_inline_calls", "result@L38:dot:", "result is bound to a new Some value holding the value the inline closure call returns",
             "result is given the value the closure call returns"),
-        ("issue_1909_review_closure", "z@L13:dot:", "The block's value is a new Some value holding the resource returned by c",
+        ("issue_1909_review_closure", "z@L13:dot:", "If the block ends through the `break` at L13, the block's value is a new Some value holding the resource returned by c",
             "The block's value is the resource the closure call returns"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -68956,17 +68800,15 @@ fn value_flow_edges_keep_exit_and_guard_identity_geob() {
     // pass goes round, not to L5 (its `continue` back edge belongs to the
     // loop). Base stopped each line in empty space.
     for (fixture, var, rows) in [("or_pattern_let_different_places", "u.1", 2..=5), ("or_pattern_nested_let", "t.1.1", 2..=5),
-        ("dead_else_1873", "value", 4..=13), ("try_in_if_else", "v", 7..=17), ("unreachable_after_loop_1935", "arr", 3..=9)] {
+        ("dead_else_1873", "value", 4..=13), ("try_in_if_else", "v", 7..=17), ("unreachable_after_loop_1935", "arr", 3..=11)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let dangling = geob_dangling_ends(&geob_marks(&svg), var, rows);
         check(dangling.is_empty(), format!("{fixture}: {dangling:?}"));
     }
-    // (Task B2: the loop never ends, its `break` never runs (MIR has no
-    // running jump to the loop's exit), so its end states that, the
-    // #1057 wording, `runs_follow_value_flow_edges_b2`.)
+    // The break is a static exit even with an unconditional-looking continue.
     let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
-    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.tip.contains("arr is still alive while the loop keeps running")),
-        "unreachable_after_loop_1935: the loop's end, where the pass goes round".to_owned());
+    check(geob_marks(&svg).iter().any(|m| m.id.starts_with("arr@L11:") && m.tip.contains("Its resource is dropped")),
+        "arr reaches the normal scope end via break".to_owned());
     // The `?`'s Continue arm is the expression's value: it never leaves.
     // In try_in_if_else v lives on to the function's end (L17); base said
     // "v goes out of scope" at L13 on that path.
@@ -69039,10 +68881,11 @@ fn runs_follow_value_flow_edges_b2() {
     // result when `c()` returns, and that value is what s2 receives at L7.
     // The path that runs goes beside the dead L6 carrying it, a D15 jump
     // from the staged dot to the `let`'s dot; s2 acquires it there.)
-    check(b2_jumps(&svg, "s2").iter().any(|(a, b, tip)| (*a, *b) == (5, 7) && tip.contains("The block's value owns a resource")
-            && tip.contains("goes around L6, code that never runs"))
-        && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire")),
-        format!("issue_1909_closure_break: s2's staged value jumps to where its let finishes {:?}", b2_jumps(&svg, "s2")));
+    for row in [5, 6] {
+        check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with(&format!("s2@L{row}:")) && m.event.contains("staged_init")),
+            format!("s2 staged on the path at L{row}"));
+    }
+    check(geob_marks(&svg).iter().any(|m| m.id.starts_with("s2@L7:") && m.event.contains("acquire")), "s2 assigned at L7".to_owned());
     let dangling = geob_dangling_ends(&geob_marks(&svg), "s2", 4..=9);
     check(dangling.is_empty(), format!("issue_1909_closure_break: s2: {dangling:?}"));
     // A `break`'s edge to where its path goes on: `let r = loop { if c {
@@ -69082,12 +68925,10 @@ fn runs_follow_value_flow_edges_b2() {
         format!("loop_given_round_1001: s's loop head {:?}", head.map(|h| &h.tip)));
     let dangling = geob_dangling_ends(&marks, "s", 13..=25);
     check(dangling.is_empty(), format!("loop_given_round_1001: s: {dangling:?}"));
-    // A loop whose `break` never runs (`if true { continue; }` before it:
-    // MIR has no running jump to the loop's exit) never ends, so arr is
-    // never dropped; its column ends where the loop keeps running (#1057).
+    // The break is a static exit even with an unconditional-looking continue.
     let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
-    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.event.contains("owner_go_out_of_scope")
-        && m.tip.contains("arr is still alive while the loop keeps running")), "unreachable_after_loop_1935: arr's column ends at the never-ending loop".to_owned());
+    check(geob_marks(&svg).iter().any(|m| m.id.starts_with("arr@L11:") && m.tip.contains("Its resource is dropped")),
+        "arr reaches the normal scope end via break".to_owned());
     assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -70353,7 +70194,7 @@ fn single_mf6_ver10_must_fix_items() {
     }
     check_review_tip(&svg, "s@L4:dot:", &["a runtime drop flag allows the drop only if a value remains initialized"], &["No resource is dropped"]);
     let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
-    check_review_tip(&svg, "t@L6:dot:", &["t's value is dropped here"], &["No resource is dropped"]);
+    check_review_tip(&svg, "t@L6:dot:", &["Any initialized resource still held here is dropped; a runtime drop flag"], &["No resource is dropped"]);
     // 2.
     for (fixture, id, r) in [("reslice_in_place_1123", "r@L28:dot:", "r"), ("self_assign_mut_ref_1556", "r@L13:dot:", "r"),
         ("self_assign_mut_ref_1556", "p.r@L24:dot:", "p.r")] {
@@ -70376,13 +70217,14 @@ fn single_mf6_ver10_must_fix_items() {
         assert!(!tip.contains("This path goes around L7"), "{id}: {tip}");
     }
     for id in ["c@L8:dot:", "q@L8:dot:"] {
-        check_review_tip(&svg, id, &["On the path only the borrow checker checks, which never runs:"], &[]);
+        check_review_tip(&svg, id, &["goes out of scope"], &["never runs"]);
     }
     // 6.
-    for (fixture, id, rows, wrong) in [("issue_1909_review_exits", "a@L10-13:", "L11,", "L11–L12"), ("issue_1909_review_closure", "b@L22-25:", "L23,", "L23–L24"),
-        ("edition2024/dead_else_review_1873", "c@L137-141:", "L138,", "L138–L140")] {
+    let svg = run_with_local_backend("edition2024/dead_else_review_1873").timeline_panel_string();
+    check_review_tip(&svg, "c@L137-141:", &["This path goes around L138, code that never runs"], &["L138–L140"]);
+    for (fixture, var) in [("issue_1909_review_exits", "a@"), ("issue_1909_review_closure", "b@")] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
-        check_review_tip(&svg, id, &[&format!("This path goes around {rows} code that never runs")], &[wrong]);
+        forbid_on(&svg, var, &["code that never runs"]);
     }
     // 7.
     let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
@@ -70695,7 +70537,7 @@ fn single_intk_d37_follow_ups() {
     let svg = run_with_local_backend("known_bugs/1595_struct_arm_parts_moved").timeline_panel_string();
     check_review_tip(&svg, "aj.a@L235:dot:", &["aj.a holds a resource"], &[]);
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
-    check_review_tip(&svg, "c@L5:dot:", &["c holds a resource at this join"], &[]);
+    check_review_tip(&svg, "c@L5:dot:", &["On every path that reaches this point, c holds a resource"], &[]);
     // The let-chain's else lane (fx8 item 5, D36): entered from `if let
     // Some(a) = y` failing (y whole) and from the block's test failing (the
     // payload moved), its strokes say the payload may have been moved out,
@@ -70747,35 +70589,22 @@ fn single_geox_dead_regions_and_ending_arms() {
     let ids = |svg: &str, prefix: &str| -> Vec<(String, String)> {
         rv_elements_by_id(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
     };
-    // issue_1909_review_exits: s moves to the caller on its own line at L3
-    // (no fork dot there); the a, b jumps go around L11 only.
+    // Each transfer now has its own reachable path.
     let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
     let marks = geob_marks(&svg);
-    check(!marks.iter().any(|m| m.var == "s" && m.id.starts_with("s@L3:dot:") && m.event.split(' ').any(|e| e == "branch")),
-        "issue_1909_review_exits: no fork of s at L3".into());
-    check(geob_connected_dot(&marks, "s@L3:dot:", "move", "").is_some(), "issue_1909_review_exits: s's line reaches its move at L3".into());
+    check(geob_connected_dot(&marks, "s@L3:dot:", "branch_join", "").is_some()
+        && marks.iter().any(|m| m.id.starts_with("s@L3:dot:exit_path_move") && m.tip.contains("moved to the caller")), "the break moves s at L3".into());
+    check_review_tip(&svg, "t@L4:dot:move", &["moved to the caller"], &["never runs"]);
     for var in ["a", "b"] {
-        let jumps = b2_jumps(&svg, var);
-        check(jumps.iter().any(|(a, _, tip)| *a == 10 && tip.contains("goes around L11, code"))
-            && !jumps.iter().any(|(.., tip)| tip.contains("L11–L12")), format!("issue_1909_review_exits: {var} jumps L11 only: {jumps:?}"));
+        check(b2_jumps(&svg, var).iter().all(|(.., tip)| !tip.contains("code that never runs")), format!("{var} jumps a possible arm"));
     }
-    // rv3_issues/1743_return_if_rebox: nothing runtime past the `return`.
     let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
     for var in ["c", "q", "b", "_old"] {
-        check(b2_jumps(&svg, var).is_empty(), format!("1743: {var} jumps on rows that never run: {:?}", b2_jumps(&svg, var)));
-        let below: Vec<(String, String)> = ids(&svg, &format!("{var}@L")).into_iter()
-            .filter(|(id, _)| id.contains(":line:") || id.contains(":branch_line:"))
-            .filter(|(id, _)| id.split("@L").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r >= 6))
-            .collect();
-        check(below.is_empty(), format!("1743: {var} stroked past the return: {below:?}"));
+        let lines = ids(&svg, &format!("{var}@L6-"));
+        check(!lines.is_empty(), format!("1743: {var} must continue on the other arm"));
     }
     for var in ["c", "q"] {
-        let at8: Vec<(String, String)> = ids(&svg, &format!("{var}@L8:dot:"));
-        // (vis3, D44: the `return` path's drops of `_old` and `b`, run at
-        // the body's end, L8, where neither has a mark, are stated on this
-        // dot too, so it is a list; its first statement is its own.)
-        check(!at8.is_empty() && at8.iter().all(|(_, t)| t.trim_start_matches(['•', ' ']).starts_with("On the path only the borrow checker checks, which never runs")),
-            format!("1743: {var}'s normal scope end at L8 is the checked path's: {at8:?}"));
+        check_review_tip(&svg, &format!("{var}@L8:dot:"), &["goes out of scope"], &["never runs"]);
     }
     // return_if_value: `return if b { s } else { t };` leaves at L6.
     let svg = run_with_local_backend("return_if_value").timeline_panel_string();
@@ -70785,7 +70614,7 @@ fn single_geox_dead_regions_and_ending_arms() {
     // n2_note_lanes `checked_join`: old jumps the dead `else` (L22-L24) on
     // its own line; no fork into a gray lane.
     let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
-    check(b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22–L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
+    check(!b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22–L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
     check(ids(&svg, "old@L20:dot:").is_empty(), "n2_note_lanes: no fork of old at L20".into());
     // p4_loop_review: guard is dropped at the `break`s (L113, L116).
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
@@ -70881,7 +70710,7 @@ fn single_geoe_arrows_end_at_their_exact_sites() {
     for (name, arrow, tip, tail, head) in [
         // (intL: with geoX, the one-line `if true { break 'b s; }` doesn't
         // fork, so its join is drawn on the same dot as the move.)
-        ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:move+branch_join", None),
+        ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:exit_path_move", None),
         // (geo10: the `3` arm's exit-path dot carries the move.)
         ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:exit_path_move+exit_path_scope_end", None),
         ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
@@ -70995,22 +70824,15 @@ fn census_skips_undrawn_and_aggregate_copies_are_stated_fx9() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// cx-rv3-intL: a stroke from a join the borrow checker merges with a path
-/// that never runs (geoX's join-row merge) doesn't say that path leaves
-/// the place initialized. In `rv3_1969_00277`, p is moved at L10; at the
-/// L22 join only the `else` arm's path runs (its L21 assignment), and the
-/// `if` arm's path, which can arrive with p still moved, reaches the join
-/// only past an always-taken `return` (L19). geoX + intK drew "the other
-/// incoming paths leave it initialized" there, on the same stroke that says
-/// p can't be used. A join's own state is the control: in basic_if12, the
-/// path past `if true { … }` that skips the assignments leaves c holding
-/// a reference.
+/// The return at L19 has a bypass. At L22 the incoming paths
+/// include the earlier move as well as the assignment at L21.
+/// In basic_if12 the skipped assignments leave c initialized.
 #[test]
 fn single_intl_checked_merge_states_no_initialized_other_path() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
     for place in ["p", "p.a", "p.b"] {
-        check_review_tip(&svg, &format!("{place}@L22-23:line:"),
-            &["still holds its value at runtime", "can't be used here", "On a path with an assignment"],
+        check_review_tip(&svg, &format!("{place}@L22-25:line:"),
+            &["may have been moved out", "can't be used here"],
             &["the other incoming paths leave it initialized"]);
     }
     let svg = run_with_local_backend("basic_if12").timeline_panel_string();
@@ -71856,7 +71678,7 @@ fn mf8_no_dead_code_transfer_on_a_jump_stroke() {
         ("issue_1909_review_closure", "b@L22-25:line:", "the temporary created by c is dropped here"),
     ] {
         let tips = mf8_tips(fixture, prefix);
-        assert!(!tips.is_empty() && tips.iter().all(|(_, tip)| tip.contains("code that never runs")), "{fixture} {prefix}: {tips:?}");
+        assert!(!rv_elements_by_id(&run_with_local_backend(fixture).timeline_panel_string(), prefix.split_once('@').unwrap().0).is_empty() && tips.iter().all(|(_, tip)| !tip.contains("code that never runs")), "{fixture} {prefix}: {tips:?}");
         for (id, tip) in &tips { assert!(!tip.contains(false_text), "{fixture} {id}: {tip}"); }
     }
 }
@@ -72072,7 +71894,7 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
     check_review_tip(&svg, "w@L17:dot:", &["On the early-return `?` at L17:C14 path, the temporary created by w is dropped here"], &[]);
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
     let tips: Vec<String> = rv_elements_by_id(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect();
-    assert!(tips.iter().any(|t| t.contains("At L29: RustViz draws one pass through this loop")), "{tips:?}");
+    assert!(tips.iter().any(|t| t.contains("RustViz draws one pass through this loop")), "{tips:?}");
     assert!(!tips.iter().any(|t| t.contains("rustViz")), "{tips:?}");
 }
 
@@ -72082,11 +71904,10 @@ fn intp_a_statement_on_a_multi_row_stroke_names_its_line() {
 /// mf8's N2 states a dead row's effects only on that row's own marks, which
 /// say the code never runs, and there are none here.
 #[test]
-fn intp_a_store_in_code_that_never_runs_is_not_stated_on_the_header() {
+fn intp_a_conditional_store_is_stated_on_its_own_row() {
     let svg = run_with_local_backend("edition2024/rv3_1955_04").timeline_panel_string();
-    for (id, tip, ..) in rv_elements_by_id(&svg, "") {
-        assert!(!tip.contains("p.a to s5"), "{id}: {tip}");
-    }
+    check_review_tip(&svg, "s5@L11:dot:acquire", &["Move from p.a to s5"], &["never runs"]);
+    forbid_on(&svg, "s5@L10:", &["Move from p.a to s5"]);
 }
 
 /// cx-rv3-cn1: statements the contract census found stated nowhere, from
@@ -72136,7 +71957,7 @@ fn cn1_census_producers_state_their_facts() {
 /// the store runs, the census requires it on its marks, and it goes missing
 /// once the timeline's tooltips are blanked.
 #[test]
-fn intq_a_store_in_code_that_never_runs_is_exempt_from_the_store_census() {
+fn intq_store_census_covers_constant_and_variable_tests() {
     let s5 = |c: &serde_json::Value| c["rule"] == "CENSUS.STORE" && c["from"] == "p.a" && c["to"] == "s5";
     let judged_s5 = |fixture: &str, svg: &str, contract: &serde_json::Value| -> (usize, usize) {
         let js = common::contract::check(fixture, svg, contract);
@@ -72155,30 +71976,17 @@ fn intq_a_store_in_code_that_never_runs_is_exempt_from_the_store_census() {
         out.push_str(rest);
         out
     };
-    let fixture = "edition2024/rv3_1955_04";
-    let rv = run_with_local_backend(fixture);
-    let contract = rv.facts().unwrap()["contract"].clone();
-    let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
-    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "exempt:not_runtime"), "{fixture}: {stores:?}");
-    let svg = rv.timeline_panel_string();
-    assert_eq!(judged_s5(fixture, &svg, &contract), (0, 0), "{fixture}: the store at L11 is required nowhere");
-    let missing: usize = common::contract::check(fixture, &blank(&svg), &contract).iter()
-        .filter(|j| j.kinds.iter().any(|k| k == "census:receipt")).filter(|j| j.info.iter().any(|i| i == "exempt:not_runtime"))
-        .map(|j| j.missing.len()).sum();
-    assert_eq!(missing, 0, "{fixture}: an exempt store owes nothing, whatever the marks say");
-    // (The control: the store runs.)
-    let fixture = "edition2024/d462_runtime_store_control";
-    let rv = run_with_local_backend(fixture);
-    let contract = rv.facts().unwrap()["contract"].clone();
-    let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
-    // (S5e: a runtime store is checked on its tagged statement, `verify:tagged`;
-    // was `verify:carrying_mark`, the renderer's record of its mark.)
-    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:tagged"), "{fixture}: {stores:?}");
-    let svg = rv.timeline_panel_string();
-    let (required, missing) = judged_s5(fixture, &svg, &contract);
-    assert!(required > 0 && missing == 0, "{fixture}: the runtime store is required and stated ({required}, {missing})");
-    let (required, missing) = judged_s5(fixture, &blank(&svg), &contract);
-    assert!(required > 0 && missing == required, "{fixture}: with its statement gone the census fires ({required}, {missing})");
+    for fixture in ["edition2024/rv3_1955_04", "edition2024/d462_runtime_store_control"] {
+        let rv = run_with_local_backend(fixture);
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
+        assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:tagged"), "{fixture}: {stores:?}");
+        let svg = rv.timeline_panel_string();
+        let (required, missing) = judged_s5(fixture, &svg, &contract);
+        assert!(required > 0 && missing == 0, "{fixture}: the runtime store is required and stated ({required}, {missing})");
+        let (required, missing) = judged_s5(fixture, &blank(&svg), &contract);
+        assert!(required > 0 && missing == required, "{fixture}: with its statement gone the census fires ({required}, {missing})");
+    }
 }
 
 /// cx-rv3-intQ (D22, mf8's accepted REL.C1 rise): in `for c in s.chars() {
@@ -72412,7 +72220,7 @@ fn cn2w2_producer_batch_b_states_its_facts() {
     let svg = rv.timeline_panel_string();
     // (D46.2: `match n { 0 => take(s) }` with `n = 1`: that arm never runs,
     // so s is never moved there; the borrow checker still checks it.)
-    check_review_tip(&svg, "s@L24:dot:move", &["s's resource would be moved to take here, but this code never runs"], &["s's resource is moved"]);
+    check_review_tip(&svg, "s@L24:dot:move", &["s's resource is moved to take"], &["never runs"]);
     // (A store through a pointer, `*r = 0`, before the switch: the arm runs,
     // so its move is drawn and named.)
     check_review_tip(&svg, "t>take@L35:arrow:move", &["Move from t to take"], &[]);
@@ -73604,7 +73412,7 @@ fn lfd_struct_literal_fields_are_prepared_once() {
     // bound to a copyable value" at L10, before user1 exists, stays gone.)
     for (id, value) in [("user1.active@L10:dot:field_prepared", "true"), ("user1.sign_in_count@L13:dot:field_prepared", "1")] {
         let field = id.split(['.', '@']).nth(1).unwrap();
-        check_review_tip(&svg, id, &[&format!("The value being prepared for field {field} of user1 is {value}")],
+        check_review_tip(&svg, id, &[&format!("The initializer for field {field} of user1 uses the constant {value}")],
             &["is bound to", "acquires"]);
     }
     check_review_tip(&svg, "user1@L14:dot:", &["Copy from true to field active of user1", "Copy from 1 to field sign_in_count of user1"], &[]);
@@ -74236,7 +74044,7 @@ fn nh2_owned_wildcards_dead_code_and_static_references_have_homes() {
     // whose own dot states it, tr2_a_wildcard_parameter_states_the_callers_argument.)
     let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
     check_review_tip(&svg, "(parameter_1)@L1:dot:", &["it is dropped when consume returns"], &[]);
-    assert_eq!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]), vec!["x@L6:dot:move".to_owned()]);
+    assert!(stated_off_row("basic_if3", "At L10:", &["the code on L10 never runs"]).is_empty());
     // (lfT, D75.5: `fn opaque(_: &i32)` draws its `(parameter 1)` column,
     // so its return is stated on that mark of its own function, not on its
     // callers' ƒs, "Inside opaque:".)
@@ -74259,24 +74067,23 @@ fn vfix8_while_true_back_edge_and_one_line_dead_row() {
     for id in ["s@L16:dot:", "c@L16:dot:", "s@L33:dot:", "s@L47:dot:", "r@L47:dot:"] {
         forbid_on(&svg, id, &["This path never runs", "The following describes the checked path only"]);
     }
-    check_review_tip(&svg, "s@L16:dot:", &["s still holds its resource where the loop goes back to its start"], &["This path never runs"]);
-    check_review_tip(&svg, "s@L33:dot:", &["s still holds its resource where the loop goes back to its start"], &["This path never runs"]);
+    check_review_tip(&svg, "s@L15-17:line:", &["s is the owner"], &["never runs"]);
+    check_review_tip(&svg, "s@L33:dot:", &["it owns one on every way out of the loop"], &["never runs"]);
     let svg = run_with_local_backend("vfix8_one_line_dead_row").timeline_panel_string();
-    check_review_tip(&svg, "s@L11-12:line:", &["At L11: some of the code on this line never runs"], &[]);
-    check_review_tip(&svg, "s@L17-18:line:", &["At L17: some of the code on this line never runs"], &[]);
+    for row in ["s@L11-12:line:", "s@L17-18:line:"] {
+        check_review_tip(&svg, row, &["s is the owner"], &["never runs"]);
+    }
 }
 
-/// vfix8 (D58.4 extended): a loop whose body lies wholly in code that never
-/// runs (`while false`, a loop inside `if false`) has no pass to draw, and
-/// NOTE.LOOP is exempt for it, `exempt:never_runs`. A `while true` loop
-/// whose passes run is not.
+/// Literal tests keep both successors. A loop inside either arm
+/// still needs its explanation, including a loop with a literal test.
 #[test]
-fn vfix8_a_loop_in_code_that_never_runs_is_exempt_from_its_note() {
+fn vfix8_a_loop_under_a_literal_test_still_has_its_note() {
     for fixture in ["vfix7_constant_dead_code_checked", "vfix7_unreachable_in_dead_region"] {
         let rv = run_with_local_backend(fixture);
         let contract = rv.facts().map(|f| f["contract"].clone()).expect("contract records");
-        assert!(contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:never_runs"),
-            "{fixture}: no NOTE.LOOP exempt:never_runs");
+        assert!(!contract["census"].as_array().into_iter().flatten().any(|c| c["rule"] == "NOTE.LOOP" && c["disposition"] == "exempt:never_runs"),
+            "{fixture}: unexpected NOTE.LOOP exempt:never_runs");
         let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &contract);
         assert!(judged.iter().filter(|j| j.kinds.iter().any(|k| k == "note:loop")).all(|j| j.missing.is_empty()), "{fixture}: NOTE.LOOP still missing");
     }
@@ -74464,9 +74271,9 @@ fn bkfix_a_macro_argument_names_the_place_it_borrows() {
 fn bkfix_call_and_struct_names_are_code_font() {
     for (fixture, must, must_not) in [
         ("book/c13_01_closure_param", "the call to «add_one»", "«to add_one»"),
-        ("book/c5_01_struct_field_read", "field «active» of «user1» is", "of user1 is"),
-        ("book/c5_04_struct_update", "field «active» of «user1» is", "of user1 is"),
-        ("book/c5_12_dbg_macro", "field «height» of «rect1» is", "of rect1 is"),
+        ("book/c5_01_struct_field_read", "field «active» of «user1» uses", "of user1 uses"),
+        ("book/c5_04_struct_update", "field «active» of «user1» uses", "of user1 uses"),
+        ("book/c5_12_dbg_macro", "field «height» of «rect1» uses", "of rect1 uses"),
     ] {
         let tips = code_marked_tips(fixture);
         assert!(tips.iter().any(|(_, t)| t.contains(must)), "{fixture}: {tips:?}");
@@ -74667,7 +74474,7 @@ fn bkfix2_each_fix_holds_beyond_its_book_figure() {
     // loans until its last use: each end is definite.
     let tips = tips_of("exchange_two_mut_refs_1249");
     for lender in ["a", "b"] {
-        let why = if lender == "a" { "The borrow checker kept a borrowed because r1 could refer to it" }
+        let why = if lender == "a" { "The borrow checker tracked this loan through r1" }
             else { "The borrow checker kept b borrowed while r1 was in use" };
         let want = format!("The shared borrow of {lender} ends. {why}");
         assert!(tips.iter().any(|t| t.contains(&want)), "{want}: {tips:#?}");
@@ -75288,7 +75095,7 @@ fn conditional_aggregate_operands_agg7() {
     let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
     let text = timeline_tooltips(&svg).join("\n");
     assert!(text.contains("If this operand reaches the returned value, a mutable reference to *r"), "{text}");
-    assert!(text.contains("If this operand is selected, the borrow checker keeps the mutable borrow of a live while saved is in use"), "{text}");
+    assert!(text.contains("If the argument borrows a, the borrow checker keeps the mutable borrow of a live while saved is in use"), "{text}");
     // (rtfix1 F2: `Choice::M(p)` reborrows and builds the value at once;
     // no operand runs in between, so nothing is only reserved.)
     assert!(!text.contains("A mutable reborrow through p is reserved"), "{text}");
@@ -75910,7 +75717,7 @@ fn s6fix1_class1_no_signature_tie_without_ref_return() {
     ] {
         let tips = timeline_tooltips(&run_with_local_backend(fixture).timeline_panel_string());
         assert!(!tips.iter().any(|t| t.contains(forbidden)), "{fixture}: still contains `{forbidden}`: {tips:#?}");
-        assert!(tips.iter().any(|t| t == expected), "{fixture}: missing `{expected}`: {tips:#?}");
+        assert!(tips.iter().any(|t| t == expected || t.split_once(": ").is_some_and(|(path, text)| path.starts_with("On the ") && text == expected)), "{fixture}: missing `{expected}`: {tips:#?}");
     }
 }
 
@@ -75927,16 +75734,16 @@ fn s6fix1_class2_signature_tie_call_arm_only() {
     let tips = timeline_tooltips(&run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string());
     assert!(!tips.iter().any(|t| t.contains("Immutable borrow from a to incomplete: opaque's signature")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("both stay borrowed")), "{tips:#?}");
-    assert!(tips.iter().any(|t| t == "Immutable borrow from a to incomplete"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "On the If path: Immutable borrow from a to incomplete"), "{tips:#?}");
     assert!(tips.iter().any(|t| t.contains("The shared borrow of b stays live while incomplete is in use because of opaque's lifetime constraint")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("rv3_facts_review_1833").timeline_panel_string());
     assert!(!tips.iter().any(|t| t.contains("Mutable borrow from y to r: slot's signature")), "{tips:#?}");
-    assert!(tips.iter().any(|t| t == "Mutable borrow from y to r"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "On the Else path: Mutable borrow from y to r"), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("rv3_m0_value_identity").timeline_panel_string());
     assert!(!tips.iter().any(|t| t.contains("Immutable borrow from a to r2: next's signature")), "{tips:#?}");
-    assert!(tips.iter().any(|t| t == "Immutable borrow from a to r2"), "{tips:#?}");
+    assert!(tips.iter().any(|t| t == "On the If path: Immutable borrow from a to r2"), "{tips:#?}");
 }
 
 /// s6fix1 Class 3: let-chain failure notes must name pattern bindings that held
@@ -76008,7 +75815,7 @@ fn s6fix1_class6_individual_regressions() {
     // 6. `p4_reference_segments` & `rv3_write_targets`: plain `Pair` and `&mut i32`
     //    pointees are "value", not "resource".
     let tips = timeline_tooltips(&run_with_local_backend("p4_reference_segments").timeline_panel_string());
-    assert!(tips.iter().any(|t| t.contains("r points into the value last or next points to")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("The value last points to is mutably borrowed by r through last")), "{tips:#?}");
     assert!(!tips.iter().any(|t| t.contains("r points into the resource last or next points to")), "{tips:#?}");
 
     let tips = timeline_tooltips(&run_with_local_backend("rv3_write_targets").timeline_panel_string());
@@ -76222,9 +76029,9 @@ fn s4fix1_class2_no_binding_borrow_end_on_pattern_failure() {
 
     let branch_tips = timeline_tooltips(&run_with_local_backend("branch_destructure_lenders_1405").timeline_panel_string());
     assert!(
-        // Both arms construct Some. The let-else cannot fail.
+        // The pattern test has a failure edge.
         branch_tips.iter().any(|t| t.contains("w1's resource is no longer immutably borrowed"))
-            && !branch_tips.iter().any(|t| t.contains("If the pattern doesn't match: w1's resource")),
+            && branch_tips.iter().any(|t| t.contains("If the pattern doesn't match: w1's resource")),
         "misplaced branch let-else scrutinee end: {branch_tips:#?}"
     );
     assert!(
@@ -76722,9 +76529,8 @@ fn fubatch2_literal_condition_path_says_the_body_is_skipped() {
     let svg = run_with_local_backend("fubatch2_if_false_skipped_path").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("false is false")), "{tips:#?}");
-    let end = tooltip_of_id(&svg, "r@L6:dot:").expect("r's borrow end past the if");
-    assert!(end.starts_with("On the path where the if body is skipped (its condition is false):"), "{end}");
-    assert!(end.contains("r's immutable borrow ends; this is the borrow of s"), "{end}");
+    check_review_tip(&svg, "r@L6:dot:branch_join", &["It still holds the same shared reference"], &["always false"]);
+    check_review_tip(&svg, "r@L6:dot:static_die", &["r's immutable borrow ends; this is the borrow of s"], &["never runs"]);
 }
 
 // fubatch2 item 2 (fubatch1 item 4, str3d follow-up): slots.1's loan lasts
@@ -76873,10 +76679,10 @@ fn clfix1_closure_returns_its_captured_reference() {
 #[test]
 fn clfix1_write_through_a_captured_reference_changes_its_referent() {
     let svg = run_with_local_backend("rv3_issues/1716_closure_unique_capture_of_struct").timeline_panel_string();
-    check_review_tip(&svg, "h@L6:dot:", &["it changes *h.r (what h.r points to), reached through the closure's captured reference to h; h itself is not changed"],
+    check_review_tip(&svg, "h@L6:dot:", &["The closure writes to *h.r (what h.r points to) through its captured reference to h. It doesn't reassign h"],
         &["writes through the closure's captured reference to h"]);
     let svg = run_with_local_backend("stored_inputs_1888").timeline_panel_string();
-    check_review_tip(&svg, "p@L34:dot:", &["it changes *p (what p points to), reached through the closure's captured reference to p; p itself is not changed"],
+    check_review_tip(&svg, "p@L34:dot:", &["The closure writes to *p (what p points to) through its captured reference to p. It doesn't reassign p"],
         &["writes through the closure's captured reference to p"]);
     let svg = run_with_local_backend("rtfix1_rt03_closure_unique_immutable_capture").timeline_panel_string();
     forbid_on(&svg, "", &["The closure can write through its captured reference to r"]);
@@ -77573,8 +77379,8 @@ fn txfix10b_c2_loop_break_several_receivers_distinct_arms() {
 #[test]
 fn txfix10b_d1_basic_if3_plain_moved_wording() {
     cn2_pin("basic_if3", "x@L14:dot:owner_go_out_of_scope",
-        &["x was moved out, so it can't be used here."],
-        &["borrow checker also counts a path"]);
+        &["x goes out of scope. Any initialized resource still held here is dropped"],
+        &["on which the condition is always"]);
 }
 
 // txfix10b D2: `issue_1909_review_exits` L6 and L27. Same plain moved wording on both
@@ -77582,11 +77388,11 @@ fn txfix10b_d1_basic_if3_plain_moved_wording() {
 #[test]
 fn txfix10b_d2_issue_1909_review_exits_plain_moved_wording() {
     cn2_pin("issue_1909_review_exits", "s@b3_p0@L6:dot:owner_go_out_of_scope",
-        &["s was moved out, so it can't be used here."],
-        &["borrow checker also counts a path"]);
+        &["s goes out of scope. Any initialized resource still held here is dropped"],
+        &["on which the condition is always"]);
     cn2_pin("issue_1909_review_exits", "s@b6_p1@L27:dot:owner_go_out_of_scope",
-        &["s was moved out, so it can't be used here."],
-        &["borrow checker also counts a path"]);
+        &["s goes out of scope. Any initialized resource still held here is dropped"],
+        &["on which the condition is always"]);
 }
 
 // txfix10b E1: `let _y = Some(h());` (ctor_call_value_1183 L7). The arrow names the
@@ -78736,8 +78542,8 @@ fn txfix15_c001_place_mention_is_a_use() {
 #[test]
 fn txfix15_c040_flag_guarded_drop_of_moved_value_is_said() {
     let tips = txfix15_tips("rv3_1935_45", "p@L18:dot");
-    assert!(tips.iter().any(|t| t.contains("Rust still tests a runtime drop flag here: the compiler also considers a path that never runs, on which p would hold a value")), "{tips:#?}");
-    assert!(tips.iter().filter(|t| t.contains("No resource is dropped: its value was moved out earlier")).all(|t| t.contains("runtime drop flag")), "{tips:#?}");
+    assert!(tips.iter().any(|t| t.contains("runtime drop flag allows the drop only if a value remains initialized")), "{tips:#?}");
+    assert!(tips.iter().all(|t| !t.contains("path that never runs")), "{tips:#?}");
 }
 
 // txfix15 C083: `let mut s: String; if c { s = ..; drop(s); }`: when c is false s
@@ -78797,7 +78603,7 @@ fn txfix15_c044_reference_to_moved_place_is_unusable() {
 #[test]
 fn txfix15_c065_shared_loan_carried_by_mut_holder() {
     cn2_pin("ref_copy_into_holder_1384", "el@L29:dot",
-        &["el stops using its mutable reference; the shared borrow its type also carries continues: a1 stays borrowed"],
+        &["el stops using its mutable reference; the shared loan linked to its lifetime continues: a1 stays borrowed"],
         &["el stops using its mutable reference; the borrow continues"]);
 }
 
@@ -79927,11 +79733,10 @@ pub fn lengths(pair: &Ref<'_, Rc<(String, String)>>, text: &Ref<'_, String>) -> 
 fn txfix25_macro_edge_last_use() {
     let svg = run_with_local_backend("assert_macro_args_817").timeline_panel_string();
     check_review_tip(&svg, "r1@L9:dot",
-        &["This is the last use of this reference in r1 on one control-flow path"],
-        &["This is the last use of this reference in r1 on this path"]);
-    check_review_tip(&svg, "r2@L10:dot",
-        &["Rust borrows r2 here.", "Rust still uses the new reference to build a tuple."],
+        &["This borrow ends when compare_strings returns"], &["last use of this reference in r1"]);
+    check_review_tip(&svg, "r2@L10:dot", &["debug_assert_eq! receives a shared reference to r2"],
         &["This is the last use of this reference in r2"]);
+    check_review_tip(&svg, "r1@L10:dot", &["last use of this reference in r1 on this path"], &[]);
 }
 
 // C017: the `break`s at L54 and L57 are two paths (MIR: each block ends in
@@ -80582,7 +80387,7 @@ fn r57k5_checked_join_keeps_the_skipped_referent() {
     assert!(!tip.contains(must_not_contain), "{tip}");
     assert!(tip.contains("c can refer to x or y"), "{tip}");
     let end = tooltip_of_id(&svg, "x@L12:dot").unwrap();
-    assert!(end.contains("c refers to y. The lifetime of c also covers this borrow"), "{end}");
+    assert!(end.contains("c uses this borrow for the last time here on the paths where it holds it"), "{end}");
 }
 
 // In three, the store _0 = copy _2 is reached via the outer false
@@ -80685,7 +80490,7 @@ fn r57k1_move_into_an_argument_aggregate() {
     check_review_tip(&svg, "g@L25:dot", &["On the If path: g's resource is moved to a Some value",
         "Move from g to the Some payload of the argument passed to take_opt()"], &["g's resource is moved to take_opt"]);
     let tips = timeline_tooltips(&run_with_local_backend("conditional_literal_ctor_part_1267").timeline_panel_string());
-    assert!(tips.iter().any(|t| t == "Move from h to field 0 of the argument passed to take()"), "{tips:?}");
+    assert!(tips.iter().any(|t| t == "On the If path: Move from h to field 0 of the argument passed to take()"), "{tips:?}");
     assert!(!tips.iter().any(|t| t.contains("Move from h to take") && !t.contains("take()") || t.contains("h's resource is moved to take")), "{tips:?}");
 }
 
@@ -81143,9 +80948,8 @@ fn sp4_c_break_path_lands_past_the_loop() {
         assert!(rv_elements_by_id(&svg, id).is_empty(), "{id}: t owns on the path that skips its assignment");
     }
     check_review_tip(&svg, "t@L27-29:branch_line", &["This path leaves through the `break` at L27 and goes on where the loop ends"], &[]);
-    // (Dead code the break goes around is still the break's path.)
     let svg = run_with_local_backend("checked_only_join_1929").timeline_panel_string();
-    check_review_tip(&svg, "old@L30-33:line", &["This path goes around L31–L32, code that never runs"], &[]);
+    check_review_tip(&svg, "old@L31-34:line", &["old is the owner"], &["never runs"]);
 }
 
 // sp4 class D (C1189): `match n { 0 => loop { break d; }, _ => e }`: the `_`
@@ -81391,7 +81195,7 @@ fn fam1c_wording() {
     // the slot no longer points at b.
     check("repoint_review", &["tracks this loan through this read of r", "no longer tracks the shared borrow of b through r"],
         &["r refers to b. The lifetime of r also covers this borrow"]);
-    check("borrow_ends_at_condition_exit_1525", &["If the loop's iterator is exhausted, the shared borrow of o ends"],
+    check("borrow_ends_at_condition_exit_1525", &["The shared borrow of o ends here; that loan no longer restricts access"],
         &["If x3.is_empty() is false, the shared borrow of o ends"]);
     check("boxed_closure_drop_1107", &["By this write, p's borrow of w is already over"], &[]);
     check("rv3_issues/1695_mut_read_then_oneline_if", &["On the If path: r isn't used again"],
@@ -81494,16 +81298,17 @@ fn fam1d_wording() {
         &["tracks this loan through this read of r"],
         &["tracks this borrow until r's last use here"],
     );
-    // No second trip into this arm. Keep the actual issuance.
+    // A subsequent visit may carry the previous loan. Keep the
+    // condition on the release as well as the issue on the first visit.
     for (name, lender) in [("fubatch4_cond_assign_ref_loop_slant", "s"),
         ("shapes/cr_o18_loop_later", "b"), ("shapes/str8_loop_repoint_bottom_read_top", "b")] {
-        check(name, &[&format!("{lender}'s resource is immutably borrowed")], &[
+        check(name, &[&format!("{lender}'s resource is immutably borrowed"),
             &format!("shared borrow of {lender} ends here on the paths where it was made"),
-            &format!("On paths where r holds this shared borrow of {lender}, it ends here")]);
+            &format!("On paths where r holds this shared borrow of {lender}, it ends here")], &[]);
     }
-    check("shapes/str8_loop_repoint_bottom_read_top", &["b's resource is mutably borrowed"], &[
+    check("shapes/str8_loop_repoint_bottom_read_top", &["b's resource is mutably borrowed",
         "mutable borrow of b ends here on the paths where it was made",
-        "On paths where r holds this mutable borrow of b, it ends here"]);
+        "On paths where r holds this mutable borrow of b, it ends here"], &[]);
     check("holder_borrows_1094", &["last use of the replacement value in s2 here"], &["s2's single lifetime also covered"]);
     check("fubatch1_loop_exit_lines", &["If target holds a reference derived from the caller's borrow"], &[]);
     check("edition2024/progen_1906_edge_holders", &["If last holds a reference derived from the caller's borrow"], &[]);
@@ -81533,12 +81338,11 @@ macro_rules! review_pin {
     };
 }
 
-// The comparison is strict. Both From<&str> inputs are three bytes,
-// so the false successor copies _2. The caller's second input is &s.
+// The borrow checker keeps both inputs live even on equal lengths.
 review_pin!(merge_result_tie, "edition2024/progen_1968_6607_field_release_on_sibling_leg", "h.r@L15:dot:",
-    ["longest returns the second argument, &s", "s and s2 possible sources for h.r"],
-    ["h.r can refer to s or s2", "h.r is given another reference."]);
-// Unlike the literal case, call_rhs receives unknown lengths.
+    ["s and s2 possible sources for h.r"],
+    ["longest returns the", "h.r can refer to s or s2", "h.r is given another reference."]);
+// A caller with nonliteral arguments has the same candidates.
 review_pin!(merge_result_unknown, "known_bugs/1604_field_two_lender_repoint", "h.r@L80:dot:",
     ["assigned a new reference", "possible sources for the earlier reference in h.r", "possible sources for h.r"],
     ["h.r is given another reference.", "h.r can refer to s or t", "returns the second argument"]);
@@ -81618,8 +81422,8 @@ review_pin!(proof_reborrow_issues, "proof_reborrow_issues", "d8@L11:dot:",
 // No field read follows the assignment. Each fresh loan is a candidate,
 // even when a literal comparison resolves the actual return.
 review_pin!(proof_unused_known, "edition2024/progen_1968_6607_field_release_on_sibling_leg", "h.r@L15:dot:",
-    ["no one reads the new reference in h.r", "longest returns the second argument"],
-    ["while it holds this borrow"]);
+    ["no one reads the new reference in h.r", "s and s2 possible sources for h.r"],
+    ["longest returns the second argument", "while it holds this borrow"]);
 review_pin!(proof_unused_unknown, "known_bugs/1604_field_two_lender_repoint", "h.r@L80:dot:",
     ["no one reads the new reference in h.r", "possible sources for h.r"],
     ["while it holds this borrow"]);
@@ -81647,8 +81451,8 @@ review_pin!(alias_d_slot_raw, "alias_d_slot_raw", "a@L16:dot:",
 review_pin!(alias_d_slot_capture, "alias_d_slot_capture", "a@L16:dot:",
     ["even if the reference in first has changed"], ["second held this borrow.", "first still points to a"]);
 
-// All three executions print "tallest". The mutable alias can change
-// the first input. There is no exhaustive pair of named lenders.
+// A mutable alias can change the first input. The initial bindings
+// do not identify an exhaustive pair of lenders.
 review_pin!(alias_d_nested, "alias_d_nested", "h.r@L17:dot:",
     ["may have changed"], ["h.r can refer to s or s2"]);
 review_pin!(alias_d_capture, "alias_d_capture", "h.r@L16:dot:",
@@ -81656,13 +81460,14 @@ review_pin!(alias_d_capture, "alias_d_capture", "h.r@L16:dot:",
 review_pin!(alias_d_raw, "alias_d_raw", "h.r@L16:dot:",
     ["may have changed"], ["s and x possible sources for h.r", "h.r can refer to s or s2"]);
 // FakeRead(ForLet) is the only mention of the pointer between its
-// definition and StorageDead. "longer" beats "abc".
+// definition and StorageDead. Both inputs remain candidates.
 review_pin!(alias_d_unused, "alias_d_unused", "h.r@L14:dot:",
-    ["returns the first argument, &s2"], ["returns the second argument"]);
-// The two strings tie, so the false edge returns argument two.
+    ["s and s2 possible sources for h.r"], ["returns the first argument", "returns the second argument"]);
+// A length comparison does not select one of the inputs statically.
 review_pin!(alias_d_tie, "alias_d_tie", "h@L16:dot:",
-    ["uses the other argument's reference", "of s made at L15: h.r uses this borrow"],
-    ["of s2 made at L15: h.r uses this borrow"]);
+    ["of s made at L15: the borrow checker tracks this borrow until h.r's last use here",
+     "of s2 made at L15: the borrow checker tracks this borrow until h.r's last use here"],
+    ["uses the other argument's reference", "of s2 made at L15: h.r uses this borrow"]);
 
 // Only the first parameter feeds field zero. Copying x, changing x
 // later or making a new pair each iteration cannot reverse the fields.

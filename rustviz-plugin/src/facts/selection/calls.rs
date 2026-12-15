@@ -4,14 +4,14 @@ use super::*;
 impl<'a, 'tcx> Walk<'a, 'tcx> {
     // Interpret just straight-line stores between reference arguments.
     // Every assignment, and the sole terminator, must be understood.
-    pub(super) fn simple_store(&mut self, id: DefId, at: Location, args: &[Value], drop: bool) -> Option<()> {
+    pub(super) fn simple_store(&mut self, id: DefId, at: Location, args: &[Origin], drop: bool) -> Option<()> {
         if !id.is_local()
             || !matches!(self.tcx.def_kind(id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn)
             || !self.tcx.is_mir_available(id)
         {
             return None;
         }
-        let b = self.tcx.optimized_mir(id);
+        let b = &crate::portable::get_body_with_borrowck_facts(self.tcx, id.expect_local()).body;
         let block = &b[START_BLOCK];
         if b.basic_blocks.len() != 1
             || !matches!(block.terminator().kind, TerminatorKind::Return)
@@ -69,70 +69,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         Some(())
     }
 
-    // A local scalar-to-enum function may build its result in a
-    // different arm for each argument. Evaluate only a pure path of
-    // scalar tests and aggregates, with no calls, loops or indirect stores.
-    fn scalar_result(&self, id: DefId, values: &[Value]) -> Option<Value> {
-        let [Value::Number(n)] = values else { return None };
-        let tcx = self.tcx;
-        if !matches!(tcx.def_kind(id), rustc_hir::def::DefKind::Fn) || !tcx.is_mir_available(id) {
-            return None;
-        }
-        let b = tcx.optimized_mir(id);
-        let arg = Local::from_usize(1);
-        if b.arg_count != 1
-            || !b.local_decls[arg].ty.is_integral()
-            || b.basic_blocks.len() > 16
-            || !b.return_ty().ty_adt_def().is_some_and(|d| d.is_enum())
-        {
-            return None;
-        }
-        let mut sub = Walk {
-            tcx,
-            body: b,
-            exposed: BTreeSet::new(),
-            memory: BTreeMap::from([(arg, Value::Number(*n))]),
-            named: BTreeSet::new(),
-            result: Selection::default(),
-        };
-        let mut bb = START_BLOCK;
-        let mut seen = BTreeSet::new();
-        while seen.insert(bb) {
-            for st in &b[bb].statements {
-                match &st.kind {
-                    StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => {
-                        sub.memory.remove(l);
-                    }
-                    StatementKind::Assign(a) => {
-                        let l = a.0.as_local()?;
-                        if matches!(a.1, Rvalue::Ref(..) | Rvalue::RawPtr(..)) {
-                            return None;
-                        }
-                        let value = sub.evaluate(&a.1)?;
-                        if value.size() > 32 {
-                            return None;
-                        }
-                        sub.memory.insert(l, value);
-                    }
-                    _ => return None,
-                }
-            }
-            match &b[bb].terminator().kind {
-                TerminatorKind::Goto { target } => bb = *target,
-                TerminatorKind::SwitchInt { discr, targets } => {
-                    bb = targets.target_for_value(sub.read(discr).number()?)
-                }
-                TerminatorKind::Return => {
-                    let Value::Fields(v, f, _) = sub.memory.remove(&RETURN_PLACE)? else { return None };
-                    return Some(Value::Fields(v, f, None));
-                }
-                _ => return None,
-            }
-        }
-        None
-    }
-
-    pub(super) fn call(&mut self, at: Location) -> Option<Value> {
+    pub(super) fn call(&mut self, at: Location) -> Option<Origin> {
         let tcx = self.tcx;
         let body = self.body;
         let TerminatorKind::Call { func, args, .. } = &body[at.block].terminator().kind else { return None };
@@ -145,23 +82,14 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             let r = self.get(&right).clone();
             self.put(at, left, r, Change::Swap);
             self.put(at, right, l, Change::Swap);
-            return Some(Value::Unknown);
+            return Some(Origin::Unknown);
         }
         if id.is_local() {
-            if args.len() == 1 && matches!(first, Value::Number(_)) {
-                return self.scalar_result(id, &values);
-            }
             if tcx.trait_of_assoc(id).is_none() && args.len() == 2 && args[0].node.ty(body, tcx).is_mutable_ptr() {
                 self.simple_store(id, at, &values, false)?;
-                return Some(Value::Unknown);
+                return Some(Origin::Unknown);
             }
             return None;
-        }
-        if tcx.trait_of_assoc(id).is_some_and(|d| tcx.is_diagnostic_item(sym::From, d))
-            && types.get(0).and_then(|t| t.as_type()).is_some_and(|t| string(tcx, t))
-            && matches!(types.get(1).and_then(|t|t.as_type()).map(|t|t.kind()),Some(ty::Ref(_,t,_)) if t.is_str())
-        {
-            return Some(first.clone());
         }
         if !matches!(tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std") {
             return None;
@@ -184,70 +112,43 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
             if name.as_str() == "push" && slot.1.is_empty() {
                 self.result.pushes.insert(at, slot.0);
                 self.memory.remove(&slot.0);
-                return Some(Value::Unknown);
+                return Some(Origin::Unknown);
             }
-            let Value::Text(n) = self.get(&slot) else { return None };
-            return match name.as_str() {
-                "len" => Some(Value::Number(*n as u128)),
-                "is_empty" if slot.1.is_empty() => Some(Value::Empty(slot.0, *n == 0)),
-                _ => None,
-            };
+            return None;
         }
         if tcx.is_diagnostic_item(rustc_span::Symbol::intern("option_unwrap"), id) {
-            return Some(match first {
-                Value::Next(s) => Value::Pointer(s.clone()),
-                _ => first.field(0).cloned().unwrap_or_default(),
-            });
+            return first.field(0).cloned();
         }
         if inherent && receiver.is_some_and(|t| option(tcx, t)) && name.as_str() == "as_mut" {
             let mut s = first.slot()?;
-            if !matches!(self.get(&s), Value::Fields(Some(1), ..)) {
+            if !matches!(self.get(&s), Origin::Fields(Some(1), ..)) {
                 return None;
             }
             s.1.push(0);
-            return Some(Value::Fields(Some(1), vec![Value::Pointer(s)], None));
+            return Some(Origin::Fields(Some(1), vec![Origin::Pointer(s)]));
         }
         let error = t.ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(sym::Result, d.did()));
         if inherent && ((option(tcx, t) && name.as_str() == "map") || (error && name.as_str() == "unwrap_or_else")) {
             let ty::Closure(def, _) = *args.get(1)?.node.ty(body, tcx).kind() else { return None };
-            // A static closure frame covers every iteration. The
-            // discriminant can change even on a deterministic back edge.
-            if structural::cyclic(body, at.block) {
-                return None;
-            }
-            let Value::Fields(Some(1), _, from) = first else { return None };
-            // Some(number) can copy a mutable binding. A later write
-            // changes number without changing the closure argument.
-            let argument = from.filter(|&l| {
-                self.named.contains(&l) && !body.local_decls[l].mutability.is_mut() && !self.exposed.contains(&l)
-            });
             self.result
                 .closures
-                .push((def, Invocation { holder: self.source(args[0].node.place()?.as_local()?), error, argument }));
+                .push((def, Invocation { holder: self.source(args[0].node.place()?.as_local()?), error }));
             return None;
         }
-        if inherent && name.as_str() == "iter_mut" && receiver.is_some_and(|v| v.is_slice()) {
-            return Some(Value::First(first.slot()?));
-        }
-        if tcx.is_lang_item(id, LangItem::IteratorNext) {
-            let slot = first.slot()?;
-            let Value::First(mut s) = self.get(&slot).clone() else { return None };
-            self.memory.remove(&slot.0);
-            s.1.push(0);
-            return Some(Value::Next(s));
-        }
-        if receiver.and_then(|v| v.ty_adt_def()).is_some_and(|d| tcx.is_diagnostic_item(sym::Vec, d.did())) {
-            let protocol = crate::facts::draw_model::call_protocol(tcx, func);
-            if protocol == Some("deref") && t.is_mutable_ptr() {
-                return Some(first.clone());
-            }
-            if protocol == Some("index")
-                && t.is_mutable_ptr()
-                && types.get(1).and_then(|a| a.as_type()).is_some_and(|t| t.is_usize())
-            {
-                let mut s = first.slot()?;
-                s.1.push(usize::try_from(values.get(1)?.number()?).ok()?);
-                return Some(Value::Pointer(s));
+        if receiver.and_then(|v| v.ty_adt_def()).is_some_and(|d| tcx.is_diagnostic_item(sym::Vec, d.did()))
+            && t.is_mutable_ptr()
+        {
+            match crate::facts::draw_model::call_protocol(tcx, func) {
+                Some("deref") => return Some(first.clone()),
+                Some("index") if types.get(1).and_then(|a| a.as_type()).is_some_and(|t| t.is_usize()) => {
+                    // Quote the MIR index operand. Never use it to read a value.
+                    let operand = args.get(1)?.node.constant()?;
+                    let index = operand.const_.try_to_scalar_int()?.to_bits_unchecked();
+                    let mut s = first.slot()?;
+                    s.1.push(usize::try_from(index).ok()?);
+                    return Some(Origin::Pointer(s));
+                }
+                _ => {}
             }
         }
         None

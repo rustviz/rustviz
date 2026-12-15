@@ -1360,8 +1360,10 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
     let mut text = if write.update && target.is_none() && write.passed_as.is_some() {
         format!("{place} is modified through {reference}")
     } else if write.update {
-        format!("{} is modified through {reference} (at {place})",
-            target.unwrap_or_else(|| format!("The value at {place}")))
+        match target {
+            Some(name) => format!("{name} is modified through {reference} (at {place})"),
+            None => format!("The value at {place} is modified through {reference}"),
+        }
     } else {
         match target.filter(|_| write.referent.as_ref() != Some(&write.place)) {
             Some(name) => format!("Assigning to {place} through {reference} writes to {name}"),
@@ -5063,11 +5065,8 @@ pub fn ref_line_holds_immutable_reference(styled_name: &str) -> String {
 // body, a `while let` binding), which every pass that gets there
 // makes anew. `at_most_once`: every pass leaves the loop (#1467), so it
 // never runs more than once, but a `while` / `for` may not run at all.
-pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_backedge: bool) -> String {
-    if at_most_once && constant_pruned_backedge {
-        let fresh = if declares { " The variables declared inside it are new on each pass." } else { "" };
-        format!("(RustViz draws one pass through this loop. Its body runs at most once.{fresh})")
-    } else if at_most_once {
+pub fn approx_note_loop(declares: bool, at_most_once: bool) -> String {
+    if at_most_once {
         let fresh = if declares { " Each pass gets fresh local variables." } else { "" };
         format!("(RustViz shows one pass. The body runs at most once.{fresh})")
     } else if declares {
@@ -5086,7 +5085,7 @@ pub fn approx_note_loop_once() -> String {
 }
 
 /// Why a region never runs (`facts::notes::DeadCause`), with its panel row.
-pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unreachable, Unknown }
+pub enum DeadWhy { Pattern(Option<usize>), Unreachable, Unknown }
 
 // On the strokes beside code that never runs (answer 4, N2): rows `lo`
 // to `hi` (panel lines) are checked by the borrow checker but no path
@@ -5111,8 +5110,6 @@ pub(crate) fn note_dead_region_clauses(rows: Option<(usize, usize)>, why: DeadWh
     let why = match why {
         DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
         DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
-        DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
-        DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
         DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
     };
     let first = format!("{code} never runs{why}.");
@@ -5138,8 +5135,6 @@ pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, 
     let why = match why {
         DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
         DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
-        DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
-        DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
         DeadWhy::Unreachable | DeadWhy::Unknown => String::new(),
     };
     let checked = if all_unreachable { "No path can reach this code, so the compiler doesn't borrow-check it.".to_owned() }
@@ -5151,7 +5146,6 @@ pub fn note_partly_dead(row: Option<usize>, why: DeadWhy, within: Option<&str>, 
 // that never runs is drawn beside it (N2): the path into it never runs.
 pub fn note_checked_join(why: DeadWhy) -> String {
     match why {
-        DeadWhy::Constant(Some(row), value) => format!("The path on which the condition at L{row} is `{}` never runs: the condition is always `{value}`. The borrow checker still checks that path as if it could run.", !value),
         DeadWhy::Pattern(Some(row)) => format!("The path on which the pattern at L{row} fails never runs: it always matches. The borrow checker still checks that path as if it could run."),
         _ => "The borrow checker also checks a path that reaches this point but never runs.".to_owned(),
     }

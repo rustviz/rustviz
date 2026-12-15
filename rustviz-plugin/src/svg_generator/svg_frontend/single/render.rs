@@ -711,16 +711,6 @@ fn qualify_and_record_boundary_dot<'a>(
                     target_html, initially_plain, is_caller: targets.iter().all(|t| t.caller),
                 })
             } else { LineMeta::default() };
-            // A uniquely determined return refines the checker's candidate
-            // set. Attach it to this store, not to other calls with the same inputs.
-            let choice = b.at.and_then(|at| body.flow.installed_call(at))
-                .and_then(|call| body.flow.references.selections.get(&call))
-                .filter(|_| lenders.len() == 2 && !place.alternative_stores.contains(&(b.leg.clone(), b.row)))
-                .and_then(|(callee, i, local)| {
-                    let name = body.model.place_wording(&PlaceId::local(*local))?;
-                    let arg = if *i == 0 { "first" } else { "second" };
-                    Some(format!("Here {} returns the {arg} argument, {}", styled_name_html(callee), styled_name_html(&format!("&{name}"))))
-                });
             let candidates = b.at.is_some_and(|store| body.flow.references.uncertain_stores.contains_key(&store));
             let title = if candidates && b.at.is_some_and(|store| body.flow.references.uncertain_stores.get(&store)
                 .is_some_and(|p| body.flow.references.exposed(&body.model, p.local, store))) {
@@ -729,7 +719,7 @@ fn qualify_and_record_boundary_dot<'a>(
                 format!("The borrow checker considers {} possible sources for {}", lenders.iter().cloned().collect::<Vec<_>>().join(" and "), styled_name_html(rap.name()))
             } else { title };
             let mut meta=meta;
-            if !exposed && lenders.len()==1 && choice.is_none() {
+            if !exposed && lenders.len()==1 {
                 if let Some(local)=ctx.column_key().local() {
                     for &k in &b.loans {
                         if let Some(at) = vd
@@ -748,7 +738,7 @@ fn qualify_and_record_boundary_dot<'a>(
                     }
                 }
             }
-            slot_store.push((choice.unwrap_or(title), meta));
+            slot_store.push((title, meta));
         }
         let reference_store = body.writes.iter().any(|(w, _)|
             Some(w.site.at) == b.at && w.column == *rap.name() && place.locals.contains(&w.local));
@@ -1572,17 +1562,17 @@ fn attach_column_writes_and_owner_notes(
         let n = styled_name_html(name);
         let text = match how {
             crate::facts::teaching::CaptureWrite::Value =>
-                format!("When this assignment in the closure body runs, it changes the closure's captured {n}"),
+                format!("The closure writes to its captured {n} here"),
             crate::facts::teaching::CaptureWrite::Reference =>
-                format!("When this assignment in the closure body runs, it writes through the closure's captured reference to {n}"),
+                format!("This assignment in the closure body writes through the closure's captured reference to {n}"),
             crate::facts::teaching::CaptureWrite::ThroughValue =>
-                format!("When this assignment in the closure body runs, it changes the value reached through the closure's captured {n}; the capture itself is not reassigned"),
+                format!("This assignment writes to the value reached through the closure's captured {n}. The capture itself is not reassigned"),
             // (clfix1 class 4: `*h.r += 1` with h captured by reference
             // writes what h.r points to, through it; h is unchanged.)
             crate::facts::teaching::CaptureWrite::ThroughCapturedReference => match written.strip_prefix('*').filter(|r| !r.is_empty()) {
-                Some(reference) => format!("When this assignment in the closure body runs, it changes {} (what {} points to), reached through the closure's captured reference to {n}; {n} itself is not changed",
+                Some(reference) => format!("The closure writes to {} (what {} points to) through its captured reference to {n}. It doesn't reassign {n}",
                     styled_name_html(written), styled_name_html(reference)),
-                None => format!("When this assignment in the closure body runs, it changes a value reached through a reference stored in {n}, through the closure's captured reference to {n}; {n} itself is not changed"),
+                None => format!("The closure writes through a reference stored in {n}. It doesn't reassign {n}"),
             },
         };
         extra.push((*row, "closure_write", text, "teaching:closure_write", Vec::new()));
@@ -1597,7 +1587,7 @@ fn attach_column_writes_and_owner_notes(
         use crate::facts::teaching::GuardEffect;
         let n = styled_name_html(name);
         let (event, text) = match how {
-            GuardEffect::Write => ("guard_write", format!("This assignment changes the value reached through {n} using the RefMut guard's mutable reference; {n} itself is not reassigned")),
+            GuardEffect::Write => ("guard_write", format!("This assignment writes through the RefMut guard's mutable reference. It doesn't reassign {n}")),
             GuardEffect::Drop => ("temporary_drop", format!("The temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
             GuardEffect::ConditionalDrop => ("temporary_drop", format!("If initialized on this path, the temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
         };
@@ -1761,7 +1751,13 @@ fn attach_column_writes_and_owner_notes(
         // A signature can retain the loan even when a custom iterator
         // manufactured the item. A reborrow also survives repointing
         // the reference it came through. Only name the actual writer.
-        let writer_only=lenders.len()==1 && (body.item_constructors.get(&write.local).is_some_and(|a|body.flow.local_iter.contains(a))
+        // If a reference was reassigned, its current target need not
+        // be the object reached by an earlier reborrow. The writer's
+        // own projection remains precise on every incoming path.
+        let stale_candidates = lenders.len()>1 && !write.through_stored_reference
+            && (body.flow.defs(write.local).nth(1).is_some()
+                || lenders.keys().any(|p| body.flow.defs(p.local).nth(1).is_some()));
+        let writer_only=stale_candidates || lenders.len()==1 && (body.item_constructors.get(&write.local).is_some_and(|a|body.flow.local_iter.contains(a))
             || body.flow.repointed(&body.model,write.local,own.place.local,write.site.at));
         let target = write.target_local.filter(|l| write.update && !write.through_stored_reference && write.whole_referent
             && lenders.len() > 1 && lenders.contains_key(&PlaceId::local(*l)));
@@ -1912,11 +1908,7 @@ fn attach_column_writes_and_owner_notes(
             let text=if copy && body.flow.defs(to.local).count()>1 && from.projection.len()==1
                 && body.flow.alternative_copy(to.local,&from) {
                 let binding = styled_name_html(body.model.place_wording(&PlaceId::local(to.local)).unwrap_or(""));
-                let copy = format!("The pattern binding {binding} from {} would copy {} to {}", styled_name_html(from_word), styled_name_html(rap.name()), styled_name_html(to_word));
-                match body.flow.missed.get(&(from.local, to.local)) {
-                    Some([a, b, pattern]) => format!("{copy}. Neither {a} nor {b} matches {pattern}. Nothing is copied to {binding}"),
-                    None => copy,
-                }
+                format!("The pattern binding {binding} from {} would copy {} to {}", styled_name_html(from_word), styled_name_html(rap.name()), styled_name_html(to_word))
             } else {format!("{}'s {what} is {how} to {}, as part of {}", styled_name_html(rap.name()), styled_name_html(to_word), styled_name_html(from_word))};
             entry.add_line_meta(text, None,meta);
         }
@@ -1961,7 +1953,7 @@ fn attach_column_constructions_forks_and_folds(
                 crate::facts::draw_model::transfers::Part::Returned { callee, .. } =>
                     format!("The value being prepared for {dest} receives the value returned by {}", callee.to_html()),
                 crate::facts::draw_model::transfers::Part::Unknown => format!("The value being prepared for {dest} is computed here"),
-                crate::facts::draw_model::transfers::Part::Constant(value) => format!("The value being prepared for {dest} is {}", styled_name_html(value)),
+                crate::facts::draw_model::transfers::Part::Constant(value) => format!("The initializer for {dest} uses the constant {}", styled_name_html(value)),
                 _ => continue,
             };
             let lane = cc.lane_at(&store.leg, prep.row);
@@ -2385,7 +2377,10 @@ fn emit_lane_span_segments(
             // (An arm's jump that starts at its fork or ends at its
             // join leaves or rejoins the lane its branch leaves.)
             let key = arm.map(|(a, _)| a.branch);
-            let from_fork = arm.is_some() && fork == Some(from);
+            // A break can share its row with the split. Start the jump at
+            // that arm’s own release mark, leaving the entry slant intact.
+            let from_fork = arm.is_some() && fork == Some(from)
+                && !(span.sites.rules == ["break_port"] && anchors.dots.contains_key(&(lane.clone(), from)));
             let to_join = arm.is_some_and(|(a, b)| !crate::facts::draw_model::cells::stub_fork(b.why)
                 && b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
             // (geoR, D35 a: a `break` from an arm nested in a loop
@@ -2396,7 +2391,23 @@ fn emit_lane_span_segments(
                 .and_then(|(k, b)| Some((anchors.join.get(k).copied()?, anchors.x_of(b.lane.as_ref().unwrap_or(&Leg::default())))));
             let y1 = if from_fork { key.and_then(|key| anchors.fork.get(&key).copied()).unwrap_or(row_y1) } else { cc.stroke_end_y(anchors, lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
             let y2 = if let Some((py, _)) = port { py } else if to_join { key.and_then(|key| anchors.join.get(&key).copied()).unwrap_or(row_y2) } else { cc.stroke_end_y(anchors, lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
-            if y2 <= y1 + 2 * SLANT { continue; }
+            if y2 <= y1 + 2 * SLANT {
+                if let Some((_, px)) = port.filter(|_| y2 > y1 && !from_fork) {
+                    // A single row has room only for the slant into the loop exit.
+                    let state = state_of(rap, &span.state);
+                    let title = stroke_title(body, vd, &body_cols, place, rap, lane, from, &span.state, &state, &lane_of_cell, Some(&span.leg), false, false, from + 1);
+                    let mark = stroke_mark(recording, body_ix, hash, lane, from, to, Some(&span.state), None);
+                    strokes.push(((x, y1 as f64), (px, y2 as f64)));
+                    arm_segments.entry(lane.clone()).or_default().push(PendingArmSeg {
+                        seg: layout::BranchSeg {
+                            p1: (x, y1 as f64), p2: (px, y2 as f64), state, title,
+                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(r#" data-rv-leg="{lane}" data-rv-jump="true"{span_ident}{mark}"#),
+                        },
+                        is_jump: true, sites: (span.sites.from, span.sites.to),
+                    });
+                }
+                continue;
+            }
             let (x_in, x_out) = (if from_fork { parent_x } else { x }, if let Some((_, px)) = port { px } else if to_join { parent_x } else { x });
             if from_fork { fork_slanted.insert(lane.clone()); }
             bottom = bottom.max(y2);
@@ -3227,6 +3238,12 @@ fn draw_column_fork_and_join_geometry(
             let rows = arm.rows.filter(|_| arm.observed);
             covered.extend(rows.map(|(lo, hi)| (lo.max(fork), hi.min(join))).filter(|(lo, hi)| lo < hi));
             covered.extend(dividing(plan, &lane).into_iter().filter_map(|(_, n)| Some((n.fork?, n.join?))));
+            // If every nested arm jumps to this loop exit, their slants
+            // cover the rest of the body. No inactive straight continuation.
+            covered.extend(dividing(plan, &lane).into_iter().filter_map(|(_, n)| {
+                let leaves = !n.arms.is_empty() && n.arms.iter().all(|a| a.breaks_to == Some(join));
+                (leaves && n.join.is_none()).then_some((n.fork?, join))
+            }));
             covered.sort_unstable();
             let mut gaps = Vec::new();
             let mut at_row = fork;
@@ -3429,7 +3446,6 @@ fn draw_column_fork_and_join_geometry(
                         // Single mode draws no hover underlines, so the
                         // stroke never points at "the underlined code".
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label, arm_kind(body, Some(**key))) };
-                    let title=examples::gray(body, &rs.vd.state_table,place,noun(rap),&title).unwrap_or(title);
                     // Slanted in from the fork, out to the join, vertical on
                     // the arm's column between.
                     let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
@@ -4622,18 +4638,15 @@ fn collect_body_region_and_margin_entries(
             push_scope_note(&mut scope_notes, row, String::new(), MarginClause::new(MarginKind::Unreachable, note), Some(&id));
         }
     }
-    // geoX: a loop with code that never runs in it, none of whose rows
-    // has a dot of any column (with its checked-only rows, no fork or
-    // join is drawn there): its one-pass note in the margin on its head
-    // row (the dots' own placement, `body_notes`, has nothing to put it
-    // on). (D58.4: a loop that draws nothing else gets no note; the
-    // contract exempts its NOTE.LOOP.)
-    // (Not one whose body may never run, `while false`: no pass of it
-    // happens to draw.)
-    for lp in body.loop_notes.iter().filter(|lp| lp.always_enters) {
+    // A conditional loop can have an empty panel. Put its one-pass
+    // explanation on the header when no dot can carry it. D58.4 keeps
+    // unconditional silent loops without a note.
+    for lp in &body.loop_notes {
+        let inner = if lp.head + 1 < lp.end { (lp.head + 1, lp.end - 1) } else { (lp.head, lp.end) };
+        if body.dead_regions.iter().any(|r| r.rows.0 <= inner.0 && inner.1 <= r.rows.1) { continue; }
         let line = |d: &SingleDot| svg_rows.model_row(SvgRow(d.row)).0;
         if pending_dots.iter().any(|d| d.body == body.function.body.index && (lp.head..=lp.end).contains(&line(d))) { continue; }
-        if !body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end) {
+        if lp.always_enters && !body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end) {
             // (S5e: the contract check finds it draws nothing in the
             // final SVG, `homes_from_svg`.)
             continue;
@@ -4641,7 +4654,7 @@ fn collect_body_region_and_margin_entries(
         let text = if lp.at_most_once && lp.always_enters {
             crate::svg_generator::hover_messages::approx_note_loop_once()
         } else {
-            crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once, lp.constant_pruned_backedge)
+            crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once)
         };
         let text = text.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
         let mut id = MarkIdentity::default();

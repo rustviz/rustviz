@@ -423,12 +423,6 @@ impl DropFacts {
         self.exit_positions.get(&occurrence).copied()
     }
 
-    /// Only name a destination when this place has one move site. Multiple
-    /// reaching moves need path provenance; the shorter explanation stays true.
-    pub(super) fn moved(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> String {
-        self.moved_site(local, name, at, source_to_panel).unwrap_or_else(|| ": its value was moved out earlier".to_owned())
-    }
-
     /// The panel row of the place's one known move site (`moved_site`).
     pub(super) fn moved_row(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<usize> {
         let (row, ..) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
@@ -605,16 +599,6 @@ pub(super) fn exit_text(
     }
     if end.fieldless_on_exit {
         return simple(format!("{scope}; no payload remains to drop (the selected variant has no fields)"), ClauseTag::NoPayloadRemains, false, true, ScopeDetail::WithSemicolon, false, false);
-    }
-    if end.empty_after_refinement {
-        // (r57k4 C714: nothing remains on any path that runs, but the
-        // compiled drop still tests a flag: the compiler also checks a path
-        // that never runs (`if flag { if flag {…} else { p = …; } }`), on
-        // which the place holds a value, as the scope ends say elsewhere.)
-        let flag = if end.flag {
-            format!(". Rust still tests a runtime drop flag here: the compiler also considers a path that never runs, on which {n} would hold a value")
-        } else { String::new() };
-        return simple(format!("{scope}; no initialized resource remains to drop on this path{flag}"), ClauseTag::Normal, false, true, ScopeDetail::WithSemicolon, false, false);
     }
     if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
         if let Some(partial) = &end.partial {

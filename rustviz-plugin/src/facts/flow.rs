@@ -461,28 +461,11 @@ pub(crate) struct Flow<'a, 'tcx> {
 /// A backstop on nested value queries, past the lap guard in `Flow::value`.
 const MAX_VALUE_DEPTH: usize = 256;
 
-/// The successors a block's terminator takes at runtime: the real target
-/// of a borrowck-only edge, the taken target of a switch on a constant,
-/// no cleanup (`draw_model::running_blocks` walks the same edges).
-pub(crate) fn runtime_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
+/// Normal control-flow successors. Keep every switch target.
+pub(crate) fn runtime_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
     let data = &body.basic_blocks[block];
-    let constant_of = |op: &Operand<'tcx>| -> Option<u128> {
-        let c = match op {
-            Operand::Constant(c) => c.clone(),
-            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
-                StatementKind::Assign(a) if a.0 == *p => match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None },
-                _ => None,
-            })?,
-            _ => return None,
-        };
-        c.const_.try_eval_bits(tcx, body.typing_env(tcx))
-    };
     let targets = match &data.terminator().kind {
         TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-        TerminatorKind::SwitchInt { discr, targets } => match constant_of(discr) {
-            Some(value) => vec![targets.target_for_value(value)],
-            None => targets.all_targets().to_vec(),
-        },
         TerminatorKind::Unreachable => Vec::new(),
         other => other.successors().collect(),
     };
@@ -490,8 +473,7 @@ pub(crate) fn runtime_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blo
 }
 
 impl<'a, 'tcx> Flow<'a, 'tcx> {
-    /// The service over the blocks that run, with a switch on a constant
-    /// taking only its taken edge (the drawing's view).
+    /// Follow all normal edges.
     pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>) -> Self {
         Self::over(tcx, body, None)
     }
@@ -857,13 +839,15 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         out
     }
 
-    /// The value of an index local at `at`, when it is one known constant.
+    /// Quote only a literal index operand in its compiler temporary.
     fn constant_index(&self, index: Local, at: Location) -> Option<usize> {
+        if self.body.local_decls[index].is_user_variable() { return None; }
         let traced = self.value(Place::from(index), at, Stop::Contents).definite().cloned()?;
         let Origin::Constant { at: c } = traced.origin else { return None };
         let Some(StatementKind::Assign(a)) = self.body.basic_blocks[c.block].statements.get(c.statement_index).map(|s| &s.kind) else { return None };
         let Rvalue::Use(Operand::Constant(constant)) = &a.1 else { return None };
-        constant.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)).map(|i| i as usize)
+        if a.0.as_local() != Some(index) { return None; }
+        usize::try_from(constant.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()
     }
 
     fn through_def(&self, def: &Def<'tcx>, rest: &[PlaceElem<'tcx>], read: Place<'tcx>, read_at: Location, stop: Stop<'_>) -> Provenance<'tcx> {
@@ -934,7 +918,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                         let index = if *from_end { ops.len().checked_sub(*offset as usize) } else { Some(*offset as usize) };
                         match index { Some(i) => (i, rest), None => return Provenance::unknown(Unknown::Projection(at)) }
                     }
-                    // A runtime index whose value is a known constant
+                    // A direct index operand in a compiler temporary
                     // (`items[0]`); any other index is not known.
                     (AggregateKind::Array(_), [ProjectionElem::Index(index), rest @ ..]) => match self.constant_index(*index, read_at) {
                         Some(i) => (i, rest),

@@ -652,7 +652,12 @@ fn resolve_lane_rows(
     let gone = |i: usize, row: usize| leaving(runs[i].leg, row) || exits_loop(&runs[i], row);
     let rank = |i: usize, row: usize, held_by: &[usize]| {
         let r = &runs[i];
-        let yields = gone(i, row) && held_by.iter().any(|&j| !gone(j, row) && runs[j].state.init != "unassigned");
+        // Once a nested break lands, its earlier moved state cannot
+        // truncate a still-initialized sibling stroke approaching the join.
+        let landed = r.state.init == "moved" && leg_arm_list(r.leg).iter().any(|(key, index)| branches.get(key)
+            .and_then(|b| b.arms.iter().find(|a| a.index == *index)).is_some_and(|a| a.breaks_to == Some(row)))
+            && held_by.iter().any(|&j| runs[j].from > r.from && runs[j].state.has_value() && runs[j].to == r.to);
+        let yields = landed || gone(i, row) && held_by.iter().any(|&j| !gone(j, row) && runs[j].state.init != "unassigned");
         let unborn = r.state.init == "unassigned" && held_by.iter().any(|&j| runs[j].state.has_value());
         let across = match r.kind { RunKind::Over => 1, RunKind::Break => 2, _ => 0 };
         (yields, unborn, foreign(r.leg, row), across, std::cmp::Reverse(depth(r.leg)), r.kind, std::cmp::Reverse(r.from))
@@ -805,15 +810,15 @@ fn build_lane_spans(
             // (geo9: each exit's stub from its own row, `PlaceArm::stub_row`.)
             let fork = arm.stub_row.unwrap_or(first);
             let held = out.get(parent).and_then(|l| l.spans.iter().find(|sp| !sp.jump && sp.from <= fork && fork <= sp.to))
-                .map(|sp| sp.state.clone()).filter(live_value);
+                .filter(|sp| live_value(&sp.state)).map(|sp| (sp.state.clone(), sp.sites.from, sp.sites.to));
             let label = parent.child(*key, arm.index);
             let Some(entry) = out.get_mut(&label) else { continue };
             if entry.spans.iter().any(|sp| sp.from <= fork && fork <= sp.to) { continue; }
-            let Some(state) = held.clone() else { continue };
+            let Some((state, origin, end)) = held else { continue };
             let leg = arm.legs.first().cloned().unwrap_or_else(|| label.clone());
             let to = if b.why == cells::EDGE_FORK { arm.rows.map_or(b.join.unwrap_or(fork), |(first, _)| first).max(fork) } else { fork };
             entry.spans.push(LaneSpan { from: fork, to, state, leg, arrival: Arrival::Fork, jump: false,
-                sites: SpanSites { rules: vec!["exit_stub"], ..SpanSites::default() }, pieces: vec![], row_sites: Vec::new(), cells: Vec::new() });
+                sites: SpanSites { from: origin, to: end, rules: vec!["exit_stub"], ..SpanSites::default() }, pieces: vec![], row_sites: Vec::new(), cells: Vec::new() });
             entry.spans.sort_by_key(|sp| (sp.from, sp.to));
         }
     }

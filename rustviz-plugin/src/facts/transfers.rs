@@ -725,7 +725,7 @@ impl<'tcx> Labels<'_, 'tcx> {
             Const::Unevaluated(c, _) if matches!(self.tcx.def_kind(c.def), rustc_hir::def::DefKind::Const { .. } | rustc_hir::def::DefKind::AssocConst { .. }) =>
                 Some(self.tcx.def_path_str(c.def)),
             _ if c.const_.ty() == self.tcx.types.usize =>
-                c.const_.try_eval_bits(self.tcx, self.body.typing_env(self.tcx)).map(|n| n.to_string()),
+                c.const_.try_to_scalar_int().map(|n| n.to_bits_unchecked().to_string()),
             _ if c.const_.ty().is_integral() || c.const_.ty().is_bool() || c.const_.ty().is_char() => {
                 let mir = c.const_.to_string();
                 Some(self.literal_as_written(c.span, &mir).unwrap_or(mir))
@@ -741,7 +741,7 @@ impl<'tcx> Labels<'_, 'tcx> {
     fn float_as_written(&self, c: &rustc_middle::mir::ConstOperand<'tcx>) -> Option<String> {
         if c.span.from_expansion() { return None; }
         let ty = c.const_.ty();
-        let bits = c.const_.try_eval_bits(self.tcx, self.body.typing_env(self.tcx))?;
+        let bits = c.const_.try_to_scalar_int()?.to_bits_unchecked();
         let value = if ty == self.tcx.types.f32 { f64::from(f32::from_bits(u32::try_from(bits).ok()?)) }
             else if ty == self.tcx.types.f64 { f64::from_bits(u64::try_from(bits).ok()?) } else { return None };
         let written = self.tcx.sess.source_map().span_to_snippet(c.span).ok()?;

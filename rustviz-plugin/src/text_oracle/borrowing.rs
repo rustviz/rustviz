@@ -486,7 +486,6 @@ fn qualified(g: &Graph<'_>, at: Loc, q: &str) -> bool {
         return false;
     };
     !scope.except
-        && scope.inputs.is_empty()
         && fam1::reaches(g, 0, test.0, None)
         && fam1::reaches(g, *to, at.0, None)
         && !fam1::reaches(g, 0, at.0, Some(test.0))

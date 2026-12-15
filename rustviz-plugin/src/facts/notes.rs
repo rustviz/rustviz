@@ -17,9 +17,6 @@ pub(crate) enum DeadCause {
     /// Only an imaginary edge reaches it (`FalseEdge`): the pattern tested
     /// on this row always matches, so the code after its failure never runs.
     Pattern { row: usize },
-    /// Only the other target of a switch on a constant reaches it: the
-    /// condition on this row is always `value`.
-    Constant { row: usize, value: bool },
     /// Built MIR has no incoming path, and borrowck MIR has no region here.
     Unreachable,
     /// The edges into it differ, or aren't one of the above.
@@ -149,15 +146,11 @@ pub(crate) fn dead_regions<'tcx>(
 }
 
 /// Why the edge from the block `from`, which runs, into `to` never runs.
-fn edge_cause<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to: BasicBlock, line_of: &dyn Fn(rustc_span::Span) -> usize) -> DeadCause {
+fn edge_cause<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to: BasicBlock, line_of: &dyn Fn(rustc_span::Span) -> usize) -> DeadCause {
     let term = body.basic_blocks[from].terminator();
     let row = line_of(term.source_info.span);
     match &term.kind {
         TerminatorKind::FalseEdge { imaginary_target, real_target } if *imaginary_target == to && *real_target != to => DeadCause::Pattern { row },
-        TerminatorKind::SwitchInt { discr, targets } => match constant_bool(tcx, body, from, discr) {
-            Some(value) if targets.target_for_value(u128::from(value)) != to => DeadCause::Constant { row, value },
-            _ => DeadCause::Unknown,
-        },
         _ => DeadCause::Unknown,
     }
 }
@@ -185,22 +178,6 @@ pub(crate) fn join_cause<'tcx>(
     match causes.len() { 1 => *causes.first().expect("one cause"), _ => DeadCause::Unknown }
 }
 
-/// The value a switch's operand always has, where its block sets it to a
-/// `bool` constant (the runtime CFG's pruning, `if true`).
-fn constant_bool<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock, discr: &Operand<'tcx>) -> Option<bool> {
-    let data = &body.basic_blocks[block];
-    let constant = match discr {
-        Operand::Constant(c) => Some(c),
-        Operand::Copy(place) | Operand::Move(place) => data.statements.last().and_then(|s| {
-            let StatementKind::Assign(a) = &s.kind else { return None };
-            let Rvalue::Use(Operand::Constant(c)) = &a.1 else { return None };
-            (place == &a.0 && place.as_local().is_some()).then_some(c)
-        }),
-        _ => None,
-    }?;
-    constant.const_.ty().is_bool().then(|| constant.const_.try_eval_bool(tcx, body.typing_env(tcx))).flatten()
-}
-
 /// A loop as written (`loop`, `while`, `for`), for its one-pass note: the
 /// rows it spans, the rows a pass draws, the MIR locals of the variables it
 /// declares (and of a `for` pattern's, bound on its head row each pass),
@@ -218,11 +195,8 @@ pub(crate) struct LoopNote {
     pub nested: Vec<(usize, usize)>,
     /// No back edge runs: every pass leaves the loop.
     pub at_most_once: bool,
-    /// Every run enters the body: a `loop`, a `while let` whose pattern
-    /// always matches, or a loop whose first pass the runtime CFG makes
-    /// certain (`while true`, `for _ in 0..2`; `LoopState::always_enters`).
+    /// The CFG requires a first pass (e.g. a plain loop).
     pub always_enters: bool,
-    pub constant_pruned_backedge: bool,
     /// The iterator has a runtime exhaustion edge.
     pub iterator_exhaustion: bool,
 }
@@ -294,7 +268,6 @@ pub(crate) fn loop_notes<'tcx>(
                 .map(|(o, s)| (s.row, end_line(o.span))).collect(),
             at_most_once,
             always_enters: source == LoopSource::Loop || always_matches || state.always_enters,
-            constant_pruned_backedge: state.constant_pruned_backedge,
             iterator_exhaustion: source == LoopSource::ForLoop
                 && state.edges.iter().any(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion),
         })

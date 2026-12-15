@@ -138,12 +138,12 @@ pub(crate) fn returns_self_field<'tcx>(
     func: &Operand<'tcx>,
 ) -> bool {
     let Some(def) = super::call_stores::resolved_callee(tcx, caller, func.const_fn_def()) else { return false };
-    if !tcx.is_mir_available(def) { return false; }
-    let body = tcx.optimized_mir(def);
+    if !def.is_local() || !tcx.is_mir_available(def) { return false; }
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
     if body.basic_blocks.len() != 1 { return false; }
     let block = &body[Location::START.block];
     if !matches!(block.terminator().kind, TerminatorKind::Return) { return false; }
-    // At mir-opt-level=0 the local impl can reborrow a temporary:
+    // In borrowck MIR the local impl can reborrow a temporary:
     // _2 = &((*_1).0); _0 = &(*_2). Require a single chain of borrows.
     let mut borrowed = None;
     for st in &block.statements {
@@ -173,16 +173,27 @@ pub(super) fn returned_argument(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) 
     if !def.is_local() || tcx.trait_of_assoc(def).is_some() || !tcx.is_mir_available(def) {
         return None;
     }
-    let body = tcx.optimized_mir(def);
-    if body.basic_blocks.len() != 1 { return None; }
+    let body = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
     let block = &body[Location::START.block];
     let [statement] = block.statements.as_slice() else { return None };
     let StatementKind::Assign(assign) = &statement.kind else { return None };
     let Rvalue::Use(Operand::Move(source) | Operand::Copy(source)) = assign.1 else { return None };
     let argument = source.as_local()?.index().checked_sub(1)?;
+    // Before drop elaboration even an argument moved out in full
+    // can have a syntactic drop. Accept only that very place and an
+    // immediate return on its normal successor, never a switch.
+    let returns = match block.terminator().kind {
+        TerminatorKind::Return => true,
+        TerminatorKind::Drop { place, target, .. }
+            if place == source && matches!(assign.1, Rvalue::Use(Operand::Move(_))) =>
+        {
+            body[target].statements.is_empty()
+                && matches!(body[target].terminator().kind, TerminatorKind::Return)
+        }
+        _ => false,
+    };
     (assign.0.as_local() == Some(rustc_middle::mir::RETURN_PLACE)
-        && matches!(block.terminator().kind, TerminatorKind::Return)
-        && argument < body.arg_count).then_some(argument)
+        && returns && argument < body.arg_count).then_some(argument)
 }
 
 /// Follow a reference back through direct stores and aggregate operands.

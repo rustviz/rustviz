@@ -220,18 +220,20 @@ fn b2_holder_handoff() {
 
 #[test]
 fn b4_panic_existential() {
-    // compare_strings can unwind in bb11 before the switch in bb13.
-    // Normal return can reach panic in bb15 or reuse r1 in bb17.
-    // The mixed atom no longer isolates the positive witness.
-    // The second claim has no positive path (bb17 packs _60).
     let rv = contract_fixture!("assert_macro_args_817");
-    let c = at_ordinal(&rv, 61);
-    assert_eq!(c["template"], "last_use.one");
-    assert_eq!(c["audit"], "model_maybe");
-    assert_eq!(c["oracle"], "pass");
-    let rs=rv["facts"]["text_claims"]["records"].as_array().unwrap();
-    assert!(rs.iter().any(|r| r["ordinal"]==68 && r["fallback"]=="last_use.one" && r["text"]=="Rust borrows r2 here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple."));
-    assert!(!rs.iter().any(|r| r["ordinal"]==68 && r["claims"][0]["template"]=="last_use.one"));
+    check_macro_paths(&rv);
+}
+
+fn check_macro_paths(rv: &Value) {
+    let rs = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    // The macro can panic in bb15, or return to another use.
+    for (name, call, later) in [("r1", 61, 62), ("r2", 68, 69)] {
+        assert!(!rs.iter().any(|r| r["ordinal"] == call && r["text"].as_str().unwrap().contains("last use")));
+        assert!(rs.iter().any(|r| r["ordinal"] == later && r["text"].as_str().unwrap()
+            .contains(&format!("last use of this reference in {name} on this path"))));
+        assert!(rs.iter().any(|r| r["ordinal"] == 55 && r["text"].as_str().unwrap()
+            .contains(&format!("that panics, {name} uses this borrow for the last time"))));
+    }
 }
 
 #[test]
@@ -322,11 +324,13 @@ fn b3_reversed_edge() {
 }
 #[test]
 fn b3_after_assignment() {
-    // _2 = move _8 in bb8 precedes the join in bb14.
+    // The write itself installs s. At the join another arm can have moved it.
     let rv = contract_fixture!("issue_1909_true_assignment");
-    let c = at_ordinal(&rv, 13);
-    assert_eq!(c["audit"], "supported");
-    assert!(c["witness"].as_str().unwrap().contains("bb14[0]"));
+    let c = at_ordinal(&rv, 54);
+    assert_eq!(c["template"], "binding.install");
+    assert_eq!(c["witness"], "Point(AfterNormal(bb8[0]))");
+    assert_eq!(c["oracle"], "pass");
+    assert!(timeline_range(&rv, 10)["text"].as_str().unwrap().contains("may have been moved"));
 }
 
 #[test]
@@ -340,16 +344,13 @@ fn b3_computed_gate() {
     assert_eq!(default["timeline_panel"],old["timeline_panel"]);
     assert_ne!(default["timeline_panel"],on["timeline_panel"]);
     assert_eq!(old["code_panel"],on["code_panel"]);
-    // The constant switch in b4_constant_switch rules out the later use.
+    // Both edges of a literal comparison remain possible.
     let rec = timeline_claim(&on, 85);
-    assert_eq!(rec["text"], "This is the last use of this reference in m.");
-    assert_eq!(rec["claims"][0]["computed"]["force"],"Universal");
+    assert_eq!(rec["text"], "On some paths from here, this is the last use of this reference in m.");
+    assert!(rec["claims"][0]["computed"].is_null());
+    assert_eq!(rec["claims"][0]["template"], "last_use.some");
     let rv=render_mode(include_str!("../../rustviz-plugin/tests/assert_macro_args_817.rs"),false,true,false,"last_use");
-    assert_eq!(at_ordinal(&rv,61)["audit"], "model_maybe");
-    assert!(at_ordinal(&rv,61)["computed"].is_null());
-    // Computing the wording must not bring the rejected claim back.
-    assert!(rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
-        .any(|r| r["ordinal"] == 68 && r["fallback"] == "last_use.one" && r["text"] == "Rust borrows r2 here. This isn't the last use of that borrow. Rust still uses the new reference to build a tuple."));
+    check_macro_paths(&rv);
 }
 
 #[test]
@@ -358,7 +359,7 @@ fn b4_constant_switch() {
     let src = include_str!("../../rustviz-plugin/tests/move_in_diverging_arm_reborrow_1537.rs");
     let rv = render_mode(src, false, true, false, "last_use");
     // _4 = const 3_i32, _7 = copy _4, _6 = Gt(move _7, const 5_i32).
-    assert_eq!(timeline_claim(&rv, 85)["text"], "This is the last use of this reference in m.");
+    assert_eq!(timeline_claim(&rv, 85)["text"], "On some paths from here, this is the last use of this reference in m.");
 }
 
 #[test]
@@ -381,6 +382,11 @@ fn b3_stroke_pieces() {
         .map(|c| c["witness"].as_str().unwrap()).collect();
     assert!(ends.iter().any(|w| w.contains("to: [Before(bb4[21])]")));
     assert!(ends.iter().any(|w| w.contains("from: AfterNormal(bb5[0]), to: [Before(bb5[4])]")));
+}
+
+fn timeline_range(rv: &Value, ordinal: usize) -> &Value {
+    rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .find(|r| r["panel"] == "timeline" && r["ordinal"] == ordinal).unwrap()
 }
 
 fn timeline_claim(rv: &Value, ordinal: usize) -> &Value {
@@ -780,7 +786,7 @@ fn fam2_copy_projection_and_reaching_temp() {
 fn fam2_payload_and_wrapped_return() {
     // _33 is a reborrow. Some(move _33) does not move r.
     let c = transfer(include_str!("../../rustviz-plugin/tests/cond_holder_local_ref_1475.rs"),
-        801, "flow.stored", "Point(At(bb18[1]))");
+        806, "flow.stored", "Point(At(bb18[1]))");
     assert_eq!(c["subject"]["flow"]["StoredInto"]["place"]["projection"],
         serde_json::json!([{"downcast":1},{"field":0}]));
     assert_eq!(c["subject"]["flow"]["StoredInto"]["reborrow"], true);
@@ -829,13 +835,13 @@ fn fam2_wording_at_mir_operands() {
         ("known_bugs/1823_shared_ref_of_mut_siblings",740,"id by shared reference","id by mutable reference"),
         ("arm_ref_binding_passed_on_1327",64,"arm borrowing t1 would pass","t1 is passed to show"),
         // _37 = move _38, _33 = &mut (*_37), Some(move _33).
-        ("cond_holder_local_ref_1475",801,"Rust moves r into a temporary and stores a fresh mutable reborrow","r's mutable reference is moved to"),
+        ("cond_holder_local_ref_1475",806,"Rust moves r into a temporary and stores a fresh mutable reborrow","r's mutable reference is moved to"),
         ("ctor_cond_ref_value_1472",646,"Rust moves ru into a temporary and stores a fresh mutable reborrow","ru's mutable reference is moved to"),
         ("exit_maybe_moved_1194",596,"success value of `?`","Move from bar to t"),
         ("fx5_try_in_heads",116,"copy of the success value","receives the value last() returns"),
         ("rv3_custom_try_value_flow",67,"output of applying `?` to pending is moved into the return value for the caller","takes out of pending"),
         // Some(move _7), Ok(move _2), or a constant instead of the call result.
-        ("issue_1909_review_closure",70,"Some containing the value returned by c","L13, the value returned by c"),
+        ("issue_1909_review_closure",80,"Some containing the value returned by c","L13, the value returned by c"),
         ("try_after_fnonce_call_1136",125,"as part of the closure's return value","as the closure's return value"),
         ("vfix6_exit_drop_after_short_circuit",115,"true if the expression short-circuits","L40, the value returned"),
         ("shared_ref_holding_mut_loan_1122",135,"shared reborrow","Move from the value returned by unwrap"),
@@ -852,18 +858,18 @@ fn fam2_wording_at_mir_operands() {
         // _3 is assigned either &(*_1)[_4] or a reborrow of *_2.
         ("bk1_book_pass",230,"when that reference comes from an element","the borrow of an element of *list continues"),
         // Two predecessor stores. The alternative field-copy pattern need never match.
-        ("one_line_arm_rows_1187",134,"to x on one branch","to x."),
+        ("one_line_arm_rows_1187",134,"On the If path: Move from s to x","On the Else path"),
         ("or_pattern_join_review",58,"for x on one pattern alternative","for x."),
-        ("or_pattern_struct_different_places",166,"would copy c.0.0 to z.0. Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
-        ("or_pattern_struct_different_places",169,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
-        ("or_pattern_struct_different_places",175,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
-        ("or_pattern_struct_different_places",178,"Neither 3 nor 1 matches 5. Nothing is copied to z","is copied to z."),
+        ("or_pattern_struct_different_places",166,"would copy ","Nothing is copied"),
+        ("or_pattern_struct_different_places",169,"would copy ","Nothing is copied"),
+        ("or_pattern_struct_different_places",175,"would copy ","Nothing is copied"),
+        ("or_pattern_struct_different_places",178,"would copy ","Nothing is copied"),
         ("value_not_resource_1163",232,"On the If path: p.a is part of p","• p.a is part of p"),
         // No move out in conditional. The other function restores c before the call test.
         ("edition2024/progen_1906_restored_closure",129,"skips its initialization","A move takes the closure out"),
         ("edition2024/progen_1906_restored_closure",112,"a move back into it","A move takes the closure out"),
         ("rv3_closure_review",228,"An early exit skips the call","unless it is reinitialized"),
-        ("issue_1909_review_closure",49,"You can't use the moved closure again","unless it is reinitialized"),
+        ("issue_1909_review_closure",53,"You can't use the moved closure again","unless it is reinitialized"),
         ("move_evaluation_review",85,"You can't use the moved closure again","unless it is reinitialized"),
         ("rv3_issues/1704_fnonce_field_and_arg_reassign",9,"in the argument makes f usable again","so the binding can be used again"),
     ] {
@@ -883,23 +889,24 @@ fn fam2_wording_at_mir_operands() {
     assert!(wrong.is_empty(),"{} incorrect marks: {wrong:?}",wrong.len());
 }
 
-// Change the result without changing the method signature, argument
-// positions or the length tie. In the second case compare UTF-8 bytes.
+// Both returns and both input loans survive all changes to the data,
+// comparison and arm order. See also the rustc rejection controls.
 #[test]
 fn merge_result_branch_controls() {
     let src = include_str!("../../rustviz-plugin/tests/edition2024/progen_1968_6607_field_release_on_sibling_leg.rs")
         .replace("longest", "pick_by_size");
-    for (input, expected, forbidden) in [
-        (src.replace("a.len() > b.len()", "a.len() >= b.len()"), "first argument, &s2", "second argument"),
-        (src.replace("\"hey\"", "\"éé\""), "first argument, &s2", "second argument"),
-        (src.replace("{ a } else { b }", "{ b } else { a }"), "first argument, &s2", "second argument"),
+    for input in [
+        src.replace("a.len() > b.len()", "a.len() >= b.len()"),
+        src.replace("hey", "éé"),
+        src.replace("{ a } else { b }", "{ b } else { a }"),
+        src.replace("hey", ""),
+        src.replace("a.len() > b.len()", "true"),
     ] {
         let rv = render(&input, true, false, false);
         let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
-        let choices: Vec<_> = records.iter().filter_map(|r| r["text"].as_str())
-            .filter(|t| t.starts_with("Here pick_by_size returns the ")).collect();
-        assert_eq!(choices.len(), 1);
-        assert!(choices[0].contains(expected) && !choices[0].contains(forbidden), "{choices:?}");
+        let has = |s: &str| records.iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains(s)));
+        assert!(has("s and s2 possible sources for h.r"));
+        assert!(!has("pick_by_size returns the first") && !has("pick_by_size returns the second"));
     }
 }
 
@@ -924,13 +931,18 @@ fn merge_swapped_return_fields() {
 
 #[test]
 fn cov1_range_reinitialization() {
-    // bb6 tests the Option from next on 0..2. The first visit
-    // necessarily takes bb9 and installs s before exit at bb10.
+    // The loop may exit at its first test. Only the body and the
+    // subsequent assignment give s a definite initialized value.
     let rv = contract_fixture!("issue_1909_range_init");
-    for ordinal in [5, 6] {
+    for ordinal in [4, 6] {
         let claim = at_ordinal(&rv, ordinal);
         assert_eq!(claim["template"], "owns");
         assert_eq!(claim["oracle"], "pass");
+    }
+    for ordinal in [3, 5] {
+        let r = timeline_range(&rv, ordinal);
+        assert!(r["text"].as_str().unwrap().contains("may have been moved"));
+        assert!(r["claims"].as_array().unwrap().is_empty());
     }
 }
 
@@ -972,13 +984,15 @@ fn cov1_numbered_scope() {
 }
 
 #[test]
-fn cov1_call_in_unreachable_arm() {
-    // The constant n = 3 takes the true branch. The FnOnce call in
-    // bb3 is a call site, but no finished execution invokes it.
+fn cov1_call_in_conditional_arm() {
+    // The call is evaluated on the bb3 path. No prediction of n.
     let rv = contract_fixture!("fnonce_call_value_tail_1526");
-    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
-    assert!(records.iter().any(|r| r["ordinal"] == 224 && r["fallback"] == "flow.called"
-        && r["text"] == "Call site for c2."));
+    let call = rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
+        .filter(|r| r["ordinal"] == 224).flat_map(|r| r["claims"].as_array().unwrap())
+        .find(|c| c["template"] == "flow.called").unwrap();
+    assert_eq!(call["template"], "flow.called");
+    assert!(call["witness"].as_str().unwrap().contains("bb3[2]"));
+    assert_eq!(call["oracle"], "pass");
 }
 
 fn checked_borrow(rv: &Value, template: &str, text: &str) -> bool {
@@ -1359,3 +1373,5 @@ mod cov3d;
 mod cov3e;
 #[path = "fixtures/text_claims/cov3f.rs"]
 mod cov3f;
+#[path = "fixtures/text_claims/cov3g.rs"]
+mod cov3g;

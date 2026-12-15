@@ -2395,7 +2395,8 @@ fn build_release_event<'b>(
                 } else if from.is_ref() && holder_places.iter().any(|p| ends.iter().any(|e|
                     super::holder_points_elsewhere(body, e, p, e.row).is_some())) {
                     ReleaseLink::Tracked
-                } else if from.is_ref() && ends.iter().all(|end| direct(end.loan)) {
+                } else if from.is_ref() && ends.iter().all(|end| direct(end.loan))
+                    && !holder_places.iter().any(|p| body.flow.references.exposure.at.contains_key(&p.local)) {
                     ReleaseLink::Direct
                 } else {
                     ReleaseLink::Tracked
@@ -2464,7 +2465,7 @@ fn build_release_event<'b>(
         } else if !definite && info.runs && !of_ref_var && !behind && info.kind == FactBorrowKind::Mut
             && to.extract_rap().is_some_and(|rap| registered_places(vd, body.function.body, rap).iter().any(|p| info.whole.contains(p)))
             && (shared_only_from || !holder_places.is_empty() && holder_places.iter()
-                .all(|p| p.projection.is_empty() && body.model.shared_vectors.contains(&p.local))) {
+                .all(|p| p.projection.is_empty() && (body.model.shared_vectors.contains(&p.local) || body.model.shared_tuple_vectors.contains(&p.local)))) {
             let h = styled_name_html(&from_name);
             let l = styled_name_html(&to.name());
             let value = if crate::svg_generator::data::holds_copy_value(&to) { "value" } else { "resource" };
@@ -3027,7 +3028,14 @@ fn build_arrow_override_title<'b>(
         let shared_ref_holder = to_rap.is_some_and(|r| matches!(r, ResourceAccessPoint::StaticRef(_)));
         let mut_kept_shared = what == "Mutable borrow" && (shared_ref_holder || to_rap.is_some_and(|r| r.is_copy_owner()));
         let lender = styled_name_html(&from_ty.name());
-        let title = if let Some((tied, can)) = tied {
+        let store = rec.and_then(|r| body.flow.references.written_slot(r.at?))
+            .filter(|r| matches!(arrow, Arrow::Borrow {holder:Endpoint::Place(p),..} if p.local==r.other_pointer))
+            .and_then(|r| body.model.place_wording(&PlaceId::local(r.slot)));
+        let title = if let Some(slot) = store {
+            let mode = if what == "Mutable borrow" { "mutable" } else { "shared" };
+            format!("{} ties the lifetime of {source}'s borrow to {}. It stores the {mode} reference in {}",
+                styled_name_html(v), styled_name_html(&to_name), styled_name_html(slot))
+        } else if let Some((tied, can)) = tied {
             let holder = styled_name_html(&to_name);
             let lenders: Vec<Option<String>> = tied.iter().map(|l| Some(styled_name_html(l))).collect();
             let all = if tied.len() == 2 { "both" } else { "all of them" };
@@ -3072,7 +3080,7 @@ fn build_arrow_override_title<'b>(
                 format!("The {kind} borrow of {source} stays live while {} is in use. The input to {} can already carry this borrow",
                     styled_name_html(&to_name), styled_name_html(v))
             } else {
-                format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
+                format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint. The lifetime alone doesn't identify the referent",
                     source, styled_name_html(&to_name), styled_name_html(v))
             }
         } else {
@@ -3408,7 +3416,11 @@ fn finalize_arrow_event_and_notes<'b>(
     // contributing MIR occurrence must agree, including folded arrows.
     if !paths.contains_key(&id) && !call_to_call
         && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When "))
-        && (matches!(arrow, Arrow::Return { .. }) || staged || recs.iter().any(|r| r.staged_branch_result || r.call_result.is_some())) {
+        && (matches!(arrow, Arrow::Return { .. } | Arrow::Borrow { .. })
+            // A call following a join can take an operand prepared
+            // in only one arm. Qualify the individual input event.
+            || to_fn && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. })
+            || staged || recs.iter().any(|r| r.staged_branch_result || r.call_result.is_some() || r.destination_part.is_some() || r.destination_label.is_some())) {
         let legs: Option<BTreeSet<Leg>> = recs.iter().map(|r| {
             let at = r.at?;
             let staged_legs: BTreeSet<_> = body.model.transfers.iter()

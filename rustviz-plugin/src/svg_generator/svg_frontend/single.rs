@@ -89,6 +89,10 @@ pub(crate) struct SingleBody {
     variants: BTreeSet<rustc_middle::mir::Local>,
     closures: BTreeSet<rustc_middle::mir::Local>,
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
+    // A signature can keep a container borrowed while the receiving
+    // reference has an entirely different referent type.
+    shared_ref_slots: BTreeSet<rustc_middle::mir::Local>,
+    different_pointee: BTreeSet<(usize, rustc_middle::mir::Local)>,
     item_constructors: BTreeMap<rustc_middle::mir::Local, Location>,
     pub drops: scope::DropFacts,
     pub fn_line: usize,
@@ -2105,7 +2109,8 @@ fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let relation = if self_ty.is_box() || self_ty.ty_adt_def().is_some_and(|d|
             tcx.is_lang_item(d.did(), LangItem::String) || tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did())) {
             DerefTarget::BuiltinContents
-        } else if crate::facts::call_wording::returns_self_field(tcx, body, func) {
+        } else if self_ty.ty_adt_def().is_some_and(|d| d.is_manually_drop())
+            || crate::facts::call_wording::returns_self_field(tcx, body, func) {
             DerefTarget::SelfField
         } else {
             DerefTarget::Indirect
@@ -2907,6 +2912,22 @@ pub(crate) fn single_body<'tcx>(
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
         metadata_copies,
+        shared_ref_slots: body.local_decls.iter_enumerated().filter_map(|(l, d)|
+            (d.ty.is_mutable_ptr() && d.ty.builtin_deref(true).is_some_and(|t| t.is_ref() && !t.is_mutable_ptr()))
+                .then_some(l)).collect(),
+        different_pointee: facts.loans.iter().flat_map(|info| {
+            let src = info.issue.and_then(|at| body[at.block].statements.get(at.statement_index))
+                .and_then(|st| match &st.kind {
+                    rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Ref(..)) =>
+                        a.0.ty(body,tcx).ty.builtin_deref(true),
+                    _=>None,
+                });
+            info.holders.iter().filter_map(move |h| {
+                let dst = body.local_decls[h.local].ty.builtin_deref(true)?;
+                (h.projection.is_empty() && tcx.erase_and_anonymize_regions(src?) != tcx.erase_and_anonymize_regions(dst))
+                    .then_some((info.loan,h.local))
+            })
+        }).collect(),
         item_constructors: facts.iterators.iter().flat_map(|it|it.bindings.iter().map(move |b|(b.local,it.constructor))).collect(),
         claims: Registry::new(flow.clone(), body),
         flow,
@@ -3132,7 +3153,7 @@ pub(crate) fn single_body<'tcx>(
                 let place = stored_lender_words(info);
                 let holder = styled_name_html(&recv.place.name);
                 let kind = if info.kind == FactBorrowKind::Mut { "mutable" } else { "shared" };
-                let condition = if operand.conditional { "If this operand is selected, " } else { "" };
+                let condition = if operand.conditional { format!("If the argument borrows {place}, ") } else { String::new() };
                 Some((call.location, recv.place.clone(), format!("{condition}the borrow checker keeps the {kind} borrow of {place} live while {holder} is in use")))
             })).collect::<Vec<_>>()
         }).collect(),
@@ -3353,7 +3374,7 @@ fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTree
         let mut text = if lp.at_most_once && lp.always_enters {
             crate::svg_generator::hover_messages::approx_note_loop_once()
         } else {
-            crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once, lp.constant_pruned_backedge)
+            crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once)
         };
         // (On a row of a loop inside it, the note names its loop.)
         if tier == 2 {
@@ -3398,7 +3419,6 @@ fn dead_why(cause: crate::facts::notes::DeadCause, source_to_panel: &BTreeMap<us
     let panel = |row: usize| source_to_panel.get(&row).copied();
     match cause {
         DeadCause::Pattern { row } => DeadWhy::Pattern(panel(row)),
-        DeadCause::Constant { row, value } => DeadWhy::Constant(panel(row), value),
         DeadCause::Unreachable => DeadWhy::Unreachable,
         DeadCause::Unknown => DeadWhy::Unknown,
     }
@@ -4976,8 +4996,13 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
         // (hfix1 C3: the loan of *r is killed, the reborrow's holder goes on.)
         EndWhy::Killed(r, h, scope) => {
+            let alternatives = body.flow.defs(h.id().local).nth(1).is_some() || end.issued_on_some_paths;
             let (r, h) = (styled_name_html(&r.name), shown_holder(&h.name));
             let cause = if *scope { format!("{r} goes out of scope here, which ends") } else { format!("Giving {r} another reference ends") };
+            if alternatives {
+                let event = if *scope { format!("{r} leaving scope") } else { format!("reassigning {r}") };
+                return Some(format!("If {h} borrowed through {r}, {event} ends that loan while {h}'s reborrow still protects the original target."));
+            }
             format!("{cause} the borrow checker's loan of the data behind {r}, but {h} still holds its reference and uses it later: what {r} pointed to stays borrowed through {h}.")
         }
         // (txfix8 item 3: its last read isn't the borrow's last use.)
@@ -4990,7 +5015,7 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             !l.direct_holders.is_empty() && !l.direct_holders.contains(&h.id()) && l.via_call.contains(&h.id())) =>
             format!("The borrow checker includes this loan among the possible sources of {}.", by_holder(&h.name)),
         EndWhy::Held(h) if end.holders.iter().any(|x| x.place.id() == h.id() && x.carried_on_some_paths) =>
-            format!("{} held this borrow on the paths that gave it this borrow.", shown_holder(&h.name)),
+            format!("Rust tracks this loan through {} on some paths.", shown_holder(&h.name)),
         EndWhy::Held(h) if !proved(&h.id()) =>
             format!("The borrow checker includes this loan among the possible sources of {}.", by_holder(&h.name)),
         EndWhy::Held(h) => format!("{} held this borrow.", shown_holder(&h.name)),
@@ -5025,6 +5050,8 @@ fn end_why_line(body: &SingleBody, table: &StateTable, why: &crate::facts::draw_
             // reference, including when the drop precedes replacement.
             let mut text = if end.issued_on_some_paths || end.holders.iter().any(|x| x.place == *h && x.carried_on_some_paths) {
                 format!("On paths where {h_name} holds this {kind} borrow{of}, it ends when {old}{d} is dropped")
+            } else if !h.projection.is_empty() && !*reassign {
+                format!("The borrow checker tracks the {kind} borrow{of} through {h_name} until {d} is dropped")
             } else {
                 format!("{}{h_name}'s {kind} borrow{of} ends when {old}{d} is dropped", if *reassign { "The old " } else { "" })
             };
@@ -5990,6 +6017,12 @@ fn transfer_title_meta(
         if let Some(q) = body.required_arms.get(&transfer.at.block).and_then(|arm| path_qualifier(body, arm)) {
             meta.qualifiers.push(q);
             return (base_text, meta);
+        }
+    }
+    if transfer.how == "argument" && body.try_calls.contains(&transfer.at) && leg.is_empty() && exit.is_none() {
+        if let Some(arm) = body.required_arms.get(&transfer.at.block).filter(|leg| leg.0.iter().any(|(br, arm)|
+            body.model.arm_rows.iter().any(|((b, i), &(lo, hi))| b == br && arm != i && lo <= transfer.row && transfer.row <= hi))) {
+            if let Some(q) = path_qualifier(body, arm) { meta.qualifiers.push(q); }
         }
     }
     if let Some(cond) = exit.filter(|_| !nested_return) {
@@ -7642,7 +7675,7 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
         let held = if rap.is_ref() { format!("{n} holds a reference") }
             else if rap.holds_value() { hm::state_full_privilege_value(name) }
             else { hm::state_full_privilege(name) };
-        return format!("{held}. {n} can't be used here: an exclusive borrow of it is live");
+        return format!("{held}. You can't use {n} as a whole during this exclusive borrow");
     }
     if p.shared {
         // (txfix29 C081: a reference's own value needs no drop: "s's value".)
@@ -9289,7 +9322,7 @@ fn exposed_rows(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel,
 }
 
 fn uncertain_lender(rap: &ResourceAccessPoint, lenders: &BTreeSet<String>) -> String {
-    format!("{} may hold a {} reference to {}",
+    format!("{} may hold a {} reference to {} or to another target after an indirect write",
         styled_name_html(rap.name()), if rap.is_mutref() { "mutable" } else { "shared" },
         lenders.iter().cloned().collect::<Vec<_>>().join(" or "))
 }
@@ -9325,7 +9358,7 @@ fn stored_reference_title(body: &SingleBody, table: &StateTable, place: &crate::
                 return format!("A write through a mutable reference can change whether {} points to {}", component.component.to_html(),targets.into_iter().collect::<Vec<_>>().join(" or "));
             }
             if exposed_rows(body, place, leg, row..through) {
-                return format!("A write through an alias can change the reference in {}", component.component.to_html());
+                return format!("An indirect write may have changed the source of {}", component.component.to_html());
             }
             // (txfix14: data moved out since the reference was stored,
             // `drop(z)`: the reference no longer refers to it; using it
@@ -12739,7 +12772,13 @@ impl<'a> Ctx<'a> {
                 let what = if self.rap.is_ref() {
                     if self.rap.is_mutref() { "a mutable reference" } else { "a shared reference" }
                 } else if self.rap.holds_value() || drops_nothing { "a value" } else { "a resource" };
-                let mut text = if jc.runtime_init == Some(Init::Own) {
+                let inner = branch.and_then(|b| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(b)))
+                    .is_some_and(|at| self.body.model.branch_joins.iter().any(|(other, then)|
+                        self.body.branches.get(other).is_some_and(|&(_, join)| join == Some(row))
+                        && self.body.model.exec_order.strictly_acyclic_reaches(*at, *then)));
+                let mut text = if inner && jc.runtime_init == Some(Init::Own) {
+                    format!("On every path reaching this inner join, {n} holds {what}")
+                } else if jc.runtime_init == Some(Init::Own) {
                     format!("On every path that reaches this point, {n} holds {what}")
                 } else {
                     // A join with no executable predecessor is a
@@ -12778,6 +12817,14 @@ impl<'a> Ctx<'a> {
                 // arm that "didn't move it".)
                 let change = &jc.change;
                 let by_cond = change.test_moved.then(|| branch.and_then(|b| self.body.branch_keywords.get(&b).copied())).flatten();
+                // Only this return expression consumes the value. A
+                // sibling arm can still use it after the enclosing if.
+                if change.moved && !change.replaces_moved && !change.test_moved
+                    && branch.and_then(|b| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(b)))
+                        .is_some_and(|at| self.body.model.exit_points.iter().any(|exit|
+                            exit.kind == crate::facts::draw_model::ExitKind::Return && exit.own.contains(at))) {
+                    return format!("Within this return expression, a branch may move {n}, so it can't be used after this join");
+                }
                 if change.test_moved || change.replaces_moved {
                     let reassigned = cell.reassigned;
                     hm::event_dot_branch_merge_replaced_or_moved(name, (!self.rap.drops_nothing()).then(|| noun(self.rap)), self.rap.is_mut(), reassigned, by_cond,
@@ -12805,6 +12852,14 @@ impl<'a> Ctx<'a> {
                             self.table.join_cell(self.body.function.body, b, &roots)
                                 .is_some_and(|root| matches!(root.cell.init, Init::Maybe | Init::Moved))
                         }));
+                    // A folded row can move the entire value on one
+                    // arm and only a field on another. At that join the
+                    // whole value isn't available on both paths.
+                    if change.moved && self.body.model.transfer_inventory.iter().any(|i| i.how == "move"
+                        && i.row == row && matches!(&i.id.slot, crate::facts::draw_model::EffectSlot::Place(p)
+                            if self.column_key().places.iter().any(|root| root != p && root.contains(p)))) {
+                        cell.unnamed_maybe = true;
+                    }
                     hm::event_dot_branch_merge_move_on_paths(name, (!self.rap.drops_nothing() && !nothing_after).then(|| noun(self.rap)), self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
                         change.moved, change.moves_on_all_paths, whole_moved.as_deref())
                 }

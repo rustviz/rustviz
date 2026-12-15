@@ -61,7 +61,7 @@ fn expect(src: &str, v: &Value, counterexample: Option<&str>) {
 pub fn counterexamples() {
     // The first argument of show still carries the loan through _4.
     let pending = include_str!("../../fixtures/text_claims/fam1_alias.rs");
-    expect(pending, &record(4, "pending", 2, "s", "bb0[7]", "yes"), Some("bb10[4]"));
+    expect(pending, &record(4, "pending", 2, "s", "bb0[7]", "yes"), Some("bb1[6]"));
     // The producer may even claim full support. The NLL issue is
     // assigned back through r, whose next reborrow feeds push.
     let src = include_str!("../../../../rustviz-plugin/tests/self_assign_mut_ref_1556.rs");
@@ -121,6 +121,16 @@ pub fn counterexamples() {
         if name.starts_with("rv3_issues/") {
             expect(&src, &record(body, f, l, slot, later, "yes"), None);
         }
+    }
+    // The named outer guard includes the nested alternative even
+    // when that alternative tests the same argument with opposite
+    // polarity. A later reborrow there refutes last use at bb0[1].
+    let src = include_str!("../../../../rustviz-plugin/tests/edition2024/progen_1906_2711_37_event_on_dead_column.rs");
+    for later in ["let r = &*m;", "let r = &mut *m;", "m.clear();", "m.push('!');", "len_of(m);"] {
+        let changed = src.replace("len_of(r2);", later);
+        let mut v = record(4, "run", 2, "m", "bb0[1]", "maybe");
+        restrict(&mut v, "If flag is true");
+        expect(&changed, &v, Some("counterexample"));
     }
     // A universal at the reborrow is false. On the failure arm the
     // format arguments borrow _2 again before panic_fmt, without Return.
@@ -571,7 +581,11 @@ fn fam1m_guarded_release() {
             );
             let result = run(src, &v, &panel(&v)).unwrap();
             let n = &result.counts["borrow.end"];
-            assert_eq!((n.tested, n.failed), (1, failed), "{text} {:?}", n.skips);
+            if from == "bb5[6]" {
+                assert_eq!(n.skips.get("unproved loan across payload test"), Some(&1));
+            } else {
+                assert_eq!((n.tested, n.failed), (1, failed), "{text} {:?}", n.skips);
+            }
         }
     }
 }
@@ -608,8 +622,8 @@ fn fam1m_holder_guard() {
 
 #[test]
 fn fam1m_constant_projection() {
-    // Both tuple operands are Some. Only bb12 can supply x. bb11
-    // would require field 0 to be None, contradicting bb1[0].
+    // Either projected alternative can supply x. Neither loan
+    // proves the named origin on every successful pattern path.
     let src = include_str!("../../../../rustviz-plugin/tests/or_pattern_let_else_ref_different_places.rs");
     for (loan, issue, field) in [(5, "bb12[1]", 0), (0, "bb11[1]", 1)] {
         let text = format!(
@@ -631,11 +645,7 @@ fn fam1m_constant_projection() {
         restrict(&mut v, "If the pattern matches");
         let result = run(src, &v, &panel(&v)).unwrap();
         let n = &result.counts["borrow.origin"];
-        if field == 0 {
-            assert_eq!(n.skips.get("counterexample contradicts reaching constant"), Some(&1));
-        } else {
-            assert_eq!(n.failed, 1);
-        }
+        assert_eq!(n.skips.get("unresolved projected discriminant"), Some(&1), "{field} {} {:?}", n.tested, n.skips);
     }
 }
 
@@ -856,10 +866,13 @@ fn fam1d_rejects_misleading_releases() {
         ),
         "If c is false",
     );
-    // 0..2 supplies just one zero, so there is no previous _30.
-    reject(include_str!("../../../../rustviz-plugin/tests/shapes/cr_o18_loop_later.rs"),
-        loan_record(3,"main",2,"b",5,2,"bb14[3]",Some(("bb13[10]","bb14[0]")),"borrow.end","End",
-        "This shared borrow of b ends here on the paths where it was made, so that loan no longer restricts access."),"On the If path");
+    // A retest might reach this edge with a previous iteration's loan.
+    // No first-visit or carried-visit proof here. Do not credit the end.
+    let mut v = loan_record(3,"main",2,"b",5,2,"bb14[3]",Some(("bb13[10]","bb14[0]")),"borrow.end","End",
+        "This shared borrow of b ends here on the paths where it was made, so that loan no longer restricts access.");
+    restrict(&mut v, "On the If path");
+    let result = run(include_str!("../../../../rustviz-plugin/tests/shapes/cr_o18_loop_later.rs"), &v, &panel(&v)).unwrap();
+    assert_eq!(result.counts["borrow.end"].skips.get("unproved previous iteration"), Some(&1));
     // _4 is reassigned and inspected after this dereference.
     reject(
         include_str!("../../../../rustviz-plugin/tests/repoint_review.rs"),

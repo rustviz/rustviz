@@ -10,8 +10,6 @@ use super::*;
 mod fam1;
 #[path = "borrowing.rs"]
 mod borrowing;
-#[path = "range.rs"]
-mod range;
 #[path = "relations.rs"]
 mod relations;
 #[path = "companions.rs"]
@@ -58,98 +56,17 @@ fn fmt(l: Loc) -> String {
     format!("bb{}[{}]", l.0, l.1)
 }
 
-// Unique, non-aliased definitions. An input, second assignment, call
-// destination, projected write or address escape makes the value unknown.
-// Follow copies, moves, discriminants and typed comparisons with literals.
-fn comparison(flag: &str, values: &BTreeMap<u32, u128>) -> Option<u128> {
-    let mut parts = flag.strip_prefix("int ")?.split_whitespace();
-    let op = parts.next()?;
-    let src = parts.next()?;
-    let x = match src.strip_prefix('c') {
-        Some(bits) => bits.parse().ok()?,
-        None => *values.get(&src.parse::<u32>().ok()?)?,
-    };
-    let y = parts.next()?.parse::<u128>().ok()?;
-    let width = parts.next()?.parse::<u32>().ok()?;
-    let mut order = if width == 0 {
-        x.cmp(&y)
-    } else {
-        let signed = |v: u128| ((v << (128 - width)) as i128) >> (128 - width);
-        signed(x).cmp(&signed(y))
-    };
-    if parts.next()? == "true" {
-        order = order.reverse();
-    }
-    Some(match op {
-        "Le" => order.is_le(),
-        "Lt" => order.is_lt(),
-        "Gt" => order.is_gt(),
-        "Ge" => order.is_ge(),
-        "Eq" => order.is_eq(),
-        "Ne" => order.is_ne(),
-        _ => return None,
-    } as u128)
-}
-fn constants(m: &Mir) -> BTreeMap<u32, u128> {
-    let mut definitions = BTreeMap::new();
-    for s in m.steps.values() {
-        for (l, k, p) in &s.operands {
-            if matches!(
-                k.as_str(),
-                "Borrow" | "RawBorrow" | "Call" | "SetDiscriminant" | "AsmOutput"
-            ) {
-                definitions.insert(*l, None);
-            } else if k == "Store" {
-                definitions
-                    .entry(*l)
-                    .and_modify(|v| *v = None)
-                    .or_insert((*l > m.args && whole(p, *l)).then_some(s));
-            }
-        }
-    }
-    let mut values = BTreeMap::new();
-    loop {
-        let before = values.len();
-        for (&l, s) in &definitions {
-            let Some(s) = s else { continue };
-            let Some((_, rhs)) = s.stmt.split_once(" = ") else {
-                continue;
-            };
-            let source = if rhs.starts_with("discriminant(") {
-                operand(s, "Inspect")
-            } else if rhs.starts_with("move ") {
-                operand(s, "Move")
-            } else if rhs.starts_with("copy ") {
-                operand(s, "Copy")
-            } else {
-                None
-            };
-            if let Some(value) = s
-                .value
-                .or_else(|| comparison(&s.flag, &values))
-                .or_else(|| source.and_then(|i| values.get(&i).copied()))
-            {
-                values.insert(l, value);
-            }
-        }
-        if values.len() == before {
-            return values;
-        }
-    }
-}
-
 #[derive(Debug)]
 struct Switch {
     cases: BTreeMap<String, u32>,
-    value: Option<u32>,
     boolean: bool,
     option: bool,
     source: String,
     input: Option<u32>,
 }
 impl Switch {
-    fn parse(m: &Mir, at: Loc, s: &Step, constants: &BTreeMap<u32, u128>) -> Option<Self> {
-        let (op, targets) = s.stmt.strip_prefix("switchInt(")?.split_once(") -> [")?;
+    fn parse(m: &Mir, at: Loc, s: &Step) -> Option<Self> {
+        let (_, targets) = s.stmt.strip_prefix("switchInt(")?.split_once(") -> [")?;
         let cases = targets
             .strip_suffix("];")?
             .split(", ")
@@ -167,11 +84,6 @@ impl Switch {
                         .any(|(i, k, _)| *i == l && matches!(k.as_str(), "Borrow" | "RawBorrow"))
             })
         });
-        let value = match op {
-            "const true" => Some(1),
-            "const false" => Some(0),
-            _ => local.and_then(|l| u32::try_from(*constants.get(&l)?).ok()),
-        };
         let input = match def {
             Some(step) if step.stmt.starts_with(&format!("_{} = copy ", local?)) => operand(step, "Copy"),
             None => local,
@@ -179,7 +91,6 @@ impl Switch {
         };
         Some(Self {
             cases,
-            value,
             input,
             boolean: local.is_some_and(|l| m.bools.contains(&l)),
             option: def.is_some_and(|s| s.flag == "option"),
@@ -209,18 +120,16 @@ pub(super) struct Graph<'a> {
     owners: Option<owner::Owners>,
     switches: BTreeMap<Loc, Switch>,
     panic_exits: BTreeSet<Loc>,
-    stable: BTreeSet<u32>,
     joins: BTreeSet<Loc>,
     edges: BTreeMap<u32, (Loc, Vec<Loc>)>,
 }
 impl<'a> Graph<'a> {
     pub fn new(b: &'a Body, bodies: &'a [Body]) -> Self {
-        let constants = constants(&b.mir);
         let mut edges = BTreeMap::new();
         let mut switches = BTreeMap::new();
         let mut panic_exits = BTreeSet::new();
         for (&at, s) in &b.mir.steps {
-            if let Some(sw) = Switch::parse(&b.mir, at, s, &constants) {
+            if let Some(sw) = Switch::parse(&b.mir, at, s) {
                 switches.insert(at, sw);
             }
             if b.mir.steps.contains_key(&(at.0, at.1 + 1)) {
@@ -234,42 +143,15 @@ impl<'a> Graph<'a> {
                     succ.retain(|l| l.0 != imag)
                 }
             }
-            if let Some(sw) = switches.get(&at) {
-                if let Some(real) = sw.value.and_then(|v| sw.target(v)) {
-                    succ.retain(|l| l.0 == real)
-                }
-            }
-            let mut may_fail = s.may_unwind;
-            if let Some(test) = s.flag.strip_prefix("assert ") {
-                let (expected, input) = test.split_once(' ').unwrap();
-                let value = s.value.or_else(|| constants.get(&input.parse::<u32>().ok()?).copied());
-                let passes = value.map(|n| (n != 0) == (expected == "true"));
-                may_fail &= passes != Some(true);
-                if passes == Some(false) {
-                    succ.clear();
-                }
-            }
-            if may_fail {
+            // Keep both sides of tests and assertions. Their operands
+            // can be constants, but a claim must hold on each CFG path.
+            if s.may_unwind {
                 panic_exits.insert(at);
             }
             edges.insert(at.0, (at, succ));
         }
-        // Correlate only bool arguments that cannot be reassigned or
-        // have their address exposed, and only if actually retested.
-        let mut stable = BTreeSet::new();
-        for &l in &b.mir.bools {
-            if l <= b.mir.args
-                && switches.values().filter(|s| s.input == Some(l)).count() > 1
-                && !b.mir.steps.values().any(|s| {
-                    s.defs.contains(&l)
-                        || s.operands
-                            .iter()
-                            .any(|(v, k, _)| *v == l && matches!(k.as_str(), "Borrow" | "RawBorrow"))
-                })
-            {
-                stable.insert(l);
-            }
-        }
+        // The borrow checker visits both alternatives of a later
+        // test even when it reads the same argument as an earlier one.
         // A formatting or two-phase borrow may cross several calls.
         // Index joins once instead of searching all edges per argument.
         let mut destinations = BTreeSet::new();
@@ -283,11 +165,10 @@ impl<'a> Graph<'a> {
             b,
             bodies,
             joins,
-            owners: owner::Owners::new(&b.mir,&edges,&stable),
+            owners: owner::Owners::new(&b.mir, &edges),
             edges,
             switches,
             panic_exits,
-            stable,
         }
     }
     fn valid(&self, o: &Obs) -> bool {
@@ -305,15 +186,12 @@ type Edge = (Loc, u32);
 #[derive(Debug, Default)]
 struct Scope {
     tests: Vec<Edge>,
-    inputs: Vec<(u32, u32)>,
     except: bool,
     some: bool,
 }
 impl Scope {
     fn includes(&self, st: &State) -> bool {
-        self.except
-            ^ (self.tests.iter().all(|(l, t)| st.choices.get(l) == Some(t))
-                && self.inputs.iter().all(|(l, t)| st.inputs.get(l) == Some(t)))
+        self.except ^ self.tests.iter().all(|(l, t)| st.choices.get(l) == Some(t))
     }
 }
 
@@ -429,19 +307,33 @@ impl Graph<'_> {
             });
             let e = choices.next()?;
             if let Some(other) = choices.next() {
+                // The same argument may be tested again within the
+                // named arm. Require its outer edge to dominate every
+                // such occurrence. Still visit both outcomes inside.
+                let ((outer, _), selected) = e;
                 let sw = &self.switches[&e.0];
-                let input = sw.input.filter(|v| self.stable.contains(v))?;
-                let val = u32::from(sw.target(1) == Some(e.1));
-                if !std::iter::once(other).chain(choices).all(|(at, to)| {
-                    let s = &self.switches[&at];
-                    s.input == Some(input) && s.target(val) == Some(to)
-                }) {
+                let input = sw.input?;
+                if !sw.boolean || input == 0 || input > self.b.mir.args
+                    || sw.source.is_empty()
+                    || (term != format!("If {} is true", sw.source) && term != format!("If {} is false", sw.source))
+                    || self.b.mir.steps.values().any(|s| {
+                        s.defs.contains(&input) || s.operands.iter().any(|(v, k, _)| {
+                            *v == input && matches!(k.as_str(), "Borrow" | "RawBorrow")
+                        })
+                    })
+                    || !std::iter::once(other).chain(choices).all(|(at, _)| {
+                        let inner = &self.switches[&at];
+                        inner.boolean && inner.input == Some(input)
+                            && !fam1::reaches(self, 0, at.0, Some(outer))
+                            && self.edges[&outer].1.iter().all(|to| {
+                                to.0 == selected || !fam1::reaches(self, to.0, at.0, None)
+                            })
+                    })
+                {
                     return None;
                 }
-                scope.inputs.push((input, val));
-            } else {
-                scope.tests.push(e);
             }
+            scope.tests.push(e);
         }
         Some(scope)
     }
@@ -452,12 +344,10 @@ struct State {
     // Source generation (direct aliases of &local), and value provenance
     // through temporary moves. Neither relation is transitive through calls.
     pending: BTreeSet<u32>,
-    inputs: BTreeMap<u32, u32>,
     fields: BTreeSet<(u32, usize)>,
     aliases: BTreeSet<u32>,
     carried: BTreeSet<u32>,
     loss: Option<Loc>,
-    fresh_ranges: BTreeSet<Loc>,
     live: bool,
     initialized: u64,
     started: bool,
@@ -617,14 +507,6 @@ impl Graph<'_> {
             None
         };
         let end = c.template == "scope_end";
-        let mut ranges = BTreeMap::new();
-        if owns && m.steps.values().any(|s| s.range.is_some()) {
-            for &test in self.switches.keys() {
-                if let Some(first) = range::first(self,test) {
-                    ranges.insert(test,first);
-                }
-            }
-        }
         let completion = c.completion.as_deref().and_then(witness::loc);
         if init
             && !completion.and_then(|v| m.steps.get(&v)).is_some_and(|s| {
@@ -654,7 +536,7 @@ impl Graph<'_> {
             }
             atoms.push((i, tests, 0u8));
         }
-        if owns && decisions.is_empty() && scope.inputs.is_empty() && atoms.len()==1
+        if owns && decisions.is_empty() && atoms.len()==1
             && (c.support.yes.contains(&atoms[0].0) || c.support.unknown.contains(&atoms[0].0)) {
             if let Some(proof) = self.owners.as_ref().and_then(|v|v.prove(self,l,obs)) {
                 out.yes.get_or_insert(proof);
@@ -911,20 +793,6 @@ impl Graph<'_> {
                 }
                 for &to in succ {
                     let mut st = st.clone();
-                    for (&test,&(into,_)) in &ranges {
-                        if term == into {st.fresh_ranges.insert(test);}
-                    }
-                    if st.fresh_ranges.remove(&term) && to.0 != ranges[&term].1 {continue;}
-                    if let Some(sw) = self.switches.get(&term) {
-                        if let Some(l) = sw.input.filter(|v| self.stable.contains(v)) {
-                            if sw.target(0) != sw.target(1) {
-                                let value = u32::from(sw.target(1) == Some(to.0));
-                                if st.inputs.insert(l, value).is_some_and(|old| old != value) {
-                                    continue;
-                                }
-                            }
-                        }
-                    }
                     if decisions.contains(&term) {
                         st.choices.insert(term, to.0);
                     }
@@ -943,8 +811,8 @@ impl Graph<'_> {
         if !reached {
             return Err("no finished observation");
         }
-        // B3 may have an empty partition for an arm pruned by
-        // stronger value reasoning. Without that denominator, never pass
+        // The producer may have an empty partition for a guard.
+        // Without that denominator, never pass
         // a solver claim. Binding checks have no solver partition and
         // quantify directly over the entire observed domain above.
         if atoms.is_empty() && !whole_value && c.template != "binding.last" {
@@ -961,9 +829,6 @@ impl Graph<'_> {
                 continue;
             };
             // An opaque iterator in the producer admits the zero-trip path.
-            // A proved nonempty range may refine Maybe to Yes. Still require
-            // a witness and reject every negative observation.
-            if !ranges.is_empty() && expected == 3 && bits == 1 { continue; }
             if bits != expected {
                 out.partition = Some(format!(
                     "atom {i}: expected mask {expected}, witnessed {bits}; {}",

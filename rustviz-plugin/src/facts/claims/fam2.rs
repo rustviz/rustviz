@@ -137,7 +137,6 @@ pub(crate) struct Event {
 #[derive(Default)]
 pub(crate) struct Operands {
     pub(crate) references: references::References,
-    pub(crate) missed: BTreeMap<(Local, Local), [u128; 3]>,
     slice_stores: BTreeMap<Location, (Local, Option<u128>, Option<String>)>,
     events: BTreeMap<Location, Event>,
     pub(crate) guards: BTreeSet<Local>,
@@ -192,7 +191,10 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
                 ..Default::default()
             };
             match &a.1 {
-                Rvalue::Use(Operand::Constant(k)) if k.const_.ty().is_bool() => e.constant=k.const_.try_eval_bool(tcx,b.typing_env(tcx)),
+                Rvalue::Use(Operand::Constant(k)) if k.const_.ty().is_bool() => {
+                    // Literal written on the short-circuit edge, never a switch decision.
+                    e.constant = k.const_.try_to_scalar_int().map(|n| n.to_bits_unchecked() != 0);
+                }
                 Rvalue::Use(op) => input(&mut e, 0, op),
                 Rvalue::Ref(_, k, p) => e.inputs.push((
                     0,

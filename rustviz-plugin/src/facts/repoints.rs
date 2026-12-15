@@ -161,18 +161,15 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
     }
 
     fn constant_index(&self, at: Location, index: rustc_middle::mir::Local) -> Option<u64> {
+        if self.body.local_decls[index].is_user_variable() { return None; }
         let defs = self.definitions(at, index.into());
-        if defs.unknown || defs.uninitialized || defs.argument { return None; }
-        let mut result = None;
-        for site in defs.sites {
-            let st = self.body[site.at.block].statements.get(site.at.statement_index)?;
-            let StatementKind::Assign(pair) = &st.kind else { return None };
-            let Rvalue::Use(op) = &pair.1 else { return None };
-            let index = op.constant()?.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx))?;
-            if result.is_some_and(|old| old != index) { return None; }
-            result = Some(index);
-        }
-        result
+        if defs.unknown || defs.uninitialized || defs.argument || defs.sites.len() != 1 { return None; }
+        let site = defs.sites.iter().next()?;
+        let st = self.body[site.at.block].statements.get(site.at.statement_index)?;
+        let StatementKind::Assign(pair) = &st.kind else { return None };
+        if pair.0.as_local() != Some(index) { return None; }
+        let Rvalue::Use(op) = &pair.1 else { return None };
+        u64::try_from(op.constant()?.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()
     }
 
     /// Stop each normal incoming path independently. An uninitialized arm

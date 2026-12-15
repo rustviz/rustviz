@@ -18,7 +18,8 @@ fn verdict(b: bool) -> u8 {
     }
 }
 
-/// Value numbers are canonical equivalence classes. Store the same class
+/// The only constraints come from taking CFG edges and type domains.
+/// Never seed a path from an operand's data. Value numbers are canonical equivalence classes. Store the same class
 /// at each member so killing a representative never kills its copies.
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
 struct Value {
@@ -28,8 +29,8 @@ struct Value {
     tags: Option<std::sync::Arc<[u128]>>,
 }
 #[derive(Clone, Debug, Default, Hash, Eq, PartialEq)]
-struct KnownConsts(BTreeMap<Local, Value>, Option<(Input, Arc<[u128]>)>);
-impl KnownConsts {
+struct PathConstraints(BTreeMap<Local, Value>, Option<(Input, Arc<[u128]>)>);
+impl PathConstraints {
     fn retain(&mut self, keep: impl Fn(Local) -> bool) {
         self.0.retain(|k, v| {
             v.members.retain(|l| keep(*l));
@@ -51,10 +52,6 @@ impl KnownConsts {
             },
             Input::Projected(i) => Value {
                 tags: Some(g.projected[i].clone()),
-                ..Value::default()
-            },
-            Input::Literal(i) => Value {
-                equals: Some(i),
                 ..Value::default()
             },
         }
@@ -166,11 +163,7 @@ impl KnownConsts {
         if !e.kill.is_empty() {
             next.retain(|k| !e.kill.contains(&k));
         }
-        let assignment = e.assign.or_else(|| {
-            let (dst, test) = e.compare.as_ref()?;
-            let n = self.read(test.src, g).equals?;
-            Some((*dst, Input::Literal(test.test(n) as u128)))
-        });
+        let assignment = e.assign;
         if let Some((dst, src)) = assignment.filter(|(d, _)| g.tracked.contains(d)) {
             let mut value = self.read(src, g);
             value.members.retain(|k| !e.kill.contains(k));
@@ -285,7 +278,7 @@ struct Key<S> {
     via: Option<(Location, BranchValue)>,
     ph: Phase,
     state: State<S>,
-    known: KnownConsts,
+    known: PathConstraints,
     route: bool,
     entered: u64,
 }
@@ -345,15 +338,15 @@ fn charge(g: &Graph, n: usize) -> bool {
 pub(super) struct PrefixCache {
     meter: OnceLock<Arc<Meter>>,
     slices: Mutex<BTreeMap<BasicBlock, Arc<[bool]>>>,
-    completing: OnceLock<Option<HashSet<(BasicBlock, KnownConsts)>>>,
+    completing: OnceLock<Option<HashSet<(BasicBlock, PathConstraints)>>>,
 }
 
 // A sticky answer is usable only on a path with a finite continuation.
 // Build the monitor-free product once and walk backwards from all finite exits.
 // Bound this optional acceleration separately. A miss falls back to
 // carrying the sticky state to the end in the ordinary bounded product.
-fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, KnownConsts)>> {
-    let start = (rustc_middle::mir::START_BLOCK, KnownConsts::default());
+fn completing(g: &Graph) -> Option<HashSet<(BasicBlock, PathConstraints)>> {
+    let start = (rustc_middle::mir::START_BLOCK, PathConstraints::default());
     let mut ids = HashMap::from([(start.clone(), 0)]);
     let mut entries = vec![start];
     let mut pred = vec![vec![]];
@@ -458,7 +451,7 @@ fn product_on<M: Monitor>(
         via: None,
         ph: Phase::Before,
         state: State::Live(m.init()),
-        known: KnownConsts::default(),
+        known: PathConstraints::default(),
     };
     let mut ids = HashMap::from([(start.clone(), 0)]);
     let mut keys = vec![start];
@@ -1417,9 +1410,8 @@ mod cost {
         g.blocks[0].steps = Arc::from([cfg::Effect {
             kill: vec![e],
             assign: Some((e, Input::Scalar(x))),
-            compare: None,
         }]);
-        let next = KnownConsts::default().advance(&g, entry().start.at(), Normal).unwrap();
+        let next = PathConstraints::default().advance(&g, entry().start.at(), Normal).unwrap();
         assert_eq!(next.read(Input::Tag(e), &g).tags, g.tags.get(&e).cloned());
     }
 }

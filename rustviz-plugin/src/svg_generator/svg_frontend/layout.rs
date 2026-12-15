@@ -449,6 +449,9 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                 || (prev_off.1 - curr_off.1).abs() > 1e-6
             {
                 // The connector underlines nothing (#843).
+                // merge_identity keeps a jump's flag even at the corner
+                // where it leaves a straight segment. The straight stroke
+                // still has its own main element and row interval.
                 let bevel_title = prev_seg.inactive_arm.as_deref()
                     .map_or_else(|| seg_titles[wi].clone(), |arm| super::statement::serialize_plain(&hover_messages::state_inactive_arm_unlit(arm, hover_messages::ArmKind::Conditional)));
                 svg.push_str(&format!(

@@ -18,7 +18,7 @@ pub(super) struct Action {
     pub handoff: Option<Location>,
     kills: BTreeSet<Local>,
     set: Option<Value>,
-    cmp: Option<(mir::BinOp, Value, Value, Option<u64>)>,
+
     projected: Option<BTreeSet<u128>>,
 }
 impl Action {
@@ -231,29 +231,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
                             excluded.insert(p.local);
                             None
                         }
-                        Rvalue::Use(op) => operand(op),
-                        Rvalue::BinaryOp(op, args) => {
-                            use mir::BinOp::*;
-                            if matches!(op, Eq | Ne | Lt | Le | Gt | Ge) {
-                                if let (Operand::Constant(c), _) | (_, Operand::Constant(c)) = &**args {
-                                    if c.const_.ty().is_integral() {
-                                        if let Some((x,y)) = operand(&args.0).zip(operand(&args.1)) {
-                                            let width = c.const_.ty().is_signed().then(|| c.const_.try_to_scalar_int().unwrap().size().bits());
-                                            a.cmp = Some((*op,x,y,width));
-                                        }
-                                    }
-                                }
-                            }
-                            None
-                        }
-                        Rvalue::Aggregate(kind, _) => {
-                            if let mir::AggregateKind::Adt(id, v, ..) = **kind {
-                                let def = tcx.adt_def(id);
-                                def.is_enum().then(|| Value::Bits(def.discriminant_for_variant(tcx, v).val))
-                            } else {
-                                None
-                            }
-                        }
+                        Rvalue::Use(op) => op.place().and_then(|p| p.as_local()).map(Value::Source),
                         Rvalue::Discriminant(p) => {
                             if p.as_local().is_none() {
                                 a.projected = variants(p.ty(&body.local_decls, tcx).ty);
@@ -304,11 +282,11 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
             test: None,
         };
         if let Term::Assert { cond, expected, .. } = &term.kind {
-            block.test = operand(cond);
+            block.test = cond.place().and_then(|p| p.as_local()).map(Value::Source);
             block.assertion = Some(*expected);
         }
         if let Term::SwitchInt { discr, targets } = &term.kind {
-            block.test = operand(discr).or_else(|| load(discr.place()?));
+            block.test = discr.place().and_then(&mut load);
             if let (Some(Value::Source(flag)), Some(st)) = (block.test, b.statements.last()) {
                 if let St::Assign(pair) = &st.kind {
                     if let Rvalue::BinaryOp(op, args) = &pair.1 {
@@ -450,9 +428,6 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>, view: View) 
     let mut relevant = BTreeSet::new();
     let mut pending: Vec<_> = blocks.iter().filter_map(|b| b.test).collect();
     pending.extend(blocks.iter().filter_map(|b| b.compare.map(|c| c.0)));
-    for (_, x, y, _) in actions.values().filter_map(|a| a.cmp) {
-        pending.extend([x,y]);
-    }
     while let Some(v) = pending.pop() {
         if let Value::Source(k) = v {
             if relevant.insert(k) {
@@ -530,24 +505,7 @@ impl Env {
         let previous = env.comparison.take().filter(|_| b.len == 2);
         for i in 0..b.len {
             let a = &g.actions[&loc(bb.index(), i)];
-            let cmp = a.cmp.and_then(|(op, x, y, width)| {
-                use mir::BinOp::*;
-                let mut exact = |v| {
-                    let i = env.symbol(g, v);
-                    env.symbols[i].exact
-                };
-                let (x,y) = (exact(x)?, exact(y)?);
-                let order = if let Some(w) = width {
-                    let signed = |v: u128| ((v << (128-w)) as i128) >> (128-w);
-                    signed(x).cmp(&signed(y))
-                } else { x.cmp(&y) };
-                Some(Value::Bits(match op {
-                    Lt => order.is_lt(), Le => order.is_le(), Gt => order.is_gt(),
-                    Ge => order.is_ge(), Eq => order.is_eq(), Ne => order.is_ne(),
-                    _ => unreachable!(),
-                } as u128))
-            });
-            let rhs = a.set.or(cmp).map(|v| env.symbol(g, v)).or_else(|| {
+            let rhs = a.set.map(|v| env.symbol(g, v)).or_else(|| {
                 let possible = a.projected.clone()?;
                 env.symbols.push(Constraint { possible: Some(possible), ..Constraint::default() });
                 Some(env.symbols.len() - 1)

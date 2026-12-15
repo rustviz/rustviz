@@ -918,9 +918,8 @@ pub(crate) fn transfer_at<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Locati
     }
 }
 
-/// The blocks that run at runtime: reachable from the start without
-/// borrowck's imaginary edges, taking only the matching target of a switch
-/// whose operand its block sets to a constant (`if true`), no cleanup.
+/// Normal CFG reachability, excluding cleanup and imaginary edges.
+/// Keep every switch target, including those of literal tests.
 pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
     running_successors(tcx, body).into_keys().collect()
 }
@@ -986,35 +985,13 @@ impl NeverReturning {
 fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures: bool)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
-    use rustc_middle::mir::{Operand, START_BLOCK};
-    let constant_of = |data: &rustc_middle::mir::BasicBlockData<'tcx>, op: &Operand<'tcx>| -> Option<u128> {
-        let c = match op {
-            Operand::Constant(c) => c.clone(),
-            // (The block's last write of the local, if nothing after it can
-            // write it: a store through a pointer (`*r = 0` after `let r =
-            // &mut n`) may, so it ends the search unproven.)
-            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
-                StatementKind::Assign(a) if a.0 == *p => Some(match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None }),
-                StatementKind::Assign(a) if a.0.local == p.local || a.0.is_indirect() => Some(None),
-                StatementKind::FakeRead(..) | StatementKind::PlaceMention(..) | StatementKind::StorageLive(..) | StatementKind::StorageDead(..)
-                    | StatementKind::AscribeUserType(..) | StatementKind::Retag(..) | StatementKind::Coverage(..) | StatementKind::Nop
-                    | StatementKind::Assign(..) => None,
-                _ => Some(None),
-            })??,
-            _ => return None,
-        };
-        c.const_.try_eval_bits(tcx, body.typing_env(tcx))
-    };
+    use rustc_middle::mir::START_BLOCK;
     let (mut seen, mut queue) = (BTreeMap::new(), vec![START_BLOCK]);
     while let Some(b) = queue.pop() {
         let data = &body.basic_blocks[b];
         if data.is_cleanup || seen.contains_key(&b) { continue; }
         let next: Vec<_> = match &data.terminator().kind {
             TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-            TerminatorKind::SwitchInt { discr, targets } => match constant_of(data, discr) {
-                Some(value) => vec![targets.target_for_value(value)],
-                None => targets.all_targets().to_vec(),
-            },
             TerminatorKind::Unreachable => Vec::new(),
             // (A call of a local closure whose MIR never returns, `(|| -> i32
             // { panic!() })()`: nothing after it runs, `skipped_closure_returns`.)
@@ -2240,9 +2217,7 @@ pub(crate) struct Routes {
     /// Each branch's number of arms (HIR: an `if` has two, its `else`
     /// implicit or not; a `match` one per arm; a `let … else` two).
     pub arm_counts: BTreeMap<BranchId, usize>,
-    /// geoX (M3): each branch's arms that never run (`BodyFacts::dead_arms`:
-    /// the edge into them is a constant condition's other edge, or a
-    /// pattern's that can't fail).
+    /// Arms with no normal edge, e.g. failure of an irrefutable pattern.
     pub dead_arms: BTreeMap<BranchId, BTreeSet<usize>>,
     /// Each branch's MIR join row (`PlaceBranch::compiler_join`).
     pub compiler_joins: BTreeMap<BranchId, usize>,
@@ -4683,7 +4658,7 @@ pub(crate) fn plan_branches(
                 && !routes.short_circuits.contains(&key)
         });
         // geoX (M3): a branch only one of whose arms runs (the others are
-        // past a constant condition's edge or a pattern that can't fail)
+        // behind an imaginary edge or a pattern that can't fail)
         // doesn't divide anything at runtime: that arm's path is the one the
         // place is drawn on. (The checked arms show what the borrow checker
         // sees there, D15.)
@@ -5764,6 +5739,10 @@ pub(crate) struct BodyModel {
     /// providing a mutable reference to the element's referent.
     #[serde(skip)]
     pub shared_vectors: BTreeSet<rustc_middle::mir::Local>,
+    /// Each entry is a tuple of shared references. A loan carried
+    /// through an entry can still be exclusive at its origin.
+    #[serde(skip)]
+    pub shared_tuple_vectors: BTreeSet<rustc_middle::mir::Local>,
     /// Vec of pairs of references with different access. The index
     /// identifies the shared component, independently of any input loan.
     #[serde(skip)]

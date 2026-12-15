@@ -6296,6 +6296,12 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             (tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
                 && args.type_at(0).ref_mutability() == Some(rustc_middle::mir::Mutability::Not)).then_some(local)
         }).collect(),
+        shared_tuple_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
+            let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
+            if !tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) { return None; }
+            let rustc_middle::ty::Tuple(items) = args.type_at(0).kind() else { return None };
+            (!items.is_empty() && items.iter().all(|t| t.ref_mutability() == Some(rustc_middle::mir::Mutability::Not))).then_some(local)
+        }).collect(),
         mixed_pairs: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
             use rustc_middle::mir::Mutability::{Mut, Not};
             let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };

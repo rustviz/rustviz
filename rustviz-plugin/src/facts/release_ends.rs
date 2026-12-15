@@ -410,13 +410,13 @@ pub(crate) fn entry_tests(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
     if switches.len() < 2 { return Vec::new(); }
     switches.into_iter().filter_map(|switch| {
         let span = body.source_info(switch).span.source_callsite();
-        let test = tests.iter().find(|t| t.span.contains(span))?;
-        // (A test that is a constant, `{ …; true }`, never fails: its edge
-        // into the `else` never runs.)
-        let mut value = *test;
-        while let ExprKind::Block(block, _) = value.kind { value = block.expr?; }
-        if matches!(value.kind, ExprKind::Lit(_)) { return None; }
+        let (i, test) = tests.iter().enumerate().find(|(_, t)| t.span.contains(span))?;
+        // Every switch still contributes its false edge. Number the
+        // test when quoting it would produce “true is false”.
+        let mut tail = *test;
+        while let ExprKind::Block(block, _) = tail.kind { tail = block.expr?; }
         let words = match test.kind {
+            _ if matches!(tail.kind, ExprKind::Lit(_)) => format!("test {} of the condition fails", i + 1),
             ExprKind::Let(l) => format!("`{}` doesn't match `{}`", snippet(l.init.span)?, snippet(l.pat.span)?),
             _ => format!("`{}` is false", snippet(test.span)?),
         };
@@ -917,49 +917,6 @@ fn opposite_retest(body: &Body<'_>, issue: Location, edge: Occurrence) -> Option
     while let Some(bb) = todo.pop() {
         if bb == edge.at.block { return None; }
         if seen.insert(bb) { todo.extend(body[bb].terminator().successors()); }
-    }
-    Some(true)
-}
-
-/// Recognize an enum constructor followed by a direct jump to a tag
-/// test. Nothing can change the tag in between. A loop back into the
-/// test would need a new proof about the value on re-entry.
-fn excludes_issue<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, issue: Location, edge: Occurrence) -> Option<bool> {
-    use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
-    let next = edge.successor?;
-    if edge.at != body.terminator_loc(edge.at.block) { return None; }
-    if next.block == issue.block && next.statement_index < issue.statement_index
-        && body.basic_blocks.predecessors()[issue.block].as_slice() == [edge.at.block] {
-        return crate::facts::runtime::single_range_arm(tcx, body, edge.at.block, next.block);
-    }
-    if opposite_retest(body, issue, edge) == Some(true) { return Some(true); }
-    let test = &body[edge.at.block];
-    let TerminatorKind::SwitchInt { discr, targets } = &test.terminator().kind else { return None };
-
-    let arm = &body[issue.block];
-    if !matches!(arm.terminator().kind, TerminatorKind::Goto { target } if target == edge.at.block) { return None; }
-    let quiet = |s: &rustc_middle::mir::Statement<'_>| matches!(s.kind,
-        StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::FakeRead(..)
-            | StatementKind::PlaceMention(..) | StatementKind::AscribeUserType(..) | StatementKind::Nop);
-    let mut statements = test.statements.iter().filter(|s| !quiet(s));
-    let StatementKind::Assign(a) = &statements.next()?.kind else { return None };
-    if statements.next().is_some() || Some(a.0) != discr.place() { return None; }
-    let Rvalue::Discriminant(place) = a.1 else { return None };
-    let local = place.as_local()?;
-    let StatementKind::Assign(store) = &arm.statements[issue.statement_index..].iter().rev()
-        .find(|s| !quiet(s))?.kind else { return None };
-    if store.0.as_local() != Some(local) { return None; }
-    let Rvalue::Aggregate(kind, _) = &store.1 else { return None };
-    let AggregateKind::Adt(id, variant, ..) = **kind else { return None };
-    let adt = tcx.adt_def(id);
-    if !adt.is_enum() { return None; }
-    let selected = targets.target_for_value(adt.discriminant_for_variant(tcx, variant).val);
-    if next.block == selected { return Some(false); }
-    let mut work = vec![selected];
-    let mut seen = BTreeSet::new();
-    while let Some(bb) = work.pop() {
-        if bb == edge.at.block { return None; }
-        if seen.insert(bb) { work.extend(body[bb].terminator().successors()); }
     }
     Some(true)
 }
@@ -1484,12 +1441,8 @@ fn evaluate_end_holder<'tcx>(
             if *holder == place.name && old.contains(&loan) && !new.contains(&loan))
             && before_loc(e.occurrence.at, read) && before_loc(e.occurrence.at, at)));
     let last_at = last.filter(|_| !read_after && !repointed_away);
-    // (txfix20, Astra v3 C002: an end on an edge that never runs, the skip
-    // edge of `debug_assert_eq!`'s `if cfg!(debug_assertions)`, is on a
-    // path only the borrow checker considers; on that path the earlier
-    // constant tests are skipped too (`debug_assert!` at L9: its last use
-    // is then L8). Its last use is stated only where the borrow checker's
-    // own paths, never-run edges included, agree on it.)
+    // Include borrowck's imaginary paths before naming a last
+    // use on an edge outside the normal CFG.
     let never_run_edge = ev.occurrence.successor.is_some_and(|s| !ctx.runs.contains(&s.block));
     let every_block: BTreeSet<_> = if never_run_edge { body.basic_blocks.indices().collect() } else { BTreeSet::new() };
     let last_use_runtime_only = never_run_edge && last_at.is_some()
@@ -1992,7 +1945,7 @@ pub(super) fn resolve<'tcx>(
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: Leg::default(), folded: false, order: ev.order, why, path, bypassed: Vec::new(), effect: None, unblocked_exit: None,
         ended_earlier: earlier_end(body, info, at, runs),
-        excluded_issue: info.issue.and_then(|issue| excludes_issue(tcx, body, issue, ev.occurrence)).unwrap_or(false),
+        excluded_issue: info.issue.and_then(|issue| opposite_retest(body, issue, ev.occurrence)).unwrap_or(false),
         pending_argument: info.issue.is_some_and(|issue| pending_argument(body, issue, at)),
         empty_at_entry: if info.source == LoanSource::Untracked {
             let bb = rustc_middle::mir::START_BLOCK;

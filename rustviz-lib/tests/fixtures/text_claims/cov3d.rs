@@ -94,11 +94,11 @@ fn mutable_reference_consumption_is_not_a_reborrow() {
 #[test]
 fn cleanup_requires_an_intact_variant_at_drop() {
     inspect(include_str!("cov3d/variant.rs"), |_, text| {
-        assert!(text.contains("saved goes out of scope. Rust drops the String in Detail."), "{text}");
-        assert!(text.contains("other goes out of scope. No field of Plain needs dropping."), "{text}");
+        assert!(text.contains("saved goes out of scope. Its value is dropped (including the String it holds, if any)."), "{text}");
+        assert!(text.contains("other goes out of scope. Its value is dropped (including the String it holds, if any)."), "{text}");
     });
     inspect(include_str!("cov3d/enum_result.rs"), |_, text| {
-        assert!(text.contains("positive goes out of scope. No field of Ok needs dropping."), "{text}");
+        assert!(text.contains("positive goes out of scope. Its value is dropped (including the String it holds, if any)."), "{text}");
     });
     for src in [
         include_str!("cov3d/enum_paths.rs"),
@@ -120,8 +120,9 @@ fn cleanup_requires_an_intact_variant_at_drop() {
 #[test]
 fn selected_targets_survive_only_known_operations() {
     inspect(include_str!("cov3d/pick.rs"), |_, text| {
-        assert!(text.contains("chosen points to first"), "{text}");
-        assert!(text.contains("second's resource stays read-only"), "{text}");
+        assert!(text.contains("chosen can refer to first or second"), "{text}");
+        assert!(!text.contains("chosen points to first"), "{text}");
+        assert!(text.contains("second's resource may be immutably borrowed here"), "{text}");
     });
     inspect(include_str!("cov3d/opaque.rs"), |_, text| {
         assert!(!text.contains("chosen points to first"), "{text}");
@@ -225,7 +226,7 @@ fn one_constructor_names_both_transfers_in_order() {
 #[test]
 fn map_receives_a_saved_copy() {
     inspect(include_str!("cov3d/map_changed.rs"), |_, text| {
-        assert!(text.contains("Here map calls this closure once with the value in Some"), "{text}");
+        assert!(text.contains("On Some, map calls this closure with the payload"), "{text}");
         assert!(!text.contains("once with number"), "{text}");
     });
 }

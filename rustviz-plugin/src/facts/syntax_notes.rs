@@ -2659,8 +2659,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     {
                         let prior_assignment =
                             loop_state.entry.cause.get(name) == Some(&"unassigned");
-                        let has_maybe_entry_wording = !change.entry_empty_at_runtime
-                            && (loop_state.entry.cause.get(name) == Some(&"moved")
+                        let has_maybe_entry_wording = (loop_state.entry.cause.get(name) == Some(&"moved")
                                 || loop_state.entry.unnamed_maybe.contains(name))
                             && (change.wrote || change.wrote_away || change.moved);
                         let nested = has_maybe_entry_wording

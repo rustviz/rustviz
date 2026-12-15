@@ -34,8 +34,8 @@ pin!(
     cov3b_p01_452,
     "edition2024/rv3_1969_00001",
     "o@L26:dot:static_lend+branch",
+    "Rust calls is_some only if the length test passes",
     "Only strings longer than one byte reach is_some",
-    "lends o to x2 and is_some",
     ""
 );
 pin!(
@@ -106,8 +106,8 @@ pin!(
     cov3b_p30_0,
     "struct_ref_field_param_moved_1506",
     "closure@L54:closure_frame",
+    "On Some, map calls this closure with the payload",
     "map calls this closure once with w",
-    "can be called at most once",
     ""
 );
 pin!(
@@ -187,8 +187,8 @@ pin!(
     cov3b_state_65,
     "iter_mut_holder_1399",
     "arr@L108-113:line:full_privilege",
+    "tracks borrowed data from a2 and t1 through arr",
     "Writing through el sets arr[0] to &t1",
-    "",
     ""
 );
 pin!(
@@ -219,8 +219,8 @@ pin!(
     cov3b_state_71,
     "rv3_1957_shared_payload_swap",
     "outer@L105-107:branch_line:revoked_privilege/line",
+    "On paths where payload still points to outer",
     "The swap replaces &a with &b",
-    "",
     ""
 );
 pin!(
@@ -235,8 +235,8 @@ pin!(
     cov3b_state_74,
     "rv3_issues/1679_iter_mut_store",
     "a@L5-9:line:partial_privilege",
+    "If a's resource is shared through refs",
     "set redirects refs[0] to t",
-    "",
     ""
 );
 pin!(
@@ -347,16 +347,16 @@ pin!(
     cov3b_state_125,
     "fubatch2_guard_ref_arm_lanes",
     "t@L6-7:line:partial_privilege",
+    "If t's resource is shared through r",
     "The guard switches r from t to s",
-    "",
     ""
 );
 pin!(
     cov3b_state_128,
     "loop_break_call_arg",
     "rg@L41-42:line:full_privilege",
+    "If rg holds a mutable reference to g with exclusive access",
     "take reborrows through rg until it returns",
-    "",
     ""
 );
 pin!(
@@ -371,8 +371,8 @@ pin!(
     cov3b_state_130,
     "match_guard_assigns_ref_after_603",
     "t@L7-8:line:partial_privilege",
+    "If t's resource is shared through r",
     "The guard switches r from t to s",
-    "",
     ""
 );
 pin!(
@@ -505,69 +505,69 @@ fn cov3b_second_format_argument() {
     }));
 }
 
-// The concrete event and any permission restrictions have separate evidence.
+// Track every static candidate even if only one input would win at run time.
 pin!(
     cov3d_concrete_1475,
     "cond_holder_local_ref_1475",
     "s2@b3_p0@L17-18:branch_line:revoked_privilege#2/line",
+    "tracks borrowed data from s1 and s2 through x",
     "x mutably borrows s2",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_1470,
     "ctor_cond_assign_holder_1470",
     "a@b5_p2@L36-37:line:partial_privilege",
+    "tracks borrowed data from a and b through m",
     "m holds Some(&b)",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_1405,
     "branch_destructure_lenders_1405",
     "w2@L30-32:branch_line:partial_privilege_gray#2/side1",
+    "On some paths, w2 stays borrowed while y is in use",
     "y points to w1",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_1453,
     "branch_local_ref_value_1453",
     "s1@L42-43:line:partial_privilege",
+    "tracks borrowed data from s1 and s2 through h",
     "h holds Some(&s2)",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_659,
     "field_write_in_arm_end_659",
     "t@L18-19:line:partial_privilege",
+    "tracks borrowed data from s and t through o",
     "o.inner.r points to t",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_1069,
     "let_ref_arms_1069",
     "t@L10-11:line:partial_privilege",
+    "tracks borrowed data from s and t through r",
     "r points to t",
-    "may be",
     ""
 );
 pin!(
     cov3d_concrete_1482,
     "assign_branch_reborrow_holder_1482",
     "y@b6_p1@L72-73:line:full_privilege",
+    "keeps z borrowed while y is in use",
     "y holds Some(&mut z). push changes z, leaving the reference in place",
-    "can change whether",
     ""
 );
 pin!(
     cov3d_concrete_1513,
     "reborrow_last_used_in_one_arm_1513",
     "r2@b6_p2@L34-35:line:partial_privilege",
+    "If r2 is a shared reference to s",
     "s is nonempty, so Rust skips the read",
-    "If r2",
     ""
 );
 pin!(

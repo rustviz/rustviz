@@ -688,8 +688,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     // `}`: its `goto` (to a block that dominates it) spans the whole loop,
     // and the drawing shows the jump there (the loop's end mark). The row
     // model puts a jump on the row its path had reached (`is_jump`), so
-    // without this a `while true` whose exit never runs would count that
-    // `}` row as code that never runs, with the exit's own storage ends.
+    // without this the closing row can appear unreachable.
     {
         let dominators = body.basic_blocks.dominators();
         run_lines.extend(body.basic_blocks.iter_enumerated()
@@ -698,11 +697,8 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
             .map(|(bb, _)| cx.r.line_hi(cx.r.span_of(body.terminator_loc(bb)))));
     }
     // geoX (M3): the body's one dead-region set. The blocks the borrow
-    // checker checks that never run: past a constant `switchInt` edge or a
-    // pattern that can't fail (`FalseEdge`'s imaginary target), both left
-    // out of the runtime CFG above, and the blocks only those reach (a loop
-    // whose every path leaves before its latch has no back edge that runs).
-    // Their rows are dead where no code of the row runs (G1).
+    // checker reaches only along imaginary edges are outside
+    // the normal CFG. Keep both successors of a literal switch.
     let dead_blocks: BTreeSet<BasicBlock> = checked.iter().copied()
         .filter(|&b| !executes_at(b) && !body.basic_blocks[b].is_cleanup).collect();
     let dead_lines: BTreeSet<usize> = cx.rows.row.iter()
@@ -902,12 +898,8 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
     let cx = env.cx;
     let rt_body = env.rt_body;
     let drop_body = env.drop_body;
-    let wording_body = env.wording_body;
-    let runs = env.runs;
     let checked = env.checked;
     let executes = env.executes;
-    let runtime_copies = env.runtime_copies;
-    let original_blocks = env.original_blocks;
     let move_data = env.move_data;
     let rt_md = env.rt_md;
     let doms = body.basic_blocks.dominators();
@@ -923,7 +915,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
     let ldom = |a: Location, b: Location| env.ldom(a, b);
     let runtime_blocks = |bb: BasicBlock| env.runtime_blocks(bb);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let _ = (bwf, rt_body, drop_body, wording_body, runtime_copies, original_blocks, move_data, rt_md, doms, iterators, item_moves, storage_entries, ldom, runtime_blocks);
+    let _ = (bwf, rt_body, drop_body, move_data, rt_md, doms, iterators, item_moves, storage_entries, ldom, runtime_blocks);
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = crate::facts::control::loop_boundaries(tcx, body, &checked);
     // #2020: a loan the `None` edge releases that a path through the loop
@@ -965,11 +957,11 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         borrowed.get().contains(place.local)
     };
     // An edge runs when the runtime CFG executes its source and takes it.
-    // The runtime CFG already follows constant switches.
+    // Both successors of a Boolean test remain in this graph.
     let running = |from: Location, to: Location| executes_at(from.block)
         && (from.successor_within_block() == to
             || runtime_blocks(from.block).any(|b| real_successor_blocks(&rt_body, b).into_iter().any(|t|
-                executes.contains(&t) && original_blocks.get(&t).copied().unwrap_or(t) == to.block)));
+                executes.contains(&t) && t == to.block)));
     for bounds in boundaries {
         let crate::facts::control::LoopBoundary { id, head: at, entries, backedges, exits } = bounds;
         if !executes_at(at.block) { continue; }
@@ -1014,36 +1006,26 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         };
         let executable_backedges: Vec<_> = edges.iter().filter(|e| e.runs && e.kind == LoopEdgeKind::Backedge)
             .map(|e| e.from).collect();
-        // The checked CFG has the backedge but a constant condition
-        // keeps the runtime from taking it.
-        let constant_pruned_backedge = edges.iter().any(|e|
-            e.kind == LoopEdgeKind::Backedge && !e.runs && runs.contains(&e.from.block)
-                && real_successor_blocks(&drop_body, e.from.block).contains(&e.to.block));
         let next_iteration = (!executable_backedges.is_empty())
             .then(|| eval.state_at(&executable_backedges, true, false, None, None, None));
         // The first pass is certain when no running path from the loop's
         // entry takes an exhaustion exit (a `for` loop's `None`, a `while`
         // condition's `false`) before a back edge brings it round again.
-        // The runtime CFG already takes a constant condition's one edge
-        // (`while true`) and a constant nonempty range's first `Some`
-        // (`for _ in 0..2`, `runtime::enter_nonempty_ranges`).
         let always_enters = {
-            let original = |b: rustc_middle::mir::BasicBlock| original_blocks.get(&b).copied().unwrap_or(b);
             // (An exit inside a block, not on its terminator's edge, is
             // taken whenever its block runs: blocks run straight through.)
-            let inside = |from: Location, b| original(b) == from.block && from != body.terminator_loc(from.block);
-            let edge_is = |from: Location, to: Location, b, t| original(b) == from.block
-                && from == body.terminator_loc(from.block) && original(t) == to.block;
+            let inside = |from: Location, b| b == from.block && from != body.terminator_loc(from.block);
+            let edge_is = |from: Location, to: Location, b, t| b == from.block
+                && from == body.terminator_loc(from.block) && t == to.block;
             let backedge_blocks: BTreeSet<_> = backedges.iter().map(|l| l.block).collect();
             let mut work: Vec<_> = entries.iter().flat_map(|from| runtime_blocks(from.block))
                 .flat_map(|b| real_successor_blocks(&rt_body, b))
-                .filter(|t| executes.contains(t) && original(*t) == at.block).collect();
+                .filter(|t| executes.contains(t) && *t == at.block).collect();
             // (No entry edge into the head: the head is the body's first
             // block, or the entry's effects were absorbed into it. Start at
-            // the head's first-pass copy, else at the head.)
-            if work.is_empty() {
-                work = runtime_copies.get(&at.block).filter(|c| !c.is_empty()).cloned()
-                    .unwrap_or_else(|| vec![at.block]).into_iter().filter(|b| executes.contains(b)).collect();
+            // the head.)
+            if work.is_empty() && executes.contains(&at.block) {
+                work.push(at.block);
             }
             let mut seen = BTreeSet::new();
             let mut skips = false;
@@ -1055,7 +1037,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
                     if !executes.contains(&t) { continue; }
                     if exits.iter().any(|e| e.exhaustion && edge_is(e.from, e.to, b, t)) { skips = true; }
                     let leaves = exits.iter().any(|e| edge_is(e.from, e.to, b, t));
-                    let round_again = t == at.block && backedge_blocks.contains(&original(b));
+                    let round_again = t == at.block && backedge_blocks.contains(&b);
                     if !leaves && !round_again { work.push(t); }
                 }
             }
@@ -1097,7 +1079,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             } else {
                 // A runtime copy of a block stands for its original.
                 crate::facts::rows::real_predecessors(&rt_body, loc.block).into_iter()
-                    .map(|p| original_blocks.get(&p).copied().unwrap_or(p))
                     .collect::<BTreeSet<_>>().into_iter()
                     .filter(|&p| body.basic_blocks.dominators().dominates(at.block, p))
                     .map(|p| body.terminator_loc(p)).filter(|&from| running(from, loc)).collect()
@@ -1122,9 +1103,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         };
         let outside_region: Vec<_> = cx.rows.row.keys().copied()
             .filter(|loc| !region.contains_key(loc) && inside(*loc)).collect();
-        let wording_entries: Vec<_> = entries.iter().copied().filter(|from|
-            wording_body.basic_blocks.dominators().is_reachable(from.block)
-            && real_successor_blocks(wording_body, from.block).contains(&head_entry.block)).collect();
         let mut result_moves = BTreeMap::<_, Vec<_>>::new();
         for exit in exits.iter().filter(|e| !e.exhaustion && running(e.from, e.to)) {
             let Some(result) = exit.result else { continue; };
@@ -1175,18 +1153,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
                 moved: !moves.is_empty(), moved_away, wrote: !writes.is_empty(), wrote_away, writes_on_all_exits,
                 ..Default::default()
             };
-            if at.statement_index == 0 && !wording_entries.is_empty()
-                && entry.cause.get(name) == Some(&"moved")
-            {
-                // In particular, a repeated comparison can rule out a
-                // re-entry that would carry a previous run's value.
-                if let (Some(init), LookupResult::Exact(path)) = (&mut eval.cursors.wording_init, rt_md.rev_lookup.find(place.as_ref())) {
-                    change.entry_empty_at_runtime = wording_entries.iter().all(|&from| {
-                        init.seek_after_primary_effect(from);
-                        !init.get().contains(path)
-                    });
-                }
-            }
             for edge in edges.iter().filter(|e| e.runs && e.jump.is_some()) {
                 let Some(jump) = edge.jump else { continue; };
                 let carrying = result_moves.get(&(jump.local_id, edge.from, edge.to)).is_some_and(|operands|
@@ -1222,7 +1188,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
             released_inside: released_inside.shift_remove(&id).unwrap_or_default(),
-            constant_pruned_backedge, always_enters, changes,
+            always_enters, changes,
         });
     }
 
@@ -1300,7 +1266,7 @@ fn collect_conditional_join_region<'e, 'a, 'bwf, 'tcx>(
         && (at.statement_index != 0 || real_successor_blocks(body, from.block).contains(&at.block));
     let incoming: Vec<_> = preds.iter().copied().filter(|&from| edge_runs(from)).collect();
     // Runtime dataflow reads every executable copy of an edge's source;
-    // a constant condition or range can leave a checked edge dead.
+    // a borrowck-only edge need not have a normal successor.
     let executes = &executes;
     let runtime_rows = &runtime_rows;
     let runtime_edge = |from: Location| runtime_locations(from).filter(move |&copy|

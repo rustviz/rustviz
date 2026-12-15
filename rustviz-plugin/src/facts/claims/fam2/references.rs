@@ -6,7 +6,6 @@ use crate::facts::{
     draw_model::release_ends::stored_once,
 };
 use rustc_middle::mir::visit::{PlaceContext, Visitor};
-use rustc_span::sym;
 
 // Prove that the only writable address of the slot follows the closed
 // chain &mut slot -> &mut *pointer -> call. Reject even a potential
@@ -126,7 +125,6 @@ pub(crate) struct References {
     pub selected_input: BTreeSet<(PlaceId, Location)>,
     pub other_input: BTreeSet<(PlaceId, Location)>,
     pub field_inputs: BTreeMap<PlaceId, (String, usize)>,
-    pub selections: BTreeMap<Location, (String, usize, Local)>,
     pub replacements: Vec<Replacement>,
     changes: BTreeMap<Local, Vec<(Location, String, bool)>>,
     // A mutable alias can supply a different input. Neither the result
@@ -137,6 +135,8 @@ pub(crate) struct References {
 }
 
 pub(crate) struct Replacement {
+    pub source_loans: BTreeSet<Location>,
+    pub other_pointer: Local,
     pub call: Location,
     pub original_stable: bool,
     pub slot_stable: bool,
@@ -148,6 +148,14 @@ pub(crate) struct Replacement {
 }
 
 impl References {
+    // Region membership alone can also associate the input loan
+    // with a slot the callee never writes. Name the actual destination.
+    pub(crate) fn written_slot(&self, issue: Location) -> Option<&Replacement> {
+        let mut matching = self.replacements.iter().filter(|r| r.source_loans.contains(&issue));
+        let r = matching.next()?;
+        matching.next().is_none().then_some(r)
+    }
+
     pub(crate) fn proves(&self, holder: &PlaceId, issue: Location) -> bool {
         self.selected_input.contains(&(holder.clone(), issue))
             || holder.projection.is_empty()
@@ -599,63 +607,15 @@ impl Operands {
             if repeated || !b.local_decls[dst].ty.is_ref() {
                 continue;
             }
-            let (Some(x), Some(y)) = (arg(0), arg(1)) else {
-                if b.local_decls[dst].ty.is_ref()
-                    && args.iter().all(|a| !a.node.ty(b, tcx).is_mutable_ptr())
-                {
-                    for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
-                        if self.installed_call(store) == Some(at) {
-                            if let Some(p) = &e.dest {
-                                out.uncertain_stores.insert(store, p.clone());
-                            }
-                        }
-                    }
-                }
-                continue;
-            };
-
-            if b.local_decls[dst].ty.is_ref() {
-                let winner = self.selection(tcx, b, def, [&x.1, &y.1]);
+            // Both inputs can supply the shared result. Even literal
+            // arguments do not select a successor of the callee's switch.
+            if args.iter().all(|a| !a.node.ty(b, tcx).is_mutable_ptr()) {
                 for (&store, e) in self.iter().filter(|(_, e)| e.projected) {
-                    if self.installed_call(store) != Some(at) {
-                        continue;
+                    if self.installed_call(store) == Some(at) {
+                        if let Some(p) = &e.dest {
+                            out.uncertain_stores.insert(store, p.clone());
+                        }
                     }
-                    let Some(p) = &e.dest else { continue };
-                    if let Some(i) = winner {
-                        if cert.cycles.contains(&store.block)
-                            || cert.blocked.contains(&p.local)
-                            || !p
-                                .projection
-                                .iter()
-                                .all(|p| matches!(p, EndProjection::Field(_)))
-                            || self.iter().any(|(&site, e)| {
-                                site != store
-                                    && e.dest.as_ref().is_some_and(|q| {
-                                        (p.contains(q) || q.contains(p))
-                                            && (!site.dominates(store, b.basic_blocks.dominators())
-                                                || cert.cycles.contains(&site.block))
-                                    })
-                            })
-                        {
-                            continue;
-                        }
-                        let inputs = [&x.0, &y.0];
-                        if !out.exposure.at.contains_key(&p.local) {
-                            out.selected_input
-                                .extend(inputs[i].iter().map(|&issue| (p.clone(), issue)));
-                        }
-                        for issue in inputs[1 - i].difference(inputs[i]) {
-                            out.other_input.insert((p.clone(), *issue));
-                        }
-                    } else {
-                        out.uncertain_stores.insert(store, p.clone());
-                    }
-                }
-                if let Some(i) = winner {
-                    out.selections.insert(
-                        at,
-                        (tcx.item_name(def).to_string(), i, [&x.1, &y.1][i].local),
-                    );
                 }
             }
         }
@@ -744,7 +704,7 @@ impl Operands {
                 stable: true,
             };
             check.visit_body(b);
-            Some((q.local, check.stable))
+            Some((q.local, check.stable, p.local))
         };
         let direct = |l| {
             let at = self.unique(l)?;
@@ -753,9 +713,9 @@ impl Operands {
             };
             p.projection.is_empty().then_some((at, p.local))
         };
-        let (untouched, first_stable) = slot(other)?;
-        let (slot, second_stable) = slot(dest)?;
-        let (_, src) = self.argument(tcx, b, argument(source)?, exposure)?;
+        let (untouched, first_stable, other_pointer) = slot(other)?;
+        let (slot, second_stable, _) = slot(dest)?;
+        let (source_loans, src) = self.argument(tcx, b, argument(source)?, exposure)?;
         let q = src.local;
         let (issue, target) = direct(q)?;
         let (_, init) = direct(slot)?;
@@ -768,6 +728,8 @@ impl Operands {
             return None;
         }
         Some(Replacement {
+            source_loans,
+            other_pointer,
             call,
             original_stable: first_stable,
             slot_stable: second_stable,
@@ -777,147 +739,5 @@ impl Operands {
             before: (before, init),
             after: (issue, q, target),
         })
-    }
-
-    // Evaluate only a small closed MIR fragment. Unknown input, mutation,
-    // other calls or a back edge leave just the checker's candidates.
-    fn selection<'tcx>(
-        &self,
-        tcx: TyCtxt<'tcx>,
-        b: &Body<'tcx>,
-        def: rustc_hir::def_id::DefId,
-        inputs: [&PlaceId; 2],
-    ) -> Option<usize> {
-        let length = |p: &PlaceId| {
-            if !p.projection.is_empty()
-                || b.local_decls[p.local].ty.ty_adt_def()?.did() != tcx.lang_items().string()?
-            {
-                return None;
-            }
-            let at = self.unique(p.local)?;
-            if !self[&at].call || !stored_once(b, p.local) {
-                return None;
-            }
-            let TerminatorKind::Call { func, args, .. } = &b[at.block].terminator().kind else {
-                return None;
-            };
-            let (from, _) = func.const_fn_def()?;
-            if !tcx.is_diagnostic_item(sym::From, tcx.trait_of_assoc(from)?) {
-                return None;
-            }
-            let [arg] = &**args else { return None };
-            let Operand::Constant(k) = &arg.node else {
-                return None;
-            };
-            let Const::Val(ConstValue::Slice { meta, .. }, ty) = k.const_ else {
-                return None;
-            };
-            ty.peel_refs().is_str().then_some(meta)
-        };
-        let lens = [length(inputs[0])?, length(inputs[1])?];
-
-        let body = &crate::portable::get_body_with_borrowck_facts(tcx, def.expect_local()).body;
-        if body.arg_count != 2 {
-            return None;
-        }
-        #[derive(Clone, Copy)]
-        enum Value {
-            Arg(usize),
-            Len(u64),
-            Test(bool),
-        }
-        let mut values = BTreeMap::from([
-            (Local::from_usize(1), Value::Arg(0)),
-            (Local::from_usize(2), Value::Arg(1)),
-        ]);
-        let mut bb = START_BLOCK;
-        let mut seen = BTreeSet::new();
-        while seen.insert(bb) {
-            for s in &body[bb].statements {
-                match &s.kind {
-                    StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
-                        values.remove(l);
-                    }
-                    StatementKind::Assign(a) => {
-                        let val = match &a.1 {
-                            Rvalue::Use(op) => *values.get(&op.place()?.as_local()?)?,
-                            Rvalue::Ref(_, BorrowKind::Shared, p)
-                                if p.projection.as_slice() == [ProjectionElem::Deref] =>
-                            {
-                                *values.get(&p.local)?
-                            }
-                            Rvalue::BinaryOp(op, args) => {
-                                let Value::Len(x) = *values.get(&args.0.place()?.as_local()?)?
-                                else {
-                                    return None;
-                                };
-                                let Value::Len(y) = *values.get(&args.1.place()?.as_local()?)?
-                                else {
-                                    return None;
-                                };
-                                Value::Test(match op {
-                                    BinOp::Gt => x > y,
-                                    BinOp::Ge => x >= y,
-                                    BinOp::Lt => x < y,
-                                    BinOp::Le => x <= y,
-                                    BinOp::Eq => x == y,
-                                    BinOp::Ne => x != y,
-                                    _ => return None,
-                                })
-                            }
-                            _ => return None,
-                        };
-                        values.insert(a.0.as_local()?, val);
-                    }
-                    _ => return None,
-                }
-            }
-            bb = match &body[bb].terminator().kind {
-                TerminatorKind::Call {
-                    func,
-                    args,
-                    destination,
-                    target: Some(next),
-                    ..
-                } => {
-                    let (len, _) = func.const_fn_def()?;
-                    let imp = tcx.impl_of_assoc(len)?;
-                    let string = tcx.lang_items().string()?;
-                    if imp.krate != string.krate
-                        || tcx
-                            .type_of(imp)
-                            .instantiate_identity()
-                            .skip_norm_wip()
-                            .ty_adt_def()?
-                            .did()
-                            != string
-                        || tcx.item_name(len) != sym::len
-                    {
-                        return None;
-                    }
-                    let [arg] = &**args else { return None };
-                    let Value::Arg(i) = *values.get(&arg.node.place()?.as_local()?)? else {
-                        return None;
-                    };
-                    values.insert(destination.as_local()?, Value::Len(lens[i]));
-                    *next
-                }
-                TerminatorKind::SwitchInt { discr, targets } => {
-                    let Value::Test(test) = *values.get(&discr.place()?.as_local()?)? else {
-                        return None;
-                    };
-                    targets.target_for_value(test as u128)
-                }
-                TerminatorKind::Goto { target } => *target,
-                TerminatorKind::Return => {
-                    return match values.get(&RETURN_PLACE)? {
-                        Value::Arg(i) => Some(*i),
-                        _ => None,
-                    };
-                }
-                _ => return None,
-            };
-        }
-        None
     }
 }

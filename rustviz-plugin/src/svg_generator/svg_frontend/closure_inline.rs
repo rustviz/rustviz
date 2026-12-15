@@ -75,11 +75,12 @@ pub(crate) fn tag_capture_marks(bodies: &mut [super::SingleBody]) {
         let label=|l| b.model.place_wording(&crate::facts::PlaceId::local(l)).map(styled_name_html);
         for (id,call) in &b.selection.closures {
             let what = if call.error {
-                let input=label(call.holder).unwrap_or_else(||"The input".to_owned());
-                format!("{input} is Err, so unwrap_or_else calls this closure once with the error")
+                match label(call.holder) {
+                    Some(l)=>format!("If {l} is Err, unwrap_or_else calls this closure with the error"),
+                    None=>"On Err, unwrap_or_else calls this closure with the error".into(),
+                }
             } else {
-                let arg=call.argument.and_then(label).unwrap_or_else(||"the value in Some".to_owned());
-                format!("Here map calls this closure once with {arg}")
+                "On Some, map calls this closure with the payload".into()
             };
             invocations.insert(*id,what);
         }
@@ -199,7 +200,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
         }
         _ => false,
     };
-    let once = by_value && !tcx.closure_captures(closure).is_empty();
+    let captures = tcx.closure_captures(closure);
+    let once = by_value && captures.iter().any(|c|
+        matches!(c.info.capture_kind, rustc_middle::ty::UpvarCapture::ByValue));
     let runs = if once { "runs when" } else { "runs each time" };
     let kind=closure_name(tcx, closure, bindings);
     let direct_copy=matches!(kind,ClosureName::Passed(_)) && tcx.closure_captures(closure).is_empty();
@@ -218,6 +221,9 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             };
             let mut text = format!("Body of {what}: this code {runs} the closure is called, not when it is created.");
             if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
+            else if by_value && !captures.is_empty() {
+                text.push_str(" The FnOnce bound allows the callee to consume the closure.");
+            }
             else if by_value { text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy."); }
             if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }
             (text, "closure".to_owned())
@@ -242,8 +248,7 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
     for b in bodies {
         let Some(closure) = b.def_id.as_local() else { continue };
         if !crate::facts::draws_inline(tcx, closure) || tcx.opt_parent(b.def_id) != Some(parent.to_def_id()) { continue; }
-        // (A closure created only in code that never runs, `if true {} else
-        // { let c = || .. }`, is never called: its code acts on nothing.)
+        // A capture built only on imaginary edges cannot be called.
         if never_created(closure, parent, bodies) { continue; }
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, closure).body;
         let names = crate::facts::places::Names::new(tcx, mir, bindings);
@@ -369,7 +374,18 @@ pub(crate) fn capture_marks(tcx: TyCtxt<'_>, parent: LocalDefId, bodies: &[BodyF
                                 _ => String::new(),
                             };
                             occurrences.extend(ends.iter().map(|e| e.occurrence));
-                            format!("When this call in the closure body runs, {call} {verb} {what}{until}")
+                            let receiver = ends.iter().any(|e| {
+                                let at=e.occurrence.at;
+                                is_call_return(at) && matches!(&mir[at.block].terminator().kind,
+                                    rustc_middle::mir::TerminatorKind::Call {func,..}
+                                    if func.const_fn_def().and_then(|(id,_)|tcx.trait_of_assoc(id))
+                                        .and_then(|id| tcx.fn_trait_kind_from_def_id(id)).is_some())
+                            });
+                            if receiver && whole && !by_value && matches!(bk, FactBorrowKind::Shared) {
+                                format!("This closure borrows {n} through its capture for the duration of the call")
+                            } else {
+                                format!("When this call in the closure body runs, {call} {verb} {what}{until}")
+                            }
                         } else if !holder.starts_with('<') && !ev.loan_holders.is_empty() {
                             named_loans.insert(*loan, (source.clone(), holder.clone(), by_value, written.clone()));
                             format!("When this line of the closure body runs, {} {verb} {what}", styled_name_html(holder))
@@ -530,9 +546,8 @@ pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bod
     format!("    <g id=\"closure_frames\">\n{out}    </g>\n")
 }
 
-/// Whether the closure written at `closure` is created only in code of
-/// `parent` that never runs (`if true {} else { let c = || .. }`), by the
-/// MIR blocks its environment is built in: then it is never called.
+/// Whether every aggregate constructing this closure in the parent
+/// lies outside the normal CFG. Both arms of a literal test are normal.
 pub(crate) fn never_created(closure: LocalDefId, parent: LocalDefId, bodies: &[BodyFacts]) -> bool {
     let Some(parent_facts) = bodies.iter().find(|b| b.def_id == parent.to_def_id()) else { return false };
     let created: Vec<_> = parent_facts.call_relationships.captures.iter().filter(|c| c.closure == closure.to_def_id()).map(|c| c.aggregate.block).collect();

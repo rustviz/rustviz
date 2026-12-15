@@ -157,10 +157,10 @@ fn chain_can_fail_before_binding() {
 }
 
 #[test]
-fn infinite_loop_has_no_exit() {
+fn loop_break_is_a_static_exit() {
     check(
         include_str!("../../../../rustviz-plugin/tests/unreachable_after_loop_1935.rs"),
-        &[(11, "The loop can repeat. Only the exit here is unreachable")],
+        &[(11, "Move from s to the value being prepared for element 0 of arr"), (15, "arr goes out of scope. Its resource is dropped")],
         &[],
     );
 }

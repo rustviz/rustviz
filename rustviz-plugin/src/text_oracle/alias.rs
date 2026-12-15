@@ -18,12 +18,16 @@ pub(crate) struct Exposures {
 }
 
 // Ignore a fresh &mut temporary only if no executable operand ever uses
-// its value, even indirectly. A ForLet fake read isn't such an operand.
+// its value, even indirectly. Neither a ForLet fake read nor a plain
+// PlaceMention (let _ = &mut slot) can carry that pointer anywhere.
+// PlaceMention still counts as a use in the loan liveness analysis.
 #[derive(Default)]
 struct Uses(BTreeSet<Local>);
 impl<'tcx> Visitor<'tcx> for Uses {
     fn visit_statement(&mut self, s: &Statement<'tcx>, at: Location) {
-        if !matches!(s.kind, StatementKind::FakeRead(..)) {
+        if !matches!(s.kind, StatementKind::FakeRead(..))
+            && !matches!(&s.kind, StatementKind::PlaceMention(p) if p.as_local().is_some())
+        {
             self.super_statement(s, at);
         }
     }

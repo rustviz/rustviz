@@ -675,7 +675,7 @@ pub(super) fn chain(g: &Graph<'_>, base: u32, issue: Loc, text: &str) -> Option<
                 }
             }
             if let Some(sw) = g.switches.get(term) {
-                if !sw.boolean || sw.value.is_some() || made.len() != n {
+                if !sw.boolean || made.len() != n {
                     return None;
                 }
                 let mut edge = sw.target(0)?;

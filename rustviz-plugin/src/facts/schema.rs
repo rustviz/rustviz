@@ -718,11 +718,7 @@ pub struct LoopState {
     /// after the iterator's last `next`).
     #[serde(skip)]
     pub(crate) released_inside: BTreeSet<usize>,
-    #[serde(skip)]
-    pub constant_pruned_backedge: bool,
-    /// Every run of the loop makes its first pass (`loop`, `while true`,
-    /// a constant nonempty range): on the runtime CFG no path from its
-    /// entry leaves through an exhaustion exit before a back edge.
+    /// No exhaustion edge can be taken before entering the body.
     #[serde(skip)]
     pub always_enters: bool,
     #[serde(skip)]
@@ -776,7 +772,6 @@ pub struct LoopEdge {
 #[derive(Default)]
 pub struct LoopChange {
     pub moved: bool,
-    pub entry_empty_at_runtime: bool,
     pub wrote: bool,
     pub writes_on_all_exits: bool,
     pub carried: bool,
@@ -1831,8 +1826,6 @@ pub(crate) struct ScopeEnd {
     pub effect: ScopeDrop,
     /// The drop elaborated for this exit tests a runtime drop flag.
     pub flag: bool,
-    /// Correlated MIR branches leave the place empty on this exit.
-    pub empty_after_refinement: bool,
     /// Every incoming MIR path selected a fieldless variant, without a
     /// subsequent replacement. Used by the single-source exit wording.
     pub fieldless_on_exit: bool,
@@ -1920,7 +1913,6 @@ impl ScopeEnd {
         if !ends.iter().all(|e| e.array == end.array) { end.array = None; }
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
-        end.empty_after_refinement = ends.iter().all(|e| e.empty_after_refinement);
         end.fieldless_on_exit = ends.iter().all(|e| e.fieldless_on_exit);
         end.flag_on_some_paths = !end.flag && ends.iter().any(|e| e.flag || e.flag_on_some_paths);
         if !ends.iter().all(|e| e.effect == end.effect) {

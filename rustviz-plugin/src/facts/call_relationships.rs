@@ -214,33 +214,12 @@ impl CallRelationships {
     }
 }
 
-fn normal_successors(body: &Body<'_>, bb: BasicBlock) -> Vec<BasicBlock> {
-    let mut successors = real_successor_blocks(body, bb);
-    let block = &body[bb];
-    if let TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind {
-        // Lowering often stages a literal directly before its switch.
-        let operand = match block.statements.last().map(|st| &st.kind) {
-            Some(StatementKind::Assign(a)) if discr.place() == Some(a.0) => match &a.1 {
-                Rvalue::Use(op) => op,
-                _ => discr,
-            },
-            _ => discr,
-        };
-        if let Operand::Constant(c) = operand {
-            if let Some(value) = c.const_.try_to_scalar_int() {
-                successors.retain(|&bb| bb == targets.target_for_value(value.to_bits(value.size())));
-            }
-        }
-    }
-    successors
-}
-
 fn normal_blocks(body: &Body<'_>) -> BTreeSet<BasicBlock> {
     let mut blocks = BTreeSet::new();
     let mut pending = vec![START_BLOCK];
     while let Some(bb) = pending.pop() {
         if blocks.insert(bb) {
-            pending.extend(normal_successors(body, bb));
+            pending.extend(real_successor_blocks(body, bb));
         }
     }
     blocks
@@ -563,7 +542,7 @@ fn writable_arguments<'tcx>(
             continue;
         }
         work.extend(body.basic_blocks.predecessors()[at.block].iter().copied()
-            .filter(|pred| blocks.contains(pred) && normal_successors(body, *pred).contains(&at.block))
+            .filter(|pred| blocks.contains(pred) && real_successor_blocks(body, *pred).contains(&at.block))
             .map(|pred| (body.terminator_loc(pred), place)));
     }
     places
@@ -743,7 +722,7 @@ fn return_sources<'tcx>(
             sources.insert(source);
         }
         for &pred in &body.basic_blocks.predecessors()[at.block] {
-            if !blocks.contains(&pred) || !normal_successors(body, pred).contains(&at.block) {
+            if !blocks.contains(&pred) || !real_successor_blocks(body, pred).contains(&at.block) {
                 continue;
             }
             let term = body[pred].terminator();
@@ -938,7 +917,7 @@ fn capture_fates<'tcx>(
                         continue 'path;
                     }
                 }
-                let successors = normal_successors(body, bb);
+                let successors = real_successor_blocks(body, bb);
                 if successors.is_empty() {
                     outcomes.insert(match data.terminator().kind {
                         TerminatorKind::Return if carrier.local == RETURN_PLACE => Returned,

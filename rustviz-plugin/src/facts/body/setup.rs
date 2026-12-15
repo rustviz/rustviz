@@ -1,4 +1,4 @@
-//! Stage 1 of `body_facts`: variable metadata, runtime/drop/wording MIR bodies,
+//! Stage 1 of `body_facts`: variable metadata, runtime/drop MIR bodies,
 //! shared `BodyEnv` + `FlowCursors`, call/lender flags, and column + short-circuit maps.
 
 use super::*;
@@ -8,14 +8,9 @@ use super::*;
 pub(super) struct RuntimeBodies<'tcx> {
     pub(super) rt_body: Body<'tcx>,
     pub(super) drop_body: Body<'tcx>,
-    pub(super) wording_body_owned: Body<'tcx>,
     pub(super) runs: BTreeSet<BasicBlock>,
     pub(super) checked: BTreeSet<BasicBlock>,
-    pub(super) runtime_copies: BTreeMap<BasicBlock, Vec<BasicBlock>>,
     pub(super) executes: BTreeSet<BasicBlock>,
-    pub(super) original_blocks: BTreeMap<BasicBlock, BasicBlock>,
-    pub(super) repeated_arguments: bool,
-    pub(super) repeated_comparisons: bool,
 }
 
 /// Shared immutable inputs and dataflow entry maps for `body_facts` stages.
@@ -32,12 +27,9 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) skipped_closure_returns: &'a BTreeMap<BasicBlock, Option<Location>>,
     pub(super) rt_body: &'a Body<'tcx>,
     pub(super) drop_body: &'a Body<'tcx>,
-    pub(super) wording_body: &'a Body<'tcx>,
     pub(super) runs: &'a BTreeSet<BasicBlock>,
     pub(super) checked: &'a BTreeSet<BasicBlock>,
-    pub(super) runtime_copies: &'a BTreeMap<BasicBlock, Vec<BasicBlock>>,
     pub(super) executes: &'a BTreeSet<BasicBlock>,
-    pub(super) original_blocks: &'a BTreeMap<BasicBlock, BasicBlock>,
     pub(super) move_data: &'a MoveData<'tcx>,
     pub(super) drop_md: &'a MoveData<'tcx>,
     pub(super) rt_md: &'a MoveData<'tcx>,
@@ -46,7 +38,6 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) rt_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_must_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_unassigned_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
-    pub(super) wording_moves: &'a Option<BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>>,
 }
 
 /// Mutable MIR dataflow cursors shared across `body_facts` stages.
@@ -54,8 +45,6 @@ pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
     pub(super) flow: Flow<'a, 'bwf, 'tcx>,
     pub(super) drop_init: ResultsCursor<'a, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>,
     pub(super) drop_uninit: ResultsCursor<'a, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>,
-    pub(super) wording_init: Option<ResultsCursor<'a, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>>,
-    pub(super) scope_wording: Option<Flow<'a, 'a, 'tcx>>,
     pub(super) rt: Flow<'a, 'a, 'tcx>,
     pub(super) storage: ResultsCursor<'bwf, 'tcx, MaybeStorageLive<'static>>,
     pub(super) inscope: ResultsCursor<'bwf, 'tcx, Borrows<'bwf, 'tcx>>,
@@ -95,7 +84,6 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// Yields every reachable runtime copy of `bb` (including `bb` itself if reachable).
     pub(super) fn runtime_blocks(&self, bb: BasicBlock) -> impl Iterator<Item = BasicBlock> + '_ {
         std::iter::once(bb)
-            .chain(self.runtime_copies.get(&bb).into_iter().flatten().copied())
             .filter(|b| self.executes.contains(b))
     }
 
@@ -117,7 +105,7 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// Maps a cloned runtime location back to its original borrowck MIR location.
     pub(super) fn original_location(&self, loc: Location) -> Location {
         Location {
-            block: self.original_blocks.get(&loc.block).copied().unwrap_or(loc.block),
+            block: loc.block,
             ..loc
         }
     }
@@ -304,14 +292,9 @@ pub(super) fn collect_variables<'tcx>(
     vars
 }
 
-/// Stage 1b: clones the borrowck MIR into `drop_body`, `rt_body` (with false edges and
-/// constant switches pruned plus nonempty range copies), and `wording_body`, along with
-/// reachability sets (`runs`, `checked`, `executes`) and `original_blocks`.
-pub(super) fn build_runtime_bodies<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    body: &Body<'tcx>,
-    typing_env: TypingEnv<'tcx>,
-) -> RuntimeBodies<'tcx> {
+/// Clone the structural CFG for drops and initialization. Both tests
+/// of constants and the first iterator call keep every normal edge.
+pub(super) fn build_runtime_bodies<'tcx>(body: &Body<'tcx>) -> RuntimeBodies<'tcx> {
     // What runs: drop elaboration works on the CFG without borrowck's
     // imaginary edges (`FalseEdge`'s `else` of an irrefutable `if let`), so
     // a drop's kind (definite / flag) is read there.
@@ -343,55 +326,16 @@ pub(super) fn build_runtime_bodies<'tcx>(
             }
         }
     }
-    // Drop elaboration runs before the constant and range refinements.
-    // Record a runtime flag even if the executable paths all set it.
     let drop_body = rt_body.clone();
-    // Keep the checked CFG for usability and for describing the effects
-    // in source arms. Runtime initialization also excludes a switch edge
-    // when MIR supplies a constant condition.
-    for data in rt_body.basic_blocks_mut().iter_mut() {
-        let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { continue };
-        let constant = match discr {
-            Operand::Constant(c) => Some(c),
-            Operand::Copy(place) | Operand::Move(place) => data.statements.last().and_then(|s| {
-                let StatementKind::Assign(a) = &s.kind else { return None };
-                let Rvalue::Use(Operand::Constant(c)) = &a.1 else { return None };
-                (place == &a.0 && place.as_local().is_some()).then_some(c)
-            }),
-            _ => None,
-        };
-        if let Some(value) = constant.filter(|c| c.const_.ty().is_bool())
-            .and_then(|c| c.const_.try_eval_bool(tcx, typing_env)) {
-            data.terminator_mut().kind = TerminatorKind::Goto { target: targets.target_for_value(u128::from(value)) };
-        }
-    }
-    let runtime_copies = crate::facts::runtime::enter_nonempty_ranges(tcx, typing_env, &mut rt_body);
-    let mut executes = BTreeSet::new();
-    let mut work = vec![rustc_middle::mir::START_BLOCK];
-    while let Some(bb) = work.pop() {
-        if (bb.index() >= body.basic_blocks.len() || runs.contains(&bb)) && executes.insert(bb) {
-            work.extend(rt_body.basic_blocks[bb].terminator().successors());
-        }
-    }
-    let original_blocks: BTreeMap<_, _> = runtime_copies.iter()
-        .flat_map(|(&original, copies)| copies.iter().map(move |&copy| (copy, original))).collect();
-    // Keep the row and loan model's executable edges. Repeated Boolean
-    // tests refine only the move and next-write explanations.
-    let mut wording_body = rt_body.clone();
-    let repeated_arguments = simplify_repeated_argument_tests(&mut wording_body);
-    let repeated_comparisons = simplify_adjacent_comparisons(&mut wording_body);
-
+    let executes = runs.clone();
+    // A later test gets its own successors, even if it repeats
+    // an earlier guard. Keep the same paths for prose and drop flags.
     RuntimeBodies {
         rt_body,
         drop_body,
-        wording_body_owned: wording_body,
         runs,
         checked,
-        runtime_copies,
         executes,
-        original_blocks,
-        repeated_arguments,
-        repeated_comparisons,
     }
 }
 
@@ -409,17 +353,11 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
     let rt_body = &rb.rt_body;
     let executes = &rb.executes;
     let runs = &rb.runs;
-    let runtime_copies = &rb.runtime_copies;
-    let original_blocks = &rb.original_blocks;
     let runtime_blocks = |bb| std::iter::once(bb)
-        .chain(runtime_copies.get(&bb).into_iter().flatten().copied())
         .filter(|b| executes.contains(b));
     let runtime_locations = |loc: Location| runtime_blocks(loc.block)
         .map(move |block| Location { block, ..loc });
-    let original_location = |loc: Location| Location {
-        block: original_blocks.get(&loc.block).copied().unwrap_or(loc.block),
-        ..loc
-    };
+    let original_location = |loc: Location| loc;
     let runtime_rows = Rows { body: rt_body, tcx };
     // A target block can also be reached through another arm. Require
     // this edge to dominate the target before using block dominance to

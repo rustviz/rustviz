@@ -553,32 +553,6 @@ pub fn operands<'tcx>(
                     }
                     _ => {}
                 }
-                // Establish Range by compiler identity before
-                // exporting integer bits for the loop checker.
-                if let Rvalue::Aggregate(kind, items) = &boxed.1 {
-                    if let AggregateKind::Adt(id, ..) = **kind {
-                        if Some(id) == tcx.lang_items().range_struct() {
-                            if let [Operand::Constant(lo), Operand::Constant(hi)] =
-                                items.raw.as_slice()
-                            {
-                                if lo.const_.ty().is_integral() {
-                                    if let Some(a) = lo.const_.try_to_scalar_int() {
-                                        if let Some(b) = hi.const_.try_to_scalar_int() {
-                                            writeln!(
-                                                p.0,
-                                                "RANGE {} {i} {} {}",
-                                                bb.index(),
-                                                a.to_bits_unchecked(),
-                                                b.to_bits_unchecked()
-                                            )
-                                            .unwrap();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 // Scalar assignments and enum constructors. Record
                 // the actual discriminant, not the variant ordinal.
                 let value = match &boxed.1 {
@@ -595,45 +569,6 @@ pub fn operands<'tcx>(
                 };
                 if let Some(v) = value {
                     writeln!(p.0, "C {} {i} {v}", bb.index()).unwrap();
-                }
-                // Preserve typed integer operands for independent
-                // constant evaluation, including signed comparisons.
-                if let Rvalue::BinaryOp(op, pair) = &boxed.1 {
-                    let comparison = match &**pair {
-                        (x, Operand::Constant(c)) => Some((x, c, false)),
-                        (Operand::Constant(c), x) => Some((x, c, true)),
-                        _ => None,
-                    };
-                    if let Some((x, c, rev)) = comparison {
-                        if c.const_.ty().is_integral() {
-                            if let Some(v) = c.const_.try_to_scalar_int() {
-                                let width = if c.const_.ty().is_signed() {
-                                    v.size().bits()
-                                } else {
-                                    0
-                                };
-                                let src = match x {
-                                    Operand::Constant(c) => c
-                                        .const_
-                                        .try_to_scalar_int()
-                                        .map(|v| format!("c{}", v.to_bits_unchecked())),
-                                    _ => x
-                                        .place()
-                                        .and_then(|p| p.as_local())
-                                        .map(|l| l.index().to_string()),
-                                };
-                                if let Some(src) = src {
-                                    writeln!(
-                                        p.0,
-                                        "F {} {i} int {op:?} {src} {} {width} {rev}",
-                                        bb.index(),
-                                        v.to_bits_unchecked()
-                                    )
-                                    .unwrap();
-                                }
-                            }
-                        }
-                    }
                 }
                 let flag = match &boxed.1 {
                     Rvalue::Aggregate(..) => "aggregate",
@@ -745,32 +680,7 @@ pub fn operands<'tcx>(
             {
                 "diverges"
             }
-            TerminatorKind::Assert { cond, expected, .. } => {
-                if let Operand::Constant(c) = cond {
-                    if let Some(v) = c.const_.try_to_scalar_int() {
-                        writeln!(
-                            p.0,
-                            "C {} {} {}",
-                            bb.index(),
-                            block.statements.len(),
-                            v.to_bits_unchecked()
-                        )
-                        .unwrap();
-                    }
-                }
-                // Message arguments are additional MIR operands.
-                // Only cond decides whether control continues.
-                let local = cond.place().and_then(|p| p.as_local());
-                let input = local.map_or_else(|| "?".into(), |l| l.index().to_string());
-                writeln!(
-                    p.0,
-                    "F {} {} assert {expected} {input}",
-                    bb.index(),
-                    block.statements.len()
-                )
-                .unwrap();
-                ""
-            }
+            TerminatorKind::Assert { .. } => "",
             TerminatorKind::TailCall { .. } if body.return_ty().is_never() => "diverges",
             TerminatorKind::TailCall { .. }
                 if !tcx

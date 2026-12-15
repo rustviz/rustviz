@@ -526,8 +526,8 @@ const BOOK: &[Snippet] = &[
             "Move from home to _a",
             "Move from loopback to _b",
             "loopback goes out of scope. No resource is dropped.",
-            "_a goes out of scope. No field of V4 needs dropping.",
-            "_b goes out of scope. Rust drops the String in V6.",
+            "_a goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "_b goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: retired (Book pass list); covered by the contract census (CENSUS.STORE/INIT.R1): "home acquires ownership of a resource"
         ],
         // #873: `IpAddr::V4(127, 0, 0, 1)` builds a new value; the
@@ -586,7 +586,7 @@ const BOOK: &[Snippet] = &[
             "If the pattern matches, opt stays borrowed while s is in use",
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "Partial immutable borrow from opt to s"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C3/REL.H1/REL.R1/REL.R2): "s's shared borrow of the value inside opt ends. This borrow no longer restricts access to opt"
-            "opt goes out of scope. Rust drops the String in Some.",
+            "opt goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L4+ s's immutable borrow ends"
             // D39/D57: migrated (D20 note with its specifier)
             "L4 s's immutable borrow ends; this is the borrow of opt",
@@ -704,8 +704,8 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER/REL.C2/REL.C3/REL.H1/REL.R1/REL.R2): "L9 self's immutable borrow ends"
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.TRANSFER): "L10 Partial immutable borrow from self to s"
             "m is passed to call by shared reference (as self, implicitly borrowed). call may read it",
-            "q goes out of scope. No field of Quit needs dropping.",
-            "m goes out of scope. Rust drops the String in Write.",
+            "q goes out of scope. Its value is dropped (including the String it holds, if any).",
+            "m goes out of scope. Its value is dropped (including the String it holds, if any).",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s no longer borrows the resource self points to"
             "L10 s no longer borrows the value self points to",
             // D39/D57: migrated (the end is stated on the call row, "This borrow ends when println! returns" (D40.2)); was "L10+ s's immutable borrow ends"
@@ -1076,7 +1076,7 @@ const BOOK: &[Snippet] = &[
             // place; the caller receives the Result, not the String).
             "The resource returned by String::from becomes part of the value returned to the caller",
             "Move from check to r",
-            "r goes out of scope. No field of Ok needs dropping.",
+            "r goes out of scope. Its value is dropped (including the String it holds, if any).",
         ],
         must_not_contain: &[
             // (bkfix2 5)
@@ -1514,7 +1514,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Rust drops the boxed value in Cons.",
+            "_l goes out of scope. Its value is dropped (including the boxed value it holds, if any).",
             "list goes out of scope. No resource is dropped.",
         ],
         // #768: `Cons` is a constructor, never an actor.
@@ -1591,7 +1591,7 @@ const BOOK: &[Snippet] = &[
         id: "c15_08_rc_refcell",
         // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
-            "This assignment changes the value reached through value using the RefMut guard's mutable reference; value itself is not reassigned",
+            "This assignment writes through the RefMut guard's mutable reference. It doesn't reassign value",
             "Move from Rc::new to value",
             // (bkfix3: Rc::clone only reads value; it never touches the RefCell's contents)
             "value is passed to Rc::clone by shared reference. Rc::clone may read it",
@@ -1913,7 +1913,7 @@ const BOOK: &[Snippet] = &[
         id: "x05_refcell_deref_assign",
         // txp1: every tooltip reviewed against the source (base output), none false; the missing event is drawn.
         must_contain: &[
-            "This assignment changes the value reached through c using the RefMut guard's mutable reference; c itself is not reassigned",
+            "This assignment writes through the RefMut guard's mutable reference. It doesn't reassign c",
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)",
             "Move from RefCell::new to c",
             "println! borrows c for formatting through an implicit shared reference, so c isn't moved",
@@ -1939,7 +1939,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Rust drops the boxed value in Cons.",
+            "_l goes out of scope. Its value is dropped (including the boxed value it holds, if any).",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],
         ..E
@@ -2010,7 +2010,7 @@ const BOOK: &[Snippet] = &[
             // D39/D57: retired (Book pass list); covered by the contract census (ARROW.R1/ARROW.R2/ARROW.R3/CENSUS.RESULT/CENSUS.STORE/INIT.R1): "Move from Box::new to list"
             "Rust builds list's Cons by copying 1 and moving the result of Box::new",
             "Move from list to _l",
-            "_l goes out of scope. Rust drops the boxed value in Cons.",
+            "_l goes out of scope. Its value is dropped (including the boxed value it holds, if any).",
             "list goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &["Move from List::Cons to list", "to List::Cons"],

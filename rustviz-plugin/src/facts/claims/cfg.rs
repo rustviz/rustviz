@@ -86,59 +86,13 @@ pub(super) enum Input {
     Scalar(Local),
     Tag(Local),
     Projected(usize),
-    Literal(u128),
 }
 #[derive(Debug, Default)]
 pub(super) struct Effect {
     pub kill: Vec<Local>,
     pub assign: Option<(Local, Input)>,
-    pub compare: Option<(Local, Comparison)>,
 }
 
-/// Compare in the actual integer width. Evaluate before the instruction
-/// kills its moved operands. Unknown wide values need no enumeration.
-#[derive(Debug)]
-pub(super) struct Comparison {
-    pub src: Input,
-    op: mir::BinOp,
-    sign: u128,
-    bits: u128,
-    reverse: bool,
-}
-impl Comparison {
-    fn new<'a>(op: mir::BinOp, pair: &(Operand<'a>, Operand<'a>)) -> Option<Self> {
-        use mir::BinOp::*;
-        if !matches!(op, Eq | Ne | Lt | Le | Gt | Ge) {
-            return None;
-        }
-        let (place, c, reverse) = match pair {
-            (x, Operand::Constant(c)) => (input(x)?, c, false),
-            (Operand::Constant(c), x) => (input(x)?, c, true),
-            _ => return None,
-        };
-        let ty = c.const_.ty();
-        if !ty.is_integral() {
-            return None;
-        }
-        let value = c.const_.try_to_scalar_int()?;
-        let sign = if ty.is_signed() { 1 << (value.size().bits() - 1) } else { 0 };
-        Some(Self { src: place, op, sign, bits: value.to_bits(value.size()), reverse })
-    }
-    pub fn test(&self, n: u128) -> bool {
-        use mir::BinOp::*;
-        let (a, b) = (n ^ self.sign, self.bits ^ self.sign);
-        let (a, b) = if self.reverse { (b, a) } else { (a, b) };
-        match self.op {
-            Eq => a == b,
-            Ne => a != b,
-            Lt => a < b,
-            Le => a <= b,
-            Gt => a > b,
-            Ge => a >= b,
-            _ => unreachable!(),
-        }
-    }
-}
 impl<'tcx> Visitor<'tcx> for Effect {
     fn visit_place(&mut self, p: &mir::Place<'tcx>, cx: PlaceContext, at: Location) {
         if matches!(cx, PlaceContext::MutatingUse(_) | PlaceContext::NonMutatingUse(Read::Move)) {
@@ -148,19 +102,7 @@ impl<'tcx> Visitor<'tcx> for Effect {
     }
 }
 fn input(op: &Operand<'_>) -> Option<Input> {
-    match op {
-        Operand::Constant(c) => {
-            // An enum constant's scalar representation may be a niche.
-            // Only an explicit variant construction gives us its tag.
-            let ty = c.const_.ty();
-            if !(ty.is_integral() || ty.is_bool() || ty.is_char()) {
-                return None;
-            }
-            let i = c.const_.try_to_scalar_int()?;
-            Some(Input::Literal(i.to_bits(i.size())))
-        }
-        _ => op.place()?.as_local().map(Input::Scalar),
-    }
+    op.place()?.as_local().map(Input::Scalar)
 }
 /// A range pattern lowers to an ordered comparison immediately followed
 /// by a boolean switch. Normalize to (bits XOR sign) < limit.
@@ -188,14 +130,15 @@ fn bound<'tcx>(
     let Rvalue::BinaryOp(op, args) = &pair.1 else {
         return None;
     };
-    let (place, value, reverse) = match (&args.0, &args.1) {
-        (Operand::Copy(p), c) => (*p, input(c)?, false),
-        (c, Operand::Copy(p)) => (*p, input(c)?, true),
+    // A pattern bound labels an edge. No value from an assignment
+    // ever selects that edge.
+    let (place, c, reverse) = match (&args.0, &args.1) {
+        (Operand::Copy(p), Operand::Constant(c)) => (*p, c, false),
+        (Operand::Constant(c), Operand::Copy(p)) => (*p, c, true),
         _ => return None,
     };
-    let Input::Literal(n) = value else {
-        return None;
-    };
+    let bits = c.const_.try_to_scalar_int()?;
+    let n = bits.to_bits(bits.size());
     let sign = match place.ty(&body.local_decls, tcx).ty.kind() {
         ty::Int(ty::IntTy::I8) => 128,
         ty::Uint(ty::UintTy::U8) | ty::Char => 0,
@@ -212,8 +155,8 @@ fn bound<'tcx>(
 }
 
 /// Freeze the possible non-normal Runtime finish for both the finite
-/// continuation index and the monitor product. Assert feasibility is
-/// checked against the incoming values in KnownConsts::can_exit_at.
+/// continuation index and the monitor product. Include assertion exits
+/// without evaluating their operands.
 fn runtime_exit(term: &Term<'_>, returns_never: bool) -> bool {
     use mir::UnwindAction::{Cleanup, Continue, Terminate, Unreachable};
     match term {
@@ -321,16 +264,6 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
                             Some(Input::Projected(projected.len() - 1))
                         }),
                         Rvalue::Use(op) => input(op),
-                        Rvalue::BinaryOp(op, pair) => {
-                            effect.compare = a.0.as_local().zip(Comparison::new(*op, pair));
-                            None
-                        }
-                        Rvalue::Aggregate(k, _) => match **k {
-                            mir::AggregateKind::Adt(id, v, ..) if tcx.adt_def(id).is_enum() => {
-                                Some(Input::Literal(tcx.adt_def(id).discriminant_for_variant(tcx, v).val))
-                            }
-                            _ => None,
-                        },
                         _ => None,
                     };
                     if let Some(dst) = a.0.as_local() {
@@ -449,9 +382,8 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
         }
     }
     for (i, block) in blocks[0].iter_mut().enumerate() {
-        // A typed range test actually constrained by the model is also
-        // usable. A general integer comparison is only folded for exact
-        // inputs, in which case there is no choice to name.
+        // Use the operand of a typed range test for guard identity.
+        // Do not evaluate either input of a comparison.
         let Some(Input::Scalar(flag)) = block.switch else { continue };
         let mut src = bounds.get(&BasicBlock::from_usize(i))
             .map_or(Input::Scalar(flag), |test| test.operand);
@@ -485,11 +417,6 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
     loop {
         let n = tracked.len();
         for step in blocks[0].iter().flat_map(|b| b.steps.iter()) {
-            if let Some((dst, Comparison { src: Input::Scalar(src), .. })) = &step.compare {
-                if tracked.contains(dst) {
-                    tracked.insert(*src);
-                }
-            }
             if let Some((dst, Input::Tag(src) | Input::Scalar(src))) = step.assign {
                 if tracked.contains(&dst) {
                     tracked.insert(src);
@@ -535,7 +462,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
             }
             for (j, e) in b.steps.iter().enumerate().rev() {
                 let source = e.assign.and_then(|(dst, v)| live.contains(&dst).then_some(v))
-                    .or_else(|| e.compare.as_ref().and_then(|(dst, test)| live.contains(dst).then_some(test.src)));
+                ;
                 for k in &e.kill {
                     live.remove(k);
                 }

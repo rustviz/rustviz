@@ -91,7 +91,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     let Some(scope) = g.scope(&r.qualifier, false) else {
         return Skip("unsupported qualifier");
     };
-    if !scope.tests.is_empty() || !scope.inputs.is_empty() {
+    if !scope.tests.is_empty() {
         return Skip("conditional transfer");
     }
     if !slot.is_empty() && !t.contains(slot) {
@@ -164,15 +164,6 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         || t.starts_with("Copy from field ")
     {
         return Skip("component wording");
-    }
-    if let Flow::Copied { to: Some(dest), .. } = query.flow {
-        if t.starts_with("The pattern binding ") {
-            let expected = missed_copies(g, query.root, dest, obs);
-            let actual = t.split_once(". Neither ").map(|(_, tail)| format!("Neither {tail}"));
-            if expected != actual {
-                return Fail(format!("constant pattern outcomes disagree: {expected:?}"));
-            }
-        }
     }
     if let Flow::Derived { relation: fam2b::Relation::Through, .. } = query.flow {
         if let Some((_, target)) = t.split_once(" moves into ") {
@@ -288,7 +279,6 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         for o in obs {
             if !g.switches.values().any(|s| {
                 s.boolean
-                    && s.value.is_none()
                     && s.target(value) == Some(o.start.at.0)
                     && s.target(1 - value) != s.target(value)
             }) {
@@ -380,10 +370,10 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     for o in obs {
         let mark = o.start.at;
         let mut seen = HashSet::new();
-        let mut work = VecDeque::from([(0, Origins::default(), BTreeMap::new(), None, vec![])]);
+        let mut work = VecDeque::from([(0, Origins::default(), None, vec![])]);
         let mut reached = false;
-        while let Some((block, mut state, choices, mut answer, mut path)) = work.pop_front() {
-            if !seen.insert((block, state.clone(), choices.clone(), answer)) {
+        while let Some((block, mut state, mut answer, mut path)) = work.pop_front() {
+            if !seen.insert((block, state.clone(), answer)) {
                 continue;
             }
             if seen.len() > 4000 {
@@ -448,22 +438,11 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
             }
 
             for &(to, _) in succ {
-                let mut next = choices.clone();
-                if let Some(sw) = g.switches.get(end) {
-                    if let Some(l) = sw.input.filter(|l| g.stable.contains(l)) {
-                        if sw.target(0) != sw.target(1) {
-                            let v = sw.target(1) == Some(to);
-                            if next.insert(l, v).is_some_and(|old| old != v) {
-                                continue;
-                            }
-                        }
-                    }
-                }
                 if answer.is_some() {
-                    work.push_back((to, Origins::default(), next.clone(), answer, path.clone()));
+                    work.push_back((to, Origins::default(), answer, path.clone()));
                 }
                 if !answer_at_entry {
-                    work.push_back((to, state.clone(), next, None, path.clone()));
+                    work.push_back((to, state.clone(), None, path.clone()));
                 }
             }
         }
@@ -645,35 +624,6 @@ fn slice_destination(m: &Mir, store: &Step) -> Option<String> {
     } else {
         Some(format!("the {} field of {element}", store.field_name.as_ref()?))
     }
-}
-
-// Check that both real copies require successful comparisons, and
-// evaluate the discriminating tuple fields from rustc's literal operands.
-pub(super) fn missed_copies(g: &Graph<'_>, root: u32, dest: u32, obs: &[Obs]) -> Option<String> {
-    let m = &g.b.mir;
-    let tuple = definition(m, root)?;
-    let mut arms = BTreeMap::new();
-    for (at, sw) in &g.switches {
-        let Some((l, path)) = &m.steps[at].tested_place else { continue };
-        if *l != root { continue; }
-        let (outer, inner) = path.strip_prefix("_.")?.split_once('.')?;
-        let part = tuple.inputs.get(outer.parse::<usize>().ok()?)?;
-        let value = *definition(m, part.local)?.literals.get(&inner.parse::<usize>().ok()?)?;
-        if sw.cases.len() != 2 { return None }
-        let fail = *sw.cases.get("otherwise")?;
-        let (label, yes) = sw.cases.iter().find(|(k,_)| *k != "otherwise")?;
-        let [(copy, _)] = g.edges.get(yes)?.1.as_slice() else {return None};
-        if !obs.iter().any(|o| o.start.at.0 == *copy && operand(&m.steps[&o.start.at], "Store") == Some(dest)) {
-            return None;
-        }
-        let want = label.parse::<u128>().ok()?;
-        if value == want {return None}
-        arms.insert(at.0, (fail, value, want));
-    }
-    if arms.len() != 2 || obs.len() != 2 {return None}
-    let &(next, x, want) = arms.values().find(|(next, ..)| arms.contains_key(next))?;
-    let &(_, y, second) = arms.get(&next)?;
-    (want == second).then_some(format!("Neither {x} nor {y} matches {want}. Nothing is copied to {}", m.names.get(&dest)?))
 }
 
 // The first call in a formatting expansion can take one local from

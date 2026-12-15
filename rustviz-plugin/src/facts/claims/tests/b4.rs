@@ -39,12 +39,23 @@ fn packed_arguments() {
 
 #[test]
 fn comparison_widths() {
-    // 3 > 5, -4 <= -6, and 65537 == 1 are false.
-    for bb in [1, 5, 9] {
-        for reader in [false, true] {
-            round6::typed("compare_ints", bb, 1, reader);
+    // Each literal comparison still has both successors. Check both
+    // the solver and the independently extracted test graph.
+    let mut found = false;
+    compile(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/facts/claims/fixtures.rs"), |tcx, f| {
+        if f.func != "compare_ints" { return; }
+        found = true;
+        let body = &crate::portable::get_body_with_borrowck_facts(tcx, f.def_id.expect_local()).body;
+        let g = traces::read(tcx, body, View::Runtime);
+        let paths = differential::enumerate(&g).unwrap();
+        for bb in [1, 5, 9] {
+            let at = loc(bb, 0);
+            assert!(paths.iter().any(|p| p.steps.iter().any(|s| s.0 == at)));
+            assert!(paths.iter().any(|p| p.steps.iter().all(|s| s.0 != at)));
+            expect(&solve(f, &point_at(f, at), &Hit(at, Phase::Inside), Budget::default()), vec![vec![]], vec![]);
         }
-    }
+    });
+    assert!(found);
 }
 
 #[test]
@@ -63,6 +74,6 @@ fn both_operands_literal() {
     fixture("fub3_never_param", "main", |f, _| {
         // bb0 switches on Gt(const 1_i32, const 5_i32).
         let at = loc(1, 0);
-        assert!(solve(f, &point_at(f, at), &Hit(at, Phase::Inside), Budget::default()).atoms.is_empty());
+        expect(&solve(f, &point_at(f, at), &Hit(at, Phase::Inside), Budget::default()), vec![vec![]], vec![]);
     });
 }

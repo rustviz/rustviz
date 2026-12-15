@@ -81,7 +81,6 @@ struct Visit {
     used: bool,
     outcome: Option<&'static str>,
     choices: BTreeMap<Loc, u32>,
-    inputs: BTreeMap<u32, u32>,
 }
 
 // Only a normal SwitchInt edge is executable. A falseEdge's
@@ -89,7 +88,7 @@ struct Visit {
 // itself. Require the matching arm to lead directly to this issue.
 fn pattern_switch(g: &Graph<'_>, issue: Loc) -> Option<(Loc, u32)> {
     g.switches.iter().find_map(|(&at, s)| {
-        if !s.option || s.value.is_some() {
+        if !s.option {
             return None;
         }
         let shim = s.target(1)?;
@@ -260,14 +259,11 @@ impl<'a> Release<'a> {
     }
 }
 
-// A CFG bypass is not a concrete counterexample when its selector
-// contradicts a reaching constant, or depends on an opaque call. Replay
-// only negative witnesses. This refinement can withdraw a counterexample,
-// never certify the opposite: the walk may have merged other prefixes.
+// Keep opaque inputs conservative on a bypass. Never drop an edge
+// by evaluating a constant or a constructor tag.
 fn branch_limit(g: &Graph<'_>, path: &[u32]) -> Option<&'static str> {
     #[derive(Clone, Copy)]
     enum Value {
-        Known(u128),
         Opaque,
         Projected,
     }
@@ -278,17 +274,9 @@ fn branch_limit(g: &Graph<'_>, path: &[u32]) -> Option<&'static str> {
         let bb = pair[0];
         let term = g.edges[&bb].0;
         for (&at, s) in g.b.mir.steps.range((bb, 0)..=term) {
-            if let Some(sw) = g.switches.get(&at) {
+            if g.switches.contains_key(&at) {
                 let l = operand(s, "Move").or_else(|| operand(s, "Copy"));
                 match l.and_then(|l| values.get(&l)) {
-                    Some(Value::Known(n))
-                        if u32::try_from(*n)
-                            .ok()
-                            .and_then(|v| sw.target(v))
-                            .is_some_and(|t| t != pair[1]) =>
-                    {
-                        return Some("counterexample contradicts reaching constant")
-                    }
                     Some(Value::Opaque) => uncertainty = Some("counterexample depends on call result"),
                     Some(Value::Projected) => return Some("unresolved projected discriminant"),
                     _ => {}
@@ -305,10 +293,7 @@ fn branch_limit(g: &Graph<'_>, path: &[u32]) -> Option<&'static str> {
                 }
             });
             let mut aggregate = source.and_then(|l| fields.get(&l).cloned());
-            let mut value = s
-                .value
-                .map(Value::Known)
-                .or_else(|| source.and_then(|l| values.get(&l).copied()));
+            let mut value = source.and_then(|l| values.get(&l).copied());
             if s.flag == "option" {
                 value = s
                     .operands
@@ -361,57 +346,6 @@ fn branch_limit(g: &Graph<'_>, path: &[u32]) -> Option<&'static str> {
     uncertainty
 }
 
-// A conditional end still needs a possible issuing arm. For a direct
-// constructor -> test, follow the actual tag, excluding re-entry to the
-// switch. No inference from source spelling or alternative order.
-fn excluded_arm(g: &Graph<'_>, issue: Loc, o: &Obs) -> Option<String> {
-    let via = o.start.via?;
-    let sw = g.switches.get(&via)?;
-    if !sw.option || g.edges[&issue.0].1 != [(via.0, 0)] {
-        return None;
-    }
-    let steps = &g.b.mir.steps;
-    let discr = operand(&steps[&via], "Move").or_else(|| operand(&steps[&via], "Copy"))?;
-    let (&tag, read) = steps
-        .range((via.0, 0)..via)
-        .rev()
-        .find(|(_, s)| s.defs.contains(&discr))?;
-    let local = operand(read, "Inspect")?;
-    if read.flag != "option" || steps.range((via.0, 0)..via).any(|(_, s)| s.defs.contains(&local)) {
-        return None;
-    }
-    let (&store, ctor) = steps
-        .range(issue..g.edges[&issue.0].0)
-        .rev()
-        .find(|(_, s)| s.defs.contains(&local))?;
-    let value = u32::try_from(ctor.value?).ok()?;
-    if ctor.flag != "aggregate" || operand(ctor, "Store") != Some(local) {
-        return None;
-    }
-    let taken = sw.target(value)?;
-    let mut todo = vec![taken];
-    let mut seen = BTreeSet::new();
-    if taken == o.start.at.0 {
-        return None;
-    }
-    while let Some(bb) = todo.pop() {
-        if bb == via.0 {
-            return None;
-        }
-        if seen.insert(bb) {
-            todo.extend(g.edges.get(&bb)?.1.iter().map(|e| e.0));
-        }
-    }
-    Some(format!(
-        "{} {} -> {} {} -> bb{taken}, not bb{}",
-        fmt(store),
-        ctor.stmt,
-        fmt(tag),
-        read.stmt,
-        o.start.at.0
-    ))
-}
-
 // Check the assignment independently of the NLL kill. The move must
 // store the very temporary borrowed through this slot (possibly after
 // another reborrow at the join). A switch can exclude the other input.
@@ -449,7 +383,7 @@ fn self_store(g: &Graph<'_>, issue: Loc, base: u32, o: &Obs, qualifier: &str) ->
         return None;
     }
     for (&test, sw) in &g.switches {
-        if !sw.boolean || sw.value.is_some() {
+        if !sw.boolean {
             continue;
         }
         for (val, label) in [(0, "On the Else path"), (1, "On the If path")] {
@@ -731,94 +665,10 @@ pub(super) fn reaches(g: &Graph<'_>, from: u32, to: u32, avoid: Option<u32>) -> 
     false
 }
 
-// A release just before its own issue needs a second visit. Prove
-// uniqueness independently, tracing a typed constant Range through the
-// into_iter move, the next receiver, Some and a scalar comparison.
-fn single_visit(g: &Graph<'_>, via: Loc, to: u32) -> Option<String> {
-    let m = &g.b.mir;
-    let sw = g.switches.get(&via)?;
-    let def = |l: u32| {
-        let mut ds = m
-            .steps
-            .iter()
-            .filter(|(_, s)| operand(s, "Store") == Some(l) || operand(s, "Call") == Some(l));
-        let (&at, s) = ds.next()?;
-        ds.next().is_none().then_some((at, s))
-    };
-    let (cmp, test) = def(operand(&m.steps[&via], "Move")?)?;
-    if cmp.0 != via.0 || !test.flag.starts_with("int ") {
-        return None;
-    }
-    let input = operand(test, "Move")?;
-    let (copy, mv) = def(input)?;
-    let (read, payload) = def(operand(mv, "Copy")?)?;
-    let item = payload
-        .operands
-        .iter()
-        .find_map(|(l, r, p)| (r == "Copy" && p.starts_with(&format!("((_{l} as Some).0: "))).then_some(*l))?;
-    let mut bb = via.0;
-    let mut seen = BTreeSet::new();
-    while seen.insert(bb) && bb != read.0 {
-        bb = predecessor(g, bb)?.0;
-    }
-    if bb != read.0 || !seen.contains(&copy.0) {
-        return None;
-    }
-    let tag = predecessor(g, read.0)?;
-    if g.switches.get(&tag)?.target(1)? != read.0 {
-        return None;
-    }
-    let (next, call) = def(item)?;
-    if predecessor(g, tag.0)? != next || !call.stmt.contains(" as std::iter::Iterator>::next(") {
-        return None;
-    }
-    let (_, reborrow) = def(operand(call, "Move")?)?;
-    let receiver = reborrow
-        .operands
-        .iter()
-        .find_map(|(l, r, p)| (r == "Borrow" && p == &format!("(*_{l})")).then_some(*l))?;
-    let (borrow, take) = def(receiver)?;
-    let iterator = operand(take, "Borrow")?;
-    let (init, store) = def(iterator)?;
-    let (into, convert) = def(operand(store, "Move")?)?;
-    if !convert.stmt.contains(" as std::iter::IntoIterator>::into_iter(")
-        || predecessor(g, init.0)? != into
-        || g.edges[&into.0].1.iter().any(|e| reaches(g, e.0, into.0, None))
-        || m.steps.iter().any(|(&at, s)| {
-            at != borrow
-                && s.operands.iter().any(|(l, r, _)| {
-                    [iterator, item, input, operand(mv, "Copy").unwrap()].contains(l)
-                        && matches!(r.as_str(), "Borrow" | "RawBorrow")
-                })
-        })
-    {
-        return None;
-    }
-    let (_, range) = def(operand(convert, "Move")?)?;
-    let (lo, hi) = range.range?;
-    if hi <= lo || hi - lo > 64 {
-        return None;
-    }
-    let mut only = None;
-    for n in lo..hi {
-        let choice = comparison(&test.flag, &BTreeMap::from([(input, n)]))?;
-        if sw.target(choice as u32)? == to && only.replace(n).is_some() {
-            return None;
-        }
-    }
-    Some(format!(
-        "{} -> {} -> {} only for {}",
-        range.stmt, call.stmt, test.stmt, only?
-    ))
-}
-
 fn impossible_release(g: &Graph<'_>, issue: Loc, o: &Obs) -> Option<String> {
     let via = o.start.via?;
     let sw = g.switches.get(&via)?;
     let to = o.start.at.0;
-    if issue.0 == to && o.start.at < issue && predecessor(g, to)? == via {
-        return single_visit(g, via, to);
-    }
     let previous = predecessor(g, issue.0)?;
     let first = g.switches.get(&previous)?;
     let l = first.input?;
@@ -1527,6 +1377,21 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let dest = operand(&b.mir.steps[&issue], "Store");
     if c.template == "borrow.end" {
         for o in obs {
+            // A witness before the issuance in its own loop block
+            // needs an earlier epoch. A constructed enum on one input
+            // to a switch also does not prove which issuing path
+            // supplies the tested payload. Do not guess from data.
+            if let Some(via) = o.start.via {
+                if g.switches.contains_key(&via)
+                    && issue.0 == o.start.at.0 && o.start.at < issue {
+                    return Skip("unproved previous iteration");
+                }
+                if g.switches.get(&via).is_some_and(|s| s.option)
+                    && g.edges[&issue.0].1 == [(via.0, 0)]
+                    && b.mir.steps.range(issue..g.edges[&issue.0].0).any(|(_, s)| s.flag == "aggregate") {
+                    return Skip("unproved loan across payload test");
+                }
+            }
             if let Some(proof) = impossible_release(g, issue, o) {
                 return Fail(format!("infeasible prior issue at {}: {proof}", fmt(issue)));
             }
@@ -1708,7 +1573,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     let early = chain
         .then(|| {
             g.switches.iter().find_map(|(&at, s)| {
-                if !s.boolean || s.value.is_some() {
+                if !s.boolean {
                     return None;
                 }
                 let shim = s.target(1)?;
@@ -1745,7 +1610,6 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         && g.switches.len() == 1
         && g.switches.iter().any(|(p, sw)| {
             sw.boolean
-                && sw.value.is_none()
                 && obs.iter().all(|o| {
                     sw.target(u32::from(r.qualifier == "On the If path")) == Some(o.start.at.0)
                         && !region.contains(&o.start.at)
@@ -1857,7 +1721,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         && r.qualifier.starts_with("On the ")
         && r.qualifier.ends_with(" and _ paths")
         && g.switches.len() == 1
-        && g.switches.values().all(|sw| sw.cases.len() == 2 && sw.value.is_none());
+        && g.switches.values().all(|sw| sw.cases.len() == 2);
     // Match the displayed condition to rustc's switch source. This
     // asserts only the pattern, not a subsequent Try/branch decision.
     let pattern = r
@@ -2121,11 +1985,6 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     if let Some(release) = guard {
         if !release.matches(b, k, base) {
             return Skip("guarded borrow identity");
-        }
-        for o in obs {
-            if let Some(proof) = excluded_arm(g, issue, o) {
-                return Fail(format!("issuing variant excludes end: {proof}"));
-            }
         }
         if let Some((_, tail)) = text.split_once(", it ends when ") {
             let Some((owner, _)) = tail.split_once(" is dropped") else {
@@ -2428,7 +2287,7 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         // come back to it. Keep alternate witnesses (including bypasses
         // at return) and every execution that already has an outcome.
         let ordered = g.owners.is_some() && !dead_note && split.is_none()
-            && scope.tests.is_empty() && scope.inputs.is_empty();
+            && scope.tests.is_empty();
         let no_bypass = bypass.is_none() && siblings.is_empty() && recipient.is_none();
         while let Some((bb, via, mut v, mut path)) = todo.pop_front() {
             if ordered && bb > start.at.0 && v.outcome.is_none() && (v.issued || no_bypass) {
@@ -2494,9 +2353,8 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         }
                         "borrow.chain_origin" | "borrow.origin" | "borrow.received" => "",
                         "borrow.end" if guard.is_some() && !v.issued => {
-                            // Not evidence of a release. A constant switch
-                            // can even make the issue unreachable. In that
-                            // case require an independent NLL boundary proof.
+                            // This path supplies no evidence of release.
+                            // Require an independent NLL boundary proof.
                             "guard not taken"
                         }
                         "borrow.end" if scoped_end && v.issued && !live_before => "loan expired before join",
@@ -2694,11 +2552,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             // Only truncate unconditional paths with a known return.
             let complete = v.issued && v.outcome == Some("") && !dead_note && !until
                 && (v.closed || !matches!(c.template.as_str(), "borrow.last_holder" | "borrow.stops"))
-                && scope.tests.is_empty() && scope.inputs.is_empty()
+                && scope.tests.is_empty()
                 && g.owners.as_ref().is_some_and(|dag| dag.finishes.contains(&bb));
             if (complete || g.panic_exits.contains(term) || matches!(b.mir.steps[term].flag.as_str(), "return" | "diverges"))
                 && scope.tests.iter().all(|(p, t)| v.choices.get(p) == Some(t))
-                && scope.inputs.iter().all(|(l, t)| v.inputs.get(l) == Some(t))
             {
                 if b.mir.steps[term].flag == "return" {
                     if !v.issued && v.bypass {
@@ -2777,18 +2634,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         next.sibling = to != from
                     }
                 }
-                if let Some(sw) = g.switches.get(term) {
-                    if let Some(l) = sw.input.filter(|l| g.stable.contains(l)) {
-                        let val = u32::from(sw.target(1) == Some(to.0));
-                        if sw.target(0) != sw.target(1) && next.inputs.insert(l, val).is_some_and(|old| old != val) {
-                            continue;
-                        }
-                    }
-                    if scope.tests.iter().any(|(p, _)| p == term) {
-                        if next.choices.insert(*term, to.0).is_some() {
-                            return Skip("conditional loop visit");
-                        }
-                    }
+                if scope.tests.iter().any(|(p, _)| p == term)
+                    && next.choices.insert(*term, to.0).is_some()
+                {
+                    return Skip("conditional loop visit");
                 }
                 todo.push_back((to.0, Some(*term), next, path.clone()));
             }

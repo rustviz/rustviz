@@ -121,13 +121,13 @@ impl<'a, 'tcx> StateLookups<'a, 'tcx> {
 
     }
 
-    /// Runtime successors of `loc` on `wording_body`.
+    /// Runtime successors of `loc` on `rt_body`.
     fn runtime_successors(&self, env: &BodyEnv<'_, '_, 'tcx>, loc: Location) -> Vec<Location> {
-        let wording_body = env.wording_body;
-        let rt_rows = Rows { body: wording_body, tcx: env.tcx };
+        let rt_body = env.rt_body;
+        let rt_rows = Rows { body: rt_body, tcx: env.tcx };
         let executes = env.executes;
         let succs = rt_rows.real_succs(loc);
-        if loc.statement_index < wording_body.basic_blocks[loc.block].statements.len() { return succs; }
+        if loc.statement_index < rt_body.basic_blocks[loc.block].statements.len() { return succs; }
         succs.into_iter().filter(|s| executes.contains(&s.block)).collect::<Vec<_>>()
     }
 
@@ -174,7 +174,7 @@ impl<'a, 'tcx> StateLookups<'a, 'tcx> {
 
 impl<'bwf, 'tcx> StateCaches<'bwf, 'tcx> {
     /// Computes `(always_assigned, unwind)` on forward paths from `exits` for `place`
-    /// using per-place memoized least fixpoint over `wording_body`.
+    /// using per-place memoized least fixpoint over `rt_body`.
     fn next_assignment(
         &mut self,
         env: &BodyEnv<'_, 'bwf, 'tcx>,
@@ -185,7 +185,6 @@ impl<'bwf, 'tcx> StateCaches<'bwf, 'tcx> {
     ) -> Option<(bool, bool)> {
         let tcx = env.tcx;
         let rt_body = env.rt_body;
-        let wording_body = env.wording_body;
         let runtime_successors = |loc: Location| lookups.runtime_successors(env, loc);
         let cleanup_places = &mut self.cleanup_places;
         let summaries = &mut self.summaries;
@@ -194,7 +193,7 @@ impl<'bwf, 'tcx> StateCaches<'bwf, 'tcx> {
             let rt_md = env.rt_md;
             let _ = (body, rt_md);
     let writes = |dest: Place<'tcx>| dest.local == place.local && place.projection.starts_with(dest.projection);
-    let data = &wording_body.basic_blocks[l.block];
+    let data = &rt_body.basic_blocks[l.block];
     let mut unwind_before_write = false;
     if let Some(st) = data.statements.get(l.statement_index) {
         match &st.kind {
@@ -248,7 +247,7 @@ impl<'bwf, 'tcx> StateCaches<'bwf, 'tcx> {
     } else { exits.to_vec() };
     let summary = summaries.entry(place).or_insert_with(|| {
         let mut nodes = Vec::new();
-        for (block, data) in wording_body.basic_blocks.iter_enumerated() {
+        for (block, data) in rt_body.basic_blocks.iter_enumerated() {
             for statement_index in 0..=data.statements.len() { nodes.push(Location { block, statement_index }); }
         }
         let mut out: std::collections::HashMap<Location, (bool, bool, bool)> = Default::default();
@@ -567,8 +566,6 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let unassigned_entry = env.unassigned_entry;
         let rt_moved_entry = env.rt_moved_entry;
         let rt_unassigned_entry = env.rt_unassigned_entry;
-        let wording_moves = env.wording_moves;
-        let wording_body = env.wording_body;
         let columns = &self.cols.columns;
         let synth = &self.cols.synth;
         let reference_slots = &self.loans_data.reference_slots;
@@ -726,17 +723,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             // alternative), never on a path that runs: it still can't be
             // used, but nothing was moved. (A maybe that is only "never
             // assigned" on an imaginary path is `unassigned`: E0381.)
-            let runtime_move = || {
-                let Some(entry) = &wording_moves else { return rt_may(&rt_moved_entry, false) };
-                rt_mpi.is_some_and(|path| {
-                    let desc = descendants(&rt_md, path);
-                    rt_exits.iter().filter(|e| wording_body.basic_blocks.dominators().is_reachable(e.block)).any(|&e| {
-                        let set = may_after(entry, &|st, loc| moved_transfer(&rt_md, wording_body, st, loc), e, after);
-                        desc.iter().any(|p| set.contains(p))
-                    })
-                })
-            };
-            let imaginary = moved && rt_mpi.is_some() && !runtime_move();
+            let imaginary = moved && rt_mpi.is_some() && !rt_may(&rt_moved_entry, false);
             // Borrow checking may see an empty place, although every
             // path that actually runs holds a value here.
             if rt_here.as_ref().is_some_and(|r| r.word() == "own") {

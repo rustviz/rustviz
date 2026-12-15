@@ -283,11 +283,7 @@ array_elem_mut_ref_1319	REL.H1	1	0
 assign_block_reborrow_1486	CENSUS.TRANSFER	1	0
 assign_block_reborrow_1486	REL.R2	1	0
 assign_branch_reborrow_holder_1482	OWN.C4	2	0
-basic_if12	JOIN.R1	1	0
-basic_if7	JOIN.R1	1	0
 block_break_local_1288	PART.R2	2	0
-borrow_end_join_one_branch	JOIN.R1	1	0
-borrow_end_other_path	JOIN.R1	1	0
 borrow_through_aggregate_1340	CENSUS.TRANSFER	2	0
 borrow_through_aggregate_1340	G3	1	0
 borrow_wording_review_1909	REL.C2	2	0
@@ -315,7 +311,6 @@ edition2024/progen_1906_edge_holders	REL.H1	4	0
 edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
 edition2024/rv3_1954_short_circuit	OWN.C5	2	0
 edition2024/rv3_1955_08	REL.C3	1	0
-fnonce_call_value_tail_1526	INIT.R2	1	0
 for_element_move_forms	CENSUS.TRANSFER	1	0
 for_head_moved_1129_1164	PART.R2	1	0
 fx5_try_in_heads	LEND.R2	1	0
@@ -323,7 +318,6 @@ guard_arm_pairing_row_1441	CENSUS.TRANSFER	2	0
 if_let_inside_for	CENSUS.TRANSFER	1	0
 if_let_inside_for	REL.H1	1	0
 if_let_temp_exit_fork_1360	LANE.R1	1	0
-issue_1909_review_drop	PART.R2	3	0
 known_bugs/1626_repoint_return_let_else	LANE.R1	2	0
 known_bugs/1637_drop_holder_return	CENSUS.TRANSFER	1	0
 known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
@@ -342,13 +336,10 @@ loan_returned_in_one_arm_1417	OWN.C5	4	0
 loop_break_borrow_alt	INIT.R2	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_exhaustion_paths_1864	G3	1	0
-match_arm_call_no_blank_row	INIT.R2	1	0
-match_as_let_rhs	INIT.R2	1	0
 match_guard_borrow	CENSUS.TRANSFER	1	0
 match_guard_lends_mut_248	CENSUS.TRANSFER	1	0
 match_if_let_guard	CENSUS.TRANSFER	1	0
 nrfix4_index_fn_in_index	CENSUS.RESULT	1	0
-one_line_join_below_1392	CENSUS.TRANSFER	1	0
 or_pattern_arms	CENSUS.TRANSFER	2	0
 or_pattern_if_let_guard_ref_different_places	CENSUS.TRANSFER	1	0
 or_pattern_join_review	MOVE.R3	2	0
@@ -389,7 +380,6 @@ rv3_issues/1771_labeled_break_value_skips_assign	REASSIGN.R1	1	0
 rv3_issues/1798_try_after_extended_cow_temp	LANE.R1	1	0
 rv3_issues/1816_letelse_receiver_temp	LANE.R1	1	0
 rv3_review_value_arguments	CENSUS.TRANSFER	1	0
-rv3_review_value_arguments	G3	1	0
 rv3_review_value_results	CENSUS.RESULT	1	0
 rv3_v2_iterator_contents	CENSUS.TRANSFER	1	0
 rv3_v2_iterator_contents	MOVE.C1	1	0

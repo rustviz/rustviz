@@ -79,7 +79,6 @@ pub struct Step {
     pub inputs: Vec<Input>,
     pub stmt: String,
     pub value: Option<u128>,
-    pub range: Option<(u128, u128)>,
     pub literals: BTreeMap<usize, u128>,
     pub field_name: Option<String>,
     pub tested_place: Option<(u32, String)>,
@@ -245,7 +244,6 @@ impl Mir {
                     "INT" => { s.literals.insert(num(f.next().unwrap()) as usize, f.next().unwrap().parse().unwrap()); }
                     "FIELD" => s.field_name = Some(rest(f)),
                     "TEST" => s.tested_place = Some((num(f.next().unwrap()), rest(f))),
-                    "RANGE" => s.range = Some((f.next().unwrap().parse().unwrap(), f.next().unwrap().parse().unwrap())),
                     "C" => s.value = f.next().unwrap().parse().ok(),
                     "M" => s.stmt = rest(f),
                     "PART" => {

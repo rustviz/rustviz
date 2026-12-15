@@ -15,11 +15,7 @@ impl Owners {
     pub fn new(
         m: &Mir,
         edges: &BTreeMap<u32, (Loc, Vec<Loc>)>,
-        stable: &BTreeSet<u32>,
     ) -> Option<Self> {
-        if !stable.is_empty() || m.steps.values().any(|s| s.range.is_some()) {
-            return None;
-        }
         let mut v = Self::default();
         for (&bb, &(term, ref succ)) in edges {
             if bb != 0 && !v.predecessors.contains_key(&bb) {

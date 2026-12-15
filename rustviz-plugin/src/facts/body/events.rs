@@ -185,7 +185,6 @@ impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
         let cx = env.cx;
         let runs = env.runs;
         let executes = env.executes;
-        let original_blocks = env.original_blocks;
         let folded = &self.folded;
         let scope_site = |at: Location| env.scope_site(at);
         let runtime_locations = |loc: Location| env.runtime_locations(loc);
@@ -212,7 +211,7 @@ impl<'bwf, 'tcx> EventLookups<'bwf, 'tcx> {
         let exits = shared.iter().flat_map(|(_, at)| runtime_locations(*at)).collect();
         let edges = folded.iter().map(|e| e.3).collect();
         let mut incoming: Vec<_> = runtime_locations(loc)
-            .flat_map(|at| continuing_drop_inputs(&rt_body, local, at, &exits, &edges, &executes, &original_blocks)).collect();
+            .flat_map(|at| continuing_drop_inputs(&rt_body, local, at, &exits, &edges, &executes)).collect();
         incoming.sort();
         incoming.dedup();
         if !incoming.is_empty() { out.push((incoming, true, exit.map(source))); }
@@ -326,7 +325,6 @@ fn record_scope<'a, 'bwf, 'tcx>(
     source_slots: &'a crate::facts::holder_path::HolderPath<'a, 'tcx>,
     stores: &'a crate::facts::repoints::IncomingStores<'a, 'tcx>,
     lookups: &EventLookups<'bwf, 'tcx>,
-    scope_wording: &mut Option<Flow<'a, 'a, 'tcx>>,
     argument_drops: &mut BTreeMap<Local, bool>,
     scope_ends: &mut ScopeEnds,
     rt: &mut Flow<'_, '_, 'tcx>,
@@ -414,7 +412,7 @@ fn record_scope<'a, 'bwf, 'tcx>(
                 TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                     || target.is_some() && !closure_has_no_return(tcx, func))),
             partial: parts.iter().position(|(p, _)| *p == PlaceId::new(tcx, *place)).map(|i| parts.swap_remove(i).1),
-            array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
+            array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false,
             fieldless_on_exit: site.is_some() && state.may_init && rt.unwind_from.is_none()
                 && sites.iter().all(|&at| source_slots.fieldless_at(original_location(at), after, *place)),
             may_have_empty_variant: match place.ty(&body.local_decls, tcx).ty.kind() {
@@ -480,22 +478,6 @@ fn record_scope<'a, 'bwf, 'tcx>(
                     }
                 }
             }
-            if end.effect == ScopeDrop::Conditional && rt.unwind_from.is_none() {
-                if let Some(wording) = scope_wording.as_mut().filter(|f| sites.iter().all(|at|
-                    f.body.basic_blocks.dominators().is_reachable(at.block))) {
-                    match rest_how(wording, sites, after, path) {
-                        DropHow::NothingToDrop if site.is_some() && !wording.state(sites, after, path).may_init => {
-                            end.effect = ScopeDrop::Empty;
-                            end.has_value = false;
-                            end.empty_after_refinement = true;
-                        }
-                        DropHow::Drops => {
-                            end.effect = ScopeDrop::Whole;
-                        }
-                        _ => {}
-                    }
-                }
-            }
             end.flag = scope_tests_flag(rt, sites, after, loc, *place);
             if state.may_uninit {
                 for &at in sites {
@@ -529,7 +511,6 @@ fn prepare_event_scan<'bwf, 'tcx>(
     let switches = env.switches;
     let checked = env.checked;
     let executes = env.executes;
-    let original_blocks = env.original_blocks;
     let exclusive_edges = &flags.exclusive_edges;
     let temp_holders = std::mem::take(&mut loans_data.temp_holders);
     let iterators = &holders_data.iterators;
@@ -540,7 +521,7 @@ fn prepare_event_scan<'bwf, 'tcx>(
     let executed_successors = |loc: Location| env.executed_successors(loc);
     let issuance_path = |at: Location| env.issuance_path(exclusive_edges, at);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let _ = (checked, original_blocks, executes_at, executed_successors, issuance_path);
+    let _ = (checked, executes_at, executed_successors, issuance_path);
     let scope_partials: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let binding_sources = Vec::new();
     // Resolve staging locals through single definitions. A projected
@@ -642,11 +623,7 @@ fn prepare_event_scan<'bwf, 'tcx>(
     // without emitting any storage statements for it in borrowck MIR.
     scope_ends.unreachable.extend(scope_ends.boundaries.keys().copied()
         .filter(|l| !live_storage.contains(l)).map(|l| (l, declared_storage.contains(&l))));
-    // The runtime view: a cloned loop entry executes beside the original
-    // block, and a constant condition removes edges. Scope ends read every
-    // execution of a location, not only the original's.
-    let executing: BTreeSet<_> = executes.iter().copied()
-        .chain(executes.iter().filter_map(|bb| original_blocks.get(bb).copied())).collect();
+    let executing = executes.clone();
     let mut folded = folded_scope_exits(tcx, &rt_body, &switches, &executing, body);
     // A creation belongs to a branch when only that switch edge can reach
     // its MIR location. Decisions outside the extending let do not count.
@@ -801,8 +778,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let move_data = env.move_data;
     let moved_entry = env.moved_entry;
     let unassigned_entry = env.unassigned_entry;
-    let wording_moves = env.wording_moves;
-    let wording_body = env.wording_body;
     let table = bwf.location_table.as_ref();
     let published = &holders_data.published;
     let executes_at = |block| env.executes_at(block);
@@ -816,7 +791,6 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
     let held_by = |local: Local, p: Point| pol_data.held_by(local, p);
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let mut rt = &mut cursors.rt;
-    let scope_wording = &mut cursors.scope_wording;
     let flow = &mut cursors.flow;
     let evs = &mut loans_data.evs;
     let binding_loans = &mut loans_data.binding_loans;
@@ -836,9 +810,9 @@ fn scan_row_statement_events<'a, 'bwf, 'tcx>(
         ..
     } = accum;
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_wording, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
     };
-    let _ = (declared_storage, drop_route, live_storage, move_data, moved_entry, rt_body, rt_md, storage_entries, unassigned_entry, wording_body, wording_moves, executes, table, published, projected_stores, executed_successors, held_by, held_by_place, rest_how, emptied_box, partial_drops);
+    let _ = (declared_storage, drop_route, live_storage, move_data, moved_entry, rt_body, rt_md, storage_entries, unassigned_entry, executes, table, published, projected_stores, executed_successors, held_by, held_by_place, rest_how, emptied_box, partial_drops);
     let data = &body.basic_blocks[loc.block];
     let statement = data.statements.get(loc.statement_index);
     if let Some((st, asg)) = statement.and_then(|st| match &st.kind {
@@ -1147,7 +1121,6 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     let no_glue_args = &lookups.no_glue_args;
     let data = &body.basic_blocks[loc.block];
     let mut rt = &mut cursors.rt;
-    let scope_wording = &mut cursors.scope_wording;
     let storage = &mut cursors.storage;
     let flow = &mut cursors.flow;
     let evs = &mut loans_data.evs;
@@ -1165,7 +1138,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
             ..
         } = accum;
         let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-            record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_wording, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+            record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
         };
     // The cleanup ladder is entered on an unwind edge, before a
     // call's return destination is initialized. A Drop which owns
@@ -1173,8 +1146,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     let temp_cleanup = match &data.terminator().kind {
         TerminatorKind::Call { unwind: UnwindAction::Cleanup(bb), .. } if !skipped_closure_returns.contains_key(&loc.block)
             && scope_call_can_unwind(tcx, body, loc, &mut Vec::new()) => Some(*bb),
-        TerminatorKind::Assert { unwind: UnwindAction::Cleanup(bb), cond, expected, .. }
-            if cond.constant().and_then(|c| c.const_.try_to_bool()) != Some(*expected) => Some(*bb),
+        TerminatorKind::Assert { unwind: UnwindAction::Cleanup(bb), .. } => Some(*bb),
         TerminatorKind::Drop { unwind: UnwindAction::Cleanup(bb), place, .. }
             if ty_info(place.ty(body, tcx).ty).1 && match rt_md.rev_lookup.find(place.as_ref()) {
                 LookupResult::Exact(path) => temporaries::remainder(tcx, &mut rt, &runtime_locations(loc).collect::<Vec<_>>(), false, path, None).value != TempValue::Empty,
@@ -1377,7 +1349,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     let synthetic_places = &lookups.synthetic_places;
     let synthetic_locals = &lookups.synthetic_locals;
     let mut rt = &mut cursors.rt;
-    let scope_wording = &mut cursors.scope_wording;
     let drop_init = &mut cursors.drop_init;
     let drop_uninit = &mut cursors.drop_uninit;
     let evs = &mut loans_data.evs;
@@ -1398,7 +1369,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         record_residual(env, cols, drop_ctx, lookups, residual_drops, rt, place, site, at, after);
     };
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location, sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
-        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, scope_wording, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
+        record_scope(env, cols, drop_ctx, source_slots, stores, lookups, argument_drops, scope_ends, rt, local, loc, sites, after, site, storage);
     };
     let _ = (typing_env, for_iter);
     let at_reassign = drops_at_reassign(*place, *target);

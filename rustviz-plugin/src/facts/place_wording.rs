@@ -200,6 +200,8 @@ fn spell_then_phrase<'tcx>(tcx: TyCtxt<'tcx>, root: Root, root_ty: Ty<'tcx>, pro
             label = star(label, std::mem::take(&mut derefs));
         }
         label = match elem {
+            ProjectionElem::Deref if implicit[i] && prose && base.ty.is_box() =>
+                PlacePhrase::lead("the boxed value in ", label),
             ProjectionElem::Deref if implicit[i] => continue,
             ProjectionElem::Deref if prose => PlacePhrase::lead("the value pointed to by ", label),
             ProjectionElem::Deref => { derefs += 1; continue; }
