@@ -107,6 +107,9 @@ fn transfers<'tcx>(
         }
         Some(Rvalue::Ref(_, k, p)) => {
             operation = "ref".into();
+            if matches!(k, BorrowKind::Shared | BorrowKind::Mut { kind: MutBorrowKind::Default }) {
+                writeln!(out, "DIRECT_REF {bb} {i}").unwrap();
+            }
             let mode = if matches!(k, BorrowKind::Mut { .. }) {
                 "mut"
             } else {
@@ -156,6 +159,27 @@ fn transfers<'tcx>(
             if let Some((id, args)) = func.const_fn_def() {
                 if let Some(local) = id.as_local() {
                     writeln!(out, "LOCAL {bb} {i} {}", local.local_def_index.as_u32()).unwrap();
+                }
+                // Require both a standard macro expansion and its actual
+                // builder. A nested user call in the expansion is not vec!.
+                let diagnostic = |name| tcx.is_diagnostic_item(rustc_span::Symbol::intern(name), id);
+                if ["vec_new", "vec_from_elem", "box_assume_init_into_vec_unsafe"].into_iter().any(diagnostic)
+                    && body[at.block].terminator().source_info.span.macro_backtrace().any(|e|
+                        e.macro_def_id.is_some_and(|mac| tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_macro"), mac)))
+                {
+                    writeln!(out, "VEC_MACRO {bb} {i}").unwrap();
+                }
+                if tcx.trait_of_assoc(id).is_some_and(|d| tcx.is_diagnostic_item(rustc_span::sym::From, d))
+                    && args.type_at(0).ty_adt_def().is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String))
+                {
+                    writeln!(out, "CONSTRUCTOR {bb} {i} String::from").unwrap();
+                } else if let Some(adt) = tcx.inherent_impl_of_assoc(id)
+                    .filter(|_| tcx.opt_associated_item(id).is_some_and(|item| !item.is_method()))
+                    .and_then(|imp| tcx.type_of(imp).skip_binder().ty_adt_def())
+                {
+                    writeln!(out, "CONSTRUCTOR {bb} {i} {}::{}", tcx.item_name(adt.did()), tcx.item_name(id)).unwrap();
+                } else if id.is_local() && matches!(tcx.def_kind(id), rustc_hir::def::DefKind::Fn) {
+                    writeln!(out, "CONSTRUCTOR {bb} {i} {}", tcx.def_path_str(id)).unwrap();
                 }
                 if tcx.trait_of_assoc(id).is_some_and(|d| Some(d) == tcx.lang_items().deref_trait())
                     && args.type_at(0).ty_adt_def().is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String))
@@ -274,6 +298,9 @@ pub fn operands<'tcx>(
         }
     }
     let exposure = alias::Exposures::collect(tcx, body);
+    for local in &exposure.identity.inputs {
+        writeln!(p.0, "INPUT_REF {} 1", local.index()).unwrap();
+    }
     for (local, issues) in &exposure.identity.origins {
         for issue in issues {
             writeln!(p.0, "DERIVED {} {} {}", issue.block.index(), issue.statement_index, local.index()).unwrap();
@@ -288,8 +315,21 @@ pub fn operands<'tcx>(
         }
     }
     for (l, d) in body.local_decls.iter_enumerated() {
+        // The binding's mutability is distinct from the type of the
+        // referent. Exclude compiler scratch slots and guard mirrors.
+        if d.is_user_variable() && !d.is_ref_for_guard() {
+            let env = body.typing_env(tcx);
+            let ty = tcx.erase_and_anonymize_regions(d.ty);
+            binding_types(&mut p.0, tcx, env, l, ty, d.mutability.is_mut());
+        }
         if let ty::Ref(_, target, mutability) = d.ty.kind() {
             let ty = tcx.erase_and_anonymize_regions(*target);
+            if d.is_user_variable() {
+                let drop = ty.needs_drop(tcx, body.typing_env(tcx));
+                if !drop || owns_payload(tcx, ty, &mut 64) {
+                    writeln!(p.0, "TARGET {} {}", l.index(), drop as u8).unwrap();
+                }
+            }
             let resource = ty.needs_drop(tcx, body.typing_env(tcx))
                 && (!ty.has_non_region_param() || ty.ty_adt_def().is_some_and(|a| a.has_dtor(tcx)));
             writeln!(
@@ -648,4 +688,90 @@ pub fn operands<'tcx>(
         }
     }
     p.0
+}
+
+// Only expose unconditional components of local structs and tuples.
+// Even when glue is present an enum may be empty at run time. Resource
+// evidence is positive, bounded and independent of renderer type tags.
+fn binding_types<'tcx>(
+    out: &mut String,
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    env: rustc_middle::ty::TypingEnv<'tcx>,
+    local: Local,
+    ty: rustc_middle::ty::Ty<'tcx>,
+    mutable: bool,
+) {
+    use rustc_middle::ty;
+    let mut todo = vec![(ty, String::new(), String::new(), 0)];
+    let mut budget = 64usize;
+    while let Some((ty, path, suffix, depth)) = todo.pop() {
+        let copy = tcx.type_is_copy_modulo_regions(env, ty);
+        let resource = ty.needs_drop(tcx, env) && owns_payload(tcx, ty, &mut 64);
+        if depth == 0 {
+            writeln!(
+                out,
+                "BIND {} {} {} {}",
+                local.index(),
+                mutable as u8,
+                copy as u8,
+                resource as u8
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "COMPONENT {} {} {} {path} {suffix}",
+                local.index(),
+                copy as u8,
+                resource as u8
+            )
+            .unwrap();
+        }
+        if depth == 3 || budget == 0 {
+            continue;
+        }
+        let remaining = budget;
+        let mut push = |i, name: String, child| {
+            todo.push((child, format!("{path}.{i}"), format!("{suffix}.{name}"), depth + 1));
+            budget -= 1;
+        };
+        match *ty.kind() {
+            ty::Tuple(ts) => {
+                for (i, child) in ts.iter().enumerate().take(remaining) {
+                    push(i, i.to_string(), child);
+                }
+            }
+            ty::Adt(a, args) if a.did().is_local() && a.is_struct() && !a.has_dtor(tcx) => {
+                for (i, field) in a.non_enum_variant().fields.iter().enumerate().take(remaining) {
+                    push(i, field.name.to_string(), field.ty(tcx, args));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn owns_payload<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    ty: rustc_middle::ty::Ty<'tcx>,
+    budget: &mut usize,
+) -> bool {
+    use rustc_middle::ty;
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match *ty.kind() {
+        ty::Adt(a, args) if !a.is_manually_drop() && !a.is_union() => {
+            a.has_dtor(tcx)
+                || tcx.is_lang_item(a.did(), rustc_hir::LangItem::String)
+                || (!a.variants().is_empty()
+                    && a.variants()
+                        .iter()
+                        .all(|v| v.fields.iter().any(|f| owns_payload(tcx, f.ty(tcx, args), budget))))
+        }
+        ty::Tuple(ts) => ts.iter().any(|t| owns_payload(tcx, t, budget)),
+        ty::Array(elem, n) => n.try_to_target_usize(tcx).is_some_and(|n| n > 0) && owns_payload(tcx, elem, budget),
+        _ => false,
+    }
 }

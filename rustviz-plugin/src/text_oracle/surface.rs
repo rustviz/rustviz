@@ -154,6 +154,13 @@ pub(super) fn visit(
                     if !ids.contains(&c.id) {
                         ids.push(c.id.clone())
                     }
+                    if c.template == "flow.access" {
+                        // "it" must be linked to the exact preceding
+                        // sentence, even if a clause was folded away.
+                        require(rec.range.is_some_and(|[a, b]| b == text.len()
+                            && text[..a].strip_suffix(' ') == c.subject.antecedent.as_deref()),
+                            "wrong permission antecedent")?;
+                    }
                     if c.template == "moved.unusable" {
                         if let Some([start, _]) = rec.range {
                             require(

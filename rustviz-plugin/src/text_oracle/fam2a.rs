@@ -9,7 +9,17 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         return Skip("unsupported place");
     };
     let m = &g.b.mir;
-    let t = r.text.trim_end_matches('.');
+    let t = if c.template == "flow.access" {
+        // Re-prove the exact antecedent below with the ordinary
+        // PassedByRef walk. Check the permission against the actual
+        // argument type and its compiler-derived origin as well.
+        let Some(sentence) = permission(g, c, obs, r, slot, &query) else {
+            return Skip("unproved call permission");
+        };
+        sentence
+    } else {
+        r.text.trim_end_matches('.')
+    };
     if !obs.iter().all(|o| g.valid(o) && o.start.phase == Phase::At) {
         return Skip("unidentified instruction");
     }
@@ -26,6 +36,19 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
     }
     if !slot.is_empty() && !t.contains(slot) {
         return Skip("unstated endpoint");
+    }
+    if c.template == "flow.passed" && r.qualifier.is_empty()
+        && m.names.get(&query.root).map(String::as_str) != Some(slot)
+    {
+        if let Flow::PassedByRef { mutable: false, callee, arg: Some(0) } = query.flow {
+            if matches!(obs,[o] if o.start.at == callee && o.start.via.is_none())
+                && c.marks == [format!("Operand({})",fmt(callee))]
+            {
+                if let Some((_,proof)) = binding::format_argument(g, callee, query.root, slot, t, true) {
+                    return Pass(proof);
+                }
+            }
+        }
     }
     let staged_call =
         matches!(query.flow, Flow::Called { .. }) && t.contains("An early exit skips the call");
@@ -121,7 +144,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                     let base=format!("{mac}! borrows {slot} for formatting through an implicit shared reference");
                     t==base || t==format!("{base}, so {slot} isn't moved")
                 });
-            format_arg || receiver && t == format!("{slot} is passed to {name} by {kind} reference (as self, implicitly borrowed)")
+            let through = *arg == Some(0) && matches!(obs, [o] if o.start.at == *callee)
+                && borrowing::receiver(g, *callee, query.root, *mutable, slot, t).is_some();
+            through || format_arg || receiver && t == format!("{slot} is passed to {name} by {kind} reference (as self, implicitly borrowed)")
                 || t == format!("{slot} is passed to {name} by {kind} reference")
                 || !mutable && t==format!("{slot} is passed to {name} by shared reference. {name} may read it")
         }
@@ -598,4 +623,63 @@ fn direct_format(m:&Mir,at:Loc,root:u32)->Option<()> {
     (borrow.operation=="ref" && source.mode=="shared" && source.local==root && source.path=="_"
         && !m.steps.range(start..at).any(|(_,s)|s.defs.contains(&root)
            || s.operands.iter().any(|(l,k,_)| *l==root && k=="Move"))).then_some(())
+}
+
+fn permission<'a>(
+    g: &Graph<'_>,
+    c: &'a Claim,
+    obs: &[Obs],
+    r: &surface::Record,
+    slot: &str,
+    query: &Query,
+) -> Option<&'a str> {
+    let [o] = obs else { return None };
+    let Flow::PassedByRef { mutable, callee, arg } = query.flow else {
+        return None;
+    };
+    let m = &g.b.mir;
+    let root = query.root;
+    if !r.qualifier.is_empty()
+        || o.start.at != callee
+        || o.start.via.is_some()
+        || !m.bindings.contains_key(&root)
+        || m.exposed.contains_key(&root)
+    {
+        return None;
+    }
+    let step = m.steps.get(&callee)?;
+    let name = step.operation.strip_prefix("call:")?.rsplit("::").next()?;
+    let (kind, access) = if mutable {
+        ("mutable", "read or write")
+    } else {
+        ("shared", "read")
+    };
+    let first = c.subject.antecedent.as_deref()?.strip_suffix('.')?;
+    if r.text == format!("{name} may {access} through it") {
+        return (arg == Some(0) && borrowing::receiver(g, callee, root, mutable, slot, first).is_some())
+            .then_some(first);
+    }
+    let main = format!("{slot} is passed to {name} by {kind} reference");
+    let receiver = arg == Some(0) && step.method && first == format!("{main} (as self, implicitly borrowed)");
+    if !(first == main || receiver) || r.text != format!("{name} may {access} it") {
+        return None;
+    }
+    let subject = step.inputs.iter().any(|input| {
+        input.path == "_"
+            && input.ty == if mutable { "mut" } else { "shared" }
+            && arg.is_none_or(|n| n == input.index)
+            && m.derived.iter().any(|&(local, at)| {
+                if input.local != local || at.0 != callee.0 || at >= callee {
+                    return false;
+                }
+                let def = &m.steps[&at];
+                // Receiver reservations confer the method's permission
+                // at the call, not during argument evaluation.
+                (def.direct_ref || receiver && mutable)
+                    && def.operation == "ref"
+                    && matches!(def.inputs.as_slice(), [source] if source.local == root && source.path == "_"
+                        && source.mode == if mutable {"mut"} else {"shared"})
+            })
+    });
+    subject.then_some(first)
 }

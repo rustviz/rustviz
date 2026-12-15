@@ -7,8 +7,12 @@ pub struct Mir {
     pub names: BTreeMap<u32, String>,
     pub guards: BTreeSet<u32>,
     pub tied: BTreeSet<(u32, String)>,
+    pub bindings: BTreeMap<u32, Binding>,
+    pub components: BTreeMap<(u32, Vec<usize>), (String, bool, bool)>,
     pub mutable: BTreeSet<u32>,
     pub ref_types: BTreeMap<u32, String>,
+    pub input_refs: BTreeSet<u32>,
+    pub targets: BTreeMap<u32, bool>,
     pub resource: BTreeSet<u32>,
     pub refs: BTreeSet<u32>,
     pub derived: BTreeSet<(u32, Loc)>,
@@ -17,6 +21,13 @@ pub struct Mir {
     pub bools: BTreeSet<u32>,
     pub imaginary: BTreeMap<u32, u32>,
     pub steps: BTreeMap<Loc, Step>,
+}
+
+#[derive(Debug)]
+pub struct Binding {
+    pub mutable: bool,
+    pub copy: bool,
+    pub resource: bool,
 }
 
 #[derive(Debug)]
@@ -31,11 +42,14 @@ pub struct Input {
 #[derive(Debug, Default)]
 pub struct Step {
     pub format_macro: Option<String>,
+    pub direct_ref: bool,
     pub slice_iter: bool,
     pub iterator_next: bool,
     pub method: bool,
     pub local_call: Option<u32>,
     pub string_deref: bool,
+    pub constructor: Option<String>,
+    pub vec_macro: bool,
     pub into_iter: Option<u32>,
     pub result_iter: bool,
     pub ignores_input: bool,
@@ -88,6 +102,20 @@ impl Mir {
             "TIED" => {
                 self.tied.insert((a, rest(f)));
             }
+            "COMPONENT" => {
+                let resource = f.next() == Some("1");
+                let path = f.next().unwrap().split('.').skip(1).map(|i| i.parse().unwrap()).collect();
+                self.components.insert((a, path), (rest(f), b != 0, resource));
+            }
+            "BIND" => {
+                self.bindings.insert(a, Binding {
+                    mutable: b != 0,
+                    copy: f.next() == Some("1"),
+                    resource: f.next() == Some("1"),
+                });
+            }
+            "INPUT_REF" => { self.input_refs.insert(a); }
+            "TARGET" => { self.targets.insert(a, b != 0); }
             "REF" => {
                 if b != 0 {
                     self.mutable.insert(a);
@@ -124,8 +152,11 @@ impl Mir {
                     "NEXT" => s.iterator_next = true,
                     "SLICE" => s.slice_iter = true,
                     "LOCAL" => s.local_call = Some(num(f.next().unwrap())),
+                    "VEC_MACRO" => s.vec_macro = true,
+                    "CONSTRUCTOR" => s.constructor = Some(rest(f)),
                     "STRING_DEREF" => s.string_deref = true,
                     "METHOD" => s.method = true,
+                    "DIRECT_REF" => s.direct_ref = true,
                     "FORMAT" => s.format_macro = Some(rest(f)),
                     "ITER" => {
                         s.into_iter = Some(num(f.next().unwrap()));

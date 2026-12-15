@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct Identity {
+    // A distinct root, installed by the ABI rather than a Ref rvalue.
+    pub(crate) inputs: BTreeSet<Local>,
     pub(crate) origins: BTreeMap<Local, BTreeSet<Location>>,
     pub(crate) reads: BTreeMap<(Local, Vec<usize>, Location), BTreeSet<Location>>,
     pub(crate) calls: BTreeMap<Local, String>,
@@ -351,6 +353,11 @@ impl Identity {
         for (local, d) in b.local_decls.iter_enumerated() {
             if !d.ty.is_ref() {
                 continue;
+            }
+            if local.index() > 0 && local.index() <= b.arg_count && !defs.writes.contains_key(&local)
+                && !defs.blocked.contains(&local) && !aliases.at.contains_key(&local)
+            {
+                out.inputs.insert(local);
             }
             if defs.writes.get(&local).is_none_or(|w| w.len() != 1) {
                 out.calls.remove(&local);

@@ -313,6 +313,10 @@ fn issue(g: &Graph<'_>, c: &Claim, at: Loc, t: &str, slot: &str, arrow: bool) ->
                 return None;
             }
         }
+    } else if local == arg.local && arg.path == "_*" {
+        let call = g.edges[&at.0].0;
+        if receiver(g, call, local, mutable, slot, t)? != at { return None; }
+        proof.push_str(&format!(" -> {} {}", fmt(call), m.steps[&call].stmt));
     } else if local == arg.local && arg.path == "_" {
         // A call annotation must identify the same issued operand.
         // For a two-phase receiver this asserts passage at activation,
@@ -471,6 +475,14 @@ pub(super) fn judge(
     let at = o.start.at;
     let m = &g.b.mir;
     let l = c.subject.binding;
+    if c.template == "borrow.issue" && g.valid(o) && o.start.phase == Phase::At && o.start.via.is_none()
+        && c.marks == [format!("Operand({})", fmt(at))] && r.qualifier.is_empty()
+        && c.stated.force == "Universal" && c.subject.issue.as_deref() == Some(&fmt(at))
+    {
+        if let Some(proof) = field_issue(g, c, r, at, slot) {
+            return Pass(proof);
+        }
+    }
     if (named(m, l) != Some(slot) && !(l <= m.args && slot == format!("(parameter {l})")))
         || !g.valid(o)
         || o.start.phase != Phase::At
@@ -535,4 +547,102 @@ pub(super) fn judge(
         _ => (),
     }
     Skip("no matching borrow operand")
+}
+
+// A call can be drawn at both the reborrow and the method. They must
+// describe the same self argument. Follow the *actual* first operand
+// back to its unique reborrow of the data behind this binding.
+pub(super) fn receiver(g: &Graph<'_>, call: Loc, local: u32, mutable: bool, slot: &str, t: &str) -> Option<Loc> {
+    let m = &g.b.mir;
+    let step = m.steps.get(&call)?;
+    let receiver = step.inputs.first()?;
+    if !step.method
+        || receiver.index != 0
+        || receiver.path != "_"
+        || receiver.ty != if mutable { "mut" } else { "shared" }
+        || !m.refs.contains(&local)
+        || !m.bindings.contains_key(&local)
+        || m.exposed.contains_key(&local)
+        || m.exposed.contains_key(&receiver.local)
+        || named(m, local)? != slot
+    {
+        return None;
+    }
+    let name = step.operation.strip_prefix("call:")?.rsplit("::").next()?;
+    let (kind, access) = if mutable {
+        ("mutable", "read or write")
+    } else {
+        ("shared", "read")
+    };
+    let main = format!("A {kind} reference through {slot} is passed to {name} (as self)");
+    if t != main && t != format!("{main}. {name} may {access} through it") {
+        return None;
+    }
+    for (&at, def) in m.steps.range((call.0, 0)..call).rev() {
+        if def.defs.contains(&local)
+            || m.indirect.contains(&at)
+            || def
+                .operands
+                .iter()
+                .any(|(v, k, _)| (*v == local || *v == receiver.local) && matches!(k.as_str(), "Move" | "Drop"))
+        {
+            return None;
+        }
+        if def.defs.contains(&receiver.local) {
+            let [source] = def.inputs.as_slice() else { return None };
+            return (operand(def, "Store") == Some(receiver.local)
+                && def.operation == "ref"
+                && source.mode == if mutable { "mut" } else { "shared" }
+                && source.local == local
+                && source.path == "_*"
+                && m.derived.contains(&(receiver.local, at))
+                && fam1::reaches(g, 0, call.0, None))
+            .then_some(at);
+        }
+    }
+    None
+}
+
+// A user field can be the actual lender of a named reference or
+// the operand being formatted. Match its full compiler projection,
+// the exact loan issued at this dot or arrow and its destination.
+fn field_issue(g: &Graph<'_>, c: &Claim, r: &surface::Record, at: Loc, slot: &str) -> Option<String> {
+    let m = &g.b.mir;
+    let s = &m.steps[&at];
+    let [arg] = s.inputs.as_slice() else { return None };
+    if !s.direct_ref || s.operation != "ref" || !arg.path.starts_with("_.") {
+        return None;
+    }
+    let dst = operand(s, "Store")?;
+    let root = arg.local;
+    let name = binding::place_name(m, root, &arg.path)?;
+    let k = c.subject.loan?;
+    let loan = g.b.borrows.get(&k)?;
+    if !g.b.issued.contains(&(k, at))
+        || loan.at != at
+        || loan.base != Some(root)
+        || !m.derived.contains(&(dst, at))
+        || !fam1::reaches(g, 0, at.0, None)
+    {
+        return None;
+    }
+    let t = r.text.strip_suffix('.').unwrap_or(&r.text);
+    let l = c.subject.binding;
+    if l == root && name == slot && r.kind == "dot" && arg.mode == "shared" {
+        let call = borrow_call(g, at, l, dst, false, slot, t)?;
+        let (issue, proof) = binding::format_argument(g, call, l, slot, t, true)?;
+        return (issue == at).then_some(proof);
+    }
+    let holder = binding::place_name(m, dst, "_")?;
+    let (adjective, kind) = match arg.mode.as_str() {
+        "shared" => ("Immutable", "shared"),
+        "mut" => ("Mutable", "mutable"),
+        _ => return None,
+    };
+    let matches = match r.kind.as_str() {
+        "arrow" => l == root && name == slot && t == format!("{adjective} borrow from {name} to {holder}"),
+        "dot" => l == dst && holder == slot && t == format!("{holder} is a {kind} reference to {name}"),
+        _ => false,
+    };
+    matches.then(|| format!("bw{k} {} {}", fmt(at), s.stmt))
 }

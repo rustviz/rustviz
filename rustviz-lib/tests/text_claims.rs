@@ -1127,3 +1127,221 @@ fn cov2_staged_field() {
             && r["claims"][0]["oracle"] == "pass"));
     }
 }
+
+// The independent driver probes (common/text_claims/pins.rs) test both
+// polarities. These pins also require the installed renderer to preserve
+// the right identity through composition into the final carrier.
+fn binding_pin(template: &str, carrier: &str, words: &str, local: u32, fields: &[usize]) {
+    let rv = render(include_str!("fixtures/text_claims/cov3/render.rs"), true, false, false);
+    let records = rv["facts"]["text_claims"]["records"].as_array().unwrap();
+    assert!(
+        records.iter().any(|r| {
+            r["kind"] == carrier
+                && r["text"] == words
+                && r["claims"].as_array().unwrap().iter().any(|c| {
+                    c["template"] == template
+                        && c["oracle"] == "pass"
+                        && c["subject"]["binding"] == local
+                        && (fields.is_empty() || c["subject"]["fields"] == serde_json::json!(fields))
+                })
+        }),
+        "{template} {carrier} {words}"
+    );
+}
+
+#[test]
+fn cov3_declaration() {
+    binding_pin("binding.declaration", "header", "count, mutable", 1, &[]);
+}
+
+#[test]
+fn cov3_argument() {
+    binding_pin("binding.argument", "arrow", "data acquires ownership from the caller", 2, &[]);
+}
+
+#[test]
+fn cov3_install() {
+    binding_pin("binding.install", "dot", "source receives the value returned by String::from.", 3, &[]);
+}
+
+#[test]
+fn cov3_holds() {
+    binding_pin("binding.holds", "line", "number holds a copyable value", 4, &[]);
+}
+
+#[test]
+fn cov3_field() {
+    binding_pin("binding.holds", "line", "packet.text is the owner of the resource", 5, &[0]);
+}
+
+#[test]
+fn cov3_format() {
+    binding_pin("binding.format", "dot", "A shared reference to number is passed to println!.", 4, &[]);
+}
+
+#[test]
+fn cov3_drop() {
+    binding_pin("binding.drop", "dot", "source goes out of scope. Its resource is dropped.", 3, &[]);
+}
+
+#[test]
+fn cov3_join() {
+    // The assignment arms reborrow s2. The move in the other arm consumes s.
+    let rv = render(include_str!("../../rustviz-plugin/tests/alias_d_tie.rs"), true, false, false);
+    assert!(claims(&rv).any(|c| c["template"] == "binding.join"
+        && c["subject"]["binding"] == 2
+        && c["function"] == "main"
+        && c["oracle"] == "pass"
+        && c["witness"] == "Point(Before(bb19[0]))"));
+}
+
+#[test]
+fn cov3_ref_bracket() {
+    binding_pin(
+        "binding.bracket",
+        "bracket",
+        "view holds an immutable reference. view is a shared reference to source",
+        8,
+        &[],
+    );
+}
+
+#[test]
+fn cov3_read() {
+    binding_pin(
+        "binding.holds",
+        "line",
+        "view holds an immutable reference; it can read the borrowed resource. view is a shared reference to source",
+        8,
+        &[],
+    );
+}
+
+#[test]
+fn cov3_lent() {
+    binding_pin(
+        "binding.lent",
+        "line",
+        "source's resource is being shared by one or more variables. view holds a shared borrow",
+        3,
+        &[],
+    );
+}
+
+#[test]
+fn cov3_transfer() {
+    binding_pin("binding.install", "dot", "Copy from count to number.", 4, &[]);
+}
+
+#[test]
+fn cov3_receiver() {
+    let rv = render(include_str!("fixtures/text_claims/cov3/receiver.rs"), true, false, false);
+    for (template, cut) in [
+        ("borrow.issue", "Point(At(bb1[4]))"),
+        ("flow.passed", "Point(At(bb0[3]))"),
+    ] {
+        assert!(
+            claims(&rv).any(|c| c["function"] == "show"
+                && c["subject"]["binding"] == 1
+                && c["witness"] == cut
+                && c["template"] == template
+                && c["oracle"] == "pass"),
+            "{template}"
+        );
+    }
+}
+
+#[test]
+fn cov3_field_drop() {
+    binding_pin(
+        "binding.drop",
+        "dot",
+        "packet.text goes out of scope. Its resource is dropped as part of packet.",
+        5,
+        &[0],
+    );
+}
+
+#[test]
+fn cov3_field_scope() {
+    binding_pin("binding.scope", "dot", "packet.count goes out of scope", 5, &[1]);
+}
+
+#[test]
+fn cov3_last() {
+    binding_pin("binding.last", "dot", "This is the last use of this reference in view on this path.", 8, &[]);
+}
+
+#[test]
+fn cov3_constructor() {
+    binding_pin("binding.install", "dot", "cell receives the value returned by RefCell::new.", 87, &[]);
+}
+
+#[test]
+fn cov3_vec() {
+    binding_pin("binding.install", "dot", "values receives the value created by vec!.", 80, &[]);
+    binding_pin("binding.install", "dot", "repeated receives the value created by vec!.", 85, &[]);
+}
+
+#[test]
+fn cov3_write() {
+    binding_pin("binding.holds", "line",
+        "word holds a mutable reference; it can read and write the borrowed value. word is a mutable reference to the caller's value (initially *word)", 1, &[]);
+}
+
+#[test]
+fn cov3_access() {
+    binding_pin("flow.access", "call", "inspect may read it", 1, &[]);
+    binding_pin("flow.access", "call", "adjust may read or write it", 1, &[]);
+}
+
+#[test]
+fn cov3_field_borrow() {
+    binding_pin("borrow.issue", "arrow", "Mutable borrow from packet.text to writer", 5, &[]);
+    binding_pin("borrow.issue", "dot", "writer is a mutable reference to packet.text.", 199, &[]);
+    binding_pin("borrow.issue", "arrow", "Immutable borrow from packet.text to focus", 5, &[]);
+    binding_pin("borrow.issue", "dot", "focus is a shared reference to packet.text.", 172, &[]);
+}
+
+#[test]
+fn cov3_field_copy() {
+    binding_pin(
+        "binding.bracket",
+        "bracket",
+        "duplicate holds an immutable reference. duplicate is a shared reference to packet.text",
+        173,
+        &[],
+    );
+}
+
+#[test]
+fn cov3_field_format() {
+    binding_pin("binding.format", "dot", "A shared reference to packet.text is passed to println!.", 5, &[]);
+    let text =
+        "println! borrows packet.text for formatting through an implicit shared reference, so packet.text isn't moved";
+    binding_pin("borrow.issue", "dot", &format!("{text}."), 5, &[]);
+    binding_pin("flow.passed", "call", text, 5, &[]);
+}
+
+#[test]
+fn cov3_field_lent() {
+    binding_pin(
+        "binding.lent",
+        "line",
+        "packet.text's resource is being shared by one or more variables. focus holds a shared borrow",
+        5,
+        &[0],
+    );
+}
+
+#[test]
+fn cov3_field_transfer() {
+    binding_pin("binding.install", "dot", "Copy from packet.count to part.", 221, &[]);
+    binding_pin("binding.install", "dot", "Move from separate.text to extracted.", 225, &[]);
+}
+
+#[test]
+fn cov3_method_access() {
+    binding_pin("flow.access", "call", "len may read it", 3, &[]);
+    binding_pin("flow.access", "call", "len may read through it", 173, &[]);
+}

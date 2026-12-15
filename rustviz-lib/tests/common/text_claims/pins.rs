@@ -1299,3 +1299,518 @@ fn identity_rejects_unproved_reads() {
         }
     }
 }
+
+// Read the claims as if a producer had asserted them with full support.
+// The compiler driver has to reject the false variants on its own.
+
+#[test]
+fn cov3_binding_controls() {
+    for (case, src) in [
+        ("alias", include_str!("../../fixtures/text_claims/cov3/alias.rs")),
+        ("branch", include_str!("../../fixtures/text_claims/cov3/branch.rs")),
+        ("call", include_str!("../../fixtures/text_claims/cov3/call.rs")),
+        ("closure", include_str!("../../fixtures/text_claims/cov3/closure.rs")),
+        ("loop", include_str!("../../fixtures/text_claims/cov3/loop.rs")),
+        ("replace", include_str!("../../fixtures/text_claims/cov3/replace.rs")),
+    ] {
+        let bodies = holders::nll_bodies(src).unwrap();
+        for function in ["example", "references"] {
+            let b = bodies.iter().find(|b| b.mir.function == function).unwrap();
+            let m = &b.mir;
+            let graph = paths::Graph::new(b, &bodies);
+            let probe = |pred: &str, l: u32, at: Loc, end: Option<Loc>, words: &str, yes: bool| {
+                let (kind, phase) = match pred {
+                    "Arrow" => ("arrow", "At"),
+                    "Declaration" => ("header", "Before"),
+                    "Argument" | "Join" => ("dot", "Before"),
+                    "Install" => ("dot", "AfterNormal"),
+                    "Format" | "Drop" | "Issue" | "Scope" | "Last" => ("dot", "At"),
+                    "Access" | "AccessMut" | "Receiver" | "ReceiverMut" => ("call", "At"),
+                    "Holds" | "Lent" => ("line", "AfterNormal"),
+                    "Bracket" if at == (0, 0) => ("bracket", "Before"),
+                    "Bracket" => ("bracket", "AfterNormal"),
+                    _ => unreachable!(),
+                };
+                let tpl = match pred {
+                    "Receiver" | "ReceiverMut" => String::from("flow.passed"),
+                    "Access" | "AccessMut" => String::from("flow.access"),
+                    "Arrow" | "Issue" => String::from("borrow.issue"),
+                    _ => format!("binding.{}", pred.to_lowercase()),
+                };
+                let loc = |(bb, i)| format!("bb{bb}[{i}]");
+                let pt = loc(at);
+                let start = format!("{phase}({pt})");
+                let (field, suffix) = match words.split_whitespace().next().unwrap() {
+                    "packet.text" | "packet.text's" | "split.text" => (vec![0], ".text"),
+                    "packet.meta.0" => (vec![1, 0], ".meta.0"),
+                    "packet.meta.1" => (vec![1, 1], ".meta.1"),
+                    _ => (vec![], ""),
+                };
+                let suffix = if words.contains(" packet.text ") {
+                    ".text"
+                } else if words.contains(" packet.meta.0 ") {
+                    ".meta.0"
+                } else {
+                    suffix
+                };
+                let slot = format!("{}{suffix}", m.names[&l]);
+                let mut v = record(m.id.unwrap(), function, l, &slot, &pt, "yes");
+                v["carriers"] = json!({(kind):1});
+                let r = &mut v["records"][0];
+                r["kind"] = json!(kind);
+                r["text"] = json!(words);
+                r["range"] = json!([0, words.len()]);
+                let c = &mut r["claims"][0];
+                c["subject"]["fields"] = json!(field);
+                if pred == "Lent" {
+                    c["subject"]["issue"] = json!(pt);
+                }
+                c["audit"] = json!("unassessed");
+                c["selected"] = json!([]);
+                c["support"]["atoms"] = json!([]);
+                c["support"]["yes"] = json!([]);
+                c["evidence"] = json!([]);
+                c["family"] = json!("State");
+                c["predicate"] = json!(format!("State({pred})"));
+                if pred == "Last" {
+                    c["family"] = json!("Borrow");
+                    c["predicate"] = json!("Borrow(LastUse)");
+                    if let Some(issue) = end {
+                        c["subject"]["issue"] = json!(loc(issue));
+                    }
+                }
+                if matches!(pred, "Issue" | "Arrow") {
+                    c["family"] = json!("Borrow");
+                    c["predicate"] = json!("Borrow(Issue)");
+                    c["subject"]["issue"] = json!(pt);
+                    c["subject"]["loan"] = json!(b.issued.iter().find(|(_, p)| *p == at).map(|(k, _)| k));
+                }
+                if matches!(pred, "Access" | "AccessMut" | "Receiver" | "ReceiverMut") {
+                    let mutable = pred.ends_with("Mut");
+                    c["family"] = json!("Transfer");
+                    c["predicate"] =
+                        json!(format!("Transfer(PassedByRef {{ mutable: {mutable}, callee: {pt}, arg: Some(0) }})"));
+                    c["subject"]["flow"] = json!({"PassedByRef":{"mutable":mutable,"callee":at,"arg":0}});
+                }
+                if pred == "Format" {
+                    c["family"] = json!("Transfer");
+                    c["predicate"] = json!("Transfer(Format)");
+                }
+                if matches!(pred, "Drop" | "Scope") {
+                    c["family"] = json!("Drop");
+                    let kind = if pred == "Scope" {
+                        "ScopeEnd"
+                    } else if field.is_empty() {
+                        "Whole"
+                    } else {
+                        "Field"
+                    };
+                    c["predicate"] = json!(format!("Drop({kind})"));
+                }
+                c["template"] = json!(tpl);
+                c["witness"] = json!(format!("Point({start})"));
+                c["marks"] = json!([format!("Operand({pt})")]);
+                if matches!(pred, "Holds" | "Lent" | "Bracket" | "Declaration" | "Join") {
+                    c["kind"] = json!("State");
+                }
+                if matches!(pred, "Holds" | "Lent" | "Bracket") {
+                    c["marks"] = json!(["Stroke { lane: LaneId(0), from: SiteId(1), to: SiteId(2) }"]);
+                    if let Some(stop) = end {
+                        c["window"] = json!("Throughout");
+                        c["witness"] = json!(format!(
+                            "DrawnSpan {{ from: {start}, to: [Before({})], avoid: [], arms: [] }}",
+                            loc(stop)
+                        ));
+                    }
+                }
+                let svg = panel(&v).replace("kind=\"dot\"", &format!("kind=\"{kind}\""));
+                if pred.starts_with("Access") {
+                    let (first, second) = words.split_once(". ").unwrap();
+                    let before = format!("{first}.");
+                    let record = &mut v["records"][0];
+                    record["text"] = json!(second);
+                    record["range"] = json!([before.len() + 1, words.len()]);
+                    record["clause"] = json!(1);
+                    record["claims"][0]["subject"]["antecedent"] = json!(before);
+                    let mut lead = record.clone();
+                    lead["text"] = json!(before);
+                    lead["range"] = json!([0, before.len()]);
+                    lead["clause"] = json!(0);
+                    lead["claims"] = json!([]);
+                    lead["slots"] = json!([]);
+                    v["unbound"] = json!({"call":1});
+                    v["records"].as_array_mut().unwrap().insert(0, lead);
+                    let bad = svg.replace("is passed", "IS passed");
+                    assert!(surface::visit(&v, ["<svg/>", &bad], |_| Ok(())).is_err());
+                }
+                // Replay the surface check using one independent compiler
+                // graph for the positive and negative controls of this body.
+                let mut checked = false;
+                surface::visit(&v, ["<svg/>", &svg], |r| {
+                    if r.claims.is_empty() {
+                        return Ok(());
+                    }
+                    let [c] = r.claims.as_slice() else { panic!("one claim") };
+                    let [slot] = r.slots.as_deref().unwrap() else {
+                        panic!("one subject")
+                    };
+                    let obs = witness::parse(&c.witness).unwrap();
+                    c.validate(&obs, &r.kind)?;
+                    let verdict = evaluate(&graph, c, &obs, &r, &slot.text);
+                    let pass = matches!(verdict, Verdict::Pass(_));
+                    eprintln!("{case} {pred} _{l} {pt} {} -> {end:?} | {words} => {pass}", m.steps[&at].stmt);
+                    assert_eq!(pass, yes, "{case} {pred} {words}");
+                    checked = true;
+                    Ok(())
+                })
+                .unwrap();
+                assert!(checked);
+            };
+            if function == "references" {
+                let local = |name: &str| *m.names.iter().find(|(_, s)| *s == name).unwrap().0;
+                let assigned = |l| {
+                    *m.steps
+                        .iter()
+                        .find(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == l))
+                        .unwrap()
+                        .0
+                };
+                let root = local("view");
+                let at = assigned(root);
+                let read = Some(assigned(local("size")));
+                let late = Some(assigned(local("stale")));
+                let direct = "view holds an immutable reference; it can read the borrowed resource. view is a shared reference to word";
+                probe("Holds", root, at, read, direct, true);
+                probe("Holds", root, at, late, direct, false);
+                probe("Holds", root, at, read, &direct.replace("word", "backup"), false);
+                probe(
+                    "Bracket",
+                    root,
+                    at,
+                    read,
+                    "view holds an immutable reference. view is a shared reference to word",
+                    true,
+                );
+                probe(
+                    "Bracket",
+                    root,
+                    at,
+                    late,
+                    "view holds an immutable reference. view is a shared reference to word",
+                    false,
+                );
+                let len = read.unwrap();
+                let push = *m.steps.iter().find(|(_, s)| s.operation.ends_with("::push")).unwrap().0;
+                let reborrow = |at| {
+                    let receiver = m.steps[&at].inputs[0].local;
+                    *m.steps
+                        .range((at.0, 0)..at)
+                        .rev()
+                        .find(|(_, s)| s.defs.contains(&receiver))
+                        .unwrap()
+                        .0
+                };
+                let shared_call =
+                    "A shared reference through view is passed to len (as self). len may read through it.";
+                let mut_call = "A mutable reference through editor is passed to push (as self). push may read or write through it.";
+                let editor = local("editor");
+                for (pred, point) in [("Issue", reborrow(len)), ("Receiver", len)] {
+                    probe(pred, root, point, None, shared_call, true);
+                    probe(pred, editor, point, None, &shared_call.replace("view", "editor"), false);
+                    probe(pred, root, point, None, &shared_call.replace("read", "read or write"), false);
+                    probe(pred, root, point, None, &shared_call.replace("len", "clear"), false);
+                }
+                for (pred, point) in [("Issue", reborrow(push)), ("ReceiverMut", push)] {
+                    probe(pred, editor, point, None, mut_call, true);
+                    probe(pred, root, point, None, &mut_call.replace("editor", "view"), false);
+                    probe(pred, editor, point, None, &mut_call.replace("mutable", "shared"), false);
+                }
+                let last = "This is the last use of this reference in view on this path.";
+                probe("Last", root, reborrow(len), Some(at), last, true);
+                probe("Last", root, reborrow(len), None, last, false);
+                probe("Last", root, reborrow(len), Some(at), &last.replace("reference", "value"), false);
+                probe("Last", root, len, Some(at), last, false);
+                probe("Last", editor, reborrow(push), Some(assigned(editor)), &last.replace("view", "editor"), false);
+                let word = local("word");
+                let clear = *m
+                    .steps
+                    .iter()
+                    .find(|(_, s)| s.operation.ends_with("::clear"))
+                    .unwrap()
+                    .0;
+                let initial = assigned(local("initial"));
+                let shared =
+                    "word is passed to len by shared reference (as self, implicitly borrowed). len may read it";
+                let unique = "word is passed to clear by mutable reference (as self, implicitly borrowed). clear may read or write it";
+                probe("Access", word, initial, None, shared, true);
+                probe("Access", word, initial, None, &shared.replace("may read", "may read or write"), false);
+                probe("AccessMut", word, clear, None, unique, true);
+                probe("AccessMut", word, clear, None, &unique.replace("mutable", "shared"), false);
+                probe("Access", root, len, None, shared_call.trim_end_matches('.'), true);
+                probe("Access", root, len, None, &shared_call.replace("read through it.", "read it"), false);
+                probe("AccessMut", editor, push, None, mut_call.trim_end_matches('.'), true);
+                probe("AccessMut", editor, push, None, &mut_call.replace("push may", "len may"), false);
+                let shared = "word's resource is being shared by one or more variables. view holds a shared borrow";
+                probe("Lent", word, at, read, shared, true);
+                probe("Lent", word, at, late, shared, false);
+                probe("Lent", word, at, read, &shared.replace("view", "editor"), false);
+                let edit = assigned(local("editor"));
+                let length = Some(assigned(local("length")));
+                let title = "editor holds a mutable reference; it can read and write the borrowed resource. editor is a mutable reference to word";
+                probe("Holds", editor, edit, Some(reborrow(length.unwrap())), title, true);
+                probe("Holds", editor, edit, length, title, false);
+                probe("Holds", editor, edit, Some(push), title, false);
+                probe("Holds", editor, edit, Some(reborrow(length.unwrap())), &title.replace("word", "backup"), false);
+                let exclusive =
+                    "word's resource is mutably borrowed by editor; word can't be used until the borrow ends";
+                probe("Lent", word, edit, length, exclusive, true);
+                probe("Lent", word, edit, late, exclusive, false);
+                probe("Lent", word, at, read, exclusive, false);
+                let entry = (0, 0);
+                let exit = Some(*m.steps.iter().find(|(_, s)| s.flag == "return").unwrap().0);
+                probe("Bracket", 1, entry, exit, "incoming holds an immutable reference. incoming is a shared reference to the caller's value (initially *incoming)", true);
+                probe("Bracket", 2, entry, exit, "changed holds an immutable reference. changed is a shared reference to the caller's value (initially *changed)", false);
+                probe("Bracket", 3, entry, exit, "exclusive holds a mutable reference. exclusive is a mutable reference to the caller's value (initially *exclusive)", true);
+                probe("Bracket", 3, entry, exit, "exclusive holds an immutable reference. exclusive is a shared reference to the caller's value (initially *exclusive)", false);
+                continue;
+            }
+            // _1 and _2 are by-value arguments. _3 is a mutable u32, _4 a
+            // String installed only if From::from returns. Use the whole span
+            // across each program's updates and a second one beyond storage death.
+            let entry = (0, 0);
+            let store = (0, 1);
+            let call = (0, 4);
+            let find = |stmt: &str| *m.steps.iter().find(|(_, s)| s.stmt == stmt).unwrap().0;
+            let dead = find("StorageDead(_3);");
+            let exit = find("return;");
+            probe("Declaration", 3, entry, None, "slot, mutable", true);
+            probe("Declaration", 3, entry, None, "slot, immutable", false);
+            probe("Declaration", 4, entry, None, "owned, immutable", true);
+            probe("Argument", 1, entry, None, "count is a copy of the caller's value", true);
+            probe("Argument", 2, entry, None, "data acquires ownership from the caller", true);
+            probe("Argument", 2, entry, None, "data is a copy of the caller's value", false);
+            probe("Argument", 3, entry, None, "slot is a copy of the caller's value", false);
+            probe("Install", 3, store, None, "slot is bound to a copyable value", true);
+            probe("Install", 4, call, None, "owned acquires ownership of a resource", true);
+            probe("Install", 4, call, None, "owned is bound to a copyable value", false);
+            probe("Install", 4, call, None, "owned receives the value returned by String::from", true);
+            probe("Install", 4, call, None, "owned receives the value returned by String::new", false);
+            probe("Install", 3, store, None, "slot receives the value returned by String::from", false);
+            let drop_at = |l| {
+                *m.steps
+                    .iter()
+                    .find(|(_, s)| s.operands.iter().any(|(v, k, _)| *v == l && k == "Drop"))
+                    .unwrap()
+                    .0
+            };
+            probe("Drop", 4, drop_at(4), None, "owned goes out of scope. Its resource is dropped.", true);
+            // Pre-elaboration MIR still contains Drop(_2) in the branch
+            // case. On the arm moving data to other it will not run.
+            probe("Drop", 2, drop_at(2), None, "data goes out of scope. Its resource is dropped.", case != "branch");
+            probe("Drop", 2, drop_at(4), None, "data goes out of scope. Its resource is dropped.", false);
+            probe("Drop", 4, call, None, "owned goes out of scope. Its resource is dropped.", false);
+            probe("Install", 4, store, None, "owned acquires ownership of a resource", false);
+            probe("Holds", 3, store, Some(dead), "slot holds a copyable value", true);
+            probe("Holds", 3, store, Some(exit), "slot holds a copyable value", false);
+            probe("Holds", 3, entry, None, "slot holds a copyable value", false);
+            probe("Holds", 4, call, None, "owned holds a copyable value", false);
+            let local = |name: &str| *m.names.iter().find(|(_, s)| *s == name).unwrap().0;
+            let installed = |l| {
+                *m.steps
+                    .iter()
+                    .find(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == l))
+                    .unwrap()
+                    .0
+            };
+            let direct = |name| {
+                *m.steps
+                    .iter()
+                    .find(|(_, s)| s.operation == format!("call:{name}"))
+                    .unwrap()
+                    .0
+            };
+            let inspect = direct("inspect");
+            let adjust = direct("adjust");
+            let read = "slot is passed to inspect by shared reference. inspect may read it";
+            let write = "slot is passed to adjust by mutable reference. adjust may read or write it";
+            probe("Access", 3, inspect, None, read, true);
+            probe("Access", 3, inspect, None, &read.replace("may read", "may read or write"), false);
+            probe("Access", 1, inspect, None, &read.replace("slot", "count"), false);
+            probe("AccessMut", 3, adjust, None, write, true);
+            probe("AccessMut", 3, adjust, None, &write.replace("adjust may", "inspect may"), false);
+            probe("AccessMut", 3, inspect, None, write, false);
+            let packet = local("packet");
+            let focus = local("focus");
+            let duplicate = local("duplicate");
+            let begin = installed(focus);
+            let writer = local("writer");
+            for (holder, adjective, kind) in [(focus, "Immutable", "shared"), (writer, "Mutable", "mutable")] {
+                let at = installed(holder);
+                let name = &m.names[&holder];
+                let arrow = format!("{adjective} borrow from packet.text to {name}");
+                let dot = format!("{name} is a {kind} reference to packet.text.");
+                probe("Arrow", packet, at, None, &arrow, true);
+                probe("Arrow", packet, at, None, &arrow.replace(".text", ".meta.0"), false);
+                probe("Arrow", packet, at, None, &arrow.replace(name, "duplicate"), false);
+                probe("Issue", holder, at, None, &dot, true);
+                probe("Issue", holder, at, None, &dot.replace(".text", ".meta.0"), false);
+            }
+            let copy = installed(duplicate);
+            let lent = "packet.text's resource is being shared by one or more variables. focus holds a shared borrow";
+            probe("Lent", packet, begin, Some(copy), lent, true);
+            probe("Lent", packet, begin, Some(copy), &lent.replace("focus", "duplicate"), false);
+            probe("Lent", packet, begin, Some(exit), lent, false);
+            let after = installed(local("result"));
+            let read = Some(installed(local("size")));
+            let title = "focus holds an immutable reference. focus is a shared reference to packet.text";
+            probe("Bracket", focus, begin, Some(copy), title, true);
+            probe("Bracket", focus, begin, Some(copy), &title.replace(".text", ".meta"), false);
+            let copied = title.replace("focus", "duplicate");
+            probe("Bracket", duplicate, copy, read, &copied, true);
+            probe("Bracket", duplicate, after, read, &copied, true);
+            probe("Bracket", duplicate, after, read, &copied.replace("packet.text", "owned"), false);
+            probe("Bracket", duplicate, begin, read, &copied, false);
+            probe("Bracket", duplicate, copy, Some(exit), &copied, false);
+            let split = local("split");
+            let empty = local("empty");
+            let moved = local("moved");
+            let moved_at = installed(moved);
+            probe("Install", 3, store, None, "Copy from count to slot.", true);
+            probe("Install", 3, store, None, "Move from count to slot.", false);
+            probe("Install", 3, store, None, "Copy from data to slot.", false);
+            probe("Install", moved, moved_at, None, "Move from original to moved.", true);
+            probe("Install", moved, moved_at, None, "Copy from original to moved.", false);
+            probe("Install", moved, moved_at, None, "Move from data to moved.", false);
+            for name in ["values", "repeated"] {
+                let v = local(name);
+                probe("Install", v, installed(v), None, &format!("{name} receives the value created by vec!."), true);
+                probe(
+                    "Install",
+                    v,
+                    installed(v),
+                    None,
+                    &format!("{name} receives the value returned by Vec::new"),
+                    false,
+                );
+            }
+            probe("Install", empty, installed(empty), None, "empty receives the value created by vec!.", false);
+            let cell = local("cell");
+            probe("Install", cell, installed(cell), None, "cell receives the value returned by RefCell::new", true);
+            probe("Install", cell, installed(cell), None, "cell receives the value returned by Cell::new", false);
+            let made = installed(packet);
+            let until = Some(drop_at(packet));
+            probe("Scope", 3, dead, None, "slot goes out of scope", true);
+            probe("Scope", 3, exit, None, "slot goes out of scope", false);
+            probe("Scope", 3, store, None, "slot goes out of scope", false);
+            probe("Scope", packet, drop_at(packet), None, "packet.meta.0 goes out of scope", true);
+            probe("Scope", packet, drop_at(4), None, "packet.meta.0 goes out of scope", false);
+            probe(
+                "Drop",
+                packet,
+                drop_at(packet),
+                None,
+                "packet.text goes out of scope. Its resource is dropped as part of packet.",
+                true,
+            );
+            probe(
+                "Drop",
+                packet,
+                drop_at(packet),
+                None,
+                "packet.text goes out of scope. Its resource is dropped as part of split.",
+                false,
+            );
+            probe(
+                "Drop",
+                packet,
+                drop_at(packet),
+                None,
+                "packet.meta.0 goes out of scope. Its resource is dropped as part of packet.",
+                false,
+            );
+            probe(
+                "Drop",
+                split,
+                drop_at(split),
+                None,
+                "split.text goes out of scope. Its resource is dropped as part of split.",
+                false,
+            );
+            probe("Install", packet, made, None, "packet receives the value returned by build", true);
+            probe("Install", packet, made, None, "packet receives the value returned by example", false);
+            probe("Install", empty, installed(empty), None, "empty receives the value returned by Vec::new", true);
+            probe("Install", empty, installed(empty), None, "empty receives the value returned by String::new", false);
+            probe("Install", packet, made, None, "packet.text acquires ownership of a resource", true);
+            probe("Install", packet, made, None, "packet.meta.1 acquires ownership of a resource", false);
+            probe("Holds", packet, made, until, "packet.text is the owner of the resource", true);
+            probe("Holds", packet, made, until, "packet.text holds a copyable value", false);
+            probe("Holds", packet, made, until, "packet.meta.0 holds a copyable value", true);
+            probe("Holds", packet, made, until, "packet.meta.1 is the owner of the resource", false);
+            let extracted = local("extracted");
+            let part = local("part");
+            let snapshot = installed(local("snapshot"));
+            let last = "This is the last use of this value in part on this path.";
+            probe("Last", part, snapshot, None, last, true);
+            probe("Last", part, installed(part), None, last, false);
+            probe("Last", part, snapshot, None, &last.replace("value", "reference"), false);
+            let joined = "On every path that reaches this point, duplicate holds a shared reference";
+            probe("Join", duplicate, after, None, joined, true);
+            probe("Join", duplicate, after, None, &joined.replace("shared", "mutable"), false);
+            probe("Join", duplicate, begin, None, joined, false);
+            let extract = installed(extracted);
+            probe("Install", extracted, extract, None, "Move from split.text to extracted.", true);
+            probe("Install", extracted, extract, None, "Copy from split.text to extracted.", false);
+            probe("Install", extracted, extract, None, "Move from split.meta.1 to extracted.", false);
+            probe("Install", part, installed(part), None, "Copy from split.meta.0 to part.", true);
+            probe("Install", part, installed(part), None, "Copy from split.meta.1 to part.", false);
+            probe("Holds", split, installed(split), Some(extract), "split.text is the owner of the resource", true);
+            probe("Holds", split, extract, None, "split.text is the owner of the resource", false);
+            probe("Holds", split, installed(split), Some(exit), "split.text is the owner of the resource", false);
+            probe("Join", 3, made, None, "On every path that reaches this point, slot holds a value", true);
+            probe("Join", 3, made, None, "On every path that reaches this point, slot holds a resource", false);
+            probe("Join", 3, exit, None, "On every path that reaches this point, slot holds a value", false);
+            probe(
+                "Join",
+                2,
+                made,
+                None,
+                "On every path that reaches this point, data holds a resource",
+                case != "branch",
+            );
+            let fmt: Vec<_> = m
+                .steps
+                .iter()
+                .filter_map(|(&at, s)| {
+                    (s.format_macro.as_deref() == Some("println")
+                        && s.operation.starts_with("call:core::fmt::rt::Argument::"))
+                    .then_some(at)
+                })
+                .collect();
+            assert_eq!(fmt.len(), 3);
+            let third = fmt[2];
+            let issued = *m
+                .steps
+                .range(..third)
+                .rev()
+                .find(|(_, s)| s.operation == "ref" && s.inputs[0].local == packet && s.inputs[0].path == "_.0")
+                .unwrap()
+                .0;
+            for (pred, at) in [("Issue", issued), ("Receiver", third), ("Format", third)] {
+                let title = if pred == "Format" {
+                    "A shared reference to packet.text is passed to println!."
+                } else {
+                    "println! borrows packet.text for formatting through an implicit shared reference, so packet.text isn't moved."
+                };
+                probe(pred, packet, at, None, title, true);
+                probe(pred, packet, at, None, &title.replace("packet.text", "packet.meta.0"), false);
+                probe(pred, packet, at, None, &title.replace("println!", "eprint!"), false);
+                probe(pred, packet, fmt[1], None, title, false);
+            }
+            probe("Format", 3, fmt[0], None, "A shared reference to slot is passed to println!.", true);
+            probe("Format", 4, fmt[1], None, "A shared reference to owned is passed to println!.", true);
+            probe("Format", 4, fmt[0], None, "A shared reference to owned is passed to println!.", false);
+            probe("Format", 3, fmt[0], None, "A shared reference to slot is passed to eprint!.", false);
+            probe("Format", 3, fmt[0], None, "A mutable reference to slot is passed to println!.", false);
+        }
+    }
+}

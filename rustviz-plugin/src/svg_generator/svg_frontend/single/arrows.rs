@@ -365,7 +365,15 @@ fn prepare_body_arrow_inputs<'b>(
         identity.boundary(&body.model, b);
         identity.origin("fn_entry");
         if contract.enabled() { identity.marks.push(contract::MarkHandle::Param { body: body.function.body.index.as_u32(), name: param.name().to_string() }.token()); }
-        identities.insert(id, identity.attrs(body.function.body.index.as_u32()));
+        let mut attrs = identity.attrs(body.function.body.index.as_u32());
+        if let [p] = body.model.sites.places[place.place_ix.0 as usize].typed.as_slice() {
+            if p.projection.is_empty() && !param.is_ref() {
+                use crate::svg_generator::svg_frontend::statement::Seg;
+                let token = text_claims::Binding::Argument.token(body, p.local, param.name());
+                text_claims::attach(&mut attrs, &[Seg { tokens: vec![token], ..Default::default() }]);
+            }
+        }
+        identities.insert(id, attrs);
         out.push((r, crate::svg_generator::data::GivenArrow::InitParam { param, id }));
     }
     if std::env::var_os("RV3_ARROWS_DUMP").is_some() {

@@ -49,7 +49,9 @@ pub(super) fn bind(tokens: &[String], facts: &CrateFacts, record: &mut Value, ne
         let text = record["text"].as_str().unwrap();
         match point {
             Point::Caller if !text.contains(" points to is ") => continue,
-            Point::Issue(_) if !text.contains("borrow") && !text.contains(" reference to ") => {
+            Point::Issue(_) if !text.contains("borrow") && !text.contains(" reference to ")
+                && !text.starts_with("A shared reference through ")
+                && !text.starts_with("A mutable reference through ") => {
                 continue;
             }
             _ => (),

@@ -16,6 +16,8 @@ use crate::facts::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod binding;
+pub(crate) use claims::stated::Binding;
 mod borrow;
 mod gate;
 pub(crate) use borrow::Point;
@@ -30,7 +32,7 @@ pub(super) fn attach(attrs: &mut String, segs: &[Seg]) {
         let mut ids = vec![];
         for t in s.tokens.iter().filter(|t| t.starts_with('@')) {
             if let Some(id) = t.strip_prefix("@lost:") {
-                if id.starts_with("@point:") {
+                if id.starts_with("@point:") || id.starts_with("@binding:") {
                     continue;
                 }
                 let data = serde_json::to_string(&(i, [id], "", "")).unwrap();
@@ -274,6 +276,7 @@ impl Inventory {
         let compute = claims::computed();
         let mut ordinal = 0;
         let mut next_point = u32::MAX;
+        let mut next_binding = u32::MAX / 2;
         for node in doc.descendants().filter(|n| n.is_element()) {
             let carrier = node.attribute("data-tooltip-text");
             let mut ids = vec![];
@@ -284,13 +287,18 @@ impl Inventory {
                 let kind = node.attribute("data-rv-kind").unwrap_or(node.tag_name().name());
                 *self.carriers.entry(kind.into()).or_default() += 1;
                 let mut segments = read_segs(node.attribute("data-rv-claim").unwrap_or(""));
+                // Later layout may append an explanation to a title.
+                // Check bare binding labels and states as whole ranges only.
+                if matches!(kind, "line" | "branch_line" | "header") {
+                    segments.retain(|s| !s.tokens.iter().any(|t| t.starts_with("@binding:")) || raw(&s.text) == text);
+                }
                 // The implicit whole-arrow range exists only when no
                 // other producer supplied a segmentation for the mark.
                 if segments.len() > 1 || kind != rv_attrs::ARROW {
                     segments.retain(|s| {
                         !s.text.is_empty()
                             || s.tokens.is_empty()
-                            || !s.tokens.iter().all(|t| t.starts_with("@point:"))
+                            || !s.tokens.iter().all(|t| t.starts_with("@point:") || t.starts_with("@binding:"))
                     });
                 }
                 if segments.is_empty() {
@@ -475,6 +483,7 @@ impl Inventory {
                     }
                     records.push(json!({"text":slice,"range":r,"rewrite":guard.map(|_|"guard_edge"),"template":guard.map(|_|"guard_edge"),"slots":slots,"qualifier":qualifier,"qualifier_range":qr,"claims":bound}));
                     borrow::bind(&seg.tokens, f, records.last_mut().unwrap(), &mut next_point);
+                    binding::bind(&seg.tokens, bodies, f, records.last_mut().unwrap(), &mut next_binding);
                 }
                 // Count surviving plain fragments beside an audited clause.
                 // Do not try to recover sentence boundaries from English.
@@ -485,6 +494,9 @@ impl Inventory {
                         records.push(json!({"text":&text[end..a],"range":[end,a],"claims":[],"fragment":true}));
                     }
                     end = end.max(b);
+                }
+                if kind == "call" {
+                    binding::access(&mut records, &text, &mut next_binding);
                 }
                 let attr = node.attribute_node("data-tooltip-text").unwrap().range_value();
                 let computed = (!replacements.is_empty())

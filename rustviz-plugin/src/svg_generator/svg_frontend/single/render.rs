@@ -322,6 +322,13 @@ fn render_timeline_column(rs: &mut RenderState<'_>, hash: u64, timeline: &crate:
         eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?} JSON {}", rap.name(), body.branches, body.loop_heads,
             serde_json::to_string(place).unwrap_or_else(|e| format!("unserializable: {e}")));
     }
+    if !rs.plan_only && body.claims.is_some() {
+        if let [p] = body.model.sites.places[place.place_ix.0 as usize].typed.as_slice() {
+            if p.projection.is_empty() {
+                rs.rctx.header_bindings.insert(hash, text_claims::Binding::Declaration.token(body, p.local, rap.name()));
+            }
+        }
+    }
     let mut cell_check: Option<contract::PendingCells> = None;
     if rs.rctx.contract.enabled() {
         use crate::facts::draw_model::cells;
@@ -1994,7 +2001,7 @@ fn attach_column_constructions_forks_and_folds(
         let entry = at.entry((leaves, join)).or_default();
         match join_site { Some(site) => entry.identity.site(site), None => entry.identity.origin("deferred_join") }
         if !entry.events.contains(&"branch_join") { entry.events.push("branch_join"); }
-        entry.add_line(line, None);
+        entry.add_line_meta(line, None, ctx.join_meta(body.model.branch_joins.get(*key).copied()));
         if entry.mark.is_none() { entry.mark = Some((true, (*key).clone())); }
     }
     // R2, R3 (lfD): a mark that only states what an early `return`
@@ -2648,9 +2655,28 @@ fn emit_lane_span_segments(
                     let typed = &body.model.sites.places[place.place_ix.0 as usize].typed;
                     if let [subject] = typed.as_slice() {
                         use crate::facts::claims::fam1::P;
+                        enum Proof {
+                            Solver(ClaimTemplate),
+                            Binding { fields: Vec<usize>, lent: Option<Location> },
+                        }
                         let mut fragments = Vec::new();
                         if subject.projection.is_empty() {
-                            fragments.extend(fragment.map(|(t, text)| (vec![t], text)));
+                            fragments.extend(fragment.map(|(t, text)| (vec![Proof::Solver(t)], text)));
+                        }
+                        // Only the bare state. A compound title also promises
+                        // something about a path, a lender or a payload.
+                        let fields = text_claims::Binding::fields(subject);
+                        let reference = subject.projection.is_empty() && rap.is_ref()
+                            && [true, false].into_iter().any(|copy| {
+                                let prefix = if rap.is_mutref() { hm::state_mut_ref_full_privilege(rap.name(), copy) }
+                                    else { hm::state_static_ref_full_privilege(rap.name(), copy) };
+                                title.starts_with(&prefix)
+                            });
+                        if let Some(path) = fields.as_ref().filter(|_| reference
+                            || title == hm::state_full_privilege_copyable(rap.name())
+                            || title == hm::state_full_privilege_value(rap.name())
+                            || !subject.projection.is_empty() && title == hm::state_full_privilege(rap.name())) {
+                            fragments.push((vec![Proof::Binding { fields: path.clone(), lent: None }], title.clone()));
                         }
                         // Use the same typed observation as the title. Match
                         // only the wording family here, never a holder name.
@@ -2663,7 +2689,9 @@ fn emit_lane_span_segments(
                             || title.contains(" stays mutably borrowed during iteration")
                             || title.contains(" stays mutably borrowed while closure ")
                             || title.contains(" borrowed by the `for` loop's iterator");
-                        if (other || held || lent) && part_state == *state {
+                        let direct = fragments.is_empty() && fields.is_some() && !rap.is_ref() && !lent && !held && !other
+                            && (title.contains(" holds a shared borrow") || title.contains("can't be used until the borrow ends"));
+                        if (other || held || lent || direct) && part_state == *state {
                             if let Some(cell) = stroke_cell(body, &vd.state_table, place, lane, p, state,
                                 &lane_of_cell, Some(&span.leg), entering, gives_value).and_then(|obs| obs.cell.ok()) {
                                 let loans: BTreeSet<_> = if other || held {
@@ -2672,8 +2700,14 @@ fn emit_lane_span_segments(
                                     cell.lent.iter().map(|l| l.loan).collect()
                                 };
                                 let pred = if other { P::OtherPath } else { P::InUse };
-                                if !loans.is_empty() {
-                                    let templates = loans.into_iter().map(|k| ClaimTemplate::Loan(k, pred)).collect();
+                                if direct {
+                                    if let ([loan], Some(fields)) = (cell.lent.as_slice(), fields) {
+                                        if let Some(issue) = vd.state_table.loan(body.function, loan.loan).and_then(|l| l.issue) {
+                                            fragments.push((vec![Proof::Binding { fields, lent: Some(issue) }], title.clone()));
+                                        }
+                                    }
+                                } else if !loans.is_empty() {
+                                    let templates = loans.into_iter().map(|k| Proof::Solver(ClaimTemplate::Loan(k, pred))).collect();
                                     fragments.push((templates, title.clone()));
                                 }
                             }
@@ -2719,9 +2753,21 @@ fn emit_lane_span_segments(
                             let mut tokens = Vec::new();
                             for template in templates {
                                 for segment in &runs {
+                                    use crate::facts::claims;
+                                    let segment = segment.clone().map(|(a,b,leg)| claims::segment(&body.model,a,b,leg));
+                                    let template = match &template {
+                                        Proof::Solver(t) => *t,
+                                        Proof::Binding { fields, lent } => {
+                                            let binding = text_claims::Binding::Holds {
+                                                mark: marks, segment, fields: fields.clone(), lent: *lent,
+                                            };
+                                            tokens.push(reg.binding(&body.model, binding, subject.local, rap.name()));
+                                            continue;
+                                        }
+                                    };
                                     tokens.push(reg.record(&body.model, ClaimRequest {
                                         source_use: None,
-                                        segment: segment.clone().map(|(a,b,leg)| crate::facts::claims::segment(&body.model,a,b,leg)),
+                                        segment,
                                         template,
                                         local: subject.local,
                                         marks: marks.into_iter().collect(),
@@ -3469,7 +3515,16 @@ fn flush_column_lines_and_runs(
         let lenders = reference_lenders_over(body, &vd.state_table, place, rap, &Leg::default(), rows, &body_cols);
         let mark = if recording { stroke_mark(true, body_ix, hash, &Leg::default(), source_line(r1), source_line(r2), None, None) } else { String::new() };
         if !plan_only {
-            append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state,
+            let token = body.claims.as_ref().and_then(|_| {
+                use crate::facts::claims::{lanes, LaneId, MarkRef};
+                let [p] = body.model.sites.places[place.place_ix.0 as usize].typed.as_slice() else { return None };
+                if !p.projection.is_empty() { return None; }
+                let trunk = place.plan.lanes.get(&Leg::default())?;
+                let i = lanes(&body.model).position(|l| std::ptr::eq(l, trunk))?;
+                let span = MarkRef::Stroke { lane: LaneId(i as u32), from: sites.from?, to: sites.to? };
+                Some(text_claims::Binding::Bracket(span).token(body, p.local, rap.name()))
+            });
+            append_reference_bracket(output, registry, &mut painted.brackets, vd, rap, data, (r1, r2), (y1, y2), &state, token,
                 lenders.as_ref().map(|ls| if body.model.sites.places[place.place_ix.0 as usize].typed.iter()
                     .any(|p| exposed_span(body, p.local, &sites)) { uncertain_lender(rap, ls) } else { titles::reference_lender_title(rap, ls) }).as_deref(), &format!("{}{mark}", span_identity(body_ix, &sites)), &rctx.column_ids);
         }

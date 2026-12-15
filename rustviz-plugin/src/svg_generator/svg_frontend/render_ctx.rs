@@ -19,6 +19,8 @@ pub(crate) struct RenderCtx {
     /// Notes for column headers produced by `single::render` (replaces `single::HEADER_NOTES`),
     /// each with its S5 statement tokens.
     pub(crate) header_notes: BTreeMap<u64, Vec<(String, Vec<String>)>>,
+    /// Binding identity for the declaration label, keyed by column.
+    pub(crate) header_bindings: BTreeMap<u64, String>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
     /// Coverage contract state (replaces `contract::{INDEX, OUT, SUPPRESSED}`).

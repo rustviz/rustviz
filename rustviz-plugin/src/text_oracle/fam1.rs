@@ -865,7 +865,7 @@ fn option_condition(g: &Graph<'_>, base: u32, issue: Loc) -> Option<String> {
 // region coverage on every normal route to the displayed boundary,
 // including those the renderer excludes. This stronger sufficient
 // condition can miss a proof but cannot use exclusions as evidence.
-fn covered(g: &Graph<'_>, o: &Obs, k: u32) -> bool {
+pub(super) fn covered(g: &Graph<'_>, o: &Obs, k: u32) -> bool {
     let [stop] = o.stops.as_slice() else { return false };
     let Some(region) = g.b.regions.get(&g.b.borrows[&k].region) else {
         return false;
@@ -2420,7 +2420,17 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
         )]);
         let mut reached = false;
         let mut boundary = None;
+        // Owners exists only when every reachable edge increases the
+        // block number. An execution beyond an unobserved cut can never
+        // come back to it. Keep alternate witnesses (including bypasses
+        // at return) and every execution that already has an outcome.
+        let ordered = g.owners.is_some() && !dead_note && split.is_none()
+            && scope.tests.is_empty() && scope.inputs.is_empty();
+        let no_bypass = bypass.is_none() && siblings.is_empty() && recipient.is_none();
         while let Some((bb, via, mut v, mut path)) = todo.pop_front() {
+            if ordered && bb > start.at.0 && v.outcome.is_none() && (v.issued || no_bypass) {
+                continue;
+            }
             if !seen.insert((bb, via, v.clone())) {
                 continue;
             }

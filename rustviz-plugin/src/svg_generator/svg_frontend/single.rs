@@ -5192,7 +5192,9 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
 fn declare_unplaced(decl: &mut Vec<String>, body: &SingleBody, kind: &str, line: usize, html: &str, tokens: &[String], why: &str, by: Option<&contract::Home>) {
     let enc = |s: &str| s.replace('%', "%25").replace(' ', "%20").replace(',', "%2C").replace(';', "%3B").replace('|', "%7C").replace('"', "%22")
         .replace('&', "%26").replace('<', "%3C").replace('>', "%3E").replace('\'', "%27").replace('\n', "%0A");
-    let tokens = tokens.iter().map(|t| enc(t)).collect::<Vec<_>>().join(",");
+    // A binding request only applies to displayed text. It is not
+    // a statement tag for the unplaced transport census.
+    let tokens = tokens.iter().filter(|t| !t.starts_with("@binding:")).map(|t| enc(t)).collect::<Vec<_>>().join(",");
     let (elem, var, by_line, at, inside) = by.map_or(Default::default(), |h| (h.elem.to_owned(), h.var.clone(), h.line.to_string(),
         h.at.map(|a| a.to_string()).unwrap_or_default(), h.inside.clone().unwrap_or_default()));
     let fields = [if by.is_some() { "implied" } else { "nohome" }.to_owned(), body.function.body.index.as_u32().to_string(), line.to_string(),
@@ -5678,6 +5680,20 @@ fn transfer_title_meta(
         }
     }
     if clauses.len() > 1 { meta.clauses = clauses; }
+    let direct = matches!(transfer.how, "copy" | "move") && transfer.element_target.is_none()
+        && transfer.proof.source.as_ref().is_some_and(|p| p.local.index() != 0 && text_claims::Binding::fields(p).is_some())
+        && transfer.proof.store.as_ref().is_some_and(|p| p.local == transfer.local && p.projection.is_empty())
+        && transfer.proof.destination_component.is_empty();
+    if (transfer.how == "receipt" || direct) && !transfer.source_side && !transfer.staged && !transfer.alternative {
+        meta.loan_token(text_claims::Binding::Install(at, vec![]).token(body, transfer.local, &transfer.destination));
+    }
+    // Only the first clause describes this argument. The explanatory
+    // sentence about the data behind the reference is a separate range.
+    if transfer.how == "argument" && !transfer.alternative && !transfer.staged {
+        if let (Some(input), Some(name)) = (transfer.input, &transfer.shared_ref_of) {
+            meta.loan_token(text_claims::Binding::Format(at).token(body, input, name));
+        }
+    }
     // A staged receipt is stated on the destination at completion,
     // where sibling values meet. Its producer's arm is still essential.
     let inside = |branch: &BranchId, arm: usize| !(transfer.staged && transfer.how == "receipt") && body.model.arm_rows.get(&(branch.clone(), arm)).is_some_and(|&(first, last)| first < transfer.row && transfer.row < last);
@@ -12205,6 +12221,16 @@ impl<'a> Ctx<'a> {
             }))).collect();
         next.iter().all(|o| matches!(o.structure, "cleanup" | "fn_exit") && o.effects.iter().all(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
             && hows == BTreeSet::from([DropHow::NothingToDrop])
+    }
+
+    fn join_meta(&self, at: Option<Location>) -> LineMeta {
+        let mut meta = LineMeta::default();
+        if let (Some(at), [place]) = (at, self.column_key().places) {
+            if let Some(path) = text_claims::Binding::fields(place) {
+                meta.tokens.push(text_claims::Binding::Join(at, path).token(self.body, place.local, self.rap.name()));
+            }
+        }
+        meta
     }
 
     /// Join text has one producer for structural and deferred bindings.

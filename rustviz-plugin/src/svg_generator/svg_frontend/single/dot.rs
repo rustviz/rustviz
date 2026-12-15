@@ -166,7 +166,7 @@ struct ExitSetup<'a> {
 
 impl LineMeta {
     // The primary lend/end clause precedes its explanatory clauses.
-    fn loan_token(&mut self, token: String) {
+    pub(super) fn loan_token(&mut self, token: String) {
         if let Some(main) = self.clauses.first_mut() {
             main.tokens.0.push(token);
         } else {
@@ -176,6 +176,13 @@ impl LineMeta {
 }
 
 impl<'a> Ctx<'a> {
+    fn last_holder_use(&self, meta: &mut LineMeta, h: &crate::facts::draw_model::EndHolder, issue: Option<Location>) {
+        let place = h.place.id();
+        if let Some(at) = h.last_at.filter(|_| place.projection.is_empty() && self.column_key().places == std::slice::from_ref(&place)) {
+            meta.loan_token(text_claims::Binding::Last(at, issue).token(self.body, place.local, self.rap.name()));
+        }
+    }
+
     /// Entry point for `Ctx::dot`: orchestrates all dot-clause stages and returns
     /// `(events, lines, draw_drop, keys, metas)` for the given boundary `b`.
     #[allow(clippy::too_many_arguments)]
@@ -530,7 +537,8 @@ impl<'a> Ctx<'a> {
                         _ => self.merge_title(cell, b, before),
                     }
                 } else { self.join_title(branch, b.row, before) };
-                lines.push(text);
+                let at = b.branch.as_ref().and_then(|k| self.body.model.branch_joins.get(k).copied());
+                push_meta(lines, metas, text, self.join_meta(at));
                 // (A loan that ended on an incoming path and is lent again
                 // here, because another incoming path still carries it.)
                 if let Some(key) = &b.branch {
@@ -1177,7 +1185,23 @@ impl<'a> Ctx<'a> {
                     || b.structure == "fn_entry" || b.structure == "fn_entry_field" || self.rap.is_closure() => {
                     self.dot_effect_init_special(di, ds);
                 }
-                Fx::Init => self.dot_effect_init_value(di, ds),
+                Fx::Init => {
+                    let first = ds.lines.len();
+                    self.dot_effect_init_value(di, ds);
+                    let subject = match self.column_key().places {
+                        [place] => text_claims::Binding::fields(place).map(|path| (place.local, path)),
+                        _ => None,
+                    };
+                    if let (Some(at), Some((l, path))) = (b.at, subject) {
+                        let (_, wording) = self.binding_value(Some(l));
+                        for i in first..ds.lines.len() {
+                            if !self.rap.is_ref() && ds.lines[i] == wording {
+                                ds.metas.resize_with(ds.metas.len().max(i + 1), LineMeta::default);
+                                ds.metas[i].loan_token(text_claims::Binding::Install(at, path.clone()).token(self.body, l, di.name));
+                            }
+                        }
+                    }
+                }
                 Fx::Move => {
                     let first = ds.lines.len();
                     self.dot_effect_move(di, ds);
@@ -1272,14 +1296,14 @@ impl<'a> Ctx<'a> {
             }
             Fx::Init if b.structure == "fn_entry" => {
                 events.push("init_ref_param");
-                if let Some(l) = local.filter(|_| self.rap.is_ref()) {
+                if let Some(l) = local {
+                    let token = if self.rap.is_ref() {
+                        BorrowPoint::Parameter.token(self.body, l, name, Location::START)
+                    } else {
+                        text_claims::Binding::Argument.token(self.body, l, name)
+                    };
                     metas.resize(lines.len() + 1, LineMeta::default());
-                    metas[lines.len()].loan_token(BorrowPoint::Parameter.token(
-                        self.body,
-                        l,
-                        name,
-                        Location::START,
-                    ));
+                    metas[lines.len()].loan_token(token);
                 }
                 lines.push(if self.rap.is_ref() {
                     hm::event_dot_ref_init_from_caller(name, self.rap.is_mutref())
@@ -4161,7 +4185,10 @@ impl<'a> Ctx<'a> {
                     && !(end.reason != EndReason::LoanEnds && h.last_at == Some(end.occurrence.at) && h.reassigned_here)) {
                     let text = format!("This is the last use of this {} in {n} on this path.",
                         if self.rap.is_ref() { "reference" } else { "value" });
-                    let meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
+                    let mut meta = LineMeta::kind(StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
+                    if let Some(h) = holder {
+                        self.last_holder_use(&mut meta, h, info.and_then(|i| i.issue));
+                    }
                     let (placed, pmeta, is_panic) = on_end_path_meta(self.body, self.table, end, b.row, text, meta);
                     // (Static data's holder still stops here: its mark
                     // is the holder's last use, D34.)
@@ -4643,6 +4670,9 @@ impl<'a> Ctx<'a> {
                 format!("This is the last use of this {} in {n} on this path.",
                     if self.rap.is_ref() { "reference" } else { "value" }),
                 StmtKind::LastUseIn { holder: name.clone(), is_ref: self.rap.is_ref() });
+            if let Some((_, meta)) = end_lines.last_mut() {
+                self.last_holder_use(meta, holder, info.and_then(|i| i.issue));
+            }
         }
         // Who keeps the loan live after this holder: the
         // fact's continuing places, or the loop's iterator.
@@ -6886,10 +6916,22 @@ impl<'a> Ctx<'a> {
                 let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
                 if self.rap.holds_borrow() {
                     lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix()));
-                } else if let Some(parent) = &part_of {
-                    lines.push(format!("{base}. Its resource is dropped as part of {}{}.{flag}", styled_name_html(parent), self.drop_note_for(local).as_suffix()));
                 } else {
-                    lines.push(format!("{base}{}{flag}", hm::event_dot_resource_dropped_suffix(&self.drop_note_for(local))));
+                    let text = if let Some(parent) = &part_of {
+                        format!("{base}. Its resource is dropped as part of {}{}.{flag}", styled_name_html(parent), self.drop_note_for(local).as_suffix())
+                    } else {
+                        format!("{base}{}{flag}", hm::event_dot_resource_dropped_suffix(&self.drop_note_for(local)))
+                    };
+                    let mut meta = LineMeta::default();
+                    if let ([d], [p]) = (b.drops.as_slice(), self.column_key().places) {
+                        if !d.at_reassign && d.route == crate::facts::schema::DropRoute::Normal
+                            && d.place.as_ref() == Some(&PlaceId::local(p.local)) && !d.flag {
+                            if let Some(fields) = text_claims::Binding::fields(p) {
+                                meta.tokens.push(text_claims::Binding::Drop(d.occurrence.at, fields).token(self.body, p.local, name));
+                            }
+                        }
+                    }
+                    push_meta(lines, metas, text, meta);
                 }
                 if self.table.is_box(self.body.function, self.column_key().places) {
                     let hedge = hm::box_allocation_hedge(self.table.box_allocates(self.body.function, self.column_key().places));
@@ -6933,6 +6975,21 @@ impl<'a> Ctx<'a> {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
                 } else {
                     push_meta(lines, metas, base, bare_scope());
+                }
+            }
+            // A moved value can still have an unconditional end of
+            // storage. Claim just the lead clause, never a reason for
+            // dropping (or not dropping) the previous value.
+            if let (Some(at), [p], Some(_)) = (b.at, self.column_key().places, &self.body.claims) {
+                if let Some(path) = text_claims::Binding::fields(p) {
+                    let lead = hm::scope_end_lead(name, None, false);
+                    for i in scope_lines_from..lines.len() {
+                        let clause = metas.get(i).and_then(|m| m.clauses.first());
+                        if clause.map_or(!path.is_empty() && lines[i] == lead, |c| c.text == lead) {
+                            metas.resize_with(metas.len().max(i + 1), LineMeta::default);
+                            metas[i].loan_token(text_claims::Binding::Scope(at, path.clone()).token(self.body, p.local, name));
+                        }
+                    }
                 }
             }
             if checked_only_end {

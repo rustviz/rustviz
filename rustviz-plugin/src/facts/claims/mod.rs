@@ -495,7 +495,7 @@ fn wraps(cfg: &Cfg, start: Cut, stop: Cut) -> bool {
 
 /// Segment endpoints refer to planner observations, not inferred source
 /// locations. Keep the parent mark stable across physical SVG pieces.
-fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, SiteId, Leg)>) -> Option<MarkWitness> {
+pub(crate) fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, SiteId, Leg)>) -> Option<MarkWitness> {
     let MarkRef::Stroke { lane, from, to } = mark else {
         return None;
     };
@@ -544,6 +544,16 @@ fn stroke(model: &BodyModel, mark: MarkRef, view: View, piece: Option<&(SiteId, 
         }
     }
     (!runs.is_empty()).then(|| union(runs))
+}
+
+// A reference bracket spans the entire trunk run. Do not use one
+// constituent stroke as a witness, or exclude paths between strokes.
+pub(crate) fn bracket(model: &BodyModel, mark: MarkRef) -> Option<MarkWitness> {
+    let MarkRef::Stroke { from, to, .. } = mark else { return None };
+    let from = endpoints(model, from, 2, View::Runtime)?;
+    let to = endpoints(model, to, 0, View::Runtime)?;
+    if from.is_empty() || to.is_empty() || from.iter().any(|c| to.contains(c)) { return None }
+    Some(MarkWitness::Span { from, to })
 }
 
 fn locate(model: &BodyModel, mark: MarkRef, view: View) -> Option<MarkWitness> {
@@ -604,7 +614,7 @@ pub fn domain(_facts: &BodyFacts, model: &BodyModel, mark: MarkRef, view: View, 
     Domain { body: model.body_id.clone(), mark, view, window, witness }
 }
 
-fn stroke_window(window: Window, home: &MarkWitness) -> Window {
+pub(crate) fn stroke_window(window: Window, home: &MarkWitness) -> Window {
     fn punctual(w: &MarkWitness) -> bool {
         match w {
             MarkWitness::Point(_) | MarkWitness::Edge(..) => true,

@@ -11,6 +11,9 @@ struct Subject {
     issue: Option<String>,
     origin: Option<Value>,
     binding: u32,
+    #[serde(default)]
+    fields: Vec<usize>,
+    antecedent: Option<String>,
 }
 #[derive(Deserialize, Debug)]
 struct Stated {
@@ -127,6 +130,36 @@ impl Claim {
                     ("Borrow", p, kind, "At", if carrier == "arrow" { "arrow" } else { "dot" })
                 }
             }
+            "binding.declaration" | "binding.argument" | "binding.install" => {
+                let (pred, kind, valid) = match self.template.as_str() {
+                    "binding.declaration" => ("State(Declaration)", "State", carrier == "header"),
+                    "binding.argument" => ("State(Argument)", "EventAtMark", matches!(carrier, "dot" | "arrow")),
+                    _ => ("State(Install)", "EventAtMark", matches!(carrier, "dot" | "fn")),
+                };
+                require(valid, "binding carrier")?;
+                ("State", pred, kind, "At", "operand")
+            }
+            "binding.last" => {
+                require(carrier == "dot", "last use carrier")?;
+                ("Borrow", "Borrow(LastUse)", "EventAtMark", "At", "operand")
+            }
+            "binding.join" => {
+                require(carrier == "dot", "join carrier")?;
+                ("State", "State(Join)", "State", "At", "operand")
+            }
+            "binding.format" => {
+                require(carrier == "dot", "format carrier")?;
+                ("Transfer", "Transfer(Format)", "EventAtMark", "At", "operand")
+            }
+            "binding.drop" | "binding.scope" => {
+                require(carrier == "dot", "drop carrier")?;
+                let pred = if self.template == "binding.scope" { "Drop(ScopeEnd)" }
+                    else if self.subject.fields.is_empty() { "Drop(Whole)" } else { "Drop(Field)" };
+                ("Drop", pred, "EventAtMark", "At", "operand")
+            }
+            "binding.bracket" => ("State", "State(Bracket)", "State", "Throughout", "stroke"),
+            "binding.lent" => ("State", "State(Lent)", "State", "Throughout", "stroke"),
+            "binding.holds" => ("State", "State(Holds)", "State", "Throughout", "stroke"),
             "owns" => ("State", "State(Owns)", "State", "Throughout", "stroke"),
             "scope_end" => ("Drop", "Drop(ScopeEnd)", "EventAtMark", "At", "dot"),
             "init.staged" => (
@@ -143,6 +176,10 @@ impl Claim {
                     "flow.replaced" => "Replaced",
                     "flow.derived" => "Derived",
                     "flow.passed" => "PassedByRef",
+                    "flow.access" => {
+                        require(carrier == "call" && self.subject.antecedent.is_some(), "call permission")?;
+                        "PassedByRef"
+                    }
                     "flow.moved" => "Moved",
                     "flow.copied" => "Copied",
                     "flow.stored" => "StoredInto",
@@ -193,7 +230,9 @@ impl Claim {
         )?;
         require(
             match site {
+                "stroke" if self.template == "binding.bracket" => carrier == "bracket",
                 "stroke" => matches!(carrier, "line" | "branch_line"),
+                "operand" if self.template == "binding.declaration" => carrier == "header",
                 "operand" => matches!(carrier, "arrow" | "fn" | "call" | "dot" | "line" | "branch_line" | "note"),
                 _ => site == carrier,
             },

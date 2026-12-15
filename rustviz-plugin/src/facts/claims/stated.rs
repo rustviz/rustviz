@@ -86,12 +86,35 @@ pub(crate) struct Request {
     pub slot: String,
     pub qualifier: Option<String>,
 }
+// These observations use the independent checker directly. Keep a
+// separate index so they neither renumber solver requests nor spend
+// their budget. Resolve strokes after the runtime graph is frozen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Binding {
+    Declaration,
+    Argument,
+    Install(Location, Vec<usize>),
+    Format(Location),
+    Drop(Location, Vec<usize>),
+    Scope(Location, Vec<usize>),
+    Join(Location, Vec<usize>),
+    Bracket(MarkRef),
+    Last(Location, Option<Location>),
+    Holds {
+        mark: Option<MarkRef>,
+        segment: Option<(SiteId, SiteId, Leg)>,
+        fields: Vec<usize>,
+        lent: Option<Location>,
+    },
+}
+
 pub(crate) struct Registry {
     access: Accesses,
     args: usize,
     pub(super) transfers: std::rc::Rc<fam2::Operands>,
     pub(super) flows: RefCell<Vec<fam2::P>>,
     requests: RefCell<Vec<Request>>,
+    bindings: RefCell<Vec<(Binding, Local, String)>>,
 }
 impl Registry {
     pub(crate) fn new<'tcx>(transfers: std::rc::Rc<fam2::Operands>, body: &mir::Body<'tcx>) -> Option<Self> {
@@ -101,6 +124,7 @@ impl Registry {
             access: access::accesses(body),
             args: body.arg_count,
             requests: Default::default(),
+            bindings: Default::default(),
         })
     }
     pub(crate) fn is_call(&self, arrow: &draw_model::ArrowRecord) -> bool {
@@ -113,7 +137,16 @@ impl Registry {
         format!("@{}:{}", id.0.def_index(), id.1)
     }
     pub(crate) fn requested(&self) -> bool {
-        !self.requests.borrow().is_empty()
+        !self.requests.borrow().is_empty() || !self.bindings.borrow().is_empty()
+    }
+    pub(crate) fn binding(&self, model: &BodyModel, kind: Binding, local: Local, slot: &str) -> String {
+        let mut requests = self.bindings.borrow_mut();
+        let i = requests.len();
+        requests.push((kind, local, slot.to_owned()));
+        format!("@binding:{}:{i}", model.body_id.def_index())
+    }
+    pub(crate) fn binding_request(&self, id: usize) -> (Binding, Local, String) {
+        self.bindings.borrow()[id].clone()
     }
     pub(crate) fn get(&self, id: u32) -> Request {
         self.requests.borrow()[id as usize].clone()

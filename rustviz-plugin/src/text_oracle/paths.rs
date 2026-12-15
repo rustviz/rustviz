@@ -12,6 +12,8 @@ mod fam1;
 mod borrowing;
 #[path = "range.rs"]
 mod range;
+#[path = "binding.rs"]
+mod binding;
 #[path = "owner.rs"]
 mod owner;
 #[path = "fam2a.rs"]
@@ -449,7 +451,7 @@ struct State {
     choices: BTreeMap<Loc, u32>,
 }
 impl State {
-    fn update(&mut self, m: &Mir, at: Loc, l: u32, last: bool, moved: bool) {
+    fn update(&mut self, m: &Mir, at: Loc, l: u32, last: bool, moved: bool, whole_value: bool) {
         let s = &m.steps[&at];
         // Moves take effect at the call. Only the returning state gets
         // the new value, after the possible failure has been recorded.
@@ -500,7 +502,15 @@ impl State {
             }
         }
         let old = self.live;
-        if moving(l) || operand(s, "Drop") == Some(l) && s.flag != "replace" || defines(&l) {
+        // A partial move or drop invalidates the whole-value proof
+        // from this cut, even for a field other than the one displayed.
+        // Only a new whole installation can restore it.
+        let lost = if whole_value {
+            s.operands.iter().any(|(v, k, _)| *v == l && matches!(k.as_str(), "Move" | "Drop"))
+        } else {
+            moving(l) || operand(s, "Drop") == Some(l) && s.flag != "replace"
+        };
+        if lost || defines(&l) {
             self.live = false;
         }
         if written == Some(l) {
@@ -544,14 +554,14 @@ struct Results {
     partition: Option<String>,
 }
 impl Graph<'_> {
-    fn walk(&self, c: &Claim, obs: &Obs, index: usize, scope: &Scope, out: &mut Results) -> Result<(), &'static str> {
+    fn walk(&self, c: &Claim, l: u32, obs: &Obs, index: usize, scope: &Scope, out: &mut Results) -> Result<(), &'static str> {
         let m = &self.b.mir;
-        let l = c.subject.binding;
-        let last = c.template.starts_with("last_use");
+        let last = c.template.starts_with("last_use") || c.template == "binding.last";
         let loans = if last { fam1::roots(self.b, l) } else { BTreeMap::new() };
         let moved = c.template.starts_with("moved");
         let init = c.template == "init.staged";
-        let owns = c.template == "owns";
+        let whole_value = binding::monitors_initialization(c);
+        let owns = c.template == "owns" || whole_value;
         let end = c.template == "scope_end";
         let mut ranges = BTreeMap::new();
         if owns && m.steps.values().any(|s| s.range.is_some()) {
@@ -758,7 +768,7 @@ impl Graph<'_> {
                             }
                             if !st.finished && !end && (!owns || !st.stopped) {
                                 fam1::advance(self.b, &loans, at, st);
-                                st.update(m, at, l, last, moved);
+                                st.update(m, at, l, last, moved, whole_value);
                                 if first && last {
                                     st.handoff = operand(s, "Store")
                                         .filter(|w| st.aliases.contains(w) && !m.names.contains_key(w));
@@ -770,7 +780,7 @@ impl Graph<'_> {
                     if let Some(mut p) = prefix {
                         if phase == Phase::At {
                             fam1::advance(self.b, &loans, at, &mut p);
-                            p.update(m, at, l, last, moved);
+                            p.update(m, at, l, last, moved, whole_value);
                         }
                         states.push(p);
                     }
@@ -872,8 +882,10 @@ impl Graph<'_> {
             return Err("no finished observation");
         }
         // B3 may have an empty partition for an arm pruned by
-        // stronger value reasoning. Without that denominator, never pass.
-        if atoms.is_empty() {
+        // stronger value reasoning. Without that denominator, never pass
+        // a solver claim. Binding checks have no solver partition and
+        // quantify directly over the entire observed domain above.
+        if atoms.is_empty() && !whole_value && c.template != "binding.last" {
             return Err("no support for observation");
         }
         for (i, _, bits) in atoms {
@@ -919,6 +931,9 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
         return Skip("unresolved mark");
     }
     if matches!(c.template.as_str(), "borrow.issue" | "borrow.parameter" | "borrow.caller" | "borrow.type") {return borrowing::judge(graph,c,obs,r,slot)}
+    if c.template.starts_with("binding.") {
+        return binding::judge(graph,c,obs,r,slot)
+    }
     if c.template.starts_with("flow.") { return fam2a::judge(graph,c,obs,r,slot); }
     if c.template.starts_with("borrow.") {
         return fam1::judge(graph, c, obs, r, slot);
@@ -995,7 +1010,7 @@ fn judge_claim(graph: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, s
     let mut result = Results::default();
     let mut unknown = None;
     for (i, o) in obs.iter().enumerate() {
-        if let Err(why) = graph.walk(c, o, i, &scope, &mut result) {
+        if let Err(why) = graph.walk(c, c.subject.binding, o, i, &scope, &mut result) {
             // A union can contain multiple StorageDead instructions for
             // the same local, including an unreachable guard cleanup.
             // Such a cleanup cannot contradict the scope boundary. Check

@@ -617,6 +617,7 @@ fn ensure_owner_entry<'a>(
 pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData, ctx: &mut RenderCtx) -> (String, i32, i32) {
     ctx.column_ids = single::column_identities(visualization_data, &ctx.bodies);
     ctx.header_notes.clear();
+    ctx.header_bindings.clear();
     /* Template creation */
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -647,6 +648,16 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
             for (note, tokens) in notes {
                 column.title = format!("{}. {note}", column.title.trim_end_matches('.'));
                 header_segs.entry(hash).or_default().push(super::statement::Seg { tokens, qualifier: String::new(), text: note });
+            }
+        }
+    }
+    for (hash, token) in std::mem::take(&mut ctx.header_bindings) {
+        if let Some(column) = labelled.get(&hash) {
+            // Do not bind a mixed declaration or a separate shadow note.
+            if !header_segs.contains_key(&hash) && (column.title.ends_with(", immutable") || column.title.ends_with(", mutable")) {
+                header_segs.insert(hash, vec![super::statement::Seg {
+                    tokens: vec![token], qualifier: String::new(), text: column.title.clone(),
+                }]);
             }
         }
     }
@@ -5940,6 +5951,7 @@ fn append_reference_bracket(
     (start, end): (usize, usize),
     (y1, y2): (i64, i64),
     state: &State,
+    token: Option<String>,
     lender_title: Option<&str>,
     identity: &str,
     column_ids: &BTreeMap<u64, String>,
@@ -5956,6 +5968,13 @@ fn append_reference_bracket(
         Some(checked) => unreachable_title(checked, &title),
         None => title,
     };
+    let mut attrs = identity.to_owned();
+    if let Some(token) = token {
+        super::text_claims::attach(&mut attrs, &[super::statement::Seg {
+            text: title.clone(), tokens: vec![token], qualifier: String::new(),
+        }]);
+    }
+    let identity = &attrs;
     let (svg, ends) = layout::reference_bracket(registry, BracketInput {
         hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity, column_ids,
     });
