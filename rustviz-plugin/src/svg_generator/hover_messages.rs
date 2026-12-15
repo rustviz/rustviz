@@ -2569,6 +2569,14 @@ pub fn state_value_keeps_borrowed(name: &str, lenders: &[String], also: bool) ->
         short_list(lenders), styled_name_html(name))
 }
 
+/// When a value holds no reference on this branch (e.g., `None` of `Option<&T>`),
+/// its lifetime still tracks `lenders` in NLL/Polonius without claiming it holds
+/// a live reference here.
+pub fn state_lifetime_tracks_lenders(name: &str, lenders: &[String], also: bool) -> String {
+    format!("The borrow checker {}tracks {} in {}'s lifetime", if also { "also " } else { "" },
+        short_list(lenders), styled_name_html(name))
+}
+
 /// RustViz 3: added to a borrowed column's title where the loan is held
 /// by `holder` as the borrow checker counts it, but the facts can't say the
 /// holder points to it (`result` of `longest(a, b)` may point into either).
@@ -5019,7 +5027,11 @@ pub(crate) fn arrow_call_title_clauses(arrow: &crate::svg_generator::data::Given
                     two(format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}"), format!("It may {access} through that reference"))
                 }
             } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
-                two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                if let Some(part) = part.filter(|_| styled_via == styled_from_name) {
+                    two(format!("A {kind} reference to {part} (through {styled_via}) is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                } else {
+                    two(format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}"), format!("{fn_subject} may {access} through it"))
+                }
             } else if let Some(part) = part.filter(|_| styled_via == styled_from_name) {
                 // (sp1 A3: the operand is a part of the column, by MIR,
                 // `&mut slots[0]`: never "slots is passed".)

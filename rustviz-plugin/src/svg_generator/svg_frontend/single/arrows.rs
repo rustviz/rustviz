@@ -85,6 +85,7 @@ struct ArrowEmitState<'a> {
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     paths: BTreeMap<usize, String>,
+    parent_arrow_paths: BTreeMap<(rustc_hir::def_id::DefIndex, PlaceId, usize), String>,
     end_ys: BTreeMap<(usize, u64), i64>,
     arm_tracks: BTreeMap<usize, i64>,
     identities: BTreeMap<usize, String>,
@@ -127,6 +128,7 @@ impl<'a> ArrowEmitState<'a> {
             loans: BTreeMap::new(),
             named_ends: BTreeMap::new(),
             paths: BTreeMap::new(),
+            parent_arrow_paths: BTreeMap::new(),
             end_ys: BTreeMap::new(),
             arm_tracks: BTreeMap::new(),
             identities: BTreeMap::new(),
@@ -193,8 +195,10 @@ struct BodyArrowCtx<'b> {
 
 impl<'b> BodyArrowCtx<'b> {
     fn part_words(&self, recs: &[&crate::facts::draw_model::ArrowRecord]) -> Option<String> {
-        let parts = &self.body.condition_parts;
-        let words: Option<BTreeSet<&String>> = recs.iter().map(|r| r.at.as_ref().and_then(|at| parts.get(at))).collect();
+        let get = |at: &Location| self.body.condition_parts.get(at).or_else(|| self.body.chain_parts.get(at));
+        let words: Option<BTreeSet<&String>> = recs.iter()
+            .map(|r| r.at.as_ref().and_then(get).or_else(|| r.consumer.as_ref().and_then(get)))
+            .collect();
         words.filter(|w| w.len() == 1 && !recs.is_empty()).and_then(|w| w.first().map(|w| (*w).clone()))
     }
 
@@ -1733,10 +1737,17 @@ fn build_transfer_or_borrow_event<'b>(
     // The generic title names it, never the whole column as if it were
     // passed.
     let operand_part: Option<PlacePhrase> = {
-        let owned = |p: &crate::facts::schema::PlaceId| !p.projection.is_empty() && !p.projection.contains(&crate::facts::schema::EndProjection::Deref);
+        let projected_part = |p: &crate::facts::schema::PlaceId| {
+            let prefix_len = source_places.iter()
+                .filter(|sp| sp.local == p.local && p.projection.starts_with(&sp.projection))
+                .map(|sp| sp.projection.len())
+                .max()
+                .unwrap_or(0);
+            p.projection[prefix_len..].iter().any(|e| !matches!(e, crate::facts::schema::EndProjection::Deref))
+        };
         let has_own_col = |p: &crate::facts::schema::PlaceId| st.body_cols.column_for_place(body.function.body, p).is_some();
         let phrases: Option<BTreeSet<PlacePhrase>> = recs.iter().map(|r| {
-            let p = r.source_place.as_ref().filter(|p| owned(p) && !has_own_col(p))?;
+            let p = r.source_place.as_ref().filter(|p| projected_part(p) && !has_own_col(p))?;
             if r.loan.is_some() { r.payload_label.clone().or_else(|| r.place_words.clone().filter(|_| r.projected)) }
             else { body.model.place_phrase(p).cloned() }
         }).collect();
@@ -3030,6 +3041,11 @@ fn build_arrow_override_title<'b>(
         let shared_ref_holder = to_rap.is_some_and(|r| matches!(r, ResourceAccessPoint::StaticRef(_)));
         let mut_kept_shared = what == "Mutable borrow" && (shared_ref_holder || to_rap.is_some_and(|r| r.is_copy_owner()));
         let lender = styled_name_html(&from_ty.name());
+        let borrowed = if matches!(&ev, GivenArrow::MutableBorrow { is_reborrow: true, .. } | GivenArrow::PassByMutableReference { is_reborrow: true, .. }) {
+            &source
+        } else {
+            &lender
+        };
         let store = rec.and_then(|r| body.flow.references.written_slot(r.at?))
             .filter(|r| matches!(arrow, Arrow::Borrow {holder:Endpoint::Place(p),..} if p.local==r.other_pointer))
             .and_then(|r| {
@@ -3047,15 +3063,15 @@ fn build_arrow_override_title<'b>(
             let holder = styled_name_html(&to_name);
             let lenders: Vec<Option<String>> = tied.iter().map(|l| Some(styled_name_html(l))).collect();
             let all = if tied.len() == 2 { "both" } else { "all of them" };
-            let head = if mut_kept_shared { format!("Mutable borrow of {lender} (via {})", styled_name_html(v)) } else { format!("{what} from {source} to {holder}") };
+            let head = if mut_kept_shared { format!("Mutable borrow of {borrowed} (via {})", styled_name_html(v)) } else { format!("{what} from {source} to {holder}") };
             format!("{head}: {holder} can refer to {can}. {}'s signature ties the reference it returns to {}, so {all} stay borrowed while {holder} is in use",
                 styled_name_html(v), crate::svg_generator::hover_messages::place_list(&lenders, "and"))
         } else if mut_kept_shared && rec.is_some_and(|r| r.provenance_known && r.stored_shared.is_none() && r.stored_keeps.is_none()) {
             let holder = styled_name_html(&to_name);
             if shared_ref_holder {
-                format!("Mutable borrow of {lender} (via {}): {holder} gets a shared reference into {source}, and {lender} stays mutably borrowed while {holder} is in use", styled_name_html(v))
+                format!("Mutable borrow of {borrowed} (via {}): {holder} gets a shared reference into {source}, and {borrowed} stays mutably borrowed while {holder} is in use", styled_name_html(v))
             } else {
-                format!("Mutable borrow of {lender} (via {}): {lender} stays mutably borrowed while {holder} is in use", styled_name_html(v))
+                format!("Mutable borrow of {borrowed} (via {}): {borrowed} stays mutably borrowed while {holder} is in use", styled_name_html(v))
             }
         } else if let Some(binding) = rec.and_then(|r| r.stored_shared) {
             let place = rec.and_then(|r| r.loan).and_then(|l| vd.state_table.loan(body.function, l))
@@ -3429,9 +3445,27 @@ fn finalize_arrow_event_and_notes<'b>(
     // no other path qualifier is given.)
     // (Not a title that names its path already, a returned
     // transfer's, `transfer_title`.)
+    // For a derived field/part arrow (`plain.0 -> value.0.0.0`), inherit its
+    // parent whole-transfer arrow's records so short-circuit and branch/try
+    // qualifiers apply to the field arrow just as they do to the parent arrow.
+    let parent_part_recs: Vec<&crate::facts::draw_model::ArrowRecord> = if recs.is_empty() {
+        bctx.part_arrows.iter().find(|(a, _)| a == arrow).map(|(_, parent)| {
+            body.model.arrow_records.iter().filter(|r| {
+                matches!(&r.arrow, Arrow::Move { from, row: r_row, .. } | Arrow::Copy { from, row: r_row, .. }
+                    if *r_row == row && from.place() == Some(parent))
+            }).collect()
+        }).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let qual_recs: &[&crate::facts::draw_model::ArrowRecord] = if recs.is_empty() && !parent_part_recs.is_empty() {
+        &parent_part_recs
+    } else {
+        &recs
+    };
     if !matches!(arrow, Arrow::Release { .. }) && !paths.contains_key(&id)
         && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When ")) {
-        let words = bctx.part_words(&recs).or_else(|| recs.is_empty().then(|| bctx.synth_parts.iter().find(|(a, _)| a == arrow).map(|(_, w)| w.clone())).flatten());
+        let words = bctx.part_words(qual_recs).or_else(|| qual_recs.is_empty().then(|| bctx.synth_parts.iter().find(|(a, _)| a == arrow).map(|(_, w)| w.clone())).flatten());
         if let Some(words) = words { paths.insert(id, with_code_spans(&format!("If {words}"))); }
     }
     // A result arrow can have no custom title. Carry its path separately
@@ -3439,12 +3473,9 @@ fn finalize_arrow_event_and_notes<'b>(
     // contributing MIR occurrence must agree, including folded arrows.
     if !paths.contains_key(&id) && !call_to_call
         && !titles.get(&id).is_some_and(|t| t.starts_with("If ") || t.starts_with("On ") || t.starts_with("When "))
-        && (matches!(arrow, Arrow::Return { .. } | Arrow::Borrow { .. })
-            // A call following a join can take an operand prepared
-            // in only one arm. Qualify the individual input event.
-            || to_fn && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. })
-            || staged || recs.iter().any(|r| r.staged_branch_result || r.call_result.is_some() || r.destination_part.is_some() || r.destination_label.is_some())) {
-        let legs: Option<BTreeSet<Leg>> = recs.iter().map(|r| {
+        && (matches!(arrow, Arrow::Return { .. } | Arrow::Borrow { .. } | Arrow::Move { .. } | Arrow::Copy { .. })
+            || staged || qual_recs.iter().any(|r| r.staged_branch_result || r.call_result.is_some() || r.destination_part.is_some() || r.destination_label.is_some())) {
+        let legs: Option<BTreeSet<Leg>> = (!qual_recs.is_empty()).then(|| qual_recs.iter().map(|r| {
             let at = r.at?;
             let staged_legs: BTreeSet<_> = body.model.transfers.iter()
                 .filter(|t| t.staged && t.source_side && t.at == at && !t.leg.is_empty())
@@ -3458,11 +3489,11 @@ fn finalize_arrow_event_and_notes<'b>(
                 body.arm_labels.contains_key(br) && !body.macro_branches.contains(br) && !body.loop_heads.contains_key(br)
                 && !body.before_arm.get(&(br.clone(), *arm)).is_some_and(|blocks| blocks.contains(&at.block)))
                 .cloned().collect()))
-        }).collect();
+        }).collect()).flatten();
         if let Some(legs) = legs.filter(|ls| ls.len() == 1) {
             // An arrow across distinct arms needs a label on a shared
             // row. A staged result also has a destination after the join.
-            let shared = |leg: &&Leg| staged || recs.iter().any(|r| r.staged_branch_result)
+            let shared = |leg: &&Leg| staged || qual_recs.iter().any(|r| r.staged_branch_result)
                 || leg.0.iter().any(|(br, arm)| body.model.arm_rows.iter().any(|((b, i), &(lo, hi))|
                     b == br && arm != i && lo <= row && row <= hi));
             if let Some(leg) = legs.first().filter(shared).filter(|l| !leg_path_labels(body, l).is_empty()) {
@@ -3489,6 +3520,23 @@ fn finalize_arrow_event_and_notes<'b>(
         if let (Some(place), Some(&from), 1) = (receiver.and_then(|p| body.model.place_at(&p)), froms.first(), froms.len()) {
             if let Some(leg) = receipt_leg(body, place, row, from) {
                 paths.insert(id, path_lead(body, &leg));
+            }
+        }
+    }
+    // Record qualified whole-transfer arrows and propagate their qualifier to
+    // any derived field/part arrows (`plain.0 -> value.0.0.0`) on the same row.
+    if let Arrow::Move { from: Endpoint::Place(p), .. } | Arrow::Copy { from: Endpoint::Place(p), .. } = arrow {
+        if let Some(q) = paths.get(&id).cloned().or_else(|| {
+            titles.get(&id).and_then(|t| {
+                (t.starts_with("On ") || t.starts_with("If "))
+                    .then(|| t.split_once(": ").map(|(q, _)| q.to_owned()))
+                    .flatten()
+            })
+        }) {
+            st.parent_arrow_paths.entry((body.function.body.index, p.clone(), row)).or_insert(q);
+        } else if let Some((_, parent)) = bctx.part_arrows.iter().find(|(a, _)| a == arrow) {
+            if let Some(q) = st.parent_arrow_paths.get(&(body.function.body.index, parent.clone(), row)) {
+                paths.insert(id, q.clone());
             }
         }
     }
@@ -3916,14 +3964,6 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
             }
         }
     }
-    // Order folded chain transfers by MIR execution order so chained call notes
-    // on a single logo (e.g. `into_iter` -> `filter` -> `collect`) read
-    // chronologically from producer to consumer.
-    folded.sort_by_key(|(ats, consumers, _, _, _, _)| {
-        let p = ats.iter().map(|&l| body.model.exec_key(l)).min();
-        let c = consumers.iter().map(|&l| body.model.exec_key(l)).min();
-        (p, c)
-    });
     // D43: each folded transfer is stated by the call its value went
     // into: the logo on that call's arrow into a column, else its icon
     // beside a column it borrows; or, when that call's own result went
@@ -3934,16 +3974,24 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
     // row, the chain's last call `.unwrap()` a line below, would tell
     // it on the wrong row: that statement gets D46's home on its row.)
     let row_of = |id: usize| logos.iter().find(|(_, _, i, _)| *i == id).map(|(_, row, _, _)| *row);
+    // Keep `folded` in its original order so `unhomed` logo placement/geometry
+    // stays unchanged, while sorting each single logo's attached chain notes
+    // chronologically by MIR execution order (`into_iter` -> `filter` -> `collect`).
+    let mut staged_logo_notes: BTreeMap<usize, Vec<(Option<(usize, usize)>, Option<(usize, usize)>, String)>> = BTreeMap::new();
     for (ats, consumers, title, qual, arrow, _) in folded.iter() {
         let mut at = consumers.clone();
         let mut homed = false;
         let logo_text = qual.as_ref().map_or_else(|| title.clone(), |q| rendered_line(title, &LineMeta::qual(q.clone())));
+        let p_key = ats.iter().map(|&l| body.model.exec_key(l)).min();
+        let c_key = consumers.iter().map(|&l| body.model.exec_key(l)).min();
         for _ in 0..8 {
             if let Some((id, _)) = from_call.iter().find(|(_, ats)| !ats.is_disjoint(&at))
                 .or_else(|| into_call.iter().find(|(_, into)| !into.is_disjoint(&at))) {
                 if row_of(*id) == Some(arrow_row(arrow)) {
-                    let notes = logo_notes.entry(*id).or_default();
-                    if !notes.iter().any(|n| n.text == logo_text) { notes.push(crate::svg_generator::svg_frontend::statement::LogoNote::on_row(logo_text.clone())); }
+                    let entries = staged_logo_notes.entry(*id).or_default();
+                    if !entries.iter().any(|(_, _, t)| *t == logo_text) {
+                        entries.push((p_key, c_key, logo_text.clone()));
+                    }
                     homed = true;
                 }
                 break;
@@ -3956,6 +4004,15 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
             let row = arrow_row(arrow);
             unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), qualifier: qual.clone(), arrow: arrow.clone(),
                 producers: ats.clone(), receivers: consumers.clone() });
+        }
+    }
+    for (id, mut entries) in staged_logo_notes {
+        entries.sort_by_key(|(p, c, _)| (*p, *c));
+        let notes = logo_notes.entry(id).or_default();
+        for (_, _, logo_text) in entries {
+            if !notes.iter().any(|n| n.text == logo_text) {
+                notes.push(crate::svg_generator::svg_frontend::statement::LogoNote::on_row(logo_text));
+            }
         }
     }
     handoffs.extend(folded.iter().map(|(ats, consumers, _, _, _, _)| (body.function.body.index, ats.clone(), consumers.clone())));

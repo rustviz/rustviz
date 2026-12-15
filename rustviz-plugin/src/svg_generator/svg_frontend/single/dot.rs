@@ -2578,6 +2578,18 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
+                if ds.metas[first].qualifiers.is_empty() {
+                    let chain_words: Option<BTreeSet<&String>> = lend_loans
+                        .iter()
+                        .map(|&k| {
+                            let issue = self.table.loan(self.body.function, k)?.issue?;
+                            self.body.chain_parts.get(&issue).or_else(|| self.body.condition_parts.get(&issue))
+                        })
+                        .collect();
+                    if let Some(words) = chain_words.filter(|w| w.len() == 1).and_then(|w| w.into_iter().next()) {
+                        ds.metas[first].qualifiers.push(cond_part_qual(words));
+                    }
+                }
             }
             if let (Some(reg), Some(l)) = (&self.body.claims, di.local) {
                 if ds.lines.len() > first {
@@ -2594,6 +2606,24 @@ impl<'a> Ctx<'a> {
                 }
             }
             self.dot_borrow_lend_notes(di, ds, &scan, &holder, kind, &lend_loans, &spec, by_out);
+            if ds.lines.len() > first && !lend_loans.is_empty() {
+                ds.metas.resize(ds.lines.len(), LineMeta::default());
+                let chain_words: Option<BTreeSet<&String>> = lend_loans
+                    .iter()
+                    .map(|&k| {
+                        let issue = self.table.loan(self.body.function, k)?.issue?;
+                        self.body.chain_parts.get(&issue).or_else(|| self.body.condition_parts.get(&issue))
+                    })
+                    .collect();
+                if let Some(words) = chain_words.filter(|w| w.len() == 1).and_then(|w| w.into_iter().next()) {
+                    let q = cond_part_qual(words);
+                    for m in &mut ds.metas[first..] {
+                        if m.qualifiers.is_empty() {
+                            m.qualifiers.push(q.clone());
+                        }
+                    }
+                }
+            }
         }
         self.dot_borrow_holds_and_fallback(di, ds, &scan);
     }
@@ -2770,8 +2800,8 @@ impl<'a> Ctx<'a> {
                             if !ds.events.contains(&"duplicate") { ds.events.push("duplicate"); }
                             continue;
                         }
-                        if !lends.iter().any(|(_, k, t, _, _, l)| *k == kind && *t == target
-                            && (deref || loans.is_empty() || l.is_empty() || !l.is_disjoint(&loans))) {
+                        if !lends.iter().any(|(h, k, t, _, _, l)| *k == kind && *t == target
+                            && (deref || ((loans.is_empty() || l.is_empty()) && h == holder) || !l.is_disjoint(&loans))) {
                             lends.push((holder.clone(), kind, target, value_type, key, loans));
                         }
                     }

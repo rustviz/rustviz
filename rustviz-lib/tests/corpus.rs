@@ -2237,7 +2237,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "last takes a shared reference (as self, implicitly borrowed). It may read through that reference",
             // D39/D57: retired; covered by the contract census (ARROW.R1,R2,R3; CENSUS.RESULT,TRANSFER): "Copy of the value inside the Option last() returns to w"
-            "s is passed to check by shared reference. check may read it",
+            // neon2: `check(&s)` runs only when `words.last()` matched `Some(w)`.
+            "If words.last() matches Some(w): s is passed to check by shared reference. check may read it",
             "w goes out of scope",
             "words goes out of scope. Its resource is dropped (including every String it holds).",
             "s goes out of scope. Its resource is dropped.",
@@ -9472,7 +9473,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `take` gets `s`; what it does with it is its own business, so
         // nothing is said to be dropped on the way into the else.
         must_contain: &[
-            "Move from s to take",
+            // neon2: `take(s)` runs only when `y` matched `Some(n)`.
+            "If y matches Some(n): Move from s to take",
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R2; INIT.R1; JOIN.R1,R2; OWN.C3): "s may have been moved: when the condition moves s to take and then turns out false, the else branch runs after that move, so s can't be used here"
             // D39/D57: retired; covered by the contract census (CENSUS.DROP; DROP.R1,R2; MOVE.R3): "s goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag)."
         ],
@@ -38956,7 +38958,8 @@ fn if_let_chain_bindings_take_their_event_row_back() {
 /// the row would claim y is borrowed where x is None, which is false.
 const LET_CHAIN_SIDE_BY_SIDE: [(&str, &str, [&str; 2], &str, [&str; 2]); 1] = [
     ("edition2024/if_let_chain", "if let Some(a) = &x && let Some(b) = y {",
-     ["Partial immutable borrow from x to a", "Partial copy from y to b"], "show(a);",
+     // neon2: `let Some(b) = y` only runs when `&x` matched `Some(a)`.
+     ["Partial immutable borrow from x to a", "If &x matches Some(a): Copy from the Some payload of y to b"], "show(a);",
      // (y's payload is copied into b only where the whole chain matched:
      // the If path.)
      ["x's value is immutably borrowed by a; x is read-only while the borrow is live", "On the If path: Copy from the Some payload of y to b"]),
@@ -39004,16 +39007,17 @@ fn copying_out_of_a_let_chain_scrutinee_doesnt_branch_it() {
     // (fixture, the `if let` line, the copy, columns left to right)
     for (name, line, copy, cols) in [
         ("edition2024/if_let_chain", "if let Some(a) = &x && let Some(b) = y {",
-         "Partial copy from y to b", ["x", "a", "y", "b"]),
+         "If &x matches Some(a): Copy from the Some payload of y to b", ["x", "a", "y", "b"]),
         ("edition2024/if_let_chain_pop_and_copy", "if let Some(t) = v.pop() && let Some(u) = y {",
-         "Partial copy from y to u", ["v", "y", "u", "t"]),
+         "If v.pop() matches Some(t): Copy from the Some payload of y to u", ["v", "y", "u", "t"]),
     ] {
         let rv = run_with_local_backend(name);
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
         for text in ["y has a separate timeline path for each branch of this conditional", "y isn't moved in any of the branches above"] {
             assert!(!timeline.contains(text), "{}: y has a branch: {:?}", name, text);
         }
-        let copied = dots_where(&timeline, |l| l.iter().any(|t| t.ends_with(&single_arrow_text(copy)))).len();
+        let copy_tail = copy.split_once(": ").map_or(copy, |(_, tail)| tail);
+        let copied = dots_where(&timeline, |l| l.iter().any(|t| t.ends_with(&single_arrow_text(copy_tail)))).len();
         assert!(copied >= 1, "{}", name);
         let xs: Vec<f64> = cols.iter().map(|l| label_x(&timeline, l)).collect();
         assert!(xs.windows(2).all(|w| w[0] < w[1]), "{}: columns {:?} at {:?}", name, cols, xs);
@@ -39047,15 +39051,15 @@ fn a_let_chains_bindings_are_drawn_beside_their_sources_inline() {
     // right, the next line, expected row gap to the next line)
     for (name, line, arrows, cols, next, next_gap) in [
         ("edition2024/while_let_chain_two_bindings", "while let Some(t) = v.pop() && let Some(u) = y {",
-         &["Partial copy from y to u"][..], ["v", "y", "u", "t"], "take(t);", 30.0),
+         &["If v.pop() matches Some(t): Copy from the Some payload of y to u"][..], ["v", "y", "u", "t"], "take(t);", 30.0),
         ("edition2024/while_let_chain_two_sources", "while let Some(b) = y && let Some(c) = z {",
-         &["Partial copy from y to b", "Partial copy from z to c"][..], ["y", "b", "z", "c"], "take(b);", 30.0),
+         &["Partial copy from y to b", "If y matches Some(b): Copy from the Some payload of z to c"][..], ["y", "b", "z", "c"], "take(b);", 30.0),
         // geofix1: `x`'s fork arm dots sit 10 px below the row so `x -> a` dips
         // to `row + 30` to clear `x`'s other arm dot; inserting one blank lane
         // row keeps `x -> a` off `show(a);`'s row (`row + 60`).
         ("edition2024/if_let_chain_copy_first", "if let Some(b) = y && let Some(a) = &x {",
-         // (sp3: a is bound, so x lent, only where the whole chain matched.)
-         &["Partial copy from y to b", "On the If path: Immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);", 60.0),
+         // (neon2: `let Some(a) = &x` runs only when `y` matched `Some(b)`.)
+         &["Partial copy from y to b", "If y matches Some(b): Immutable borrow from x to a"][..], ["x", "a", "y", "b"], "show(a);", 60.0),
     ] {
         let rv = run_with_local_backend(name);
         let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
@@ -42852,7 +42856,8 @@ fn issue_1955_handoff_and_release_tooltips() {
           "If the ? succeeds, m keeps this borrow: v stays borrowed while m is in use"],
         &["m's mutable borrow of v ends."]);
     check_review_tip(&residual, "v@L15:dot:owner_go_out_of_scope",
-        &["On the early-return `?` at L15 path, the mutable borrow of v ends"], &["m's mutable borrow of v ends."]);
+        // neon2: preserves enclosing outer `Else` arm on the early-return qualifier.
+        &["On the Else / early-return `?` at L15 path, the mutable borrow of v ends"], &["m's mutable borrow of v ends."]);
 
     let parameter = run_with_local_backend("edition2024/progen_1906_1127_01_copied_parameter").timeline_panel_string();
     check_review_tip(&parameter, "s2@L28:dot:static_lend+static_reacquire",
@@ -45834,10 +45839,11 @@ fn continue_outer_iterator_drops_sit_on_the_continue() {
         // (intR5 D39: migrated; lfD R3 (intR4) folds row's exit, which drops
         // nothing (row was moved into the iterator at L4), into this dot as a
         // second note, so the dot need not state this drop alone.)
-        ("If the loop goes on through the `continue` at L6, (temporary 2), the `for` loop's iterator (the temporary created by the for loop over row), is dropped here", "continue 'outer;", false),
+        // neon2: labeled `continue 'outer` leaves the inner loop and continues the outer loop.
+        ("If the outer loop `'outer` goes on through the `continue` at L6 (leaving this loop), (temporary 2), the `for` loop's iterator (the temporary created by the for loop over row), is dropped here", "continue 'outer;", false),
         // lfN (R4): `it`'s iterator gets its temporary column; its dot also
         // states it's exit (it was moved into the loop at L20).
-        ("If the loop goes on through the `continue` at L22, (temporary), the `for` loop's iterator (the temporary created by the for loop over it), is dropped here", "continue 'scan;", false),
+        ("If the outer loop `'scan` goes on through the `continue` at L22 (leaving this loop), (temporary), the `for` loop's iterator (the temporary created by the for loop over it), is dropped here", "continue 'scan;", false),
     ] {
         let ys = if alone { dots_with_tooltip(&timeline, text) }
             else { dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, text) || exit_drop_clause_is(l, text))) };
@@ -53971,8 +53977,8 @@ fn nested_pattern_returns_from_its_live_holder_1392() {
     // "moved in at least one branch" (single renderer).
     let _ = retired("may be partially moved above");
     check_review_tip(&svg, "k2@L34:dot:loan_end+move+branch_join",
-        // (D71.3: the `if let` has no `else`.)
-        &["Part of k2's value (the Some payload of k2) is moved to x", "If the pattern doesn't match: This mutable borrow ends here"],
+        // (D71.3: the `if let` has no `else`; neon2 preserves the outer `If` arm.)
+        &["Part of k2's value (the Some payload of k2) is moved to x", "On the If path, if the pattern doesn't match: This mutable borrow ends here"],
         &["moved in at least one branch"]);
     check_review_tip(&svg, "k2@L35-37:line:", &["Part of k2 may have been moved out, so k2 can't be used as a whole"], &[]);
     forbid_on(&svg, "k2@L35", &["moved in at least one branch"]);
@@ -54501,9 +54507,8 @@ fn projected_receiver_loan_kinds_and_ends_1898() {
         // Single states the loan's kind (mutable) and its end, and where the reference goes; it
         // doesn't separate the loan's kind from the access the stored reference gives.
         let tip = tooltip_of_id(&svg, "a.0@L5:dot:").unwrap();
-        // (lfJ, K2/D23: v, which push stores the reference in, keeps the
-        // borrow; was "borrowed by push".)
-        for clause in ["A mutable borrow of the `.0` of an element of a.0 starts for v", "You can't use a.0 as a whole during the borrow", "push stores the new reference in v"] {
+        // (neon2: distinguishes the mutable loan of a.0 from the downgraded shared reference stored in v.)
+        for clause in ["v receives a shared reference based on a mutable borrow of the `.0` of an element of a.0", "You can't use a.0 as a whole during the borrow", "push stores a shared reference in v, which keeps this mutable borrow live"] {
             assert!(tip.contains(clause), "{tip}");
         }
     }
@@ -54907,7 +54912,7 @@ fn conditional_break_does_not_release_fallthrough_1884() {
             && p["definition"]["at"] == serde_json::json!([1, 2])), "{e}");
     }
     let svg = rv.timeline_panel_string();
-    check_review_tip(&svg, "s@L7:dot:mutable_reacquire", &["On the If path", "no longer mutably borrowed"], &[]);
+    check_review_tip(&svg, "s@L7:dot:mutable_reacquire", &["On the If / If path", "no longer mutably borrowed"], &[]);
     check_review_tip(&svg, "s@L7-8:branch_line:revoked_privilege", &["mutably borrowed by m", "can't be used"], &["no longer"]);
     check_review_tip(&svg, "s@L8:dot:mutable_reacquire", &["no longer mutably borrowed"], &[]);
     assert_contract_connectivity("labeled_block_move_in_arm_1531", Some("m"));
@@ -55474,8 +55479,9 @@ fn short_circuit_drop_traces_both_definitions_of_its_argument_1921() {
     // `if` (D40.2), which states the move on both paths.
     let moves = rv_elements(&svg, "h.0@L20:dot:move");
     assert_eq!(moves.len(), 1, "{moves:?}");
-    // (intR5 D39: migrated; lfE's merge (intR4) states the move once for both paths.)
-    assert!(moves[0].1.contains("On the Else and If paths: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
+    // (neon2: preserves short-circuit `c &&` condition alongside each inner arm.)
+    assert!(moves[0].1.contains("If c is true, on the Else path: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
+    assert!(moves[0].1.contains("If c is true, on the If path: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
 }
 
 #[test]
@@ -55490,9 +55496,9 @@ fn short_circuit_drop_moves_only_the_selected_holder_fields_1921() {
     for (field, path) in [("h.0", "If"), ("k.0", "Else")] {
         let moves = rv_elements(&svg, &format!("{field}@L34:dot:move"));
         assert_eq!(moves.len(), 1, "{field}: {moves:?}");
-        assert!(moves[0].1.contains(&format!("On the {path} path: {field}'s immutable reference is moved into drop")), "{field}: {moves:?}");
+        assert!(moves[0].1.contains(&format!("If c is true, on the {path} path: {field}'s immutable reference is moved into drop")), "{field}: {moves:?}");
         assert!(moves[0].1.contains("(not the resource it points to)"), "{field}: {moves:?}");
-        assert!(!moves[0].1.contains(&format!("On the {} path", if path == "If" { "Else" } else { "If" })), "{field}: {moves:?}");
+        assert!(!moves[0].1.contains(&format!("on the {} path", if path == "If" { "Else" } else { "If" })), "{field}: {moves:?}");
     }
 }
 
@@ -57772,7 +57778,7 @@ fn joined_call_keeps_release_text_on_the_return_edge_1884() {
     // G3 by lane or label) and draws a release arrow only for the else
     // arm's ordinary end at L41 (DoD 5: arrow-count parity is not a goal)
     // (single renderer).
-    check_review_tip(&svg, "a@L38:dot:mutable_reacquire", &["On the Else path: a's resource is no longer mutably borrowed"], &["returns"]);
+    check_review_tip(&svg, "a@L38:dot:mutable_reacquire", &["On the If / Else path: a's resource is no longer mutably borrowed"], &["returns"]);
     check_review_tip(&svg, "a@L39:dot:mutable_reacquire", &["a's resource is no longer mutably borrowed", "This borrow ends when take returns"], &[]);
     check_review_tip(&svg, "ra>a@L41:arrow:mutable_die", &["ends. This borrow no longer restricts access"], &["returns"]);
     check_review_tip(&svg, "ra@L39:dot:",
@@ -58182,8 +58188,8 @@ fn fieldless_sibling_returns_cover_both_mir_calls_1884() {
     // ends its stub, the fall-through's on the line's own dot.)
     check_review_tip(&svg, "s@L6:dot:static_reacquire", &["On the If let path:", "This borrow ends when see returns",
         "The borrow checker tracks this loan through r's last use here"], &["On the If path,"]);
-    check_review_tip(&svg, "s@L6:dot:exit_path_drop", &["On the If path, the shared borrow of s ends",
-        "On the If path, the borrow checker tracks this loan through r's last use here"], &["On the If let path"]);
+    check_review_tip(&svg, "s@L6:dot:exit_path_drop", &["On the If let / If path, the shared borrow of s ends",
+        "On the If let / If path, the borrow checker tracks this loan through r's last use here"], &["On the If let path:"]);
     // On Some the reference is copied out of value on L5. None has no
     // payload, so that handoff is the only one from the aggregate; single
     // states it on value's dot (no value>s arrow: the reference is copied
@@ -72606,7 +72612,10 @@ fn geo6b1_a_deref_coercion_lends_to_the_call_its_result_goes_into() {
     let marks: Vec<(String, String)> = doc.descendants().filter(|n| common::svg::id_starts_with(n, "v@L15:call:"))
         .map(|n| (n.attribute("data-rv-effect").unwrap_or("").to_owned(), n.attribute("data-tooltip-text").unwrap_or("").to_owned())).collect();
     let last = marks.iter().find(|(effects, _)| effects.contains("Borrow@bb18[6]")).expect("the mark of v.last()'s deref");
-    assert!(last.1.contains("passed to") && last.1.contains("last") && !last.1.contains("first"), "{marks:?}");
+    // neon2: the mark now qualifies its let-chain guard (`If v.first() matches ...:`); check the clause after `: `.
+    let last_clean = common::contract::clean(&last.1);
+    let last_body = last_clean.split_once(": ").map_or(last_clean.as_str(), |(_, body)| body);
+    assert!(last_body.contains("passed to") && last_body.contains("last") && !last_body.contains("first"), "{marks:?}");
     let svg = run_with_local_backend("match_guard_temporary_1167").timeline_panel_string();
     for (id, tip, ..) in rv_elements_by_id(&svg, "s@L26:") {
         assert!(!tip.contains("through s is passed to starts_with"), "{id}: {tip}");
@@ -75564,7 +75573,8 @@ fn txfix1_c3_cell_get_vs_set_interior_mutability() {
          &["get takes a shared borrow through self. The borrowed value has interior mutability"][..]),
         ("straight_display_windows_1966",
          &[
-             "A shared reference through self is passed to get. get may read through it",
+             // neon2: names the projected field `*self.0` borrowed through `self`.
+             "A shared reference to *self.0 (through self) is passed to get. get may read through it",
              "set takes a shared borrow through self. The borrowed value has interior mutability, so its contents can change",
          ][..],
          &["get takes a shared borrow through self. The borrowed value has interior mutability"][..]),
@@ -77451,7 +77461,8 @@ fn txfix10b_e4_vfix7_endless_loop_no_join_segment() {
 fn txfix10b_e5_1732_stored_loan_kinds_pick_and_rx_union() {
     cn2_pin("known_bugs/1732_stored_loan_kinds", "p@L70:dot:",
         &["p is mutably borrowed by pick;",
-          "The value pick returns keeps this borrow; push stores it in nested, so the borrow lasts while nested is in use."],
+          // neon2: distinguishes the shared reference `pick` returns from the mutable borrow of `p` it keeps live.
+          "The shared reference pick returns keeps this mutable borrow live; push stores it in nested, so the borrow lasts while nested is in use."],
         &["p is mutably borrowed by the call push()"]);
     cn2_pin("known_bugs/1732_stored_loan_kinds", "q@L70:dot:",
         &["q is immutably borrowed by pick;",
@@ -79992,7 +80003,8 @@ fn txfix27_end_on_an_if_let_arm_names_the_arm() {
     let svg = run_with_local_backend("closure_in_arm_nested_if_1528").timeline_panel_string();
     for (id, said) in [("s@L22:dot:static_reacquire", "s's resource is no longer immutably borrowed"), ("c2@L22:dot:static_die", "c2's immutable borrow ends")] {
         let tips = rv_elements(&svg, id);
-        assert!(!tips.is_empty() && tips.iter().all(|(_, tip, ..)| tip.contains(said) && tip.contains("On the If let path")), "{id}: {tips:?}");
+        // neon2: preserves enclosing outer `If` arm alongside inner `If let`.
+        assert!(!tips.is_empty() && tips.iter().all(|(_, tip, ..)| tip.contains(said) && tip.contains("On the If / If let path")), "{id}: {tips:?}");
     }
 }
 

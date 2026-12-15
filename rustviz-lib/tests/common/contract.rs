@@ -488,15 +488,16 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             text.split(" || ").flat_map(|mark| mark.split(" | ")).any(|clause| {
                 let clause = clause.trim_start_matches("• ").trim_end_matches('.');
                 if how=="move" && clause.ends_with(&format!(" ({}) is moved to {}", arg(1), arg(2)))
-                    && (clause.starts_with("Part of ") || clause.contains(" path: Part of ")) {return true;}
+                    && (clause.starts_with("Part of ") || clause.contains(" path: Part of ") || clause.contains(": Part of ")) {return true;}
                 if how == "move" {
                     if let Some((v, base)) = arg(1).strip_prefix("the ").and_then(|x| x.split_once(" payload of ")) {
                         let words = format!("Part of {base} (the {v} payload) moves to {}",arg(2));
-                        if clause == words || clause.ends_with(&format!(" path: {words}")) {return true;}
+                        if clause == words || clause.ends_with(&format!(" path: {words}")) || clause.ends_with(&format!(": {words}")) {return true;}
                     }
                 }
                 // A complete move states the receipt at that destination.
-                if how == "receives" && clause == format!("Move from {} to {}", arg(1), arg(2)) { return true; }
+                if how == "receives" && (clause == format!("Move from {} to {}", arg(1), arg(2))
+                    || clause.ends_with(&format!(": Move from {} to {}", arg(1), arg(2)))) { return true; }
                 if matches!(how, "move" | "receives") {
                     if let (Some(call), Some((ctor, name))) = (arg(1).strip_prefix("the value returned by "),
                         arg(2).strip_prefix("the ").and_then(|s| s.split_once(" payload of "))) {

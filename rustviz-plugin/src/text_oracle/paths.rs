@@ -422,7 +422,36 @@ impl Graph<'_> {
                 return None;
             }
         }
-        (chains.len() == 1).then(|| chains.pop().unwrap())
+        if chains.len() != 1 {
+            return None;
+        }
+        let chain = chains.pop().unwrap();
+        // Reject a statically contradictory chain (e.g. `if a { ... else if a { } else { ... } }`)
+        // where two switches test the same unmodified boolean local with opposite outcomes:
+        // no runtime execution can enter that branch, and a path-insensitive CFG walk would
+        // treat the dead branch as reachable.
+        let unmodified = |input: u32| -> bool {
+            !self.b.mir.steps.values().any(|s| {
+                s.defs.contains(&input)
+                    || s.operands
+                        .iter()
+                        .any(|(v, k, _)| *v == input && matches!(k.as_str(), "Borrow" | "RawBorrow"))
+            })
+        };
+        for i in 0..chain.len() {
+            let Some(inp_i) = self.switches.get(&chain[i].0).and_then(|s| s.input) else {
+                continue;
+            };
+            for j in (i + 1)..chain.len() {
+                if vals[i] != vals[j]
+                    && self.switches.get(&chain[j].0).and_then(|s| s.input) == Some(inp_i)
+                    && unmodified(inp_i)
+                {
+                    return None;
+                }
+            }
+        }
+        Some(chain)
     }
 }
 

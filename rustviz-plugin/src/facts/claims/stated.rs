@@ -676,8 +676,17 @@ impl Audit {
         words: impl Fn(Guard, &MarkWitness) -> Option<String>,
     ) -> (Value, phrase::Form) {
         let (template, pred, window) = q.template.frozen(registry);
+        let dedup_leg = |leg: &Leg| -> Leg {
+            let mut deduped = Vec::with_capacity(leg.0.len());
+            for arm in &leg.0 {
+                if !deduped.contains(arm) {
+                    deduped.push(arm.clone());
+                }
+            }
+            Leg(deduped)
+        };
         let mut marks = q.marks.clone();
-        let mut legs = if qualified { vec![q.leg.clone()] } else { vec![] };
+        let mut legs = if qualified { vec![dedup_leg(&q.leg)] } else { vec![] };
         let mut missing = q.marks.is_empty();
         for item in group {
             if item.template != q.template
@@ -695,8 +704,11 @@ impl Audit {
                     marks.push(mark)
                 }
             }
-            if qualified && !legs.contains(&item.leg) {
-                legs.push(item.leg.clone());
+            if qualified {
+                let leg = dedup_leg(&item.leg);
+                if !legs.contains(&leg) {
+                    legs.push(leg);
+                }
             }
         }
         let force = if matches!(q.template, SomeLastUse | OneLastUse) {

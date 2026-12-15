@@ -424,7 +424,21 @@ fn collapse_roles(notes: &mut Vec<Statement>) {
         if !members.iter().any(|&m| roles[m].as_ref().is_some_and(|x| x.kind == o.kind)) { members.push(i); }
     }
 
-    let sorted_groups: Vec<Vec<usize>> = groups.into_iter().filter(|(_, m)| m.len() >= 2).map(|((role, _), mut members)| {
+    let sorted_groups: Vec<Vec<usize>> = groups.into_iter().filter(|((role, _), m)| {
+        if m.len() < 2 { return false; }
+        if *role == Role::State {
+            let (lo, hi) = (*m.iter().min().unwrap(), *m.iter().max().unwrap());
+            let crosses_reassign = notes[lo + 1..hi].iter().any(|s| {
+                s.clauses.iter().any(|c| {
+                    c.text.contains("is assigned")
+                        || c.text.contains("gets a new")
+                        || c.text.contains("is given another reference")
+                })
+            });
+            if crosses_reassign { return false; }
+        }
+        true
+    }).map(|((role, _), mut members)| {
         if role == Role::LendEnd { members.sort_by_key(|&m| (roles[m].as_ref().is_some_and(|o| o.kind != "free"), m)); }
         members
     }).collect();

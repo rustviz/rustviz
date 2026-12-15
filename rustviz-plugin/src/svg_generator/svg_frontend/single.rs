@@ -1258,6 +1258,7 @@ pub(crate) fn labeled_exits(
     struct V<'a, 'tcx> {
         tcx: rustc_middle::ty::TyCtxt<'tcx>,
         scopes: BTreeMap<rustc_middle::mir::Local, rustc_hir::HirId>,
+        mir_locals: Vec<(rustc_middle::mir::Local, rustc_span::Span)>,
         out: &'a mut BTreeMap<(usize, usize), LabeledExit>,
     }
     impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
@@ -1271,9 +1272,31 @@ pub(crate) fn labeled_exits(
                     let left = is_loop(target).then(|| self.tcx.hir_parent_id_iter(e.hir_id)
                         .take_while(|id| *id != target).filter(|id| is_loop(*id)).last()).flatten();
                     if let Some(left) = left {
-                        let locals: BTreeSet<_> = self.scopes.iter().filter(|(_, scope)| **scope == left
+                        let mut locals: BTreeSet<_> = self.scopes.iter().filter(|(_, scope)| **scope == left
                             || self.tcx.hir_parent_id_iter(**scope).any(|id| id == left))
                             .map(|(local, _)| *local).collect();
+                        // Also include compiler temporaries scoped to the left loop
+                        // (e.g. an inner `for` loop's iterator temporary created by the
+                        // enclosing `MatchSource::ForLoopDesugar`).
+                        let left_outer = self.tcx.hir_parent_id_iter(left)
+                            .take_while(|&id| id != target)
+                            .find(|&id| matches!(
+                                self.tcx.hir_node(id),
+                                rustc_hir::Node::Expr(rustc_hir::Expr {
+                                    kind: ExprKind::Match(_, _, rustc_hir::MatchSource::ForLoopDesugar),
+                                    ..
+                                })
+                            ))
+                            .unwrap_or(left);
+                        let left_span = self.tcx.hir_span(left_outer).source_callsite();
+                        for &(local, span) in &self.mir_locals {
+                            if !self.scopes.contains_key(&local)
+                                && !span.is_dummy()
+                                && left_span.contains(span)
+                            {
+                                locals.insert(local);
+                            }
+                        }
                         let (row, col) = self.tcx.start_of(e.span.source_callsite());
                         let exit = if matches!(e.kind, ExprKind::Continue(_)) { Exit::Continue } else { Exit::BreakLoop };
                         self.out.insert((row.0, col), LabeledExit { exit, label: label.ident.to_string(), left: locals });
@@ -1291,8 +1314,12 @@ pub(crate) fn labeled_exits(
             scopes.insert(local, scope);
         }
     }
+    let mir = &crate::portable::get_body_with_borrowck_facts(tcx, def_id).body;
+    let mir_locals: Vec<_> = mir.local_decls.iter_enumerated()
+        .map(|(local, decl)| (local, decl.source_info.span.source_callsite()))
+        .collect();
     let mut out = BTreeMap::new();
-    let mut v = V { tcx, scopes, out: &mut out };
+    let mut v = V { tcx, scopes, mir_locals, out: &mut out };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
     out
 }
@@ -6259,7 +6286,9 @@ fn transfer_title_meta(
     }
     let effective_leg: &Leg = if !leg.is_empty() {
         leg
-    } else if transfer.source_side {
+    } else if (transfer.source_side && !transfer.alternative && !alternative_move_at(body, transfer.at))
+        || (transfer.staged && transfer.how == "receipt")
+    {
         body.required_arms.get(&transfer.at.block).unwrap_or(leg)
     } else {
         leg
@@ -6341,6 +6370,13 @@ fn transfer_title_meta(
                 meta.qualifiers.push(PathQualifier::phrase(on.clone(), on, true));
             } else {
                 meta.qualifiers.push(PathQualifier::from_arm_label(&joined, styled_name_html));
+            }
+            if labels.last().is_some_and(|l| l == crate::svg_generator::data::LET_ELSE_MATCH_ARM)
+                && alternative_move_at(body, transfer.at)
+            {
+                let text = format!("{base_text}, depending on which alternative of the pattern matches");
+                if let Some(first) = meta.clauses.first_mut() { first.text.clone_from(&text); }
+                return (text, meta);
             }
             return (base_text, meta);
         }
@@ -9047,7 +9083,7 @@ fn stroke_loan_lines(
         if let Some(clause) = with.strip_prefix(title).and_then(|c| c.strip_prefix(". ")).filter(|c| !c.is_empty()) { lines.push(clause.to_owned()); }
     }
     let (mut lenders, mut named) = (Vec::new(), false);
-    if !title.contains("It holds no reference here") {
+    let no_ref_here = title.contains("It holds no reference here");
     for (row, cell) in &cells {
         if matches!(cell.occupancy, crate::facts::semantics::Occupancy::Empty) { continue; }
         // (rtfix1 F16: not a loan the borrow checker now keeps for other
@@ -9086,9 +9122,12 @@ fn stroke_loan_lines(
             else if !lenders.contains(&shown) { lenders.push(shown) }
         }
     }
-    }
     if !lenders.is_empty() {
-        lines.push(hm::state_value_keeps_borrowed(rap.name(), &lenders, named));
+        lines.push(if no_ref_here {
+            hm::state_lifetime_tracks_lenders(rap.name(), &lenders, named)
+        } else {
+            hm::state_value_keeps_borrowed(rap.name(), &lenders, named)
+        });
     }
     lines
 }

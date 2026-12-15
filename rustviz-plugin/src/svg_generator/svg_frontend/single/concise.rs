@@ -431,6 +431,97 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                 lines.insert(first_end + k, item);
             }
         }
+        // (3b) When a single call C on this dot borrows through `{n}` and ends
+        // `{n}`'s own held borrow at C's return, `{n}`'s HoldEnd / LastUseIn
+        // must not appear BEFORE C's LendTo/pass (e.g. `read(copy)` on a guard).
+        if !has_reassign {
+            let is_hold_end = |t: &str, m: &LineMeta| {
+                unqual(m, t)
+                    && (t.starts_with(&format!("{n}'s immutable borrow ends"))
+                        || t.starts_with(&format!("{n}'s mutable borrow ends")))
+            };
+            let is_last_use = |t: &str, m: &LineMeta| {
+                unqual(m, t) && matches!(&m.kind, StmtKind::LastUseIn { holder, .. } if holder == name)
+            };
+            let is_call_lend = |t: &str, m: &LineMeta| {
+                unqual(m, t)
+                    && (matches!(
+                        &m.kind,
+                        StmtKind::LendTo { call: Some(k), .. }
+                            | StmtKind::MethodPass { call: k, .. }
+                            | StmtKind::SharedRefPassedToCall { call: k, .. }
+                            if *k == call
+                    ) || t.contains(&format!("borrowed by {c_html}")))
+            };
+            if let Some(first_early_end) = lines.iter().position(|(t, m)| is_hold_end(t, m) || is_last_use(t, m)) {
+                let late_lends: Vec<usize> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, (t, m))| *i > first_early_end && is_call_lend(t, m))
+                    .map(|(i, _)| i)
+                    .collect();
+                if !late_lends.is_empty() {
+                    let mut extracted = Vec::new();
+                    for &idx in late_lends.iter().rev() {
+                        extracted.push(lines.remove(idx));
+                    }
+                    extracted.reverse();
+                    for (k, item) in extracted.into_iter().enumerate() {
+                        lines.insert(first_early_end + k, item);
+                    }
+                    // Also place `{n}'s ... borrow ends` after `{c_html} no longer borrows ...`
+                    // so the holder's own borrow ends as/after the call releases its borrow.
+                    if let (Some(he), Some(call_rel)) = (
+                        lines.iter().position(|(t, m)| is_hold_end(t, m)),
+                        lines.iter().position(|(t, m)| {
+                            unqual(m, t)
+                                && (matches!(&m.kind, StmtKind::NoLongerBorrowed { call: Some(k), .. } if *k == call)
+                                    || t.starts_with(&format!("{c_html} no longer borrows ")))
+                        }),
+                    ) {
+                        if he < call_rel {
+                            let item = lines.remove(he);
+                            lines.insert(call_rel, item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // (3c) Closure-parameter arrival ("When <call> calls the closure, its parameter {n} ...")
+    // describes how `{n}` receives its value on closure entry and belongs right after
+    // `{n}`'s initial binding/ownership statement, before any borrow, call, or scope exit.
+    if !has_reassign {
+        let param_marker = format!(" calls the closure, its parameter {n} ");
+        let param_indices: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, (t, m))| unqual(m, t) && t.starts_with("When ") && t.contains(&param_marker))
+            .map(|(i, _)| i)
+            .collect();
+        if !param_indices.is_empty() {
+            let insert_at = lines
+                .iter()
+                .position(|(t, m)| {
+                    unqual(m, t)
+                        && (m.acquire_kind.is_some()
+                            || t.starts_with(&format!("{n} is bound to "))
+                            || t.starts_with(&format!("{n} acquires ownership")))
+                })
+                .map_or(0, |p| p + 1);
+            if param_indices.iter().any(|&i| i > insert_at) {
+                let mut extracted = Vec::new();
+                for &idx in param_indices.iter().rev() {
+                    extracted.push(lines.remove(idx));
+                }
+                extracted.reverse();
+                let pos = insert_at.min(lines.len());
+                for (k, item) in extracted.into_iter().enumerate() {
+                    lines.insert(pos + k, item);
+                }
+            }
+        }
     }
 
     // (4) Incoming arrival/transfer into {n} before outgoing copy/move from {n}
@@ -465,6 +556,10 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                     || t.starts_with(&format!("Move from {n} to "))
                     || t.starts_with(&format!("{n}'s resource is moved to "))
                     || t.starts_with(&format!("{n}'s value is moved to "))
+                    || t == format!("{n}'s resource is moved")
+                    || t == format!("{n}'s resource is moved.")
+                    || t == format!("{n}'s value is moved")
+                    || t == format!("{n}'s value is moved.")
                     || t.starts_with(&format!("Part of {n}'s resource (")) && t.contains(") is moved")
                     || t.starts_with(&format!("Part of {n}'s value (")) && t.contains(") is moved"))
         };
@@ -520,12 +615,70 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
         }
     }
 
-    // (4b) Within any non-empty qualifier group, place scope exit after same-qualifier
+    // (4b) Within any non-empty qualifier group (including embedded "On the ... path, "
+    // qualifiers), place scope exit after same-qualifier or refined early-return
     // borrow-ends and uses (e.g. early-return drop after borrow end on that exit).
+    let eff_qual_key = |t: &str, m: &LineMeta| -> String {
+        let norm = |s: &str| {
+            let mut out = String::with_capacity(s.len());
+            let mut rest = s;
+            while let Some(i) = rest.find("&lt;") {
+                out.push_str(&rest[..i]);
+                if let Some(j) = rest[i + 4..].find("&gt;") {
+                    rest = &rest[i + 4 + j + 4..];
+                } else {
+                    rest = "";
+                    break;
+                }
+            }
+            out.push_str(rest);
+            let clean = crate::expr_visitor_utils::display_text(&out).replace('`', "");
+            let clean = clean
+                .strip_prefix("path:")
+                .or_else(|| clean.strip_prefix("arm:"))
+                .or_else(|| clean.strip_prefix("phrase:"))
+                .or_else(|| clean.strip_prefix("chain:"))
+                .unwrap_or(&clean);
+            let clean = clean.strip_prefix("On the ").unwrap_or(clean);
+            let clean = clean.strip_suffix(" path").unwrap_or(clean);
+            if let Some(site) = clean.strip_prefix("early-return:") {
+                let site = site.trim_start_matches("at ").trim();
+                format!("early-return ? at {site}")
+            } else {
+                clean.to_owned()
+            }
+        };
+        let qk = qual_key(m);
+        if !qk.is_empty() {
+            return norm(&qk);
+        }
+        if let Some(rest) = t.strip_prefix("On the ") {
+            if let Some((q, _)) = rest.split_once(" path, ").or_else(|| rest.split_once(" path: ")) {
+                return norm(q);
+            }
+        }
+        if t.starts_with("If the function returns through ")
+            || t.starts_with("If the loop ends through ")
+            || t.starts_with("If the block ends through ")
+        {
+            if let Some((q, _)) = t.split_once(", ").or_else(|| t.split_once(": ")) {
+                return norm(q).to_lowercase();
+            }
+        }
+        String::new()
+    };
+    let strip_early_col = |s: &str| -> String {
+        if let Some((head, tail)) = s.rsplit_once(":C") {
+            if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) {
+                return head.to_owned();
+            }
+        }
+        s.to_owned()
+    };
     let non_empty_qkeys: Vec<String> = {
         let mut ks = Vec::new();
-        for (_, m) in lines.iter() {
-            let k = qual_key(m);
+        for (t, m) in lines.iter() {
+            let k = eff_qual_key(t, m);
             if !k.is_empty() && !ks.contains(&k) {
                 ks.push(k);
             }
@@ -534,24 +687,30 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
     };
     for qk in non_empty_qkeys {
         let is_q_scope = |t: &str, m: &LineMeta| {
-            qual_key(m) == qk
+            eff_qual_key(t, m) == qk
                 && (m.scope_here
                     || t.contains(&format!("{n} goes out of scope"))
                     || m.clauses.iter().any(|c| c.text.contains(&format!("{n} goes out of scope"))))
         };
         if let Some(first_q_scope) = lines.iter().position(|(t, m)| is_q_scope(t, m)) {
+            let qk_row = strip_early_col(&qk);
+            let qk_suffix = format!(" / {qk_row}");
             let late_same_q: Vec<usize> = lines
                 .iter()
                 .enumerate()
                 .filter(|(i, (t, m))| {
-                    *i > first_q_scope
-                        && qual_key(m) == qk
-                        && !is_q_scope(t, m)
-                        && !m.trailing_note
-                        && !m.unwind_note
+                    if *i <= first_q_scope || is_q_scope(t, m) || m.trailing_note || m.unwind_note {
+                        return false;
+                    }
+                    let q2 = eff_qual_key(t, m);
+                    let q2_row = strip_early_col(&q2);
+                    let same_or_refined = q2 == qk
+                        || (qk.contains("early-return")
+                            && (q2_row == qk_row || q2_row.ends_with(&qk_suffix)));
+                    same_or_refined
                         && (t.contains("borrow")
                             || t.contains("last use")
-                            || t.contains("returned to the caller")
+                            || t.contains("returned to ")
                             || t.contains("passed to "))
                 })
                 .map(|(i, _)| i)
@@ -614,11 +773,13 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
             && (m.scope_here
                 || t == format!("{n} goes out of scope")
                 || t.starts_with(&format!("{n} goes out of scope."))
+                || t.starts_with(&format!("{n} goes out of scope here"))
                 || t.ends_with(&format!(" {n} goes out of scope"))
                 || t.ends_with(&format!(" {n} goes out of scope."))
                 || m.clauses.iter().any(|c| {
                     c.text == format!("{n} goes out of scope")
                         || c.text.starts_with(&format!("{n} goes out of scope."))
+                        || c.text.starts_with(&format!("{n} goes out of scope here"))
                 }))
     };
     let first_scope = lines.iter().position(|(t, m)| is_scope_exit(t, m));

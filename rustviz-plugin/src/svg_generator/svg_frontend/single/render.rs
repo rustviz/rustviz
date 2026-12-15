@@ -1888,11 +1888,20 @@ fn attach_column_writes_and_owner_notes(
         if !place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from <= end.row && end.row <= sp.to && has_value(&sp.state))) { continue; }
         let line = crate::svg_generator::hover_messages::event_dot_lent_with_parent(rap.name(), &loan.lender,
             to.trim_end_matches("()"), loan.kind != FactBorrowKind::Shared);
+        let mut meta = LineMeta::default();
+        if end.leg != lane && !end.leg.0.is_empty() {
+            let labels = leg_path_labels(body, &end.leg);
+            if !labels.is_empty() {
+                let joined = labels.join(" / ");
+                meta.qualifiers.push(PathQualifier::arm(joined.clone(), joined));
+                meta.leg_qualifier = true;
+            }
+        }
         let entry = at.entry((lane, end.row)).or_default();
         entry.identity.end(&body.model, index);
         if !entry.events.contains(&"lent_with_parent") { entry.events.push("lent_with_parent"); }
         let (x, y) = body.model.exec_key(end.occurrence.at);
-        entry.add_line(line, Some((x, y, 1)));
+        entry.add_line_meta(line, Some((x, y, 1)), meta);
     }
     // D42: a field whose parent is copied or moved whole into another
     // place with the same field drawn (`let q = p;` for `p.0`, `q.0`) is
@@ -4295,10 +4304,15 @@ fn collect_body_scope_notes(
         let Some((display_row, _)) = y_of(st.pos.0) else { continue };
         let Some(index) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.var == st.column
             && d.locals.contains(&st.source) && d.row == display_row) else { continue };
+        let drops: Vec<_> = body.staged_drops(st).collect();
+        if !drops.is_empty() && drops.iter().all(|d| pending_dots[index].identity.effects.contains(&d.id)) {
+            stated_staged.borrow_mut().sources.insert(key);
+            continue;
+        }
         let lead = body.staged_lead(st.pos, &source_to_panel);
         let text = staged_drop_clause(&lead, &st.column, &st.kind, body.staged_temp_text(st).as_deref());
         let mut identity = MarkIdentity::default();
-        for d in body.staged_drops(st) {
+        for d in drops {
             identity.effect(d.id.clone());
             stated_staged.borrow_mut().effects.insert(d.id.clone());
         }
@@ -6470,6 +6484,13 @@ fn finalize_dots_and_render_arrows(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+    // Place Return OwnMarks ahead of Call OwnMarks on the same row so wide
+    // return L-arrows take the inner gutter slot (bend_x = 44) rather than
+    // being pushed out beside column 1 dots by call `f` icons on that row.
+    let mut own_marks = own_marks;
+    own_marks.sort_by_key(|(_, _, row, m, _)| {
+        (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
+    });
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx,
         own_marks.into_iter().map(|(b, _, _, m, id)| crate::svg_generator::svg_frontend::statement::OwnMark { identity: id.attrs(b.as_u32()), ..m }).collect());
     // Statics have no local lifetime column. Give each static its

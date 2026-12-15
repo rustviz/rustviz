@@ -502,3 +502,305 @@ fn wave4_shared_dots_nested_arms_short_circuit_let_else_and_break_join() {
         "a@L10 inner merge should be qualified On the If path: {a_l10}"
     );
 }
+
+#[test]
+fn chunk2_own_c4_lifetime_tracks_empty_option_ref() {
+    let p23 = render(
+        include_str!("../../../../rustviz-plugin/tests/reference_loan_holders_1862.rs"),
+        true,
+        true,
+        false,
+    );
+    let left_line = all_tooltips(&p23)
+        .into_iter()
+        .find(|(id, _)| id == "left@L38-40:line:full_privilege")
+        .map(|(_, t)| t)
+        .expect("missing left@L38-40:line:full_privilege");
+    assert!(
+        left_line.contains("It holds no reference here")
+            && left_line.contains("The borrow checker tracks the data behind first in left's lifetime")
+            && !left_line.contains("keeps the data behind first borrowed"),
+        "unexpected left@L38-40 text: {left_line}"
+    );
+
+    let loop_exit = render(
+        include_str!("../../../../rustviz-plugin/tests/fubatch1_loop_exit_lines.rs"),
+        true,
+        true,
+        false,
+    );
+    let target_line = all_tooltips(&loop_exit)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("target@") && id.contains("@L12-14:line:"))
+        .map(|(_, t)| t)
+        .expect("missing target@L12-14:line");
+    assert!(
+        target_line.contains("It holds no reference here")
+            && target_line.contains("The borrow checker tracks the data behind words in target's lifetime"),
+        "unexpected target@L12-14 text: {target_line}"
+    );
+}
+
+#[test]
+fn chunk2_wave6a_order_residual_dedup_outer_continue_and_self_field_reborrow() {
+    // V20-P16: residual `?` drop stated once (no verbatim duplicate) + field arrow inherits `?` qualifier
+    let p16 = render(
+        include_str!("../../../../rustviz-plugin/tests/staged_residual_drop_1911.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips16 = all_tooltips(&p16);
+    let s_l76 = tips16
+        .iter()
+        .find(|(id, _)| id.starts_with("s@") && id.contains("@L76:dot:"))
+        .map(|(_, t)| t.as_str())
+        .expect("missing s@L76:dot");
+    assert_eq!(
+        s_l76.matches("it drops the resource moved from s into the temporary").count(),
+        1,
+        "duplicate residual drop on s@L76: {s_l76}"
+    );
+    let plain0_l84 = tips16
+        .iter()
+        .find(|(id, _)| id.starts_with("plain.0>") && id.contains("@L84:arrow:"))
+        .map(|(_, t)| t.as_str())
+        .expect("missing plain.0@L84:arrow");
+    assert!(
+        plain0_l84.contains("On the successful `?` at L84 path: Move from plain.0 to value.0.0.0, as part of plain"),
+        "plain.0@L84 arrow missing `?` qualifier: {plain0_l84}"
+    );
+
+    // V20-P20: copy@L155 call borrow precedes HoldEnd/LastUseIn; ra@L172 copy arrow carries On the If path
+    let p20 = render(
+        include_str!("../../../../rustviz-plugin/tests/aggregate_hold_end_1941.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips20 = all_tooltips(&p20);
+    let copy_l155 = tips20
+        .iter()
+        .find(|(id, _)| id.starts_with("copy@") && id.contains("@L155:dot:"))
+        .map(|(_, t)| t.as_str())
+        .expect("missing copy@L155:dot");
+    assert!(
+        copy_l155.find("borrowed by read").unwrap()
+            < copy_l155.find("copy's immutable borrow ends").unwrap()
+            && copy_l155.find("read no longer borrows").unwrap()
+                < copy_l155.find("copy's immutable borrow ends").unwrap(),
+        "copy@L155 hold-end preceded read borrow/release: {copy_l155}"
+    );
+    assert!(
+        tips20.iter().any(|(id, t)| {
+            id.starts_with("ra") && id.contains(">source") && id.contains("@L172:arrow:")
+                && t.contains("On the If path: Copy from ra to source")
+        }),
+        "ra>source@L172 arrow missing On the If path qualifier"
+    );
+
+    // V20-P61: closure parameter arrival precedes call borrow and scope exit
+    let p61 = render(
+        include_str!("../../../../rustviz-plugin/tests/for_iterator_try_panic.rs"),
+        true,
+        true,
+        false,
+    );
+    let e_l2 = all_tooltips(&p61)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("e@") && id.contains("@L2:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing e@L2:dot");
+    assert!(
+        e_l2.find("When map_err calls the closure, its parameter e").unwrap()
+            < e_l2.find("borrowed by to_string").unwrap(),
+        "closure param arrival followed borrow by to_string: {e_l2}"
+    );
+
+    // V20-P85: inner `for`-loop iterator temporary names outer loop label on `continue 'outer` / `continue 'scan`
+    let p85 = render(
+        include_str!("../../../../rustviz-plugin/tests/for_iterator_continue_outer.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips85 = all_tooltips(&p85);
+    assert!(
+        tips85.iter().any(|(id, t)| id.contains("@L6:dot:")
+            && t.contains("If the outer loop `'outer` goes on through the `continue` at L6 (leaving this loop)")
+            && t.contains("for loop over row")),
+        "missing outer-loop qualifier on inner iterator temp at L6"
+    );
+    assert!(
+        tips85.iter().any(|(id, t)| id.contains("@L22:dot:")
+            && t.contains("If the outer loop `'scan` goes on through the `continue` at L22 (leaving this loop)")
+            && t.contains("for loop over it")),
+        "missing outer-loop qualifier on inner iterator temp at L22"
+    );
+
+    // V20-P52: call mark for `&*self.0` names `*self.0 (through self)` rather than bare `through self`
+    let p52 = render(
+        include_str!("../../../../rustviz-plugin/tests/p4_iterator_review.rs"),
+        true,
+        true,
+        false,
+    );
+    let self_l109 = all_tooltips(&p52)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("self@") && id.contains("@L109:call:"))
+        .map(|(_, t)| t)
+        .expect("missing self@L109:call");
+    assert!(
+        self_l109.contains("A shared reference to *self.0 (through self) is passed to std::iter::once"),
+        "self@L109:call omitted *self.0: {self_l109}"
+    );
+}
+
+#[test]
+fn chunk2_wave6b_parent_borrow_field_let_chain_calls_and_reborrow_downgrade() {
+    // V20-P66: field dot borrowed along with parent carries branch qualifier
+    let p66 = render(
+        include_str!("../../../../rustviz-plugin/tests/p4_member_call_arms.rs"),
+        true,
+        true,
+        false,
+    );
+    let p_left = all_tooltips(&p66)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("p.left@L9:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing p.left@L9:dot");
+    assert!(
+        p_left.contains("On the If path: p.left is mutably borrowed along with p by reset"),
+        "p.left@L9 missing On the If path: {p_left}"
+    );
+
+    // V20-P74 & V20-P91: let-chain call icons carry short-circuit conditions
+    let p74 = render(
+        include_str!("../../../../rustviz-plugin/tests/geometry_1907/rv3_1907_1127_31_arrow_along_leg.rs"),
+        true,
+        true,
+        false,
+    );
+    let r2_call = all_tooltips(&p74)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("r2@L10:call:"))
+        .map(|(_, t)| t)
+        .expect("missing r2@L10:call");
+    assert!(
+        r2_call.starts_with("If v.first() matches Some(x3):"),
+        "r2@L10:call missing let-chain condition: {r2_call}"
+    );
+
+    let p91 = render(
+        include_str!("../../../../rustviz-plugin/tests/geometry_1907/rv3_1907_2711_15_arrow_along_leg.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips91 = all_tooltips(&p91);
+    assert!(
+        tips91.iter().any(|(id, t)| id.starts_with("x@L9:call:") && t.starts_with("If &amp;o matches Some(x):")),
+        "x@L9:call missing let-chain condition"
+    );
+    assert!(
+        tips91.iter().any(|(id, t)| id.starts_with("v@L9:call:") && t.starts_with("If &amp;o matches Some(x) and x.len() &gt; 1 is true:")),
+        "v@L9:call missing let-chain condition"
+    );
+
+    // V19-P61: downgrade reborrow names `*p10` rather than slot `p10`
+    let p61 = render(
+        include_str!("../../../../rustviz-plugin/tests/known_bugs/1823_shared_ref_of_mut_siblings.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips61 = all_tooltips(&p61);
+    assert!(
+        tips61.iter().any(|(id, t)| id.starts_with("p10>r10@L107:arrow:")
+            && t.contains("Mutable borrow of *p10 (via downgrade)")
+            && t.contains("*p10 stays mutably borrowed while r10 is in use")),
+        "p10>r10@L107 arrow should name *p10"
+    );
+
+    // V19-P72: bare `x's resource is moved` follows incoming Move on same arm
+    let p72 = render(
+        include_str!("../../../../rustviz-plugin/tests/match_on_temporary_variants.rs"),
+        true,
+        true,
+        false,
+    );
+    let x_l10 = all_tooltips(&p72)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("x@L10:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing x@L10:dot");
+    assert!(
+        x_l10.find("Move from the value previously taken from a to x").unwrap()
+            < x_l10.find("x's resource is moved").unwrap(),
+        "outgoing bare move preceded incoming transfer on x@L10: {x_l10}"
+    );
+
+    // V20-P90: trunk-dot staged receipt on L23 ra carries On the Else path
+    let p90 = render(
+        include_str!("../../../../rustviz-plugin/tests/joined_call_histories_1884.rs"),
+        true,
+        true,
+        false,
+    );
+    let ra_l23 = all_tooltips(&p90)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("ra@") && id.contains("@L23:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing ra@L23:dot");
+    assert!(
+        ra_l23.contains("On the Else path: the value being prepared for ra receives the value returned by promoted"),
+        "ra@L23 staged receipt missing On the Else path: {ra_l23}"
+    );
+}
+
+#[test]
+fn chunk2_wave7_reassign_ref_state_and_early_return_order() {
+    // V19-P61 L151 r17: `r17 is a shared reference to b17` follows reassignment, not initial `&mut a17`
+    let p61 = render(
+        include_str!("../../../../rustviz-plugin/tests/known_bugs/1823_shared_ref_of_mut_siblings.rs"),
+        true,
+        true,
+        false,
+    );
+    let r17_l151 = all_tooltips(&p61)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("r17@L151:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing r17@L151:dot");
+    assert!(
+        r17_l151.find("a17").unwrap() < r17_l151.find("r17 is a shared reference to b17").unwrap()
+            && r17_l151.find("r17 is assigned a reference").unwrap()
+                < r17_l151.find("r17 is a shared reference to b17").unwrap(),
+        "b17 referent preceded a17 end / reassignment on r17@L151: {r17_l151}"
+    );
+
+    // V19-P82 L15 & L16 v: early-return borrow end precedes early-return drop; let-chain len lend qualified
+    let p82 = render(
+        include_str!("../../../../rustviz-plugin/tests/edition2024/rv3_1955_13.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips82 = all_tooltips(&p82);
+    let v_l15_early = tips82
+        .iter()
+        .find(|(id, t)| id.starts_with("v@L15:dot:") && t.contains("early-return `?` at L15"))
+        .map(|(_, t)| t.as_str())
+        .expect("missing early-return v@L15:dot");
+    assert!(
+        v_l15_early.find("the mutable borrow of v ends").unwrap()
+            < v_l15_early.find("v goes out of scope here").unwrap(),
+        "early-return drop preceded borrow end on v@L15: {v_l15_early}"
+    );
+    assert!(
+        tips82.iter().any(|(id, t)| id.starts_with("v@L16:dot:")
+            && t.contains("If v.first() matches Some(x): v's resource is immutably borrowed by len")),
+        "v@L16 len borrow missing let-chain qualifier"
+    );
+}
