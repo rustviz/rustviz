@@ -6244,7 +6244,12 @@ fn transfer_title_meta(
     // occurrence's execution path is qualified below.
     let hedge = transfer.alternative && transfer.proof.selected_by.is_some() && transfer.how != "constant";
     let mut clauses = vec![Clause::new(base_text.clone())];
-    if transfer.reference && !reborrow {
+    let is_formatting_pass = matches!(transfer.how, "argument" | "shared")
+        && matches!(
+            crate::expr_visitor_utils::display_text(&transfer.destination).as_str(),
+            "println!" | "format!" | "eprintln!" | "print!" | "eprint!" | "write!" | "writeln!" | "dbg!"
+        );
+    if transfer.reference && !reborrow && !is_formatting_pass {
         // An item binding already says it receives a reference to an
         // element. Preserve the distinction from copying that element.
         let note = if body.iterator_items.contains_key(&transfer.local) && matches!(transfer.how, "shared" | "mut") {

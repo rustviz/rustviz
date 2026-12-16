@@ -290,10 +290,10 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             let mut text = format!("Body of {n}: this code {runs} {n} is called, not when {n} is defined.");
             if once { text.push_str(&format!(" {n} can be called at most once: calling it consumes {n}.")); }
             else if by_value && is_copy && !captures.is_empty() {
-                text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+                text.push_str(" The FnOnce bound allows the callee to copy this closure (each call consumes one copy).");
             }
             else if by_value && has_by_value_capture {
-                text.push_str(&format!(" Calling {n} through a FnOnce bound consumes it (its body does not move its captures out)."));
+                text.push_str(&format!(" Calling {n} through FnOnce consumes it; its body doesn't move captures."));
             }
             if captures_inside { text.push_str(&format!(" {n} captures its variables on L{ROW}, when it is defined.")); }
             (text, name)
@@ -307,30 +307,30 @@ pub(crate) fn frame(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr
             if once { text.push_str(" The closure can be called at most once: calling it consumes it."); }
             else if by_value && is_copy && !captures.is_empty() {
                 if callee_fnonce {
-                    text.push_str(" The FnOnce bound allows the callee to consume a copy of this closure (each call consumes one copy).");
+                    text.push_str(" The FnOnce bound allows the callee to copy this closure (each call consumes one copy).");
                 } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes a copy of it (each call consumes one copy).");
+                    text.push_str(" Calling this closure through FnOnce copies it (each call consumes one copy).");
                 }
             }
             else if by_value && has_by_value_capture {
                 if callee_fnonce {
-                    text.push_str(" The FnOnce bound allows the callee to consume the closure (its body does not move its captures out).");
+                    text.push_str(" The FnOnce bound allows the callee to consume the closure; its body doesn't move captures.");
                 } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it (its body does not move its captures out).");
+                    text.push_str(" Calling this closure through FnOnce consumes it; its body doesn't move captures.");
                 }
             }
             else if by_value && !captures.is_empty() {
                 if callee_fnonce {
                     text.push_str(" The FnOnce bound allows the callee to consume the closure.");
                 } else {
-                    text.push_str(" Calling this closure through a FnOnce trait or bound consumes it.");
+                    text.push_str(" Calling this closure through FnOnce consumes it.");
                 }
             }
             else if by_value {
                 if callee_fnonce {
                     text.push_str(" This closure captures nothing. A FnOnce bound allows the callee to consume its copy.");
                 } else {
-                    text.push_str(" This closure captures nothing; calling it through a FnOnce trait or bound consumes its copy.");
+                    text.push_str(" Captures nothing; calling it through FnOnce consumes a copy.");
                 }
             }
             if captures_inside { text.push_str(&format!(" The closure captures its variables on L{ROW}, when it is created.")); }

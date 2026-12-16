@@ -458,6 +458,19 @@ fn complementary_pair_qualifier(a: &[PathQualifier], b: &[PathQualifier]) -> Opt
 fn merge_paths(notes: &mut Vec<Statement>) {
     let mut out: Vec<Statement> = Vec::new();
     for note in notes.drain(..) {
+        // Exact rendered-line dedup across mixed structured/flattened statements
+        // (e.g. `Arm("Else / Else")` + flattened `"On the Else / Else path: ..."`).
+        let note_rendered_norm = norm_clause(&strip_html_tags(&note.render_unbulleted()));
+        if let Some(prev) = out
+            .iter_mut()
+            .find(|p| norm_clause(&strip_html_tags(&p.render_unbulleted())) == note_rendered_norm)
+        {
+            prev.tokens.absorb(&note.tokens);
+            for c in &note.clauses {
+                super::statement::carry_claims(&mut prev.clauses, c);
+            }
+            continue;
+        }
         let body = norm_body(&note);
         if let Some(prev) = out.iter_mut().find(|p| norm_body(p) == body && (
             !p.qualifiers.is_empty() && !note.qualifiers.is_empty()

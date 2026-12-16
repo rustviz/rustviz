@@ -336,7 +336,7 @@ fn wave3_shared_downgrade_and_shared_only_container_and_iterators() {
         .unwrap_or_else(|| panic!("missing a15@L142:dot:mutable_lend"));
     assert!(
         a15.contains("id receives a shared reference that relies on a mutable borrow of a15")
-            && a15.contains("The shared reference id returns keeps this mutable borrow live; push stores it in v15"),
+            && a15.contains("push stores the shared reference from id in v15, keeping this mutable borrow live"),
         "a15@L142 should clarify shared coercion and downgrade: {a15}"
     );
     let h11_arrow = tips

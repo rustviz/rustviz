@@ -4029,11 +4029,11 @@ impl<'a> Ctx<'a> {
             let call = call.rsplit("::").next().unwrap_or(call);
             let (call, callee, receiver) = (styled_name_html(call), styled_name_html(callee), styled_name_html(receiver));
             let text = if *straight && *shared_downgrade {
-                format!("The shared reference {call} returns keeps this mutable borrow live; {callee} stores it in {receiver}, so the borrow lasts while {receiver} is in use")
+                format!("{callee} stores the shared reference from {call} in {receiver}, keeping this mutable borrow live while {receiver} is in use")
             } else if *straight {
                 format!("The value {call} returns keeps this borrow; {callee} stores it in {receiver}, so the borrow lasts while {receiver} is in use")
             } else if *shared_downgrade {
-                format!("If {callee} runs, it stores a shared reference from {call} in {receiver}. Rust keeps {n} mutably borrowed while {receiver} is in use")
+                format!("If {callee} runs, it stores a shared reference from {call} in {receiver}. {n} stays mutably borrowed while {receiver} is in use")
             } else {
                 format!("If {callee} runs, it stores a reference from {call} in {receiver}. Rust keeps {n} borrowed while {receiver} is in use")
             };

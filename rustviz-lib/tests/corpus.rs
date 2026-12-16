@@ -77462,7 +77462,7 @@ fn txfix10b_e5_1732_stored_loan_kinds_pick_and_rx_union() {
     cn2_pin("known_bugs/1732_stored_loan_kinds", "p@L70:dot:",
         &["p is mutably borrowed by pick;",
           // neon2: distinguishes the shared reference `pick` returns from the mutable borrow of `p` it keeps live.
-          "The shared reference pick returns keeps this mutable borrow live; push stores it in nested, so the borrow lasts while nested is in use."],
+          "push stores the shared reference from pick in nested, keeping this mutable borrow live while nested is in use."],
         &["p is mutably borrowed by the call push()"]);
     cn2_pin("known_bugs/1732_stored_loan_kinds", "q@L70:dot:",
         &["q is immutably borrowed by pick;",
