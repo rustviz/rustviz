@@ -140,6 +140,82 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         None
     }
+    // A release may be folded onto the column of an input
+    // rather than its lifetime-tied result. Require the actual
+    // reborrow of that result, the sole formal reference, the same
+    // declared output lifetime and both independent NLL exits.
+    // A signature never proves the identity of a referent.
+    pub(super) fn linked_end(
+        &self,
+        p: &PlaceId,
+        issue: Location,
+        at: Location,
+        to: Location,
+    ) -> Option<EndLink> {
+        let (_, Rvalue::Ref(_, _, source)) = self.assignment(issue)? else {
+            return None;
+        };
+        if source.projection[..] != [ProjectionElem::Deref]
+            || self.raw.mir.exposed.contains_key(&source.local.as_u32())
+        {
+            return None;
+        }
+        let &[call] = self.definitions.get(&source.local)?.as_slice() else {
+            return None;
+        };
+        let TerminatorKind::Call {
+            func,
+            args,
+            destination,
+            target: Some(_),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if destination.as_local() != Some(source.local) || args.len() != 1 {
+            return None;
+        }
+        self.straight(call, issue)?;
+        let result = self.named(*destination)?;
+        let (id, _) = func.const_fn_def()?;
+        let sig = self
+            .tcx
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        let [formal] = sig.inputs() else { return None };
+        let (ty::Ref(a, ..), ty::Ref(b, ..)) = (formal.kind(), sig.output().kind()) else {
+            return None;
+        };
+        if a != b || a.is_static() || a.is_erased() {
+            return None;
+        }
+        let arg = args[0].node.place()?;
+        let (actual, Some(parent)) = self.actual(call, arg)? else {
+            return None;
+        };
+        let input = self.at_issue(parent)?;
+        if !p.contains(&input.source.id)
+            || input.source != actual
+            || parent == issue
+            || !self.ends(parent, &input, at, to)
+        {
+            return None;
+        }
+        let (temp, _) = self.assignment(parent)?;
+        if *temp != arg || self.consumer(parent, arg) != Some(call) {
+            return None;
+        }
+        Some(EndLink::Signature {
+            input,
+            result,
+            call: format!("{call:?}"),
+            callee: self.callee(call, func)?,
+        })
+    }
+
     pub(super) fn signatures(
         &mut self,
         at: Location,
@@ -261,6 +337,275 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         for (i, fact, evidence) in durations {
             answer(fact, 5, i, evidence)
+        }
+    }
+}
+
+impl Compiler<'_, '_> {
+    // A reference copied from an immutable binding can be borrowed
+    // again on a later row. A dot on the original lender can state
+    // the end only if both the original loan and this reborrow end
+    // at this exact cut. No function, coercion, raw pointer, field
+    // assignment or possible reaching definition is transparent here.
+    pub(super) fn alias_end(
+        &self,
+        p: &PlaceId,
+        issue: Location,
+        at: Location,
+        to: Location,
+    ) -> Option<EndLink> {
+        let (_, Rvalue::Ref(_, BorrowKind::Shared, place)) = self.assignment(issue)? else {
+            return None;
+        };
+        if place.projection[..] != [ProjectionElem::Deref] {
+            return None;
+        }
+        let holder = self.named(Place::from(place.local))?;
+        let mut local = place.local;
+        let mut use_at = issue;
+        let mut copies = Vec::new();
+        for _ in 0..8 {
+            let decl = &self.mir.local_decls[local];
+            if decl.mutability.is_mut()
+                || self.raw.mir.exposed.contains_key(&local.as_u32())
+                || !matches!(decl.ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+            {
+                return None;
+            }
+            let &[def] = self.definitions.get(&local)?.as_slice() else {
+                return None;
+            };
+            if local.index() <= self.mir.arg_count || def == use_at || copies.contains(&def) {
+                return None;
+            }
+            self.run(def, use_at)?;
+            let (target, rv) = self.assignment(def)?;
+            if target.as_local() != Some(local) {
+                return None;
+            }
+            match rv {
+                Rvalue::Use(Operand::Copy(prev)) => {
+                    copies.push(def);
+                    use_at = def;
+                    local = prev.as_local()?;
+                }
+                Rvalue::Ref(_, BorrowKind::Shared, _) => {
+                    let input = self.at_issue(def)?;
+                    if input.index.is_none()
+                        || !p.contains(&input.source.id)
+                        || input.source.id.local == holder.id.local
+                        || !self.ends(def, &input, at, to)
+                        || !self.live_since(def, input.index, input.region, issue)
+                    {
+                        return None;
+                    }
+                    copies.reverse();
+                    return Some(EndLink::Shared {
+                        input,
+                        holder,
+                        copies,
+                        issue,
+                        prepared: None,
+                    });
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Two different issues through the very same alias can end at the
+    // same cut. Distinguish them by the proved argument route, never
+    // by their position in a list of statements.
+    pub(super) fn alias_arguments(&self, requests: &[Request], proofs: &mut [Proven]) {
+        let mut routes = BTreeMap::new();
+        for p in proofs.iter() {
+            let Fact::Relay {
+                mode:
+                    RelayMode::Reborrow {
+                        source,
+                        target: Some(_),
+                        ..
+                    },
+                argument,
+                receiver,
+                ..
+            } = &p.fact
+            else {
+                continue;
+            };
+            let Some(&origin) = p.route.first() else {
+                continue;
+            };
+            let arg = PreparedArgument {
+                callee: receiver.clone(),
+                argument: *argument,
+                route: p.route.clone(),
+            };
+            let entry = routes
+                .entry(origin)
+                .or_insert(Some((source.id.clone(), arg)));
+            if entry.as_ref().is_some_and(|(from, to)| {
+                *from != source.id || to.route != p.route || to.argument != *argument
+            }) {
+                *entry = None;
+            }
+        }
+        for p in proofs.iter_mut() {
+            let Fact::End {
+                loan,
+                link:
+                    Some(EndLink::Shared {
+                        issue, prepared, ..
+                    }),
+                ..
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            let Some(Some((source, arg))) = routes.get(issue) else {
+                continue;
+            };
+            let MarkWitness::Edge(end, _) = p.domain.witness else {
+                continue;
+            };
+            let Some(&call) = arg.route.last() else {
+                continue;
+            };
+            if loan.receiver.is_none()
+                && loan.source.id == *source
+                && self.run(call, end).is_some()
+                && self.live_since(*issue, loan.index, loan.region, call)
+            {
+                *prepared = Some(arg.clone());
+            }
+        }
+        self.secondary_ends(requests, proofs, &routes);
+    }
+}
+
+type ArgumentRoutes = BTreeMap<Location, Option<(PlaceId, PreparedArgument)>>;
+impl Compiler<'_, '_> {
+    // A fresh shared reference can immediately be borrowed again
+    // through its unnamed destination. Treat the ends as a pair
+    // only on a dot that retained both exact outgoing occurrences.
+    fn secondary_ends(&self, requests: &[Request], proofs: &mut [Proven], routes: &ArgumentRoutes) {
+        let mut edges = BTreeMap::<_, Vec<_>>::new();
+        for r in requests {
+            if let (Question::Change(p, Some(k), _), MarkWitness::Edge(a, b)) =
+                (&r.question, &r.domain.witness)
+            {
+                edges.entry((r.node, *a, *b)).or_default().push((p, *k, r));
+            }
+        }
+        for p in proofs {
+            let Fact::End {
+                loan,
+                link,
+                secondary,
+                possible: None,
+                purpose: None,
+                guard_end: None,
+                ..
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            if loan.kind != LoanKind::Shared
+                || loan.receiver.is_some()
+                || p.both.is_some()
+                || p.contrast.is_some()
+                || p.capture.is_some()
+                || p.approach.is_some()
+                || !matches!(
+                    link,
+                    None | Some(EndLink::Shared {
+                        prepared: Some(_),
+                        ..
+                    })
+                )
+            {
+                continue;
+            }
+            let MarkWitness::Edge(at, to) = p.domain.witness else {
+                continue;
+            };
+            let Some(items) = edges.get(&(p.node, at, to)) else {
+                continue;
+            };
+            if items.len() < 2 {
+                continue;
+            }
+            let Some(&(id, first, _)) = items.iter().find(|(_, k, _)| k.slot == p.order.2) else {
+                continue;
+            };
+            let Some(issue) = first.issue else { continue };
+            if format!("{issue:?}") != loan.issue {
+                continue;
+            }
+            let Some((tmp, Rvalue::Ref(_, BorrowKind::Shared, _))) = self.assignment(issue) else {
+                continue;
+            };
+            let Some((read, via, true)) = self.projected_use(*tmp, issue) else {
+                continue;
+            };
+            let Some(&(_, k, r)) = items
+                .iter()
+                .find(|(q, k, _)| *q == id && k.issue == Some(read) && k.slot != first.slot)
+            else {
+                continue;
+            };
+            if self.at_issue(read).is_some() || self.home(r).is_none() {
+                continue;
+            }
+            let Some((_, Rvalue::Ref(region, BorrowKind::Shared, _))) = self.assignment(read)
+            else {
+                continue;
+            };
+            let ty::ReVar(vid) = region.kind() else {
+                continue;
+            };
+            let region = vid.as_u32();
+            let Some(site) = self.second_site(read, region) else {
+                continue;
+            };
+            if site.index.is_some_and(|i| i != k.slot)
+                || !self.live_since(read, site.index, region, at)
+                || !self
+                    .raw
+                    .regions
+                    .get(&region)
+                    .is_some_and(|s| s.contains(&loc(read)) && !s.contains(&loc(to)))
+                || !self.live_since(issue, loan.index, loan.region, read)
+            {
+                continue;
+            }
+            let prepared = routes
+                .get(&issue)
+                .and_then(|v| v.as_ref())
+                .and_then(|(source, arg)| {
+                    let call = *arg.route.last()?;
+                    (source == &loan.source.id
+                        && arg.route.get(1) == Some(&read)
+                        && self.run(call, at).is_some()
+                        && self.live_since(read, site.index, region, call))
+                    .then(|| arg.clone())
+                });
+            if link.is_some() && prepared.is_none() {
+                continue;
+            }
+            *secondary = Some(SecondaryEnd {
+                site,
+                slot: k.slot,
+                region,
+                via,
+                prepared,
+            });
+            p.evidence.push_str(&format!(
+                "; reborrow at {read:?} region '?{region} exits on {at:?} -> {to:?}"
+            ));
         }
     }
 }

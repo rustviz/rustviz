@@ -305,6 +305,17 @@ pub fn operands<'tcx>(
     id: rustc_hir::def_id::LocalDefId,
     body: &Body<'tcx>,
 ) -> String {
+    extract(tcx, id, body, false)
+}
+
+// Only the in-process checker requests this after rustc's analysis
+// callback. The standalone extractor may itself be in mir_promoted.
+pub(super) fn extract<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    id: rustc_hir::def_id::LocalDefId,
+    body: &Body<'tcx>,
+    after_analysis: bool,
+) -> String {
     let mut p = Places(format!(
         "H {} {} {}\n",
         id.local_def_index.as_u32(),
@@ -745,8 +756,10 @@ pub fn operands<'tcx>(
             .unwrap();
         }
     }
-    if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
-        runtime_drops(tcx, body, &mut p.0);
+    if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
+        || after_analysis && tcx.def_kind(id) == DefKind::Closure && !tcx.is_coroutine(id.to_def_id())
+    {
+        runtime_drops(tcx, body, &mut p.0, after_analysis);
     }
     p.0
 }
@@ -890,12 +903,13 @@ fn runtime_drops<'tcx>(
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     original: &Body<'tcx>,
     out: &mut String,
+    after_analysis: bool,
 ) {
     if !original.basic_blocks.iter().any(|b| {
-        !b.is_cleanup
+        (after_analysis || !b.is_cleanup)
             && matches!(
                 b.terminator().kind,
-                TerminatorKind::Drop { place, replace, .. } if replace || original.local_decls[place.local].is_user_variable()
+                TerminatorKind::Drop { place, replace, .. } if after_analysis || replace || original.local_decls[place.local].is_user_variable()
             )
     }) {
         return;
@@ -920,36 +934,98 @@ fn runtime_drops<'tcx>(
     let simple_replacement = original.basic_blocks.iter().any(|b|
         !b.is_cleanup && matches!(b.terminator().kind, TerminatorKind::Drop { replace: true, .. }))
         && !original.basic_blocks.iter().any(|b| matches!(b.terminator().kind, TerminatorKind::Call { .. }));
-    if promoted.0 || original.local_decls.iter().any(|d| {
+    if !after_analysis && (promoted.0 || original.local_decls.iter().any(|d| {
         d.ty.walk().filter_map(|a| a.as_type()).any(|ty|
             !simple_replacement && ty.is_closure()
             || matches!(ty.kind(), ty::Coroutine(..) | ty::CoroutineClosure(..)
                 | ty::CoroutineWitness(..) | ty::Alias(..)))
-    }) {
+    })) {
         return;
     }
     let mut body = original.clone();
     let mut sites = std::collections::BTreeMap::new();
+    let mut calls = std::collections::BTreeMap::new();
+    let mut cleanup = std::collections::BTreeMap::new();
     for (bb, data) in body
         .basic_blocks
         .as_mut_preserves_cfg()
         .iter_enumerated_mut()
     {
-        if data.is_cleanup {
+        let is_cleanup = data.is_cleanup;
+        if is_cleanup && !after_analysis {
             continue;
         }
         let t = data.terminator_mut();
-        let TerminatorKind::Drop { place, .. } = t.kind else {
-            continue;
+        let place = match t.kind {
+            TerminatorKind::Drop { place, .. } => Some(place),
+            TerminatorKind::Call { target: None, unwind: UnwindAction::Cleanup(_), .. }
+                if after_analysis && !is_cleanup => None,
+            _ => continue,
         };
         let parent = t.source_info.scope;
         let mut marker = body.source_scopes[parent].clone();
         marker.parent_scope = Some(parent);
         let scope = body.source_scopes.push(marker);
         t.source_info.scope = scope;
-        sites.insert(scope.index(), (original.terminator_loc(bb), place));
+        let at = original.terminator_loc(bb);
+        match place {
+            Some(p) if is_cleanup => { cleanup.insert(scope.index(), (at, p)); }
+            Some(p) => { sites.insert(scope.index(), (at, p)); }
+            None => { calls.insert(scope.index(), at); }
+        }
     }
     rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
+    // A diverging call can have a destructor only on unwind. Follow
+    // its *retained* cleanup edge through unconditional landing pads.
+    // Never generalize a drop surviving on some other call's cleanup.
+    if !calls.is_empty() {
+        for (bb, data) in body.basic_blocks.iter_enumerated() {
+            let t = data.terminator();
+            let Some(&exit) = calls.get(&t.source_info.scope.index()) else { continue };
+            let TerminatorKind::Call { target: None, unwind: UnwindAction::Cleanup(mut pad), .. } = t.kind
+                else { continue };
+            if data.is_cleanup { continue; }
+            let mut seen = std::collections::BTreeSet::new();
+            while body[pad].is_cleanup && seen.insert(pad) {
+                let end = body[pad].terminator();
+                pad = match end.kind {
+                    TerminatorKind::Goto { target } => target,
+                    TerminatorKind::Drop { place, target, .. } => {
+                        if let Some(&(at, expected)) = cleanup.get(&end.source_info.scope.index()) {
+                            if place == expected && place.as_local().is_some() {
+                                writeln!(out, "UNWIND_DROP {} {} {} {} {} {}",
+                                    at.block.index(), at.statement_index,
+                                    exit.block.index(), exit.statement_index, bb.index(), pad.index()).unwrap();
+                            }
+                        }
+                        target
+                    }
+                    _ => break,
+                };
+            }
+        }
+    }
+    // Open Box drops obtain a new pointer from Box.0.0. Require
+    // the exact cast rustc introduced for this marked Drop. A pointer
+    // with a compatible type in user code is not sufficient.
+    let mut pointers = std::collections::BTreeMap::new();
+    if after_analysis {
+        for data in body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
+            for s in &data.statements {
+                let Some(&(_, owner)) = sites.get(&s.source_info.scope.index()) else { continue };
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                let (dest, Rvalue::Cast(CastKind::Transmute, Operand::Copy(nonnull), ty)) = &**a else { continue };
+                let Some(tmp) = dest.as_local() else { continue };
+                let Some(inner) = body.local_decls[owner.local].ty.boxed_ty() else { continue };
+                if tmp.index() < original.local_decls.len() || owner.local != nonnull.local
+                    || !matches!(nonnull.projection[..], [ProjectionElem::Field(i,_),ProjectionElem::Field(j,_)]
+                        if i.index()==0 && j.index()==0)
+                    || *ty != rustc_middle::ty::Ty::new_imm_ptr(tcx, inner)
+                    || *ty != body.local_decls[tmp].ty { continue; }
+                pointers.insert(tmp, s.source_info.scope);
+            }
+        }
+    }
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         if data.is_cleanup {
             continue;
@@ -958,20 +1034,44 @@ fn runtime_drops<'tcx>(
         let Some(&(at, p)) = sites.get(&t.source_info.scope.index()) else {
             continue;
         };
+        if after_analysis && p.as_local().is_some() && p.ty(&body,tcx).ty.is_box() {
+            // The destructor for the box itself is distinct from any
+            // drop of the contents. Check both the trait method and the
+            // exact mutable receiver created for that call.
+            let destructor = || {
+                let TerminatorKind::Call { func, args, target: Some(_), .. } = &t.kind else { return None };
+                let [arg] = &args[..] else { return None };
+                let Operand::Move(receiver) = arg.node else { return None };
+                let (method, _) = func.const_fn_def()?;
+                let last = data.statements.last()?;
+                let StatementKind::Assign(a) = &last.kind else { return None };
+                (tcx.is_lang_item(tcx.trait_of_assoc(method)?, rustc_hir::LangItem::Drop)
+                    && last.source_info.scope == t.source_info.scope
+                    && matches!(a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, owner) if owner == p)
+                    && a.0 == receiver && receiver.as_local()?.index() >= original.local_decls.len())
+                    .then_some(())
+            };
+            if destructor().is_some() {
+                writeln!(out, "BOX_DESTRUCTOR {} {} {}", at.block.index(), at.statement_index, bb.index()).unwrap();
+            }
+        }
         let TerminatorKind::Drop { place, target, .. } = t.kind else {
             continue;
         };
-        // Only a projection relative to this exact root may witness
-        // a field's conditional destruction. No derefs or downcasts.
-        if p != place && (p.local != place.local || !p.projection.is_empty()
+        let interior = pointers.get(&place.local)==Some(&t.source_info.scope)
+            && matches!(&place.projection[..], [ProjectionElem::Deref, fields @ ..]
+                if fields.iter().all(|e| matches!(e,ProjectionElem::Field(..))));
+        let payload = after_analysis && p.as_local()==Some(place.local)
+            && matches!(place.projection[..],[ProjectionElem::Downcast(..),ProjectionElem::Field(..)]);
+        if !interior && !payload && p != place && (p.local != place.local || !p.projection.is_empty()
             || !place.projection.iter().all(|e| matches!(e, ProjectionElem::Field(..)))) {
             continue;
         }
-        let flag = body
+        let guard = body
             .basic_blocks
-            .iter()
-            .filter(|b| !b.is_cleanup)
-            .any(|pred| {
+            .iter_enumerated()
+            .filter(|(_, b)| !b.is_cleanup)
+            .find(|(_,pred)| {
                 let test = pred.terminator();
                 let TerminatorKind::SwitchInt {
                     discr: Operand::Copy(f),
@@ -988,11 +1088,57 @@ fn runtime_drops<'tcx>(
                     && targets.target_for_value(0) == target
                     && bb != target
             });
+        let flag = guard.is_some();
+        if payload {
+            // An enum field lives behind two different tests. Follow
+            // the matching discriminant arm to this flag, which in turn
+            // selects this exact field drop. Do not infer the active
+            // variant from the source match or any supplied value.
+            let Some((guard,_))=guard else{ continue };
+            let [ProjectionElem::Downcast(_,v),ProjectionElem::Field(i,_)]=place.projection[..] else{continue};
+            let ty::Adt(adt,_)=p.ty(&body,tcx).ty.kind() else{continue};
+            let value=adt.discriminant_for_variant(tcx,v).val;
+            for (split,choice) in body.basic_blocks.iter_enumerated() {
+                let test=choice.terminator();
+                if choice.is_cleanup || test.source_info.scope!=t.source_info.scope {continue}
+                let TerminatorKind::SwitchInt{ref discr,ref targets}=test.kind else{continue};
+                let Some(last)=choice.statements.last() else{continue};
+                let StatementKind::Assign(a)=&last.kind else{continue};
+                if !matches!(a.1,Rvalue::Discriminant(q) if q==p) || discr.place()!=Some(a.0)
+                    || a.0.as_local().is_none_or(|l|l.index()<original.local_decls.len()){continue}
+                let mut next=targets.target_for_value(value);
+                if adt.variants().indices().any(|other|other!=v &&
+                    targets.target_for_value(adt.discriminant_for_variant(tcx,other).val)==next){continue}
+                for _ in 0..body.basic_blocks.len(){
+                    if next==guard {
+                        writeln!(out,"VARIANT_DROP {} {} {} {} {} {} {}",at.block.index(),
+                            at.statement_index,v.index(),i.index(),split.index(),guard.index(),bb.index()).unwrap();
+                        break
+                    }
+                    if body[next].is_cleanup || !body[next].statements.is_empty(){break}
+                    let TerminatorKind::Goto{target}=body[next].terminator().kind else{break};
+                    next=target;
+                }
+            }
+            continue;
+        }
+        if interior && !p.projection.is_empty() {
+            if p.projection == place.projection {
+                writeln!(out, "ELABORATED {} {} {} {}", at.block.index(),
+                    at.statement_index, bb.index(), u8::from(flag)).unwrap();
+            }
+            continue;
+        }
+        if interior {
+            writeln!(out, "BOX_FIELD {} {} {} {} {} {}", at.block.index(), at.statement_index,
+                bb.index(), place.local.index(), u8::from(flag), projection(place)).unwrap();
+            continue;
+        }
         if p != place {
             if flag {
                 writeln!(out, "GUARDED_FIELD {} {} {} {}", at.block.index(),
                     at.statement_index, bb.index(), projection(place)).unwrap();
-            } else if std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1") {
+            } else if after_analysis {
                 // This file is also compiled by the standalone oracle driver.
                 // Absence of this particular flag pattern isn't proof of
                 // an unconditional drop. V2 also checks initialization.

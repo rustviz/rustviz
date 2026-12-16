@@ -1277,6 +1277,19 @@ fn resolve_arrow_dots_and_types<'b>(
     let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
         bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))), bctx.bound_endpoint(st.vd, st.body_cols, &to_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))),
         matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function);
+    // Synthesized temporary arrows have no model ArrowRecord.
+    // Retain their drawing identity only. The checker verifies the
+    // actual call, destination and return edge from MIR.
+    let identity = if crate::text_oracle::v2::enabled() && recs.is_empty() {
+        match (&from_ep, &to_ep) {
+            (from, Endpoint::Temporary(p)) if p.projection.is_empty() && from.call_at().is_some()
+                && body.model.temporaries.get(&p.local.index()).is_some_and(|t| t.returned_by_call == from.call_at()) => {
+                let key = format!("{}:{}", body.function.body.index.as_u32(), p.local.as_u32());
+                identity + &rv_attrs::identity_attrs(&[("v2-temp", key)])
+            }
+            _ => identity,
+        }
+    } else { identity };
     // (D10: alternatives on exclusive paths folded into one arrow,
     // `ArrowInstance::folded`, cite the decision.)
     let identity = if alternatives { rv_attrs::merge_identity([identity.as_str(), " data-rv-fold=\"D10\""]) } else { identity };

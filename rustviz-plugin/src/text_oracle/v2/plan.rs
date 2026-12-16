@@ -2,7 +2,7 @@
 //! reverse engineer an arrow from its apparent ends.
 use super::*;
 use crate::facts::draw_model::{
-    sites::SiteOrigin, Arrow, BodyModel, EffectKind, EffectSlot, Endpoint,
+    sites::SiteOrigin, Arrow, BodyModel, EffectId, EffectKind, EffectSlot, Endpoint,
 };
 use claims::{ArrowId, LaneId, SiteId};
 
@@ -43,7 +43,7 @@ pub(super) struct Plan<'a> {
     model: &'a BodyModel,
     pub facts: &'a BodyFacts,
     issues: BTreeMap<usize, BTreeSet<Location>>,
-    effects: BTreeMap<String, (usize, Vec<Cut>)>,
+    effects: BTreeMap<String, (&'a EffectId, Vec<Cut>)>,
     spans: BTreeMap<(SiteId, SiteId), Option<LaneId>>,
     pub requests: Vec<Request>,
 }
@@ -77,20 +77,48 @@ impl<'a> Plan<'a> {
         }
         let mut issues = BTreeMap::<_, BTreeSet<_>>::new();
         let mut effects = BTreeMap::new();
-        for (i, (e, _)) in model.effect_ids.iter().enumerate() {
+        // Folded operand notes can carry the precise transfer ID
+        // without introducing a new sample. Resolve them as additional
+        // anchors. The renderer cannot supply a new loan identity here.
+        let extra = model
+            .transfer_inventory
+            .iter()
+            .map(|item| &item.id)
+            .chain(model.arrow_records.iter().filter_map(|a| a.effect.as_ref()))
+            .filter(|e| {
+                matches!(e.slot, EffectSlot::Operand(_))
+                    && e.body == model.body_id
+                    && matches!(
+                        e.role,
+                        EffectKind::Move | EffectKind::Copy | EffectKind::Borrow
+                    )
+            });
+        let mut ambiguous = BTreeSet::new();
+        for e in model.effect_ids.iter().map(|(e, _)| e).chain(extra) {
             let occ = &e.occurrence;
             let token = crate::facts::draw_model::sites::effect_token(e);
-            let (_, cuts) = effects.entry(token).or_insert_with(|| (i, Vec::new()));
-            if let Some(exit) = occ.exit {
-                cuts.push(Cut::At(exit));
+            let (prior, cuts) = effects.entry(token).or_insert_with(|| (e, Vec::new()));
+            if *prior != e {
+                ambiguous.insert(crate::facts::draw_model::sites::effect_token(e));
+                continue;
             }
-            cuts.push(
-                occ.successor
-                    .map_or(Cut::At(occ.at), |b| Cut::OnEdge(occ.at, b)),
-            );
+            // Equal effect identities share one occurrence, even when
+            // several sampled columns contribute the same token.
+            if cuts.is_empty() {
+                if let Some(exit) = occ.exit {
+                    cuts.push(Cut::At(exit));
+                }
+                cuts.push(
+                    occ.successor
+                        .map_or(Cut::At(occ.at), |b| Cut::OnEdge(occ.at, b)),
+                );
+            }
             if let (EffectKind::Borrow, EffectSlot::Loan(id)) = (e.role, &e.slot) {
                 issues.entry(id.loan).or_default().insert(e.occurrence.at);
             }
+        }
+        for key in ambiguous {
+            effects.remove(&key);
         }
         Self {
             model,
@@ -101,6 +129,26 @@ impl<'a> Plan<'a> {
             requests: vec![],
         }
     }
+    // Only a lookup key. Verification checks the actual MIR assignment
+    // and BorrowIndex or reborrow region at this exact issue.
+    fn loan(&self, e: &crate::facts::draw_model::EffectId) -> Option<LoanSite> {
+        let EffectSlot::Loan(id) = &e.slot else {
+            return None;
+        };
+        if id.origin != "borrowck" || !matches!(e.role, EffectKind::Borrow | EffectKind::BorrowEnd)
+        {
+            return None;
+        }
+        let issue = self
+            .issues
+            .get(&id.loan)
+            .filter(|s| s.len() == 1)
+            .and_then(|s| s.first().copied());
+        Some(LoanSite {
+            slot: id.loan,
+            issue,
+        })
+    }
     fn domain(&self, mark: MarkRef) -> Domain {
         let window = if matches!(mark, MarkRef::Stroke { .. }) {
             Window::Throughout
@@ -108,6 +156,31 @@ impl<'a> Plan<'a> {
             Window::At
         };
         claims::domain(self.facts, self.model, mark, View::Borrowck, window)
+    }
+    fn exit_point(&self, site: SiteId) -> Option<Location> {
+        match self.model.sites.get(site).origin {
+            SiteOrigin::Terminal {
+                point: crate::facts::SegmentPoint::Before(at),
+                ..
+            } => Some(at),
+            SiteOrigin::Derived {
+                rule: "never_returns",
+                ..
+            } => {
+                let points: BTreeSet<_> = self
+                    .model
+                    .places
+                    .values()
+                    .chain(self.model.places_by_local.values())
+                    .chain(self.model.places_by_locals.values())
+                    .flat_map(|m| &m.boundaries)
+                    .filter(|d| d.sites.contains(&site))
+                    .filter_map(|d| d.never_returns.map(|(at, _)| at))
+                    .collect();
+                (points.len() == 1).then(|| *points.first().unwrap())
+            }
+            _ => None,
+        }
     }
     fn terminal(
         &mut self,
@@ -117,35 +190,88 @@ impl<'a> Plan<'a> {
     ) -> Option<()> {
         let model = self.model;
         let local = n.attribute("data-rv-v2-local")?.parse::<u32>().ok()?;
-        let mut terminal = None;
+        let mut terminals = BTreeSet::new();
         let mut places = BTreeSet::new();
         for &(_, i) in sites {
             let site = SiteId(i);
-            let SiteOrigin::Terminal {
-                point: crate::facts::SegmentPoint::Before(at),
-                ..
-            } = model.sites.get(site).origin
-            else {
-                return None;
-            };
-            if terminal.replace(at).is_some_and(|x| x != at) {
-                return None;
-            }
+            let at = self.exit_point(site)?;
+            terminals.insert(at);
             if let Some(p) = subject(model, site).filter(|p| p.local.as_u32() == local) {
                 places.insert(p);
             }
         }
-        let exit = terminal?;
+        // An expression ending in a call can contribute several
+        // terminal samples along its normal continuation. Select the
+        // exact exit carried by the destructor, keep *every* sample
+        // as a placement constraint. A second exit (or an alternate
+        // arm) cannot lend its drop to this one.
+        let mut selected = None;
+        for token in n.attribute("data-rv-effect")?.split_whitespace() {
+            let (e, _) = self.effects.get(token)?;
+            if matches!(e.role, EffectKind::Drop | EffectKind::TempDrop) {
+                let x = e.occurrence.exit?;
+                if !terminals.contains(&x) || selected.replace(x).is_some_and(|a| a != x) {
+                    return None;
+                }
+            }
+        }
+        let exit = selected?;
         if places.len() != 1 {
             return None;
         }
         let p = *places.first()?;
         let mut events = vec![];
         let mut folded = vec![];
+        let mut anchors: Vec<_> = terminals.into_iter().map(Cut::Before).collect();
         for token in n.attribute("data-rv-effect")?.split_whitespace() {
-            let (idx, cuts) = self.effects.get(token)?;
-            let [Cut::At(x), Cut::At(at)] = cuts.as_slice() else {
-                return None;
+            let &(e, ref cuts) = self.effects.get(token)?;
+            if matches!(
+                e.role,
+                EffectKind::Copy
+                    | EffectKind::Move
+                    | EffectKind::Borrow
+                    | EffectKind::BorrowEnd
+                    | EffectKind::HoldEnd
+                    | EffectKind::Init
+            ) {
+                // A source operand can be folded into a terminal even
+                // without a corresponding sample. Require a straight
+                // run between it and the selected exit. An operation
+                // from a sibling arm must not filter down to this one.
+                match cuts.as_slice() {
+                    [cut] => anchors.push(*cut),
+                    [Cut::At(x), Cut::OnEdge(a, b)]
+                        if *x == exit
+                            && matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) =>
+                    {
+                        anchors.push(Cut::OnEdge(*a, *b))
+                    }
+                    _ => return None,
+                }
+                continue;
+            }
+            if matches!(e.role, EffectKind::ScopeEnd | EffectKind::StorageDead) {
+                let at = match cuts.as_slice() {
+                    [Cut::At(at)] => at,
+                    [Cut::At(x), Cut::At(at)] if *x == exit => at,
+                    _ => return None,
+                };
+                if !matches!(&e.slot,EffectSlot::Place(id) if sites.iter().any(|&(_,i)|subject(model,SiteId(i))==Some(id)))
+                {
+                    return None;
+                }
+                anchors.push(Cut::At(*at));
+                continue;
+            }
+            let (x, at) = match cuts.as_slice() {
+                [Cut::At(x), Cut::At(at)] => (x, at),
+                [Cut::At(x), Cut::OnEdge(at, entry)] => {
+                    // The successor of an unwind drop records the
+                    // landing pad of the *exit*, not of the drop.
+                    anchors.push(Cut::OnEdge(*x, *entry));
+                    (x, at)
+                }
+                _ => return None,
             };
             if *x != exit {
                 return None;
@@ -153,7 +279,6 @@ impl<'a> Plan<'a> {
             if !folded.contains(&Cut::At(*at)) {
                 folded.push(Cut::At(*at));
             }
-            let (e, _) = model.effect_ids.get(*idx)?;
             if !matches!(e.role, EffectKind::Drop | EffectKind::TempDrop) {
                 return None;
             }
@@ -174,13 +299,78 @@ impl<'a> Plan<'a> {
                 node,
                 question,
                 domain,
+                ends: vec![],
                 arm_edge: None,
+                terminal_edge: None,
+                departure: Some(exit),
                 after_join: None,
                 folded: folded.clone(),
-                anchors: vec![Cut::Before(exit)],
+                anchors: anchors.clone(),
             });
         }
         Some(())
+    }
+    /// A closure's code can be drawn on its captured binding's
+    /// column. The occurrence list belongs to the closure, never to
+    /// the body that constructs it. All cuts constrain placement.
+    pub fn inline(
+        &mut self,
+        node: usize,
+        outer: rustc_hir::def_id::LocalDefId,
+        local: u32,
+        events: &[crate::facts::schema::Occurrence],
+    ) -> Option<()> {
+        let local = rustc_middle::mir::Local::from_u32(local);
+        let mut folded = vec![];
+        for e in events {
+            if e.exit.is_some() {
+                return None;
+            }
+            let cut = e.successor.map_or(Cut::At(e.at), |z| Cut::OnEdge(e.at, z));
+            if !folded.contains(&cut) {
+                folded.push(cut);
+            }
+        }
+        let old = self.requests.len();
+        for cut in &folded {
+            let at = match *cut {
+                Cut::OnEdge(a, _) => a,
+                c => c.at(),
+            };
+            for (id, _) in self
+                .model
+                .effect_ids
+                .iter()
+                .filter(|(id, _)| id.occurrence.at == at && events.contains(&id.occurrence))
+            {
+                if id.occurrence.successor
+                    != match *cut {
+                        Cut::OnEdge(_, z) => Some(z),
+                        _ => None,
+                    }
+                {
+                    continue;
+                }
+                let Some(loan) = self.loan(id) else { continue };
+                let mut domain = self.domain(MarkRef::Operand(at));
+                if let Cut::OnEdge(a, z) = *cut {
+                    domain.witness = MarkWitness::Edge(a, z);
+                }
+                self.requests.push(Request {
+                    node,
+                    domain,
+                    question: Question::Inline { outer, local, loan },
+                    folded: folded.clone(),
+                    anchors: vec![],
+                    ends: vec![],
+                    arm_edge: None,
+                    terminal_edge: None,
+                    departure: None,
+                    after_join: None,
+                })
+            }
+        }
+        (self.requests.len() > old).then_some(())
     }
     pub fn ask(&mut self, node: usize, n: roxmltree::Node<'_, '_>) -> Option<()> {
         let model = self.model;
@@ -188,11 +378,73 @@ impl<'a> Plan<'a> {
         let mut events = vec![];
         let mut anchors = vec![];
         let mut arm_edge = None;
+        let mut terminal_edge = None;
         let mut after_join = None;
+        let mut departure = None;
         match n.attribute("data-rv-kind")? {
+            "fn" => {
+                let mut token = n.attribute("data-rv-v2-call")?.split(':');
+                if token.next()?.parse::<u32>().ok()? != b {
+                    return None;
+                }
+                let at = Location {
+                    block: rustc_middle::mir::BasicBlock::from_u32(token.next()?.parse().ok()?),
+                    statement_index: token.next()?.parse().ok()?,
+                };
+                if token.next().is_some() || model.calls.get(&at)?.is_macro {
+                    return None;
+                }
+                events.push((self.domain(MarkRef::Operand(at)), Question::CallBoundary));
+            }
             "arrow" | "call" => {
                 let records = ids(n, "data-rv-v2")?;
-                if records.is_empty() && n.attribute("data-rv-kind") == Some("arrow") {
+                if n.has_attribute("data-rv-v2-return") {
+                    if !records.is_empty() || n.attribute("data-rv-kind") != Some("arrow") {
+                        return None;
+                    }
+                    let mut store = None;
+                    for (body, i) in ids(n, "data-rv-v2-return")? {
+                        let t = model.transfers.get(i as usize)?;
+                        let at = t.proof.final_at?;
+                        if body != b
+                            || !t.returned
+                            || t.alternative
+                            || t.proof.selected_by.is_some()
+                            || t.proof.store
+                                != Some(PlaceId::local(rustc_middle::mir::RETURN_PLACE))
+                            || store.is_some_and(|other| other != at)
+                        {
+                            return None;
+                        }
+                        store = Some(at);
+                        events.push((
+                            self.domain(MarkRef::Operand(at)),
+                            Question::ReturnOperand(t.proof.operand),
+                        ));
+                    }
+                } else if n.has_attribute("data-rv-v2-temp") {
+                    let keys = ids(n, "data-rv-v2-temp")?;
+                    let &[(body, local)] = keys.as_slice() else {
+                        return None;
+                    };
+                    if b != body
+                        || !records.is_empty()
+                        || n.attribute("data-rv-kind") != Some("arrow")
+                    {
+                        return None;
+                    }
+                    let t = model.temporaries.get(&(local as usize))?;
+                    if t.local != local as usize || t.iterator {
+                        return None;
+                    }
+                    let at = t.returned_by_call?;
+                    let mut d = self.domain(MarkRef::Operand(at));
+                    d.witness = MarkWitness::Point(Cut::AfterNormal(at));
+                    events.push((
+                        d,
+                        Question::Temporary(rustc_middle::mir::Local::from_u32(local)),
+                    ));
+                } else if records.is_empty() && n.attribute("data-rv-kind") == Some("arrow") {
                     let sites = ids(n, "data-rv-site")?;
                     let [(body, i)] = sites.as_slice() else {
                         return None;
@@ -234,7 +486,12 @@ impl<'a> Plan<'a> {
                     });
                     events.push((
                         self.domain(MarkRef::Arrow(ArrowId(i))),
-                        Question::Transfer { from, to, operand },
+                        Question::Transfer {
+                            from,
+                            to,
+                            operand,
+                            call_marker: n.attribute("data-rv-kind") == Some("call"),
+                        },
                     ));
                 }
             }
@@ -270,6 +527,10 @@ impl<'a> Plan<'a> {
                         && matches!(
                             model.sites.get(SiteId(i)).origin,
                             SiteOrigin::Terminal { .. }
+                                | SiteOrigin::Derived {
+                                    rule: "never_returns",
+                                    ..
+                                }
                         )
                 }) {
                     return self.terminal(node, n, &sites);
@@ -279,15 +540,176 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 let p = subject(model, SiteId(i))?;
+                // A scope note from a sibling column can repeat a
+                // terminal already present on this column.
+                let terminals: BTreeSet<_> = sites
+                    .iter()
+                    .filter_map(|&(body, i)| {
+                        if body != b || subject(model, SiteId(i))? != p {
+                            return None;
+                        }
+                        match model.sites.get(SiteId(i)).origin {
+                            SiteOrigin::Terminal {
+                                terminal,
+                                point: crate::facts::SegmentPoint::Before(at),
+                            } => Some((terminal, at)),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                if terminals.len() == 1
+                    && sites.iter().all(|&(_, i)| {
+                        !matches!(
+                            model.sites.get(SiteId(i)).origin,
+                            SiteOrigin::Terminal { .. }
+                        ) || self.exit_point(SiteId(i)) == Some(terminals.first().unwrap().1)
+                    })
+                {
+                    departure = Some(terminals.first()?.1);
+                }
+                // Empty bodies often fold entry and exit together.
+                // Preserve their distinct observations even on one dot.
+                let structural = |id: u32, role: &str| {
+                    subject(model, SiteId(id)) == Some(p)
+                        && matches!(model.sites.get(SiteId(id)).origin,SiteOrigin::Structural{what,effect:None} if what==role)
+                };
+                let exit = match sites.as_slice() {
+                    [(_, x)] if structural(*x, "fn_exit") => Some((*x, None)),
+                    [(_, e), (bb, x)]
+                        if *bb == b && structural(*e, "fn_entry") && structural(*x, "fn_exit") =>
+                    {
+                        Some((*x, Some(*e)))
+                    }
+                    [(_, x), (bb, e)]
+                        if *bb == b && structural(*e, "fn_entry") && structural(*x, "fn_exit") =>
+                    {
+                        Some((*x, Some(*e)))
+                    }
+                    _ => None,
+                };
+                if let Some((exit, entry)) = exit {
+                    let d = self.domain(MarkRef::DotInput(SiteId(exit)));
+                    if let MarkWitness::Point(Cut::Before(at)) = d.witness {
+                        for l in self.facts.loans.iter().filter(|l| {
+                            l.source == crate::facts::schema::LoanSource::Caller
+                                && l.lender_local == Some(p.local)
+                        }) {
+                            let end = crate::facts::draw_model::EffectId {
+                                body: model.body_id.clone(),
+                                occurrence: crate::facts::schema::Occurrence {
+                                    at,
+                                    successor: None,
+                                    exit: None,
+                                },
+                                slot: EffectSlot::Loan(crate::facts::draw_model::LoanId {
+                                    body: model.body_id.clone(),
+                                    loan: l.loan,
+                                    origin: "caller",
+                                }),
+                                role: EffectKind::BorrowEnd,
+                            };
+                            if n.attribute("data-rv-effect")
+                                == Some(
+                                    crate::facts::draw_model::sites::effect_token(&end).as_str(),
+                                )
+                            {
+                                let mut request = Request {
+                                    node,
+                                    domain: d,
+                                    question: Question::Caller(p.clone(), l.loan),
+                                    folded: vec![Cut::Before(at)],
+                                    anchors: vec![],
+                                    ends: vec![],
+                                    arm_edge,
+                                    terminal_edge,
+                                    departure,
+                                    after_join,
+                                };
+                                if let Some(id) = entry {
+                                    let domain = self.domain(MarkRef::DotInput(SiteId(id)));
+                                    let MarkWitness::Point(Cut::Before(start)) = domain.witness
+                                    else {
+                                        return None;
+                                    };
+                                    request.folded.insert(0, Cut::Before(start));
+                                    self.requests.push(Request {
+                                        domain,
+                                        question: Question::Entry(p.clone()),
+                                        ..request.clone()
+                                    });
+                                }
+                                self.requests.push(request);
+                                return Some(());
+                            }
+                        }
+                    }
+                }
+                // A renderer exit note may serve several retiring
+                // bindings. Accept another participant only if *all*
+                // of its terminals are exactly the primary column's
+                // terminals. Every effect still contributes a cut.
+                let mut group = BTreeSet::new();
+                if !terminals.is_empty()
+                    && n.attribute("data-rv-v2-local")?.parse::<u32>().ok()? == p.local.as_u32()
+                {
+                    let mut exits = BTreeMap::<_, BTreeSet<_>>::new();
+                    for &(body, i) in &sites {
+                        if body != b {
+                            return None;
+                        }
+                        let id = SiteId(i);
+                        let place = subject(model, id)?;
+                        if let SiteOrigin::Terminal {
+                            terminal,
+                            point: crate::facts::SegmentPoint::Before(at),
+                        } = model.sites.get(id).origin
+                        {
+                            exits.entry(place).or_default().insert((terminal, at));
+                        }
+                    }
+                    for (place, t) in exits {
+                        if t == terminals {
+                            group.insert(place);
+                        }
+                    }
+                }
+                let folded_exit = sites.iter().any(|&(body, i)| {
+                    body == b
+                        && matches!(
+                            model.sites.get(SiteId(i)).origin,
+                            SiteOrigin::Structural {
+                                what: "fn_exit",
+                                effect: None
+                            }
+                        )
+                });
                 let mut join = None;
                 let mut unplaced = BTreeSet::new();
                 let mut located = BTreeSet::new();
                 for (body, i) in sites {
                     let id = SiteId(i);
-                    if b != body || subject(model, id)? != p {
+                    if b != body {
                         return None;
                     }
                     let site = model.sites.get(id);
+                    let subject = subject(model, id)?;
+                    if subject != p && !group.contains(subject) {
+                        if matches!(site.origin,SiteOrigin::Terminal{terminal,point:crate::facts::SegmentPoint::Before(at)} if terminals.contains(&(terminal,at)))
+                        {
+                            continue;
+                        }
+                        return None;
+                    }
+                    if subject != p
+                        && !matches!(
+                            site.origin,
+                            SiteOrigin::Terminal { .. }
+                                | SiteOrigin::Mir { .. }
+                                | SiteOrigin::Effect { .. }
+                        )
+                    {
+                        return None;
+                    }
                     match site.origin {
                         SiteOrigin::Effect { effect, .. }
                         | SiteOrigin::Structural {
@@ -295,26 +717,53 @@ impl<'a> Plan<'a> {
                             ..
                         } => {
                             let e = &model.effect_ids.get(effect.0 as usize)?.0;
-                            let k = match &e.slot {
-                                EffectSlot::Loan(id)
-                                    if id.origin == "borrowck"
-                                        && matches!(
-                                            e.role,
-                                            EffectKind::Borrow | EffectKind::BorrowEnd
-                                        ) =>
-                                {
-                                    let issue = self
-                                        .issues
-                                        .get(&id.loan)
-                                        .filter(|s| s.len() == 1)
-                                        .and_then(|s| s.first().copied());
-                                    Some(LoanSite {
-                                        slot: id.loan,
-                                        issue,
-                                    })
+                            if subject != p
+                                && !matches!(
+                                    e.role,
+                                    EffectKind::ScopeEnd
+                                        | EffectKind::StorageDead
+                                        | EffectKind::HoldEnd
+                                        | EffectKind::BorrowEnd
+                                )
+                            {
+                                return None;
+                            }
+                            if e.role == EffectKind::ScopeEnd && e.occurrence.exit.is_some() {
+                                let at = e.occurrence.exit?;
+                                if !terminals.iter().any(|&(_, x)| x == at) {
+                                    return None;
                                 }
-                                _ => None,
-                            };
+                                anchors.extend([Cut::At(at), Cut::At(e.occurrence.at)]);
+                                continue;
+                            }
+                            if matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd)
+                                && e.occurrence.exit.is_some()
+                            {
+                                // A destructor can be the last user of
+                                // a loan on another column. The exit and
+                                // the precise outgoing normal edge both
+                                // constrain the proposed drop here.
+                                let exit = e.occurrence.exit?;
+                                if Some(exit) != departure {
+                                    return None;
+                                }
+                                anchors.extend([
+                                    Cut::Before(exit),
+                                    Cut::OnEdge(e.occurrence.at, e.occurrence.successor?),
+                                ]);
+                                continue;
+                            }
+                            if subject != p {
+                                let (_, cuts) = self
+                                    .effects
+                                    .get(&crate::facts::draw_model::sites::effect_token(e))?;
+                                anchors.extend(cuts);
+                                // A sibling contributes no free-standing
+                                // claim. Loan endpoints below also need
+                                // the precise coalesced effect token.
+                                continue;
+                            }
+                            let k = self.loan(e);
                             let source = match (e.role, &e.slot) {
                                 (EffectKind::Move | EffectKind::Copy, EffectSlot::Place(src))
                                     if p.contains(src) =>
@@ -349,6 +798,20 @@ impl<'a> Plan<'a> {
                                     },
                                 ));
                             } else {
+                                // The last copy of a reference parameter may stage
+                                // an operand. Its consumer can end this use even
+                                // when the folded exit has no effect of its own.
+                                if folded_exit && e.role == EffectKind::Copy && source.is_some() {
+                                    for l in self.facts.loans.iter().filter(|l| {
+                                        l.source == crate::facts::schema::LoanSource::Caller
+                                            && l.lender_local == Some(p.local)
+                                    }) {
+                                        events.push((
+                                            d.clone(),
+                                            Question::CallerCopy(p.clone(), l.loan),
+                                        ));
+                                    }
+                                }
                                 events.push((d, Question::Change(p.clone(), k, source)));
                             }
                         }
@@ -422,17 +885,42 @@ impl<'a> Plan<'a> {
                         question: Question::Join(p.clone()),
                         folded: vec![Cut::Before(at)],
                         anchors: vec![],
+                        ends: vec![],
                         arm_edge: None,
+                        terminal_edge: None,
+                        departure: None,
                         after_join: None,
                     });
-                    after_join = Some(at);
+                    after_join = Some(JoinInput::Point(at));
                     anchors.push(Cut::Before(at));
                 }
                 // A second copy of the very same control anchor may
                 // lack a sample. A different, unresolved control role
                 // cannot select any further operation on the mark.
-                if !unplaced.is_subset(&located) {
-                    return None;
+                for &(branch, role) in unplaced.difference(&located) {
+                    // All mapped arms must begin at the same split.
+                    if !matches!(role, "fork" | "join") {
+                        return None;
+                    }
+                    let splits: BTreeSet<_> = model
+                        .sites
+                        .arm_edges
+                        .iter()
+                        .filter(|((key, _), _)| *key == branch)
+                        .flat_map(|(_, edges)| edges.iter().map(|&(a, _)| a))
+                        .collect();
+                    if splits.len() != 1 {
+                        return None;
+                    }
+                    let split = *splits.first()?;
+                    if role == "join" {
+                        if after_join.is_some() || departure.is_some() || arm_edge.is_some() {
+                            return None;
+                        }
+                        after_join = Some(JoinInput::Split(split));
+                    } else {
+                        anchors.push(Cut::Before(split));
+                    }
                 }
                 {
                     // A folded note can add an effect without an extra
@@ -443,11 +931,199 @@ impl<'a> Plan<'a> {
                         .unwrap_or("")
                         .split_whitespace()
                     {
-                        for cut in &self.effects.get(key)?.1 {
+                        let &(e, ref cuts) = self.effects.get(key)?;
+                        for cut in cuts {
                             if !anchors.contains(cut) {
                                 anchors.push(*cut)
                             }
                         }
+                        if let (
+                            [Cut::At(exit), Cut::At(at)],
+                            EffectKind::Drop | EffectKind::TempDrop,
+                            EffectSlot::Place(id),
+                        ) = (cuts.as_slice(), e.role, &e.slot)
+                        {
+                            // The terminal may be the only site for a
+                            // folded destructor. Reject a sibling's or
+                            // another terminal's drop on this column.
+                            if terminals.iter().any(|&(_, x)| x == *exit) && id == p {
+                                let mut d = self.domain(MarkRef::Operand(*at));
+                                d.witness = MarkWitness::Point(Cut::At(*at));
+                                events.push((
+                                    d,
+                                    Question::Destruction {
+                                        place: p.clone(),
+                                        temporary: e.role == EffectKind::TempDrop,
+                                        exit: Some(*exit),
+                                    },
+                                ));
+                            }
+                        }
+                        // An effect carried by a folded clause need not
+                        // have won the sample site for the column. Keep
+                        // its full occurrence instead of substituting the
+                        // sample's loan, reordering it or losing it.
+                        let [cut] = cuts.as_slice() else { continue };
+                        // A series of assignments on one dot can keep
+                        // just the Init sites and the actual drop IDs.
+                        // Recover every destructor on the same column.
+                        // Never invent an intervening occurrence.
+                        if let (
+                            EffectKind::Drop | EffectKind::TempDrop,
+                            EffectSlot::Place(id),
+                            Cut::At(at),
+                        ) = (e.role, &e.slot, *cut)
+                        {
+                            if id == p
+                                && e.occurrence.exit.is_none()
+                                && !events.iter().any(|(d, q)| {
+                                    d.witness == MarkWitness::Point(*cut)
+                                        && matches!(q,Question::Destruction{place,..} if place==id)
+                                })
+                            {
+                                let mut d = self.domain(MarkRef::Operand(at));
+                                d.witness = MarkWitness::Point(*cut);
+                                events.push((
+                                    d,
+                                    Question::Destruction {
+                                        place: id.clone(),
+                                        temporary: e.role == EffectKind::TempDrop,
+                                        exit: None,
+                                    },
+                                ));
+                            }
+                        }
+                        if let (EffectKind::Drop, EffectSlot::Place(id), Cut::At(at)) =
+                            (e.role, &e.slot, *cut)
+                        {
+                            if p.contains(id)
+                                && p.projection.is_empty()
+                                && matches!(
+                                    id.projection[..],
+                                    [
+                                        crate::facts::EndProjection::Downcast(_),
+                                        crate::facts::EndProjection::Field(_)
+                                    ]
+                                )
+                            {
+                                let mut d = self.domain(MarkRef::Operand(at));
+                                d.witness = MarkWitness::Point(*cut);
+                                events.push((
+                                    d,
+                                    Question::Destruction {
+                                        place: id.clone(),
+                                        temporary: false,
+                                        exit: None,
+                                    },
+                                ));
+                            }
+                            if p.contains(id)
+                                && p != id
+                                && id.projection == [crate::facts::EndProjection::Deref]
+                            {
+                                let mut d = self.domain(MarkRef::Operand(at));
+                                d.witness = MarkWitness::Point(*cut);
+                                events.push((
+                                    d,
+                                    Question::ReplaceThrough {
+                                        column: p.clone(),
+                                        place: id.clone(),
+                                    },
+                                ));
+                            }
+                            continue;
+                        }
+                        if let (EffectKind::TempDrop, EffectSlot::Place(guard), Cut::At(at)) =
+                            (e.role, &e.slot, *cut)
+                        {
+                            if guard != p {
+                                let mut d = self.domain(MarkRef::Operand(at));
+                                d.witness = MarkWitness::Point(*cut);
+                                events.push((
+                                    d,
+                                    Question::GuardDrop {
+                                        column: p.clone(),
+                                        guard: guard.clone(),
+                                    },
+                                ));
+                            }
+                            continue;
+                        }
+                        let EffectSlot::Loan(id) = &e.slot else {
+                            continue;
+                        };
+                        let who = if matches!(e.role, EffectKind::HoldEnd | EffectKind::BorrowEnd) {
+                            let local = self
+                                .facts
+                                .loans
+                                .iter()
+                                .find(|l| l.loan == id.loan)
+                                .and_then(|l| l.lender_local);
+                            group
+                                .iter()
+                                .copied()
+                                .find(|q| q.projection.is_empty() && Some(q.local) == local)
+                                .unwrap_or(p)
+                        } else {
+                            p
+                        };
+                        let question = if let Some(k) = self.loan(e) {
+                            Question::Change(who.clone(), Some(k), None)
+                        } else if id.origin == "caller"
+                            && matches!(e.role, EffectKind::HoldEnd | EffectKind::BorrowEnd)
+                        {
+                            let Some(local) = self
+                                .facts
+                                .loans
+                                .iter()
+                                .find(|l| l.loan == id.loan)
+                                .and_then(|l| l.lender_local)
+                            else {
+                                continue;
+                            };
+                            if who.local == local {
+                                Question::Caller(who.clone(), id.loan)
+                            } else {
+                                Question::CallerAlias {
+                                    parameter: PlaceId::local(local),
+                                    alias: who.clone(),
+                                    slot: id.loan,
+                                }
+                            }
+                        } else {
+                            continue;
+                        };
+                        let mut d = self.domain(MarkRef::Operand(e.occurrence.at));
+                        d.witness = match *cut {
+                            Cut::OnEdge(a, z) => MarkWitness::Edge(a, z),
+                            point => MarkWitness::Point(point),
+                        };
+                        if !events.iter().any(|(other,q)| other.witness == d.witness
+                            && matches!((q, &question),
+                            (Question::Change(x, Some(a), _), Question::Change(y, Some(b), _)) if a.slot == b.slot && x==y)) {
+                            events.push((d,question));
+                        }
+                    }
+                }
+                // A shared exit may have no separate branch lane. Its
+                // incoming edge is only a proposal. The checker must
+                // still prove unique entry, exclusive tails, and every
+                // other site after this edge.
+                if arm_edge.is_none() && !group.is_empty() {
+                    let edges: BTreeSet<_> = events
+                        .iter()
+                        .filter_map(|(d, _)| match d.witness {
+                            MarkWitness::Edge(a, z)
+                                if a.block != z.block
+                                    && terminals.iter().any(|&(_, x)| x.block == z.block) =>
+                            {
+                                Some((a, z))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if edges.len() == 1 {
+                        terminal_edge = edges.first().copied();
                     }
                 }
             }
@@ -492,12 +1168,35 @@ impl<'a> Plan<'a> {
                 folded.push(cut)
             }
         }
+        let mut exits = BTreeMap::<_, BTreeSet<_>>::new();
+        for (d, q) in &events {
+            if let MarkWitness::Edge(a, z) = d.witness {
+                let slot = match q {
+                    Question::Change(_, Some(k), _) => k.slot,
+                    Question::Caller(_, slot) => *slot,
+                    _ => continue,
+                };
+                exits.entry(slot).or_default().insert((a, z));
+            }
+        }
         for (domain, question) in events {
+            let ends = match &question {
+                Question::Change(_, Some(k), _) => {
+                    exits.get(&k.slot).into_iter().flatten().copied().collect()
+                }
+                Question::Caller(_, slot) => {
+                    exits.get(slot).into_iter().flatten().copied().collect()
+                }
+                _ => vec![],
+            };
             self.requests.push(Request {
                 node,
                 domain,
                 question,
+                ends,
                 arm_edge,
+                terminal_edge,
+                departure,
                 after_join,
                 folded: folded.clone(),
                 anchors: anchors.clone(),

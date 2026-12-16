@@ -217,6 +217,10 @@ pub(crate) struct Census {
     /// V2 scores parameter arrivals by local, even for shadowed names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argument: Option<crate::facts::PlaceId>,
+    /// Some projected returns have a call record but no result effect.
+    /// V2 keeps the exact body and arrow identity for those rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result_arrow: Option<(u32, usize)>,
     pub rule: &'static str,
     pub fn_line: usize,
     pub var: String,
@@ -2626,7 +2630,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
     // expansion takes (`format_args!` into `println!`), and a desugared
     // call's (`index`, `deref`, `next`, `branch`): the transfer census has
     // the written place's own effect.
-    for r in body.model.arrow_records.iter().filter(|r| r.effect.as_ref().is_none_or(|e| matches!(e.slot, crate::facts::draw_model::EffectSlot::Result)) && r.from_call.is_some() && r.call_result.is_some()) {
+    for (arrow_id, r) in body.model.arrow_records.iter().enumerate().filter(|(_, r)| r.effect.as_ref().is_none_or(|e| matches!(e.slot, crate::facts::draw_model::EffectSlot::Result)) && r.from_call.is_some() && r.call_result.is_some()) {
         let row = super::arrow_row(&r.arrow);
         let (callee, to) = match &r.arrow {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (body.model.endpoint_wording(from).to_owned(), body.model.endpoint_wording(to).to_owned()),
@@ -2723,6 +2727,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         let disposition = match &fold_target { Some((true, _)) => format!("unresolved:fold_target({status})"), _ => disposition };
         let fold_dest = fold_target.and_then(|(_, d)| d);
         self.push_census(Census {
+            result_arrow: (r.effect.is_none() && crate::text_oracle::v2::enabled()).then_some((body.function.body.index.as_u32(), arrow_id)),
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(disposition), why: None, targets, target: None, producer: None,
             // (D46: a result no receiving call's mark on its row states, where it went.)

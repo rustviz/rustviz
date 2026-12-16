@@ -14,26 +14,69 @@ use rustc_mir_dataflow::{
     Analysis, ResultsCursor,
 };
 
+mod aggregate;
+mod arms;
+mod builders;
+mod caller;
+mod extract;
+mod inline;
+mod interval;
+mod iteration;
+mod selection;
 mod signature;
 mod state;
 mod transfer;
+mod visits;
+
+#[derive(Clone, Serialize)]
+pub(super) struct BothArms {
+    #[serde(serialize_with = "location")]
+    pub split: Location,
+    pub second: Loan,
+    pub first_method: ReceiverUse,
+    pub second_method: ReceiverUse,
+}
+
+#[derive(Serialize)]
+pub(super) struct Contrast {
+    #[serde(serialize_with = "location")]
+    pub other: Location,
+    pub ended: Cue,
+    pub continues: Cue,
+    pub use_at: Option<String>,
+}
 
 pub(super) struct Proven {
+    pub contrast: Option<Contrast>,
+    pub both: Option<BothArms>,
+    pub approach: Option<(Location, Location)>,
     node: usize,
-    delivery: Option<Location>,
+    route: Vec<Location>,
     domain: Domain,
     fact: Fact,
     order: (usize, usize, usize),
     evidence: String,
     arm: Option<(Location, Location)>,
     context: Vec<Cut>,
+    pub(super) departure: Option<Location>,
+    cue: Option<Cue>,
+    capture: Option<CaptureProof>,
 }
 impl Proven {
     pub fn delivery(&self) -> Option<Location> {
-        self.delivery
+        self.route.last().copied()
+    }
+    pub fn route(&self) -> &[Location] {
+        &self.route
     }
     pub fn arm(&self) -> Option<(Location, Location)> {
         self.arm
+    }
+    pub fn capture(&self) -> Option<&CaptureProof> {
+        self.capture.as_ref()
+    }
+    pub fn cue(&self) -> Option<&Cue> {
+        self.cue.as_ref()
     }
     pub fn context(&self) -> &[Cut] {
         &self.context
@@ -74,7 +117,13 @@ impl Proven {
         let id = self.domain.body.def_index();
         let w = &self.domain.witness;
         match &self.fact {
-            Fact::Drop { place, .. } => format!("{id}:{w:?}:drop:{place:?}"),
+            Fact::Drop { place, exit, .. } => format!("{id}:{w:?}:drop:{place:?}:{exit:?}"),
+            Fact::Relay {
+                passed, argument, ..
+            } => format!("{id}:{w:?}:relay:{passed:?}:{argument}"),
+            Fact::Result { dest, .. } => format!("{id}:{w:?}:result:{:?}", dest.id),
+            Fact::CallerBoundary { slot, .. } => format!("{id}:{w:?}:caller:{slot}"),
+            Fact::End { loan, .. } => format!("{id}:{w:?}:end:{}:{}", loan.region, loan.issue),
             Fact::Borrow { loan, .. } => format!("{id}:{w:?}:borrow:{loan:?}"),
             Fact::Move {
                 source, operand, ..
@@ -109,6 +158,8 @@ struct Compiler<'a, 'tcx> {
     names: BTreeMap<Local, String>,
     shadowed: BTreeSet<Local>,
     iterators: BTreeSet<Local>,
+    inline: Option<Named>,
+    formats: Vec<(rustc_span::Span, rustc_hir::def_id::DefId)>,
     issues: BTreeMap<Location, usize>,
     definitions: BTreeMap<Local, Vec<Location>>,
     live: ResultsCursor<'tcx, 'tcx, MaybeLiveLocals>,
@@ -316,6 +367,12 @@ pub(super) fn prove<'tcx>(
         .collect();
     let mut c = Compiler {
         shadowed,
+        inline: None,
+        formats: if raw.mir.steps.values().any(|s| s.format_macro.is_some()) {
+            builders::formats(tcx, mir)
+        } else {
+            Vec::new()
+        },
         iterators,
         tcx,
         mir,
@@ -341,7 +398,8 @@ pub(super) fn prove<'tcx>(
         }
         gaps.push(json!({"node":r.node,"body":r.domain.body.def_index(),"home":format!("{:?}",r.domain.mark),
           "question":format!("{:?}",r.question),"witness":format!("{:?}",r.domain.witness),
-          "reason":why,"statement":at.and_then(|p|raw.mir.steps.get(&loc(p))).map(|s|&s.stmt)}));
+          "reason":why,"context":format!("{:?}+{:?}",r.folded,r.anchors),
+          "selected":format!("{:?}",r.arm_edge),"join":format!("{:?}",r.after_join),"statement":at.and_then(|p|raw.mir.steps.get(&loc(p))).map(|s|&s.stmt)}));
     };
     for r in requests {
         if r.domain.body.def_index() != body.local_def_index.as_u32()
@@ -349,34 +407,167 @@ pub(super) fn prove<'tcx>(
         {
             continue;
         }
-        let Some((at, order)) = c.home(r) else {
-            omit(r, "no common normal path", None);
+        // Derive the start of the common suffix before admitting
+        // any individual operation (including a replacement drop).
+        let mut resolved;
+        let (r, merge) = if let Some(JoinInput::Split(split)) = r.after_join {
+            let Some(join) = c.merge_after(split) else {
+                omit(r, "no unique common continuation", None);
+                continue;
+            };
+            resolved = r.clone();
+            resolved.after_join = Some(JoinInput::Point(join));
+            resolved.anchors.push(Cut::Before(join));
+            (&resolved, Some((split, join)))
+        } else {
+            (r, None)
+        };
+        let Some((at, order, departure)) = c.home(r) else {
+            if let Some((fact, witness, evidence, slot)) = c.frontier(r) {
+                let mut domain = r.domain.clone();
+                domain.witness = witness;
+                out.push(Proven {
+                    contrast: None,
+                    both: None,
+                    approach: None,
+                    node: r.node,
+                    domain,
+                    departure: None,
+                    route: vec![],
+                    arm: None,
+                    cue: None,
+                    capture: None,
+                    fact,
+                    evidence,
+                    order: (r.folded.len() + 1, 5, slot),
+                    context: r.folded.iter().chain(&r.anchors).copied().collect(),
+                });
+            } else if let Some(pair) = c.contrast(r) {
+                out.push(pair)
+            } else {
+                omit(r, "no common normal path", None);
+            }
             continue;
         };
         let before = out.len();
-        let arm = if matches!(
-            r.question,
-            Question::Access(_) | Question::Join(_) | Question::Entry(_)
-        ) {
+        let arm = if mir[at.block].is_cleanup
+            || matches!(
+                r.question,
+                Question::Access(_) | Question::Join(_) | Question::Entry(_)
+            ) {
             None
         } else {
-            c.arm_entry(r).or_else(|| c.branch(at))
+            c.selected(r)
+                .or_else(|| c.branch(at))
+                .or_else(|| departure.and_then(|x| c.branch(x)))
         };
+        let capture = match &r.question {
+            Question::Inline { outer, local, loan } if arm.is_none() => {
+                c.capture(*outer, *local, *loan, at)
+            }
+            _ => None,
+        };
+        let approach = c.approach(r, at).map(|(_, x, y)| (x, y));
+        let cue = arm.and_then(|(a, b)| c.cue(a, b));
         let mut answer = |fact: Fact, stage: usize, slot: usize, evidence: String| {
             out.push(Proven {
+                contrast: None,
+                both: None,
+                approach,
                 node: r.node,
-                delivery: None,
+                departure,
+                route: match &fact {
+                    Fact::Store {
+                        origin:
+                            Some(StoreOrigin::Vector {
+                                list: Some(list), ..
+                            }),
+                        ..
+                    } => vec![list.build, list.pass, at],
+                    Fact::Store {
+                        origin: Some(StoreOrigin::StaticRead { address, .. }),
+                        ..
+                    } => vec![*address, at],
+                    Fact::Store {
+                        origin: Some(_), ..
+                    } => vec![at],
+                    Fact::Borrow {
+                        usage:
+                            Some(BorrowUse::Assertion {
+                                packed,
+                                unpacked,
+                                read,
+                                comparison,
+                                ..
+                            }),
+                        ..
+                    } => vec![at, *packed, *unpacked, *read, *comparison],
+                    Fact::Borrow {
+                        usage: Some(BorrowUse::Loop { into, .. }),
+                        ..
+                    } => vec![at, *into],
+                    Fact::Borrow {
+                        formatting: Some(f),
+                        ..
+                    } => vec![at, f.packed, f.reborrow, f.builder],
+                    _ => vec![],
+                },
                 domain: r.domain.clone(),
                 fact,
                 order: (order, stage, slot),
                 evidence,
                 arm,
+                cue: cue.clone(),
+                capture: capture.clone(),
                 context: r.folded.iter().chain(&r.anchors).copied().collect(),
             });
         };
 
         match &r.question {
-            Question::Transfer { from, to, operand } => {
+            Question::CallBoundary => continue, // reserve transfers with precise arrows first
+            Question::ReturnOperand(slot) => {
+                if let Some((fact, route, edge)) = c.return_operand(at, *slot) {
+                    let evidence = route
+                        .iter()
+                        .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    answer(fact, 0, slot.unwrap_or_default(), evidence);
+                    if let Some(normal) = edge {
+                        out[before].domain.witness = MarkWitness::Edge(route[0], normal);
+                    }
+                    out[before].route = route;
+                }
+            }
+            Question::Temporary(l) => {
+                if let Some((dest, callee, after)) = c.temporary_result(at, *l) {
+                    let mut route = vec![at];
+                    let via = if let Some((issue, loan, formatting)) =
+                        c.formatted_temporary(after, &dest)
+                    {
+                        route.extend([
+                            issue,
+                            formatting.packed,
+                            formatting.reborrow,
+                            formatting.builder,
+                        ]);
+                        ResultPath::ForFormatting { loan, formatting }
+                    } else {
+                        ResultPath::Temporary
+                    };
+                    let evidence = route
+                        .iter()
+                        .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    answer(Fact::Result { dest, callee, via }, 0, 0, evidence);
+                    out[before].route = route;
+                    out[before].domain.witness = MarkWitness::Edge(at, after);
+                }
+            }
+            Question::Transfer {
+                from, to, operand, ..
+            } => {
                 if let Some((fact, index, route)) = c.transfer(at, from, to, *operand, r) {
                     let evidence = route
                         .iter()
@@ -384,7 +575,112 @@ pub(super) fn prove<'tcx>(
                         .collect::<Vec<_>>()
                         .join(" → ");
                     answer(fact, 0, index, evidence);
-                    out[before].delivery = route.last().copied();
+                    out[before].route = route;
+                } else if let Some((fact, route, normal)) = c.relay(at, from, to, *operand, r) {
+                    let mut result = r.clone();
+                    result.domain.witness = MarkWitness::Edge(at, normal);
+                    if let Some((_, rank, _)) = c.home(&result) {
+                        let evidence = route
+                            .iter()
+                            .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                            .collect::<Vec<_>>()
+                            .join(" → ");
+                        answer(fact, 1, 0, evidence);
+                        out[before].route = route;
+                        out[before].domain = result.domain;
+                        out[before].order.0 = rank;
+                    }
+                } else if let Some((fact, route, arm, cue)) = c.payload(at, from, to, r) {
+                    let evidence = route
+                        .iter()
+                        .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    answer(fact, 0, 0, evidence);
+                    out[before].route = route;
+                    out[before].arm = Some(arm);
+                    out[before].cue = Some(cue);
+                } else if matches!(r.domain.witness, MarkWitness::Point(Cut::At(_)))
+                    && operand.is_none()
+                {
+                    if let Some((fact, route, arm, cue)) = c.yielded(at, from, to, r) {
+                        let Fact::Yielded { setup, .. } = &fact else {
+                            unreachable!()
+                        };
+                        let evidence = setup
+                            .iter()
+                            .chain(&route)
+                            .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                            .collect::<Vec<_>>()
+                            .join(" → ");
+                        let store = *route.last().expect("checked binding");
+                        answer(fact, 0, 0, evidence);
+                        out[before].route = route;
+                        out[before].arm = Some(arm);
+                        out[before].cue = Some(cue);
+                        out[before].domain.witness = MarkWitness::Point(Cut::At(store));
+                    } else if let Some((fact, route, call, normal)) = c.selection(at, from, to) {
+                        let mut result = r.clone();
+                        result.domain.witness = MarkWitness::Edge(call, normal);
+                        if let Some((_, rank, _)) = c.home(&result) {
+                            let evidence = route
+                                .iter()
+                                .map(|&x| format!("{x:?} {}", raw.mir.steps[&loc(x)].stmt))
+                                .collect::<Vec<_>>()
+                                .join(" → ");
+                            answer(fact, 0, 0, evidence);
+                            out[before].route = route;
+                            out[before].domain = result.domain;
+                            out[before].order.0 = rank;
+                        }
+                    }
+                }
+            }
+            Question::ReplaceThrough { column, place } => {
+                if column.contains(place) {
+                    if let Some(TerminatorKind::Drop {
+                        place: old,
+                        target,
+                        replace: true,
+                        ..
+                    }) = c.term(at)
+                    {
+                        let next = target.start_location();
+                        if r.folded.contains(&Cut::At(next))
+                            && PlaceId::new(tcx, *old) == *place
+                            && c.run(at, next) == Some(1)
+                            && c.assignment(next).is_some_and(|(q, _)| q == old)
+                        {
+                            if let Some((
+                                drop @ Fact::Drop {
+                                    decision: DropDecision::Replacement { .. },
+                                    ..
+                                },
+                                evidence,
+                            )) = state.destruction(&c, place, at, false, None, &r.domain.witness)
+                            {
+                                answer(drop, 2, 0, evidence)
+                            }
+                        }
+                    }
+                }
+            }
+            Question::GuardDrop { column, guard } => {
+                if let Some(proof) = c.guard_drop(r, column, guard, at) {
+                    if let Some((mut drop, mut evidence)) =
+                        state.destruction(&c, guard, at, true, None, &r.domain.witness)
+                    {
+                        if let Fact::Drop {
+                            decision: decision @ DropDecision::Direct,
+                            flag: false,
+                            ..
+                        } = &mut drop
+                        {
+                            evidence.push_str(&format!("; typed guard {proof:?}"));
+                            *decision = DropDecision::Guard { guard: proof };
+                            answer(drop, 2, 0, evidence)
+                        }
+                    }
                 }
             }
             Question::Destruction {
@@ -392,12 +688,87 @@ pub(super) fn prove<'tcx>(
                 temporary,
                 exit,
             } => {
-                if exit.is_none_or(|x| c.reachable.contains(&x) && c.straight(x, at).is_some()) {
-                    if let Some((drop, evidence)) =
+                if exit.is_none_or(|x| {
+                    c.reachable.contains(&x)
+                        && (mir[at.block].is_cleanup
+                            || departure == Some(x)
+                            || c.straight(x, at).is_some())
+                }) {
+                    if let Some((mut drop, mut evidence)) =
                         state.destruction(&c, place, at, *temporary, *exit, &r.domain.witness)
                     {
-                        answer(drop, 2, 0, evidence)
+                        if let Fact::Drop {
+                            decision: decision @ DropDecision::Direct,
+                            temporary: true,
+                            flag: false,
+                            ..
+                        } = &mut drop
+                        {
+                            if let Some((_, call, guard)) = c.guard_route(place, at) {
+                                if r.folded.contains(&Cut::AfterNormal(call)) {
+                                    evidence.push_str(&format!("; typed guard {guard:?}"));
+                                    *decision = DropDecision::Guard { guard };
+                                }
+                            }
+                        }
+                        // When an enum column is shared with the
+                        // payload, the discriminant test precedes the
+                        // conditional drop on its selected arm.
+                        let slot = usize::from(matches!(
+                            drop,
+                            Fact::Drop {
+                                decision: DropDecision::Variant { .. },
+                                flag: true,
+                                ..
+                            }
+                        ));
+                        answer(drop, 2, slot, evidence)
                     }
+                }
+            }
+            Question::Inline { loan, .. } => {
+                if let Some(proof) = &capture {
+                    c.inline = Some(proof.source.clone());
+                    c.changes(r, at, &proof.source.id, Some(*loan), &mut answer);
+                    c.inline = None;
+                }
+            }
+            Question::CallerAlias {
+                parameter,
+                alias,
+                slot,
+            } => {
+                if let Some((f, proof)) = c.caller_alias(parameter, alias, *slot, &r.domain.witness)
+                {
+                    answer(f, 6, *slot, proof);
+                }
+            }
+            Question::CallerCopy(p, slot) => {
+                if let Some((call, ret, fact, evidence)) = c.staged_caller(at, p, *slot) {
+                    let mut end = r.clone();
+                    end.domain.witness = MarkWitness::Edge(call, ret);
+                    if let Some((_, rank, _)) = c.home(&end) {
+                        answer(fact, 6, *slot, evidence);
+                        out[before].domain = end.domain;
+                        out[before].order.0 = rank;
+                    }
+                }
+            }
+            Question::Caller(p, slot) => {
+                if let Some((mut f, mut proof)) = c.caller_boundary(p, *slot, &r.domain.witness) {
+                    if arm.is_none() {
+                        if let Fact::CallerBoundary {
+                            boundary: boundary @ Boundary::Direct,
+                            ..
+                        } = &mut f
+                        {
+                            if let Some(duration) = c.try_duration(r, p, requests) {
+                                proof.push_str(&format!("; both outcomes {duration:?}"));
+                                *boundary = Boundary::ThroughTry(Box::new(duration))
+                            }
+                        }
+                    }
+                    answer(f, 6, *slot, proof);
                 }
             }
             Question::Change(p, k, operand) => {
@@ -407,6 +778,62 @@ pub(super) fn prove<'tcx>(
                     }
                 }
                 c.changes(r, at, p, *k, &mut answer);
+                if let (Some(k), MarkWitness::Edge(a, b)) = (k, &r.domain.witness) {
+                    if let Some((fact, evidence)) = state.split_end(&c, p, *k, *a, *b) {
+                        answer(fact, 5, k.slot, evidence);
+                    }
+                    // A loan can expire on the normal return edge
+                    // of a RefCell guard drop. Verify the guard, its
+                    // release and its input separately from the NLL exit.
+                    if let Some(TerminatorKind::Drop { place, target, .. }) = c.term(at) {
+                        if target.start_location() == *b {
+                            let id = PlaceId::new(c.tcx, *place);
+                            if let Some((issue, _, guard)) = c.guard_route(&id, at) {
+                                if let Some((
+                                    Fact::Drop {
+                                        decision: DropDecision::Direct,
+                                        block,
+                                        flag: false,
+                                        ..
+                                    },
+                                    _,
+                                )) = state.destruction(
+                                    &c,
+                                    &id,
+                                    at,
+                                    true,
+                                    None,
+                                    &MarkWitness::Point(Cut::At(at)),
+                                ) {
+                                    for result in &mut out[before..] {
+                                        if let Fact::End {
+                                            loan,
+                                            guard_end,
+                                            possible: None,
+                                            link: None,
+                                            ..
+                                        } = &mut result.fact
+                                        {
+                                            if loan.issue == format!("{issue:?}")
+                                                && loan.source.id == guard.input.id
+                                            {
+                                                result.evidence.push_str(&format!(
+                                                    "; guard drop in bb{block} after {issue:?}"
+                                                ));
+                                                *guard_end = Some(GuardEnd {
+                                                    guard,
+                                                    local: id,
+                                                    block,
+                                                });
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Question::Access(p) => {
                 if let Some((fact, proof)) = state.access(&mut c, p, &r.domain.witness) {
@@ -419,7 +846,7 @@ pub(super) fn prove<'tcx>(
                     && p.projection.is_empty()
                     && mir.args_iter().any(|l| l == p.local)
                 {
-                    if let Some(dest) = c.named(Place::from(p.local)) {
+                    if let Some(dest) = c.parameter(p.local) {
                         answer(
                             Fact::Parameter { dest, part: None },
                             0,
@@ -435,6 +862,12 @@ pub(super) fn prove<'tcx>(
                 }
             }
         }
+        if let Some((split, join)) = merge {
+            for item in &mut out[before..] {
+                item.evidence
+                    .push_str(&format!("; all legs of {split:?} rejoin at {join:?}"));
+            }
+        }
         if before == out.len() {
             omit(
                 r,
@@ -443,6 +876,40 @@ pub(super) fn prove<'tcx>(
             )
         }
     }
+    c.paired_calls(requests, &mut out);
+    c.alias_arguments(requests, &mut out);
+    c.end_operands(&mut out);
+    c.result_inputs(&mut out);
+    let mut spoken = Compiler::result_calls(&out);
+    for r in requests
+        .iter()
+        .filter(|r| matches!(r.question, Question::CallBoundary))
+    {
+        if !c.call_boundary(r, &mut out, &mut spoken) {
+            omit(r, "no additional direct handoff", None);
+        }
+    }
+    c.protocol_outputs(requests, &mut out, &mut spoken);
+    for result in &mut out {
+        state.reassignment(&c, result);
+    }
+    // If the parameter's last direct use was already proved on
+    // this operation's output edge, don't print it again on input.
+    let direct: BTreeSet<_> = out
+        .iter()
+        .filter_map(|p| match (&p.fact, &p.domain.witness) {
+            (
+                Fact::CallerBoundary {
+                    holder,
+                    boundary: Boundary::Direct | Boundary::ThroughTry(_),
+                    ..
+                },
+                MarkWitness::Edge(a, _),
+            ) => Some((holder.id.local, *a)),
+            _ => None,
+        })
+        .collect();
+    out.retain(|p|!matches!((&p.fact,&p.domain.witness),(Fact::LastUse{holder,..},MarkWitness::Point(Cut::At(at))) if direct.contains(&(holder.id.local,*at))));
     out
 }
 
@@ -465,68 +932,6 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         }
         None
     }
-    // Witness one nonempty drawn traversal. The permission check itself
-    // uses the stronger, global rustc states throughout the interval.
-    // The latest edge of each group must select the drawn arm. Ignore
-    // impossible renderer edges, never infer a switch outcome from data.
-    fn entered(
-        &self,
-        from: Cut,
-        start: Location,
-        stop: Location,
-        arms: &[Vec<(Location, Location, bool)>],
-    ) -> bool {
-        let mut marked = BTreeMap::<_, Vec<_>>::new();
-        if arms.len() > 32 {
-            return false;
-        }
-        for (i, edges) in arms.iter().enumerate() {
-            for &(a, b, selected) in edges {
-                if !self.next.get(&a).is_some_and(|v| v.contains(&b)) {
-                    continue;
-                }
-                marked
-                    .entry((a, b))
-                    .or_default()
-                    .push((1u64 << i, selected));
-            }
-        }
-        let mut todo = vec![(START_BLOCK.start_location(), 0u64, false)];
-        let mut seen = BTreeSet::new();
-        while let Some((at, bits, inside)) = todo.pop() {
-            if seen.len() > 8192 {
-                return false;
-            }
-            if !seen.insert((at, bits, inside)) {
-                continue;
-            }
-            if inside && at == stop && bits == (1u64 << arms.len()) - 1 {
-                return true;
-            }
-            let active = inside || matches!(from,Cut::Before(a) if a==at);
-            for &next in &self.next[&at] {
-                if !self.real_edge(at, next) {
-                    continue;
-                }
-                let mut mask = bits;
-                for &(bit, selected) in marked.get(&(at, next)).into_iter().flatten() {
-                    if selected {
-                        mask |= bit
-                    } else {
-                        mask &= !bit
-                    }
-                }
-                let entering = match from {
-                    Cut::AfterNormal(p) => at == p && next == start,
-                    Cut::OnEdge(p, q) => at == p && next == q,
-                    _ => false,
-                };
-                todo.push((next, mask, (active && at != stop) || entering))
-            }
-        }
-        false
-    }
-
     // Qualify an event only with an actual MIR switch edge dominating
     // this occurrence. No source labels or evaluation of the condition.
     fn branch(&self, at: Location) -> Option<(Location, Location)> {
@@ -566,30 +971,13 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             _ => self.next.get(&a).is_some_and(|v| v.as_slice() == [b]),
         }
     }
-    // A loan can end as an arm is entered. Require the actual painted
-    // leg, one unambiguous selecting edge, the same edge on all effects,
-    // and no other real entrance into that successor. A shared fork dot
-    // or its counterpart on the trunk cannot acquire this fact.
-    fn arm_entry(&self, r: &Request) -> Option<(Location, Location)> {
-        let (a, z) = r.arm_edge?;
-        if !matches!(r.question, Question::Change(_, Some(_), _))
-            || !matches!(r.domain.witness,MarkWitness::Edge(x,y) if (x,y)==(a,z))
-            || !matches!(self.term(a), Some(TerminatorKind::SwitchInt { .. }))
-            || self.branch(z) != Some((a, z))
-            || self.prev.get(&z)?.as_slice() != [a]
-            || !r.folded.iter().all(|cut| *cut == Cut::OnEdge(a, z))
-            || !r.anchors.iter().all(|cut| {
-                *cut == Cut::OnEdge(a, z) || *cut == Cut::Before(a) || *cut == Cut::Before(z)
-            })
-        {
-            return None;
-        }
-        Some((a, z))
-    }
-    fn home(&self, r: &Request) -> Option<(Location, usize)> {
+    fn home(&self, r: &Request) -> Option<(Location, usize, Option<Location>)> {
         if matches!(r.question, Question::Access(_)) {
-            return (r.domain.window == Window::Throughout)
-                .then_some((START_BLOCK.start_location(), 0));
+            return (r.domain.window == Window::Throughout).then_some((
+                START_BLOCK.start_location(),
+                0,
+                None,
+            ));
         }
         if r.domain.window != Window::At {
             return None;
@@ -600,46 +988,22 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             _ => return None,
         };
         if !self.reachable.contains(&at) {
-            return None;
+            return Some((at, self.cleanup_visit(r, at)?, None));
         }
-        if let Some(start) = r.after_join {
-            self.straight(start, at)?;
-        } else if self.arm_entry(r).is_some() {
-            return Some((at, 0));
-        }
-        if matches!(r.domain.witness, MarkWitness::Point(Cut::AfterNormal(_)))
-            && self.next.get(&at)?.len() != 1
-        {
-            return None;
-        }
-        for &anchor in &r.anchors {
-            let other = origin(anchor);
-            if let Cut::OnEdge(a, b) = anchor {
-                if !self.only_return(a, b) {
-                    return None;
-                }
-            }
-            if self.straight(other, at).is_none() && self.straight(at, other).is_none() {
+        if let Some(input) = r.after_join {
+            let JoinInput::Point(start) = input else {
                 return None;
-            }
+            };
+            self.straight(start, at)?;
         }
-        let mut rank = usize::from(r.after_join.is_some());
-        for &cut in &r.folded {
-            let other = origin(cut);
-            if let Cut::OnEdge(a, b) = cut {
-                if !self.only_return(a, b) {
-                    return None;
-                }
-            }
-            if other != at {
-                match (self.straight(other, at), self.straight(at, other)) {
-                    (Some(_), None) => rank += 1,
-                    (None, Some(_)) => {}
-                    _ => return None,
-                }
-            }
+        if let Some((exit, order)) = self.departure_visit(r, at) {
+            return Some((at, order, Some(exit)));
         }
-        Some((at, rank))
+        let order = self
+            .ordered(r, at)
+            .or_else(|| self.approach(r, at).map(|v| v.0))
+            .or_else(|| self.common_suffix(r, at))?;
+        Some((at, order, None))
     }
 
     fn category(&self, ty: Ty<'tcx>) -> Category {
@@ -650,6 +1014,13 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         }
     }
     fn named(&self, p: Place<'tcx>) -> Option<Named> {
+        if let Some(n) = self
+            .inline
+            .as_ref()
+            .filter(|n| n.id == PlaceId::new(self.tcx, p))
+        {
+            return Some(n.clone());
+        }
         let mut name = self.names.get(&p.local)?.clone();
         let mut variant = None;
         for (base, e) in p.iter_projections() {
@@ -660,7 +1031,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             match e {
                 ProjectionElem::Deref if ty.is_ref() || ty.is_box() => {
                     name = if name.contains(' ') {
-                        format!("the value behind {name}")
+                        format!("*({name})")
                     } else {
                         format!("*{name}")
                     };
@@ -717,6 +1088,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             return None;
         }
         Some(Named {
+            components: vec![],
             id: PlaceId::new(self.tcx, p),
             name,
             ty: self.category(p.ty(self.mir, self.tcx).ty),
@@ -807,7 +1179,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
     fn callee(&self, at: Location, func: &Operand<'tcx>) -> Option<String> {
         let (id, _) = func.const_fn_def()?;
         if let Some(TerminatorKind::Call { args, .. }) = self.term(at) {
-            if self.invocation(at, func) {
+            if let Some(kind) = self.invocation_kind(at, func) {
                 let p = args.first()?.node.place()?;
                 if let Some(h) = self.named(p) {
                     return Some(h.name);
@@ -821,13 +1193,21 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                                 Rvalue::Ref(_, _, q) => *q,
                                 _ => return None,
                             };
-                            if source.ty(self.mir, self.tcx).ty.is_closure() {
-                                return Some(self.named(source)?.name);
+                            if let Some(source) = self.named(source) {
+                                return Some(source.name);
                             }
                         }
                     }
                 }
-                return Some("the closure".to_owned());
+                return Some(
+                    match kind {
+                        InvocationKind::Closure => "the closure",
+                        InvocationKind::Fn => "Fn::call",
+                        InvocationKind::FnMut => "FnMut::call_mut",
+                        InvocationKind::FnOnce => "FnOnce::call_once",
+                    }
+                    .to_owned(),
+                );
             }
         }
         self.raw.mir.steps[&loc(at)]
@@ -923,6 +1303,61 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         Some(Fact::LastUse { holder, definition })
     }
 
+    // A mutable binding can be repointed in a loop. Its current
+    // reference still has a last direct use. This proof says nothing
+    // about *which* definition reached the use or when any loan ends.
+    // Keep it separate from the single-definition signature proof.
+    fn final_reference_read(&mut self, at: Location, p: &PlaceId) -> Option<Fact> {
+        let l = p.local;
+        if !p.projection.is_empty()
+            || !self.mir.local_decls[l].mutability.is_mut()
+            || self.raw.mir.exposed.contains_key(&l.as_u32())
+        {
+            return None;
+        }
+        let holder = self.named(Place::from(l))?;
+        let s = &self.raw.mir.steps[&loc(at)];
+        if holder.ty == Category::Value
+            || !s.uses.contains(&l.as_u32())
+            || !s.inputs.iter().any(|i| i.local == l.as_u32())
+            || s.defs.contains(&l.as_u32())
+        {
+            return None;
+        }
+        self.live.seek_before_primary_effect(at);
+        if self.live.get().contains(l) {
+            return None;
+        }
+        // Reassignment can make the current value dead even when
+        // the variable is used again. Exclude both, including along
+        // imaginary continuations and back edges.
+        let mut seen = BTreeSet::new();
+        let mut pending = self.next.get(&at)?.clone();
+        while let Some(x) = pending.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            let step = &self.raw.mir.steps[&loc(x)];
+            if matches!(self.mir[x.block].statements.get(x.statement_index).map(|s|&s.kind),Some(StatementKind::StorageDead(v)) if *v==l)
+            {
+                pending.extend(self.next.get(&x)?);
+                continue;
+            }
+            if seen.len() > 4096
+                || step.uses.contains(&l.as_u32())
+                || step.defs.contains(&l.as_u32())
+                || self.definitions.get(&l).is_some_and(|v| v.contains(&x))
+            {
+                return None;
+            }
+            pending.extend(self.next.get(&x)?)
+        }
+        Some(Fact::LastUse {
+            holder,
+            definition: "current".into(),
+        })
+    }
+
     fn changes(
         &mut self,
         r: &Request,
@@ -951,7 +1386,10 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             }
         }
         if point {
-            if let Some(f) = self.last_use(at, p) {
+            if let Some(f) = self
+                .last_use(at, p)
+                .or_else(|| self.final_reference_read(at, p))
+            {
                 answer(f, 0, 0, format!("{}; dead after use", s.stmt));
             }
             if let Some((dest, rv)) = self.assignment(at) {
@@ -973,15 +1411,42 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                                     ) =>
                                 {
                                     answer(
-                                        Fact::Reserve { loan },
+                                        Fact::Reserve {
+                                            loan,
+                                            slice_coercion: false,
+                                        },
                                         1,
                                         site.slot,
                                         format!("{} activation {call:?}", s.stmt),
                                     )
                                 }
+                                Some(TwoPhaseActivation::ActivatedAt(active))
+                                    if self.straight(at, active).is_some()
+                                        && matches!(self.assignment(active),Some((_,Rvalue::Cast(CastKind::PointerCoercion(..),op,target)))
+                                     if op.place()==Some(*dest)
+                                     && matches!(target.kind(),ty::Ref(_,t,m) if m.is_mut() && t.is_slice())
+                                     && matches!(dest.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,t,m) if m.is_mut() && t.is_array())) =>
+                                {
+                                    answer(
+                                        Fact::Reserve {
+                                            loan,
+                                            slice_coercion: true,
+                                        },
+                                        1,
+                                        site.slot,
+                                        format!(
+                                            "{} activation {active:?} {}",
+                                            s.stmt,
+                                            self.raw.mir.steps[&loc(active)].stmt
+                                        ),
+                                    );
+                                }
                                 None | Some(TwoPhaseActivation::NotTwoPhase) => answer(
                                     Fact::Borrow {
                                         formatting: self.formatting(at, &loan),
+                                        usage: self
+                                            .loop_input(at, *dest)
+                                            .or_else(|| self.assertion(at, &loan)),
                                         loan,
                                         to: None,
                                     },
@@ -994,8 +1459,12 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         }
                     }
                 }
+                if let Some(fact) = self.member_store(p, *dest, rv) {
+                    answer(fact, 2, 0, s.stmt.clone())
+                }
                 if let Some(dest) = self.named(*dest).filter(|d| p.contains(&d.id)) {
                     let pattern = self.pattern(at, &dest, rv);
+                    let origin = self.item_read(at, rv).or_else(|| self.construction(rv));
                     if let Some(call) = self.from_result(at, rv) {
                         self.signatures(call, at, &dest, answer);
                     }
@@ -1013,6 +1482,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                     } else {
                         Fact::Store {
                             iterator: self.iterators.contains(&dest.id.local),
+                            origin,
                             dest,
                         }
                     };
@@ -1043,6 +1513,9 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                     answer(
                         Fact::Store {
                             iterator: self.iterators.contains(&dest.id.local),
+                            origin: self.store_origin(at).or_else(|| {
+                                self.string_origin(destination.ty(self.mir, self.tcx).ty)
+                            }),
                             dest: dest.clone(),
                         },
                         3,
@@ -1055,9 +1528,19 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         }
         if let (Some(k), MarkWitness::Edge(a, to)) = (k, &r.domain.witness) {
             let call = self.term(at);
-            let Some((issue, mut loan)) = self.issued(k).filter(|(_, l)| p.contains(&l.source.id))
-            else {
+            let Some((issue, mut loan)) = self.issued(k) else {
                 return;
+            };
+            let link = if p.contains(&loan.source.id) {
+                None
+            } else {
+                let Some(tie) = self
+                    .linked_end(p, issue, at, *to)
+                    .or_else(|| self.alias_end(p, issue, at, *to))
+                else {
+                    return;
+                };
+                Some(tie)
             };
             if *a != at || !self.ends(issue, &loan, at, *to) {
                 return;
@@ -1070,7 +1553,10 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                 && matches!(call, Some(TerminatorKind::Call { .. }))
             {
                 answer(
-                    Fact::Activate { loan: loan.clone() },
+                    Fact::Activate {
+                        method: self.activation_method(issue, at),
+                        loan: loan.clone(),
+                    },
                     1,
                     k.slot,
                     format!("{at:?} {}", s.stmt),
@@ -1106,7 +1592,26 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                 _ => None,
             };
             let evidence = format!("region '?{} leaves scope on {at:?} -> {to:?}", loan.region);
-            answer(Fact::End { loan, returning }, 5, k.slot, evidence);
+            let purpose = if loan.receiver.is_none() {
+                self.index_purpose(issue, at)
+            } else {
+                None
+            };
+            answer(
+                Fact::End {
+                    loan,
+                    returning,
+                    link,
+                    possible: None,
+                    purpose,
+                    guard_end: None,
+                    secondary: None,
+                    operand: None,
+                },
+                5,
+                k.slot,
+                evidence,
+            );
         }
     }
 }

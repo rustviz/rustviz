@@ -4069,6 +4069,11 @@ struct DotEntry {
 /// release note on the lender). Nothing is filled in from a nearby mark.
 #[derive(Default, Clone, Debug)]
 struct MarkIdentity {
+    // Indices of exact closure-body occurrences carried by an outer
+    // dot. These are separate from the enclosing body's effects.
+    v2_captures: BTreeSet<usize>,
+    // The exact transfers that created a gutter return arrow.
+    v2_returns: BTreeSet<usize>,
     sites: Vec<SiteId>,
     effects: Vec<EffectId>,
     loans: BTreeSet<usize>,
@@ -4242,6 +4247,7 @@ impl MarkIdentity {
     }
 
     fn extend(&mut self, other: &MarkIdentity) {
+        self.v2_captures.extend(&other.v2_captures);
         for s in &other.sites { self.site(*s); }
         for e in &other.effects { self.effect(e.clone()); }
         self.loans.extend(other.loans.iter().copied());

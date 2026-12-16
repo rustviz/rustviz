@@ -117,7 +117,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // The operand is a Some payload from the normal return of
     // Iterator::next. Its local is not the loop's iterator. Require a
     // straight path to the discriminant and the actual selected edge.
-    fn item(&self, at: Location, p: Place<'tcx>) -> Option<(Local, Named, Location)> {
+    pub(super) fn item(&self, at: Location, p: Place<'tcx>) -> Option<(Local, Named, Location)> {
         let [ProjectionElem::Downcast(_, v), ProjectionElem::Field(f, _)] = &p.projection[..]
         else {
             return None;
@@ -175,6 +175,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         let source = Named {
+            components: vec![],
             id: PlaceId::new(self.tcx, p),
             name: "the item from this iterator".into(),
             ty: self.category(p.ty(self.mir, self.tcx).ty),
@@ -223,81 +224,6 @@ impl<'tcx> Compiler<'_, 'tcx> {
         // the actual MIR projection in both templates.
         matches!(from,Target::Place(id) if id.contains(&source.id)).then_some(source)
     }
-    fn destination(&self, to: &Target, dest: Place<'tcx>) -> Option<Destination> {
-        if !self.place_matches(to, dest) {
-            return None;
-        }
-        if *to == Target::Return {
-            return Some(Destination::Return);
-        }
-        Some(Destination::Place(self.named(dest)?))
-    }
-
-    fn product(
-        &self,
-        to: &Target,
-        dest: Place<'tcx>,
-        kind: &AggregateKind<'tcx>,
-        i: usize,
-        len: usize,
-    ) -> Option<Destination> {
-        let root = self.named(dest)?;
-        if !root.id.projection.is_empty() {
-            return None;
-        }
-        let direct = self.place_matches(to, dest);
-        let mut part = root.id.clone();
-        let (field, variant) = match kind {
-            AggregateKind::Closure(..) if direct => {
-                return Some(Destination::Capture {
-                    closure: root,
-                    field: i,
-                })
-            }
-            AggregateKind::Array(_) => {
-                // MIR aggregate operand order, never the inferred value
-                // of a runtime subscript. Keep the whole array out of
-                // both styles even when it owns the drawn endpoint.
-                let index = ProjectionElem::ConstantIndex {
-                    offset: i as u64,
-                    min_length: len as u64,
-                    from_end: false,
-                };
-                let element = dest.project_deeper(&[index], self.tcx);
-                if !direct && !self.place_matches(to, element) {
-                    return None;
-                }
-                return Some(Destination::Place(self.named(element)?));
-            }
-            AggregateKind::Tuple => (i.to_string(), None),
-            AggregateKind::Adt(id, v, _, _, None) => {
-                let adt = self.tcx.adt_def(*id);
-                let variant = adt.variant(*v);
-                let field = variant
-                    .fields
-                    .get(rustc_abi::FieldIdx::from_usize(i))?
-                    .name
-                    .to_string();
-                let name = adt.is_enum().then(|| {
-                    part.projection
-                        .push(crate::facts::EndProjection::Downcast(v.index()));
-                    variant.name.to_string()
-                });
-                (field, name)
-            }
-            _ => return None,
-        };
-        part.projection.push(crate::facts::EndProjection::Field(i));
-        if !direct && !matches!(to,Target::Place(p) if *p==part) {
-            return None;
-        }
-        Some(Destination::Field {
-            root,
-            field,
-            variant,
-        })
-    }
-
     // A linear normal run and the first actual use. A replacement
     // drop or bounds check can intervene. A call may intervene only
     // for a local whose address never escapes into another operation.
@@ -432,9 +358,10 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     return Some(FormatUse {
                         mac: mac.to_owned(),
                         field,
-                        packed: format!("{packed:?}"),
-                        reborrow: format!("{cursor:?}"),
-                        builder: format!("{builder:?}"),
+                        packed,
+                        reborrow: cursor,
+                        builder,
+                        passed: PlaceId::new(self.tcx, *tmp),
                     });
                 }
             }
@@ -476,41 +403,58 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         Some(field)
     }
-    pub(super) fn invocation(&self, at: Location, func: &Operand<'tcx>) -> bool {
-        let Some((id, _)) = func.const_fn_def() else {
-            return false;
-        };
-        let Some(trait_id) = self.tcx.trait_of_assoc(id) else {
-            return false;
-        };
+    // The receiver can also be a generic parameter or a Box.
+    // Only a concrete closure type justifies calling it a closure.
+    pub(super) fn invocation_kind(
+        &self,
+        at: Location,
+        func: &Operand<'tcx>,
+    ) -> Option<InvocationKind> {
+        let (id, _) = func.const_fn_def()?;
+        let tr = Some(self.tcx.trait_of_assoc(id)?);
         let lang = self.tcx.lang_items();
-        let Some(TerminatorKind::Call { args, .. }) = self.term(at) else {
-            return false;
+        let TerminatorKind::Call { args, .. } = self.term(at)? else {
+            return None;
         };
-        let Some(arg) = args.first() else {
-            return false;
-        };
+        let [arg, _] = &args[..] else { return None };
         let ty = arg.node.ty(self.mir, self.tcx);
-        if Some(trait_id) == lang.fn_once_trait() {
-            return ty.is_closure();
-        }
-        let ty::Ref(_, inner, m) = ty.kind() else {
-            return false;
+        let (kind, concrete) = if tr == lang.fn_once_trait() {
+            (InvocationKind::FnOnce, ty.is_closure())
+        } else {
+            let ty::Ref(_, inner, m) = ty.kind() else {
+                return None;
+            };
+            let kind = if tr == lang.fn_mut_trait() && m.is_mut() {
+                InvocationKind::FnMut
+            } else if tr == lang.fn_trait() && !m.is_mut() {
+                InvocationKind::Fn
+            } else {
+                return None;
+            };
+            (kind, inner.is_closure())
         };
-        inner.is_closure()
-            && Some(trait_id)
-                == if m.is_mut() {
-                    lang.fn_mut_trait()
-                } else {
-                    lang.fn_trait()
-                }
+        Some(if concrete {
+            InvocationKind::Closure
+        } else {
+            kind
+        })
+    }
+
+    pub(super) fn invocation(&self, at: Location, func: &Operand<'tcx>) -> bool {
+        self.invocation_kind(at, func).is_some()
     }
 
     // The second ABI operand of Fn::call is the arguments tuple,
     // not parameter 2 of the source closure.
-    fn call_input(&self, at: Location, func: &Operand<'tcx>, i: usize) -> Option<Destination> {
-        if self.invocation(at, func) {
+    pub(super) fn call_input(
+        &self,
+        at: Location,
+        func: &Operand<'tcx>,
+        i: usize,
+    ) -> Option<Destination> {
+        if let Some(kind) = self.invocation_kind(at, func) {
             return (i == 0).then(|| Destination::Invocation {
+                kind,
                 at: format!("{at:?}"),
             });
         }
@@ -521,18 +465,24 @@ impl<'tcx> Compiler<'_, 'tcx> {
         })
     }
 
-    fn capture_call(
+    pub(super) fn capture_destination(
         &self,
-        start: Location,
+        route: &mut Vec<Location>,
         dest: Place<'tcx>,
         kind: &AggregateKind<'tcx>,
         field: usize,
         to: &Target,
-    ) -> Option<(Destination, Location)> {
+    ) -> Option<Destination> {
         if !matches!(kind, AggregateKind::Closure(..)) {
             return None;
         }
-        let call = self.consumer(start, dest)?;
+        if self.place_matches(to, dest) && dest.as_local() != Some(RETURN_PLACE) {
+            return Some(Destination::Capture {
+                closure: self.named(dest)?,
+                field,
+            });
+        }
+        let call = self.consumer(*route.last()?, dest)?;
         if *to != Target::Call(call) {
             return None;
         }
@@ -541,37 +491,69 @@ impl<'tcx> Compiler<'_, 'tcx> {
         };
         let argument = args.iter().position(|op| op.node.place() == Some(dest))? + 1;
         let callee = self.callee(call, func)?;
-        Some((
-            Destination::CapturedArgument {
-                at: format!("{call:?}"),
-                callee,
-                argument,
-                field,
-            },
-            call,
-        ))
+        route.push(call);
+        Some(Destination::CapturedArgument {
+            at: format!("{call:?}"),
+            callee,
+            argument,
+            field,
+        })
     }
 
-    fn via(&self, start: Location, p: Place<'tcx>, to: &Target) -> Option<(Destination, Location)> {
-        let at = self.consumer(start, p)?;
-        let dest = if let Some(TerminatorKind::Call { func, args, .. }) = self.term(at) {
-            if *to != Target::Call(at) {
-                return None;
-            }
-            let i = args.iter().position(|a| a.node.place() == Some(p))?;
-            self.call_input(at, func, i)?
-        } else {
-            let (dest, rv) = self.assignment(at)?;
-            match rv {
-                Rvalue::Use(op) if op.place() == Some(p) => self.destination(to, *dest)?,
-                Rvalue::Aggregate(kind, ops) => {
-                    let i = ops.iter().position(|o| o.place() == Some(p))?;
-                    self.product(to, *dest, kind, i, ops.len())?
-                }
-                _ => return None,
-            }
+    // An activation belongs to this *method receiver* only when the
+    // first operand is the reference created at the reservation. A
+    // small scalar literal can distinguish repeated calls. Never
+    // evaluate an expression or substitute for a variable.
+    pub(super) fn activation_method(&self, issue: Location, at: Location) -> Option<ReceiverUse> {
+        let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
+            return None;
         };
-        Some((dest, at))
+        let (id, _) = func.const_fn_def()?;
+        let (receiver, _) = self.assignment(issue)?;
+        if !self.tcx.opt_associated_item(id)?.is_method()
+            || self.invocation(at, func)
+            || self.mir[at.block]
+                .terminator()
+                .source_info
+                .span
+                .from_expansion()
+            || !matches!(args.first()?.node,Operand::Move(q) if q==*receiver)
+            || self.consumer(issue, *receiver) != Some(at)
+        {
+            return None;
+        }
+        let constant = if let [_, arg] = &args[..] {
+            arg.node
+                .constant()
+                .filter(|c| c.const_.ty().is_integral() && !c.span.from_expansion())
+                .and_then(|c| c.const_.try_to_scalar_int())
+                .map(|bits| bits.to_bits_unchecked())
+                .filter(|&n| n <= 127)
+                .map(|n| n as u8)
+        } else {
+            None
+        };
+        Some(ReceiverUse {
+            method: self.tcx.opt_item_name(id)?.to_string(),
+            receiver: PlaceId::new(self.tcx, *receiver),
+            constant,
+        })
+    }
+
+    pub(super) fn passing(&self, op: &Operand<'tcx>) -> Option<Pass> {
+        let ty = self
+            .tcx
+            .erase_and_anonymize_regions(op.ty(self.mir, self.tcx));
+        match (
+            op,
+            self.tcx
+                .type_is_copy_modulo_regions(self.mir.typing_env(self.tcx), ty),
+        ) {
+            (Operand::Move(_), false) => Some(Pass::Move),
+            (Operand::Copy(_), true) => Some(Pass::Copy),
+            (Operand::Move(_), true) => Some(Pass::ByValue),
+            _ => None,
+        }
     }
 
     pub(super) fn transfer(
@@ -602,28 +584,148 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         return None;
                     }
                 }
+                if let Target::Call(goal) = to {
+                    if let Some(fmt) = self.formatting(at, &loan).filter(|f| f.builder == *goal) {
+                        route.extend([fmt.packed, fmt.reborrow, fmt.builder]);
+                        return Some((
+                            Fact::Borrow {
+                                loan,
+                                to: None,
+                                formatting: Some(fmt),
+                                usage: None,
+                            },
+                            0,
+                            route,
+                        ));
+                    }
+                }
+                // A caller can stage &x and then pass a fresh &*tmp.
+                // Keep the first issuance and the passed loan distinct.
+                if let Target::Call(goal) = to {
+                    if loan.receiver.is_none() {
+                        if let Some((read, via, true)) = self.projected_use(*dest, at) {
+                            let (passed, Rvalue::Ref(region, k, _)) = self.assignment(read)? else {
+                                return None;
+                            };
+                            let ty::ReVar(vid) = region.kind() else {
+                                return None;
+                            };
+                            let kind = match k {
+                                BorrowKind::Shared => LoanKind::Shared,
+                                BorrowKind::Mut {
+                                    kind: MutBorrowKind::Default,
+                                } if loan.kind == LoanKind::Mutable => LoanKind::Mutable,
+                                _ => return None,
+                            };
+                            if self.consumer(read, *passed) != Some(*goal) {
+                                return None;
+                            }
+                            let TerminatorKind::Call { func, args, .. } = self.term(*goal)? else {
+                                return None;
+                            };
+                            let i = args.iter().position(|a| a.node.place() == Some(*passed))?;
+                            let target @ Destination::Call { .. } =
+                                self.call_input(*goal, func, i)?
+                            else {
+                                return None;
+                            };
+                            route.extend([read, *goal]);
+                            let second = self.reborrow_site(r, read, vid.as_u32());
+                            let usage = Some(BorrowUse::Argument {
+                                second,
+                                via,
+                                passed: PlaceId::new(self.tcx, *passed),
+                                kind,
+                                region: vid.as_u32(),
+                            });
+                            return Some((
+                                Fact::Borrow {
+                                    loan,
+                                    to: Some(target),
+                                    usage,
+                                    formatting: None,
+                                },
+                                i,
+                                route,
+                            ));
+                        }
+                    }
+                }
+                if *to == Target::Return && loan.receiver.is_none() {
+                    if let Some((read, via, true)) = self.projected_use(*dest, at) {
+                        if let Some((p, Rvalue::Ref(region, k, _))) = self.assignment(read) {
+                            if p.as_local() == Some(RETURN_PLACE) {
+                                let ty::ReVar(vid) = region.kind() else {
+                                    return None;
+                                };
+                                let kind = match k {
+                                    BorrowKind::Shared => LoanKind::Shared,
+                                    BorrowKind::Mut {
+                                        kind: MutBorrowKind::Default,
+                                    } => LoanKind::Mutable,
+                                    _ => return None,
+                                };
+                                route.push(read);
+                                let second = self.reborrow_site(r, read, vid.as_u32());
+                                let usage = Some(BorrowUse::Return {
+                                    second,
+                                    via,
+                                    kind,
+                                    region: vid.as_u32(),
+                                });
+                                let fact = Fact::Borrow {
+                                    loan,
+                                    to: Some(Destination::Return),
+                                    usage,
+                                    formatting: None,
+                                };
+                                return Some((fact, 0, route));
+                            }
+                        }
+                    }
+                }
                 let target = if loan.receiver.is_some() && self.place_matches(to, *dest) {
                     None
                 } else {
-                    let (target, at) = self.via(at, *dest, to)?;
+                    let target = self.deliver(
+                        &mut route,
+                        *dest,
+                        to,
+                        vec![],
+                        self.category(dest.ty(self.mir, self.tcx).ty),
+                    )?;
                     if !matches!(
                         target,
                         Destination::Invocation { .. }
                             | Destination::Capture { .. }
                             | Destination::Call { .. }
-                            | Destination::Field { .. }
+                            | Destination::Return
                             | Destination::Place(_)
                     ) {
                         return None;
                     }
-                    route.push(at);
                     Some(target)
+                };
+                let usage = if matches!(target, Some(Destination::Call { argument: 1, .. })) {
+                    self.operator(at).and_then(|(selection, recipient, _)| {
+                        (selection.operation == ProjectionCall::Index
+                            && *to == Target::Call(selection.call)
+                            && recipient.id.local != RETURN_PLACE
+                            && recipient.id.projection.is_empty())
+                        .then_some(BorrowUse::Index(IndexPurpose {
+                            selection,
+                            recipient,
+                        }))
+                    })
+                } else {
+                    None
                 };
                 return Some((
                     Fact::Borrow {
                         loan,
                         to: target,
                         formatting: None,
+                        usage,
                     },
                     0,
                     route,
@@ -631,13 +733,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             let (op, i, destination) = match rv {
                 Rvalue::Use(o) => {
-                    let target = if let Some(d) = self.destination(to, *dest) {
-                        d
-                    } else {
-                        let (d, consumer) = self.via(at, *dest, to)?;
-                        route.push(consumer);
-                        d
-                    };
+                    let target = self.deliver(
+                        &mut route,
+                        *dest,
+                        to,
+                        vec![],
+                        self.category(o.ty(self.mir, self.tcx)),
+                    )?;
                     (o, 0, target)
                 }
                 Rvalue::Aggregate(kind, ops) => {
@@ -649,12 +751,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     if matches.next().is_some() {
                         return None;
                     }
-                    let target = if let Some(target) = self.product(to, *dest, kind, i, ops.len()) {
-                        target
+                    let target = if matches!(&**kind, AggregateKind::Closure(..)) {
+                        self.capture_destination(&mut route, *dest, kind, i, to)?
                     } else {
-                        let (d, call) = self.capture_call(at, *dest, kind, i, to)?;
-                        route.push(call);
-                        d
+                        self.deliver(
+                            &mut route,
+                            *dest,
+                            to,
+                            vec![self.component(kind, i, ops.len())?],
+                            self.category(o.ty(self.mir, self.tcx)),
+                        )?
                     };
                     (o, i, target)
                 }
@@ -690,34 +796,60 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if *from == Target::Call(at)
             && matches!(r.domain.witness,MarkWitness::Edge(a,z) if a==at && Some(z.block)==*target && z.statement_index==0)
         {
-            let (dest, reborrow) = if self.place_matches(to, *destination) {
-                (self.named(*destination)?, false)
-            } else {
-                let Target::Place(id) = to else { return None };
-                let first = target.as_ref()?.start_location();
-                if let Some((p, rv)) = self.assignment(first).filter(|(p, rv)| {
+            if let Some((dest, via, route)) = self.extract(at, *destination, to) {
+                return Some((Fact::Result { callee, dest, via }, 0, route));
+            }
+            let first = target.as_ref()?.start_location();
+            let (dest, reborrow) = if let Some((p, rv)) =
+                self.assignment(first).filter(|(p, rv)| {
                     self.place_matches(to, *p) && self.from_result(first, rv) == Some(at)
                 }) {
-                    route.push(first);
-                    (self.named(*p)?, matches!(rv, Rvalue::Ref(..)))
-                } else {
-                    let (d, last) = self.via(at, *destination, to)?;
-                    route.push(last);
-                    match d {
-                        Destination::Place(place) => (place, false),
-                        Destination::Field { variant: None, .. } if !id.projection.is_empty() => {
-                            let exact = state::State::product_place(self, id)?;
-                            (self.named(exact)?, false)
-                        }
-                        _ => return None,
+                route.push(first);
+                (self.receiving_place(*p)?, matches!(rv, Rvalue::Ref(..)))
+            } else {
+                let received = self.deliver(
+                    &mut route,
+                    *destination,
+                    to,
+                    vec![],
+                    self.category(destination.ty(self.mir, self.tcx).ty),
+                )?;
+                let result = match received {
+                    Destination::Return => self.receiving_place(Place::from(RETURN_PLACE))?,
+                    Destination::Place(d) => d,
+                    Destination::Call {
+                        callee: receiver,
+                        argument,
+                        ..
+                    } if route.len() == 2 => {
+                        let TerminatorKind::Call { args, .. } = self.term(route[1])? else {
+                            return None;
+                        };
+                        let op = &args.get(argument - 1)?.node;
+                        let mode = RelayMode::Direct(self.passing(op)?);
+                        let fact = Fact::Relay {
+                            mode,
+                            callee,
+                            receiver,
+                            argument,
+                            passed: PlaceId::new(self.tcx, *destination),
+                        };
+                        return Some((fact, 0, route));
                     }
-                }
+                    _ => return None,
+                };
+                (result, false)
             };
             return Some((
                 Fact::Result {
                     callee,
                     dest,
-                    reborrow,
+                    via: if reborrow {
+                        ResultPath::Reborrow
+                    } else {
+                        self.result_movement(&route, *destination)
+                            .unwrap_or(ResultPath::Whole)
+                    },
                 },
                 0,
                 route,
@@ -735,5 +867,764 @@ impl<'tcx> Compiler<'_, 'tcx> {
             i,
             route,
         ))
+    }
+}
+
+// A result arrow can distinguish the producing call by its operands.
+// Example: for add(add(1, 2), 3) the drawn result belongs to the
+// second call, with the first result in its argument slot 1. Require
+// one uninterrupted, single-entry path from each producing call's
+// normal edge. Never infer a dependency between input and output.
+impl<'tcx> Compiler<'_, 'tcx> {
+    fn input_result(
+        &self,
+        at: Location,
+        slot: usize,
+        op: &Operand<'tcx>,
+    ) -> Option<(rustc_hir::def_id::DefId, String, Pass, ProducedArgument)> {
+        let p = op.place()?;
+        let &[call] = self.definitions.get(&p.as_local()?)?.as_slice() else {
+            return None;
+        };
+        let TerminatorKind::Call {
+            func,
+            destination,
+            target: Some(continuation),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if p != *destination || self.invocation(call, func) || self.consumer(call, p) != Some(at) {
+            return None;
+        }
+        let name = if self.mir[call.block]
+            .terminator()
+            .source_info
+            .span
+            .from_expansion()
+        {
+            match self.store_origin(call)? {
+                StoreOrigin::Formatted { .. } => "format!".to_owned(),
+                StoreOrigin::Vector { .. } => "vec!".to_owned(),
+                _ => return None,
+            }
+        } else {
+            self.callee(call, func)?
+        };
+        let proof = ProducedArgument {
+            call,
+            normal: continuation.start_location(),
+            temporary: PlaceId::new(self.tcx, p),
+            argument: slot + 1,
+        };
+        Some((func.const_fn_def()?.0, name, self.passing(op)?, proof))
+    }
+
+    fn inputs(&self, at: Location, spoken: &BTreeSet<Location>) -> Option<ResultPath> {
+        let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
+            return None;
+        };
+        if self.invocation(at, func)
+            || self.mir[at.block]
+                .terminator()
+                .source_info
+                .span
+                .from_expansion()
+        {
+            return None;
+        }
+        let mut inputs = args
+            .iter()
+            .enumerate()
+            .filter_map(|(i, arg)| self.input_result(at, i, &arg.node))
+            .filter(|(_, _, _, p)| !spoken.contains(&p.call));
+        let (def, producer, how, first) = inputs.next()?;
+        let second = if let Some((other, callee, mode, arg)) = inputs.next() {
+            if def != other
+                || callee != producer
+                || mode != how
+                || arg.call == first.call
+                || inputs.next().is_some()
+                || self.straight(first.call, arg.call).is_none()
+            {
+                return None;
+            }
+            Some(arg)
+        } else {
+            None
+        };
+        Some(ResultPath::WithInputs {
+            producer,
+            how,
+            first,
+            second,
+        })
+    }
+
+    pub(super) fn result_inputs(&self, proofs: &mut [Proven]) {
+        // A transfer with its own arrow wins over the detail on
+        // another call's result. Never synthesize another arrow.
+        let spoken: BTreeSet<_> = proofs
+            .iter()
+            .filter_map(|p| match (&p.fact, &p.domain.witness) {
+                (Fact::Result { .. } | Fact::Relay { .. }, MarkWitness::Edge(at, _)) => Some(*at),
+                _ => None,
+            })
+            .collect();
+        for p in proofs {
+            let Fact::Result {
+                dest,
+                via: via @ ResultPath::Whole,
+                ..
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            let MarkWitness::Edge(at, _) = p.domain.witness else {
+                continue;
+            };
+            if !matches!(p.domain.mark, MarkRef::Arrow(_))
+                || p.route != [at]
+                || !dest.id.projection.is_empty()
+                || !dest.components.is_empty()
+                || dest.id.local == RETURN_PLACE
+            {
+                continue;
+            }
+            if let Some(inputs @ ResultPath::WithInputs { .. }) = self.inputs(at, &spoken) {
+                *via = inputs;
+                if let ResultPath::WithInputs { first, second, .. } = via {
+                    let mut evidence = String::new();
+                    for item in std::iter::once(&*first).chain(second.iter()) {
+                        let call = item.call;
+                        evidence.push_str(&format!(
+                            "{call:?} {} → ",
+                            self.raw.mir.steps[&loc(call)].stmt
+                        ));
+                    }
+                    p.evidence.insert_str(0, &evidence);
+                }
+            }
+        }
+    }
+}
+
+impl Compiler<'_, '_> {
+    // A visible call result may live in a nameless temporary. Only
+    // identify it as a formatting argument when the normal successor
+    // immediately borrows that exact destination. The remaining
+    // tuple, field and builder must pass the usual formatting proof.
+    pub(super) fn formatted_temporary(
+        &self,
+        after: Location,
+        dest: &Named,
+    ) -> Option<(Location, Loan, FormatUse)> {
+        let l = dest.id.local;
+        let statement_index=self.mir[after.block].statements.iter().position(|s|
+            !matches!(s.kind,StatementKind::StorageDead(k)|StatementKind::StorageLive(k) if k!=l))?;
+        let issue = Location {
+            block: after.block,
+            statement_index,
+        };
+        let (holder, Rvalue::Ref(region, BorrowKind::Shared, source)) = self.assignment(issue)?
+        else {
+            return None;
+        };
+        if source.as_local() != Some(l)
+            || self.named(*source).is_some()
+            || self.named(*holder).is_some()
+        {
+            return None;
+        }
+        let ty::ReVar(vid) = region.kind() else {
+            return None;
+        };
+        let k = *self.issues.get(&issue)?;
+        let (&at, bd) = self.bwf.borrow_set.location_map().get_index(k)?;
+        if at != issue
+            || bd.borrowed_place() != *source
+            || bd.assigned_place() != *holder
+            || bd.region() != vid
+            || !self.raw.issued.contains(&(k as u32, loc(issue)))
+        {
+            return None;
+        }
+        let loan = Loan {
+            issue: format!("{issue:?}"),
+            source: dest.clone(),
+            kind: LoanKind::Shared,
+            index: Some(k),
+            region: vid.as_u32(),
+            receiver: None,
+        };
+        let formatting = self.formatting(issue, &loan)?;
+        Some((issue, loan, formatting))
+    }
+    pub(super) fn temporary_result(
+        &self,
+        call: Location,
+        l: Local,
+    ) -> Option<(Named, String, Location)> {
+        let TerminatorKind::Call {
+            func,
+            destination,
+            target: Some(bb),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if destination.as_local() != Some(l)
+            || l.index() <= self.mir.arg_count
+            || self.mir.local_decls[l].is_user_variable()
+            || self.raw.mir.names.contains_key(&l.as_u32())
+            || self.mir[call.block]
+                .terminator()
+                .source_info
+                .span
+                .from_expansion()
+            || self.definitions.get(&l)?.as_slice() != [call]
+            || !self.only_return(call, bb.start_location())
+        {
+            return None;
+        }
+        let dest = Named {
+            components: vec![],
+            id: PlaceId::local(l),
+            name: "this temporary".into(),
+            ty: self.category(destination.ty(self.mir, self.tcx).ty),
+        };
+        Some((dest, self.callee(call, func)?, bb.start_location()))
+    }
+}
+
+// A function icon can identify a handoff even when there is no
+// arrow for a nested result. Only state arguments this call takes,
+// or its result passed directly to a compiler-generated operation.
+impl Compiler<'_, '_> {
+    pub(super) fn result_calls(proofs: &[Proven]) -> BTreeSet<Location> {
+        let mut spoken = BTreeSet::new();
+        for p in proofs {
+            if matches!(p.fact, Fact::Result { .. } | Fact::Relay { .. }) {
+                if let MarkWitness::Edge(call, _) = p.domain.witness {
+                    spoken.insert(call);
+                }
+            }
+            if let Fact::Result {
+                via: ResultPath::WithInputs { first, second, .. },
+                ..
+            } = &p.fact
+            {
+                spoken.insert(first.call);
+                spoken.extend(second.iter().map(|x| x.call));
+            }
+            if matches!(
+                p.fact,
+                Fact::Store {
+                    origin: Some(StoreOrigin::Formatted { .. } | StoreOrigin::Vector { .. }),
+                    ..
+                }
+            ) {
+                spoken.extend(p.delivery());
+            }
+        }
+        spoken
+    }
+
+    fn protocol(&self, call: Location, callee: &str) -> Option<(Fact, Location, Location)> {
+        use rustc_hir::LangItem;
+        use rustc_span::DesugaringKind;
+        let TerminatorKind::Call { destination, .. } = self.term(call)? else {
+            return None;
+        };
+        let next = self.consumer(call, *destination)?;
+        let TerminatorKind::Call { func, args, .. } = self.term(next)? else {
+            return None;
+        };
+        let [arg] = &args[..] else { return None };
+        let (_, _, how, input) = self.input_result(next, 0, &arg.node)?;
+        if input.call != call {
+            return None;
+        }
+        let (id, _) = func.const_fn_def()?;
+        let span = self.mir[next.block].terminator().source_info.span;
+        let mode = if span.is_desugaring(DesugaringKind::ForLoop)
+            && self.tcx.is_lang_item(id, LangItem::IntoIterIntoIter)
+        {
+            RelayMode::ForLoop(how)
+        } else if span.is_desugaring(DesugaringKind::QuestionMark)
+            && self.tcx.is_lang_item(id, LangItem::TryTraitBranch)
+        {
+            RelayMode::QuestionMark(how)
+        } else {
+            return None;
+        };
+        let fact = Fact::Relay {
+            mode,
+            callee: callee.to_owned(),
+            receiver: self.callee(next, func)?,
+            argument: 1,
+            passed: input.temporary,
+        };
+        Some((fact, input.normal, next))
+    }
+
+    pub(super) fn call_boundary(
+        &self,
+        r: &Request,
+        proofs: &mut Vec<Proven>,
+        spoken: &mut BTreeSet<Location>,
+    ) -> bool {
+        let MarkRef::Operand(at) = r.domain.mark else {
+            return false;
+        };
+        if r.domain.witness != MarkWitness::Point(Cut::At(at))
+            || !self.reachable.contains(&at)
+            || r.folded != [Cut::At(at)]
+        {
+            return false;
+        }
+        let Some(TerminatorKind::Call { func, args, .. }) = self.term(at) else {
+            return false;
+        };
+        if self.invocation(at, func)
+            || self.mir[at.block]
+                .terminator()
+                .source_info
+                .span
+                .from_expansion()
+        {
+            return false;
+        }
+        let Some(receiver) = self.callee(at, func) else {
+            return false;
+        };
+        let before = proofs.len();
+        for (i, arg) in args.iter().enumerate() {
+            let Some((_, callee, how, item)) = self.input_result(at, i, &arg.node) else {
+                continue;
+            };
+            let call = item.call;
+            let Some(distance) = self.straight(call, at) else {
+                continue;
+            };
+            if !spoken.insert(call) {
+                continue;
+            }
+            let arm = self.branch(call);
+            let mut domain = r.domain.clone();
+            domain.witness = MarkWitness::Edge(call, item.normal);
+            proofs.push(Proven {
+                node: r.node,
+                domain,
+                context: r.folded.clone(),
+                route: vec![call, at],
+                order: (self.next.len() - distance, 0, i),
+                arm,
+                cue: arm.and_then(|(a, b)| self.cue(a, b)),
+                approach: None,
+                contrast: None,
+                both: None,
+                capture: None,
+                departure: None,
+                fact: Fact::Relay {
+                    mode: RelayMode::Direct(how),
+                    callee,
+                    receiver: receiver.clone(),
+                    argument: i + 1,
+                    passed: item.temporary,
+                },
+                evidence: format!(
+                    "{call:?} {} → {at:?} {}",
+                    self.raw.mir.steps[&loc(call)].stmt,
+                    self.raw.mir.steps[&loc(at)].stmt
+                ),
+            });
+        }
+        if !spoken.contains(&at) {
+            if let Some((fact, normal, next)) = self.protocol(at, &receiver) {
+                let mut domain = r.domain.clone();
+                domain.witness = MarkWitness::Edge(at, normal);
+                let arm = self.branch(at);
+                proofs.push(Proven {
+                    node: r.node,
+                    domain,
+                    context: r.folded.clone(),
+                    route: vec![at, next],
+                    order: (self.next.len(), 1, 0),
+                    arm,
+                    cue: arm.and_then(|(a, b)| self.cue(a, b)),
+                    approach: None,
+                    contrast: None,
+                    both: None,
+                    capture: None,
+                    departure: None,
+                    fact,
+                    evidence: format!(
+                        "{at:?} {} → {next:?} {}",
+                        self.raw.mir.steps[&loc(at)].stmt,
+                        self.raw.mir.steps[&loc(next)].stmt
+                    ),
+                });
+                spoken.insert(at);
+            }
+        }
+        before != proofs.len()
+    }
+}
+
+impl Compiler<'_, '_> {
+    // A store to _0 is only the final delivery if every normal
+    // continuation returns it intact. Disallow other writes, calls,
+    // switches and loop back edges, even if _0 has a single definition.
+    fn returns_intact(&self, mut at: Location) -> bool {
+        for _ in 0..self.next.len() {
+            let [after] = self.next[&at].as_slice() else {
+                return false;
+            };
+            at = *after;
+            if let Some(stmt) = self.mir[at.block].statements.get(at.statement_index) {
+                if !matches!(stmt.kind,StatementKind::StorageDead(l) if l!=RETURN_PLACE) {
+                    return false;
+                }
+            } else {
+                match self.mir[at.block].terminator().kind {
+                    TerminatorKind::Return => return true,
+                    TerminatorKind::Drop { place, .. } if place.local != RETURN_PLACE => {}
+                    TerminatorKind::Goto { .. } => {}
+                    _ => return false,
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn return_operand(
+        &self,
+        at: Location,
+        slot: Option<usize>,
+    ) -> Option<(Fact, Vec<Location>, Option<Location>)> {
+        if !self.reachable.contains(&at) || !self.returns_intact(at) {
+            return None;
+        }
+        if let Some(TerminatorKind::Call {
+            func,
+            destination,
+            target: Some(normal),
+            ..
+        }) = self.term(at)
+        {
+            if slot.is_some() || destination.as_local() != Some(RETURN_PLACE) {
+                return None;
+            }
+            let dest = self.receiving_place(*destination)?;
+            let (callee, via) = match self.store_origin(at) {
+                Some(StoreOrigin::Formatted { .. }) => {
+                    ("format!".to_owned(), ResultPath::FormattedReturn)
+                }
+                Some(StoreOrigin::Vector { .. }) => ("vec!".to_owned(), ResultPath::VectorReturn),
+                _ if !self.mir[at.block]
+                    .terminator()
+                    .source_info
+                    .span
+                    .from_expansion() =>
+                {
+                    (self.callee(at, func)?, ResultPath::Whole)
+                }
+                _ => return None,
+            };
+            return Some((
+                Fact::Result { dest, callee, via },
+                vec![at],
+                Some(normal.start_location()),
+            ));
+        }
+        let (root, rv) = self.assignment(at)?;
+        if root.as_local() != Some(RETURN_PLACE) {
+            return None;
+        }
+        match rv {
+            Rvalue::Aggregate(kind, ops) => {
+                let i = slot?;
+                let input = ops.iter().nth(i)?;
+                if !self.primitive_constant(input) {
+                    return None;
+                }
+                let part = self.component(kind, i, ops.len())?;
+                let Destination::Place(dest) =
+                    self.assembled(&Target::Return, *root, &[part], Category::Value)?
+                else {
+                    return None;
+                };
+                Some((Fact::Constant { dest, operand: i }, vec![at], None))
+            }
+            Rvalue::Cast(CastKind::IntToInt, op, target)
+                if slot.is_none()
+                    && target.is_integral()
+                    && op.ty(self.mir, self.tcx).is_integral() =>
+            {
+                let (_, callee, _, arg) = self.input_result(at, 0, op)?;
+                let via = ResultPath::IntegerCast {
+                    source: arg.temporary,
+                    ty: target.to_string(),
+                };
+                let dest = self.receiving_place(*root)?;
+                Some((
+                    Fact::Result { dest, callee, via },
+                    vec![arg.call, at],
+                    Some(arg.normal),
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Some marks carry both reference formations. Preserve the
+    // secondary cut separately, even for a shared reborrow elided
+    // from the BorrowSet. A route alone is not a second mark token.
+    fn reborrow_site(&self, r: &Request, at: Location, region: u32) -> Option<ReborrowSite> {
+        if !r.folded.contains(&Cut::At(at)) {
+            return None;
+        }
+        self.second_site(at, region)
+    }
+    pub(super) fn second_site(&self, at: Location, region: u32) -> Option<ReborrowSite> {
+        if !self.reachable.contains(&at) {
+            return None;
+        }
+        let index = self.issues.get(&at).copied();
+        if let Some(i) = index {
+            let (site, data) = self.bwf.borrow_set.location_map().get_index(i)?;
+            if !self.raw.issued.contains(&(i as u32, loc(at)))
+                || *site != at
+                || data.region().as_u32() != region
+            {
+                return None;
+            }
+        }
+        Some(ReborrowSite { at, index })
+    }
+}
+
+impl Compiler<'_, '_> {
+    // A call marker can have both an input and an output even if
+    // the call has no separate function icon. Require its actual
+    // target, a proved delivery to it here, and no later sample
+    // on the marker. A dedicated result arrow or icon wins first.
+    pub(super) fn protocol_outputs(
+        &self,
+        requests: &[Request],
+        proofs: &mut Vec<Proven>,
+        spoken: &mut BTreeSet<Location>,
+    ) {
+        let calls: BTreeSet<_> = requests
+            .iter()
+            .filter_map(|r| match r.question {
+                Question::Transfer {
+                    call_marker: true,
+                    to: Target::Call(call),
+                    ..
+                } => Some((r.node, call)),
+                _ => None,
+            })
+            .collect();
+        if calls.is_empty() {
+            return;
+        }
+        let mut rows = BTreeMap::<_, Vec<_>>::new();
+        let mut extra = vec![];
+        for p in proofs.iter() {
+            rows.entry(p.node).or_default().push(p);
+        }
+        for (node, call) in calls {
+            if spoken.contains(&call) {
+                continue;
+            }
+            let Some(inputs) = rows.get(&node) else {
+                continue;
+            };
+            let Some(TerminatorKind::Call { func, .. }) = self.term(call) else {
+                continue;
+            };
+            if self.invocation(call, func)
+                || self.mir[call.block]
+                    .terminator()
+                    .source_info
+                    .span
+                    .from_expansion()
+            {
+                continue;
+            }
+            let Some(callee) = self.callee(call, func) else {
+                continue;
+            };
+            let Some((fact, normal, next)) = self.protocol(call, &callee) else {
+                continue;
+            };
+            let arm = self.branch(call);
+            let first = inputs[0];
+            if !inputs.iter().all(|p| {
+                p.arm == arm
+                    && p.delivery() == Some(call)
+                    && matches!(p.domain.mark, MarkRef::Arrow(_))
+                    && p.context == first.context
+                    && p.context
+                        .iter()
+                        .all(|&c| self.run(origin(c), call).is_some())
+                    && matches!(
+                        p.fact,
+                        Fact::Relay { .. }
+                            | Fact::Borrow {
+                                to: Some(Destination::Call { .. }),
+                                ..
+                            }
+                            | Fact::Move {
+                                to: Destination::Call { .. },
+                                ..
+                            }
+                            | Fact::Copy {
+                                to: Destination::Call { .. },
+                                ..
+                            }
+                    )
+            }) {
+                continue;
+            }
+            let mut domain = first.domain.clone();
+            domain.mark = MarkRef::Operand(call);
+            domain.witness = MarkWitness::Edge(call, normal);
+            let mut context = first.context.clone();
+            if !context.contains(&Cut::At(call)) {
+                context.push(Cut::At(call));
+            }
+            extra.push(Proven {
+                node,
+                domain,
+                context,
+                route: vec![call, next],
+                order: (inputs.iter().map(|p| p.order.0).max().unwrap() + 1, 1, 0),
+                arm,
+                cue: arm.and_then(|(a, b)| self.cue(a, b)),
+                approach: None,
+                contrast: None,
+                both: None,
+                capture: None,
+                departure: None,
+                fact,
+                evidence: format!(
+                    "{call:?} {} → {next:?} {}",
+                    self.raw.mir.steps[&loc(call)].stmt,
+                    self.raw.mir.steps[&loc(next)].stmt
+                ),
+            });
+            spoken.insert(call);
+        }
+        proofs.extend(extra);
+    }
+}
+
+impl Compiler<'_, '_> {
+    // The same place can be lent twice, even to a single call. If
+    // several loans end on one mark, distinguish the operand that
+    // receives each loan, using its issue rather than the shared exit.
+    pub(super) fn end_operands(&self, proofs: &mut [Proven]) {
+        let mut counts = BTreeMap::new();
+        let mut staged = BTreeMap::new();
+        for p in proofs.iter() {
+            if let Fact::Borrow {
+                loan,
+                to:
+                    Some(Destination::Call {
+                        argument, callee, ..
+                    }),
+                usage: Some(BorrowUse::Argument { .. }),
+                ..
+            } = &p.fact
+            {
+                if let (Some(index), [_, _, _]) = (loan.index, p.route.as_slice()) {
+                    let arg = PreparedArgument {
+                        callee: callee.clone(),
+                        argument: *argument,
+                        route: p.route.clone(),
+                    };
+                    let one = staged.entry(index).or_insert(Some(arg.clone()));
+                    if one.as_ref() != Some(&arg) {
+                        *one = None;
+                    }
+                }
+            }
+            if let Fact::End { loan, .. } = &p.fact {
+                *counts.entry((p.node, loan.source.id.clone())).or_insert(0) += 1;
+            }
+        }
+        for p in proofs {
+            let Fact::End {
+                loan,
+                returning: Some(ret),
+                operand,
+                secondary: None,
+                purpose: None,
+                guard_end: None,
+                link: None,
+                possible: None,
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            let MarkWitness::Edge(call, _) = p.domain.witness else {
+                continue;
+            };
+            if p.contrast.is_some()
+                || p.capture.is_some()
+                || loan.receiver.is_some()
+                || counts[&(p.node, loan.source.id.clone())] < 2
+            {
+                continue;
+            }
+            let Some(k) = loan.index else { continue };
+            let Some((&issue, _)) = self.bwf.borrow_set.location_map().get_index(k) else {
+                continue;
+            };
+            let Some((tmp, Rvalue::Ref(..))) = self.assignment(issue) else {
+                continue;
+            };
+            // This call can precede the exit. The argument
+            // identifies the original loan, not a reason it ends.
+            if let Some(Some(arg)) = staged.get(&k) {
+                if arg.route[0] == issue
+                    && self.run(arg.route[2], call).is_some()
+                    && self.live_since(issue, loan.index, loan.region, arg.route[2])
+                {
+                    *operand = Some(EndOperand::Reborrow(arg.clone()));
+                    continue;
+                }
+            }
+            match ret {
+                CallEnd::InMacro(_) => {
+                    if let Some(f) = self
+                        .formatting(issue, loan)
+                        .filter(|f| self.run(f.builder, call).is_some())
+                    {
+                        *operand = Some(EndOperand::Formatting(f));
+                    }
+                }
+                CallEnd::Named(_) if self.consumer(issue, *tmp) == Some(call) => {
+                    let Some(TerminatorKind::Call { func, args, .. }) = self.term(call) else {
+                        continue;
+                    };
+                    let Some(i) = args.iter().position(|a| a.node.place() == Some(*tmp)) else {
+                        continue;
+                    };
+                    if let Some(Destination::Call { argument, .. }) = self.call_input(call, func, i)
+                    {
+                        *operand = Some(EndOperand::Parameter(argument));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }

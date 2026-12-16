@@ -77,9 +77,42 @@ pub(super) fn emit<'tcx>(
         if !n.has_attribute(TEXT) || !n.has_attribute("data-rv-id") {
             continue;
         }
-        let body = ["data-rv-v2", "data-rv-site", "data-rv-from-site"]
-            .iter()
-            .find_map(|a| n.attribute(*a)?.split_once(':')?.0.parse::<u32>().ok());
+        if let Some((outer, key)) = n
+            .attribute("data-rv-v2-capture")
+            .and_then(|s| s.split_once(':'))
+        {
+            if let (Ok(id), Ok(index), Some(local)) = (
+                outer.parse::<u32>(),
+                key.parse::<usize>(),
+                n.attribute("data-rv-v2-local")
+                    .and_then(|s| s.parse::<u32>().ok()),
+            ) {
+                if let Some(b) = bodies.iter().find(|b| b.function.body.index.as_u32() == id) {
+                    if let Some(mark) = b.capture_marks.get(index) {
+                        if let Some(plan) =
+                            mark.closure.and_then(|c| plans.get_mut(&c.index.as_u32()))
+                        {
+                            if plan
+                                .inline(i, b.function.body.expect_local(), local, &mark.occurrences)
+                                .is_some()
+                            {
+                                planned.insert(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let body = [
+            "data-rv-v2",
+            "data-rv-v2-temp",
+            "data-rv-v2-call",
+            "data-rv-v2-return",
+            "data-rv-site",
+            "data-rv-from-site",
+        ]
+        .iter()
+        .find_map(|a| n.attribute(*a)?.split_once(':')?.0.parse::<u32>().ok());
         if let Some(plan) = body.and_then(|b| plans.get_mut(&b)) {
             let len = plan.requests.len();
             plan.ask(i, *n);
@@ -113,15 +146,31 @@ pub(super) fn emit<'tcx>(
     // still state a separately proved change, e.g. loss of access.
     proofs.sort_by_key(|p| {
         (
+            p.capture().is_some(),
             !matches!(p.domain().mark, MarkRef::Arrow(_)),
             p.node(),
             p.order(),
         )
     });
+    let direct: BTreeSet<_> = proofs
+        .iter()
+        .filter(|p| matches!(p.fact(), Fact::End { link: None, .. }))
+        .map(|p| p.key())
+        .collect();
+    proofs.retain(|p| {
+        !matches!(p.fact(), Fact::End { link: Some(_), .. }) || !direct.contains(&p.key())
+    });
     let mut claimed = BTreeSet::new();
+    let mut occupied = BTreeMap::new();
     let mut expected = BTreeMap::<usize, Print>::new();
     for p in proofs {
-        if !claimed.insert(p.key()) {
+        // Parent capture and later execution are independent. Never
+        // interleave their MIR orders on a single surface.
+        if occupied
+            .get(&p.node())
+            .is_some_and(|b| *b != p.domain().body.def_index())
+            || !claimed.insert(p.key())
+        {
             continue;
         }
         let n = nodes[p.node()];
@@ -131,6 +180,7 @@ pub(super) fn emit<'tcx>(
                 .push(json!({"panel":panel,"node":p.node(),"reason":"word limit"}));
             continue;
         }
+        occupied.insert(p.node(), p.domain().body.def_index());
         let id = log.records.len();
         let (range, brief) = expected.entry(p.node()).or_default().append(&p, id);
 
@@ -196,12 +246,15 @@ fn record(
     brief: [usize; 2],
 ) -> Value {
     let d = p.domain();
+    let label = templates::prefix(p);
     let (explain, short) = templates::render(p);
     json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
+            "route":p.route().iter().map(|at|format!("{at:?}")).collect::<Vec<_>>(),
+            "departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
-            "qualifier":p.arm().map(|_|[range[0],range[0]+templates::PATH.len()]),
-            "brief_qualifier":p.arm().map(|_|[brief[0],brief[0]+templates::PATH.len()]),"fact":p.fact(),"range":range,"brief_range":brief})
+            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
+            "brief_qualifier":label.as_ref().map(|s|[brief[0],brief[0]+s.len()]),"fact":p.fact(),"range":range,"brief_range":brief})
 }

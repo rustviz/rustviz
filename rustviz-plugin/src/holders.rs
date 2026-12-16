@@ -64,7 +64,12 @@ impl Body {
         let table = bwf.location_table.as_ref()?;
         let loc = |at: Location| (at.block.as_u32(), at.statement_index as u32);
         let point = |p| loc(table.to_location(p));
-        for row in operands::operands(tcx, id, mir).lines() {
+        let records = if include_reborrows {
+            operands::extract(tcx, id, mir, true)
+        } else {
+            operands::operands(tcx, id, mir)
+        };
+        for row in records.lines() {
             b.mir.ingest(row);
         }
         for (bb, block) in mir.basic_blocks.iter_enumerated() {

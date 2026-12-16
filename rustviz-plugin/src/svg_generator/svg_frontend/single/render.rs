@@ -1595,12 +1595,13 @@ fn attach_column_writes_and_owner_notes(
                 None => format!("The closure writes through a reference stored in {n}. It doesn't reassign {n}"),
             },
         };
-        extra.push((*row, "closure_write", text, "teaching:closure_write", Vec::new()));
+        extra.push((*row, "closure_write", text, "teaching:closure_write", Vec::new(), None));
     }
     // (clos1: what an inline closure's code does to this captured
     // variable, on the row it is written on.)
-    for mark in body.capture_marks.iter().filter(|m| m.source == *rap.name()) {
-        extra.push((mark.row, mark.event, mark.text.clone(), if mark.event == "closure_param" { "closure_body:param" } else { "closure_body:capture" }, mark.tokens.clone()));
+    for (index, mark) in body.capture_marks.iter().enumerate().filter(|(_,m)| m.source == *rap.name()) {
+        let capture=(crate::text_oracle::v2::enabled() && !mark.local && mark.closure.is_some() && !mark.occurrences.is_empty()).then_some(index);
+        extra.push((mark.row, mark.event, mark.text.clone(), if mark.event == "closure_param" { "closure_body:param" } else { "closure_body:capture" }, mark.tokens.clone(),capture));
     }
     for (name, row, how) in &body.teaching.guards {
         if name != rap.name() { continue; }
@@ -1611,9 +1612,9 @@ fn attach_column_writes_and_owner_notes(
             GuardEffect::Drop => ("temporary_drop", format!("The temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
             GuardEffect::ConditionalDrop => ("temporary_drop", format!("If initialized on this path, the temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
         };
-        extra.push((*row, event, text, "teaching:refmut_guard", Vec::new()));
+        extra.push((*row, event, text, "teaching:refmut_guard", Vec::new(), None));
     }
-    for (row, event, text, origin, tokens) in extra {
+    for (row, event, text, origin, tokens, capture) in extra {
         let leg = place.live.get(&row).map(|live| cc.lane_at(&live.leg, row)).or_else(|| {
             let mut keys = at.keys().filter(|(_, r)| *r == row);
             let (leg, _) = keys.next()?;
@@ -1631,6 +1632,7 @@ fn attach_column_writes_and_owner_notes(
         // (A clause the facts have no effect of this place for: its
         // source is named, no site is borrowed from the dot.)
         entry.identity.origin(origin);
+        if let Some(i)=capture {entry.identity.v2_captures.insert(i);}
         if !entry.events.contains(&event) { entry.events.push(event); }
         entry.add_line_meta(text, None, LineMeta { tokens, ..LineMeta::default() });
     }
@@ -5771,9 +5773,14 @@ fn find_clause_home(
             // A multiline call can receive an argument and hand on
             // its result on different rows. Only return marks (no
             // call identity) need the display row to distinguish them.
+            let returned_index = transfer.filter(|_| returned && call.is_none() && crate::text_oracle::v2::enabled());
             let existing = rs.own_marks.iter_mut()
                 .find(|(b, at, _, m, _)| *b == ix && *at == call && (call.is_some() || m.row == display_row))
-                .map(|(_, _, source, m, id)| { id.extend(identity); (*source, m.id) });
+                .map(|(_, _, source, m, id)| {
+                    id.extend(identity);
+                    id.v2_returns.extend(returned_index);
+                    (*source, m.id)
+                });
             let logo = existing.unwrap_or_else(|| {
                 let id = crate::svg_generator::svg_frontend::statement::OWN_MARK_BASE + rs.own_marks.len();
                 let kind = match (info, call) {
@@ -5806,7 +5813,9 @@ fn find_clause_home(
                     }
                     _ => crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return,
                 };
-                rs.own_marks.push((ix, call, row, crate::svg_generator::svg_frontend::statement::OwnMark { id, row: display_row, kind, identity: String::new() }, identity.clone()));
+                let mut identity = identity.clone();
+                identity.v2_returns.extend(returned_index);
+                rs.own_marks.push((ix, call, row, crate::svg_generator::svg_frontend::statement::OwnMark { id, row: display_row, kind, identity: String::new() }, identity));
                 (row, id)
             });
             let home = home_on_logo(logo_notes, logo, true);
@@ -6482,6 +6491,9 @@ fn finalize_dots_and_render_arrows(
             if dot.locals.len() == 1 {
                 let local = dot.locals.first().unwrap().as_u32();
                 attrs.push_str(&rv_attrs::identity_attrs(&[("v2-local", local.to_string())]));
+                if let [i]=dot.identity.v2_captures.iter().copied().collect::<Vec<_>>().as_slice() {
+                    attrs.push_str(&rv_attrs::identity_attrs(&[("v2-capture",format!("{}:{}",dot.body.as_u32(),i))]));
+                }
             }
             // The actual leg of this painted dot, independent of a
             // sample site that can be shared by several drawn paths.
@@ -6517,8 +6529,32 @@ fn finalize_dots_and_render_arrows(
     own_marks.sort_by_key(|(_, _, row, m, _)| {
         (*row, !matches!(m.kind, crate::svg_generator::svg_frontend::statement::OwnMarkKind::Return))
     });
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, arrows.identities, arrows.paths, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, _, _, m, id)| crate::svg_generator::svg_frontend::statement::OwnMark { identity: id.attrs(b.as_u32()), ..m }).collect());
+    // Keep the actual endpoint of the ƒ. The arrow records may
+    // describe earlier calls, and a per-column macro icon only
+    // stands for its own argument.
+    let call_key = |body: u32, at: Location| {
+        rv_attrs::identity_attrs(&[("v2-call", format!("{body}:{}:{}", at.block.as_u32(), at.statement_index))])
+    };
+    let mut identities = arrows.identities;
+    let v2 = crate::text_oracle::v2::enabled();
+    if v2 {
+        for (body, _, id, sites) in &arrows.logos {
+            if let Some(at) = sites.endpoint.filter(|_| sites.column.is_none()) {
+                identities.entry(*id).or_default().push_str(&call_key(body.as_u32(),at));
+            }
+        }
+    }
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.call_titles, arrows.call_claims, arrows.reference_arguments, arrows.call_store_notes, logo_notes, &arrows.instances, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.arm_tracks, identities, arrows.paths, arrow_lanes, painted, width, rctx,
+        own_marks.into_iter().map(|(b, at, _, m, id)| {
+            let mut identity = id.attrs(b.as_u32());
+            if let Some(at) = at.filter(|_| v2) {
+                identity.push_str(&call_key(b.as_u32(), at));
+            } else if !id.v2_returns.is_empty() {
+                let keys = id.v2_returns.iter().map(|i| format!("{}:{i}", b.as_u32())).collect::<Vec<_>>();
+                identity.push_str(&rv_attrs::identity_attrs(&[("v2-return", keys.join(" "))]));
+            }
+            crate::svg_generator::svg_frontend::statement::OwnMark { identity, ..m }
+        }).collect());
     // Statics have no local lifetime column. Give each static its
     // own labelled marks at the MIR operations, beyond the painted
     // lanes and call icons. Never attach a write to a nearby local.

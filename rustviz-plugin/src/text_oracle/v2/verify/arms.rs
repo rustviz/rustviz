@@ -1,0 +1,384 @@
+//! Short arm labels come from a switch and its actual discriminant.
+//! The label never decides which edge will execute and is never used
+//! as a guard for some other fact.
+use super::*;
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // Two tests on a tuple of borrowed enums may both select None.
+    // Distinguish the inputs only when we can walk the exact field
+    // back to a named source without any intervening replacement.
+    fn tuple_test(&self, p: Place<'tcx>, mut at: Location, variant: &str) -> Option<Choice> {
+        let [ProjectionElem::Field(field, _), ProjectionElem::Deref] = &p.projection[..] else {
+            return None;
+        };
+        let &[pack] = self.definitions.get(&p.local)?.as_slice() else {
+            return None;
+        };
+        if self.mir.local_decls[p.local].is_user_variable()
+            || self.raw.mir.exposed.contains_key(&p.local.as_u32())
+        {
+            return None;
+        }
+        let (_, Rvalue::Aggregate(kind, ops)) = self.assignment(pack)? else {
+            return None;
+        };
+        if !matches!(**kind, AggregateKind::Tuple) {
+            return None;
+        }
+        let tmp = ops.iter().nth(field.index())?.place()?;
+        let &[borrow] = self.definitions.get(&tmp.as_local()?)?.as_slice() else {
+            return None;
+        };
+        let (_, Rvalue::Ref(_, BorrowKind::Shared, source)) = self.assignment(borrow)? else {
+            return None;
+        };
+        if self.consumer(borrow, tmp) != Some(pack) || source.as_local().is_none() {
+            return None;
+        }
+        let input = self.named(*source)?;
+        for _ in 0..=self.next.len() {
+            let mut previous = self
+                .prev
+                .get(&at)?
+                .iter()
+                .copied()
+                .filter(|&x| self.real_edge(x, at));
+            let prev = previous.next()?;
+            if previous.next().is_some() {
+                return None;
+            }
+            if prev == pack {
+                return Some(Choice::Tuple {
+                    variant: variant.into(),
+                    input,
+                    borrow: format!("{borrow:?}"),
+                    pack: format!("{pack:?}"),
+                    field: field.index(),
+                    arity: ops.len(),
+                    first: None,
+                });
+            }
+            if let Some(stmt) = self.mir[prev.block].statements.get(prev.statement_index) {
+                match &stmt.kind {
+                    StatementKind::Assign(a)
+                        if a.0.as_local().is_some_and(|l| l != p.local)
+                            && matches!(a.1, Rvalue::Discriminant(_)) => {}
+                    StatementKind::StorageLive(l) | StatementKind::StorageDead(l)
+                        if *l != p.local => {}
+                    StatementKind::PlaceMention(_) | StatementKind::FakeRead(_) => {}
+                    _ => return None,
+                }
+            } else if !matches!(
+                self.term(prev),
+                Some(
+                    TerminatorKind::SwitchInt { .. }
+                        | TerminatorKind::FalseEdge { .. }
+                        | TerminatorKind::Goto { .. }
+                )
+            ) {
+                return None;
+            }
+            at = prev;
+        }
+        None
+    }
+
+    // Label a scalar comparison, never evaluate it. Only a direct,
+    // unmodified binding and a representable integer literal can
+    // supply a short condition. The fallback names the outcome.
+    fn condition(
+        &self,
+        at: Location,
+        outcome: bool,
+        op: BinOp,
+        left: &Operand<'_>,
+        right: &Operand<'_>,
+    ) -> Option<(Named, &'static str, String)> {
+        let n = right.constant()?;
+        if !n.const_.ty().is_integral() {
+            return None;
+        }
+        let bits = n.const_.try_to_scalar_int()?;
+        let value = bits.to_bits_unchecked();
+        if value > 127 {
+            return None;
+        }
+        let local = left.place()?.as_local()?;
+        let x = if let Some(x) = self.named(Place::from(local)) {
+            x
+        } else {
+            let &[def] = self.definitions.get(&local)?.as_slice() else {
+                return None;
+            };
+            let (_, Rvalue::Use(Operand::Copy(q))) = self.assignment(def)? else {
+                return None;
+            };
+            if self.straight(def, at)? != 1 || self.raw.mir.exposed.contains_key(&local.as_u32()) {
+                return None;
+            }
+            self.named(Place::from(q.as_local()?))?
+        };
+        // Negate only total comparisons on primitive integers.
+        let symbol = match (op, outcome) {
+            (BinOp::Eq, true) | (BinOp::Ne, false) => "==",
+            (BinOp::Eq, false) | (BinOp::Ne, true) => "!=",
+            (BinOp::Lt, true) | (BinOp::Ge, false) => "<",
+            (BinOp::Lt, false) | (BinOp::Ge, true) => ">=",
+            (BinOp::Gt, true) | (BinOp::Le, false) => ">",
+            (BinOp::Gt, false) | (BinOp::Le, true) => "<=",
+            _ => return None,
+        };
+        Some((x, symbol, value.to_string()))
+    }
+
+    pub(super) fn cue(&self, split: Location, leg: Location) -> Option<Cue> {
+        let mut cue = self.single_cue(split, leg)?;
+        // For a nested test of the second element, keep the first
+        // selected variant as well. Both decisions must refer to the
+        // exact same two-element tuple.
+        if let Cue::Enum {
+            choice:
+                Choice::Tuple {
+                    field: 1,
+                    arity: 2,
+                    pack,
+                    first,
+                    ..
+                },
+            ..
+        } = &mut cue
+        {
+            if let Some((s, t)) = self.branch(split) {
+                if let Some(Cue::Enum {
+                    choice:
+                        Choice::Tuple {
+                            field: 0,
+                            pack: prior,
+                            variant,
+                            ..
+                        },
+                    ..
+                }) = self.single_cue(s, t)
+                {
+                    if prior == *pack {
+                        *first = Some((variant, format!("{s:?}"), format!("{t:?}")))
+                    }
+                }
+            }
+        }
+        Some(cue)
+    }
+
+    fn single_cue(&self, split: Location, leg: Location) -> Option<Cue> {
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
+            return None;
+        };
+        if !self.real_edge(split, leg) {
+            return None;
+        }
+        let local = discr.place()?.as_local()?;
+        let target = |x| targets.target_for_value(x).start_location() == leg;
+        if self.mir.local_decls[local].ty.is_bool() && target(0) != target(1) {
+            if let Some(cue) = self.assertion_success(split, leg) {
+                return Some(cue);
+            }
+            // A compiler temporary is not a source condition. A raw
+            // true/false label can be actively misleading for an
+            // inverted test. Only a direct named boolean qualifies.
+            let at_split = self.named(Place::from(local));
+            let tested = if let Some(name) = at_split {
+                name
+            } else {
+                let &[def] = self.definitions.get(&local)?.as_slice() else {
+                    return None;
+                };
+                if self.raw.mir.exposed.contains_key(&local.as_u32()) {
+                    return None;
+                }
+                let distance = self.straight(def, split)?;
+                if distance != 1 {
+                    // A guard block can retire its operands after the
+                    // comparison. Only describe the Boolean result,
+                    // never the current value of a retired binding.
+                    if distance == 0
+                        || def.block != split.block
+                        || !self.mir[split.block].statements
+                            [def.statement_index + 1..split.statement_index]
+                            .iter()
+                            .all(|s| matches!(s.kind,StatementKind::StorageDead(l) if l!=local))
+                    {
+                        return None;
+                    }
+                }
+                let comparison = |condition| {
+                    Some(Cue::Comparison {
+                        definition: format!("{def:?}"),
+                        value: target(1),
+                        condition,
+                    })
+                };
+                if let Some(TerminatorKind::Call {
+                    func, destination, ..
+                }) = self.term(def)
+                {
+                    let (id, _) = func.const_fn_def()?;
+                    let tr = self.tcx.trait_of_assoc(id)?;
+                    if destination.as_local() == Some(local)
+                        && [
+                            self.tcx.lang_items().eq_trait(),
+                            self.tcx.lang_items().partial_ord_trait(),
+                        ]
+                        .contains(&Some(tr))
+                    {
+                        return comparison(None);
+                    }
+                    return None;
+                }
+                if let Some((_, Rvalue::BinaryOp(op, pair))) = self.assignment(def) {
+                    if matches!(
+                        op,
+                        BinOp::Eq | BinOp::Ne | BinOp::Gt | BinOp::Ge | BinOp::Lt | BinOp::Le
+                    ) {
+                        return comparison(if distance == 1 {
+                            self.condition(def, target(1), *op, &pair.0, &pair.1)
+                        } else {
+                            None
+                        });
+                    }
+                }
+                let (_, Rvalue::Use(Operand::Copy(p))) = self.assignment(def)? else {
+                    return None;
+                };
+                if self.straight(def, split)? != 1
+                    || !self.mir.local_decls[p.as_local()?].ty.is_bool()
+                {
+                    return None;
+                }
+                self.named(*p)?
+            };
+            return Some(Cue::Boolean {
+                tested,
+                value: target(1),
+            });
+        }
+        let def = self
+            .definitions
+            .get(&local)
+            .and_then(|v| match v.as_slice() {
+                [d] => Some(*d),
+                _ => None,
+            });
+        // Never read a numeric discriminant as a source-level arm.
+        if self.mir.local_decls[local].ty.is_integral()
+            && !self.mir[split.block]
+                .terminator()
+                .source_info
+                .span
+                .from_expansion()
+            && self
+                .definitions
+                .get(&local)
+                .into_iter()
+                .flatten()
+                .all(|&d| !matches!(self.assignment(d), Some((_, Rvalue::Discriminant(_)))))
+        {
+            let otherwise = targets.otherwise() == leg.block;
+            let mut choices = targets.iter().filter(|&(_, t)| otherwise || t == leg.block);
+            let (n, bb) = choices.next()?;
+            if n > 127 || choices.next().is_some() || otherwise && bb == leg.block {
+                return None;
+            }
+            return Some(Cue::Pattern {
+                local: local.as_u32(),
+                number: n.to_string(),
+                otherwise,
+            });
+        }
+        let def = def?;
+        let (_, Rvalue::Discriminant(p)) = self.assignment(def)? else {
+            return None;
+        };
+        self.straight(def, split)?;
+        if self.raw.mir.exposed.contains_key(&local.as_u32()) {
+            return None;
+        }
+        let ty::Adt(adt, _) = p.ty(self.mir, self.tcx).ty.kind() else {
+            return None;
+        };
+        if !adt.is_enum() {
+            return None;
+        }
+        let mut selected = adt.discriminants(self.tcx).filter(|(_, d)| target(d.val));
+        let (index, d) = selected.next()?;
+        if selected.next().is_some() {
+            return None;
+        }
+        let v = adt.variant(index);
+        let source = PlaceId::new(self.tcx, *p);
+        let choice=if self.tcx.is_lang_item(v.def_id,rustc_hir::LangItem::ControlFlowContinue)
+            || self.tcx.is_lang_item(v.def_id,rustc_hir::LangItem::ControlFlowBreak) {
+            let &[call]=self.definitions.get(&p.as_local()?)?.as_slice() else{return None};
+            let TerminatorKind::Call{func,..}=self.term(call)? else{return None};
+            let (id,_)=func.const_fn_def()?;
+            if !self.tcx.is_lang_item(id,rustc_hir::LangItem::TryTraitBranch)
+                || !self.mir[call.block].terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) {return None}
+            self.straight(call,def)?;
+            if self.tcx.is_lang_item(v.def_id,rustc_hir::LangItem::ControlFlowContinue) {
+                Choice::Continue
+            } else {
+                Choice::Residual
+            }
+        } else if p.as_local().and_then(|l|self.definitions.get(&l))
+            .is_some_and(|defs|matches!(defs.as_slice(),[call] if self.raw.mir.steps[&loc(*call)].for_next && self.straight(*call,def).is_some())) {
+            Choice::Next(v.name.to_string())
+        } else {
+            self.tuple_test(*p,def,v.name.as_str()).unwrap_or_else(||Choice::Variant(v.name.to_string()))
+        };
+        Some(Cue::Enum {
+            source,
+            def: format!("{def:?}"),
+            value: d.val.to_string(),
+            choice,
+        })
+    }
+}
+
+impl Compiler<'_, '_> {
+    // The previous assertion's normal continuation can contain a new
+    // comparison. An anonymous "the comparison" would appear to refer
+    // to that second expression. Verify the standard macro identity
+    // and a diverging failure call in the very same expansion.
+    fn assertion_success(&self, split: Location, leg: Location) -> Option<Cue> {
+        use rustc_span::sym;
+        let expn = self.mir[split.block]
+            .terminator()
+            .source_info
+            .span
+            .ctxt()
+            .outer_expn();
+        let id = expn.expn_data().macro_def_id?;
+        let mac = if self.tcx.is_diagnostic_item(sym::assert_eq_macro, id) {
+            "assert_eq"
+        } else if self.tcx.is_diagnostic_item(sym::assert_ne_macro, id) {
+            "assert_ne"
+        } else {
+            return None;
+        };
+        let legs = self.next.get(&split)?;
+        if legs.len() != 2 {
+            return None;
+        }
+        let failure = *legs.iter().find(|&&x| x != leg)?;
+        let end = self.mir.terminator_loc(failure.block);
+        let term = self.mir[end.block].terminator();
+        if !matches!(term.kind, TerminatorKind::Call { target: None, .. })
+            || term.source_info.span.ctxt().outer_expn() != expn
+        {
+            return None;
+        }
+        Some(Cue::AssertSuccess {
+            mac,
+            failure: format!("{end:?}"),
+        })
+    }
+}

@@ -69,6 +69,10 @@ pub struct Step {
     pub elaborated_fields: BTreeMap<Vec<usize>, u32>,
     pub guarded_fields: BTreeMap<Vec<usize>, u32>,
     pub elaborated: Option<(u32, bool)>,
+    pub variant_fields: BTreeMap<(usize,usize),(u32,u32,u32)>,
+    pub box_destructor: Option<u32>,
+    pub box_fields: BTreeMap<Vec<usize>, (u32,bool,u32)>,
+    pub unwind_drops: BTreeMap<(u32, u32), (u32, u32)>,
     pub vec_macro: bool,
     pub vec_list: bool,
     pub mem_drop: bool,
@@ -213,6 +217,22 @@ impl Mir {
                         let path = f.next().unwrap().split('.').skip(1).map(|i| i.parse().unwrap()).collect();
                         if tag == "GUARDED_FIELD" { s.guarded_fields.insert(path, block); }
                         else { s.elaborated_fields.insert(path, block); }
+                    }
+                    "VARIANT_DROP" => {
+                        let mut next = || num(f.next().unwrap());
+                        s.variant_fields.insert((next() as usize,next() as usize),(next(),next(),next()));
+                    }
+                    "BOX_DESTRUCTOR" => s.box_destructor = Some(num(f.next().unwrap())),
+                    "BOX_FIELD" => {
+                        let block=num(f.next().unwrap());
+                        let ptr=num(f.next().unwrap());
+                        let flag=f.next()==Some("1");
+                        let path=f.next().unwrap().split('.').skip(1).map(|i|i.parse().unwrap()).collect();
+                        s.box_fields.insert(path,(block,flag,ptr));
+                    }
+                    "UNWIND_DROP" => {
+                        let mut next = || num(f.next().unwrap());
+                        s.unwind_drops.insert((next(), next()), (next(), next()));
                     }
                     "ELABORATED" => {
                         s.elaborated = Some((num(f.next().unwrap()), f.next() == Some("1")))

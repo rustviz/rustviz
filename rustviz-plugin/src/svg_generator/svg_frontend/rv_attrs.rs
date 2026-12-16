@@ -62,8 +62,8 @@ pub struct Rv {
 /// sites, the source of a clause with no site, a stroke's planner rules,
 /// and the decision that folds an arrow's transfers. The default renderer
 /// writes none.
-pub const IDENTITY_ATTRS: [&str; 16] =
-    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim", "jump", "v2", "shape", "v2-local"];
+pub const IDENTITY_ATTRS: [&str; 20] =
+    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim", "jump", "v2", "shape", "v2-local", "v2-capture", "v2-temp", "v2-call", "v2-return"];
 
 /// S5 (`RV3_CONTRACT=1` only): adds statement segments (`statement::Seg`)
 /// to an element's `data-rv-stmt` in a ready attribute string (a stroke's),

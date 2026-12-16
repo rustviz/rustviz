@@ -10,11 +10,15 @@ use std::{collections::BTreeMap, fmt::Write};
 pub(super) const TEXT: &str = "data-tooltip-text";
 pub(super) const BRIEF: &str = "data-tooltip-brief";
 pub(super) const IDS: &str = "data-rv-proofs";
-pub(super) const PRIVATE: [&str; 4] = [
+pub(super) const PRIVATE: [&str; 8] = [
     "data-rv-claim",
     "data-rv-stmt",
     "data-rv-v2",
     "data-rv-v2-local",
+    "data-rv-v2-capture",
+    "data-rv-v2-temp",
+    "data-rv-v2-call",
+    "data-rv-v2-return",
 ];
 
 pub(super) fn escape(s: &str) -> String {
