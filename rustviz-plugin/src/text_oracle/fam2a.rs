@@ -91,7 +91,7 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     let Some(scope) = g.scope(&r.qualifier, false) else {
         return Skip("unsupported qualifier");
     };
-    if !scope.tests.is_empty() {
+    if scope.except || (!scope.tests.is_empty() && matches!(query.flow, Flow::ClosureInit { .. })) {
         return Skip("conditional transfer");
     }
     if !slot.is_empty() && !t.contains(slot) {
@@ -123,7 +123,9 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
         || t.ends_with(" on one pattern alternative")
         || t.contains("when that reference comes from ")
         || t.starts_with("The pattern binding ") && t.contains(" would copy ");
-    query.conversion = t.ends_with(" is moved into the call to `into_iter` for the `for` loop");
+    query.conversion = t.ends_with(" is moved into the call to `into_iter` for the `for` loop")
+        || ((t.starts_with("into_iter consumes ") || t.starts_with("into_iter copies "))
+            && t.ends_with(" and returns the loop iterator"));
     query.guard = t == format!("The borrowed value is modified through *{slot}") && m.guards.contains(&query.root);
     // Check only literal template variants, not conditional alternatives,
     // call permissions, or transfers already qualified as a component.
@@ -370,10 +372,11 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
     for o in obs {
         let mark = o.start.at;
         let mut seen = HashSet::new();
-        let mut work = VecDeque::from([(0, Origins::default(), None, vec![])]);
+        let mut work: VecDeque<(u32, Origins, Option<Result<bool, &'static str>>, BTreeMap<Loc, u32>, Vec<u32>)> =
+            VecDeque::from([(0, Origins::default(), None, BTreeMap::new(), vec![])]);
         let mut reached = false;
-        while let Some((block, mut state, mut answer, mut path)) = work.pop_front() {
-            if !seen.insert((block, state.clone(), answer)) {
+        while let Some((block, mut state, mut answer, choices, mut path)) = work.pop_front() {
+            if !seen.insert((block, state.clone(), answer, choices.clone())) {
                 continue;
             }
             if seen.len() > 4000 {
@@ -398,12 +401,12 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
                         state.called = false;
                     } else {
                         match query.check(m, at, &state) {
-                            Ok(v) => answer = Some(v),
+                            Ok(v) => answer = Some(Ok(v)),
                             // A source local introduced on only one arm
                             // makes no assertion about the sibling arm.
                             Err("source not evaluated")
                                 if matches!(query.flow, Flow::StoredInto { reborrow: true, .. }) => {}
-                            Err(reason) => unknown = Some(reason),
+                            Err(reason) => answer = Some(Err(reason)),
                         }
                     }
                 }
@@ -417,32 +420,48 @@ fn judge_flow(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, slot: 
             let awaiting_result = mark == *end
                 && m.steps[end].operation.starts_with("call:")
                 && matches!(query.flow, Flow::Returned { .. } | Flow::Derived { .. });
-            if (exit || interrupt) && !awaiting_result {
-                if let Some(ok) = answer.or_else(|| (called && exit).then_some(state.called)) {
-                    reached = true;
-                    let proof = format!(
-                        "{} {} via {path:?}; end {} {}",
-                        fmt(mark),
-                        m.steps[&mark].stmt,
-                        fmt(*end),
-                        m.steps[end].stmt
-                    );
-                    if ok {
-                        good.get_or_insert(proof);
-                    } else if query.alternative {
-                        other.get_or_insert(proof);
-                    } else {
-                        return Fail(proof);
+            if (exit || interrupt)
+                && !awaiting_result
+                && scope.tests.iter().all(|(p, t)| choices.get(p) == Some(t))
+            {
+                if let Some(outcome) = answer.or_else(|| (called && exit).then_some(Ok(state.called))) {
+                    match outcome {
+                        Ok(ok) => {
+                            reached = true;
+                            let proof = format!(
+                                "{} {} via {path:?}; end {} {}",
+                                fmt(mark),
+                                m.steps[&mark].stmt,
+                                fmt(*end),
+                                m.steps[end].stmt
+                            );
+                            if ok {
+                                good.get_or_insert(proof);
+                            } else if query.alternative {
+                                other.get_or_insert(proof);
+                            } else {
+                                return Fail(proof);
+                            }
+                        }
+                        Err(reason) => {
+                            unknown = Some(reason);
+                        }
                     }
                 }
             }
 
             for &(to, _) in succ {
+                let mut next_choices = choices.clone();
+                if scope.tests.iter().any(|(p, _)| p == end)
+                    && next_choices.insert(*end, to).is_some()
+                {
+                    return Skip("conditional loop visit");
+                }
                 if answer.is_some() {
-                    work.push_back((to, Origins::default(), answer, path.clone()));
+                    work.push_back((to, Origins::default(), answer, next_choices.clone(), path.clone()));
                 }
                 if !answer_at_entry {
-                    work.push_back((to, state.clone(), None, path.clone()));
+                    work.push_back((to, state.clone(), None, next_choices, path.clone()));
                 }
             }
         }

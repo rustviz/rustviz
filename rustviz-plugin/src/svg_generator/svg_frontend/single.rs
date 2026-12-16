@@ -6146,8 +6146,37 @@ fn transfer_title_meta(
                 .and_then(|arm_leg| path_qualifier(body, arm_leg));
             match alt_arm {
                 Some(q) => {
-                    let head = render_qualifiers_head(&[q]);
-                    format!("{base_text}; {} gets it only {}", transfer.destination_phrase.to_html(), lower_first(&head))
+                    let dest_plain = transfer.destination_phrase.to_plain();
+                    let cond = match &q {
+                        PathQualifier::Arm { plain, styled } => match plain.as_str() {
+                            "If" => "in the if branch".to_owned(),
+                            "Else" => "in the else branch".to_owned(),
+                            "If let" => "if the pattern matches".to_owned(),
+                            _ => {
+                                // For tuple patterns like `(Some(s), c)` where `c` is the
+                                // destination binding itself, name the refutable arm plainly.
+                                let arm_html = plain
+                                    .strip_prefix('(')
+                                    .and_then(|s| s.strip_suffix(')'))
+                                    .and_then(|inner| {
+                                        let parts: Vec<&str> = inner.split(", ").collect();
+                                        if parts.len() == 2 {
+                                            if parts[1] == dest_plain && parts[0] != "_" {
+                                                return Some(styled_name_html(parts[0]));
+                                            }
+                                            if parts[0] == dest_plain && parts[1] != "_" {
+                                                return Some(styled_name_html(parts[1]));
+                                            }
+                                        }
+                                        None
+                                    })
+                                    .unwrap_or_else(|| styled.clone());
+                                format!("if the {arm_html} arm matches")
+                            }
+                        },
+                        _ => lower_first(&render_qualifiers_head(&[q])),
+                    };
+                    format!("{base_text}; {} gets it {cond}", transfer.destination_phrase.to_html())
                 }
                 None => base_text,
             }

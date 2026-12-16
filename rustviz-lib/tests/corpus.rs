@@ -55479,9 +55479,9 @@ fn short_circuit_drop_traces_both_definitions_of_its_argument_1921() {
     // `if` (D40.2), which states the move on both paths.
     let moves = rv_elements(&svg, "h.0@L20:dot:move");
     assert_eq!(moves.len(), 1, "{moves:?}");
-    // (neon2: preserves short-circuit `c &&` condition alongside each inner arm.)
-    assert!(moves[0].1.contains("If c is true, on the Else path: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
-    assert!(moves[0].1.contains("If c is true, on the If path: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
+    // (neon2: merges complementary Else/If paths under shared `c &&` condition into one sentence.)
+    assert!(moves[0].1.contains("If c is true: h.0's immutable reference is moved into drop with h (not the resource it points to)"), "{moves:?}");
+    assert!(!moves[0].1.contains("on the Else path") && !moves[0].1.contains("on the If path"), "{moves:?}");
 }
 
 #[test]

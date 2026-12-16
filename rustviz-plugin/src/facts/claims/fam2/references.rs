@@ -234,6 +234,9 @@ impl Operands {
                     if *mutable {
                         return Some(format!("{what} had mutable access to {slot}"));
                     }
+                    if what.starts_with("The write through ") {
+                        return Some(format!("{what} updated the reference stored in {slot}"));
+                    }
                     return Some(format!(
                         "{what} may have changed the reference stored in {slot}"
                     ));
@@ -286,8 +289,11 @@ impl Operands {
                     continue;
                 };
                 if a.0.is_indirect() {
-                    let target_slot = pointers.get(&a.0.local).copied().or_else(|| {
-                        (a.0.projection.as_slice() == [ProjectionElem::Deref])
+                    let from_ptr = pointers.get(&a.0.local).copied();
+                    let from_unique_ref = from_ptr.is_none()
+                        && a.0.projection.as_slice() == [ProjectionElem::Deref];
+                    let target_slot = from_ptr.or_else(|| {
+                        from_unique_ref
                             .then(|| addresses.get(&a.0.local).copied())
                             .flatten()
                     });
@@ -298,12 +304,17 @@ impl Operands {
                             }
                             _ => None,
                         }) {
+                            let label = if from_unique_ref {
+                                format!("The write through {name}")
+                            } else {
+                                format!("The pointer write through {name}")
+                            };
                             out.changes.entry(slot).or_default().push((
                                 Location {
                                     block,
                                     statement_index,
                                 },
-                                format!("The write through {name}"),
+                                label,
                                 false,
                             ));
                         }

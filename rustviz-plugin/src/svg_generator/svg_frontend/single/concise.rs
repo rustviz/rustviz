@@ -312,8 +312,9 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
     let has_reassign = lines.iter().any(|(t, m)| {
         matches!(m.acquire_kind, Some(AcquireKind::Reassign { .. }))
             || t.starts_with(&format!("{n} is assigned a new "))
+            || t.contains("The right-hand side moved this place's old value")
     });
-    if !has_reassign {
+    {
         for noun in ["resource", "value"] {
             let bare = format!("{n}'s {noun} is moved");
             let prefix = format!("{n}'s {noun} is moved to ");
@@ -321,7 +322,7 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                 lines.iter().position(|(t, m)| plain(m) && (*t == bare || *t == format!("{bare}."))),
                 lines.iter().rposition(|(t, m)| plain(m) && t.starts_with(&prefix)),
             ) {
-                if i < j {
+                if i < j && !lines[i + 1..j].iter().any(|(_, m)| m.acquire_kind.is_some()) {
                     absorb(lines, j, i);
                 }
             }
@@ -329,28 +330,88 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
         lines.retain(|(t, _)| !t.is_empty());
     }
 
-    // (2) RefMut guard write / drop must appear BEFORE borrow_mut's borrow-end lines
-    // (Book B06 c15_08_rc_refcell #11, Book B13 x05_refcell_deref_assign #6).
+    // (1b) Collapse verbose per-site borrow-end triplets (`The borrow written at L109:C9 ...`)
+    // when another loan of the same place remains live (P03 #431): keep the exact
+    // site subject, merge `ends, but another loan...` + `ends when C returns` +
+    // `is used by H for the last time here` into one concise sentence.
+    {
+        let mut i = 0;
+        while i < lines.len() {
+            let prefix = if plain(&lines[i].1) {
+                lines[i].0
+                    .strip_prefix("The borrow written at ")
+                    .and_then(|r| r.split_once(" ends, but another loan of "))
+                    .map(|(site, rest)| (format!("The borrow written at {site} "), rest.trim_end_matches('.').to_owned()))
+            } else {
+                None
+            };
+            if let Some((site_prefix, another_rest)) = prefix {
+                let mut when_idx = None;
+                let mut last_idx = None;
+                let mut call_tail = None;
+                let mut holder_who = None;
+                for j in (i + 1)..lines.len() {
+                    if !plain(&lines[j].1) { continue; }
+                    let Some(after) = lines[j].0.strip_prefix(&site_prefix) else { continue };
+                    if when_idx.is_none() {
+                        if let Some(tail) = after.strip_prefix("ends when ") {
+                            when_idx = Some(j);
+                            call_tail = Some(tail.trim_end_matches('.').to_owned());
+                            continue;
+                        }
+                    }
+                    if last_idx.is_none() {
+                        if let Some(who) = after.strip_prefix("is used by ").and_then(|s| s.strip_suffix(" for the last time here.").or_else(|| s.strip_suffix(" for the last time here"))) {
+                            last_idx = Some(j);
+                            holder_who = Some(who.to_owned());
+                        }
+                    }
+                }
+                if let (Some(wi), Some(tail)) = (when_idx, call_tail) {
+                    let who_note = holder_who.map(|w| format!(" ({w}'s last use)")).unwrap_or_default();
+                    lines[i].0 = format!("{site_prefix}ends when {tail}{who_note}; another loan of {another_rest}.");
+                    absorb(lines, i, wi);
+                    if let Some(li) = last_idx {
+                        absorb(lines, i, li);
+                    }
+                }
+            }
+            i += 1;
+        }
+        lines.retain(|(t, _)| !t.is_empty());
+    }
+
+    // (2) RefMut guard write / drop must appear AFTER `borrow_mut`'s lend and
+    // BEFORE `borrow_mut`'s borrow-end lines (never ahead of an earlier call
+    // such as `inspect(&x); *x.borrow_mut() = 2;`).
     let guard_write_pos = lines.iter().position(|(t, m)| {
         unqual(m, t) && t.starts_with("This assignment writes through the RefMut guard's mutable reference.")
     });
     if let Some(gw) = guard_write_pos {
-        let first_end = lines.iter().position(|(t, m)| {
+        let bm_lend = lines.iter().position(|(t, m)| {
+            unqual(m, t) && t.contains("borrowed by ") && t.contains("borrow_mut")
+        });
+        let search_from = bm_lend.map_or(0, |p| p + 1);
+        let first_end = lines[search_from..].iter().position(|(t, m)| {
             unqual(m, t)
                 && (matches!(m.kind, StmtKind::NoLongerBorrowed { .. } | StmtKind::BorrowEndsWhenCallReturns { .. })
                     || t.contains("is no longer immutably borrowed")
                     || t.contains("This is the end of the borrow "))
-        });
-        if let Some(fe) = first_end.filter(|&fe| fe < gw) {
+        }).map(|off| search_from + off);
+        let target = first_end.or_else(|| bm_lend.map(|p| p + 1));
+        if let Some(fe) = target.filter(|&fe| fe != gw && (fe < gw || bm_lend.is_some_and(|bm| gw < bm))) {
             let mut moved = vec![lines.remove(gw)];
-            // Also bring the immediately-following temporary RefMut guard drop with it.
-            if let Some(gd) = lines[fe..].iter().position(|(t, m)| {
+            let mut adj_fe = if gw < fe { fe - 1 } else { fe };
+            // Also bring the temporary RefMut guard drop with it.
+            if let Some(gd) = lines.iter().position(|(t, m)| {
                 unqual(m, t) && t.contains("temporary RefMut guard is dropped here")
             }) {
-                moved.push(lines.remove(fe + gd));
+                moved.push(lines.remove(gd));
+                if gd < adj_fe { adj_fe -= 1; }
             }
+            let pos = adj_fe.min(lines.len());
             for (k, item) in moved.into_iter().enumerate() {
-                lines.insert(fe + k, item);
+                lines.insert(pos + k, item);
             }
         }
     }
@@ -792,44 +853,87 @@ fn chronological_order(name: &str, locals: &BTreeSet<Local>, lines: &mut Vec<Lin
                 || t.starts_with(&format!("{n} receives "))
         })
     });
-    if first_scope.is_none() || has_rebind_after_scope {
-        let _ = locals;
-        return;
-    }
-    let is_scope_companion = |t: &str, m: &LineMeta| {
-        unqual(m, t)
-            && (t.starts_with("No resource is dropped")
-                || t.starts_with("Its resource is dropped")
-                || t.starts_with("Its value is dropped")
-                || t.starts_with("Its captured "))
-    };
-    let is_trailing = |t: &str, m: &LineMeta| {
-        m.trailing_note || m.unwind_note || !unqual(m, t)
-    };
-    let mut scope_group = Vec::new();
-    let mut other_body = Vec::new();
-    let mut trailing = Vec::new();
-    let mut in_scope = false;
-    let mut seen_trailing = false;
-    for item in lines.drain(..) {
-        if is_scope_exit(&item.0, &item.1) {
-            in_scope = true;
-            scope_group.push(item);
-        } else if in_scope && is_scope_companion(&item.0, &item.1) {
-            scope_group.push(item);
-        } else {
-            in_scope = false;
-            if is_trailing(&item.0, &item.1) && (seen_trailing || item.1.trailing_note || item.1.unwind_note) {
-                seen_trailing = true;
-                trailing.push(item);
+    if first_scope.is_some() && !has_rebind_after_scope {
+        let is_scope_companion = |t: &str, m: &LineMeta| {
+            unqual(m, t)
+                && (t.starts_with("No resource is dropped")
+                    || t.starts_with("Its resource is dropped")
+                    || t.starts_with("Its value is dropped")
+                    || t.starts_with("Its captured ")
+                    || t.starts_with("The Box's heap allocation"))
+        };
+        let is_trailing = |t: &str, m: &LineMeta| {
+            m.trailing_note || m.unwind_note || !unqual(m, t)
+        };
+        let mut scope_group = Vec::new();
+        let mut other_body = Vec::new();
+        let mut trailing = Vec::new();
+        let mut in_scope = false;
+        let mut seen_trailing = false;
+        for item in lines.drain(..) {
+            if is_scope_exit(&item.0, &item.1) {
+                in_scope = true;
+                scope_group.push(item);
+            } else if in_scope && is_scope_companion(&item.0, &item.1) {
+                scope_group.push(item);
             } else {
-                other_body.push(item);
+                in_scope = false;
+                if is_trailing(&item.0, &item.1) && (seen_trailing || item.1.trailing_note || item.1.unwind_note) {
+                    seen_trailing = true;
+                    trailing.push(item);
+                } else {
+                    other_body.push(item);
+                }
             }
         }
+        lines.extend(other_body);
+        lines.extend(scope_group);
+        lines.extend(trailing);
     }
-    lines.extend(other_body);
-    lines.extend(scope_group);
-    lines.extend(trailing);
+    let _ = locals;
+
+    // (5b) Early-return scope-exit lines ("If the function returns through the `return` at L...,
+    // X goes out of scope here...") always happen last on the return path — AFTER any borrow ends,
+    // moves, or last-use notes on the same line (e.g. `if stop { see(r); return; }` where `s`'s
+    // borrow ends when `see(r)` returns before `s` drops on `return`).
+    let is_early_return_scope = |t: &str, m: &LineMeta| {
+        !m.trailing_note
+            && !m.unwind_note
+            && (t.contains("goes out of scope") || t.contains("go out of scope"))
+            && (t.contains("If the function returns through")
+                || m.qualifiers.iter().any(|q| {
+                    let k = q.key();
+                    k.contains("if the function returns through")
+                }))
+    };
+    let is_non_scope_event = |t: &str, m: &LineMeta| {
+        !m.trailing_note
+            && !m.unwind_note
+            && !is_early_return_scope(t, m)
+            && !t.contains("goes out of scope")
+            && !t.contains("go out of scope")
+    };
+    if let Some(first_er) = lines.iter().position(|(t, m)| is_early_return_scope(t, m)) {
+        if lines[first_er + 1..].iter().any(|(t, m)| is_non_scope_event(t, m)) {
+            let mut before_er = Vec::new();
+            let mut er_scopes = Vec::new();
+            let mut tail = Vec::new();
+            let mut in_tail = false;
+            for item in lines.drain(..) {
+                if is_early_return_scope(&item.0, &item.1) {
+                    er_scopes.push(item);
+                } else if item.1.trailing_note || item.1.unwind_note || in_tail {
+                    in_tail = true;
+                    tail.push(item);
+                } else {
+                    before_er.push(item);
+                }
+            }
+            lines.extend(before_er);
+            lines.extend(er_scopes);
+            lines.extend(tail);
+        }
+    }
 }
 
 /// The item receipt already names the element and the reference

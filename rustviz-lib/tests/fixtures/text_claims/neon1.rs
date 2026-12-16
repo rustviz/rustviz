@@ -130,7 +130,7 @@ fn ver19_p13_indexed_retarget_indirect_alias_write() {
     );
     assert!(
         tips.iter().any(|(id, t)| id.contains("L49:")
-            && t.contains("The write through alias may have changed the reference stored in p")
+            && t.contains("The write through alias updated the reference stored in p")
             && !t.contains("The reference comes through the call to index.")),
         "expected indirect alias change warning on L49 without stale index provenance"
     );

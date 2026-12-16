@@ -4720,38 +4720,42 @@ impl<'a> Ctx<'a> {
                             .filter_map(|e| call_of(e.loan).filter(|(a, _)| *a == at).map(|(_, l)| (e.loan, l))).collect();
                         let same_call_loans: BTreeSet<usize> = same_call.iter().map(|&(l, _)| l).collect();
                         let mut seen_lenders: BTreeSet<(Option<rustc_middle::mir::Local>, String)> = BTreeSet::new();
-                        tied_alternatives = same_call.into_iter()
-                            .filter_map(|(loan, l)| {
-                                let i = self.table.loan(self.body.function, loan)?;
-                                if i.made_through.iter().any(|m| *m != loan && same_call_loans.contains(m)) {
-                                    return None;
-                                }
-                                // A reborrow through a reference (`&*x`, `&*y`) borrows
-                                // the referenced data, not the reference bindings `x`/`y`.
-                                // Resolve to the underlying owned lender when available,
-                                // or name "the data behind x".
-                                if i.through.is_some() || i.lender.starts_with('*') {
-                                    let mut cur = i;
-                                    let mut depth = 0;
-                                    while depth < 8 && (cur.through.is_some() || cur.lender.starts_with('*')) {
-                                        if let Some(parent) = cur.made_through.first().and_then(|&p| self.table.loan(self.body.function, p)) {
-                                            cur = parent;
-                                            depth += 1;
-                                        } else {
-                                            break;
+                        let mut collected: BTreeSet<String> = BTreeSet::new();
+                        for (loan, l) in same_call {
+                            let Some(i) = self.table.loan(self.body.function, loan) else { continue };
+                            if i.made_through.iter().any(|m| *m != loan && same_call_loans.contains(m)) {
+                                continue;
+                            }
+                            // A reborrow through a reference (`&*x`, `&*y`) borrows
+                            // the referenced data, not the reference bindings `x`/`y`.
+                            // Walk ALL parent loans in `made_through` (not only `.first()`)
+                            // so indirect writes (`**z = &t;`) include every reaching lender.
+                            if i.through.is_some() || i.lender.starts_with('*') {
+                                let mut stack: Vec<(usize, usize)> = vec![(loan, 0)];
+                                let mut visited: BTreeSet<usize> = BTreeSet::new();
+                                let mut found_owned = false;
+                                while let Some((cur_id, depth)) = stack.pop() {
+                                    if !visited.insert(cur_id) || depth > 8 { continue; }
+                                    let Some(cur) = self.table.loan(self.body.function, cur_id) else { continue };
+                                    if cur.through.is_none() && !cur.lender.starts_with('*') && cur.source == LoanSource::Borrow {
+                                        found_owned = true;
+                                        if seen_lenders.insert((cur.lender_local, cur.lender.clone())) {
+                                            collected.insert(styled_name_html(&cur.lender));
+                                        }
+                                    } else {
+                                        for &parent_id in &cur.made_through {
+                                            stack.push((parent_id, depth + 1));
                                         }
                                     }
-                                    if cur.through.is_none() && !cur.lender.starts_with('*') && cur.source == LoanSource::Borrow {
-                                        return seen_lenders.insert((cur.lender_local, cur.lender.clone()))
-                                            .then(|| styled_name_html(&cur.lender));
-                                    }
-                                    return seen_lenders.insert((i.lender_local, i.lender.clone()))
-                                        .then(|| crate::facts::place_wording::data_behind(&styled_name_html(&l)));
                                 }
-                                seen_lenders.insert((i.lender_local, i.lender.clone()))
-                                    .then(|| styled_name_html(&l))
-                            })
-                            .collect();
+                                if !found_owned && seen_lenders.insert((i.lender_local, i.lender.clone())) {
+                                    collected.insert(crate::facts::place_wording::data_behind(&styled_name_html(&l)));
+                                }
+                            } else if seen_lenders.insert((i.lender_local, i.lender.clone())) {
+                                collected.insert(styled_name_html(&l));
+                            }
+                        }
+                        tied_alternatives = collected;
                     }
                 }
                 let (possible, earlier) = if possible.is_empty() && tied_alternatives.len() > 1 {
@@ -4816,20 +4820,20 @@ impl<'a> Ctx<'a> {
                     let call_field = info.is_some_and(|i| i.via_call.iter().any(|p|
                         !p.projection.is_empty() && holder_places.contains(p)));
                     let text = if holder_places.iter().any(|p| self.body.flow.references.exposed(&self.body.model, p.local, end.occurrence.at)) {
-                        format!("An indirect write may have changed the source of {n}. The borrow checker stops tracking loans of {} through {n} here", possible.join(" and "))
+                        format!("An indirect write may have changed the source of {n}. The borrow checker stops tracking loans of {} through {n} here", and_list(&possible))
                     } else if referents == possible && self.body.different_pointee.contains(&(end.loan, holder.place.id().local)) {
-                        format!("The borrow checker stops tracking loans from {} through {n} here", possible.join(" and "))
+                        format!("The borrow checker stops tracking loans from {} through {n} here", and_list(&possible))
                     } else if call_field && referents == possible {
                         let installed = info.and_then(|i| i.issue).is_some_and(|issue|
                             self.body.flow.installs_call_loan(end.occurrence.at, issue));
                         let reference = if earlier && !installed { format!("the earlier reference in {n}") } else { n.clone() };
-                        format!("The borrow checker considers {} possible sources for {reference}; {none} stays borrowed through {n} after this", possible.join(" and "))
+                        format!("The borrow checker considers {} possible sources for {reference}; {none} stays borrowed through {n} after this", and_list(&possible))
                     } else if referents.len() < possible.len() {
                         if referents.len() == 1 {
-                            format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], possible.join(" and "))
+                            format!("{subject} refers to {}. The borrow checker kept {} borrowed through {n} until here", referents[0], and_list(&possible))
                         } else {
                             let others = possible.iter().filter(|p| !referents.contains(p)).cloned().collect::<Vec<_>>();
-                            let tracked = others.join(" and ");
+                            let tracked = and_list(&others);
                             format!("{subject} can refer to {}. The borrow checker also tracks {tracked} through {n} until these loans end here", referents.join(" or "))
                         }
                     } else {
@@ -6802,28 +6806,55 @@ impl<'a> Ctx<'a> {
                     });
                     let partly = before_cell.is_some_and(|c| c.init == Init::Partly || titles::has_partial_move(c));
                     let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial);
-                    let element_reassign_drop = !b.reassigned_value
-                        && b.drops.iter().filter(|d| d.at_reassign).all(|d| {
+                    let reassign_drops: Vec<_> = b.drops.iter().filter(|d| d.at_reassign).collect();
+                    let is_idx = |e: &crate::facts::EndProjection| {
+                        matches!(
+                            e,
+                            crate::facts::EndProjection::Index(_)
+                                | crate::facts::EndProjection::ConstantIndex { .. }
+                        )
+                    };
+                    let has_indexed_reassign_drop = !b.reassigned_value
+                        && !reassign_drops.is_empty()
+                        && reassign_drops.iter().all(|d| {
                             d.place.as_ref().is_some_and(|p| {
                                 !p.projection.is_empty()
                                     && !p.projection.iter().any(|e| matches!(e, crate::facts::EndProjection::Deref))
-                                    && p.projection.iter().any(|e| {
-                                        matches!(
-                                            e,
-                                            crate::facts::EndProjection::Index(_)
-                                                | crate::facts::EndProjection::ConstantIndex { .. }
-                                        )
-                                    })
+                                    && p.projection.iter().any(is_idx)
+                            })
+                        });
+                    let element_part_reassign_drop = has_indexed_reassign_drop
+                        && reassign_drops.iter().any(|d| {
+                            d.place.as_ref().is_some_and(|p| {
+                                p.projection.last().is_some_and(|last| !is_idx(last))
                             })
                         });
                     // (Every part moved out: the facts' `nothing_to_drop`,
                     // the REASSIGN.R2 arm above.)
-                    if element_reassign_drop && how != Some(DropHow::NothingToDrop) {
+                    if has_indexed_reassign_drop && how != Some(DropHow::NothingToDrop) {
                         let condition = if flagged || how == Some(DropHow::DropsIfInit) {
                             " if it still holds one"
                         } else { "" };
                         let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
-                        let text = format!("The replaced element of {n} drops its previous value{condition}.{flag}");
+                        let text = if element_part_reassign_drop {
+                            // Writing `a[0].0 = ...` drops only the overwritten field,
+                            // never the whole tuple/struct element `a[0]`.
+                            let exact_part = self.body.model.transfers.iter().find_map(|t| {
+                                (t.row == b.row && Some(t.local) == local && !t.source_side).then(|| {
+                                    let plain = t.destination_phrase.to_plain();
+                                    (plain.starts_with(name) && plain.contains('[') && plain.contains('.'))
+                                        .then(|| t.destination_phrase.to_html())
+                                }).flatten()
+                            }).or_else(|| {
+                                reassign_drops.first()
+                                    .and_then(|d| d.place.as_ref())
+                                    .and_then(|p| self.body.model.place_phrase(p))
+                                    .map(|ph| ph.to_html())
+                            }).unwrap_or_else(|| format!("part of an element of {n}"));
+                            format!("Only the old {exact_part} drops{condition}.{flag}")
+                        } else {
+                            format!("The replaced element of {n} drops its previous value{condition}.{flag}")
+                        };
                         push_meta(lines, metas, text, LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
                         if can_draw_drop { draw_drop = true; }
                     } else if self.rap.holds_value() && !assigned_none && !partly && how != Some(DropHow::DropsRest) {

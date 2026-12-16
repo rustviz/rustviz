@@ -449,7 +449,22 @@ pub(crate) fn render_qualifiers_head(qualifiers: &[PathQualifier]) -> String {
         match paths.len() {
             0 => {}
             1 => parts.push(format!("On the {} path", paths[0])),
-            _ => parts.push(format!("On the {} paths", and_list(&paths))),
+            _ => {
+                // Factor a shared outer arm prefix (`"P / A"` + `"P / B"` -> `"P / A and B"`)
+                // when `P` is a non-trivial match/guard arm so long guards aren't repeated twice.
+                let factored = if paths.len() == 2 {
+                    paths[0].rsplit_once(" / ").zip(paths[1].rsplit_once(" / ")).and_then(
+                        |((p0, t0), (p1, t1))| {
+                            (p0 == p1 && strip_html_spans(p0).len() > 8)
+                                .then(|| format!("{p0} / {t0} and {t1}"))
+                        },
+                    )
+                } else {
+                    None
+                };
+                let joined = factored.unwrap_or_else(|| and_list(&paths));
+                parts.push(format!("On the {joined} paths"));
+            }
         }
         parts.extend(phrases);
         parts.iter().enumerate().map(|(i, p)| if i == 0 { p.clone() } else { format!(", and {}", lower_first_plain(p)) }).collect()

@@ -2066,3 +2066,138 @@ fn demo(a: bool, b: bool) -> i32 {
         }).unwrap();
     }
 }
+
+// Astra review soundness pin: on a loop back-edge that revisits the end edge
+// after `a`'s loan has already expired without reissue (`r = &b;`), the
+// "was made" guard is FALSE on the revisit and must Fail, whereas the
+// "is still live" guard remains true and Passes.
+#[test]
+fn neon2_loop_backedge_revisit_soundness() {
+    let src = r#"
+fn read(_: &i32) {}
+fn main2(a: i32, b: i32, stop: fn() -> bool) {
+    let mut r = &a;
+    loop {
+        read(r);
+        if stop() { break }
+        r = &b;
+    }
+}
+"#;
+    let bodies = holders::nll_bodies(src).unwrap();
+    let b = bodies.iter().find(|b| b.mir.function == "main2").unwrap();
+    let graph = paths::Graph::new(b, &bodies);
+    let m = &b.mir;
+    let (&a_local, _) = m.names.iter().find(|(_, n)| *n == "a").unwrap();
+    let (&loan_id, loan) = b.borrows.iter().find(|(_, l)| l.base == Some(a_local)).unwrap();
+    let region = &b.regions[&loan.region];
+    let (&end_loc, to_loc) = b
+        .succ
+        .iter()
+        .filter_map(|(from, succs)| {
+            (from.0 != loan.at.0 && region.contains(from))
+                .then(|| succs.iter().find(|s| !region.contains(s)).map(|&to| (from, to)))
+                .flatten()
+        })
+        .max_by_key(|(from, _)| *from)
+        .unwrap();
+    let witness = format!(
+        "Edge(bb{}[{}], bb{}[{}])",
+        end_loc.0, end_loc.1, to_loc.0, to_loc.1
+    );
+    let issue = format!("bb{}[{}]", loan.at.0, loan.at.1);
+    for (phrase, expect_pass, expect_fail) in [
+        ("On paths where this shared borrow of a is still live, it ends here; that loan no longer restricts access.", true, false),
+        ("On paths where this shared borrow of a was made, it ends here; that loan no longer restricts access.", false, true),
+    ] {
+        let mut v = record(m.id.unwrap(), &m.function, a_local, "a", "bb0[0]", "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(phrase);
+        r["range"] = json!([0, phrase.len()]);
+        let c = &mut r["claims"][0];
+        c["family"] = json!("Borrow");
+        c["template"] = json!("borrow.end");
+        c["predicate"] = json!("Borrow(End)");
+        c["witness"] = json!(witness);
+        c["marks"] = json!(["DotEffect(SiteId(1))"]);
+        c["subject"]["loan"] = json!(loan_id);
+        c["subject"]["origin"] = json!({"local": a_local, "projection": []});
+        c["subject"]["issue"] = json!(issue);
+        c["audit"] = json!("unassessed");
+        c["selected"] = json!([]);
+        c["support"]["atoms"] = json!([]);
+        c["support"]["yes"] = json!([]);
+        c["evidence"] = json!([]);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph, c, &obs, &r, "a");
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), expect_pass, "{phrase}: {verdict:?}");
+            assert_eq!(matches!(verdict, Verdict::Fail(_)), expect_fail, "{phrase}: {verdict:?}");
+            Ok(())
+        }).unwrap();
+    }
+}
+
+// Conditional transfer verification in fam2a: a qualified move claim must Pass
+// on the arm that actually moves `a` into `out`, and Fail on the opposite arm
+// where `out` receives `b` instead of `a`.
+#[test]
+fn neon2_fam2a_conditional_transfer_soundness() {
+    let src_join = r#"
+fn pick_join(cond: bool) -> String {
+    let a = String::new();
+    let b = String::new();
+    let tmp = if cond { a } else { let _other = a; b };
+    let out = tmp;
+    out
+}
+"#;
+    let bodies2 = holders::nll_bodies(src_join).unwrap();
+    let b2 = bodies2.iter().find(|b| b.mir.function == "pick_join").unwrap();
+    let graph2 = paths::Graph::new(b2, &bodies2);
+    let m2 = &b2.mir;
+    let (&a2, _) = m2.names.iter().find(|(_, n)| *n == "a").unwrap();
+    let (&out2, _) = m2.names.iter().find(|(_, n)| *n == "out").unwrap();
+    let (&join_at, _) = m2
+        .steps
+        .iter()
+        .find(|(_, s)| s.dest.as_ref().is_some_and(|d| d.0 == out2) && !s.inputs.is_empty())
+        .unwrap();
+    let j_witness = format!("bb{}[{}]", join_at.0, join_at.1);
+    let j_mark = format!("Operand(bb{}[{}])", join_at.0, join_at.1);
+    for (qual, expect_pass, expect_fail) in [
+        ("On the If path", true, false),
+        ("On the Else path", false, true),
+    ] {
+        let phrase = "Move from a to out.";
+        let mut v = record(m2.id.unwrap(), &m2.function, a2, "a", &j_witness, "yes");
+        let r = &mut v["records"][0];
+        r["text"] = json!(phrase);
+        r["range"] = json!([0, phrase.len()]);
+        let c = &mut r["claims"][0];
+        c["family"] = json!("Transfer");
+        c["template"] = json!("flow.moved");
+        c["predicate"] = json!(format!("Transfer(Moved {{ from: _{a2}, to: Some({out2}), part: false, callee: None }})"));
+        c["marks"] = json!([j_mark]);
+        c["stated"]["force"] = json!("Conditional");
+        c["subject"]["flow"] = json!({"Moved": {"from": {"local": a2, "projection": []}, "to": out2, "part": false, "callee": null}});
+        c["audit"] = json!("unassessed");
+        c["selected"] = json!([]);
+        c["support"]["atoms"] = json!([]);
+        c["support"]["yes"] = json!([]);
+        c["evidence"] = json!([]);
+        restrict(&mut v, qual);
+        surface::visit(&v, ["<svg/>", &panel(&v)], |r| {
+            let c = &r.claims[0];
+            let obs = witness::parse(&c.witness).unwrap();
+            c.validate(&obs, &r.kind)?;
+            let verdict = evaluate(&graph2, c, &obs, &r, "a");
+            assert_eq!(matches!(verdict, Verdict::Pass(_)), expect_pass, "{qual}: {verdict:?}");
+            assert_eq!(matches!(verdict, Verdict::Fail(_)), expect_fail, "{qual}: {verdict:?}");
+            Ok(())
+        })
+        .unwrap();
+    }
+}

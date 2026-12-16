@@ -1414,16 +1414,23 @@ fn attach_column_returns_and_release_notes(
             }
             clauses
         } else {
-            vec![
-                Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths && body.model.ends[i].released_after_issue) {
-                    format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it is still live, so that loan no longer restricts access.")
-                } else if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
-                    format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it was made, so that loan no longer restricts access.")
+            let still_live = note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths && body.model.ends[i].released_after_issue);
+            if still_live {
+                vec![Clause::new(if named.is_none() {
+                    format!("Any still-live{kind} borrow of {target}{site} ends here.")
                 } else {
-                    format!("{whose}{kind} borrow of {target}{site} ends, so that loan no longer restricts access.")
-                }),
-                Clause::new("Ending the borrow does not move the borrowed data."),
-            ]
+                    format!("If {whose}{kind} borrow of {target}{site} is still live, it ends here.")
+                })]
+            } else {
+                vec![
+                    Clause::new(if note.ends.iter().any(|&i| body.model.ends[i].issued_on_some_paths) {
+                        format!("{whose}{kind} borrow of {target}{site} ends here on the paths where it was made, so that loan no longer restricts access.")
+                    } else {
+                        format!("{whose}{kind} borrow of {target}{site} ends, so that loan no longer restricts access.")
+                    }),
+                    Clause::new("Ending the borrow does not move the borrowed data."),
+                ]
+            }
         };
         // R1 (lfD): an end another mark of this place states, by its
         // effect (the same MIR edge, so the same path; a `for` loop's
@@ -4998,7 +5005,10 @@ struct ClauseHomeResult {
 /// order rather than falling after scope exits or sorting alphabetically.
 fn margin_clause_key(body: &SingleBody, clause: &MarginClause, identity: &MarkIdentity) -> Option<LineKey> {
     if let Some(t) = clause.transfer.and_then(|i| body.model.transfers.get(i)) {
-        let (x, y) = body.model.exec_key(t.at);
+        // For destination-side receipts (e.g. `(a, b, c) = (b, c, a);`), order by
+        // the final store into the destination rather than the earlier source read.
+        let loc = if !t.source_side { t.proof.final_at.unwrap_or(t.at) } else { t.at };
+        let (x, y) = body.model.exec_key(loc);
         return Some((x, y, 0));
     }
     if !clause.ends.is_empty() {

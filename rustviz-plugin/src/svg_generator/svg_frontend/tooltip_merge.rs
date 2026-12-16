@@ -33,6 +33,7 @@ pub(crate) fn consolidate_tagged(mut notes: Vec<Statement>) -> (Vec<String>, Vec
     drop_repeated_sentences(&mut notes);
     merge_paths(&mut notes);
     collapse_roles(&mut notes);
+    join_borrow_took_end(&mut notes);
     if before > 1 && notes.len() == 1 && notes[0].bullet { notes[0].bullet = false; }
     // (bkfix2 5, Book c10_01 item@L6: hoist a shared single path lead-in.)
     let segs: Vec<Seg> = notes.iter().flat_map(|n| {
@@ -139,11 +140,49 @@ fn subsume(notes: &mut Vec<Statement>) {
         let StmtKind::FormattingBorrow { call, place } = &notes[i].kind else { continue };
         let (call, place, key) = (call.clone(), place.clone(), notes[i].qualifier_key());
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| matches!(&s.kind, StmtKind::SharedRefPassedToCall { place: p, call: c } if *p == place && *c == call)) {
-            join_stmts(notes, &mut gone, i, j);
+            // Drop pure boilerplate "The reference itself is transferred; the data it points to is not copied"
+            // when FormattingBorrow already explains the implicit shared reference.
+            const BOILERPLATE: &str = "The reference itself is transferred; the data it points to is not copied";
+            for clause in &mut notes[j].clauses {
+                let trimmed_dot = clause.text.trim_end().trim_end_matches('.');
+                if let Some(prefix) = trimmed_dot.strip_suffix(&format!(" {BOILERPLATE}")) {
+                    clause.text = prefix.trim_end().to_owned();
+                } else if trimmed_dot == BOILERPLATE {
+                    clause.text.clear();
+                }
+            }
+            notes[j].clauses.retain(|c| !c.text.trim().is_empty());
+            if notes[j].clauses.is_empty() {
+                gone[j] = true;
+                absorb(notes, i, j);
+            } else {
+                join_stmts(notes, &mut gone, i, j);
+            }
         }
         if let Some(j) = find_same(notes, &gone, i, &key, &|s| matches!(&s.kind, StmtKind::LendTo { place: p, call: Some(c), through: false } if *p == place && *c == call)) {
             join_stmts(notes, &mut gone, j, i);
             if notes[j].leg_qualifier { notes[j].leg_qualifier = false; }
+        }
+    }
+    // 3b. Strip reference-transfer boilerplate on formatting-macro calls even when
+    // no FormattingBorrow clause is present (e.g. `format!("{}: {}", self.a, self.b)`).
+    {
+        const BOILERPLATE: &str = "The reference itself is transferred; the data it points to is not copied";
+        for i in 0..notes.len() {
+            if gone[i] { continue; }
+            let StmtKind::SharedRefPassedToCall { call, .. } = &notes[i].kind else { continue };
+            if !matches!(call.as_str(), "println!" | "format!" | "eprintln!" | "print!" | "eprint!" | "write!" | "writeln!" | "dbg!") {
+                continue;
+            }
+            for clause in &mut notes[i].clauses {
+                let trimmed_dot = clause.text.trim_end().trim_end_matches('.');
+                if let Some(prefix) = trimmed_dot.strip_suffix(&format!(" {BOILERPLATE}")) {
+                    clause.text = prefix.trim_end().to_owned();
+                } else if trimmed_dot == BOILERPLATE {
+                    clause.text.clear();
+                }
+            }
+            notes[i].clauses.retain(|c| !c.text.trim().is_empty());
         }
     }
 
@@ -317,13 +356,114 @@ fn guard_edge(a: &Statement, b: &Statement) -> Option<String> {
     match b.qualifiers.as_slice() { [q] => q.guard_false_test().map(str::to_owned), _ => None }
 }
 
+/// If two statements share an identical body under complementary `If`/`Else`
+/// sub-paths of the same outer prefix (e.g. `"If c is true, on the Else path"`
+/// + `"If c is true, on the If path"` -> `"If c is true"`, or `"On the A / If path"`
+/// + `"On the A / Else path"` -> `"On the A path"`), return the simplified qualifier.
+fn strip_html_tags(s: &str) -> String {
+    use crate::svg_generator::hover_messages::{SPAN_BEGIN, SPAN_END};
+    let s = s.replace(SPAN_BEGIN, "").replace(SPAN_END, "");
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn split_flattened_if_else(text: &str) -> Option<(&str, bool, &str)> {
+    use crate::svg_generator::hover_messages::{SPAN_BEGIN, SPAN_END};
+    for (is_if, arm) in [(true, "If"), (false, "Else")] {
+        for needle in [
+            format!(", on the {SPAN_BEGIN}{arm}{SPAN_END} path: "),
+            format!(", on the {arm} path: "),
+        ] {
+            if let Some((prefix, body)) = text.split_once(&needle) {
+                if !prefix.is_empty() && !body.is_empty() {
+                    return Some((prefix, is_if, body));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn complementary_pair_qualifier(a: &[PathQualifier], b: &[PathQualifier]) -> Option<PathQualifier> {
+    let ([qa], [qb]) = (a, b) else { return None };
+    match (qa, qb) {
+        (
+            PathQualifier::Phrase { text: ta, plain_key: pa, .. },
+            PathQualifier::Phrase { text: tb, plain_key: pb, .. },
+        ) => {
+            fn split_if_else(s: &str) -> Option<(&str, bool)> {
+                let (prefix, tail) = s.rsplit_once(", on the ")?;
+                match strip_html_tags(tail).as_str() {
+                    "If path" => Some((prefix, true)),
+                    "Else path" => Some((prefix, false)),
+                    _ => None,
+                }
+            }
+            let (pref_ta, is_if_a) = split_if_else(ta)?;
+            let (pref_tb, is_if_b) = split_if_else(tb)?;
+            let (pref_pa, is_if_pa) = split_if_else(pa)?;
+            let (pref_pb, is_if_pb) = split_if_else(pb)?;
+            if pref_ta == pref_tb && pref_pa == pref_pb && is_if_a != is_if_b && is_if_pa == is_if_a && is_if_pb == is_if_b {
+                return Some(PathQualifier::phrase(pref_ta.to_owned(), pref_pa.to_owned(), false));
+            }
+            // Guard-false subsumption: `"On the P path"` + `"On the P path, if the guard ... is false"` -> `"On the P path"`.
+            let guard_subsumes = |broad_t: &str, broad_p: &str, narrow_p: &str| {
+                (narrow_p.starts_with(&format!("{broad_p}, if the guard "))
+                    && narrow_p.ends_with(" is false"))
+                    .then(|| PathQualifier::phrase(broad_t.to_owned(), broad_p.to_owned(), false))
+            };
+            if let Some(q) = guard_subsumes(ta, pa, pb).or_else(|| guard_subsumes(tb, pb, pa)) {
+                return Some(q);
+            }
+            None
+        }
+        (
+            PathQualifier::Arm { plain: arm_p, styled: arm_s },
+            PathQualifier::Phrase { plain_key: ph_p, .. },
+        )
+        | (
+            PathQualifier::Phrase { plain_key: ph_p, .. },
+            PathQualifier::Arm { plain: arm_p, styled: arm_s },
+        ) => {
+            // Complementary `if let`: `"On the P / If let path"` + `"On the P path, if the pattern doesn't match"` -> `"On the P path"`.
+            if let Some(parent) = arm_p.strip_suffix(" / If let") {
+                if ph_p == &format!("On the {parent} path, if the pattern doesn't match") {
+                    return Some(PathQualifier::from_arm_label(
+                        parent,
+                        crate::svg_generator::hover_messages::styled_name_html,
+                    ));
+                }
+            }
+            // Guard-false subsumption: `Arm(P)` + `"On the P path, if the guard ... is false"` -> `Arm(P)`.
+            if ph_p.starts_with(&format!("On the {arm_p} path, if the guard "))
+                && ph_p.ends_with(" is false")
+            {
+                return Some(PathQualifier::arm(arm_p.clone(), arm_s.clone()));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 fn merge_paths(notes: &mut Vec<Statement>) {
     let mut out: Vec<Statement> = Vec::new();
     for note in notes.drain(..) {
         let body = norm_body(&note);
         if let Some(prev) = out.iter_mut().find(|p| norm_body(p) == body && (
             !p.qualifiers.is_empty() && !note.qualifiers.is_empty()
-                && (p.qualifier_key() == note.qualifier_key() || p.qualifiers.iter().chain(&note.qualifiers).all(PathQualifier::is_on_mergeable))
+                && (p.qualifier_key() == note.qualifier_key()
+                    || p.qualifiers.iter().chain(&note.qualifiers).all(PathQualifier::is_on_mergeable)
+                    || complementary_pair_qualifier(&p.qualifiers, &note.qualifiers).is_some())
             || arms_only(p) && arms_only(&note)
             || guard_edge(p, &note).is_some() || guard_edge(&note, p).is_some()
         )) {
@@ -356,6 +496,11 @@ fn merge_paths(notes: &mut Vec<Statement>) {
                 prev.clauses[0].tokens.0.push(format!("@guard:on either path out of {guard}"));
                 continue;
             }
+            if let Some(collapsed) = complementary_pair_qualifier(&prev.qualifiers, &note.qualifiers) {
+                prev.leg_qualifier = false;
+                prev.qualifiers = vec![collapsed];
+                continue;
+            }
             if prev.qualifier_key() != note.qualifier_key() && prev.leg_qualifier {
                 prev.leg_qualifier = false;
                 if let Some(last) = prev.clauses.last_mut() {
@@ -370,9 +515,116 @@ fn merge_paths(notes: &mut Vec<Statement>) {
             }
             continue;
         }
+        // Also merge flattened single-clause complementary `If`/`Else` pairs under
+        // the same outer condition prefix (e.g. `"If c is true, on the Else path: X"`
+        // + `"If c is true, on the If path: X"` -> `"If c is true: X"`).
+        if note.qualifiers.is_empty() && note.clauses.len() == 1 {
+            if let Some((n_pref, n_is_if, n_body)) = split_flattened_if_else(&note.clauses[0].text) {
+                let n_body_norm = norm_clause(n_body);
+                if let Some(prev) = out.iter_mut().find(|p| {
+                    p.qualifiers.is_empty()
+                        && p.clauses.len() == 1
+                        && split_flattened_if_else(&p.clauses[0].text).is_some_and(|(p_pref, p_is_if, p_body)| {
+                            p_pref == n_pref && p_is_if != n_is_if && norm_clause(p_body) == n_body_norm
+                        })
+                }) {
+                    let merged_text = format!("{n_pref}: {n_body}");
+                    prev.tokens.absorb(&note.tokens);
+                    for id in prev.clauses[0].tokens.0.iter_mut().filter(|s| s.starts_with('@')) {
+                        *id = super::statement::unranged(id);
+                    }
+                    let mut nt = note.clauses[0].tokens.clone();
+                    for id in nt.0.iter_mut().filter(|s| s.starts_with('@')) {
+                        *id = super::statement::unranged(id);
+                    }
+                    prev.clauses[0].tokens.absorb(&nt);
+                    prev.clauses[0].text = merged_text;
+                    continue;
+                }
+            }
+            // Also deduplicate exact duplicate flattened single-clause statements
+            // (e.g. `"On the Else / Else path: This mark tracks borrowing."` repeated).
+            let n_norm = norm_clause(&note.clauses[0].text);
+            if let Some(prev) = out.iter_mut().find(|p| {
+                p.qualifiers.is_empty()
+                    && p.clauses.len() == 1
+                    && norm_clause(&p.clauses[0].text) == n_norm
+            }) {
+                prev.tokens.absorb(&note.tokens);
+                prev.clauses[0].tokens.absorb(&note.clauses[0].tokens);
+                continue;
+            }
+        }
         out.push(note);
     }
+    // Collapse redundant `"On this control-flow path: X"` paired with any qualified
+    // copy of the exact same body `X` (e.g. outer trunk + inner `Else` branch_join
+    // sharing one dot with identical text) into one clean unqualified `X`.
+    let mut i = 0;
+    while i < out.len() {
+        let ctrl_body = (out[i].qualifiers.is_empty() && out[i].clauses.len() == 1)
+            .then(|| out[i].clauses[0].text.strip_prefix("On this control-flow path: ").map(str::to_owned))
+            .flatten();
+        if let Some(body) = ctrl_body {
+            let body_norm = norm_clause(&body);
+            let mut matched_idxs = Vec::new();
+            for (j, other) in out.iter().enumerate() {
+                if j == i { continue; }
+                let other_matches = norm_body(other) == body_norm
+                    || (other.qualifiers.is_empty()
+                        && other.clauses.len() == 1
+                        && other.clauses[0]
+                            .text
+                            .split_once(" path: ")
+                            .is_some_and(|(_, ob)| norm_clause(ob) == body_norm));
+                if other_matches {
+                    matched_idxs.push(j);
+                }
+            }
+            if !matched_idxs.is_empty() {
+                for id in out[i].clauses[0].tokens.0.iter_mut().filter(|s| s.starts_with('@')) {
+                    *id = super::statement::unranged(id);
+                }
+                out[i].clauses[0].text = body;
+                for &j in matched_idxs.iter().rev() {
+                    let dup = out.remove(j);
+                    if j < i { i -= 1; }
+                    out[i].tokens.absorb(&dup.tokens);
+                    for c in &dup.clauses {
+                        super::statement::carry_claims(&mut out[i].clauses, c);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
     *notes = out;
+}
+
+/// Join adjacent unqualified `NoLongerBorrowed` + `"This is the end of the borrow X took."`
+/// into a single concise bullet (e.g. `c15_08` / `x05` `borrow_mut` release).
+fn join_borrow_took_end(notes: &mut Vec<Statement>) {
+    let mut i = 0;
+    while i + 1 < notes.len() {
+        let can_join = notes[i].qualifiers.is_empty()
+            && notes[i + 1].qualifiers.is_empty()
+            && matches!(notes[i].kind, StmtKind::NoLongerBorrowed { .. })
+            && !notes[i].clauses.iter().any(|c| {
+                c.text.contains("This borrow ends") || c.text.contains("This is the end of the borrow")
+            })
+            && notes[i + 1].clauses.len() == 1
+            && {
+                let plain = strip_html_tags(&notes[i + 1].clauses[0].text);
+                plain.starts_with("This is the end of the borrow ") && plain.ends_with(" took.")
+            };
+        if can_join {
+            let next = notes.remove(i + 1);
+            notes[i].tokens.absorb(&next.tokens);
+            notes[i].clauses.extend(next.clauses);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// lfO (D63): a crowded mark (>4 notes) states each role of its place once;
@@ -517,7 +769,7 @@ mod tests {
             Statement::from_clauses(vec![Clause::new(format!("A shared reference to {r} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "r".into(), call: "println!".into() }).with_bullet(true),
         ];
         assert_eq!(consolidate(stmts), vec![
-            format!("• {r} is immutably borrowed by {p}; {r} is read-only while the borrow is live. {p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved. A shared reference to {r} is passed to {p}. The reference itself is transferred; the data it points to is not copied."),
+            format!("• {r} is immutably borrowed by {p}; {r} is read-only while the borrow is live. {p} borrows {r} for formatting through an implicit shared reference, so {r} isn't moved. A shared reference to {r} is passed to {p}."),
             format!("• {r} is no longer immutably borrowed. This borrow ends when {p} returns."),
         ]);
     }
@@ -534,10 +786,10 @@ mod tests {
 
     #[test]
     fn repeated_sentence_once_and_unknown_notes_kept() {
-        let (a, b, p) = (c("a"), c("b"), c("println!"));
+        let (a, b, p) = (c("a"), c("b"), c("inspect"));
         let stmts = vec![
-            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {a} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "a".into(), call: "println!".into() }).with_bullet(true),
-            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {b} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "b".into(), call: "println!".into() }).with_bullet(true),
+            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {a} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "a".into(), call: "inspect".into() }).with_bullet(true),
+            Statement::from_clauses(vec![Clause::new(format!("A shared reference to {b} is passed to {p}.")), Clause::new("The reference itself is transferred; the data it points to is not copied.")], StmtKind::SharedRefPassedToCall { place: "b".into(), call: "inspect".into() }).with_bullet(true),
             Statement::plain("Something else.").with_bullet(true),
         ];
         assert_eq!(consolidate(stmts), vec![

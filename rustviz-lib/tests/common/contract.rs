@@ -442,8 +442,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
         // (A `ref` parameter's slot, the argument local the binding
         // borrows: "the argument passed in for this parameter", cn2 N4.)
-        "<temporary>" => any(&lc, &["temporar", "the argument passed in for this parameter"]),
+        "<temporary>" => any(&lc, &["temporar", "the argument passed in for this parameter", "the loop iterator"]),
         "<iterator>" => lc.contains("iterator"),
+        "temporary" => names(text, n) || lc.contains("the loop iterator"),
         // (A closure passed to a call, the facts' `closure apply`, is "the
         // closure passed to apply", as the lend that made the borrow says.)
         _ if n.starts_with("closure ") => names(text, n) || n.strip_prefix("closure ").is_some_and(|call|
@@ -574,7 +575,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "caller_hold_end" => lc.contains("caller") && any(&lc, &["last use", "last time", "stops using", "isn't used", "not used", "never used", "doesn't use"]),
         // D53: a parameter's value (or a part of it) comes from the caller.
         "from_caller" => lc.contains("caller"),
-        "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
+        "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")) || lc.contains("consumes "),
         "copied" => any(&lc, &["copy", "copied", "copies"]),
         "result" => any(&lc, &["return", "result", "receives", "move", "cop", "given"]),
         "successful_result" => any(&lc, &["payload", "successful", "continue value", "result", "returns", "returned by"]),

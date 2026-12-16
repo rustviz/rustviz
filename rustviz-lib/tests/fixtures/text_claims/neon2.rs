@@ -423,10 +423,11 @@ fn wave4_shared_dots_nested_arms_short_circuit_let_else_and_break_join() {
         .map(|(_, t)| t.as_str())
         .unwrap_or_else(|| panic!("missing h@L20:dot"));
     assert!(
-        h_l20.contains("If c is true, on the Else path:")
-            && h_l20.contains("If c is true, on the If path:")
-            && !h_l20.contains("On the Else and If paths:"),
-        "h@L20 omitted outer c && condition: {h_l20}"
+        h_l20.starts_with("If c is true: ")
+            && !h_l20.contains("On the Else and If paths:")
+            && !h_l20.contains("on the Else path")
+            && !h_l20.contains("on the If path"),
+        "h@L20 should merge complementary Else/If under outer c && condition: {h_l20}"
     );
 
     // Ver19 P20 & Ver20 P37: let-else source-side transfers qualified by pattern match
@@ -479,8 +480,8 @@ fn wave4_shared_dots_nested_arms_short_circuit_let_else_and_break_join() {
         .map(|(_, t)| t.as_str())
         .unwrap_or_else(|| panic!("missing y@L16:dot"));
     assert!(
-        y_l16.contains("c gets it only on the (Some(s), c) path")
-            && y_l16.contains("field 1 of z gets it only on the z path"),
+        y_l16.contains("c gets it if the Some(s) arm matches")
+            && y_l16.contains("field 1 of z gets it if the z arm matches"),
         "y@L16 missing per-arm destination qualifier: {y_l16}"
     );
 
@@ -802,5 +803,261 @@ fn chunk2_wave7_reassign_ref_state_and_early_return_order() {
         tips82.iter().any(|(id, t)| id.starts_with("v@L16:dot:")
             && t.contains("If v.first() matches Some(x): v's resource is immutably borrowed by len")),
         "v@L16 len borrow missing let-chain qualifier"
+    );
+}
+
+#[test]
+fn chunk3_astra_ordering_destructure_box_and_refcell_1line() {
+    // 1. destructure_assign_parts #39: departure (a -> tuple) before receipt (b -> a), no bare duplicate.
+    let da = render(
+        include_str!("../../../../rustviz-plugin/tests/destructure_assign_parts.rs"),
+        true,
+        true,
+        false,
+    );
+    let a_l18 = all_tooltips(&da)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("a@L18:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing a@L18:dot");
+    assert!(
+        a_l18.find("a's resource is moved to a tuple").unwrap()
+            < a_l18.find("Move from the value previously taken from b to a").unwrap(),
+        "receipt preceded departure on a@L18: {a_l18}"
+    );
+    assert!(
+        !a_l18.contains("• a's resource is moved.•"),
+        "redundant bare move survived on a@L18: {a_l18}"
+    );
+
+    // 2. Box drop order (c15_01, c15_10): contents dropped before heap allocation freed.
+    for (src, dot_prefix) in [
+        (include_str!("../../../../rustviz-plugin/tests/book/c15_01_box_deref.rs"), "y@L6:dot:"),
+        (include_str!("../../../../rustviz-plugin/tests/book/c15_10_box_string_move.rs"), "c@L5:dot:"),
+    ] {
+        let rv = render(src, true, true, false);
+        let tip = all_tooltips(&rv)
+            .into_iter()
+            .find(|(id, _)| id.starts_with(dot_prefix))
+            .map(|(_, t)| t)
+            .unwrap_or_else(|| panic!("missing {dot_prefix}"));
+        assert!(
+            tip.find("Its resource is dropped").unwrap()
+                < tip.find("The Box's heap allocation is freed here").unwrap(),
+            "Box freeing preceded contents drop on {dot_prefix}: {tip}"
+        );
+    }
+
+    // 3. One-line RefCell probe: inspect(&x); *x.borrow_mut() = 2; — guard write/drop stay after borrow_mut.
+    let rc_src = r#"use std::cell::RefCell;
+fn inspect(_: &RefCell<i32>) {}
+fn main() { let x = RefCell::new(1); inspect(&x); *x.borrow_mut() = 2; }
+"#;
+    let rc = render(rc_src, true, true, false);
+    let x_l3 = all_tooltips(&rc)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("x@L3:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing x@L3:dot");
+    let p_inspect = x_l3.find("borrowed by inspect").unwrap();
+    let p_bm = x_l3.find("borrowed by borrow_mut").unwrap();
+    let p_write = x_l3.find("writes through the RefMut guard").unwrap();
+    let p_drop = x_l3.find("temporary RefMut guard is dropped here").unwrap();
+    let p_bm_end = x_l3.find("borrow borrow_mut took").unwrap();
+    assert!(
+        p_inspect < p_bm && p_bm < p_write && p_write < p_drop && p_drop < p_bm_end,
+        "RefMut guard out of MIR order on x@L3: {x_l3}"
+    );
+}
+
+#[test]
+fn chunk3_astra_content_p48_alias_d_nested_and_partial_index_drop() {
+    // 1. P48 #162: arrow describes into_iter consuming ticket and returning the loop iterator.
+    let p48 = render(
+        include_str!("../../../../rustviz-plugin/tests/p4_iterator_storage.rs"),
+        true,
+        true,
+        false,
+    );
+    let arrow14 = all_tooltips(&p48)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("ticket>(temporary)") && id.contains("@L14:arrow:"))
+        .map(|(_, t)| t)
+        .expect("missing ticket>(temporary)@L14 arrow");
+    assert_eq!(
+        arrow14,
+        "into_iter consumes ticket and returns the loop iterator",
+        "unexpected P48 #162 arrow text: {arrow14}"
+    );
+
+    // 2. alias_d_nested #103: stopping loans through h.r includes t alongside s and s2.
+    let ad = render(
+        include_str!("../../../../rustviz-plugin/tests/alias_d_nested.rs"),
+        true,
+        true,
+        false,
+    );
+    let hr_l17 = all_tooltips(&ad)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("h.r@L17:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing h.r@L17:dot");
+    assert!(
+        hr_l17.contains("stops tracking loans of s, s2 and t through h.r here"),
+        "alias_d_nested #103 missing t: {hr_l17}"
+    );
+
+    // 3. Partial indexed element field overwrite: a[0].0 = String::new(); drops only a[0].0.
+    let arr_src = r#"fn main() {
+    let mut a = [(String::new(), String::new())];
+    a[0].0 = String::new();
+}
+"#;
+    let arr = render(arr_src, true, true, false);
+    let a_l3 = all_tooltips(&arr)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("a@L3:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing a@L3:dot");
+    assert!(
+        a_l3.contains("Only the old a[0].0 drops") && !a_l3.contains("The replaced element of a drops"),
+        "a[0].0 overwrite wrongly implied whole-tuple drop: {a_l3}"
+    );
+}
+
+#[test]
+fn chunk3_wording_conciseness_and_path_merge() {
+    // 1. Merge complementary Else/If paths under shared `If c is true` prefix.
+    let sc = render(
+        include_str!("../../../../rustviz-plugin/tests/rv3_1921_drop_holder_short_circuit.rs"),
+        true,
+        true,
+        false,
+    );
+    let tips_sc = all_tooltips(&sc);
+    for prefix in ["h@b10_p1@L20:dot:", "h@b10_p1.0@L20:dot:"] {
+        let tip = tips_sc
+            .iter()
+            .find(|(id, _)| id.starts_with(prefix))
+            .map(|(_, t)| t.as_str())
+            .unwrap_or_else(|| panic!("missing {prefix}"));
+        assert!(
+            tip.starts_with("If c is true: ") && !tip.contains("on the Else path") && !tip.contains("on the If path"),
+            "duplicate per-path bullets not merged on {prefix}: {tip}"
+        );
+    }
+
+    // 2. P03 #431 collapsed from 9 bullets to 5 bullets.
+    let p03 = render(
+        include_str!("../../../../rustviz-plugin/tests/repoint_review.rs"),
+        true,
+        true,
+        false,
+    );
+    let s_l109 = all_tooltips(&p03)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("s@b23_p2@L109:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing s@b23_p2@L109:dot");
+    assert!(
+        s_l109.matches("• ").count() <= 5
+            && s_l109.contains("ends when read returns (r's last use); another loan of s is still live"),
+        "P03 #431 not collapsed cleanly: {s_l109}"
+    );
+
+    // 3. P32 #73 shortened still-live release phrasing.
+    let p32 = render(
+        include_str!("../../../../rustviz-plugin/tests/assign_branch_keeps_ref_1430.rs"),
+        true,
+        true,
+        false,
+    );
+    let b_l17 = all_tooltips(&p32)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("b@L17:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing b@L17:dot");
+    assert!(
+        b_l17.contains("On the If path, any still-live shared borrow of b ends here.")
+            && b_l17.contains("On the Else / If path, any still-live shared borrow of b ends here."),
+        "P32 #73 not shortened cleanly: {b_l17}"
+    );
+
+    // 4. Book c6_05 s@L4 drops redundant reference-transfer boilerplate alongside FormattingBorrow.
+    let c605 = render(
+        include_str!("../../../../rustviz-plugin/tests/book/c6_05_match_on_ref.rs"),
+        true,
+        true,
+        false,
+    );
+    let s_l4 = all_tooltips(&c605)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("s@L4:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing s@L4:dot");
+    assert!(
+        !s_l4.contains("The reference itself is transferred; the data it points to is not copied"),
+        "redundant formatting boilerplate survived on c6_05 s@L4: {s_l4}"
+    );
+}
+
+#[test]
+fn chunk3_batch3_early_return_order_and_wording_merges() {
+    // 1. Early-return scope exit on s@L6 must follow the borrow end of s, not precede it.
+    let f1884 = render(
+        include_str!("../../../../rustviz-plugin/tests/edition2024/fieldless_sibling_returns_1884.rs"),
+        true,
+        true,
+        false,
+    );
+    let s_l6 = all_tooltips(&f1884)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("s@L6:dot:exit_path_drop"))
+        .map(|(_, t)| t)
+        .expect("missing s@L6:dot:exit_path_drop");
+    let end_pos = s_l6
+        .find("shared borrow of s ends")
+        .unwrap_or_else(|| panic!("missing borrow end on s@L6: {s_l6}"));
+    let drop_pos = s_l6
+        .find("s goes out of scope here")
+        .unwrap_or_else(|| panic!("missing scope exit on s@L6: {s_l6}"));
+    assert!(
+        end_pos < drop_pos,
+        "s@L6 dropped s before ending its borrow: {s_l6}"
+    );
+
+    // 2. Book c10_03 self@L12 drops reference-transfer boilerplate on format!.
+    let c1003 = render(
+        include_str!("../../../../rustviz-plugin/tests/book/c10_03_trait_impl.rs"),
+        true,
+        true,
+        false,
+    );
+    let self_l12 = all_tooltips(&c1003)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("self@L12:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing self@L12:dot");
+    assert!(
+        !self_l12.contains("The reference itself is transferred; the data it points to is not copied"),
+        "format! boilerplate survived on c10_03 self@L12: {self_l12}"
+    );
+
+    // 3. Book c15_08 value@L7 joins `NoLongerBorrowed` + `This is the end of the borrow borrow_mut took.`
+    // onto one bullet instead of two separate bullets.
+    let c1508 = render(
+        include_str!("../../../../rustviz-plugin/tests/book/c15_08_rc_refcell.rs"),
+        true,
+        true,
+        false,
+    );
+    let val_l7 = all_tooltips(&c1508)
+        .into_iter()
+        .find(|(id, _)| id.starts_with("value@L7:dot:"))
+        .map(|(_, t)| t)
+        .expect("missing value@L7:dot");
+    assert!(
+        val_l7.contains("value's resource is no longer immutably borrowed. This is the end of the borrow borrow_mut took."),
+        "c15_08 value@L7 did not merge borrow_mut release bullets: {val_l7}"
     );
 }

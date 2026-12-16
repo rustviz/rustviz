@@ -144,6 +144,22 @@ struct Release<'a> {
 
 impl<'a> Release<'a> {
     fn parse(text: &'a str) -> Option<Self> {
+        if let Some(borrow) = text
+            .strip_prefix("Any still-live ")
+            .or_else(|| text.strip_prefix("any still-live "))
+            .and_then(|s| s.strip_suffix(" ends here"))
+        {
+            return Some(Self { holder: None, borrow, was_made: false });
+        }
+        if let Some(head) = text
+            .strip_prefix("If ")
+            .or_else(|| text.strip_prefix("if "))
+            .and_then(|s| s.strip_suffix(" is still live, it ends here"))
+        {
+            if let Some((h, borrow)) = head.split_once("'s ") {
+                return Some(Self { holder: Some(h), borrow, was_made: false });
+            }
+        }
         if let Some((head, was_made)) = text
             .strip_suffix(" ends here on the paths where it was made, so that loan no longer restricts access")
             .map(|h| (h, true))
@@ -2354,7 +2370,10 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                 let incoming = if at.1 == 0 { via } else { Some((bb, at.1 - 1)) };
                 let live_before = v.live;
                 v.live &= region.contains(&at);
-                if at == start.at && start.via.is_none_or(|p| incoming == Some(p)) && v.outcome.is_none() {
+                if at == start.at
+                    && start.via.is_none_or(|p| incoming == Some(p))
+                    && matches!(v.outcome, None | Some(""))
+                {
                     // The release is evaluated on arrival, before the next instruction.
                     let origin = if field.is_some() {
                         v.field
@@ -2490,7 +2509,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
                         }
                         _ => "",
                     };
-                    v.outcome = Some(reason);
+                    if v.outcome.is_none() || (!reason.is_empty() && reason != "guard not taken") {
+                        v.outcome = Some(reason);
+                    }
                     if !reason.is_empty() && (wrong || v.replaced) {
                         v.last_store = v.last_store.or(start.via)
                     }

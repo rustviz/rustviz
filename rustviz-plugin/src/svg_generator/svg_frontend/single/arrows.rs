@@ -3312,7 +3312,8 @@ fn finalize_arrow_event_and_notes<'b>(
                 to_call.or(r.at).is_some_and(|at| body.flow.local_iter.contains(&at))
             });
         if local_into_iter {
-            titles.insert(id, format!("{how} from {} into {} for the call to `into_iter` for the `for` loop", styled_name_html(&from_name), styled_name_html(&to_name)));
+            let verb = if how == "Copy" { "copies" } else { "consumes" };
+            titles.insert(id, format!("{} {verb} {} and returns the loop iterator", styled_name_html("into_iter"), styled_name_html(&from_name)));
         } else {
             titles.insert(id, format!("{how} from {} into {}, {}", styled_name_html(&from_name), styled_name_html(&to_name), crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER));
         }
