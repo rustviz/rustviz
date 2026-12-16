@@ -214,6 +214,9 @@ pub(crate) struct Mark {
 /// or a transfer and whether it is drawn or folded.
 #[derive(Debug, Serialize, Default)]
 pub(crate) struct Census {
+    /// V2 scores parameter arrivals by local, even for shadowed names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub argument: Option<crate::facts::PlaceId>,
     pub rule: &'static str,
     pub fn_line: usize,
     pub var: String,
@@ -2599,6 +2602,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         if arrow { for r in roles.iter_mut() { let n = r.names[0].clone(); r.stated.push(("arrow".to_owned(), var.clone(), line, n)); } }
         self.push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: var.clone(), lines: vec![line], required: None,
+            argument: crate::text_oracle::v2::enabled().then(||param.place.clone()),
             from: Some("<caller>".to_owned()), to: Some(var.clone()), status: Some(format!("param {status}")), effect: None,
             disposition: Some(if arrow { "emitted".to_owned() } else { status.to_owned() }), why: None, targets, target: None, producer: None, home: None, stmt: Some(crate::facts::draw_model::sites::body_stmt(body.function.body.index.as_u32(), &format!("param:{var}"))), token: Some(format!("param:{var}")), limitation: None, fold_dest: None, roles, ..Default::default()
             });

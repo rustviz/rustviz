@@ -4318,9 +4318,24 @@ impl MarkIdentity {
 /// ready `data-rv-mark` attribute; nothing outside contract mode.
 #[allow(clippy::too_many_arguments)]
 fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
-    if !recording { return String::new(); }
-    rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
-        state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())])
+    // The same solid line can be a complete or partial owner. A hollow
+    // reference slot can also look like an owner with a shared loan.
+    // The drawing oracle used to recover these distinctions from V1
+    // English. Keep the drawing's typed claim even on a silent V2 piece.
+    // This attribute never supplies evidence to the text checker.
+    let mut attrs = String::new();
+    if crate::text_oracle::v2::enabled() {
+        if let Some(p) = state {
+            let shape = if p.init == "partly" { "partial" }
+                else if p.reference_live.is_some() { "reference" } else { "" };
+            attrs.push_str(&rv_attrs::identity_attrs(&[("shape", shape.to_owned())]));
+        }
+    }
+    if recording {
+        attrs.push_str(&rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
+            state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())]));
+    }
+    attrs
 }
 
 /// Task A: a stroke's identity: the sites its run is drawn from, and the
@@ -5933,6 +5948,14 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     let (from_sites, to_sites) = (sites_at(from, &source_at, true), sites_at(to, &destination_at, false));
     let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
     let mut attrs = id.attrs(body);
+    if crate::text_oracle::v2::enabled() {
+        // Keep every producer occurrence through folding. A title, event
+        // label or source line cannot identify an operand.
+        let records = recs.iter().filter_map(|r| model.arrow_records.iter()
+            .position(|other| std::ptr::eq(*r, other)))
+            .map(|i| format!("{body}:{i}")).collect::<Vec<_>>().join(" ");
+        attrs.push_str(&rv_attrs::identity_attrs(&[("v2", records)]));
+    }
     attrs.push_str(&rv_attrs::identity_attrs(&[
         ("from-site", sites_token(body, &first(&from_sites))),
         ("to-site", sites_token(body, &first(&to_sites))),

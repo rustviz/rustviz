@@ -992,6 +992,12 @@ fn runtime_drops<'tcx>(
             if flag {
                 writeln!(out, "GUARDED_FIELD {} {} {} {}", at.block.index(),
                     at.statement_index, bb.index(), projection(place)).unwrap();
+            } else if std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1") {
+                // This file is also compiled by the standalone oracle driver.
+                // Absence of this particular flag pattern isn't proof of
+                // an unconditional drop. V2 also checks initialization.
+                writeln!(out, "ELABORATED_FIELD {} {} {} {}", at.block.index(),
+                    at.statement_index, bb.index(), projection(place)).unwrap();
             }
             continue;
         }

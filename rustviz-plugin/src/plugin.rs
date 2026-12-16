@@ -422,6 +422,9 @@ pub(crate) fn render_crate(
   }
 
   let facts = crate::facts::dump(&crate_facts);
+  // A failed optional facts serialization must never bypass the V2 audit.
+  let v2 = crate::text_oracle::v2::enabled();
+  let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
   ctx.bodies = std::rc::Rc::new(single_bodies);
@@ -433,7 +436,7 @@ pub(crate) fn render_crate(
         // graphs for drawn bodies that actually produced requests.
         // The borrowck bodies are still in this compiler session.
         for body in std::rc::Rc::get_mut(&mut ctx.bodies).expect("finished rendering") {
-          if body.claims.as_ref().is_some_and(|r| r.requested()) {
+          if v2 || body.claims.as_ref().is_some_and(|r| r.requested()) {
             let id = body.function.body;
             let f = crate_facts.bodies.iter_mut().find(|f| f.def_id == id).unwrap();
             let mir = &portable::get_body_with_borrowck_facts(tcx, id.expect_local()).body;
@@ -441,12 +444,18 @@ pub(crate) fn render_crate(
             body.model.arrival_cfgs.clone_from(&f.cfgs);
           }
         }
-        let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))
-            .filter_map(|b| crate::holders::Body::read(tcx,b.function.body.expect_local())).collect();
-        let checker = crate::text_oracle::Checker::new(&compiler);
-        let side = crate::svg_generator::svg_frontend::text_claims::finish(
-            &mut rv.code_panel, &mut rv.timeline_panel, &ctx.bodies, &crate_facts, &checker);
-        if crate::facts::claims::export() { facts["text_claims"] = side; }
+        if v2 {
+          let audit = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
+            &ctx.bodies, &crate_facts, &facts["contract"]);
+          if crate::facts::enabled() || crate::facts::claims::export() { facts["tooltip_v2"] = audit; }
+        } else {
+          let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))
+              .filter_map(|b| crate::holders::Body::read(tcx,b.function.body.expect_local())).collect();
+          let checker = crate::text_oracle::Checker::new(&compiler);
+          let side = crate::svg_generator::svg_frontend::text_claims::finish(
+              &mut rv.code_panel, &mut rv.timeline_panel, &ctx.bodies, &crate_facts, &checker);
+          if crate::facts::claims::export() { facts["text_claims"] = side; }
+        }
         crate::facts::write_dump(facts);
       }
       if !crate::facts::enabled() && !crate::facts::claims::export() { rv.facts = None; }

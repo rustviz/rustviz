@@ -604,6 +604,9 @@ struct Dot {
 
 #[derive(Debug, Clone)]
 struct Seg {
+    /// V2 separates a segment's drawing claim from its optional prose.
+    /// Use the same Drawn variants and rustc probes as for V1.
+    shape: String,
     hash: String,
     var: String,
     state: String,
@@ -712,7 +715,7 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 });
                 let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
                     .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
-                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
+                d.segs.push(Seg { shape: a("data-rv-shape"), hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
                     stub: n.descendants().any(|c| c.attribute("data-rv-exit-stub") == Some("true")) });
             }
             "header" => {
@@ -912,14 +915,14 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                     }
                     // A dashed owner line can mean E0382 or E0381. Its
                     // title explains why borrowck rejects a read (Q5).
-                    if PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
+                    if s.shape == "partial" || PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
                         Drawn::PartlyMoved
                     } else if s.tip.contains("may have been moved out") || s.tip.contains("was moved out, so it can't be used here") || s.tip.contains(IMAGINARY_MOVE) {
                         Drawn::Moved
                     } else {
                         Drawn::Unassigned
                     }
-                } else if PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
+                } else if s.shape == "partial" || PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
                     // A struct with a field moved out: its line goes on
                     // (the other fields can be used), and says so.
                     Drawn::PartlyMoved
@@ -928,7 +931,7 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                 } else {
                     match st {
                         // A reference's line: hollow holds a `&`, solid a `&mut`.
-                        "full_privilege" | "partial_privilege" if d.refs.contains(hash) || HOLDS_REF.iter().any(|h| s.tip.contains(h)) => {
+                        "full_privilege" | "partial_privilege" if d.refs.contains(hash) || s.shape == "reference" || HOLDS_REF.iter().any(|h| s.tip.contains(h)) => {
                             skip = Some("a reference's line (says what it holds)");
                             continue;
                         }
@@ -1075,7 +1078,7 @@ fn imaginary_claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> 
         }
         let tip = segment.tip.split(". After this code on that path, ").next().unwrap_or(&segment.tip);
         let state = segment.state.trim_end_matches("_gray");
-        let drawn = if PARTLY_MOVED.iter().any(|m| tip.contains(m)) || tip.contains("partially moved:") {
+        let drawn = if segment.shape == "partial" || PARTLY_MOVED.iter().any(|m| tip.contains(m)) || tip.contains("partially moved:") {
             Drawn::PartlyMoved
         } else if MAYBE_MOVED.iter().any(|m| tip.contains(m)) || tip.contains(IMAGINARY_MOVE) {
             Drawn::Moved
@@ -1083,7 +1086,7 @@ fn imaginary_claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> 
             Drawn::Unassigned
         } else {
             match state {
-                _ if d.refs.contains(&segment.hash) || HOLDS_REF.iter().any(|h| tip.contains(h)) => {
+                _ if d.refs.contains(&segment.hash) || segment.shape == "reference" || HOLDS_REF.iter().any(|h| tip.contains(h)) => {
                     *skips.entry("a reference's line (says what it holds)").or_default() += 1;
                     continue;
                 }

@@ -4004,7 +4004,7 @@ fn fold_floating_dots_and_emit_pending_dots(
         let (lines, keys): (Vec<_>, Vec<_>) = lk.into_iter().unzip();
         let Some((r, row_y)) = y_of(row) else { continue };
         // (S5d: the dot's contract handle, `data-rv-mark`.)
-        let contract_mark = recording.then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row,
+        let contract_mark = (recording || crate::text_oracle::v2::enabled()).then(|| contract::MarkHandle::Dot { body: body_ix, hash, leg: leg.clone(), row,
             members: members.get(&(leg.clone(), row)).into_iter().flatten()
                 .filter_map(|b| place.boundaries.iter().position(|o| std::ptr::eq(o, *b)).map(|i| (false, i))
                     .or_else(|| parts.iter().position(|(o, _)| std::ptr::eq(o, *b)).map(|j| (true, j)))).collect(),
@@ -6474,9 +6474,25 @@ fn finalize_dots_and_render_arrows(
             }
             merge_single_dot_lines(lines, &dot.notes, &note_tokens, dot.dead)
         };
-        if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }
+        if rctx.contract.enabled() {
+            if let Some(h) = &dot.contract_mark { dot.identity.marks.push(h.token()); }
+        }
+        let mut attrs = dot.identity.attrs(dot.body.as_u32());
+        if crate::text_oracle::v2::enabled() {
+            if dot.locals.len() == 1 {
+                let local = dot.locals.first().unwrap().as_u32();
+                attrs.push_str(&rv_attrs::identity_attrs(&[("v2-local", local.to_string())]));
+            }
+            // The actual leg of this painted dot, independent of a
+            // sample site that can be shared by several drawn paths.
+            if let Some(contract::MarkHandle::Dot { leg, .. }) = &dot.contract_mark {
+                if let Some((branch, arm)) = leg.0.last() {
+                    attrs.push_str(&rv_attrs::identity_attrs(&[("v2", format!("{}:{}:{}", dot.body.as_u32(), branch.0, arm))]));
+                }
+            }
+        }
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
-            .identity(&dot.identity.attrs(dot.body.as_u32())).stmts(&stmt_lines, rctx.contract.enabled()).attrs();
+            .identity(&attrs).stmts(&stmt_lines, rctx.contract.enabled()).attrs();
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);

@@ -2,6 +2,7 @@
 //! invocation's MIR. The separate test driver repeats the check on the
 //! emitted panels using a fresh compilation.
 #![allow(dead_code)]
+pub(crate) mod v2;
 mod paths;
 mod surface;
 pub(crate) use surface::Forks;

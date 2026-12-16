@@ -54,6 +54,9 @@ impl Body {
             .collect()
     }
     pub fn read(tcx: TyCtxt<'_>, id: LocalDefId) -> Option<Self> {
+        Self::read_regions(tcx, id, false)
+    }
+    pub fn read_regions(tcx: TyCtxt<'_>, id: LocalDefId, include_reborrows: bool) -> Option<Self> {
         let mut b = Self::default();
         let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
         let mir = &bwf.body;
@@ -112,8 +115,19 @@ impl Body {
                 },
             );
         }
-        let needed: BTreeSet<_> = b.borrows.values().map(|x| x.region)
+        let mut needed: BTreeSet<_> = b.borrows.values().map(|x| x.region)
             .chain(b.mir.steps.values().filter_map(typed::Step::shared_region)).collect();
+        if include_reborrows {
+            use rustc_middle::mir::{BorrowKind, Rvalue, StatementKind};
+            for s in mir.basic_blocks.iter().flat_map(|b| &b.statements) {
+                let StatementKind::Assign(a) = &s.kind else { continue };
+                if let Rvalue::Ref(region, BorrowKind::Shared, _) = a.1 {
+                    if let rustc_middle::ty::ReVar(id) = region.kind() {
+                        needed.insert(id.as_u32());
+                    }
+                }
+            }
+        }
         if !needed.is_empty() {
             let opts = &tcx.sess.opts.unstable_opts;
             if opts.dump_mir.as_deref() != Some("nll") {

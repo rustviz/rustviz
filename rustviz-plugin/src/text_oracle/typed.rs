@@ -66,6 +66,7 @@ pub struct Step {
     pub local_call: Option<u32>,
     pub string_deref: bool,
     pub constructor: Option<String>,
+    pub elaborated_fields: BTreeMap<Vec<usize>, u32>,
     pub guarded_fields: BTreeMap<Vec<usize>, u32>,
     pub elaborated: Option<(u32, bool)>,
     pub vec_macro: bool,
@@ -207,10 +208,11 @@ impl Mir {
                     "VEC_MACRO" => s.vec_macro = true,
                     "VEC_LIST" => s.vec_list = true,
                     "CONSTRUCTOR" => s.constructor = Some(rest(f)),
-                    "GUARDED_FIELD" => {
+                    "GUARDED_FIELD" | "ELABORATED_FIELD" => {
                         let block = num(f.next().unwrap());
                         let path = f.next().unwrap().split('.').skip(1).map(|i| i.parse().unwrap()).collect();
-                        s.guarded_fields.insert(path, block);
+                        if tag == "GUARDED_FIELD" { s.guarded_fields.insert(path, block); }
+                        else { s.elaborated_fields.insert(path, block); }
                     }
                     "ELABORATED" => {
                         s.elaborated = Some((num(f.next().unwrap()), f.next() == Some("1")))
