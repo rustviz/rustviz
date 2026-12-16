@@ -21,7 +21,12 @@ fn render_with_census(dir: &Path, fixture: &str, census: bool) -> (String, Value
     } else {
         fixtures.join(&filename)
     };
-    fs::copy(path, dir.join("src/lib.rs")).unwrap();
+    render_source(dir, fixture, &fs::read_to_string(path).unwrap(), census)
+}
+
+fn render_source(dir: &Path, fixture: &str, src: &str, census: bool) -> (String, Value) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/lib.rs"), src).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
         "[package]\nname='example'\nversion='0.1.0'\nedition='2024'\n",
@@ -152,8 +157,8 @@ fn distinct_last_reads_and_return_edges() {
             ),
             (
                 "s>r3@",
-                "r3 receives a mutable reference to s.",
-                "Borrow s for r3 (mutable).",
+                "r3 receives a mutable reference to s (requires mut on s).",
+                "Borrow s for r3 (mutable, requires mut on s).",
             ),
             (
                 "r3@L7:dot",
@@ -371,7 +376,7 @@ fn shared_reborrow_and_constant_index() {
             (
                 "first@L10:call",
                 "Parameter 1 of read receives a shared reference to *first.",
-                "Borrow *first for Parameter 1 of read",
+                "Borrow *first for parameter 1 of read",
             ),
         ],
         &["items[1] is copied to first.", "mutable borrow of *first"],
@@ -417,8 +422,8 @@ fn transfer_across_replacement_drop() {
         "arm_join_boundaries_1966",
         &[(
             "binding>saved@",
-            "When flag is true, binding moves to saved.",
-            "When flag is true, move binding to saved.",
+            "When matching Some and flag is true, binding moves to saved.",
+            "When matching Some and flag is true, move binding to saved.",
         )],
         &["Copy binding to saved."],
     );
@@ -529,8 +534,8 @@ fn captures_retain_their_mode() {
         "c13_04_thread_spawn_move",
         &[(
             "list>thread::spawn@",
-            "list moves to the closure passed to spawn.",
-            "Move list to the closure passed to spawn.",
+            "list moves to the closure passed to spawn, which requires a 'static closure.",
+            "Move list to the closure passed to spawn, which requires a 'static closure.",
         )],
         &["list moves to parameter 1 of spawn."],
     );
@@ -576,17 +581,24 @@ fn participant_range(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
 }
 
 #[test]
-fn replay_and_mutate_every_kind() {
+fn attachment_mutations_every_kind() {
     let mut done = BTreeSet::new();
     for fixture in [
         "c4_06_nll_shared_then_mut",
         "c4_14_partial_move_field",
+        "m_07_tuple_var_destructure_move",
         "c6_07_if_let_else_string",
         "c4_15_mutate_copy_int",
         "c10_07_longest_inner_scope",
         "x02_mut_self_field_assign_plain",
         "c8_05_vec_for_mut",
         "c5_03_build_user_shorthand",
+        "c13_06_iter_map_collect",
+        "c13_01_closure_param",
+        "x09_static_item",
+        "aggregate_hold_end_1941",
+        "reborrow_outlives_repoint_1182",
+        "vfix14c_nc14_expr_tree_eval",
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (authority, approved) = render(dir.path(), fixture);
@@ -594,6 +606,17 @@ fn replay_and_mutate_every_kind() {
         let before = Document::parse(&authority).unwrap();
         let doc = Document::parse(&xml).unwrap();
         let validate = |s: &str, rows: &[Value]| replay::audit(&before, s, &approved, rows);
+        if approved != submitted {
+            for (a, b) in approved.iter().zip(&submitted) {
+                if a == b {
+                    continue;
+                }
+                for key in a.as_object().unwrap().keys() {
+                    assert_eq!(a[key], b[key], "{fixture} proof {} {key}", a["id"])
+                }
+                break;
+            }
+        }
         validate(&xml, &submitted).unwrap();
         for (i, r) in submitted.iter().enumerate() {
             let kind = r["fact"]["kind"].as_str().unwrap();
@@ -627,6 +650,9 @@ fn replay_and_mutate_every_kind() {
             let participant = [
                 "/source/name",
                 "/mode/Reborrow/source/name",
+                "/delivery/origin/Borrow/source/name",
+                "/delivery/origin/Binding/place/name",
+                "/delivery/destination/Binding/dest/name",
                 "/loan/source/name",
                 "/holder/name",
                 "/dest/name",
@@ -654,6 +680,7 @@ fn replay_and_mutate_every_kind() {
             eprintln!("V2_MUTATION {kind} qualifier killed");
             let target = [
                 "/to/Place/name",
+                "/delivery/destination/Binding/dest/name",
                 "/to/Call/callee",
                 "/receiver",
                 "/loan/receiver/name",
@@ -736,10 +763,13 @@ fn replay_and_mutate_every_kind() {
         [
             "Move",
             "Copy",
+            "Handoff",
             "Borrow",
             "Reserve",
             "Activate",
             "End",
+            "Duration",
+            "NoPayload",
             "Store",
             "Parameter",
             "Result",
@@ -754,6 +784,10 @@ fn replay_and_mutate_every_kind() {
             "StorageEnd",
             "Drop",
             "Access",
+            "FieldsMoved",
+            "MacroInput",
+            "StaticCopy",
+            "Output",
             "Join",
         ]
         .map(str::to_owned),
@@ -786,19 +820,19 @@ fn folded_switch_cannot_be_given_a_straight_line_caption() {
 }
 
 #[test]
-fn drawing_keeps_partial_and_reference_identity_even_in_silence() {
+fn drawing_shows_partial_and_reference_identity_in_text() {
     // _3 = move (_1.0: String) leaves the parent incomplete, and
     // _19 = &mut _1 creates a reference slot, not another owned String.
     for (fixture, mark, shape) in [
         (
             "c4_14_partial_move_field",
             "p@L9-10:line:full_privilege",
-            "partial",
+            "you can’t use p as a whole",
         ),
         (
             "c4_06_nll_shared_then_mut",
             "r3@L6-7:line:full_privilege",
-            "reference",
+            "holds a mutable reference",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -808,7 +842,8 @@ fn drawing_keeps_partial_and_reference_identity_even_in_silence() {
             .descendants()
             .find(|n| n.attribute("data-rv-id") == Some(mark))
             .unwrap();
-        assert_eq!(n.attribute("data-rv-shape"), Some(shape));
+        assert!(!n.has_attribute("data-rv-shape"));
+        assert!(n.attribute(replay::TEXT).unwrap().contains(shape));
     }
 }
 
@@ -982,10 +1017,10 @@ fn no_read_after_a_conditional_move() {
         "arm_value_after_early_exit_1501",
         &[(
             "s3@L38-40:line",
-            "Rust can’t prove s3 is initialized here, so you can’t read it.",
+            "s3 may have been moved out, so Rust can’t prove it is initialized. You can’t read it here.",
             "No read of s3 without definite initialization.",
         )],
-        &["You can read the value in s3 here. Rust can’t prove s3"],
+        &["You can read the value in s3 here. s3 may have been moved"],
     );
 }
 
@@ -1049,7 +1084,7 @@ fn closure_receiver_is_separate_from_captured_loan() {
             (
                 "inc@L4:call",
                 "mutable reference to the closure in inc",
-                "Borrow inc for the call (mutable).",
+                "Borrow inc for the call (mutable, requires mut on inc).",
             ),
             (
                 "count@L5:dot",
@@ -1194,15 +1229,21 @@ fn folded_panic_exit_does_not_make_the_normal_edge_universal() {
         .iter()
         .filter(|r| r["fact"]["loan"]["issue"] == "bb2[14]")
         .collect();
-    assert_eq!(same.len(), 2);
+    assert_eq!(same.len(), 3);
     assert_eq!(same[0]["fact"]["kind"], "Borrow");
-    assert_eq!(same[1]["fact"]["kind"], "End");
+    assert_eq!(same[1]["fact"]["kind"], "MacroInput");
+    assert_eq!(same[1]["witness"], "Point(At(bb5[18]))");
+    assert_eq!(same[1]["fact"]["arg"], 2);
+    for style in ["explain", "brief"] {
+        assert!(same[1][style].as_str().unwrap().contains("second fails"));
+    }
+    assert_eq!(same[2]["fact"]["kind"], "End");
     assert_eq!(
-        same[1]["witness"],
+        same[2]["witness"],
         "Union([Edge(bb2[29], bb4[0]), Edge(bb5[18], bb7[0])])"
     );
-    assert!(same[1]["brief"].as_str().unwrap().contains("*y"));
-    assert!(!same[1]["explain"].as_str().unwrap().contains("returns"));
+    assert!(same[2]["brief"].as_str().unwrap().contains("*y"));
+    assert!(!same[2]["explain"].as_str().unwrap().contains("returns"));
 }
 
 #[test]
@@ -1491,10 +1532,21 @@ fn reference_parameter_copy_and_return_of_its_consumer() {
     assert_eq!(r["fact"]["holder"]["name"], "x");
     assert_eq!(r["fact"]["boundary"]["Staged"]["callee"], "add");
     assert_eq!(r["witness"], "Edge(bb0[2], bb1[0])");
-    assert!(rows.iter().any(|v| v["node"] == r["node"]
-        && v["witness"] == "Point(At(bb0[1]))"
-        && v["fact"]["kind"] == "LastUse"
-        && v["id"].as_u64() < r["id"].as_u64()));
+    assert_eq!(r["last_read"], "bb0[1]");
+    for style in ["explain", "brief"] {
+        assert_eq!(
+            rows.iter()
+                .filter(|v| v["node"] == r["node"])
+                .map(|v| v[style]
+                    .as_str()
+                    .unwrap()
+                    .to_lowercase()
+                    .matches("last direct use of x")
+                    .count())
+                .sum::<usize>(),
+            1
+        );
+    }
 }
 
 #[test]
@@ -1513,7 +1565,7 @@ fn selected_exit_keeps_each_retiring_participant() {
         assert_eq!(ends[0]["node"], ends[1]["node"]);
         for (end, src) in ends.iter().zip(["*s", "*bytes"]) {
             assert_eq!(end["fact"]["loan"]["source"]["name"], src);
-            assert_eq!(end["label"], "When item == 32, ");
+            assert_eq!(end["label"], "When next returns Some and item == 32, ");
             assert_eq!(end["arm"], "bb10[8] -> bb12[0]");
             assert!(end["mark"]
                 .as_str()
@@ -1971,7 +2023,7 @@ fn both_return_paths_reborrow_the_index_result_twice() {
             "bb12[10]",
             "bb13[2]",
             "bb13[3]",
-            "When item == 32, ",
+            "When next returns Some and item == 32, ",
         ),
         (
             "bb11[10]",
@@ -2254,7 +2306,7 @@ fn loop_input_is_the_argument_to_into_iterator_and_precedes_every_item() {
     assert!(r["arm"].is_null());
     assert_eq!(
         r["explain"],
-        "Rust takes a mutable reference to v for this loop’s iterator."
+        "Rust takes a mutable reference to v for this loop’s iterator (requires mut on v)."
     );
     assert!(side["obligations"]
         .as_array()
@@ -2313,7 +2365,10 @@ fn struct_field_dots_state_the_new_type_and_arrows_state_the_transfer() {
             json!({"operand":index,"string":string,"copy":!string,"constant":!string})
         );
         if string {
-            assert_eq!(dot["explain"], format!("{name} now owns a String."));
+            assert_eq!(
+                dot["explain"],
+                format!("{name} now owns a String moved from String::from’s result.")
+            );
             let arrow = rows
                 .iter()
                 .find(|r| r["fact"]["kind"] == "Result" && r["fact"]["dest"]["name"] == name)
@@ -2364,7 +2419,7 @@ fn nested_payloads_are_proved_by_projection_even_if_the_regions_differ() {
         );
         assert_eq!(part["inner"], json!([i.to_string()]));
         assert_eq!(r["route"], json!(["bb17[2]", "bb18[3]", "bb19[0]", read]));
-        assert_eq!(r["label"], "In the Some arm, ");
+        assert_eq!(r["label"], "When next returns Some and matching Some, ");
         for style in ["explain", "brief"] {
             assert!(r[style]
                 .as_str()
@@ -2545,8 +2600,8 @@ fn a_shared_cleanup_tail_keeps_each_normal_exit_and_its_own_arm() {
     let dir = tempfile::tempdir().unwrap();
     let (_, rows) = render(dir.path(), "exit_branch_local_nested");
     for (at, exit, label) in [
-        ("bb4[2]", json!([4, 2]), "When d is true, "),
-        ("bb6[0]", json!([6, 0]), "When d is false, "),
+        ("bb4[2]", json!([4, 2]), "When c is true and d is true, "),
+        ("bb6[0]", json!([6, 0]), "When c is true and d is false, "),
     ] {
         for (name, point) in [("x", "bb12[1]"), ("t", "bb13[3]")] {
             let d = rows
@@ -3270,7 +3325,18 @@ fn constant_member_and_copied_member_are_different_events() {
             .iter()
             .filter(|o| o["role"] == "Transport" && o["proof"] == r["id"])
             .count();
-        assert_eq!(n, usize::from(constant));
+        assert_eq!(n, 1);
+        if !constant {
+            assert_eq!(
+                r["fact"]["stored"]["source"]["Binding"]["name"],
+                "user1.active"
+            );
+            assert_eq!(r["fact"]["stored"]["operand"], 0);
+            assert!(r["brief"]
+                .as_str()
+                .unwrap()
+                .contains("a copy of user1.active"));
+        }
     }
 }
 
@@ -3473,15 +3539,15 @@ fn the_common_question_dot_can_contrast_both_checked_outcomes() {
             .unwrap()
             .iter()
             .filter(|o| {
-                o["role"] == "BorrowEnd"
+                (o["role"] == "BorrowEnd" || o["role"] == "CallerBoundary")
                     && o["proof"] == r["id"]
                     && o["stmt"].as_str().unwrap().contains("bb7[1]~bb7[2]")
             })
             .collect();
         assert_eq!(residual.len(), 2);
-        assert!(residual
-            .iter()
-            .any(|o| o["member"] == 1 && o["stmt"].as_str().unwrap().ends_with(":caller")));
+        assert!(residual.iter().any(|o| o["role"] == "CallerBoundary"
+            && o["member"] == 1
+            && o["stmt"].as_str().unwrap().ends_with(":caller")));
         assert!(residual.iter().any(|o| o["member"] == 2
             && o["stmt"]
                 .as_str()
@@ -3547,7 +3613,10 @@ fn a_reassignment_after_a_move_has_no_old_string_to_destroy() {
         .iter()
         .find(|r| r["fact"]["kind"] == "Store" && r["delivery"] == "bb4[0]")
         .unwrap();
-    assert_eq!(dot["explain"], "s owns a String again after the move.");
+    assert_eq!(
+        dot["explain"],
+        "s owns a String from String::from again after the move (requires mut on s)."
+    );
     assert!(!rows.iter().any(|r| r["body"] == dot["body"]
         && r["witness"] == "Point(At(bb3[0]))"
         && r["fact"]["kind"] == "Drop"));
@@ -3583,7 +3652,7 @@ fn replacing_a_field_requires_its_elaborated_destructor() {
         *proof
     );
     assert_eq!(dot["node"], drop["node"]);
-    assert_eq!(dot["brief"], "Store the replacement String in user1.email.");
+    assert_eq!(dot["brief"], "Store the replacement String from String::from in user1.email (moved, requires mut on user1).");
 }
 
 #[test]
@@ -3706,12 +3775,39 @@ fn guard_input_keeps_its_outer_arm_and_each_exit_has_its_own_cut() {
         .iter()
         .filter(|r| r["approach"] == "bb9[2] -> bb10[0]")
         .collect::<Vec<_>>();
-    assert_eq!(group.len(), 3);
+    // Separate sibling scopes establish which s receives the
+    // payload. The move belongs on o -> s, once, under the same
+    // guard. Only the borrow and its end belong on the source dot.
+    assert_eq!(group.len(), 2);
+    let moves = rows
+        .iter()
+        .filter(|r| r["witness"] == "Point(At(bb10[5]))" && r["fact"]["kind"] == "Move")
+        .collect::<Vec<_>>();
+    assert_eq!(moves.len(), 1);
+    let movement = moves[0];
+    assert_eq!(movement["role"], "arrow");
+    assert_eq!(movement["arm"], "bb9[2] -> bb10[0]");
+    assert!(movement["mark"].as_str().unwrap().starts_with("o>s@"));
+    for style in ["explain", "brief"] {
+        assert!(
+            movement[style]
+                .as_str()
+                .unwrap()
+                .contains("Some payload of o to s")
+                || movement[style]
+                    .as_str()
+                    .unwrap()
+                    .contains("Some payload of o moves to s")
+        );
+    }
+    assert_eq!(
+        movement["label"],
+        "When matching Some and the comparison is true, "
+    );
     assert_eq!(group[0]["witness"], "Point(At(bb8[1]))");
     assert_eq!(group[0]["label"], "In the Some arm, ");
     assert_eq!(group[1]["witness"], "Edge(bb10[3], bb10[4])");
-    assert_eq!(group[2]["witness"], "Point(At(bb10[5]))");
-    for (i, k) in ["Borrow", "End", "Move"].iter().enumerate() {
+    for (i, k) in ["Borrow", "End"].iter().enumerate() {
         assert_eq!(group[i]["fact"]["kind"], *k);
         assert_eq!(group[i]["node"], group[0]["node"]);
         for style in ["explain", "brief"] {
@@ -3721,7 +3817,10 @@ fn guard_input_keeps_its_outer_arm_and_each_exit_has_its_own_cut() {
                 .contains("Some payload of o"));
         }
         if i > 0 {
-            assert_eq!(group[i]["label"], "When the comparison is true, ");
+            assert_eq!(
+                group[i]["label"],
+                "When matching Some and the comparison is true, "
+            );
         }
     }
     let other = rows
@@ -3730,7 +3829,10 @@ fn guard_input_keeps_its_outer_arm_and_each_exit_has_its_own_cut() {
         .unwrap();
     assert_ne!(other["node"], group[0]["node"]);
     assert_eq!(other["witness"], "Edge(bb9[2], bb11[0])");
-    assert_eq!(other["label"], "When the comparison is false, ");
+    assert_eq!(
+        other["label"],
+        "When matching Some and the comparison is false, "
+    );
 }
 
 #[test]
@@ -3744,9 +3846,15 @@ fn only_the_comparison_result_survives_storage_dead() {
         .find(|r| r["witness"] == "Point(At(bb7[6]))" && r["fact"]["kind"] == "Borrow")
         .unwrap();
     assert_eq!(start["arm"], "bb6[3] -> bb7[0]");
-    assert_eq!(start["label"], "When the comparison is true, ");
-    assert_eq!(start["cue"]["Comparison"]["definition"], "bb6[1]");
-    assert!(start["cue"]["Comparison"]["condition"].is_null());
+    assert_eq!(
+        start["label"],
+        "When matching Some and the comparison is true, "
+    );
+    assert_eq!(
+        start["cue"]["All"][1][2]["Comparison"]["definition"],
+        "bb6[1]"
+    );
+    assert!(start["cue"]["All"][1][2]["Comparison"]["condition"].is_null());
 }
 
 #[test]
@@ -3790,10 +3898,13 @@ fn one_arm_can_have_the_only_direct_read_of_a_reference_parameter() {
     assert_eq!(r["fact"]["kind"], "CallerBoundary");
     assert_eq!(r["contrast"]["other"], "bb6[0]");
     assert_eq!(r["contrast"]["use_at"], "bb6[4]");
-    assert_eq!(r["explain"],"From here, the function needs r when c is false and has no direct use for it when c is true.");
+    assert_eq!(
+        r["explain"],
+        "The arm taken when c is false uses r directly, while the other arm skips that use."
+    );
     assert_eq!(
         r["brief"],
-        "Direct use of r when c is false, none when c is true."
+        "Use r directly when c is false, skip that use when c is true."
     );
 }
 
@@ -4267,7 +4378,10 @@ fn scope_on_a_shared_terminal_keeps_the_other_columns_drop() {
         .unwrap();
     assert_eq!(r["departure"], "bb10[1]");
     assert_eq!(r["witness"], "Point(At(bb10[3]))");
-    assert_eq!(r["brief"], "When the comparison is true, drop w.");
+    assert_eq!(
+        r["brief"],
+        "When next returns Some and the comparison is true, drop w."
+    );
     assert!(r["context"].as_str().unwrap().contains("At(bb15[1])"));
 }
 
@@ -4665,4 +4779,2081 @@ fn nested_pair_of_reborrow_arguments_identifies_both_endings() {
             .unwrap()
             .contains(&format!("parameter {i} of longest")));
     }
+}
+
+#[test]
+fn conditions_include_the_whole_route_to_the_move() {
+    // A guard, two range comparisons, short-circuit and let-chain
+    // respectively. In each case the last switch alone includes paths
+    // that cannot reach the move of s.
+    for (src, label) in [
+        (
+            "fn f(n:i32,s:String)->i32 {match n {x if x>5=>0,3=>1,_=>{drop(s);2}}}",
+            "In the _ arm, ",
+        ),
+        (
+            "fn f(n:i32,s:String)->i32 {match n {1..=5=>0,7=>1,_=>{drop(s);2}}}",
+            "In the _ arm, ",
+        ),
+        (
+            "fn f(a:bool,b:bool,s:String){if a && b {drop(s)}}",
+            "When a is true and b is true, ",
+        ),
+        (
+            "fn f(n:i32,m:i32,s:String){if n>0 && m>0 {drop(s)}}",
+            "When n > 0 and m > 0, ",
+        ),
+        (
+            "fn f(p:Option<i32>,n:i32,s:String){if let Some(x)=p && n>0 {drop(s)}}",
+            "When matching Some and n > 0, ",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, audit) = render_source(dir.path(), "conditions", src, false);
+        let movement = audit["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["fact"]["kind"] == "Move" && p["fact"]["source"]["name"] == "s")
+            .unwrap_or_else(|| panic!("{src}"));
+        for style in ["explain", "brief"] {
+            let text = movement[style].as_str().unwrap();
+            assert!(text.starts_with(label), "{src} {text}");
+        }
+    }
+}
+
+#[test]
+fn wildcard_after_guard_names_the_arm() {
+    // The otherwise successor also requires the guard to be false.
+    check(
+        "c6_10_match_guard",
+        &[(
+            "msg@L6",
+            "In the _ arm, msg now holds",
+            "In the _ arm, store",
+        )],
+        &["For values other than 0"],
+    );
+}
+
+#[test]
+fn reborrow_keeps_the_recipient_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "bk1_book_pass");
+    let r = rows
+        .iter()
+        .find(|r| r["contrast"]["recipient"][0]["name"] == "best")
+        .unwrap();
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("best gets a reborrow through other"));
+    assert!(r["brief"]
+        .as_str()
+        .unwrap()
+        .contains("through other into best"));
+    assert!(rows.iter().all(|p| !p["explain"]
+        .as_str()
+        .unwrap()
+        .contains("function needs other")));
+}
+
+#[test]
+fn shared_permission_prohibits_mutation_moves_and_replacement() {
+    // Copying v.len() before the match is accepted. drop(v),
+    // v = vec![], v.push(6) and &mut v give E0505, E0506 or E0502.
+    check(
+        "c8_03_vec_get_match",
+        &[(
+            "v@L3-4:line:",
+            "read v but cannot move it, assign to it or borrow it mutably",
+            "permits reads, blocks moves, assignments and mutable borrows",
+        )],
+        &["prevents replacing it here"],
+    );
+}
+
+#[test]
+fn contents_missing_in_only_one_entry_to_else() {
+    // bb2 -> bb11 preserves *b. bb5 -> bb9 -> bb10 -> bb11 has
+    // moved it at bb4[4]. Both &b and &*b in else give E0382.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "edition2024/if_let_chain_box_move");
+    let hits: Vec<_> = rows
+        .iter()
+        .filter(|p| {
+            p["mark"]
+                .as_str()
+                .unwrap()
+                .starts_with("b@L12-14:branch_line:full_privilege")
+                && p["fact"]["access"]["BoxContents"]["possible"] == true
+        })
+        .collect();
+    assert_eq!(hits.len(), 2);
+    for hit in hits {
+        assert!(hit["witness"].as_str().unwrap().contains("Before(bb11[0])"));
+        assert!(hit["explain"]
+            .as_str()
+            .unwrap()
+            .contains("still owns its allocation"));
+        assert!(hit["brief"].as_str().unwrap().contains("No whole use"));
+    }
+}
+
+#[test]
+fn conditional_refill_does_not_restore_every_path() {
+    // Assigning pair.left before &pair suffices, and pair.right
+    // remains readable. A conditional assignment gives E0382 after
+    // the join. The same distinction applies to [String; 2].
+    for (file, marks, missing) in [
+        (
+            "edition2024/assignment_review_p4",
+            &["pair@L55-56:line", "pair@L56-57:line"][..],
+            "pair.left",
+        ),
+        (
+            "scope_drop_review",
+            &["a@b7_p0@L13-15:branch_line"][..],
+            "a[0]",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, rows) = render(dir.path(), file);
+        for &mark in marks {
+            let r = rows
+                .iter()
+                .find(|r| r["mark"].as_str().unwrap().starts_with(mark))
+                .unwrap();
+            assert_eq!(r["fact"]["access"]["Refilled"]["part"]["name"], missing);
+            assert!(r["explain"]
+                .as_str()
+                .unwrap()
+                .contains("definitely initialized again"));
+        }
+    }
+}
+
+#[test]
+fn a_final_component_move_changes_the_whole_place() {
+    // bb4[4] moves pair.0. Only bb4[6] also leaves pair.1
+    // uninitialized. A whole borrow and both field borrows give E0382.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "m_07_tuple_var_destructure_move");
+    let moved: Vec<_> = rows
+        .iter()
+        .filter(|r| r["fact"]["kind"] == "FieldsMoved")
+        .collect();
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[0]["witness"], "Point(AfterNormal(bb4[6]))");
+    assert_eq!(moved[0]["mark"], "pair@L3:dot:move");
+    assert_eq!(moved[0]["fact"]["paths"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn joins_keep_moved_ancestors_and_fresh_storage_distinct() {
+    check(
+        "skip_field_move_fresh_loop_1869",
+        &[
+            (
+                "other@L13-15:line",
+                "other may have been moved out.",
+                "No further read of this binding.",
+            ),
+            (
+                "other@L13:dot:branch_join",
+                "Only some incoming paths leave it initialized",
+                "isn’t initialized on every path",
+            ),
+        ],
+        &[],
+    );
+    check(
+        "skip_field_move_guards_1869",
+        &[(
+            "other@b11_p1.inner.r@L23:dot:branch_join",
+            "You can’t read other.inner.r through it.",
+            "a possible move of other.inner prevents reading other.inner.r",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn classify_only_internal_macro_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_source(
+        dir.path(),
+        "macro_argument",
+        r#"
+        fn make() -> String { String::new() }
+        fn main(){let s=make(); let t=make(); println!("{} {} {}",s,t,make());}
+    "#,
+        true,
+    );
+    let all = side["obligations"].as_array().unwrap();
+    let results: Vec<_> = all.iter().filter(|x| x["role"] == "Result").collect();
+    assert!(results.iter().any(|x| x["c1"]["macro"]
+        .as_str()
+        .is_some_and(|name| name.contains("println"))));
+    assert!(
+        results.iter().filter(|x| x["c1"].is_null()).count() >= 3,
+        "{results:#?}"
+    );
+    assert!(all
+        .iter()
+        .filter(|x| x["role"] != "Result")
+        .all(|x| x["c1"].is_null()));
+    assert!(all
+        .iter()
+        .any(|x| x["role"] == "Borrow" && !x["proof"].is_null()));
+}
+
+#[test]
+fn only_the_final_operand_read_can_be_last() {
+    // rustc must preserve r through the second call. Moving s between
+    // the calls gives E0505. Moving s after both calls compiles.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_source(
+        dir.path(),
+        "two_reads",
+        r#"
+        fn show(_: &String){}
+        fn main(){
+            let s=String::from("s");
+            let r=&s;
+            show(r);
+            show(r);
+            drop(s);
+        }
+    "#,
+        true,
+    );
+    let last: Vec<_> = side["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["fact"]["kind"] == "LastUse" && r["fact"]["holder"]["name"] == "r")
+        .collect();
+    assert_eq!(last.len(), 1, "{last:#?}");
+    assert!(
+        last[0]["mark"].as_str().unwrap().contains("@L7:"),
+        "{last:#?}"
+    );
+}
+
+#[test]
+fn assert_companion_temporary_drops_only_after_success() {
+    // bb7[7] and bb10[1] borrow _4 and _15. bb10[2] packs them
+    // in order. The true edge of bb11 enters bb12, which drops _15.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "c13_06_iter_map_collect", true);
+    let rows = a["obligations"].as_array().unwrap();
+    let o = rows
+        .iter()
+        .find(|o| o["role"] == "TempDrop" && o["effect"]["slot"]["Place"]["local"] == 15)
+        .unwrap();
+    let r = &a["records"][o["proof"].as_u64().unwrap() as usize];
+    assert_eq!(r["witness"], "Point(At(bb12[6]))");
+    assert_eq!(r["role"], "dot");
+    assert!(r["mark"].as_str().unwrap().starts_with("v2@L4:"));
+    for k in ["explain", "brief"] {
+        let text = r[k].as_str().unwrap();
+        assert!(
+            text.contains("right operand") && text.contains("succeeds"),
+            "{text}"
+        )
+    }
+}
+
+#[test]
+fn preferred_column_for_a_field_end_is_the_field() {
+    // bb1[3] takes the address of _1.1, unlike bb0[10] borrowing
+    // all of _1. Both regions end after the same _print call.
+    check(
+        "c10_02_generic_struct_method",
+        &[
+            (
+                "p.y@L14:dot",
+                "borrow of p.y ends",
+                "End shared borrow of p.y",
+            ),
+            ("p@L14:dot", "borrow of p ends", "End shared borrow of p on"),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn nested_diamond_move_is_not_silent_on_either_piece() {
+    // bb6[1] moves (_1 as Some).0 before testing c. Both successors
+    // reach bb13 without any assignment to a.
+    check(
+        "match_arm_binding_if_same_line",
+        &[
+            (
+                "a@L5-7:branch_line",
+                "You can’t use a as a whole.",
+                "No whole use of a.",
+            ),
+            (
+                "a@L7-9:branch_line",
+                "You can’t use a as a whole.",
+                "No whole use of a.",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn a_chain_has_one_normal_receipt_for_each_invocation() {
+    // Nested String::from -> shout -> shout. The inner receipt must
+    // precede the outer call, even though both land on one arrow.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, a) = render_with_census(dir.path(), "x14_nested_string_fn", true);
+    let doc = Document::parse(&svg).unwrap();
+    let arrow = doc
+        .descendants()
+        .find(|n| {
+            n.attribute("data-rv-id")
+                .is_some_and(|s| s.starts_with("shout>s@") && s.contains(":arrow"))
+        })
+        .unwrap();
+    for style in [replay::TEXT, replay::BRIEF] {
+        let line = arrow.attribute(style).unwrap();
+        assert!(
+            line.find("String::from").unwrap() < line.find("another shout").unwrap(),
+            "{line}"
+        );
+    }
+    for o in a["obligations"].as_array().unwrap() {
+        if o["role"] == "Result" && o["c1"].is_null() {
+            assert!(o["proof"].is_number(), "{o:?}")
+        }
+    }
+    check(
+        "c15_02_cons_list",
+        &[(
+            "Box::new>list",
+            "moves into field 1 of Cons in parameter 1 of Box::new",
+            "Move Box::new’s result into field 1 of Cons",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn nested_guard_reborrows_keep_mutability_and_receiver() {
+    // bb5[1] DerefMut::deref_mut(_8) yields _7, reborrowed mutably
+    // into _6 for push. bb9[1] Deref::deref(_19) yields _18, then
+    // bb10[0] reborrows shared for len.
+    check(
+        "c15_07_refcell_borrow_mut",
+        &[
+            (
+                "c@L5:call",
+                "push receives a mutable reborrow of deref_mut’s result",
+                "mutable reborrow of deref_mut’s result to parameter 1 of push",
+            ),
+            (
+                "c@L6:call",
+                "len receives a shared reborrow of deref’s result",
+                "shared reborrow of deref’s result to parameter 1 of len",
+            ),
+        ],
+        &["mutable reborrow of deref’s result"],
+    );
+}
+
+#[test]
+fn vector_receipts_recover_the_inner_read_and_final_store() {
+    // The two String::from calls in bb1 and bb2 are moved into the
+    // array in bb3. The final vector is initialized by bb6[1].
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "c8_15_vec_for_by_value", true);
+    for i in 0..2 {
+        let o = a["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["stmt"] == format!("3#transport:{i}"))
+            .unwrap();
+        let r = &a["records"][o["proof"].as_u64().unwrap() as usize];
+        assert_eq!(r["fact"]["stored"]["read"], "bb3[0]");
+        assert_eq!(r["fact"]["stored"]["operand"], i);
+        assert_eq!(
+            r["fact"]["stored"]["source"]["Produced"]["at"],
+            format!("bb{}[1]", i + 1)
+        );
+        assert_eq!(r["delivery"], "bb6[1]");
+        assert_eq!(r["role"], "dot");
+    }
+}
+
+#[test]
+fn checked_result_goes_to_the_success_variant_only() {
+    // bb3[4] _5 = copy _3, bb3[5] _6 = AddWithOverflow(copy _5, const 1_i32),
+    // Assert on field 1. bb5[0] _4 = move _6.0, bb5[2] _0 = Some(move _4).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "c6_03_plus_one", true);
+    let (_, record) = transport_record(&side, "3#transport:2");
+    assert_eq!(
+        record["route"],
+        json!(["bb3[4]", "bb3[5]", "bb5[0]", "bb5[2]"])
+    );
+    assert_eq!(record["label"], "In the Some arm, ");
+    assert_eq!(record["fact"]["source"]["name"], "i");
+    for k in ["explain", "brief"] {
+        let s = record[k].as_str().unwrap();
+        assert!(s.contains("sum inside Some") && s.contains("copy of i"));
+    }
+}
+fn transport_record<'a>(side: &'a Value, key: &str) -> (&'a Value, &'a Value) {
+    let row = side["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["stmt"] == key)
+        .unwrap();
+    (
+        row,
+        &side["records"][row["proof"].as_u64().expect(key) as usize],
+    )
+}
+
+#[test]
+fn projected_return_assigns_ownership_to_the_caller() {
+    // into_name bb0[0] _0 = move (_1.0: String), then drop(_1), return.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "c5_07_method_self_consume", true);
+    let (_, read) = transport_record(&side, "6#transport:0");
+    let (_, write) = transport_record(&side, "6#transport:1");
+    assert_eq!(read["role"], "arrow");
+    assert_eq!(write["role"], "dot");
+    assert_eq!(write["fact"]["mode"], "Move");
+    assert_eq!(
+        write["explain"],
+        "The caller receives ownership of self.name on return."
+    );
+}
+#[test]
+fn distinct_copies_of_a_try_payload_and_a_static() {
+    // x = copy _12, _12 = copy ((_3 as Continue).0), _3 = Try::branch.
+    // In the second program _1 = copy (*_2) after the static address assignment.
+    for (file, a, b, route) in [
+        (
+            "c9_04_question_option",
+            "3#transport:0",
+            "3#transport:1",
+            json!(["bb2[1]", "bb6[1]", "bb6[2]"]),
+        ),
+        (
+            "x09_static_item",
+            "4#transport:0",
+            "4#transport:1",
+            json!(["bb0[2]", "bb0[3]"]),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, side) = render_with_census(dir.path(), file, true);
+        let (_, read) = transport_record(&side, a);
+        let (_, write) = transport_record(&side, b);
+        assert_ne!(read["id"], write["id"]);
+        assert_eq!(write["fact"]["kind"], "Store");
+        assert_eq!(write["route"], route);
+    }
+}
+#[test]
+fn staged_field_and_early_return_keep_their_receiving_slots() {
+    // _4 = String::from, drop(_1.1), _1.1 = move _4.
+    // _6 = String::from, _0 = Err(move _6) on the x < 0 leg alone.
+    for (file, key, route, name) in [
+        (
+            "c5_02_struct_field_assign",
+            "6#transport:5",
+            json!(["bb4[3]", "bb6[0]"]),
+            "user1.email",
+        ),
+        (
+            "c9_05_early_err_return",
+            "3#transport:1",
+            json!(["bb1[2]", "bb2[0]"]),
+            "the Err payload of the return value",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, side) = render_with_census(dir.path(), file, true);
+        let (_, record) = transport_record(&side, key);
+        assert_eq!(record["route"], route);
+        assert_eq!(record["fact"]["dest"]["name"], name);
+        if name.starts_with("the ") {
+            assert_eq!(record["label"], "When x < 0, ");
+        }
+    }
+}
+#[test]
+fn standalone_format_operand_has_its_own_call_mark() {
+    // main produces _6 at bb0[14], borrows it at bb1[2], builds
+    // _4.0 at [3], reborrows through the tuple at [9], new_debug at [10].
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "x15_question_in_main_style", true);
+    let (_, r) = transport_record(&side, "5#transport:0");
+    assert_eq!(r["role"], "fn");
+    assert_eq!(r["fact"]["producer"], "sum");
+    assert_eq!(r["route"], json!(["bb1[2]", "bb1[3]", "bb1[9]", "bb1[10]"]));
+    assert_eq!(r["fact"]["passed"]["local"], 13);
+    assert_eq!(r["fact"]["loan"]["source"]["id"]["local"], 6);
+}
+
+#[test]
+fn shared_reborrow_under_one_arm_retains_both_physical_sources() {
+    // arms(false): _8 = &*_3; _7 = &*_8; added to Choice.
+    // Both regions leave on the same normal return from black_box.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_operand_loans_1657", true);
+    let (_, first) = transport_record(&side, "17#Borrow@bb2[2]/loan2");
+    let (_, second) = transport_record(&side, "17#Borrow@bb2[3]/loan3");
+    let (_, end) = transport_record(&side, "17#BorrowEnd@bb3[5]~bb4[0]/loan3");
+    assert_eq!(first["mark"], second["mark"]);
+    assert_eq!(
+        first["fact"]["loan"]["source"],
+        second["fact"]["loan"]["via"]["base"]
+    );
+    assert_eq!(second["fact"]["loan"]["source"]["id"]["local"], 8);
+    assert_eq!(second["label"], "When flag is false, ");
+    assert_eq!(end["fact"]["loan"]["issue"], "bb2[3]");
+    assert_eq!(end["fact"]["possible"]["present"], "bb2[7]");
+    assert_eq!(end["fact"]["possible"]["absent"], "bb1[4]");
+}
+
+#[test]
+fn folded_caller_field_reads_keep_both_successors() {
+    // select: _0 = copy ((*_1).0) or copy ((*_1).1).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "borrow_wording_review_1909", true);
+    let (left, a) = transport_record(&side, "19#BorrowEnd@bb1[0]~bb1[1]/loan0:caller");
+    let (right, b) = transport_record(&side, "19#BorrowEnd@bb2[0]~bb2[1]/loan0:caller");
+    assert_eq!(left["role"], "CallerBoundary");
+    assert_eq!(right["role"], "CallerBoundary");
+    assert_ne!(a["id"], b["id"]);
+    assert_eq!(a["mark"], b["mark"]);
+    assert_eq!(a["label"], "When flag is true, ");
+    assert_eq!(b["label"], "When flag is false, ");
+}
+
+#[test]
+fn replacement_does_not_extend_the_incoming_parameter() {
+    // regions: _3 borrows (*_1).left. bb2[0] writes *_3.
+    // The reference used to write right after bb2[3] comes from _2.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "p4_reference_segments", true);
+    let (row, r) = transport_record(&side, "6#BorrowEnd@bb2[0]~bb2[1]/loan2:caller");
+    assert_eq!(row["role"], "CallerBoundary");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("originally passed as r"));
+    assert!(!r["explain"].as_str().unwrap().contains("loan ends"));
+}
+
+#[test]
+fn unnamed_argument_arrival_and_wildcard_are_independent() {
+    // f(_: String, (_, _): (String, String)). Only argument 1
+    // has PatKind::Wild. Parameter 2 has a tuple pattern.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "unbound_param_drop_1243", true);
+    let (arrival, r) = transport_record(&side, "6#param:(parameter 1)");
+    let (wild, w) = transport_record(&side, "6#wild:1");
+    let (_, tuple) = transport_record(&side, "6#param:(parameter 2)");
+    assert_eq!(arrival["member"], 0);
+    assert_eq!(wild["member"], 1);
+    assert_eq!(r["id"], w["id"]);
+    assert_eq!(r["fact"]["wild"], true);
+    assert_eq!(tuple["fact"]["wild"], false);
+    assert!(w["explain"].as_str().unwrap().contains("binds no name"));
+}
+
+#[test]
+fn columnless_calls_and_cleanup_get_distinct_occurrences() {
+    // main first builds two Strings (_2 and _3) for tuple_chain.
+    // Inside tuple_chain, _3.0 moved to _6. Drop(_3) runs in
+    // bb11 or bb13; runtime MIR retains _3.1.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_with_census(dir.path(), "edition2024/tuple_let_chain_971", true);
+    let (_, a) = transport_record(&side, "8#Init@bb0[2]~bb1[0]/result");
+    let (_, b) = transport_record(&side, "8#Init@bb1[1]~bb2[0]/result");
+    let (_, c) = transport_record(&side, "3#TempDrop@bb13[1]/_3");
+    let (_, d) = transport_record(&side, "3#TempDrop@bb11[0]/_3");
+    assert_ne!(a["id"], b["id"]);
+    assert_ne!(c["id"], d["id"]);
+    assert_ne!(c["label"], d["label"]);
+    assert!(c["explain"].as_str().unwrap().contains("field 0"));
+    let doc = Document::parse(&svg).unwrap();
+    assert!(doc
+        .descendants()
+        .filter(|n| n
+            .attribute("data-rv-id")
+            .is_some_and(|v| v.contains("#extra-")))
+        .all(|n| n.attribute("data-rv-proofs").is_some()
+            && n.attribute(replay::TEXT).is_some_and(|t| !t.is_empty())));
+}
+
+#[test]
+fn sibling_loop_bindings_have_distinct_loans() {
+    // _18 is the Some payload of _13 in the first for loop.
+    // The second for loop uses a different next result and r local.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_iterator_controls_agg7", true);
+    let (_, first) = transport_record(&side, "16#Borrow@bb7[7]/loan4");
+    let (_, second) = transport_record(&side, "16#Borrow@bb20[7]/loan9");
+    assert_eq!(first["fact"]["loan"]["source"]["id"]["local"], 18);
+    assert_ne!(
+        first["fact"]["loan"]["source"]["id"],
+        second["fact"]["loan"]["source"]["id"]
+    );
+    assert_ne!(first["mark"], second["mark"]);
+    assert!(!second["explain"]
+        .as_str()
+        .unwrap()
+        .contains("None and next returns Some"));
+}
+
+#[test]
+fn nested_field_and_array_pattern_operands_come_from_the_caller() {
+    // _2 = copy ((_1.0: In).1), _3 = move _1[1..3].
+    for (file, key, part) in [
+        (
+            "pattern_fixes_1169_1181_1177",
+            "22#Init@bb0[1]/_2",
+            "inner.n",
+        ),
+        (
+            "shapes/cr_n17_slice_rest",
+            "6#Init@bb0[3]/_3",
+            "elements 1..3",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, side) = render_with_census(dir.path(), file, true);
+        let (_, r) = transport_record(&side, key);
+        assert_eq!(r["fact"]["part"]["field"], part);
+        assert_eq!(r["fact"]["part"]["arg"], 1);
+    }
+}
+
+#[test]
+fn ref_patterns_borrow_an_owned_argument_slot() {
+    // fn two(ref a: String, ref b: Vec<i32>): _1 and _2
+    // arrive by value. a and b are new locals holding references.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "param_ref_value_column", true);
+    for i in [1, 2] {
+        let (_, r) = transport_record(&side, &format!("3#param:(parameter {i})"));
+        assert_eq!(r["fact"]["dest"]["ty"], "Value");
+        assert_eq!(r["fact"]["dest"]["id"]["local"], i);
+        assert_eq!(r["fact"]["wild"], false);
+    }
+}
+
+#[test]
+fn capture_and_fnmut_write_belong_to_different_bodies() {
+    // _7 = &mut _2; _6 = Closure { num_sort_operations: move _7 }.
+    // The closure writes (*((*_1).0)) at bb1[0] on success of AddWithOverflow.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "c13_11_sort_by_key_fnmut", true);
+    let (_, r) = transport_record(&side, "3#Borrow@bb0[14]/loan1");
+    assert_eq!(r["fact"]["usage"]["Environment"]["field"], 0);
+    assert_eq!(r["fact"]["usage"]["Environment"]["kind"], "FnMut");
+    let body = r["fact"]["usage"]["Environment"]["owner"].clone();
+    let w = side["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r["body"] == body
+                && r["witness"] == "Point(At(bb1[0]))"
+                && r["fact"]["kind"] == "WriteThrough"
+        })
+        .unwrap();
+    assert_eq!(w["fact"]["closure"], json!([0, "num_sort_operations"]));
+    for k in ["explain", "brief"] {
+        assert!(w[k].as_str().unwrap().contains("FnMut"));
+    }
+}
+
+#[test]
+fn aggregate_activation_and_component_receipt_keep_their_own_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_operand_loans_1657", true);
+    let (row, r) = transport_record(&side, "17#Borrow@bb1[1]/loan1");
+    assert_eq!(row["role"], "Reservation");
+    assert_eq!(r["fact"]["aggregate"], json!(["bb1[2]", 0]));
+    assert_eq!(r["fact"]["loan"]["source"]["id"]["local"], 3);
+    let (_, side) = render_with_census(dir.path(), "aggregate_hold_end_1941", true);
+    let (_, r) = transport_record(&side, "4#transport:2");
+    assert_eq!(r["delivery"], "bb2[8]");
+    assert!(r["explain"].as_str().unwrap().contains("items[0]"));
+}
+
+#[test]
+fn the_move_precedes_the_test_the_pattern_receipt_follows_it() {
+    // The discriminant is tested in bb2, after c moved. bb6[1]
+    // selects ((_3 as Some).0), packed at bb1[5].
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "anonymous_copy_source", true);
+    let (left, m) = transport_record(&side, "3#transport:0");
+    let (right, w) = transport_record(&side, "3#transport:3");
+    assert_ne!(left["proof"], right["proof"]);
+    assert_eq!(m["witness"], "Point(At(bb1[4]))");
+    assert!(m["arm"].is_null());
+    assert_eq!(m["delivery"], "bb6[1]");
+    assert_eq!(w["witness"], "Point(At(bb6[1]))");
+    assert_eq!(
+        w["fact"]["delivery"]["definitions"],
+        json!(["bb1[5]", "bb1[4]"])
+    );
+    assert!(w["explain"].as_str().unwrap().contains("Some"));
+}
+
+#[test]
+fn selected_definitions_do_not_exchange_inputs_after_the_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "conditional_literal_part_1256", true);
+    let (_, a) = transport_record(&side, "8#transport:2");
+    let (_, b) = transport_record(&side, "8#transport:3");
+    assert_eq!(a["mark"], b["mark"]);
+    for (r, source, def, choice) in [(a, 2, "bb3[0]", true), (b, 3, "bb4[0]", false)] {
+        let d = &r["fact"]["delivery"];
+        assert_eq!(r["delivery"], "bb5[1]");
+        assert_eq!(d["selection"], json!([def]));
+        assert_eq!(d["origin"]["Binding"]["place"]["id"]["local"], source);
+        assert_eq!(r["cue"]["Boolean"]["value"], choice);
+        assert_eq!(d["destination"]["Binding"]["dest"]["name"], "_t.0");
+    }
+}
+
+#[test]
+fn whole_moves_carry_copy_fields_without_copying_the_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_hold_end_1941", true);
+    let (_, r) = transport_record(&side, "11#transport:4");
+    let d = &r["fact"]["delivery"];
+    assert_eq!(d["input"], json!({"local":3,"projection":[]}));
+    assert_eq!(
+        d["parcel"]["Carried"]["from"],
+        json!({"local":3,"projection":[{"field":0}]})
+    );
+    assert_eq!(d["destination"]["Binding"]["dest"]["name"], "copy.first");
+    assert_eq!(d["mode"], "Move");
+    assert!(!r["explain"].as_str().unwrap().contains("a copy"));
+}
+
+#[test]
+fn two_calls_borrowed_whole_and_by_field_are_not_interchangeable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "borrow_call_result_no_drop_1155", true);
+    let (_, a) = transport_record(&side, "12#transport:0");
+    let (_, b) = transport_record(&side, "12#transport:1");
+    let a = &a["fact"]["delivery"];
+    let b = &b["fact"]["delivery"];
+    assert_eq!(a["parcel"]["Contents"]["via"], json!(["bb3[3]"]));
+    assert_eq!(a["origin"]["Call"]["producer"], "bb3[3]");
+    assert_eq!(b["parcel"]["Contents"]["via"], json!(["bb4[4]"]));
+    assert_eq!(
+        b["origin"]["Projection"]["part"]["id"],
+        json!({"local":9,"projection":[{"field":0}]})
+    );
+}
+
+#[test]
+fn reborrow_in_a_boxed_array_outlives_the_inner_binding() {
+    // _15 = &mut (*_12) at bb8[1]. The boxed array gets operand
+    // zero. StorageDead(_12) kills bw4, but '?18 continues past it.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "assign_block_reborrow_1486", true);
+    let (_, r) = transport_record(&side, "3#transport:1");
+    let d = &r["fact"]["delivery"];
+    assert_eq!(d["parcel"]["Vector"]["index"], 0);
+    assert_eq!(d["origin"]["Borrow"]["issue"], "bb8[1]");
+    assert_eq!(d["input"], json!({"local":12,"projection":["deref"]}));
+    let (_, end) = transport_record(&side, "3#BorrowEnd@bb10[1]~bb10[2]/loan4");
+    assert_eq!(end["fact"]["link"]["base"]["name"], "r");
+    assert!(end["explain"]
+        .as_str()
+        .unwrap()
+        .contains("lifetime continues"));
+}
+
+#[test]
+fn caller_reference_in_array_is_not_a_local_loan() {
+    // _3 = move _1; _2 = [move _3]; _5 = &mut (*_2[_6]).
+    // The incoming reference is needed at the call through _5.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "array_elem_mut_ref_1319", true);
+    let (o, r) = transport_record(&side, "5#BorrowEnd@bb1[1]~bb2[0]/loan1:caller");
+    assert_eq!(o["role"], "CallerBoundary");
+    assert_eq!(r["fact"]["holder"]["name"], "r");
+    assert_eq!(r["fact"]["boundary"]["Demand"]["during"], true);
+    assert!(!r["explain"].as_str().unwrap().contains("borrow ends"));
+}
+
+#[test]
+fn closure_reservation_does_not_replace_the_capture() {
+    // _3 in the environment is built at bb1[3] in the parent.
+    // The child reserves at bb0[1] for push, then returns at bb1.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "closure_capture_arm_tail_1523", true);
+    let (_, outer) = transport_record(&side, "3#Borrow@bb1[2]/loan0");
+    let (o, child) = transport_record(&side, "4#Borrow@bb0[1]/loan0");
+    assert_ne!(child["node"], outer["node"]);
+    assert_eq!(outer["fact"]["kind"], "Borrow");
+    assert_eq!(o["role"], "Reservation");
+    assert_eq!(child["fact"]["kind"], "Reserve");
+    assert_eq!(child["label"], "Inside the closure, ");
+}
+
+#[test]
+fn receipt_reverses_both_tuple_construction_and_field_read() {
+    // _46 = pair(); _45 = move _46.0; _44 = (0,move _45);
+    // _43 = move _44.1. Two actual receipts, not two reads of _46.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "rv3_call_result_projections", true);
+    let lookup = |i| {
+        let o = side["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["result_arrow"] == json!([9, i]))
+            .unwrap();
+        &side["records"][o["proof"].as_u64().unwrap() as usize]
+    };
+    let dest = lookup(3);
+    let tuple = lookup(4);
+    assert_eq!(tuple["route"], json!(["bb18[4]", "bb19[0]", "bb19[1]"]));
+    assert_eq!(
+        dest["route"],
+        json!(["bb18[4]", "bb19[0]", "bb19[1]", "bb20[3]"])
+    );
+    assert_eq!(
+        tuple["fact"]["dest"]["id"],
+        json!({"local":44,"projection":[{"field":1}]})
+    );
+    assert_eq!(dest["fact"]["dest"]["id"]["local"], 43);
+    assert_eq!(
+        dest["fact"]["via"]["Portion"]["source"]["id"],
+        json!({"local":46,"projection":[{"field":0}]})
+    );
+}
+
+#[test]
+fn implicit_reborrow_is_the_receiver_operand() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "edition2024/if_let_chain_else_reads", true);
+    let (_, r) = transport_record(&side, "3#Init@bb5[7]~bb6[0]/result");
+    assert_eq!(r["route"], json!(["bb5[7]", "bb6[0]", "bb6[2]"]));
+    assert_eq!(r["fact"]["receiver"], "contains");
+    assert_eq!(
+        r["fact"]["mode"]["Lent"],
+        json!({"deref":true,"kind":"Shared"})
+    );
+    assert_eq!(r["fact"]["passed"]["local"], 11);
+}
+
+#[test]
+fn borrowed_parameter_slot_has_two_dereferences() {
+    // _4 = &_2, then _3 = &(**_4). Preserve both physical selectors.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "borrow_into_element", true);
+    let (_, r) = transport_record(&side, "6#Borrow@bb0[3]/loan3");
+    assert_eq!(
+        r["fact"]["loan"]["source"]["id"],
+        json!({"local":4,"projection":["deref","deref"]})
+    );
+    assert!(r["explain"].as_str().unwrap().contains("behind y"));
+}
+
+#[test]
+fn each_possible_loan_crosses_its_own_join() {
+    // bb6 assigns from b. bb7 copies _4. Another diamond at bb12
+    // can overwrite both before bb20's true successor.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "assign_branch_keeps_ref_1430", true);
+    let (_, a) = transport_record(&side, "3#BorrowEnd@bb20[2]~bb21[0]/loan0");
+    let (_, b) = transport_record(&side, "3#BorrowEnd@bb20[2]~bb21[0]/loan2");
+    assert_eq!(a["fact"]["possible"]["join"], "bb8[0]");
+    assert_eq!(a["fact"]["possible"]["present"], "bb7[3]");
+    assert_eq!(b["fact"]["possible"]["present"], "bb6[6]");
+    assert_eq!(a["fact"]["loan"]["issue"], "bb3[2]");
+}
+
+#[test]
+fn repointing_the_cons_cursor_preserves_the_outlives_constraint() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "cons_walks_2026", true);
+    let (_, r) = transport_record(&side, "10#BorrowEnd@bb5[3]~bb5[4]/loan1");
+    assert_eq!(r["fact"]["link"]["base"]["id"]["local"], 2);
+    assert_eq!(r["fact"]["loan"]["issue"], "bb4[3]");
+    assert!(r["brief"].as_str().unwrap().contains("lifetime continues"));
+}
+
+#[test]
+fn cleanup_is_selected_by_the_err_successor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "exit_continue_in_match", true);
+    let (_, r) = transport_record(&side, "4#TempDrop@bb14[0]~bb14[0]^bb5[3]/_6");
+    assert_eq!(r["fact"]["leg"], json!([14, 0]));
+    assert_eq!(r["fact"]["exit"], json!([5, 3]));
+    assert_eq!(r["label"], "In the Err arm, ");
+}
+
+#[test]
+fn lowered_drop_flags_distinguish_array_elements() {
+    // In runtime MIR independent bools _12 and _13 select
+    // drop(_2[1 of 2]) and drop(_2[0 of 2]), respectively.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "d2_projected_drop_outcomes", true);
+    let (_, a) = transport_record(&side, "16#Drop@bb9[1]/_2[0]");
+    let (_, b) = transport_record(&side, "16#Drop@bb9[1]/_2[1]");
+    assert_eq!(a["fact"]["how"], "Flag");
+    assert_eq!(b["fact"]["how"], "Flag");
+    assert_ne!(a["fact"]["tests"], b["fact"]["tests"]);
+    assert_eq!(
+        b["fact"]["retained"]["projection"][0]["constant_index"]["offset"],
+        1
+    );
+    assert_eq!(
+        a["fact"]["retained"]["projection"][0]["constant_index"]["offset"],
+        0
+    );
+}
+
+#[test]
+fn replacement_drops_only_the_retained_box_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "box_payload_reassign_893", true);
+    let (_, r) = transport_record(&side, "7#Drop@bb43[1]/(*_63).1");
+    assert_eq!(
+        r["fact"]["retained"],
+        json!({"local":63,"projection":["deref",{"field":1}]})
+    );
+    assert_eq!(r["fact"]["how"], "Whole");
+    assert_eq!(r["fact"]["place"]["name"], "(*bp).b");
+}
+
+#[test]
+fn variant_inside_temporary_has_an_independent_field_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "ctor_scrutinee_807", true);
+    let (_, r) = transport_record(&side, "15#TempDrop@bb9[0]/_3");
+    assert_eq!(r["fact"]["how"], "ConditionalParts");
+    assert_eq!(
+        r["fact"]["retained"]["projection"],
+        json!([{"field":0},{"downcast":1},{"field":0}])
+    );
+    assert_eq!(r["fact"]["flag"], true);
+}
+
+#[test]
+fn hidden_callee_parameter_drop_is_bound_to_its_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "cond_with_closure", true);
+    let (_, r) = transport_record(&side, "3#Drop@bb0[1]/_1");
+    assert_eq!(r["fact"]["frame"], "consume");
+    assert_eq!(r["fact"]["visit"], json!([4, [4, 3]]));
+    assert_eq!(r["fact"]["place"]["name"], "parameter 1");
+}
+
+#[test]
+fn the_future_body_is_a_distinct_drop_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "approx_async_135", true);
+    let (_, r) = transport_record(&side, "5#Drop@bb1[1]/_3");
+    assert_eq!(r["fact"]["frame"], "get’s future");
+    assert!(r["fact"]["visit"].is_null());
+    assert_eq!(r["fact"]["operation"]["retained"]["local"], 3);
+}
+
+#[test]
+fn two_incoming_switches_select_the_same_else_arm() {
+    // bb1 branches directly to bb8 on false. The comparison
+    // in bb3 can independently enter bb8 through bb7.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "guard_arm_pairing_row_1441", true);
+    for id in ["6#transport:1", "6#transport:3"] {
+        let (_, r) = transport_record(&side, id);
+        assert_eq!(
+            r["cue"]["Frontier"]["edges"],
+            json!([["bb1[4]", "bb8[0]"], ["bb3[2]", "bb7[0]"]])
+        );
+        assert_eq!(r["label"], "In the else arm, ");
+    }
+    let (_, r) = transport_record(&side, "3#transport:0");
+    assert_eq!(r["label"], "In the _ arm, ");
+}
+
+#[test]
+fn or_pattern_keeps_distinct_binding_operands() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "or_pattern_join_review", true);
+    for (id, at, field) in [
+        ("3#transport:0", "bb1[1]", 2),
+        ("3#transport:2", "bb4[1]", 1),
+    ] {
+        let (_, r) = transport_record(&side, id);
+        let d = &r["fact"]["delivery"];
+        assert_eq!(d["or_pattern"], at);
+        assert_eq!(d["input"]["projection"], json!([{"field":field}]));
+    }
+}
+
+#[test]
+fn joined_tuple_bindings_select_the_actual_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "branch_destructure_lenders_1405", true);
+    for (id, flag, from) in [
+        ("6#transport:0", true, "t1"),
+        ("6#transport:1", false, "t2"),
+    ] {
+        let (_, r) = transport_record(&side, id);
+        assert_eq!(r["cue"]["Boolean"]["value"], flag);
+        assert_eq!(
+            r["fact"]["delivery"]["origin"]["Borrow"]["source"]["name"],
+            from
+        );
+        assert_eq!(r["delivery"], "bb16[3]");
+    }
+}
+
+#[test]
+fn activation_precedes_the_final_for_let_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_operand_loans_1657", true);
+    let (_, r) = transport_record(&side, "17#transport:0");
+    assert_eq!(r["route"], json!(["bb1[1]", "bb1[2]"]));
+    assert_eq!(r["fact"]["delivery"]["binding_read"], "bb3[1]");
+    assert_eq!(r["fact"]["delivery"]["origin"]["Borrow"]["kind"], "Mutable");
+}
+
+#[test]
+fn two_question_marks_prepare_before_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "known_bugs/1736_try_call_arguments", true);
+    let (_, first) = transport_record(&side, "4#try:Copy@bb8[2]/_24");
+    let (_, arrival) = transport_record(&side, "4#try:Copy@bb14[4]~bb17[0]/op0");
+    assert_eq!(first["label"], "When ? succeeds, ");
+    assert_eq!(arrival["label"], "After two ? operations succeed, ");
+    assert_eq!(first["fact"]["delivery"]["source_side"], true);
+    assert_eq!(arrival["fact"]["delivery"]["source_side"], false);
+    assert_eq!(arrival["fact"]["delivery"]["input"]["local"], 24);
+    assert_eq!(
+        arrival["fact"]["delivery"]["destination"]["Argument"]["slot"],
+        0
+    );
+    let (_, other) = transport_record(&side, "4#try:Copy@bb14[4]~bb17[0]/op1");
+    assert_eq!(other["fact"]["delivery"]["input"]["local"], 32);
+}
+
+#[test]
+fn destructuring_a_pair_of_mutable_references_reborrows_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "borrow_end_nll", true);
+    for (id, field, via, last) in [
+        ("10#transport:0", "bb2[18]", "bb2[23]", "bb2[24]"),
+        ("10#transport:1", "bb2[20]", "bb2[27]", "bb2[28]"),
+    ] {
+        let (_, r) = transport_record(&side, id);
+        assert_eq!(r["fact"]["delivery"]["reborrow"], via);
+        assert_eq!(r["route"][2], field);
+        assert_eq!(r["delivery"], last);
+    }
+}
+
+#[test]
+fn projected_loop_item_comes_from_the_some_edge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_iterator_controls_agg7", true);
+    let (_, r) = transport_record(&side, "14#transport:1");
+    assert_eq!(
+        r["fact"]["delivery"]["input"]["projection"],
+        json!([{"downcast":1},{"field":0},{"field":0}])
+    );
+    assert_eq!(r["route"], json!(["bb3[6]", "bb7[1]"]));
+}
+
+#[test]
+fn both_references_to_the_static_share_one_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "aggregate_hold_end_1941", true);
+    let (_, r) = transport_record(&side, "23#transport:0");
+    assert_eq!(r["route"], json!(["bb0[2]", "bb0[3]", "bb0[4]"]));
+    assert_eq!(
+        r["fact"]["delivery"]["parcel"]["Static"]["item"],
+        "opaque_reborrow::EMPTY"
+    );
+    assert!(!r["evidence"].as_str().unwrap().contains("alloc"));
+}
+
+#[test]
+fn trait_object_unsizing_keeps_the_box_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "box_dyn", true);
+    let (_, r) = transport_record(&side, "4#transport:0");
+    assert_eq!(r["route"], json!(["bb1[0]", "bb2[0]"]));
+    assert_eq!(r["fact"]["delivery"]["parcel"]["Cast"]["boxed"], true);
+    assert_eq!(r["fact"]["delivery"]["mode"], "Move");
+}
+
+#[test]
+fn returned_reference_is_reborrowed_into_the_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "alias_d_capture", true);
+    let (_, r) = transport_record(&side, "8#transport:6");
+    assert_eq!(r["route"], json!(["bb4[13]", "bb5[0]", "bb5[3]"]));
+    assert_eq!(r["fact"]["delivery"]["reborrow"], "bb5[0]");
+    assert_eq!(
+        r["fact"]["delivery"]["destination"]["Binding"]["dest"]["name"],
+        "h.r"
+    );
+}
+
+#[test]
+fn format_argument_tracks_the_temporary_call_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "arrow_heads_1316", true);
+    let (_, r) = transport_record(&side, "14#transport:1");
+    assert_eq!(r["route"], json!(["bb8[2]", "bb8[3]", "bb8[9]", "bb8[10]"]));
+    assert_eq!(
+        r["fact"]["delivery"]["parcel"]["Formatting"]["proof"]["mac"],
+        "println"
+    );
+}
+
+#[test]
+fn closure_receiver_activation_is_at_argument_construction() {
+    // _7 = &mut _1. The argument reborrow _6 = &mut *_7 is
+    // activated by _5 = (move _6,), before Fn::call(_4,_5).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "closure_call_mutref_arg", true);
+    let (_, input) = transport_record(&a, "3#transport:1");
+    let (_, reserve) = transport_record(&a, "3#transport:2");
+    assert_eq!(input["fact"]["delivery"]["read"], "bb1[10]");
+    assert_eq!(
+        reserve["fact"]["delivery"]["parcel"]["Invocation"]["reservation"],
+        "bb1[11]"
+    );
+    assert_eq!(
+        reserve["route"],
+        json!(["bb1[10]", "bb1[11]", "bb1[12]", "bb1[13]"])
+    );
+    assert!(reserve["explain"].as_str().unwrap().contains("reserves"));
+}
+
+#[test]
+fn array_index_and_tag_and_nested_product_select_their_own_legs() {
+    // _57[0 of 1], ((_76 as Some).0) after the tag test, then
+    // _95 = copy (_97.0) after the pack of Some into (_99,1).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "branch_destructure_lenders_1405", true);
+    for (k, key, name) in [
+        ("6#transport:2", "bb26[2]", "u1"),
+        ("6#transport:4", "bb33[2]", "w1"),
+        ("6#transport:6", "bb44[5]", "h1"),
+    ] {
+        let (_, r) = transport_record(&a, k);
+        let d = &r["fact"]["delivery"];
+        assert_eq!(d["selection"][0], key);
+        assert_eq!(d["origin"]["Borrow"]["source"]["name"], name);
+        assert!(r["cue"].is_object());
+    }
+}
+
+#[test]
+fn destructuring_assignment_reaches_the_correct_old_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "destructuring_assign_block_1253", true);
+    // s and t move into different operands, then _7 receives the
+    // selected .0 field. _15 survives the drop of x and replaces it.
+    for (key, pack, name) in [
+        ("3#transport:2", "bb4[2]", "s"),
+        ("3#transport:3", "bb6[5]", "t"),
+    ] {
+        let (_, r) = transport_record(&a, key);
+        assert_eq!(r["route"][1], pack);
+        assert_eq!(r["route"][4], "bb10[0]");
+        assert_eq!(
+            r["fact"]["delivery"]["origin"]["Binding"]["place"]["name"],
+            name
+        );
+    }
+}
+
+#[test]
+fn vector_element_follows_the_outer_field_as_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "adapter_loops_on_mut_1066", true);
+    // Two { a: move _2, b: move _5, n: const 0_i32 } at bb6[1].
+    for (k, at, name) in [
+        ("14#transport:3", "bb2[1]", "t.a[0]"),
+        ("14#transport:5", "bb5[1]", "t.b[0]"),
+    ] {
+        let (_, r) = transport_record(&a, k);
+        assert_eq!(r["route"][2], at);
+        assert_eq!(r["route"][3], "bb6[1]");
+        assert_eq!(
+            r["fact"]["delivery"]["destination"]["Binding"]["dest"]["name"],
+            name
+        );
+    }
+}
+
+#[test]
+fn second_yielded_field_does_not_inherit_the_first_borrow() {
+    // Shared views of ((*((_11 as Some).0)).0) and .1 differ in
+    // their last projection and the region variables '?7 and '?9.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "borrow_end_nll_loop", true);
+    for (key, region, take) in [
+        ("4#transport:7", 7, "bb10[1]"),
+        ("4#transport:8", 9, "bb10[3]"),
+    ] {
+        let (_, r) = transport_record(&a, key);
+        assert_eq!(r["route"], json!(["bb6[6]", take]));
+        assert_eq!(
+            r["fact"]["delivery"]["parcel"]["YieldLoan"]["region"],
+            region
+        );
+    }
+}
+
+#[test]
+fn common_replacement_is_after_the_join() {
+    // bb8 and bb9 go to bb10. Neither arm controls the later
+    // Box::new at bb11, or its store into j after drop(_2).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "box_rebox_branch_1220", true);
+    let (_, r) = transport_record(&a, "6#transport:4");
+    assert_eq!(r["route"], json!(["bb11[0]", "bb13[0]"]));
+    assert_eq!(r["cue"]["AfterJoin"]["join"], "bb10[0]");
+}
+
+#[test]
+fn checked_sum_uses_the_second_operand_and_the_success_edge() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "bkfix3_review", true);
+    // _13 = AddWithOverflow(copy _10,copy _12). The assertion
+    // tests .1. Only bb4 reads .0 as the result.
+    let (_, r) = transport_record(&a, "12#transport:0");
+    assert_eq!(r["route"], json!(["bb3[8]", "bb3[9]", "bb3[10]", "bb4[0]"]));
+    assert_eq!(
+        r["fact"]["delivery"]["parcel"]["Calculation"]["input_slot"],
+        1
+    );
+    assert!(r["explain"].as_str().unwrap().contains("copy of b"));
+}
+
+#[test]
+fn static_matrix_copy_and_return_preserve_both_indices() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "return_nested_place", true);
+    // _1 = address of GRID, _2 = const 1, _4 = const 0,
+    // _0 = copy (*_1)[_2][_4] after both bounds checks.
+    for key in ["29#transport:0", "29#transport:1"] {
+        let (_, r) = transport_record(&a, key);
+        assert_eq!(r["route"], json!(["bb0[1]", "bb0[3]", "bb1[1]", "bb2[0]"]));
+        assert!(r["explain"].as_str().unwrap().contains("GRID[1][0]"));
+        assert!(!r["evidence"].as_str().unwrap().contains("alloc"));
+    }
+}
+
+#[test]
+fn writer_reservation_and_activation_use_different_witnesses() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "derive_debug", true);
+    // bb0[1] borrows *_2. write_fmt(move _3,move _4) consumes
+    // the receiver only after the arguments have been formatted.
+    let (_, r) = transport_record(&a, "7#transport:0");
+    assert_eq!(
+        r["fact"]["delivery"]["parcel"]["Writer"]["activation"],
+        "bb3[4]"
+    );
+    assert_eq!(r["fact"]["delivery"]["read"], "bb0[1]");
+    let (_, r) = transport_record(&a, "7#transport:3");
+    assert_eq!(r["fact"]["delivery"]["read"], "bb3[4]");
+}
+
+#[test]
+fn conditional_failure_input_is_not_an_unconditional_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "holder_occupancy_q_occ", true);
+    // Comparison input 1 is reused as argument 2 (zero based)
+    // of the diverging call on the zero leg of bb11's switch.
+    for (k, fail, slot) in [("5#transport:2", false, 1), ("5#transport:3", true, 2)] {
+        let (_, r) = transport_record(&a, k);
+        let d = &r["fact"]["delivery"];
+        assert_eq!(d["parcel"]["Assertion"]["failure"], fail);
+        assert_eq!(d["destination"]["Argument"]["slot"], slot);
+        assert_eq!(r["route"][5], "bb10[19]");
+        if fail {
+            assert_eq!(r["route"][9], "bb13[18]")
+        }
+    }
+}
+
+#[test]
+fn residual_exit_distinguishes_preparation_from_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "staged_residual_drop_1911", true);
+    let (_, p) = transport_record(&a, "6#transport:0");
+    let (_, q) = transport_record(&a, "6#transport:3");
+    // bb0[4] moves left. The final assignment is after the
+    // Continue test, at bb7[4], and absent on residual return.
+    assert_eq!(
+        p["fact"]["delivery"]["parcel"]["Pending"]["store"],
+        "bb7[4]"
+    );
+    assert_eq!(p["fact"]["delivery"]["read"], "bb0[4]");
+    assert_eq!(q["fact"]["delivery"]["read"], "bb0[5]");
+    assert!(q["explain"].as_str().unwrap().contains("When ? succeeds"));
+}
+
+#[test]
+fn a_named_constant_of_reference_type_is_still_a_constant() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "ref_static_lender", true);
+    let (_, r) = transport_record(&a, "7#transport:3");
+    assert_eq!(r["route"], json!(["bb0[26]"]));
+    assert_eq!(r["fact"]["delivery"]["parcel"]["Constant"]["item"], "NAME");
+}
+
+#[test]
+fn the_second_deref_of_a_box_does_not_borrow_the_box_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "box_deref_reborrow_holders", true);
+    // _4 = &mut _1, _3 = &mut (*(*_4)), _2 = (0, move _3).
+    let (_, r) = transport_record(&a, "11#transport:1");
+    assert_eq!(r["route"], json!(["bb1[4]", "bb1[5]", "bb1[6]"]));
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("mutable reference to *e"));
+    let (_, r) = transport_record(&a, "7#transport:0");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("shared reference to *b"));
+}
+
+#[test]
+fn disjoint_mutable_views_of_one_yielded_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "for_tuple_pattern_borrow", true);
+    let (_, r) = transport_record(&a, "3#transport:18");
+    assert_eq!(r["route"], json!(["bb30[6]", "bb34[3]"]));
+    assert_eq!(r["fact"]["delivery"]["parcel"]["YieldLoan"]["region"], 42);
+    assert!(r["explain"].as_str().unwrap().contains("field 1"));
+}
+
+#[test]
+fn copied_function_pointer_produces_the_second_array_element() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "rv3_temporary_review", true);
+    let (_, r) = transport_record(&a, "38#transport:1");
+    assert_eq!(r["route"], json!(["bb1[3]", "bb2[1]"]));
+    assert_eq!(r["fact"]["delivery"]["origin"]["Call"]["callee"], "f");
+}
+
+#[test]
+fn reassignment_does_not_end_the_lifetime_in_the_other_holder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "reborrow_outlives_repoint_1182", true);
+    let (_, r) = transport_record(&side, "9#BorrowEnd@bb8[4]~bb9[0]/loan1");
+    assert_eq!(r["fact"]["kind"], "Duration");
+    assert_eq!(r["fact"]["loan"]["issue"], "bb2[5]");
+    assert_eq!(r["fact"]["holder"]["name"], "kept");
+    assert!(r["fact"]["states"].as_u64().unwrap() > 0);
+    for k in ["explain", "brief"] {
+        let text = r[k].as_str().unwrap();
+        assert!(text.contains("kept") && !text.contains("*w") && !text.contains("possible"));
+    }
+}
+
+#[test]
+fn unused_coholder_and_loan_exit_have_distinct_proofs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "reborrow_chain_ends_1415", true);
+    let rows: Vec<_> = side["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["stmt"] == "3#BorrowEnd@bb0[5]~bb0[6]/loan0")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let holder = &side["records"][rows[0]["proof"].as_u64().unwrap() as usize];
+    let end = &side["records"][rows[1]["proof"].as_u64().unwrap() as usize];
+    assert_ne!(holder["id"], end["id"]);
+    assert_eq!(holder["fact"]["link"]["holder"]["name"], "_r2");
+    assert_eq!(holder["route"], json!(["bb0[4]", "bb0[5]"]));
+    assert_eq!(end["fact"]["loan"]["issue"], "bb0[1]");
+    for k in ["explain", "brief"] {
+        assert!(holder[k].as_str().unwrap().contains("unused"));
+    }
+}
+
+#[test]
+fn try_copy_fallback_requires_return_component_and_original_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "known_bugs/1736_try_call_arguments", true);
+    let o = a["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["restored_read"] == "10#Copy@bb4[2]/_9")
+        .unwrap();
+    assert!(o["stmt"].is_null());
+    let r = &a["records"][o["proof"].as_u64().unwrap() as usize];
+    assert_eq!(r["fact"]["kind"], "Copy");
+    assert_eq!(r["fact"]["source"]["id"]["local"], 9);
+    let delivery = a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| {
+            x["body"] == r["body"] && x["witness"] == r["witness"] && x["fact"]["kind"] == "Handoff"
+        })
+        .unwrap();
+    assert_eq!(
+        delivery["route"],
+        json!(["bb0[4]", "bb4[1]", "bb4[2]", "bb4[4]"])
+    );
+    assert_eq!(
+        delivery["fact"]["delivery"]["components"][0]["Variant"]["variant_name"],
+        "Some"
+    );
+}
+
+#[test]
+fn reassigned_argument_has_two_separate_value_histories() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "rv3_m0_value_identity", true);
+    let (_, r) = transport_record(&a, "8#BorrowEnd@bb0[10]~bb1[0]/loan0:caller");
+    assert_eq!(r["fact"]["kind"], "CallerBoundary");
+    assert_eq!(r["fact"]["holder"]["name"], "r");
+    assert!(r["fact"]["boundary"].to_string().contains("bb0[5]"));
+    assert!(r["explain"].as_str().unwrap().contains("replacement"));
+    assert!(!r["explain"].as_str().unwrap().contains("last direct use"));
+}
+
+#[test]
+fn early_return_ties_the_loan_to_its_cleanup_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "known_bugs/1637_drop_holder_return", true);
+    let (_, r) = transport_record(&a, "10#BorrowEnd@bb6[4]~bb9[0]^bb5[4]/loan0");
+    assert_eq!(r["fact"]["link"]["exit"], json!([5, 4]));
+    assert_eq!(r["route"][0], "bb5[4]");
+    assert_eq!(r["route"].as_array().unwrap().last().unwrap(), "bb6[4]");
+    assert_eq!(r["witness"], "Edge(bb6[4], bb9[0])");
+    assert!(r["explain"].as_str().unwrap().contains("early return"));
+}
+
+#[test]
+fn borrow_behind_raw_pointer_has_region_but_no_native_loan() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "rv3_part_loan_arms", true);
+    let (_, start) = transport_record(&a, "13#Borrow@bb0[2]/loan2");
+    let (_, end) = transport_record(&a, "13#BorrowEnd@bb1[0]~bb1[1]/loan2");
+    for x in [start, end] {
+        let loan = &x["fact"]["loan"];
+        assert_eq!(loan["source"]["name"], "*h.raw");
+        assert_eq!(loan["region"], 3);
+        assert!(loan["index"].is_null());
+        assert_eq!(loan["issue"], "bb0[2]");
+    }
+}
+
+#[test]
+fn debug_macro_returns_original_value_and_carries_the_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "macro_dbg", true);
+    let (_, root) = transport_record(&a, "7#transport:2");
+    let (_, field) = transport_record(&a, "7#transport:3");
+    assert_eq!(
+        field["route"],
+        json!(["bb3[17]", "bb3[18]", "bb3[22]", "bb3[25]", "bb6[9]"])
+    );
+    assert_eq!(root["route"], field["route"]);
+    assert!(field["explain"].as_str().unwrap().contains("a.w into b.w"));
+    assert!(field["fact"]["delivery"]["parcel"]["Carried"].is_object());
+}
+
+#[test]
+fn two_selected_sources_keep_their_own_guard_and_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "one_line_arms_review_1871", true);
+    for (i, arm, name, read) in [(0, "true", "s", "bb3[0]"), (1, "false", "t", "bb4[1]")] {
+        let (_, r) = transport_record(&a, &format!("4#transport:{i}"));
+        assert_eq!(r["route"][0], read);
+        assert_eq!(r["label"], format!("When c is {arm}, "));
+        assert!(r["explain"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("to {name}.")));
+    }
+}
+
+#[test]
+fn shared_reference_converted_for_the_closure_keeps_its_operand() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "shapes/v13_s16_question_in_closure", true);
+    for i in [1, 2] {
+        let (_, r) = transport_record(&a, &format!("4#transport:{i}"));
+        assert_eq!(
+            r["route"],
+            json!(["bb1[9]", "bb1[10]", "bb1[11]", "bb2[0]", "bb2[2]", "bb2[3]"])
+        );
+        assert_eq!(r["fact"]["delivery"]["parcel"]["Invocation"]["argument"], 0);
+        assert!(r["explain"]
+            .as_str()
+            .unwrap()
+            .contains("argument 1 of the closure"));
+    }
+}
+
+#[test]
+fn reference_demand_and_inferred_region_are_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "join_dot_fallback_1612", true);
+    let (_, r) = transport_record(&a, "5#BorrowEnd@bb3[11]~bb4[0]/loan6");
+    assert_eq!(r["fact"]["link"]["region_after"], true);
+    assert_eq!(r["fact"]["loan"]["issue"], "bb3[5]");
+    assert_eq!(r["fact"]["loan"]["source"]["name"], "*b5");
+    for k in ["explain", "brief"] {
+        assert!(r[k].as_str().unwrap().contains("lifetime continues"));
+    }
+}
+
+#[test]
+fn skipped_or_pattern_is_static_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "or_pattern_ref_last_use", true);
+    // bb4's FalseEdge goes to bb6. The second alternative at
+    // bb5[1] exists only in the compiler's analysis.
+    let (_, r) = transport_record(&side, "3#BorrowEnd@bb9[4]~bb10[0]/loan0");
+    assert_eq!(r["fact"]["loan"]["issue"], "bb5[1]");
+    assert_eq!(r["fact"]["loan"]["source"]["name"], "t.1");
+    assert_eq!(r["fact"]["link"]["unreachable"], true);
+    for k in ["explain", "brief"] {
+        let s = r[k].as_str().unwrap();
+        assert!(s.contains("unreachable") && s.contains("tracking"));
+    }
+    assert!(!side["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["fact"]["kind"] == "Borrow" && r["fact"]["loan"]["issue"] == "bb5[1]"));
+}
+
+#[test]
+fn moved_variant_payload_is_not_an_additional_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "vfix14c_nc14_expr_tree_eval", true);
+    let skipped: Vec<_> = a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["fact"]["kind"] == "NoPayload")
+        .collect();
+    let root = skipped
+        .iter()
+        .find(|r| r["witness"] == "Point(At(bb26[0]))")
+        .unwrap();
+    assert_eq!(root["fact"]["place"]["name"], "e");
+    assert_eq!(root["fact"]["moves"].as_array().unwrap().len(), 4);
+    let inner = skipped
+        .iter()
+        .find(|r| r["witness"] == "Point(At(bb15[0]))")
+        .unwrap();
+    assert_eq!(inner["fact"]["place"]["name"], "*inner");
+    assert_eq!(inner["fact"]["variant"], "Neg");
+    assert!(inner["evidence"]
+        .as_str()
+        .unwrap()
+        .contains("[2: bb19, otherwise: bb20]"));
+    for key in [
+        "15#Drop@bb15[0]/((*_3)@2)",
+        "15#Drop@bb26[0]/_1",
+        "15#Drop@bb26[0]/(_1@1)",
+        "15#Drop@bb26[0]/(_1@2)",
+    ] {
+        let row = a["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["stmt"] == key)
+            .unwrap();
+        assert!(row["proof"].is_null());
+    }
+}
+
+#[test]
+fn a_direct_mutable_borrow_needs_a_mutable_binding_but_a_reborrow_does_not() {
+    // Removing mut from let mut s gives E0596. The callee's parameter
+    // some_string is immutable and supplies &mut (*_1) for push_str.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c4_13_change_then_use");
+    let direct = rows
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "Borrow"
+                && r["fact"]["loan"]["source"]["name"] == "s"
+                && r["fact"]["loan"]["kind"] == "Mutable"
+        })
+        .unwrap();
+    assert_eq!(direct["fact"]["loan"]["needs_mut"], "s");
+    assert!(direct["brief"]
+        .as_str()
+        .unwrap()
+        .contains("requires mut on s"));
+    let reserve = rows
+        .iter()
+        .find(|r| r["fact"]["kind"] == "Reserve")
+        .unwrap();
+    assert!(reserve["fact"]["loan"]["needs_mut"].is_null());
+    assert!(!reserve["explain"]
+        .as_str()
+        .unwrap()
+        .contains("requires mut"));
+}
+
+#[test]
+fn a_constant_str_can_be_reborrowed_into_the_variable() {
+    // bb0[2] _2 = const "hello"; bb0[3] _1 = &'?3 (*_2).
+    // A subsequent copy of _1 is a separate handoff.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c4_10_str_literal_copy");
+    assert!(rows.iter().any(|r| r["fact"]["origin"] == "StaticStr"
+        && r["explain"] == "s now holds a shared reference to text in static storage."));
+    let (_, rows) = render(dir.path(), "c4_08_string_slices");
+    assert!(!rows.iter().any(|r| r["fact"]["origin"] == "StaticStr"));
+}
+
+#[test]
+fn a_copy_field_does_not_make_the_struct_copy() {
+    // In the Book's tuple struct replacing black.0 with black and
+    // trying to print black.2 is E0382. With Copy the move is a copy.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c5_05_tuple_struct");
+    assert!(rows
+        .iter()
+        .any(|r| r["fact"]["origin"]["Aggregate"]["record_copy"] == false
+            && r["brief"]
+                .as_str()
+                .unwrap()
+                .contains("non-Copy struct of type Color")));
+    let (_,log)=render_source(dir.path(),"copy_color",
+        "#[derive(Clone, Copy)] struct Color(u8,u8,u8); fn main(){let black=Color(0,0,0); let b=black; println!(\"{} {}\",black.2,b.2);}",false);
+    assert!(log["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["fact"]["origin"]["Aggregate"]["record_copy"] == true
+            && r["explain"]
+                .as_str()
+                .unwrap()
+                .contains("a Copy struct of type Color")));
+}
+
+#[test]
+fn the_returned_type_matters_even_without_a_subsequent_move() {
+    // check(i32) -> Result<i32, String> and double(&str) ->
+    // Result<i32, ParseIntError> both reject a use after let r2 = r.
+    let dir = tempfile::tempdir().unwrap();
+    for fixture in [
+        "c9_05_early_err_return",
+        "c9_07_question_result_string",
+        "c5_08_assoc_fn_square",
+    ] {
+        let (_, rows) = render(dir.path(), fixture);
+        assert!(
+            rows.iter()
+                .any(|r| r["fact"]["origin"]["ReturnedAdt"]["copy"] == false
+                    && r["fact"]["origin"]["ReturnedAdt"]["no_lifetimes"] == true
+                    && r["explain"].as_str().unwrap().contains("non-Copy value")),
+            "{fixture}"
+        );
+    }
+    // Option<&i32> is Copy but does carry a lifetime argument.
+    let (_, rows) = render(dir.path(), "c8_03_vec_get_match");
+    assert!(rows
+        .iter()
+        .any(|r| r["fact"]["origin"]["ReturnedAdt"]["copy"] == true
+            && r["fact"]["origin"]["ReturnedAdt"]["no_lifetimes"] == false
+            && !r["brief"]
+                .as_str()
+                .unwrap()
+                .contains("no lifetime arguments")));
+}
+
+#[test]
+fn a_never_typed_arm_does_not_feed_an_uninitialized_value_to_the_join() {
+    // bb3 panics. bb6 and bb7 both have _2 as a call destination
+    // with normal target bb8. No other predecessor reaches bb8.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "m_11_unreachable_arm");
+    let r = rows
+        .iter()
+        .find(|r| r["fact"]["usage"]["AfterDivergence"]["split"] == "bb2[3]")
+        .unwrap();
+    assert_eq!(r["fact"]["usage"]["AfterDivergence"]["diverges"], "bb3[1]");
+    assert_eq!(
+        r["fact"]["usage"]["AfterDivergence"]["definitions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("Every arm reaching this borrow initializes s."));
+    let (_, rows) = render(dir.path(), "c9_06_panic_branch");
+    assert!(rows.iter().any(
+        |r| r["fact"]["usage"]["AfterDivergence"]["diverges"] == "bb6[0]"
+            && r["brief"]
+                .as_str()
+                .unwrap()
+                .contains("The other branch diverges.")
+    ));
+    let (_, rows) = render(dir.path(), "c6_07_if_let_else_string");
+    assert!(!rows
+        .iter()
+        .any(|r| !r["fact"]["usage"]["AfterDivergence"].is_null()));
+}
+
+#[test]
+fn reservation_activation_and_end_can_be_three_distinct_operations() {
+    // bb9[5] reserves &mut _2 and bb9[8] activates it in entry.
+    // map.len() before *count += 1 is E0502. It is legal afterward.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c8_14_hashmap_entry");
+    let r = rows
+        .iter()
+        .find(|r| r["fact"]["kind"] == "Activate" && r["fact"]["loan"]["issue"] == "bb9[5]")
+        .unwrap();
+    assert_eq!(r["role"], "dot");
+    assert_eq!(r["witness"], "Point(At(bb9[8]))");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("the entry call, the mutable borrow of map blocks direct access"));
+    assert!(rows.iter().any(|s| s["fact"]["kind"] == "End"
+        && s["fact"]["loan"]["index"] == r["fact"]["loan"]["index"]
+        && s["witness"] != r["witness"]));
+}
+
+#[test]
+fn a_field_update_requires_mut_on_its_binding() {
+    // bb0[3] AddWithOverflow(copy (_1.0: u32), const 1_u32),
+    // bb1[0] (_1.0: u32) = move (_2.0: u32); E0594 without mut.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "x01_field_compound_assign_main");
+    assert!(rows
+        .iter()
+        .any(|r| r["fact"]["origin"]["Update"]["binding"] == "c"
+            && r["brief"] == "Update c.n (requires mut on c)."));
+    assert_eq!(
+        rows.iter()
+            .filter(|r| !r["fact"]["origin"]["Update"].is_null())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_anonymous_call_argument_does_not_change_the_receivers_dot() {
+    // world_slice returns a &str. That reborrow goes into argument
+    // two of push_str. Only argument one is the receiver z.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "anonymous_call");
+    assert!(rows.iter().any(|r| r["role"] == "fn"
+        && r["fact"]["kind"] == "Relay"
+        && r["fact"]["argument"] == 2
+        && r["fact"]["callee"] == "world_slice"));
+    assert!(!rows
+        .iter()
+        .any(|r| r["role"] == "dot" && r["fact"]["kind"] == "Relay"));
+    let (_, rows) = render(dir.path(), "approx_element_ref_689");
+    assert!(rows
+        .iter()
+        .any(|r| r["role"] == "arrow" && r["fact"]["via"]["Portion"]["mode"] == "Copy"));
+}
+
+#[test]
+fn rc_has_no_deref_mut_and_the_drop_trait_is_not_an_ordinary_call() {
+    // *b = 6 with mut b gives E0594. Calling c.drop() explicitly
+    // produces E0040. The diagnostic item drop(c) consumes c.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c15_05_rc_strong_count");
+    assert!(rows.iter().any(
+        |r| r["fact"]["origin"]["ReturnedAdt"]["no_deref_mut"] == true
+            && r["fact"]["dest"]["name"] == "b"
+            && r["explain"].as_str().unwrap().contains("lacks DerefMut")
+    ));
+    let (_, rows) = render(dir.path(), "c15_09_drop_early");
+    assert!(rows
+        .iter()
+        .any(|r| r["fact"]["to"]["Call"]["explicit_drop"] == true
+            && r["fact"]["kind"] == "Move"
+            && r["explain"]
+                .as_str()
+                .unwrap()
+                .contains("Rust forbids calling Drop::drop directly.")));
+}
+
+#[test]
+fn conditional_reborrow_follows_both_reaching_definitions() {
+    // _17 = &(*_18) at bb11[0] reborrows the result of either
+    // _18 = &(*_21) (Some) or _18 = &(*_22) (None), never both.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, side) = render_with_census(dir.path(), "assign_arm_ref_binding_1327", true);
+    for (key, origin, def, place) in [
+        ("3#transport:1", "*x", "bb10[2]", 21),
+        ("3#transport:2", "t", "bb9[2]", 3),
+    ] {
+        let (_, r) = transport_record(&side, key);
+        let d = &r["fact"]["delivery"];
+        assert_eq!(d["read"], "bb11[1]");
+        assert_eq!(d["selection"][0], "bb11[0]");
+        assert_eq!(d["selection"][1], def);
+        assert_eq!(d["origin"]["Borrow"]["source"]["name"], origin);
+        assert_eq!(d["origin"]["Borrow"]["source"]["id"]["local"], place);
+    }
+}
+
+#[test]
+fn a_span_can_outlast_the_readable_sibling() {
+    // _5 = move (_2.1: String) in bb2, then moving t.0 is
+    // conditional. t as a whole is unavailable in either case.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "rv3_issues/1804_rest_needs_no_drop_nested");
+    let r = rows
+        .iter()
+        .find(|r| {
+            r["mark"]
+                .as_str()
+                .unwrap()
+                .starts_with("t@b6_p1@L9-10:line")
+        })
+        .unwrap();
+    assert_eq!(r["brief"], "Possible partial move. No whole use of t.");
+}
+
+#[test]
+fn self_update_has_a_source_and_a_later_restoration() {
+    // bb5[0] constructs _4 with move (_1.1), while the separate
+    // assignment at bb7[0] restores _1 from _4.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1636_self_struct_update");
+    for (point, text) in [
+        ("bb5[0]", "moves p.b out for reuse in the assignment"),
+        ("bb7[0]", "puts the original value back in p.b"),
+    ] {
+        assert!(rows
+            .iter()
+            .any(|r| r["witness"] == format!("Point(At({point}))")
+                && r["explain"].as_str().unwrap().contains(text)));
+    }
+}
+
+#[test]
+fn two_tests_can_select_the_same_variant() {
+    // v.first() and v.last() are distinct Option results. Both
+    // switchInt discriminants must be 1 for the move of s.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "rv3_issues/1782_iflet_brace_own_line");
+    let r = rows
+        .iter()
+        .find(|r| r["mark"] == "s>_t@L7:arrow:move")
+        .unwrap();
+    assert_eq!(r["label"], "When both tests match Some, ");
+    let terms = &r["cue"]["All"];
+    assert_eq!(terms[0][0], "bb10[3]");
+    assert_eq!(terms[1][0], "bb14[3]");
+}
+
+#[test]
+fn closure_sum_returns_the_value_component() {
+    // _4 = AddWithOverflow(copy _3, const 1_i32), assert(!move
+    // (_4.1: bool)) -> bb1, _0 = move (_4.0: i32).
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "c13_01_closure_param");
+    let r = rows
+        .iter()
+        .find(|r| r["fact"]["kind"] == "Output" && r["fact"]["source"]["name"] == "x")
+        .unwrap();
+    assert_eq!(r["witness"], "Point(At(bb1[0]))");
+    assert_eq!(r["fact"]["operation"], "sum");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("sum, computed with a copy of x"));
+}
+
+#[test]
+fn a_shared_test_reached_by_disjunction_needs_both_routes() {
+    // With c false, a and b true still reach the test of d.
+    // Neither c nor (a && b) is a necessary condition on its own.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_source(
+        dir.path(),
+        "shared_test",
+        r#"
+    fn f(a:bool,b:bool,c:bool,d:bool,s:String){
+        if (a && b) || c {
+            if d { drop(s); }
+        }
+    }
+    "#,
+        true,
+    );
+    let r = a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["fact"]["kind"] == "Move" && r["fact"]["source"]["name"] == "s")
+        .unwrap();
+    assert!(r["arm"].is_string());
+    assert_eq!(r["label"], "On this path, ");
+    assert!(r["cue"].is_null());
+}
+
+#[test]
+fn a_tuple_slot_can_be_read_after_the_other_moves() {
+    // Moving tp.0 leaves tp.1 initialized on both entries to bb13.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "arm_local_lender_outer_holder_1498");
+    let r = rows
+        .iter()
+        .find(|r| r["mark"] == "tp@L36-37:line:full_privilege")
+        .unwrap();
+    assert_eq!(r["fact"]["access"]["Partial"]["missing"]["name"], "tp.0");
+    assert_eq!(r["fact"]["access"]["Partial"]["readable"]["name"], "tp.1");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("can still read tp.1"));
+}
+
+#[test]
+fn a_clone_receiver_binds_the_original_ref_operation() {
+    // bb1[3] borrows _1, then the next terminator calls clone.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "c4_01_clone", true);
+    assert!(!a["unproved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["reason"] == "compiler occurrence mismatch"));
+    let r = a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["mark"] == "s1@L3:call:pass_by_static_reference")
+        .unwrap();
+    assert_eq!(r["fact"]["loan"]["issue"], "bb1[3]");
+    assert_eq!(r["fact"]["loan"]["source"]["id"]["local"], 1);
+}
+
+#[test]
+fn replacing_the_reference_field_kills_a_present_loan() {
+    // bb1[11] creates the mutable reborrow. Assigning to (_2.0)
+    // at bb1[12] kills that loan, even with an outliving region.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_with_census(dir.path(), "self_assign_mut_ref_1556", true);
+    let r = a["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r["witness"] == "Edge(bb1[12], bb1[13])" && r["fact"]["loan"]["issue"] == "bb1[11]"
+        })
+        .unwrap();
+    assert_eq!(r["fact"]["link"]["conditional"], false);
+    assert_eq!(r["fact"]["link"]["replacement"]["name"], "p.r");
+    assert!(r["explain"]
+        .as_str()
+        .unwrap()
+        .contains("lifetime continues"));
+}
+
+#[test]
+fn shared_endings_name_the_fields_that_received_the_reborrows() {
+    // _11 = &_3; _10 = &(*_11); _13 = &_3; _12 = &(*_13);
+    // _9 = P {a: move _10, b: move _12}; _4 = move _9.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, records) = render(dir.path(), "borrow_struct_overwrite_whole");
+    for (issue, via, dest) in [("bb3[19]", "bb3[20]", "p.a"), ("bb3[23]", "bb3[24]", "p.b")] {
+        let r = records
+            .iter()
+            .find(|r| {
+                r["fact"]["kind"] == "End"
+                    && r["fact"]["loan"]["issue"] == issue
+                    && r["fact"]["loan"]["source"]["name"] == "z"
+            })
+            .unwrap();
+        let component = &r["fact"]["operand"]["Component"];
+        assert_eq!(component["dest"]["name"], dest);
+        assert_eq!(
+            component["route"],
+            json!([issue, via, "bb3[25]", "bb3[28]"])
+        );
+        for key in ["brief", "explain"] {
+            assert!(r[key]
+                .as_str()
+                .unwrap()
+                .contains(&format!("borrow of z for {dest}")));
+        }
+    }
+}
+
+#[test]
+fn unique_loop_exit_is_not_a_fresh_test_on_the_suffix() {
+    // The only other successor of bb3[5] is bb5. Its goto bb1
+    // leads back through the increment to the test. The bb4 call
+    // still belongs inside break. StorageDead(_1) follows the loop.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "m_04_loop_break_string");
+    let end = rows.iter().find(|r| r["fact"]["kind"] == "StorageEnd"
+        && r["fact"]["place"]["name"] == "counter").unwrap();
+    assert_eq!(end["cue"]["LoopExit"]["repeat"], "bb5[0]");
+    assert_eq!(end["label"], "After the loop, ");
+    assert!(rows.iter().any(|r| r["fact"]["kind"] == "Result"
+        && r["label"] == "When counter == 3, "));
+}
+
+#[test]
+fn additional_marks_are_visible_on_both_light_and_dark_timelines() {
+    // The functionLogo rule fills with the background. A separately
+    // placed function icon has no data-hash to supply its outline.
+    // Use the theme's code colour for that outline and for plain text.
+    let dir = tempfile::tempdir().unwrap();
+    let mut found = BTreeSet::new();
+    for fixture in [
+        "adapter_loops_on_mut_1066",
+        "advanced_deref",
+        "approx_element_ref_689",
+    ] {
+        let (svg, _) = render(dir.path(), fixture);
+        let doc = Document::parse(&svg).unwrap();
+        for n in doc.descendants().filter(|n| {
+            n.attribute("data-rv-id")
+                .is_some_and(|id| id.contains("#extra-"))
+        }) {
+            let kind = n.attribute("data-rv-kind").unwrap();
+            found.insert(kind.to_owned());
+            let paint = if kind == "fn" { "stroke" } else { "fill" };
+            assert_eq!(n.attribute(paint), Some("var(--rv-code)"), "{fixture}");
+        }
+    }
+    assert_eq!(found, ["fn", "dot", "arrow"].map(str::to_owned).into());
 }

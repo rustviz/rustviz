@@ -126,7 +126,10 @@ impl Body {
             use rustc_middle::mir::{BorrowKind, Rvalue, StatementKind};
             for s in mir.basic_blocks.iter().flat_map(|b| &b.statements) {
                 let StatementKind::Assign(a) = &s.kind else { continue };
-                if let Rvalue::Ref(region, BorrowKind::Shared, _) = a.1 {
+                // A mutable reference formed through a raw pointer
+                // can also lack a BorrowIndex. V2 needs its exact
+                // region even though no access restriction follows.
+                if let Rvalue::Ref(region, BorrowKind::Shared | BorrowKind::Mut{..}, _) = a.1 {
                     if let rustc_middle::ty::ReVar(id) = region.kind() {
                         needed.insert(id.as_u32());
                     }

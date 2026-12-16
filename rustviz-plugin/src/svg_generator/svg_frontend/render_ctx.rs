@@ -12,6 +12,7 @@ use super::timeline_panel::{
 
 #[derive(Default)]
 pub(crate) struct RenderCtx {
+    pub(crate) v2_rows:BTreeMap<usize,(usize,i64)>,
     /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
     pub(crate) bindings: BindingNameCache,
     /// Single-source body models for the crate (replaces `single::BODIES`).

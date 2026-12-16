@@ -39,7 +39,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             if !seen.insert(l)
                 || self.mir.local_decls[l].is_user_variable()
                 || !self.mir.local_decls[l].ty.is_ref()
-                || self.raw.mir.exposed.contains_key(&l.as_u32())
+                || self.exposed.contains(&l)
             {
                 return None;
             }
@@ -155,8 +155,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let (_, Rvalue::Ref(_, _, source)) = self.assignment(issue)? else {
             return None;
         };
-        if source.projection[..] != [ProjectionElem::Deref]
-            || self.raw.mir.exposed.contains_key(&source.local.as_u32())
+        if source.projection[..] != [ProjectionElem::Deref] || self.exposed.contains(&source.local)
         {
             return None;
         }
@@ -367,7 +366,7 @@ impl Compiler<'_, '_> {
         for _ in 0..8 {
             let decl = &self.mir.local_decls[local];
             if decl.mutability.is_mut()
-                || self.raw.mir.exposed.contains_key(&local.as_u32())
+                || self.exposed.contains(&local)
                 || !matches!(decl.ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
             {
                 return None;

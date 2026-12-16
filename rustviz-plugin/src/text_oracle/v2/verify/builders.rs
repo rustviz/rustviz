@@ -46,6 +46,15 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // The field path is specific to this compiler. Any other lowering,
     // mutation or mixed input leaves only the outer receipt.
     fn vector_list(&self, call: Location) -> Option<VectorList> {
+        let list = self.vector_array(call)?;
+        let (_, Rvalue::Aggregate(_, ops)) = self.assignment(list.build)? else {
+            return None;
+        };
+        ops.iter()
+            .all(|v| self.primitive_constant(v))
+            .then_some(list)
+    }
+    pub(super) fn vector_array(&self, call: Location) -> Option<VectorList> {
         if !self.raw.mir.steps[&loc(call)].vec_list {
             return None;
         }
@@ -68,16 +77,37 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if *out != boxed || !input.ty(self.mir, self.tcx).ty.is_box() {
             return None;
         }
-        let build = Location {
-            block: pass.block,
-            statement_index: pass.statement_index.checked_sub(1)?,
-        };
+        // Drops of the moved scratch values and the end of their
+        // storage can intervene. No call, alias of the box, alternate
+        // entry or write may intervene between the build and the pass.
+        let mut build = pass;
+        loop {
+            let &[prev] = self.prev.get(&build)?.as_slice() else {
+                return None;
+            };
+            if prev == pass || !self.only_return(prev, build) {
+                return None;
+            }
+            build = prev;
+            if let Some(s) = self.mir[prev.block].statements.get(prev.statement_index) {
+                match &s.kind {
+                    StatementKind::StorageDead(l) if *l != input.local => (),
+                    StatementKind::Assign(_) => break,
+                    _ => return None,
+                }
+            } else if !matches!(self.term(prev),Some(TerminatorKind::Drop{place,..}) if place.local!=input.local)
+            {
+                return None;
+            }
+        }
+        if self.exposed.contains(&input.local) {
+            return None;
+        }
         let (array, Rvalue::Aggregate(kind, ops)) = self.assignment(build)? else {
             return None;
         };
         if !matches!(**kind, AggregateKind::Array(..))
             || ops.is_empty()
-            || !ops.iter().all(|v| self.primitive_constant(v))
             || input.as_local() != Some(array.local)
         {
             return None;
@@ -96,7 +126,10 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if !self
             .tcx
             .is_lang_item(adt.did(), rustc_hir::LangItem::MaybeUninit)
-            || params.type_at(0) != array.ty(self.mir, self.tcx).ty
+            || self.tcx.erase_and_anonymize_regions(params.type_at(0))
+                != self
+                    .tcx
+                    .erase_and_anonymize_regions(array.ty(self.mir, self.tcx).ty)
         {
             return None;
         }
@@ -175,10 +208,18 @@ impl Compiler<'_, '_> {
     // Neither the error-reporting call nor the macro name alone
     // proves which operand was compared.
     pub(super) fn assertion(&self, issue: Location, loan: &Loan) -> Option<BorrowUse> {
-        use rustc_span::sym;
         if loan.receiver.is_some() || loan.kind != LoanKind::Shared {
             return None;
         }
+        self.comparison_use(issue, loan.index, loan.region)
+    }
+    pub(super) fn comparison_use(
+        &self,
+        issue: Location,
+        index: Option<usize>,
+        region: u32,
+    ) -> Option<BorrowUse> {
+        use rustc_span::sym;
         let span = self.mir[issue.block]
             .statements
             .get(issue.statement_index)?
@@ -199,7 +240,37 @@ impl Compiler<'_, '_> {
         let (start, Rvalue::Ref(_, BorrowKind::Shared, _)) = self.assignment(issue)? else {
             return None;
         };
-        let packed = self.consumer(issue, *start)?;
+        let packed = self.consumer(issue, *start).or_else(|| {
+            // The other operand may branch. Demand one tuple-pack
+            // use of this slot, with the issue as the unique reaching
+            // definition on every incoming path.
+            let mut candidates = self
+                .mir
+                .basic_blocks
+                .iter_enumerated()
+                .flat_map(|(block, b)| {
+                    b.statements
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(statement_index, s)| {
+                            let StatementKind::Assign(a) = &s.kind else {
+                                return None;
+                            };
+                            let Rvalue::Aggregate(k, ops) = &a.1 else {
+                                return None;
+                            };
+                            (matches!(**k, AggregateKind::Tuple)
+                                && ops.iter().filter(|o| o.place() == Some(*start)).count() == 1)
+                                .then_some(Location {
+                                    block,
+                                    statement_index,
+                                })
+                        })
+                });
+            let pack = candidates.next()?;
+            (candidates.next().is_none() && self.relay_def(*start, pack) == Some(issue))
+                .then_some(pack)
+        })?;
         let (tuple, Rvalue::Aggregate(kind, args)) = self.assignment(packed)? else {
             return None;
         };
@@ -215,9 +286,7 @@ impl Compiler<'_, '_> {
         }
         let operand = args.iter().position(|o| o.place() == Some(*start))?;
         let local = tuple.as_local()?;
-        if self.definitions.get(&local)?.as_slice() != [packed]
-            || self.raw.mir.exposed.contains_key(&local.as_u32())
-        {
+        if self.definitions.get(&local)?.as_slice() != [packed] || !self.independent_slot(local) {
             return None;
         }
         let mut unpacked = packed;
@@ -238,9 +307,7 @@ impl Compiler<'_, '_> {
                 continue;
             }
             let l = binding.as_local()?;
-            if self.definitions.get(&l)?.as_slice() != [unpacked]
-                || self.raw.mir.exposed.contains_key(&l.as_u32())
-            {
+            if self.definitions.get(&l)?.as_slice() != [unpacked] || !self.independent_slot(l) {
                 return None;
             }
             let mut read = unpacked;
@@ -296,7 +363,7 @@ impl Compiler<'_, '_> {
                         ops.1.place()?
                     }
                 };
-                if passed != *tmp || !self.live_since(issue, loan.index, loan.region, comparison) {
+                if passed != *tmp || !self.live_since(issue, index, region, comparison) {
                     return None;
                 }
                 return Some(BorrowUse::Assertion {

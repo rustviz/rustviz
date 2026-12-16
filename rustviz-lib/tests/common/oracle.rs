@@ -604,9 +604,6 @@ struct Dot {
 
 #[derive(Debug, Clone)]
 struct Seg {
-    /// V2 separates a segment's drawing claim from its optional prose.
-    /// Use the same Drawn variants and rustc probes as for V1.
-    shape: String,
     hash: String,
     var: String,
     state: String,
@@ -677,6 +674,12 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 Some(((body_line.parse().ok()?, col.parse().ok()?), row.parse().ok()?))
             }).collect(),
     };
+    // The hover polygon of a hollow leg and the two visible sides
+    // are separate siblings. Read the actual displayed text. Require
+    // matching column, span, path, and physical piece identity.
+    let hits: HashMap<_,_> = doc.descendants().filter(|n| n.has_attribute("data-rv-proofs")
+        && !n.has_attribute("data-rv-part") && n.attribute("data-rv-kind")==Some("branch_line"))
+        .filter_map(|n|Some((n.attribute("data-rv-id")?,n))).collect();
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
         // Rustc probes need source labels; the drawing keeps its distinct column ids.
         let a = |k: &str| (if k == "data-rv-var" { n.attribute("data-rv-label").or_else(|| n.attribute(k)) } else { n.attribute(k) }).unwrap_or("").to_owned();
@@ -702,6 +705,16 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 if tip.is_empty() {
                     tip = n.parent().and_then(|p| p.attribute("data-tooltip-text")).unwrap_or("").to_owned();
                 }
+                if tip.is_empty() && part.is_some() {
+                    if let Some((id,_))=n.attribute("data-rv-id").and_then(|x|x.rsplit_once('/')) {
+                        if let Some(hit)=hits.get(id) {
+                            if ["data-rv-var","data-rv-line","data-rv-line-end","data-rv-leg","data-rv-from-site","data-rv-to-site"]
+                                .iter().all(|&k|hit.attribute(k)==n.attribute(k)) {
+                                tip=hit.attribute("data-tooltip-text").unwrap_or_default().to_owned();
+                            }
+                        }
+                    }
+                }
                 let lines = n.descendants().filter(|c| c.has_tag_name("line"))
                     .map(|l| (num(l, "x1"), num(l, "y1"), num(l, "x2"), num(l, "y2"))).collect();
                 let arm = n.ancestors().find(|g| g.attribute("data-rv-cause") == Some("imaginary"));
@@ -715,7 +728,7 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 });
                 let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
                     .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
-                d.segs.push(Seg { shape: a("data-rv-shape"), hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
+                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
                     stub: n.descendants().any(|c| c.attribute("data-rv-exit-stub") == Some("true")) });
             }
             "header" => {
@@ -803,9 +816,9 @@ const VALUE_EVENTS: &[&str] = &[
     "loop_exit_kept", "or_alt_borrow",
 ];
 /// What a reference's line says (a deferred `let r;` has no bracket).
-const HOLDS_REF: &[&str] = &["holds an immutable reference", "holds a mutable reference"];
+const HOLDS_REF: &[&str] = &["You can read the shared reference in ", "You can read the mutable reference in ", "holds an immutable reference", "holds a mutable reference"];
 /// What a struct's line says once a field was moved out of it.
-const PARTLY_MOVED: &[&str] = &["is partially moved", "can't be used as a whole", "part of it may have been moved out", "a path that never runs, on which part of it has no value"];
+const PARTLY_MOVED: &[&str] = &["is uninitialized, so you can’t use ", "may have been moved out. You can’t use ", "but it still owns its allocation", "is partially moved", "can't be used as a whole", "part of it may have been moved out", "a path that never runs, on which part of it has no value"];
 /// A moved column's last dot saying every field was moved out (bk1 W6).
 const ALL_FIELDS_MOVED: &[&str] = &["nor any of its fields can be used", "nothing is left in"];
 const MAYBE_MOVED: &[&str] = &["moved in at least one branch", "may have been moved", "moved out in at least one branch"];
@@ -915,23 +928,23 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                     }
                     // A dashed owner line can mean E0382 or E0381. Its
                     // title explains why borrowck rejects a read (Q5).
-                    if s.shape == "partial" || PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
+                    if PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
                         Drawn::PartlyMoved
-                    } else if s.tip.contains("may have been moved out") || s.tip.contains("was moved out, so it can't be used here") || s.tip.contains(IMAGINARY_MOVE) {
+                    } else if s.tip.contains("may have been moved out") || s.tip.contains("was moved out, so it can't be used here") || s.tip.contains("was moved out, so you can’t read it here") || s.tip.contains(IMAGINARY_MOVE) {
                         Drawn::Moved
                     } else {
                         Drawn::Unassigned
                     }
-                } else if s.shape == "partial" || PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
+                } else if PARTLY_MOVED.iter().any(|m| s.tip.contains(m)) {
                     // A struct with a field moved out: its line goes on
                     // (the other fields can be used), and says so.
                     Drawn::PartlyMoved
-                } else if s.tip.contains(IMAGINARY_MOVE) || s.tip.contains("may have been moved out, so it can't be used here") {
+                } else if s.tip.contains(IMAGINARY_MOVE) || s.tip.contains("may have been moved out, so it can't be used here") || s.tip.contains("may have been moved out, so Rust can’t prove") {
                     Drawn::Moved
                 } else {
                     match st {
                         // A reference's line: hollow holds a `&`, solid a `&mut`.
-                        "full_privilege" | "partial_privilege" if d.refs.contains(hash) || s.shape == "reference" || HOLDS_REF.iter().any(|h| s.tip.contains(h)) => {
+                        "full_privilege" | "partial_privilege" if d.refs.contains(hash) || HOLDS_REF.iter().any(|h| s.tip.contains(h)) => {
                             skip = Some("a reference's line (says what it holds)");
                             continue;
                         }
@@ -1078,7 +1091,7 @@ fn imaginary_claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> 
         }
         let tip = segment.tip.split(". After this code on that path, ").next().unwrap_or(&segment.tip);
         let state = segment.state.trim_end_matches("_gray");
-        let drawn = if segment.shape == "partial" || PARTLY_MOVED.iter().any(|m| tip.contains(m)) || tip.contains("partially moved:") {
+        let drawn = if PARTLY_MOVED.iter().any(|m| tip.contains(m)) || tip.contains("partially moved:") {
             Drawn::PartlyMoved
         } else if MAYBE_MOVED.iter().any(|m| tip.contains(m)) || tip.contains(IMAGINARY_MOVE) {
             Drawn::Moved
@@ -1086,7 +1099,7 @@ fn imaginary_claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> 
             Drawn::Unassigned
         } else {
             match state {
-                _ if d.refs.contains(&segment.hash) || segment.shape == "reference" || HOLDS_REF.iter().any(|h| tip.contains(h)) => {
+                _ if d.refs.contains(&segment.hash) || HOLDS_REF.iter().any(|h| tip.contains(h)) => {
                     *skips.entry("a reference's line (says what it holds)").or_default() += 1;
                     continue;
                 }

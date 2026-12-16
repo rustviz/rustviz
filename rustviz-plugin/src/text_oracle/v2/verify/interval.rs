@@ -140,7 +140,7 @@ impl Compiler<'_, '_> {
         }
         filtered |= run.len() != forward.len();
         if !run.contains(&start)
-            || !self.witness_visit(from, start, stop, &forward, &marked, arms.len())
+            || !self.witness_visit(from, start, stop, &back, &marked, arms.len())
         {
             return None;
         }
@@ -152,53 +152,60 @@ impl Compiler<'_, '_> {
         Some((run, proof))
     }
 
-    // At least one real route must commit all arm choices and finish
-    // the selected visit. Before the start we can defer selection until
-    // a later iteration. Once selected, use only the interval edges.
+    // Check the latest switch selection for each group by walking
+    // backwards from a real stop. A later selection wins, so an older
+    // edge cannot affect a discharged bit. Inside, stay in the graph
+    // of this visit. Outside, use the full real prefix (including any
+    // prior iterations). Once all bits are discharged, the entry
+    // reachability fixed point proves the remaining prefix.
     fn witness_visit(
         &self,
         from: Cut,
         start: Location,
         stop: Location,
-        graph: &Graph,
+        back: &Graph,
         marked: &BTreeMap<(Location, Location), (u64, u64)>,
         groups: usize,
     ) -> bool {
-        let mut todo = if groups == 0 {
-            vec![(start, 0u64, true)]
-        } else {
-            vec![(START_BLOCK.start_location(), 0u64, false)]
-        };
+        let mut todo = vec![(stop, (1u64 << groups) - 1, true)];
         let mut seen = BTreeSet::new();
-        while let Some((p, bits, inside)) = todo.pop() {
+        while let Some((z, needed, inside)) = todo.pop() {
             if seen.len() >= 8192 {
                 return false;
             }
-            if !seen.insert((p, bits, inside)) {
+            if !seen.insert((z, needed, inside)) {
                 continue;
             }
-            if inside && p == stop {
-                if bits == (1 << groups) - 1 {
+            if inside && z == start {
+                if groups == 0 && self.reachable.contains(&start) {
                     return true;
                 }
-                continue;
+                if from == Cut::Before(z) {
+                    todo.push((z, needed, false))
+                }
+                if let Cut::AfterNormal(p) | Cut::OnEdge(p, _) = from {
+                    if self.real_edge(p, z) {
+                        let (yes, no) = marked.get(&(p, z)).copied().unwrap_or_default();
+                        if needed & no == 0 {
+                            todo.push((p, needed & !yes, false))
+                        }
+                    }
+                }
+                // interval() removed restarts. This start may also
+                // have been reached by a different edge during a loop.
             }
-            if !inside && from == Cut::Before(p) {
-                todo.push((p, bits, true))
+            if !inside && needed == 0 && self.reachable.contains(&z) {
+                return true;
             }
-            for &z in if inside { &graph[&p] } else { &self.next[&p] } {
+            let graph = if inside { back } else { &self.prev };
+            for &p in graph.get(&z).into_iter().flatten() {
                 if !self.real_edge(p, z) {
                     continue;
                 }
                 let (yes, no) = marked.get(&(p, z)).copied().unwrap_or_default();
-                let mask = (bits | yes) & !no;
-                if !inside
-                    && z == start
-                    && (from == Cut::AfterNormal(p) || from == Cut::OnEdge(p, z))
-                {
-                    todo.push((z, mask, true));
+                if needed & no == 0 {
+                    todo.push((p, needed & !yes, inside))
                 }
-                todo.push((z, mask, inside));
             }
         }
         false

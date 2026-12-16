@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod census;
+mod classify;
+mod marks;
 mod plan;
 mod replay;
 mod svg;
@@ -86,11 +88,253 @@ enum Question {
     },
     Entry(PlaceId),
     Join(PlaceId),
+    Meet(PlaceId, Vec<(Location, Location)>),
+    ExitJoin(PlaceId, Location),
+    Emptied(PlaceId),
     Access(PlaceId),
+    MergedAccess(PlaceId, Vec<(Location, Location)>),
 }
 
 /// One selected occurrence on a physical SVG mark. The associated cuts
 /// include other occurrences folded into that same mark.
+enum Candidate {
+    Loan(LoanSite),
+    Caller(usize, PlaceId),
+    Read(SourceSlot),
+    Pattern(PlaceId),
+}
+// The transport ledger may ask about a read, component, or
+// call. It cannot supply the answer (origin, path, final recipient).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+enum ArmLabel {
+    Else,
+    Wildcard,
+}
+
+struct Demand {
+    staged: bool,
+    alternative: bool,
+    boxed: Option<PlaceId>,
+    carried: Option<PlaceId>,
+    selection: Option<Vec<Location>>,
+    index: usize,
+    row: usize,
+    read: Location,
+    at: Location,
+    operand: Option<usize>,
+    argument: Option<usize>,
+    source_side: bool,
+    receipt: bool,
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum ItemOrigin {
+    Projection {
+        part: Named,
+        #[serde(serialize_with = "location")]
+        producer: Location,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+    },
+    Binding {
+        place: Named,
+        mode: Pass,
+    },
+    Borrow {
+        producer: Option<String>,
+        source: Named,
+        kind: LoanKind,
+        #[serde(serialize_with = "location")]
+        issue: Location,
+    },
+    Call {
+        callee: String,
+        slot: PlaceId,
+        #[serde(serialize_with = "location")]
+        producer: Location,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+    },
+    Constant,
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum Parcel {
+    Pending {
+        store: String,
+    },
+    Assertion {
+        mac: &'static str,
+        operand: usize,
+        failure: bool,
+        comparison: String,
+    },
+    Writer {
+        activation: String,
+        issue: String,
+    },
+    Calculation {
+        operation: &'static str,
+        input_slot: usize,
+        result: PlaceId,
+    },
+    YieldCopy,
+    YieldLoan {
+        kind: LoanKind,
+        index: Option<usize>,
+        region: u32,
+    },
+    Invocation {
+        argument: usize,
+        reservation: Option<String>,
+        deref: Option<String>,
+    },
+    ReturnBorrow {
+        producer: Option<String>,
+        #[serde(serialize_with = "locations")]
+        via: Vec<Location>,
+    },
+    TemporaryLoan {
+        producer: String,
+    },
+    Cast {
+        target: String,
+        boxed: bool,
+    },
+    Constant {
+        item: String,
+    },
+    Static {
+        item: String,
+        address: PlaceId,
+        slice: bool,
+    },
+    Formatting {
+        proof: FormatUse,
+    },
+    Success {
+        arrow: usize,
+        local: PlaceId,
+        arrival: Option<String>,
+    },
+    Vector {
+        list: VectorList,
+        index: usize,
+        outer: Vec<Component>,
+        unique: Option<String>,
+        pack: Option<String>,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+    },
+    Carried {
+        from: PlaceId,
+        by: Option<Named>,
+        producer: Option<String>,
+    },
+    Contents {
+        issue: Loan,
+        #[serde(serialize_with = "locations")]
+        via: Vec<Location>,
+    },
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum Recipient {
+    Binding { root: PlaceId, dest: Named },
+    Argument { callee: String, slot: usize },
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Delivery {
+    or_pattern: Option<String>,
+    reborrow: Option<String>,
+    binding_read: Option<String>,
+    same_arm: bool,
+    selector: Option<usize>,
+    parcel: Option<Parcel>,
+    extracted: bool,
+    #[serde(serialize_with = "locations")]
+    selection: Vec<Location>,
+    origin: ItemOrigin,
+    destination: Recipient,
+    components: Vec<Component>,
+    source_side: bool,
+    receipt: bool,
+    mode: Pass,
+    input: Option<PlaceId>,
+    operand: Option<usize>,
+    #[serde(serialize_with = "location")]
+    read: Location,
+    #[serde(serialize_with = "locations")]
+    definitions: Vec<Location>,
+}
+struct Proposal {
+    exit: Option<Location>,
+    unused: Vec<PlaceId>,
+    domain: Domain,
+    kind: Candidate,
+    token: String,
+    row: usize,
+}
+struct Portion {
+    arrow: u32,
+    call: Location,
+    read: Location,
+    selected: PlaceId,
+    borrow: Option<&'static str>,
+    target: Target,
+    node: Option<usize>,
+    row: usize,
+}
+struct ResultUse {
+    consumer: Option<Location>,
+    store: Option<Location>,
+    selected: PlaceId,
+    borrow: Option<&'static str>,
+}
+struct SuccessGoal {
+    arrow: usize,
+    source: PlaceId,
+    read: Location,
+    call: Option<Location>,
+    arrival: Option<(usize, Location)>,
+    copy: bool,
+    row: usize,
+}
+struct Unplaced {
+    successes: Vec<SuccessGoal>,
+    detached: Option<Vec<rustc_hir::def_id::LocalDefId>>,
+    retained: BTreeSet<(Location, PlaceId)>,
+    portions: Vec<Portion>,
+    uses: BTreeMap<Location, Vec<ResultUse>>,
+    transports: bool,
+    events: Vec<Proposal>,
+    base: Domain,
+    entry: usize,
+    params: BTreeSet<PlaceId>,
+    calls: BTreeSet<Location>,
+    drops: Vec<(
+        PlaceId,
+        Location,
+        Option<Location>,
+        bool,
+        usize,
+        Option<Location>,
+    )>,
+}
+impl Unplaced {
+    fn empty(&self) -> bool {
+        self.successes.is_empty()
+            && self.portions.is_empty()
+            && self.uses.is_empty()
+            && !self.transports
+            && self.events.is_empty()
+            && self.params.is_empty()
+            && self.calls.is_empty()
+            && self.drops.is_empty()
+    }
+}
+struct Single {
+    request: Request,
+    token: String,
+}
+
 #[derive(Clone)]
 struct Request {
     node: usize,
@@ -116,7 +360,7 @@ enum JoinInput {
     Split(Location),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct SpanProof {
     samples: usize,
     filtered: bool,
@@ -139,18 +383,64 @@ struct VariantDrop {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+enum Lowering {
+    Whole,
+    Parts,
+    Flag,
+    Discriminant,
+    ConditionalParts,
+    Allocation,
+    ConditionalAllocation,
+    Member { owner: Named },
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "decision")]
 enum DropDecision {
+    Inside {
+        frame: String,
+        visit: Option<(u32, (u32, u32))>,
+        operation: Box<DropDecision>,
+    },
+    Runtime {
+        how: Lowering,
+        retained: PlaceId,
+        entry: u32,
+        tests: Vec<u32>,
+        cleanup: Option<Cleanup>,
+    },
+    Alongside {
+        other: Named,
+        call: Option<String>,
+        assertion: Option<&'static str>,
+        index: usize,
+        operation: String,
+    },
     Direct,
-    Guard { guard: GuardProof },
-    Unwind { cleanup: Cleanup },
-    Replacement { replacement: String },
+    Guard {
+        guard: GuardProof,
+    },
+    Unwind {
+        cleanup: Cleanup,
+    },
+    Replacement {
+        replacement: String,
+    },
     BoxDestructor,
-    Pointee { box_pointer: u32 },
-    Partial { parts: OpenProduct },
-    ConditionalFields { field_flag: PlaceId },
-    Fields { retained: PlaceId },
-    Variant { variant: VariantDrop },
+    Pointee {
+        box_pointer: u32,
+    },
+    Partial {
+        parts: OpenProduct,
+    },
+    ConditionalFields {
+        field_flag: PlaceId,
+    },
+    Fields {
+        retained: PlaceId,
+    },
+    Variant {
+        variant: VariantDrop,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -204,6 +494,34 @@ enum Choice {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Cue {
+    LoopExit {
+        repeat: String,
+        operation: String,
+    },
+    AfterJoin {
+        target: String,
+        join: String,
+        incoming: Vec<String>,
+    },
+    Frontier {
+        target: String,
+        edges: Vec<(String, String)>,
+        label: Option<ArmLabel>,
+    },
+    Route {
+        choices: Vec<(String, String)>,
+    },
+    LiteralTest {
+        definition: String,
+        value: bool,
+    },
+    All(Vec<(String, String, Cue)>),
+    Wildcard {
+        operation: String,
+    },
+    AssertFailure {
+        mac: String,
+    },
     AssertSuccess {
         mac: &'static str,
         failure: String,
@@ -224,6 +542,7 @@ enum Cue {
         condition: Option<(Named, &'static str, String)>,
     },
     Pattern {
+        tested: Option<Named>,
         local: u32,
         number: String,
         otherwise: bool,
@@ -269,6 +588,7 @@ enum Category {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 enum LoanKind {
+    Unique,
     Shared,
     Mutable,
 }
@@ -281,12 +601,14 @@ enum Destination {
         callee: String,
         argument: usize,
         at: String,
+        explicit_drop: bool,
     },
     Invocation {
         at: String,
         kind: InvocationKind,
     },
     CapturedArgument {
+        static_bound: Option<u32>,
         at: String,
         callee: String,
         argument: usize,
@@ -300,7 +622,21 @@ enum Destination {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct Intermediate {
+    #[serde(serialize_with = "location")]
+    issue: Location,
+    #[serde(serialize_with = "location")]
+    borrowed: Location,
+    base: Named,
+    region: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Loan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    needs_mut: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    via: Option<Box<Intermediate>>,
     index: Option<usize>,
     region: u32,
     source: Named,
@@ -330,6 +666,33 @@ struct TryDuration {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Boundary {
+    UnusedReturn {
+        exit: (u32, u32),
+    },
+    Unwind {
+        cleanup: String,
+        issue: String,
+    },
+    Demand {
+        before: bool,
+        during: bool,
+    },
+    Slot {
+        before: bool,
+        during: bool,
+        unwind: bool,
+    },
+    Reassigned {
+        before: bool,
+        during: bool,
+        store: String,
+    },
+    Carried {
+        via: Named,
+        #[serde(serialize_with = "locations")]
+        trail: Vec<Location>,
+        region: Option<u32>,
+    },
     Direct,
     ThroughTry(Box<TryDuration>),
     Leg,
@@ -380,6 +743,7 @@ struct Selection {
     store: Location,
     selected: PlaceId,
     reborrow: bool,
+    final_input: PlaceId,
     // Unique intermediate reborrows between the overloaded
     // operation and the final store.
     #[serde(serialize_with = "locations")]
@@ -394,6 +758,31 @@ struct IndexPurpose {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum RelayMode {
+    Tested {
+        literal: String,
+        selected: PlaceId,
+        consumer: String,
+    },
+    Compared {
+        mac: &'static str,
+        side: usize,
+        failure: bool,
+        selected: PlaceId,
+        consumer: String,
+    },
+    Invoked {
+        kind: LoanKind,
+        selected: PlaceId,
+        consumer: String,
+    },
+    Packed {
+        parts: Vec<Component>,
+        how: Pass,
+    },
+    Lent {
+        kind: LoanKind,
+        deref: bool,
+    },
     ForLoop(Pass),
     QuestionMark(Pass),
     Reborrow {
@@ -408,7 +797,7 @@ enum RelayMode {
     Direct(Pass),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 enum Pass {
     ByValue,
     Move,
@@ -448,6 +837,22 @@ struct ProducedArgument {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum ResultPath {
+    Portion {
+        arrow: u32,
+        source: Named,
+        operand: Option<usize>,
+        mode: Extraction,
+        #[serde(serialize_with = "location")]
+        call: Location,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+    },
+    Prepared {
+        slot: PlaceId,
+        #[serde(serialize_with = "location")]
+        store: Location,
+    },
+    Scratch,
     FormattedReturn,
     VectorReturn,
     IntegerCast {
@@ -466,6 +871,7 @@ enum ResultPath {
         second: Option<ProducedArgument>,
     },
     Staged {
+        field: Option<Component>,
         source: PlaceId,
         operand: usize,
         copy: bool,
@@ -504,6 +910,37 @@ struct PreparedArgument {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 enum EndLink {
+    Analysis {
+        unreachable: bool,
+        checked: usize,
+    },
+    Demand {
+        before: bool,
+        during: bool,
+        region_before: bool,
+        region_after: bool,
+    },
+    Departure {
+        exit: (u32, u32),
+    },
+    Unused {
+        holder: Named,
+        store: String,
+    },
+    Tracked {
+        replacement: Option<Named>,
+        conditional: bool,
+        states: usize,
+    },
+    Unwind {
+        cleanup: String,
+    },
+    Repointed {
+        base: Named,
+    },
+    Retired {
+        base: Named,
+    },
     Signature {
         input: Loan,
         result: Named,
@@ -538,7 +975,29 @@ struct ReborrowSite {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+enum MacroUse {
+    Formatting,
+    Comparison,
+    Failure,
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
 enum BorrowUse {
+    AfterDivergence {
+        #[serde(serialize_with = "location")]
+        split: Location,
+        #[serde(serialize_with = "location")]
+        diverges: Location,
+        #[serde(serialize_with = "locations")]
+        definitions: Vec<Location>,
+    },
+    Environment {
+        owner: u32,
+        #[serde(serialize_with = "location")]
+        aggregate: Location,
+        field: usize,
+        kind: String,
+        closure: Option<Named>,
+    },
     Assertion {
         mac: &'static str,
         operand: usize,
@@ -607,7 +1066,55 @@ enum Reassignment {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+enum Supply {
+    Selection(Box<Selection>),
+    Shared {
+        through: Named,
+    },
+    Payload {
+        selected: PlaceId,
+        variant: String,
+        callee: String,
+        question: bool,
+        iterator: bool,
+        #[serde(serialize_with = "location")]
+        call: Location,
+        #[serde(serialize_with = "location")]
+        split: Location,
+        #[serde(serialize_with = "location")]
+        leg: Location,
+    },
+    Binding(Named),
+    Produced {
+        #[serde(serialize_with = "location")]
+        at: Location,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+        callee: String,
+    },
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Stored {
+    input: PlaceId,
+    source: Supply,
+    mode: Pass,
+    operand: Option<usize>,
+    #[serde(serialize_with = "location")]
+    read: Location,
+    #[serde(serialize_with = "locations")]
+    definitions: Vec<Location>,
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
 enum StoreOrigin {
+    Element {
+        operand: usize,
+        #[serde(serialize_with = "location")]
+        read: Location,
+        aggregate: PlaceId,
+        vector: bool,
+        string: bool,
+        literal: bool,
+    },
     Member {
         operand: usize,
         string: bool,
@@ -615,10 +1122,23 @@ enum StoreOrigin {
         constant: bool,
     },
     Aggregate {
+        record_copy: Option<bool>,
         form: Construction,
         arity: usize,
         constants: bool,
     },
+    ReturnedAdt {
+        type_name: String,
+        copy: bool,
+        no_lifetimes: bool,
+        no_deref_mut: bool,
+        #[serde(serialize_with = "location")]
+        normal: Location,
+    },
+    Update {
+        binding: String,
+    },
+    StaticStr,
     Scalar,
     NamedConstant {
         item: String,
@@ -632,6 +1152,7 @@ enum StoreOrigin {
     Closure,
     OwnedString,
     StringAgain {
+        needs_mut: Option<String>,
         assignment: Reassignment,
     },
     Formatted {
@@ -654,6 +1175,7 @@ enum CallEnd {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct PatternField {
+    index: bool,
     arg: usize,
     source: PlaceId,
     field: String,
@@ -683,8 +1205,54 @@ fn location<S: serde::Serializer>(at: &Location, s: S) -> Result<S::Ok, S::Error
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+enum ActivationSite {
+    Call,
+    Direct,
+    Aggregate,
+    Slice,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind")]
 enum Fact {
+    NoPayload {
+        place: Named,
+        variant: Option<String>,
+        blocks: Vec<u32>,
+        moves: Vec<String>,
+    },
+    Duration {
+        loan: Loan,
+        holder: Named,
+        states: usize,
+    },
+    Handoff {
+        delivery: Box<Delivery>,
+    },
+    Output {
+        source: Named,
+        dest: Named,
+        mode: Pass,
+        operation: Option<&'static str>,
+        slot: Option<usize>,
+        #[serde(serialize_with = "locations")]
+        steps: Vec<Location>,
+    },
+    StaticCopy {
+        dest: Named,
+        item: String,
+        source: PlaceId,
+        #[serde(serialize_with = "location")]
+        address: Location,
+    },
+    MacroInput {
+        mac: String,
+        purpose: MacroUse,
+        loan: Loan,
+        producer: Option<String>,
+        arg: usize,
+        passed: PlaceId,
+    },
     Move {
         source: Named,
         to: Destination,
@@ -696,6 +1264,7 @@ enum Fact {
         operand: usize,
     },
     Parameter {
+        wild: bool,
         dest: Named,
         part: Option<PatternField>,
     },
@@ -734,8 +1303,10 @@ enum Fact {
     Reserve {
         loan: Loan,
         slice_coercion: bool,
+        aggregate: Option<(String, usize)>,
     },
     Activate {
+        site: ActivationSite,
         method: Option<ReceiverUse>,
         loan: Loan,
     },
@@ -762,8 +1333,11 @@ enum Fact {
         dest: Named,
         iterator: bool,
         origin: Option<StoreOrigin>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stored: Option<Box<Stored>>,
     },
     WriteThrough {
+        closure: Option<(usize, String)>,
         dest: Named,
     },
     Drop {
@@ -774,6 +1348,8 @@ enum Fact {
         block: u32,
         temporary: bool,
         exit: Option<(u32, u32)>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        leg: Option<(u32, u32)>,
     },
     StorageEnd {
         place: Named,
@@ -783,7 +1359,12 @@ enum Fact {
         access: Access,
         span: SpanProof,
     },
+    FieldsMoved {
+        place: Named,
+        paths: Vec<PlaceId>,
+    },
     Join {
+        moved: Option<Named>,
         place: Named,
         incoming: Vec<(String, bool)>,
     },
@@ -806,8 +1387,24 @@ enum Fact {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    ReferenceSlot,
+    UntilDead,
+    Refilled {
+        part: Option<Named>,
+        partial: bool,
+    },
     Read,
     Unavailable,
+    Moved {
+        possible: bool,
+    },
+    BoxContents {
+        possible: bool,
+    },
+    PartMoved {
+        missing: Option<Named>,
+        readable: Option<Named>,
+    },
     Partial {
         missing: Named,
         readable: Option<Named>,
@@ -823,11 +1420,12 @@ pub(crate) fn finish<'tcx>(
     bodies: &[SingleBody],
     facts: &CrateFacts,
     contract: &Value,
+    rows: &marks::Rows,
 ) -> Value {
     let mut audit = svg::Audit::default();
     // No fall-through to unchecked prose, including on malformed input.
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
-        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit);
+        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows);
         match result {
             Ok(s) => *xml = s,
             Err(reason) => {
@@ -843,11 +1441,12 @@ pub(crate) fn finish<'tcx>(
     {
         return Value::Null;
     }
-    let obligations = census::required(&audit, contract, bodies);
-    let symbols: BTreeMap<_, _> = bodies
+    let obligations = census::required(tcx, &audit, contract, bodies);
+    let symbols: BTreeMap<_, _> = facts
+        .bodies
         .iter()
         .map(|b| {
-            let id = b.function.body;
+            let id = b.def_id;
             (
                 id.index.as_u32(),
                 tcx.def_path(id).to_filename_friendly_no_crate(),
@@ -874,6 +1473,11 @@ pub(crate) fn finish<'tcx>(
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum EndOperand {
+    Component {
+        dest: Named,
+        #[serde(serialize_with = "locations")]
+        route: Vec<Location>,
+    },
     Reborrow(PreparedArgument),
     Formatting(FormatUse),
     Parameter(usize),

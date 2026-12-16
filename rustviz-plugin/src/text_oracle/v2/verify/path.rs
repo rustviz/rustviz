@@ -1,0 +1,438 @@
+//! An edge identifies one outcome of one test. To attach a condition
+//! we must also account for control reaching the test in the first place.
+use super::*;
+use rustc_hir::{
+    intravisit::{self, Visitor},
+    Expr, ExprKind, MatchSource, PatKind,
+};
+use rustc_span::Span;
+
+#[derive(Default)]
+struct Wildcards(Vec<(Span, Span)>, Vec<Span>);
+impl<'v> Visitor<'v> for Wildcards {
+    fn visit_expr(&mut self, e: &'v Expr<'v>) {
+        // For while and for the loop test itself supplies useful
+        // exit information (false condition or exhausted iterator).
+        // A break inside loop tests a value only at that break.
+        if matches!(e.kind, ExprKind::Loop(_, _, rustc_hir::LoopSource::Loop, _))
+            && !e.span.from_expansion()
+        {
+            self.1.push(e.span);
+        }
+        if let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind {
+            if let Some(last) = arms.last() {
+                if last.guard.is_none()
+                    && matches!(last.pat.kind, PatKind::Wild)
+                    && !e.span.from_expansion()
+                    && arms
+                        .iter()
+                        .filter(|a| matches!(a.pat.kind, PatKind::Wild))
+                        .count()
+                        == 1
+                {
+                    self.0.push((e.span, last.body.span));
+                }
+            }
+        }
+        intravisit::walk_expr(self, e);
+    }
+}
+
+type Edge = (Location, Location);
+
+impl Compiler<'_, '_> {
+    // Grow the region from which every normal successor leads to the
+    // desired block. This is the least fixed point: an SCC cannot prove
+    // its own exit. A completed diamond contributes no condition. If an
+    // earlier branch bypasses the region, its outcome is required too.
+    fn incoming_choice(&self, target: BasicBlock) -> Option<Option<Edge>> {
+        let mut edges = self.entering_cuts(target)?;
+        if edges.len() > 1 {
+            return None;
+        }
+        Some(edges.pop())
+    }
+    fn entering_cuts(&self, target: BasicBlock) -> Option<Vec<Edge>> {
+        let mut region = BTreeSet::from([target]);
+        let mut work = vec![target];
+        let mut cuts = BTreeSet::new();
+        while let Some(bb) = work.pop() {
+            if bb == START_BLOCK {
+                return Some(vec![]);
+            }
+            let entry = bb.start_location();
+            for &from in self.prev.get(&entry)? {
+                if region.contains(&from.block) || !self.real_edge(from, entry) {
+                    continue;
+                }
+                if self.next[&from]
+                    .iter()
+                    .all(|&to| !self.real_edge(from, to) || region.contains(&to.block))
+                {
+                    region.insert(from.block);
+                    work.push(from.block);
+                } else {
+                    cuts.insert((from, entry));
+                }
+            }
+        }
+        let edges: Vec<_> = cuts
+            .into_iter()
+            .filter(|(from, _)| !region.contains(&from.block))
+            .collect();
+        if edges.is_empty()
+            || !edges.iter().all(|&(x, y)| {
+                self.real_edge(x, y)
+                    && matches!(self.term(x), Some(TerminatorKind::SwitchInt { .. }))
+            })
+        {
+            return None;
+        }
+        Some(edges)
+    }
+
+    // The list is a conjunction in evaluation order. Several incoming
+    // edges that cannot be reduced to a single completed diamond need a
+    // disjunction. A suffix of that disjunction would be misleading.
+    pub(super) fn prerequisites(&self, mut split: Location) -> Option<Vec<Edge>> {
+        let mut choices = Vec::new();
+        while let Some(edge) = self.incoming_choice(split.block)? {
+            if choices.len() >= 4 || choices.contains(&edge) {
+                return None;
+            }
+            choices.push(edge);
+            split = edge.0;
+        }
+        choices.reverse();
+        Some(choices)
+    }
+
+    fn full_cue(&self, earlier: &[Edge], edge: Edge, cue: Cue) -> Option<Cue> {
+        if earlier.is_empty() {
+            return Some(cue);
+        }
+        if let Cue::Enum {
+            choice:
+                Choice::Tuple {
+                    first: Some((_, a, b)),
+                    ..
+                },
+            ..
+        } = &cue
+        {
+            if let &[(x, y)] = earlier {
+                if *a == format!("{x:?}") && *b == format!("{y:?}") {
+                    return Some(cue);
+                }
+            }
+        }
+        let mut terms = Vec::new();
+        for &(x, y) in earlier {
+            terms.push((format!("{x:?}"), format!("{y:?}"), self.cue(x, y)?));
+        }
+        terms.push((format!("{:?}", edge.0), format!("{:?}", edge.1), cue));
+        Some(Cue::All(terms))
+    }
+
+    // A single exit can also dominate the whole straight-line suffix.
+    // If the other outcome goes back to this same test without a
+    // second choice, the tested value is not a new condition on the
+    // suffix. Use HIR loop identity only to distinguish the suffix
+    // from operations inside the break expression.
+    fn loop_suffix(
+        &self,
+        loops: &[Span],
+        split: Location,
+        leg: Location,
+        at: Location,
+    ) -> Option<Cue> {
+        let test = self.mir.source_info(split).span;
+        let point = self.mir.source_info(at).span.source_callsite();
+        if test.is_dummy() || point.is_dummy() || test.from_expansion() {
+            return None;
+        }
+        let mut scopes = loops.iter().filter(|s| s.contains(test));
+        let scope = scopes.next()?;
+        if scopes.next().is_some() || scope.hi() > point.lo() {
+            return None;
+        }
+        let &[x, y] = self.next.get(&split)?.as_slice() else {
+            return None;
+        };
+        let repeat = if leg == x {
+            y
+        } else if leg == y {
+            x
+        } else {
+            return None;
+        };
+        let mut cursor = repeat;
+        let mut seen = BTreeSet::new();
+        while cursor != split {
+            if !seen.insert(cursor) {
+                return None;
+            }
+            let mut successors = self
+                .next
+                .get(&cursor)?
+                .iter()
+                .copied()
+                .filter(|&z| self.real_edge(cursor, z));
+            let next = successors.next()?;
+            if successors.next().is_some() {
+                return None;
+            }
+            cursor = next;
+        }
+        Some(Cue::LoopExit {
+            repeat: format!("{repeat:?}"),
+            operation: format!("{at:?}"),
+        })
+    }
+
+    pub(super) fn qualify_paths(&self, facts: &mut [Proven]) {
+        let mut prior = BTreeMap::new();
+        let mut wild = Wildcards::default();
+        if let Some(id) = self.mir.source.def_id().as_local() {
+            wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
+        }
+        for p in facts {
+            let Some((split, leg)) = p.arm else { continue };
+            let before = prior
+                .entry(split)
+                .or_insert_with(|| self.prerequisites(split));
+            let saved = p.cue.take();
+            let at = match p.domain.witness {
+                MarkWitness::Point(c) => origin(c),
+                MarkWitness::Edge(a, b) if a == split && b == leg => leg,
+                MarkWitness::Edge(a, _) => a,
+                _ => continue,
+            };
+            // A producer precedes its selected extraction, and a
+            // shared drop can follow several departure edges. In those
+            // cases qualify the proved extraction or exit, respectively.
+            let at = match &p.fact {
+                Fact::Handoff { delivery } => delivery
+                    .selector
+                    .map(|i| delivery.selection[i])
+                    .unwrap_or(at),
+                Fact::Result {
+                    via: ResultPath::Payload { .. },
+                    ..
+                } => p.delivery().unwrap_or(at),
+                Fact::End {
+                    link: Some(EndLink::Departure { .. }),
+                    ..
+                }
+                | Fact::CallerBoundary {
+                    boundary: Boundary::UnusedReturn { .. },
+                    ..
+                } => p.departure.unwrap_or(at),
+                Fact::Drop { .. } if self.branch(at).is_none() => p.departure.unwrap_or(at),
+                _ => at,
+            };
+            // Require the selected edge on this occurrence, even when
+            // an endpoint, transfer or cleanup rewrote the witness.
+            if !self.real_edge(split, leg)
+                || !(matches!(p.domain.witness,MarkWitness::Edge(a,b) if a==split && b==leg)
+                    || self.branch(at) == Some((split, leg)))
+            {
+                continue;
+            }
+            let Some(last) = saved else { continue };
+            if matches!(before,Some(v) if v.is_empty())
+                && matches!(last, Cue::Comparison { .. } | Cue::Boolean { .. })
+                && p.contrast.is_none()
+            {
+                if let Some(suffix) = self.loop_suffix(&wild.1, split, leg, at) {
+                    p.cue = Some(suffix);
+                    continue;
+                }
+            }
+            if !matches!(before,Some(v) if v.is_empty())
+                && matches!(
+                    last,
+                    Cue::Pattern {
+                        otherwise: true,
+                        ..
+                    }
+                )
+            {
+                let test = self.mir.source_info(split).span;
+                let point = self.mir.source_info(at).span;
+                // Identify an arm by the compiler's expression identity.
+                // The MIR itself still decides placement. Never infer
+                // a wildcard from a switch's 'otherwise' edge.
+                if !point.is_dummy()
+                    && !point.from_expansion()
+                    && !test.is_dummy()
+                    && wild
+                        .0
+                        .iter()
+                        .filter(|(m, a)| m.contains(test) && a.contains(point))
+                        .count()
+                        == 1
+                {
+                    p.cue = Some(Cue::Wildcard {
+                        operation: format!("{at:?}"),
+                    });
+                    continue;
+                }
+            }
+            p.cue = before
+                .as_ref()
+                .and_then(|edges| self.full_cue(edges, (split, leg), last));
+        }
+    }
+}
+
+// Binding occurrences in or-patterns can carry the same HIR
+// binding ID. Names do not select an alternative. Require the
+// actual projected read in the arm and a compiler binding span.
+// Never infer an ordinal from duplicated binding spans.
+#[derive(Default)]
+struct Forms {
+    bindings: Vec<Span>,
+    arms: Vec<(Span, Span, ArmLabel)>,
+    depth: usize,
+}
+impl<'v> Visitor<'v> for Forms {
+    fn visit_pat(&mut self, p: &'v rustc_hir::Pat<'v>) {
+        if self.depth != 0 && matches!(p.kind, PatKind::Binding(..)) {
+            self.bindings.push(p.span)
+        }
+        let inc = usize::from(matches!(p.kind, PatKind::Or(..)));
+        self.depth += inc;
+        intravisit::walk_pat(self, p);
+        self.depth -= inc;
+    }
+    fn visit_expr(&mut self, e: &'v Expr<'v>) {
+        match e.kind {
+            ExprKind::If(_, _, Some(last)) if !e.span.from_expansion() => {
+                self.arms.push((e.span, last.span, ArmLabel::Else))
+            }
+            ExprKind::Match(_, arms, MatchSource::Normal) if !e.span.from_expansion() => {
+                if let Some(last) = arms.last() {
+                    if last.guard.is_none()
+                        && matches!(last.pat.kind, PatKind::Wild)
+                        && arms
+                            .iter()
+                            .filter(|a| matches!(a.pat.kind, PatKind::Wild))
+                            .count()
+                            == 1
+                    {
+                        self.arms.push((e.span, last.body.span, ArmLabel::Wildcard))
+                    }
+                }
+            }
+            _ => (),
+        }
+        intravisit::walk_expr(self, e)
+    }
+}
+impl Compiler<'_, '_> {
+    fn forms(&self) -> Option<Forms> {
+        let mut v = Forms::default();
+        v.visit_body(
+            self.tcx
+                .hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?,
+        );
+        Some(v)
+    }
+    pub(super) fn or_binding(&self, at: Location) -> Option<String> {
+        let (target, r) = self.assignment(at)?;
+        match r {
+            Rvalue::Use(o) => {
+                self.passing(o)?;
+            }
+            Rvalue::Ref(_, _, q) => {
+                let loan = self.at_issue(at)?;
+                if loan.source.id != PlaceId::new(self.tcx, *q)
+                    || loan.receiver.as_ref() != self.named(*target).as_ref()
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        let span = self.mir.source_info(at).span;
+        if span.is_dummy()
+            || span.from_expansion()
+            || !self.forms()?.bindings.iter().any(|s| s.contains(span))
+        {
+            return None;
+        }
+        Some(format!("{at:?}"))
+    }
+    // Certify the complete disjunction, including guard failures.
+    // There is no privileged "last" switch when several edges enter
+    // the same arm. Name the source arm only when its expression is
+    // unambiguous and encompasses the actual MIR operation.
+    pub(super) fn completed_join(&self, at: Location) -> Option<Cue> {
+        // Non-dominating earlier writes can make a later, common
+        // replacement look like an alternative. Prove that the
+        // operation is reached from entry on *all* normal paths,
+        // then find its actual merge (not an imaginary predecessor).
+        if !self.reachable.contains(&at) || !self.entering_cuts(at.block)?.is_empty() {
+            return None;
+        }
+        let mut cursor = at;
+        for _ in 0..self.next.len() {
+            if cursor == START_BLOCK.start_location() {
+                return None;
+            }
+            let incoming: Vec<_> = self
+                .prev
+                .get(&cursor)?
+                .iter()
+                .copied()
+                .filter(|&x| self.reachable.contains(&x) && self.real_edge(x, cursor))
+                .collect();
+            if incoming.len() > 1 {
+                return Some(Cue::AfterJoin {
+                    target: format!("{at:?}"),
+                    join: format!("{cursor:?}"),
+                    incoming: incoming.into_iter().map(|x| format!("{x:?}")).collect(),
+                });
+            }
+            let &[prev] = incoming.as_slice() else {
+                return None;
+            };
+            if !self.only_return(prev, cursor) {
+                return None;
+            }
+            cursor = prev;
+        }
+        None
+    }
+    pub(super) fn path_union(&self, at: Location) -> Option<Cue> {
+        if !self.reachable.contains(&at) {
+            return None;
+        }
+        let cuts = self.entering_cuts(at.block)?;
+        if cuts.is_empty() {
+            return None;
+        }
+        let point = self.mir.source_info(at).span;
+        let mut arms = self.forms()?.arms.into_iter().filter(|(whole, part, _)| {
+            !point.is_dummy()
+                && !point.from_expansion()
+                && part.contains(point)
+                && cuts
+                    .iter()
+                    .all(|(split, _)| whole.contains(self.mir.source_info(*split).span))
+        });
+        let label = arms
+            .next()
+            .and_then(|(_, _, l)| arms.next().is_none().then_some(l));
+        let edges = cuts
+            .into_iter()
+            .map(|(a, b)| (format!("{a:?}"), format!("{b:?}")))
+            .collect();
+        Some(Cue::Frontier {
+            target: format!("{at:?}"),
+            edges,
+            label,
+        })
+    }
+}

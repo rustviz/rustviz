@@ -53,7 +53,22 @@ fn matches_effect(
     if b.parse().ok() != Some(d.body.def_index()) {
         return false;
     }
-    if let Fact::Parameter { dest, part: None } = p.fact() {
+    if let Fact::Parameter {
+        dest,
+        part: None,
+        wild,
+    } = p.fact()
+    {
+        if *wild && c["argument"].is_null() {
+            return c["stmt"] == format!("{b}#wild:{}", dest.id.local.as_u32())
+                && c["effect"].is_null()
+                && c["argument"].is_null()
+                && dest.id.projection.is_empty()
+                && *witness
+                    == MarkWitness::Point(Cut::Before(
+                        rustc_middle::mir::START_BLOCK.start_location(),
+                    ));
+        }
         return c["argument"] == json!(dest.id);
     }
     let xy = |l: Location| json!([l.block.as_u32(), l.statement_index]);
@@ -66,15 +81,53 @@ fn matches_effect(
     if occ["at"] != xy(at) {
         return false;
     }
-    if let Fact::Drop { exit, decision, .. } = p.fact() {
+    if let Fact::Drop {
+        exit,
+        decision,
+        leg,
+        ..
+    } = p.fact()
+    {
         let entry = match decision {
-            DropDecision::Unwind { cleanup } => Some(cleanup.entry),
-            _ => None,
+            DropDecision::Unwind { cleanup }
+            | DropDecision::Runtime {
+                cleanup: Some(cleanup),
+                ..
+            } if leg.is_none() => Some(cleanup.entry),
+            _ => *leg,
         };
         if occ["exit"] != json!(exit) || occ["successor"] != json!(entry) {
             return false;
         }
+    } else if let Fact::End {
+        link: Some(EndLink::Departure { exit }),
+        ..
+    }
+    | Fact::CallerBoundary {
+        boundary: Boundary::UnusedReturn { exit },
+        ..
+    } = p.fact()
+    {
+        if json!(exit) != occ["exit"]
+            || p.route().first().copied().map(xy) != Some(occ["exit"].clone())
+            || p.route().last() != Some(&at)
+        {
+            return false;
+        }
     } else if !occ["exit"].is_null() {
+        return false;
+    }
+    // An unused co-holder is an additional obligation, distinct
+    // from the release even when they have identical effect tokens.
+    if let Fact::End {
+        link: Some(EndLink::Unused { holder, .. }),
+        ..
+    } = p.fact()
+    {
+        if c["why"] != "unused co-holder" || c["from"] != holder.name || c["var"] != holder.name {
+            return false;
+        }
+    } else if c["why"] == "unused co-holder" {
         return false;
     }
     if c["rule"] == "CENSUS.RESULT" {
@@ -123,6 +176,7 @@ fn matches_effect(
             Fact::Parameter {
                 dest,
                 part: Some(_),
+                ..
             },
         ) => slot["Place"] == json!(dest.id),
         (
@@ -147,8 +201,8 @@ fn matches_effect(
                 }
         }
         (Some("Borrow"), Fact::Reserve { loan, .. } | Fact::Borrow { loan, .. })
-        | (Some("BorrowEnd"), Fact::End { loan, .. }) => {
-            if matches!(p.fact(), Fact::End { .. })
+        | (Some("BorrowEnd"), Fact::End { loan, .. } | Fact::Duration { loan, .. }) => {
+            if matches!(p.fact(), Fact::End { .. } | Fact::Duration { .. })
                 && !matches!(*witness,MarkWitness::Edge(_,z) if xy(z)==occ["successor"])
             {
                 return false;
@@ -213,13 +267,97 @@ fn matches_effect(
 // separately, conservatively: an actual delivery must name *both*
 // endpoints and the precise read or producing call, including staging.
 // Do not give credit for a source-only fact or a generic store.
-fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Proven) -> bool {
+pub(super) fn delivered(
+    t: &crate::facts::draw_model::transfers::Transfer,
+    p: &verify::Proven,
+) -> bool {
     use rustc_middle::mir::RETURN_PLACE;
     let pr = &t.proof;
     // A return directly from a selected arm has an exact proof on
     // its own read. A joined store with multiple definitions needs
     // separate evidence for which definition reached it.
-    if t.alternative {
+    // A call returning into a temporary which then becomes a
+    // component of an alternative return has *two* relevant cuts.
+    // Bind the producer and its sole consumer, including the arm.
+    if let Fact::Handoff { delivery } = p.fact() {
+        return check_delivery(t, p, delivery);
+    }
+    // A direct, selected move or copy is already stated on its
+    // arrow. Reconstruct the same certificate from that fact instead
+    // of adding a second source mark. It cannot cover a receipt.
+    if t.source_side && t.alternative && p.route().len() == 1 && p.cue().is_some() {
+        let direct = match p.fact() {
+            Fact::Move {
+                source,
+                to: Destination::Place(dest),
+                operand,
+            } => Some((source, dest, *operand, Pass::Move)),
+            Fact::Copy {
+                source,
+                to: Destination::Place(dest),
+                operand,
+            } => Some((source, dest, *operand, Pass::Copy)),
+            _ => None,
+        };
+        if let Some((source, dest, i, mode)) = direct {
+            if dest.components.is_empty()
+                && check_delivery(
+                    t,
+                    p,
+                    &Delivery {
+                        or_pattern: None,
+                        reborrow: None,
+                        binding_read: None,
+                        same_arm: false,
+                        origin: ItemOrigin::Binding {
+                            place: source.clone(),
+                            mode,
+                        },
+                        mode,
+                        destination: Recipient::Binding {
+                            root: dest.id.clone(),
+                            dest: dest.clone(),
+                        },
+                        selector: None,
+                        parcel: None,
+                        extracted: false,
+                        selection: vec![],
+                        components: vec![],
+                        definitions: vec![],
+                        source_side: true,
+                        read: p.route()[0],
+                        receipt: false,
+                        operand: Some(i),
+                        input: Some(source.id.clone()),
+                    },
+                )
+            {
+                return true;
+            }
+        }
+    }
+    let staged_arm = matches!(
+        p.fact(),
+        Fact::Result {
+            via: ResultPath::Staged { .. },
+            ..
+        }
+    ) && t.returned
+        && t.how == "return"
+        && t.alternative
+        && !t.pattern_alternative
+        && p.arm().is_some()
+        && p.cue().is_some()
+        && pr.selected_by.is_none();
+    let branch_output = matches!(p.fact(), Fact::Output { .. })
+        && t.returned
+        && t.how == "return"
+        && t.alternative
+        && !t.pattern_alternative
+        && p.arm().is_some()
+        && p.cue().is_some()
+        && pr.selected_by.is_none();
+    if t.alternative && !staged_arm && !branch_output {
         let Some((source, slot)) = (match p.fact() {
             Fact::Move {
                 source,
@@ -311,6 +449,107 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
             && pr.definitions.is_empty()
     };
     match p.fact() {
+        Fact::Store {
+            dest,
+            origin:
+                Some(StoreOrigin::Element {
+                    read,
+                    operand,
+                    literal: true,
+                    ..
+                }),
+            ..
+        } => {
+            !t.source_side
+                && !t.returned
+                && constant(*operand, *read)
+                && p.route().contains(read)
+                && place(dest)
+        }
+        Fact::Store {
+            dest,
+            stored: Some(s),
+            origin,
+            ..
+        } => {
+            // The store is a different operation from delivery on
+            // the arrow. Require the value read by *this* installation.
+            if t.source_side
+                || t.staged
+                || t.returned
+                || t.alternative
+                || pr.selected_by.is_some()
+                || pr.argument.is_some()
+                || !place(dest)
+                || pr.read != Some(s.read)
+                || !(at == s.read
+                    || matches!(origin,Some(StoreOrigin::Element{read,..}) if *read==s.read && p.route().contains(read)))
+                || pr.operand != s.operand
+                || pr.source.as_ref() != Some(&s.input)
+                || pr.definitions != s.definitions
+                || pr.selected.as_ref().is_some_and(|q| match &s.source {
+                    Supply::Payload { selected, .. } => q != selected,
+                    _ => q != &s.input,
+                })
+            {
+                return false;
+            }
+            let producer = match &s.source {
+                Supply::Produced { at, .. } => Some(*at),
+                Supply::Selection(proof) => Some(proof.call),
+                Supply::Payload { call, .. } => Some(*call),
+                _ => None,
+            };
+            let mode = match (&s.source, &s.mode) {
+                (Supply::Payload { iterator: true, .. }, _) if dest.ty == Category::SharedRef => {
+                    "shared"
+                }
+                (Supply::Payload { iterator: true, .. }, _) if dest.ty == Category::MutRef => "mut",
+                (_, Pass::Copy | Pass::ByValue) => "copy",
+                (_, Pass::Move) => "move",
+            };
+            t.how == mode && pr.producer == producer
+        }
+        Fact::MacroInput {
+            loan,
+            passed,
+            purpose,
+            arg,
+            ..
+        } => {
+            let Some((&call, stages)) = p.route().split_last() else {
+                return false;
+            };
+            let Some(issue) = stages.first() else {
+                return false;
+            };
+            if !whole
+                || t.alternative
+                || pr.store.is_some()
+                || pr.producer.is_some()
+                || pr.argument != Some(*arg)
+                || pr.selected_by.is_some()
+                || call != at
+                || format!("{issue:?}") != loan.issue
+            {
+                return false;
+            }
+            if *purpose == MacroUse::Failure {
+                t.how == "shared"
+                    && pr.read == Some(*issue)
+                    && pr.source.as_ref() == Some(&loan.source.id)
+                    && pr.selected == pr.source
+                    && pr.definitions.is_empty()
+                    && pr.operand == Some(0)
+            } else {
+                t.how == "argument"
+                    && pr.read == Some(at)
+                    && pr.source.as_ref() == Some(passed)
+                    && pr.operand.is_none()
+                    && pr.selected.is_none()
+                    && pr.definitions.iter().eq(stages.iter().rev())
+            }
+        }
         Fact::Constant { dest, operand } => {
             t.how == "return"
                 && t.returned
@@ -350,6 +589,47 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
                 && pr.definitions.is_empty()
                 && place(dest)
         }
+        Fact::Output {
+            source,
+            dest,
+            slot,
+            operation,
+            steps,
+            ..
+        } => {
+            t.how == "return"
+                && t.returned
+                && !t.source_side
+                && pr.read == Some(at)
+                && pr.operand == *slot
+                && pr.argument.is_none()
+                && pr.selected_by.is_none()
+                && pr.producer.is_none()
+                && pr.source.as_ref() == Some(&source.id)
+                && pr.selected.as_ref() == operation.is_none().then_some(&source.id)
+                && pr.definitions == *steps
+                && dest.id.local == RETURN_PLACE
+                && place(dest)
+        }
+        Fact::StaticCopy {
+            dest,
+            source,
+            address,
+            ..
+        } => {
+            t.source_side
+                && !t.alternative
+                && t.how == "copy"
+                && pr.read == Some(at)
+                && pr.operand == Some(0)
+                && pr.argument.is_none()
+                && pr.source.as_ref() == Some(source)
+                && pr.selected.as_ref() == Some(source)
+                && pr.producer.is_none()
+                && pr.definitions.is_empty()
+                && p.route() == [*address, at]
+                && place(dest)
+        }
         Fact::Store {
             dest,
             origin:
@@ -358,7 +638,8 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
                 }),
             ..
         } => {
-            t.how == "copy"
+            !t.source_side
+                && t.how == "copy"
                 && pr.read == Some(at)
                 && pr.operand.is_none_or(|i| i == 0)
                 && pr.argument.is_none()
@@ -387,6 +668,7 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
                     form,
                     arity,
                     constants: true,
+                    ..
                 }),
             ..
         } => {
@@ -453,6 +735,82 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
         }
         Fact::Result {
             dest,
+            via:
+                ResultPath::Staged {
+                    operand,
+                    source,
+                    field,
+                    ..
+                },
+            ..
+        } if staged_arm => {
+            field.is_none()
+                && pr.producer == Some(at)
+                && pr.definitions == [at]
+                && pr.source.as_ref() == Some(source)
+                && pr.selected == pr.source
+                && pr.read == pr.final_at
+                && pr.argument.is_none()
+                && pr.operand == Some(*operand)
+                && p.route().len() == 2
+                && p.route()[0] == at
+                && dest.id.local == RETURN_PLACE
+                && place(dest)
+        }
+        Fact::Result {
+            dest,
+            via:
+                ResultPath::Staged {
+                    source,
+                    field: Some(c),
+                    ..
+                },
+            ..
+        } if !whole => {
+            use crate::facts::value_flow::ReturnPart as R;
+            !t.alternative
+                && t.staged
+                && t.how == "receipt"
+                && dest.components.is_empty()
+                && pr.producer == Some(at)
+                && pr.store.as_ref() == Some(&dest.id)
+                && pr.read.is_none()
+                && pr.source.is_none()
+                && pr.selected.as_ref() == Some(source)
+                && pr.definitions.is_empty()
+                && pr.selected_by.is_none()
+                && pr.operand.is_none()
+                && pr.argument.is_none()
+                && p.route().len() == 2
+                && p.route()[0] == at
+                && match (c, pr.destination_component.as_slice()) {
+                    (Component::Tuple(i), [R::Tuple(j)]) => i == j,
+                    (Component::Field { index, field, adt }, [R::Field(i, t, f)]) => {
+                        index == i && adt == t && field == f
+                    }
+                    _ => false,
+                }
+        }
+        Fact::Result {
+            dest,
+            via: ResultPath::Selection(s),
+            ..
+        } if s.reborrow && t.returned => {
+            t.how == "return"
+                && dest.id.local == RETURN_PLACE
+                && place(dest)
+                && pr.producer.is_none()
+                && pr.read == Some(s.store)
+                && pr.argument.is_none()
+                && pr.operand.is_none()
+                && pr.source.as_ref() == Some(&s.final_input)
+                && pr.selected.is_none()
+                && pr.selected_by.is_none()
+                && pr.definitions.is_empty()
+                && at == s.call
+        }
+        Fact::Result {
+            dest,
             via: ResultPath::Selection(s),
             ..
         } if t.how == "copy" && !s.reborrow => {
@@ -486,6 +844,10 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
                 && (*packed, *reborrow, *builder) == (f.packed, f.reborrow, f.builder)
                 && pr.definitions == [f.reborrow, f.packed, *issue]
         }
+        Fact::Result {
+            via: ResultPath::Portion { .. },
+            ..
+        } => false,
         Fact::Result { dest, .. } => {
             pr.producer == Some(at)
                 && place(dest)
@@ -595,6 +957,7 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
             let mode = match loan.kind {
                 LoanKind::Shared => "shared",
                 LoanKind::Mutable => "mut",
+                LoanKind::Unique => return false,
             };
             (t.how == mode || t.how == "return" && *to == Some(Destination::Return))
                 && pr.read == Some(at)
@@ -608,10 +971,16 @@ fn delivered(t: &crate::facts::draw_model::transfers::Transfer, p: &verify::Prov
     }
 }
 
-pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]) -> Value {
+pub(super) fn required(
+    tcx: TyCtxt<'_>,
+    log: &svg::Audit,
+    contract: &Value,
+    bodies: &[SingleBody],
+) -> Value {
     let Some(rows) = contract["census"].as_array() else {
         return Value::Null;
     };
+    let classes = classify::Classes::collect(tcx, bodies);
     let mut issues = BTreeMap::new();
     for c in rows {
         if c["effect"]["role"] != "Borrow" {
@@ -632,8 +1001,43 @@ pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]
     let mut out = vec![];
     let mut index = BTreeMap::<_, Vec<_>>::new();
     let mut result_arrows = BTreeMap::new();
+    let ids: BTreeMap<_, _> = bodies
+        .iter()
+        .map(|b| (b.function.body.index.as_u32(), b))
+        .collect();
     for (i, p) in log.printed.iter().enumerate() {
-        if let (MarkRef::Arrow(a), Fact::Result { .. }) = (&p.domain().mark, p.fact()) {
+        if let Fact::Result {
+            via:
+                ResultPath::Portion {
+                    arrow,
+                    call,
+                    source,
+                    ..
+                },
+            ..
+        } = p.fact()
+        {
+            let body = p.domain().body.def_index();
+            let matches = ids
+                .get(&body)
+                .and_then(|b| b.model.arrow_records.get(*arrow as usize))
+                .is_some_and(|r| {
+                    r.body.def_index() == body
+                        && r.effect.is_none()
+                        && r.call_result
+                            .as_ref()
+                            .is_some_and(|org| org.at == *call && org.place == source.id)
+                        && r.at.is_some_and(|at| {
+                            p.domain().witness == MarkWitness::Point(Cut::At(at))
+                                && matches!(&p.domain().mark,MarkRef::Operand(x) if *x==at)
+                                || p.domain().witness == MarkWitness::Point(Cut::At(at))
+                                    && matches!(&p.domain().mark,MarkRef::Arrow(a) if a.0==*arrow)
+                        })
+                });
+            if matches {
+                result_arrows.insert((u64::from(body), u64::from(*arrow)), i);
+            }
+        } else if let (MarkRef::Arrow(a), Fact::Result { .. }) = (&p.domain().mark, p.fact()) {
             result_arrows.insert((u64::from(p.domain().body.def_index()), u64::from(a.0)), i);
         }
         let d = p.domain();
@@ -682,7 +1086,9 @@ pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]
             _ => continue,
         }
         let at = &c["effect"]["occurrence"]["at"];
-        let key = if c["argument"].is_null() {
+        let key = if c["argument"].is_null()
+            && !c["stmt"].as_str().is_some_and(|s| s.contains("#wild:"))
+        {
             at[0].as_u64().zip(at[1].as_u64())
         } else {
             Some((0, 0))
@@ -694,15 +1100,56 @@ pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]
             .and_then(|key| result_arrows.get(&key))
             .map(|&i| (i, 0))
             .filter(|id| c["rule"] == "CENSUS.RESULT" && !used.contains(id));
+        let role = classes.role(c);
+        // The contract can replace a folded transport with an
+        // unplaced try read. Recover its original *typed* identity
+        // only when the transfer ledger and the independent delivery
+        // proof on a concrete return agree on the full effect.
+        let recovery = if c["stmt"].is_null() {
+            restored_read(c, log, &ids)
+        } else {
+            None
+        };
+        let original;
+        let checked = if let Some(tag) = &recovery {
+            original = {
+                let mut row = c.clone();
+                row["stmt"] = json!(tag);
+                row
+            };
+            &original
+        } else {
+            c
+        };
         let id = key
             .and_then(|k| index.get(&k))
             .into_iter()
             .flatten()
             .find_map(|(i,j,w)| {
                 let p=&log.printed[*i];
+                if let Fact::Relay{mode:RelayMode::Compared{consumer,selected,..}|
+                    RelayMode::Tested{consumer,selected,..}|RelayMode::Invoked{consumer,selected,..},..}=p.fact(){
+                    // Multiple consumers can share the same Init token.
+                    // Bind each read back to its own selected result
+                    // place, call cut and physical input occurrence.
+                    let MarkWitness::Edge(call,_)=*w else{return None};
+                    let at=p.delivery()?;
+                    let b=ids.get(&p.domain().body.def_index())?;
+                    if *consumer!=format!("{at:?}") || p.route().first()!=Some(&call) ||
+                        !b.model.arrow_records.iter().any(|r|r.body==b.model.body_id && r.consumer==Some(at) &&
+                            r.call_result.as_ref().is_some_and(|q|q.at==call && q.place==*selected) &&
+                            r.effect.as_ref().is_some_and(|e|e.body==r.body && e.occurrence.at==call &&
+                                matches!(e.slot,crate::facts::draw_model::EffectSlot::Result))){
+                        return None
+                    }
+                }
+                if c["effect"]["role"]=="Borrow" && (role=="Reservation")!=matches!(p.fact(),Fact::Reserve{..}){return None}
                 let second=matches!(p.fact(),Fact::End{secondary:Some(s),..} if
                     c["effect"]["role"]=="BorrowEnd" && c["effect"]["slot"]["Loan"]["loan"]==json!(s.slot));
-                let member=if second{1}else if *j<members(&p.domain().witness).len(){*j}else{
+                // Wildcards have two independent claims. Entry supplies
+                // the numbered argument. Its HIR pattern binds no name.
+                let member=if role=="WildcardParameter" && matches!(p.fact(),Fact::Parameter{wild:true,..}){1}
+                    else if second{1}else if *j<members(&p.domain().witness).len(){*j}else{
                     match p.fact(){
                         Fact::Result{..} if c["rule"]=="CENSUS.RESULT" && c["disposition"]=="not_drawn:call_to_call"
                             && arrow.is_null()=>*j,
@@ -712,22 +1159,27 @@ pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]
                         _=>return None,
                     }
                 };
-                (!used.contains(&(*i,member)) && matches_effect(c,p,w,&issues)).then_some((*i,member))
+                (!used.contains(&(*i,member)) && matches_effect(checked,p,w,&issues)).then_some((*i,member))
             }).or(projected);
         if let Some(i) = id {
             used.insert(i);
         }
         let member = id.map(|(_, j)| j);
         let id = id.map(|(i, _)| i);
-        out.push(json!({"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":if c["rule"]=="CENSUS.RESULT"{json!("Result")}else if c["argument"].is_null(){c["effect"]["role"].clone()}else{json!("Parameter")},
+        out.push(json!({"restored_read":recovery,"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":role,"effect":c["effect"],"c1":classes.c1(c),
             "source_only":id.is_some_and(|i|matches!(log.printed[i].fact(),Fact::Move{to:Destination::Unspecified,..}|Fact::Copy{to:Destination::Unspecified,..})),
             "roles":c["roles"],"disposition":c["disposition"],"proof":id}));
     }
     let mut used = BTreeSet::new();
-    let ids: BTreeMap<_, _> = bodies
-        .iter()
-        .map(|b| (b.function.body.index.as_u32(), b))
-        .collect();
+
+    // Success reads and argument arrivals have separate statement
+    // identities even when both records belong to one drawn arrow.
+    let mut successes = BTreeMap::new();
+    for (i, p) in log.printed.iter().enumerate() {
+        if let Some(token) = success_stmt(p, &ids) {
+            successes.insert(token, i);
+        }
+    }
     let mut deliveries = BTreeMap::<_, Vec<usize>>::new();
     for (i, p) in log.printed.iter().enumerate() {
         if let Some(at) = p.delivery() {
@@ -775,6 +1227,10 @@ pub(super) fn required(log: &svg::Audit, contract: &Value, bodies: &[SingleBody]
                     && delivered(t, p))
                 .then_some((i, member))
             })
+        });
+        let proof = proof.or_else(|| {
+            let i = *successes.get(stmt.as_str()?)?;
+            (!used.contains(&(i, None))).then_some((i, None))
         });
         if let Some(id) = proof {
             used.insert(id);
@@ -910,4 +1366,443 @@ pub(super) fn cohorts(tcx: TyCtxt<'_>, facts: &CrateFacts) -> BTreeSet<&'static 
         tags.0.insert("other");
     }
     tags.0
+}
+
+// Full equality with a native read and installation. In particular,
+// selected is not always source, the final store can be projected,
+// and a reference is not a copy of its referent.
+fn check_delivery(
+    t: &crate::facts::draw_model::transfers::Transfer,
+    p: &verify::Proven,
+    d: &Delivery,
+) -> bool {
+    use crate::facts::value_flow::ReturnPart as R;
+    use rustc_middle::mir::RETURN_PLACE;
+    let pr = &t.proof;
+    if matches!(d.parcel, Some(Parcel::Success { .. })) {
+        return false;
+    }
+    let selected = !d.selection.is_empty();
+    let witness = if d.source_side || d.receipt {
+        d.read
+    } else {
+        let Some(at) = p.delivery() else { return false };
+        at
+    };
+    let target = d
+        .selector
+        .and_then(|i| d.selection.get(i).copied())
+        .unwrap_or(witness);
+    let common = !selected
+        && (d.read == witness || d.same_arm)
+        && !d.source_side
+        && !d.receipt
+        && matches!(p.cue(),Some(Cue::AfterJoin{target:x,incoming,..}) if incoming.len()>1 && *x==format!("{target:?}"));
+    let union = common
+        || matches!(p.cue(),Some(Cue::Frontier{target:x,edges,..}) if !edges.is_empty() && *x==format!("{target:?}"));
+    if (t.alternative || selected)
+        && ((p.arm().is_none() && !union)
+            || p.cue().is_none()
+            || t.pattern_alternative && d.or_pattern.as_deref() != Some(&format!("{target:?}"))
+            || pr.final_at != Some(d.read)
+                && !(d.source_side || d.receipt || selected || d.same_arm))
+    {
+        return false;
+    }
+    let select_vector = matches!(d.parcel, Some(Parcel::Vector { .. }))
+        && selected
+        && d.selection.len() == 1
+        && p.route().iter().rev().nth(1) == d.selection.first();
+    let extracted_product = d.extracted
+        && !d.components.is_empty()
+        && d.selector == Some(0)
+        && !d.source_side
+        && !d.receipt
+        && matches!(d.selection.as_slice(),[pack,start] if *start==d.read &&
+            p.route().ends_with(&[*start,*pack,witness]));
+    let selected_product = extracted_product
+        || selected
+            && d.selection.len() == 1
+            && !d.components.is_empty()
+            && !d.extracted
+            && d.selector == Some(0)
+            && !d.receipt
+            && !d.source_side
+            && p.route().iter().rev().nth(1) == d.selection.first()
+            && p.route()
+                .iter()
+                .skip_while(|&&x| x != d.read)
+                .any(|x| d.selection.first() == Some(x));
+    if d.selector.is_some() != selected
+        || selected
+            && ((!select_vector && !selected_product && d.selection != d.definitions)
+                || d.selector
+                    .is_none_or(|i| i >= d.selection.len() || !p.route().contains(&d.selection[i])))
+    {
+        return false;
+    }
+    if let Some(Parcel::Vector {
+        unique: Some(def),
+        outer,
+        pack,
+        ..
+    }) = &d.parcel
+    {
+        let Some([call]) = pr.selected_by.as_deref() else {
+            return false;
+        };
+        let Recipient::Binding { dest, .. } = &d.destination else {
+            return false;
+        };
+        if selected
+            || d.source_side
+            || t.alternative
+            || format!("{call:?}") != *def
+            || p.route().iter().rev().nth(1 + usize::from(pack.is_some())) != Some(call)
+            || pack.as_ref().is_some_and(|step| {
+                outer.len() != 1
+                    || p.route()
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .is_none_or(|a| format!("{a:?}") != *step)
+            })
+            || !dest.components.iter().eq(outer.iter().chain(&d.components))
+        {
+            return false;
+        }
+    } else if pr.selected_by.as_ref() != selected.then_some(&d.selection) {
+        return false;
+    }
+    if d.source_side != t.source_side
+        || d.input != pr.source
+        || d.operand != pr.operand
+        || d.definitions != pr.definitions
+        || !d.receipt && pr.read != Some(d.read)
+        || d.receipt && pr.read.is_some()
+        || d.components.len() != pr.destination_component.len()
+        || p.delivery() != pr.final_at
+    {
+        return false;
+    }
+    let Some(last) = p.delivery() else {
+        return false;
+    };
+    let at = if d.source_side || d.receipt {
+        d.read
+    } else {
+        last
+    };
+    if !matches!(p.domain().witness,MarkWitness::Point(Cut::At(a)|Cut::AfterNormal(a)) if a==at)
+        || !p.route().contains(&d.read)
+    {
+        return false;
+    }
+    if !d
+        .components
+        .iter()
+        .zip(&pr.destination_component)
+        .all(|(c, r)| match (c, r) {
+            (Component::Tuple(i), R::Tuple(j))
+            | (Component::Array { index: i, .. }, R::Array(j)) => i == j,
+            (
+                Component::Variant {
+                    variant_name,
+                    index,
+                    arity,
+                    ..
+                },
+                R::Variant(v, i, n),
+            ) => variant_name == v && i == index && n == arity,
+            (Component::Field { index, field, adt }, R::Field(i, t, f)) => {
+                index == i && field == f && adt == t
+            }
+            _ => false,
+        })
+    {
+        return false;
+    }
+    let (selected, producer) = match &d.parcel {
+        Some(Parcel::Calculation { input_slot, .. }) => {
+            if !t.returned
+                || d.read != last
+                || d.source_side
+                || d.receipt
+                || *input_slot > 1
+                || d.definitions.is_empty()
+                || !matches!(&d.origin,ItemOrigin::Binding{place,mode:Pass::Copy}
+                    if d.input.as_ref()==Some(&place.id))
+            {
+                return false;
+            }
+            (None, None)
+        }
+        Some(Parcel::TemporaryLoan { producer }) => {
+            if d.source_side
+                || d.receipt
+                || d.definitions.is_empty()
+                || !matches!(p.route().first(),Some(at) if format!("{at:?}")==*producer)
+                || !matches!(&d.origin,ItemOrigin::Borrow{producer:Some(call),issue,..} if call==producer && d.definitions.contains(issue))
+            {
+                return false;
+            }
+            (None, None)
+        }
+        Some(Parcel::ReturnBorrow { producer, via }) => {
+            if !t.returned
+                || d.read != last
+                || d.source_side
+                || d.receipt
+                || via.is_empty()
+                || !p
+                    .route()
+                    .iter()
+                    .copied()
+                    .eq(via.iter().rev().copied().chain([last]))
+                || producer
+                    .as_ref()
+                    .is_some_and(|x| via.last().map(|y| format!("{y:?}")).as_ref() != Some(x))
+                || !matches!(&d.origin,ItemOrigin::Borrow{producer:call,issue,..} if call==producer && *issue==last)
+            {
+                return false;
+            }
+            (None, None)
+        }
+        Some(Parcel::Carried { from, producer, .. }) => {
+            if t.how != "carried"
+                || d.mode != Pass::Move
+                || pr.producer.map(|x| format!("{x:?}")) != *producer
+            {
+                return false;
+            }
+            (Some(from), pr.producer)
+        }
+        Some(Parcel::Contents { issue, via }) => {
+            if t.how != "holds"
+                || d.input.as_ref() != Some(&issue.source.id)
+                || via.is_empty()
+                || !p.route().iter().rev().skip(1).eq(via)
+            {
+                return false;
+            }
+            (None, None)
+        }
+        _ => match &d.origin {
+            ItemOrigin::Projection { part, producer, .. } => (
+                Some(&part.id),
+                (!selected || select_vector || selected_product).then_some(*producer),
+            ),
+            ItemOrigin::Binding { place, .. } => (Some(&place.id), None),
+            ItemOrigin::Borrow {
+                source, producer, ..
+            } => {
+                let call = d
+                    .definitions
+                    .last()
+                    .copied()
+                    .filter(|x| Some(format!("{x:?}")) == *producer);
+                if call.is_some() != producer.is_some() {
+                    return false;
+                }
+                (
+                    d.source_side.then_some(&source.id),
+                    call.filter(|_| !selected || select_vector || selected_product),
+                )
+            }
+            ItemOrigin::Call { producer, slot, .. } => (
+                Some(slot),
+                (!selected || select_vector || selected_product).then_some(*producer),
+            ),
+            _ => (None, None),
+        },
+    };
+    if pr.selected.as_ref() != selected || pr.producer != producer {
+        return false;
+    }
+    let returning = match &d.destination {
+        Recipient::Binding { root, .. } => {
+            if pr.store.as_ref() != Some(root) || pr.argument.is_some() {
+                return false;
+            }
+            // A vector element is installed into the vector.
+            // The vector, not the element, goes to the caller.
+            if root.local == RETURN_PLACE && matches!(d.parcel, Some(Parcel::Vector { .. })) {
+                if d.source_side
+                    || d.receipt
+                    || !matches!(d.components.first(), Some(Component::Array { .. }))
+                {
+                    return false;
+                }
+                false
+            } else {
+                root.local == RETURN_PLACE
+            }
+        }
+        Recipient::Argument { slot, .. } => {
+            if pr.argument != Some(*slot) || pr.store.is_some() {
+                return false;
+            }
+            false
+        }
+    };
+    if t.returned != returning {
+        return false;
+    }
+    let mode = match (&d.origin, &d.destination, d.mode) {
+        _ if matches!(d.parcel, Some(Parcel::YieldCopy)) => {
+            if d.read != last
+                || d.source_side
+                || d.receipt
+                || d.mode != Pass::Copy
+                || !matches!(&d.origin,ItemOrigin::Projection{producer,part,..}
+                    if p.route()==[*producer,last] && d.input.as_ref()==Some(&part.id))
+            {
+                return false;
+            }
+            "shared"
+        }
+        _ if matches!(d.parcel, Some(Parcel::YieldLoan { .. })) => {
+            if d.read != last
+                || d.source_side
+                || d.receipt
+                || !matches!(&d.origin,
+                ItemOrigin::Projection{producer,part,..} if p.route()==[*producer,last] && d.input.as_ref()==Some(&part.id))
+            {
+                return false;
+            }
+            if matches!(
+                d.parcel,
+                Some(Parcel::YieldLoan {
+                    kind: LoanKind::Mutable,
+                    ..
+                })
+            ) {
+                "mut"
+            } else {
+                "shared"
+            }
+        }
+        _ if matches!(d.parcel, Some(Parcel::Constant { .. })) => "constant",
+        _ if matches!(d.parcel, Some(Parcel::Contents { .. })) => "holds",
+        _ if matches!(d.parcel, Some(Parcel::Carried { .. })) => "carried",
+        _ if d.receipt && !returning => "receipt",
+        _ if returning && !d.source_side => "return",
+        (_, Recipient::Argument { .. }, _) if !d.source_side => "argument",
+        (
+            ItemOrigin::Borrow {
+                kind: LoanKind::Shared,
+                ..
+            },
+            _,
+            _,
+        ) if d.source_side => "shared",
+        (
+            ItemOrigin::Borrow {
+                kind: LoanKind::Mutable,
+                ..
+            },
+            _,
+            _,
+        ) if d.source_side => "mut",
+        (_, _, Pass::Move) => "move",
+        (_, _, Pass::Copy | Pass::ByValue) => "copy",
+    };
+    let staged =
+        d.read != last && ((d.source_side && !returning && pr.argument.is_none()) || d.receipt);
+    t.staged == (staged || d.binding_read.is_some()) && t.how == mode
+}
+
+fn success_stmt(p: &verify::Proven, ids: &BTreeMap<u32, &SingleBody>) -> Option<String> {
+    use crate::facts::draw_model::{sites, Arrow, EffectKind, EffectSlot};
+    let Fact::Handoff { delivery: d } = p.fact() else {
+        return None;
+    };
+    let Parcel::Success {
+        arrow,
+        local,
+        arrival,
+    } = d.parcel.as_ref()?
+    else {
+        return None;
+    };
+    let id = p.domain().body.def_index();
+    let b = ids.get(&id)?;
+    let r = b.model.arrow_records.get(*arrow)?;
+    let effect = r.effect.as_ref()?;
+    let at = r.at?;
+    if effect.occurrence.at != at
+        || r.body.def_index() != id
+        || effect.body != r.body
+        || r.source_place.as_ref() != Some(local)
+        || d.input.as_ref() != Some(local)
+        || !p.route().contains(&d.read)
+        || !matches!(
+            (effect.role, d.mode),
+            (EffectKind::Copy, Pass::Copy) | (EffectKind::Move, Pass::Move)
+        )
+        || !matches!(p.domain().witness,MarkWitness::Point(Cut::At(a)) if a==at)
+    {
+        return None;
+    }
+    match (&r.arrow, &d.destination) {
+        (Arrow::Return { .. }, Recipient::Binding { root, .. })
+            if root.local == rustc_middle::mir::RETURN_PLACE =>
+        {
+            ()
+        }
+        (Arrow::Copy { to, .. } | Arrow::Move { to, .. }, Recipient::Argument { .. })
+            if to.call_at() == p.delivery() =>
+        {
+            ()
+        }
+        _ => return None,
+    }
+    match (&effect.slot, arrival) {
+        (EffectSlot::Place(x), None) if d.source_side && d.read == at && x == local => (),
+        (EffectSlot::Operand(i), Some(n))
+            if !d.source_side
+                && Some(at) == p.delivery()
+                && matches!(d.destination,Recipient::Argument{slot,..} if slot==*i)
+                && *n == format!("{:?}", effect.occurrence.successor?) =>
+        {
+            ()
+        }
+        _ => return None,
+    }
+    Some(sites::try_stmt(id, effect))
+}
+
+fn restored_read(c: &Value, log: &svg::Audit, ids: &BTreeMap<u32, &SingleBody>) -> Option<String> {
+    use crate::facts::draw_model::{sites, EffectKind, EffectSlot};
+    let tag = c["original_stmt"].as_str()?;
+    let id = tag.split_once('#')?.0.parse::<u32>().ok()?;
+    let b = ids.get(&id)?;
+    if c["rule"] != "CENSUS.TRANSFER"
+        || c["fn_line"] != b.fn_line
+        || c["disposition"] != "folded:try"
+    {
+        return None;
+    }
+    let mut matches = b.model.transfer_inventory.iter().filter(|t| {
+        t.runs
+            && t.id.body.def_index() == id
+            && sites::effect_stmt(&t.id) == tag
+            && c["effect"] == json!(t.id)
+    });
+    let e = &matches.next()?.id;
+    let EffectSlot::Place(place) = &e.slot else {
+        return None;
+    };
+    if matches.next().is_some()
+        || e.role != EffectKind::Copy
+        || e.occurrence.exit.is_some()
+        || e.occurrence.successor.is_some()
+    {
+        return None;
+    }
+    let expected = sites::try_stmt(id, e);
+    log.printed.iter().any(|p|matches!(p.fact(),Fact::Handoff{delivery:d} if
+        d.read==e.occurrence.at && d.mode==Pass::Copy && d.input.as_ref()==Some(place) &&
+        matches!(&d.destination,Recipient::Binding{root,..} if root.local==rustc_middle::mir::RETURN_PLACE)
+        && success_stmt(p,ids).as_ref()==Some(&expected))).then(||tag.to_owned())
 }

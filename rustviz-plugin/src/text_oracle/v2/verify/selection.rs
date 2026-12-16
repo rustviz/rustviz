@@ -6,7 +6,7 @@ use super::*;
 impl<'tcx> Compiler<'_, 'tcx> {
     // A two-phase auto-borrow cannot be described as a mutable
     // input to a call until rustc records activation at that call.
-    fn activated_input(&self, at: Location, temp: Place<'tcx>) -> bool {
+    pub(super) fn activated_input(&self, at: Location, temp: Place<'tcx>) -> bool {
         let Some(k) = self.issues.get(&at) else {
             return false;
         };
@@ -138,7 +138,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
             through.push(store);
             store = next;
         };
+        let final_input = match &self.assignment(store)?.1 {
+            Rvalue::Ref(_, _, q) | Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => {
+                PlaceId::new(self.tcx, *q)
+            }
+            _ => return None,
+        };
         let use_site = Selection {
+            final_input,
             input,
             operation,
             issue,

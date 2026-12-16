@@ -4324,19 +4324,7 @@ impl MarkIdentity {
 /// ready `data-rv-mark` attribute; nothing outside contract mode.
 #[allow(clippy::too_many_arguments)]
 fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
-    // The same solid line can be a complete or partial owner. A hollow
-    // reference slot can also look like an owner with a shared loan.
-    // The drawing oracle used to recover these distinctions from V1
-    // English. Keep the drawing's typed claim even on a silent V2 piece.
-    // This attribute never supplies evidence to the text checker.
     let mut attrs = String::new();
-    if crate::text_oracle::v2::enabled() {
-        if let Some(p) = state {
-            let shape = if p.init == "partly" { "partial" }
-                else if p.reference_live.is_some() { "reference" } else { "" };
-            attrs.push_str(&rv_attrs::identity_attrs(&[("shape", shape.to_owned())]));
-        }
-    }
     if recording {
         attrs.push_str(&rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
             state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())]));

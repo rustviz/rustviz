@@ -53,6 +53,9 @@ pub enum MarkRef {
     Arrival { site: SiteId, incoming: EdgeId },
     Departure { site: SiteId, outgoing: EdgeId },
     Stroke { lane: LaneId, from: SiteId, to: SiteId },
+    /// A physical segment whose endpoints survive a layout split or
+    /// merge without a unique parent lane. No inferred arm restriction.
+    Piece { from:SiteId, to:SiteId },
     Arrow(ArrowId),
     /// MIR occurrence retained by an individual clause, even on a folded mark.
     Operand(Location),
@@ -237,7 +240,7 @@ fn witness_at(c: Cut) -> MarkWitness {
 /// arrival copied from an Input does not execute that instruction, and
 /// resumed/continues carry the Output, including an edge when present.
 /// Keep every source of a join, never choose a representative arm.
-fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<Vec<Cut>> {
+pub(crate) fn endpoints(model: &BodyModel, id: SiteId, side: usize, view: View) -> Option<Vec<Cut>> {
     use rustc_middle::mir::START_BLOCK;
     let origin = &model.sites.sites.get(id.0 as usize)?.origin;
     match origin {

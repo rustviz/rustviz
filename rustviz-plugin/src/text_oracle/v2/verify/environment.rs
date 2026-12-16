@@ -1,0 +1,259 @@
+//! One identity for a capture at the closure aggregate, its environment
+//! field inside the closure, and the corresponding HIR capture. The
+//! outer borrow happens at construction. A body write is a different
+//! occurrence and must be presented inside the closure body.
+use super::*;
+use crate::row_space::RowOf;
+use rustc_middle::hir::place::ProjectionKind;
+
+fn captured_name<'tcx>(tcx: TyCtxt<'tcx>, cap: &ty::CapturedPlace<'tcx>) -> Option<String> {
+    let mut name = tcx.hir_name(cap.get_root_variable()).to_string();
+    for (i, elem) in cap.place.projections.iter().enumerate() {
+        match elem.kind {
+            ProjectionKind::Deref => name.insert(0, '*'),
+            ProjectionKind::Field(index, variant) => {
+                let field = match cap.place.ty_before_projection(i).kind() {
+                    ty::Tuple(_) => index.index().to_string(),
+                    ty::Adt(adt, _) if adt.is_struct() => {
+                        adt.variant(variant).fields[index].name.to_string()
+                    }
+                    _ => return None,
+                };
+                if name.starts_with('*') {
+                    name = format!("({name})")
+                }
+                name = format!("{name}.{field}")
+            }
+            _ => return None,
+        }
+    }
+    Some(name)
+}
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // Return the projection length that corresponds to the capture.
+    // Reading through a by-ref field needs a further dereference.
+    pub(super) fn environment(
+        &self,
+        p: Place<'tcx>,
+    ) -> Option<(usize, String, usize, ty::UpvarCapture, ty::ClosureKind)> {
+        if !self.raw.mir.closure_body || p.local.index() != 1 {
+            return None;
+        }
+        let mut ty = self.mir.local_decls[p.local].ty;
+        let mut skip = 0;
+        if let ty::Ref(_, env, _) = *ty.kind() {
+            if !matches!(p.projection.first(), Some(ProjectionElem::Deref)) {
+                return None;
+            }
+            ty = env;
+            skip = 1;
+        }
+        let ty::Closure(id, args) = *ty.kind() else {
+            return None;
+        };
+        if id != self.mir.source.def_id() {
+            return None;
+        }
+        let ProjectionElem::Field(slot, field) = *p.projection.get(skip)? else {
+            return None;
+        };
+        let env = args.as_closure();
+        let cap = self
+            .tcx
+            .closure_captures(id.expect_local())
+            .get(slot.index())?;
+        if self
+            .tcx
+            .erase_and_anonymize_regions(*env.upvar_tys().get(slot.index())?)
+            != self.tcx.erase_and_anonymize_regions(field)
+        {
+            return None;
+        }
+        skip += 1;
+        let mode = cap.info.capture_kind;
+        if matches!(mode, ty::UpvarCapture::ByRef(_)) {
+            if !field.is_ref() || !matches!(p.projection.get(skip), Some(ProjectionElem::Deref)) {
+                return None;
+            }
+            skip += 1;
+        }
+        Some((
+            skip,
+            captured_name(self.tcx, cap)?,
+            slot.index(),
+            mode,
+            env.kind(),
+        ))
+    }
+
+    fn captured_ref(&self, at: Location, loan: &Loan) -> Option<(BorrowUse, Location)> {
+        let (temp, Rvalue::Ref(_, _, src)) = self.assignment(at)? else {
+            return None;
+        };
+        if loan.source.id != PlaceId::new(self.tcx, *src)
+            || temp.as_local().is_none()
+            || loan.receiver.is_some()
+        {
+            return None;
+        }
+        let aggregate = self.consumer(at, *temp)?;
+        let (dest, Rvalue::Aggregate(kind, inputs)) = self.assignment(aggregate)? else {
+            return None;
+        };
+        let AggregateKind::Closure(owner, args) = **kind else {
+            return None;
+        };
+        let mut fields = inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.place() == Some(*temp));
+        let (field, _) = fields.next()?;
+        if fields.next().is_some() {
+            return None;
+        }
+        let cap = self.tcx.closure_captures(owner.as_local()?).get(field)?;
+        let ty::UpvarCapture::ByRef(mode) = cap.info.capture_kind else {
+            return None;
+        };
+        if !matches!(
+            (mode, loan.kind),
+            (ty::BorrowKind::Immutable, LoanKind::Shared)
+                | (ty::BorrowKind::Mutable, LoanKind::Mutable)
+                | (ty::BorrowKind::UniqueImmutable, LoanKind::Unique)
+        ) {
+            return None;
+        }
+        let env = args.as_closure();
+        if self
+            .tcx
+            .erase_and_anonymize_regions(*env.upvar_tys().get(field)?)
+            != self
+                .tcx
+                .erase_and_anonymize_regions(temp.ty(self.mir, self.tcx).ty)
+        {
+            return None;
+        }
+        let closure = self.named(*dest);
+        let kind = format!("{:?}", env.kind());
+        Some((
+            BorrowUse::Environment {
+                owner: owner.index.as_u32(),
+                aggregate,
+                field,
+                kind,
+                closure,
+            },
+            aggregate,
+        ))
+    }
+
+    pub(super) fn describe_captures(&self, proofs: &mut [Proven]) {
+        for p in proofs {
+            let Fact::Borrow {
+                loan,
+                usage,
+                formatting: None,
+                to: None,
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+                continue;
+            };
+            if usage.is_some()
+                || loan.receiver.is_some()
+                || !self.assignment(at).is_some_and(|(q, _)| {
+                    matches!(
+                        q.as_local().and_then(|l| self.capture_inputs.get(&l)),
+                        Some(_)
+                    )
+                })
+            {
+                continue;
+            }
+            if let Some((how, aggregate)) = self.captured_ref(at, loan) {
+                p.evidence.push_str(&format!(
+                    "; capture {aggregate:?} {}",
+                    self.raw.mir.steps[&loc(aggregate)].stmt
+                ));
+                *usage = Some(how);
+            }
+        }
+    }
+    pub(super) fn capture_writes(
+        &self,
+        w: &Unplaced,
+        extra: &mut marks::Extra<'_>,
+        out: &mut Vec<Proven>,
+    ) {
+        if !self.raw.mir.closure_body {
+            return;
+        }
+        for &at in &self.reachable {
+            let Some((q, _)) = self.assignment(at) else {
+                continue;
+            };
+            let Some((n, name, field, mode, kind)) = self.environment(*q) else {
+                continue;
+            };
+            if q.projection.len() != n
+                || !matches!(mode, ty::UpvarCapture::ByRef(ty::BorrowKind::Mutable))
+                || kind != ty::ClosureKind::FnMut
+            {
+                continue;
+            }
+            let Some(dest) = self.named(*q) else { continue };
+            if out.iter().any(|p| {
+                matches!(&p.fact,Fact::WriteThrough{dest:d,..}|Fact::Store{dest:d,..}
+                if d.id==dest.id && p.delivery()==Some(at))
+            }) {
+                continue;
+            }
+            let span = self.mir.source_info(at).span;
+            if span.is_dummy() || span.from_expansion() {
+                continue;
+            }
+            let Some(node) = extra.reserve(
+                w.base.body.def_index(),
+                at,
+                self.tcx.row_of(span).0,
+                "dot",
+                "capture_write",
+                name.clone(),
+            ) else {
+                continue;
+            };
+            let mut domain = w.base.clone();
+            domain.mark = MarkRef::Operand(at);
+            domain.witness = MarkWitness::Point(Cut::At(at));
+            let arm = self.branch(at);
+            let evidence = format!(
+                "{at:?} {}; {kind:?} field {field} {mode:?}",
+                self.raw.mir.steps[&loc(at)].stmt
+            );
+            let fact = Fact::WriteThrough {
+                dest,
+                closure: Some((field, name)),
+            };
+            out.push(Proven {
+                node,
+                domain,
+                fact,
+                evidence,
+                order: (0, 2, 0),
+                arm,
+                cue: arm.and_then(|(x, y)| self.cue(x, y)),
+                route: vec![at],
+                context: vec![Cut::At(at)],
+                both: None,
+                capture: None,
+                departure: None,
+                last_read: None,
+                approach: None,
+                contrast: None,
+            });
+        }
+    }
+}

@@ -55,6 +55,33 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         Some(*destination)
     }
+    // Consuming Vec<&T> also gives a shared reference on each
+    // iteration. Distinguish it from IntoIterator for &Vec<T> by
+    // checking the actual receiver type, never the yielded type alone.
+    pub(super) fn reference_iteration(&self, at: Location, p: Place<'tcx>) -> Option<Location> {
+        let (iter, _, next) = self.item(at, p)?;
+        let &[store] = self.definitions.get(&iter)?.as_slice() else {
+            return None;
+        };
+        let (dst, Rvalue::Use(Operand::Move(product))) = self.assignment(store)? else {
+            return None;
+        };
+        if dst.as_local() != Some(iter) || !self.setup_dominates(store, next) {
+            return None;
+        }
+        let call = self.relay_def(*product, store)?;
+        let TerminatorKind::Call { args, .. } = self.term(call)? else {
+            return None;
+        };
+        let input = args.first()?.node.place()?;
+        if !matches!(input.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+            || self.for_input(call, input)? != *product
+        {
+            return None;
+        }
+        Some(call)
+    }
+
     pub(super) fn loop_input(&self, at: Location, temp: Place<'tcx>) -> Option<BorrowUse> {
         let into = self.consumer(at, temp)?;
         self.for_input(into, temp)?;

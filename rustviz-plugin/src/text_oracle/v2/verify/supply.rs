@@ -1,0 +1,317 @@
+//! The written value is a different question from its source's read.
+//! Reconstruct the operand on an already proved store, in particular
+//! the struct/tuple slot written by an aggregate assignment.
+use super::*;
+impl<'tcx> Compiler<'_, 'tcx> {
+    fn supplied_value(
+        &self,
+        at: Location,
+        dest: &Named,
+        origin: &Option<StoreOrigin>,
+    ) -> Option<Stored> {
+        let (root, rv) = self.assignment(at)?;
+        let (operand, op) = match (rv, origin) {
+            (
+                Rvalue::Use(op),
+                None | Some(StoreOrigin::StringAgain { .. } | StoreOrigin::OwnedString),
+            ) if dest.id == PlaceId::new(self.tcx, *root) => (None, op),
+            (
+                Rvalue::Aggregate(kind, ops),
+                Some(StoreOrigin::Member {
+                    operand,
+                    constant: false,
+                    ..
+                }),
+            ) => {
+                let i = *operand;
+                if root.as_local() != Some(dest.id.local)
+                    || dest.components != [self.component(kind, i, ops.len())?]
+                {
+                    return None;
+                }
+                (Some(i), ops.iter().nth(i)?)
+            }
+            _ => return None,
+        };
+        self.describe_input(op, at, operand, dest)
+    }
+    pub(super) fn describe_input(
+        &self,
+        op: &Operand<'tcx>,
+        at: Location,
+        operand: Option<usize>,
+        dest: &Named,
+    ) -> Option<Stored> {
+        let p = op.place()?;
+        let input = PlaceId::new(self.tcx, p);
+        let mode = self.passing(op)?;
+        let mut definitions = vec![];
+        let source = if let Some(src) = self
+            .named(p)
+            .filter(|_| !self.question_slots.contains(&p.local))
+        {
+            if src.id == dest.id || !src.components.is_empty() {
+                return None;
+            }
+            Supply::Binding(src)
+        } else if let Some(selected) = self.projected_input(p, at, dest, &mut definitions) {
+            selected
+        } else {
+            let local = p.as_local()?;
+            let &[call] = self.definitions.get(&local)?.as_slice() else {
+                return None;
+            };
+            let TerminatorKind::Call {
+                func,
+                destination,
+                target: Some(to),
+                ..
+            } = self.term(call)?
+            else {
+                return None;
+            };
+            if *destination != p
+                || self.consumer(call, p) != Some(at)
+                || !self.real_edge(call, to.start_location())
+            {
+                return None;
+            }
+            let callee = if self.mir.source_info(call).span.from_expansion() {
+                match self.store_origin(call)? {
+                    StoreOrigin::Formatted { .. } => "format!".to_owned(),
+                    StoreOrigin::Vector { .. } => "vec!".to_owned(),
+                    _ => return None,
+                }
+            } else {
+                self.callee(call, func)?
+            };
+            definitions.push(call);
+            Supply::Produced {
+                callee,
+                at: call,
+                normal: to.start_location(),
+            }
+        };
+        Some(Stored {
+            input,
+            source,
+            mode,
+            operand,
+            read: at,
+            definitions,
+        })
+    }
+    pub(super) fn supply(&self, result: &mut Proven) {
+        let Fact::Store {
+            dest,
+            origin,
+            stored,
+            iterator: false,
+        } = &mut result.fact
+        else {
+            return;
+        };
+        let at = match result.domain.witness {
+            MarkWitness::Point(Cut::At(at) | Cut::AfterNormal(at)) | MarkWitness::Edge(at, _) => at,
+            _ => return,
+        };
+        let Some(input) = self.supplied_value(at, dest, origin) else {
+            return;
+        };
+        result.route = input
+            .definitions
+            .iter()
+            .copied()
+            .rev()
+            .chain([at])
+            .collect();
+        result
+            .evidence
+            .push_str(&format!("; store input {input:?}"));
+        *stored = Some(Box::new(input));
+    }
+}
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // Trace the actual installed value through an intermediate
+    // read. For a discriminant the selected field and selected
+    // switch leg must belong to the same definition of the enum.
+    pub(super) fn projected_input(
+        &self,
+        mut p: Place<'tcx>,
+        at: Location,
+        dest: &Named,
+        definitions: &mut Vec<Location>,
+    ) -> Option<Supply> {
+        let mut read = at;
+        if let Some(local) = p.as_local() {
+            let &[def] = self.definitions.get(&local)?.as_slice() else {
+                return None;
+            };
+            let (slot, rv) = self.assignment(def)?;
+            if *slot != p
+                || (self.consumer(def, p) != Some(at)
+                    && !(self.straight(def, at) == Some(1) && self.question_slots.contains(&local)))
+            {
+                return None;
+            }
+            if let Rvalue::Ref(_, BorrowKind::Shared, q) = rv {
+                if q.projection[..] != [ProjectionElem::Deref] || dest.ty != Category::SharedRef {
+                    return None;
+                }
+                let through = self.named(Place::from(q.local))?;
+                if through.ty != Category::SharedRef {
+                    return None;
+                }
+                definitions.push(def);
+                return Some(Supply::Shared { through });
+            }
+            let Rvalue::Use(op) = rv else { return None };
+            self.passing(op)?;
+            p = op.place()?;
+            read = def;
+        }
+        let &[call] = self.definitions.get(&p.local)?.as_slice() else {
+            return None;
+        };
+        let TerminatorKind::Call {
+            func,
+            args,
+            destination,
+            target: Some(target),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        let start = target.start_location();
+        if destination.as_local() != Some(p.local)
+            || p.local.index() <= self.mir.arg_count
+            || self.mir.local_decls[p.local].is_user_variable()
+            || !self.real_edge(call, start)
+        {
+            return None;
+        }
+        if p.projection[..] == [ProjectionElem::Deref] {
+            let arg = args.first()?.node.place()?.as_local()?;
+            let &[issue] = self.definitions.get(&arg)?.as_slice() else {
+                return None;
+            };
+            let (proof, recipient, _) = self.operator(issue)?;
+            if proof.call != call
+                || proof.store != at
+                || proof.reborrow
+                || proof.selected != PlaceId::new(self.tcx, p)
+                || recipient.id != dest.id
+                || read != at
+            {
+                return None;
+            }
+            definitions.push(call);
+            return Some(Supply::Selection(Box::new(proof)));
+        }
+        let [ProjectionElem::Downcast(_, v), ProjectionElem::Field(field, _)] = &p.projection[..]
+        else {
+            return None;
+        };
+        let ty = self.mir.local_decls[p.local].ty;
+        let adt = ty.ty_adt_def()?;
+        if !adt.is_enum()
+            || adt.variant(*v).fields.len() != 1
+            || field.index() != 0
+            || self.exposed.contains(&p.local)
+        {
+            return None;
+        }
+        let (split, leg) = self.branch(read)?;
+        self.run(leg, read)?;
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
+            return None;
+        };
+        let tag = discr.place()?.as_local()?;
+        let &[test] = self.definitions.get(&tag)?.as_slice() else {
+            return None;
+        };
+        let (_, Rvalue::Discriminant(q)) = self.assignment(test)? else {
+            return None;
+        };
+        if q != destination
+            || targets.target_for_value(adt.discriminant_for_variant(self.tcx, *v).val) != leg.block
+        {
+            return None;
+        }
+        self.run(start, test)?;
+        self.run(test, split)?;
+        // An earlier assignment to a field (or taking its address)
+        // would invalidate the snapshot even with a single root def.
+        let mut cursor = start;
+        while cursor != read {
+            if cursor == split {
+                cursor = leg;
+                continue;
+            }
+            if let Some(s) = self.mir[cursor.block]
+                .statements
+                .get(cursor.statement_index)
+            {
+                match &s.kind {
+                    StatementKind::Assign(_) if cursor == test => (),
+                    StatementKind::Nop
+                    | StatementKind::PlaceMention(_)
+                    | StatementKind::FakeRead(..) => (),
+                    StatementKind::StorageLive(l) | StatementKind::StorageDead(l)
+                        if *l != p.local =>
+                    {
+                        ()
+                    }
+                    _ => return None,
+                }
+            } else if !matches!(
+                self.term(cursor),
+                Some(TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. })
+            ) {
+                return None;
+            }
+            cursor = self.next[&cursor]
+                .iter()
+                .copied()
+                .find(|&to| self.real_edge(cursor, to))?;
+        }
+        let question = self
+            .tcx
+            .is_lang_item(func.const_fn_def()?.0, rustc_hir::LangItem::TryTraitBranch)
+            && self
+                .mir
+                .source_info(call)
+                .span
+                .is_desugaring(rustc_span::DesugaringKind::QuestionMark)
+            && matches!(
+                self.cue(split, leg),
+                Some(Cue::Enum {
+                    choice: Choice::Continue,
+                    ..
+                })
+            );
+        let iterator = self.item(read, p).is_some();
+        if !question && !iterator && self.mir.source_info(call).span.from_expansion() {
+            return None;
+        }
+        let callee = self.callee(call, func)?;
+        let selected = PlaceId::new(self.tcx, p);
+        let variant = adt.variant(*v).name.to_string();
+        if read != at {
+            definitions.push(read)
+        }
+        definitions.push(call);
+        Some(Supply::Payload {
+            selected,
+            variant,
+            callee,
+            question,
+            iterator,
+            call,
+            split,
+            leg,
+        })
+    }
+}

@@ -16,15 +16,34 @@ use rustc_mir_dataflow::{
 
 mod aggregate;
 mod arms;
+mod binding;
 mod builders;
 mod caller;
+mod chains;
+mod companions;
+mod delivery;
+mod demand;
+mod detached;
+mod elements;
+mod environment;
+mod escape;
 mod extract;
-mod inline;
+pub(super) mod inline;
 mod interval;
 mod iteration;
+mod macros;
+mod missing;
+mod occurrence;
+mod output;
+mod path;
+mod receipts;
+mod runtime;
 mod selection;
 mod signature;
+mod staging;
 mod state;
+mod success;
+mod supply;
 mod transfer;
 mod visits;
 
@@ -44,9 +63,11 @@ pub(super) struct Contrast {
     pub ended: Cue,
     pub continues: Cue,
     pub use_at: Option<String>,
+    pub recipient: Option<(Named, String)>,
 }
 
 pub(super) struct Proven {
+    pub last_read: Option<Location>,
     pub contrast: Option<Contrast>,
     pub both: Option<BothArms>,
     pub approach: Option<(Location, Location)>,
@@ -80,6 +101,9 @@ impl Proven {
     }
     pub fn context(&self) -> &[Cut] {
         &self.context
+    }
+    pub fn placed(&mut self, index: usize) {
+        self.node = index;
     }
     pub fn node(&self) -> usize {
         self.node
@@ -117,12 +141,41 @@ impl Proven {
         let id = self.domain.body.def_index();
         let w = &self.domain.witness;
         match &self.fact {
-            Fact::Drop { place, exit, .. } => format!("{id}:{w:?}:drop:{place:?}:{exit:?}"),
+            // Each physical hit target is responsible for the state
+            // over the piece it draws, even when two pieces cover
+            // exactly the same compiler interval.
+            Fact::Access { .. } => format!("{id}:piece:{}", self.node),
+            Fact::Drop {
+                place,
+                decision: DropDecision::Inside { visit, .. },
+                ..
+            } => format!("{id}:{w:?}:drop:{place:?}:{visit:?}"),
+            Fact::Drop {
+                place, exit, leg, ..
+            } => format!("{id}:{w:?}:drop:{place:?}:{exit:?}:{leg:?}"),
             Fact::Relay {
                 passed, argument, ..
             } => format!("{id}:{w:?}:relay:{passed:?}:{argument}"),
             Fact::Result { dest, .. } => format!("{id}:{w:?}:result:{:?}", dest.id),
+            Fact::CallerBoundary {
+                slot,
+                boundary: Boundary::UnusedReturn { exit },
+                ..
+            } => format!("{id}:{w:?}:caller:{slot}:{exit:?}"),
+            Fact::End {
+                loan,
+                link: Some(EndLink::Departure { exit }),
+                ..
+            } => format!("{id}:{w:?}:end:{}:{}:{exit:?}", loan.region, loan.issue),
             Fact::CallerBoundary { slot, .. } => format!("{id}:{w:?}:caller:{slot}"),
+            Fact::End {
+                loan,
+                link: Some(EndLink::Unused { holder, .. }),
+                ..
+            } => format!(
+                "{id}:{w:?}:unused:{}:{}:{:?}",
+                loan.region, loan.issue, holder.id
+            ),
             Fact::End { loan, .. } => format!("{id}:{w:?}:end:{}:{}", loan.region, loan.issue),
             Fact::Borrow { loan, .. } => format!("{id}:{w:?}:borrow:{loan:?}"),
             Fact::Move {
@@ -152,10 +205,14 @@ struct Compiler<'a, 'tcx> {
     mir: &'tcx Body<'tcx>,
     bwf: &'tcx BodyWithBorrowckFacts<'tcx>,
     raw: &'a holders::Body,
+    input_scope: std::cell::OnceCell<Option<demand::InputDemand>>,
+    capture_inputs: BTreeSet<Local>,
+    exposed: BTreeSet<Local>,
     next: BTreeMap<Location, Vec<Location>>,
     prev: BTreeMap<Location, Vec<Location>>,
     reachable: BTreeSet<Location>,
     names: BTreeMap<Local, String>,
+    question_slots: BTreeSet<Local>,
     shadowed: BTreeSet<Local>,
     iterators: BTreeSet<Local>,
     inline: Option<Named>,
@@ -169,9 +226,16 @@ pub(super) fn prove<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: rustc_hir::def_id::LocalDefId,
     requests: &[Request],
+    singles: &[Single],
+    results: &BTreeSet<Location>,
+    wanted: &Unplaced,
+    required: &dyn Fn(&[Proven]) -> Vec<Demand>,
+    accept: &dyn Fn(usize, &Proven) -> bool,
+    extra: &mut marks::Extra<'_>,
+    nodes: &[roxmltree::Node<'_, '_>],
     gaps: &mut Vec<Value>,
 ) -> Vec<Proven> {
-    if requests.is_empty() {
+    if requests.is_empty() && singles.is_empty() && (!extra.timeline || wanted.empty()) {
         return vec![];
     }
     let Some(raw) = holders::Body::read_regions(tcx, body, true) else {
@@ -180,7 +244,7 @@ pub(super) fn prove<'tcx>(
     let bwf = crate::portable::get_body_with_borrowck_facts(tcx, body);
     let mir = &bwf.body;
     let mut names = BTreeMap::new();
-    let mut counts = BTreeMap::new();
+    let mut counts = BTreeMap::<_, Vec<Local>>::new();
     for (&id, name) in &raw.mir.names {
         let l = Local::from_u32(id);
         if !raw.mir.bindings.contains_key(&id)
@@ -189,14 +253,21 @@ pub(super) fn prove<'tcx>(
             continue;
         }
         let display = raw.mir.numbered.get(&id).unwrap_or(name).clone();
-        *counts.entry(display.clone()).or_insert(0) += 1;
+        counts.entry(display.clone()).or_default().push(l);
         names.insert(l, display);
     }
-    names.retain(|_, name| counts[name] == 1);
+    for group in counts.values().filter(|g| g.len() > 1) {
+        if !binding::separate(mir, group) {
+            for local in group {
+                names.remove(local);
+            }
+        }
+    }
     let mut next = BTreeMap::new();
     let mut prev: BTreeMap<_, Vec<_>> = BTreeMap::new();
     let mut reachable = BTreeSet::new();
     let mut queue = vec![START_BLOCK.start_location()];
+    let mut capture_inputs = BTreeSet::new();
     let mut definitions: BTreeMap<_, Vec<_>> = BTreeMap::new();
     while let Some(at) = queue.pop() {
         if !reachable.insert(at) {
@@ -206,6 +277,11 @@ pub(super) fn prove<'tcx>(
         let mut edges = vec![];
         if let Some(stmt) = block.statements.get(at.statement_index) {
             if let StatementKind::Assign(a) = &stmt.kind {
+                if let Rvalue::Aggregate(kind, ops) = &a.1 {
+                    if matches!(**kind, AggregateKind::Closure(..)) {
+                        capture_inputs.extend(ops.iter().filter_map(|op| op.place()?.as_local()));
+                    }
+                }
                 if let Some(l) = a.0.as_local() {
                     definitions.entry(l).or_default().push(at)
                 }
@@ -266,6 +342,7 @@ pub(super) fn prove<'tcx>(
         .enumerate()
         .map(|(k, &at)| (at, k))
         .collect();
+    let mut question_slots = BTreeSet::new();
     // Debug names for the internal bindings introduced by ? are
     // compiler implementation details, not names the student can use.
     // Identify them from the desugaring and the actual lang-item tag.
@@ -321,6 +398,7 @@ pub(super) fn prove<'tcx>(
             adt.variant(*v).def_id,
             rustc_hir::LangItem::ControlFlowContinue,
         ) {
+            question_slots.insert(l);
             names.insert(l, "the success value from ?".into());
         } else if tcx.is_lang_item(
             adt.variant(*v).def_id,
@@ -366,6 +444,8 @@ pub(super) fn prove<'tcx>(
         .map(|(&id, _)| Local::from_u32(id))
         .collect();
     let mut c = Compiler {
+        input_scope: Default::default(),
+        capture_inputs,
         shadowed,
         inline: None,
         formats: if raw.mir.steps.values().any(|s| s.format_macro.is_some()) {
@@ -378,10 +458,16 @@ pub(super) fn prove<'tcx>(
         mir,
         bwf,
         raw: &raw,
+        // Either analysis can veto a snapshot. Neither can prove it.
+        exposed: escape::escaped(tcx, mir)
+            .into_iter()
+            .chain(raw.mir.exposed.keys().map(|&id| Local::from_u32(id)))
+            .collect(),
         next,
         prev,
         reachable,
         names,
+        question_slots,
         issues,
         definitions,
         live: MaybeLiveLocals
@@ -409,6 +495,30 @@ pub(super) fn prove<'tcx>(
         }
         // Derive the start of the common suffix before admitting
         // any individual operation (including a replacement drop).
+        let mut join_request;
+        let r = if let Question::Meet(p, _) | Question::ExitJoin(p, _) = &r.question {
+            let at = match &r.question {
+                Question::Meet(_, edges) => c.first_meet(edges),
+                Question::ExitJoin(_, anchor) => {
+                    let at = anchor.block.start_location();
+                    // A carried exit can sample a later call in the
+                    // same block. Check the common entry itself.
+                    c.straight(at, *anchor).map(|_| at)
+                }
+                _ => None,
+            };
+            let Some(at) = at else {
+                omit(r, "no verified merge", None);
+                continue;
+            };
+            join_request = r.clone();
+            join_request.domain.witness = MarkWitness::Point(Cut::Before(at));
+            join_request.folded.push(Cut::Before(at));
+            join_request.question = Question::Join(p.clone());
+            &join_request
+        } else {
+            r
+        };
         let mut resolved;
         let (r, merge) = if let Some(JoinInput::Split(split)) = r.after_join {
             let Some(join) = c.merge_after(split) else {
@@ -427,6 +537,7 @@ pub(super) fn prove<'tcx>(
                 let mut domain = r.domain.clone();
                 domain.witness = witness;
                 out.push(Proven {
+                    last_read: None,
                     contrast: None,
                     both: None,
                     approach: None,
@@ -453,7 +564,10 @@ pub(super) fn prove<'tcx>(
         let arm = if mir[at.block].is_cleanup
             || matches!(
                 r.question,
-                Question::Access(_) | Question::Join(_) | Question::Entry(_)
+                Question::Access(_)
+                    | Question::MergedAccess(..)
+                    | Question::Join(_)
+                    | Question::Entry(_)
             ) {
             None
         } else {
@@ -471,6 +585,7 @@ pub(super) fn prove<'tcx>(
         let cue = arm.and_then(|(a, b)| c.cue(a, b));
         let mut answer = |fact: Fact, stage: usize, slot: usize, evidence: String| {
             out.push(Proven {
+                last_read: None,
                 contrast: None,
                 both: None,
                 approach,
@@ -835,9 +950,60 @@ pub(super) fn prove<'tcx>(
                     }
                 }
             }
+            Question::Emptied(p) => {
+                if let Some((fact, evidence)) = state.emptied(&c, p, at) {
+                    answer(fact, 1, 0, evidence)
+                }
+            }
+            Question::MergedAccess(p, paths) => {
+                if let MarkWitness::Span { from, to } = &r.domain.witness {
+                    if let Some(join) = c.first_meet(paths).filter(|_| from.is_empty()) {
+                        let interval = MarkWitness::Span {
+                            from: vec![Cut::Before(join)],
+                            to: to.clone(),
+                        };
+                        if let Some((fact, proof)) = state.access(&mut c, p, &interval) {
+                            answer(fact, 0, 0, format!("{paths:?} meet at {join:?}; {proof}"));
+                            out[before].domain.witness = interval;
+                        }
+                    }
+                }
+            }
             Question::Access(p) => {
                 if let Some((fact, proof)) = state.access(&mut c, p, &r.domain.witness) {
                     answer(fact, 0, 0, proof);
+                } else if let MarkWitness::DrawnSpan {
+                    from: Cut::OnEdge(split, chosen),
+                    to,
+                    ..
+                } = &r.domain.witness
+                {
+                    // A folded nested branch can pair the entry of one
+                    // leg with the final observation on its sibling.
+                    // Prove the whole diamond including both boundaries.
+                    if let (Some(join), [Cut::Before(stop)]) =
+                        (c.merge_after(*split), to.as_slice())
+                    {
+                        if c.real_edge(*split, *chosen)
+                            && c.next[split]
+                                .iter()
+                                .any(|&other| other != *chosen && c.run(other, *stop).is_some())
+                        {
+                            let both = MarkWitness::Span {
+                                from: vec![Cut::Before(*split)],
+                                to: vec![Cut::Before(join)],
+                            };
+                            if let Some((fact, proof)) = state.access(&mut c, p, &both) {
+                                answer(
+                                    fact,
+                                    0,
+                                    0,
+                                    format!("entire diamond {split:?} to {join:?}: {proof}"),
+                                );
+                                out[before].domain.witness = both;
+                            }
+                        }
+                    }
                 }
             }
             Question::Entry(p) => {
@@ -848,7 +1014,11 @@ pub(super) fn prove<'tcx>(
                 {
                     if let Some(dest) = c.parameter(p.local) {
                         answer(
-                            Fact::Parameter { dest, part: None },
+                            Fact::Parameter {
+                                wild: c.wildcard(dest.id.local),
+                                dest,
+                                part: None,
+                            },
                             0,
                             0,
                             format!("argument {:?}: {:?}", p.local, mir.local_decls[p.local].ty),
@@ -856,10 +1026,51 @@ pub(super) fn prove<'tcx>(
                     }
                 }
             }
+            Question::Meet(..) | Question::ExitJoin(..) => unreachable!("resolved above"),
             Question::Join(p) => {
                 if let Some((fact, proof)) = state.join(&c, p, at) {
                     answer(fact, 0, 0, proof);
                 }
+            }
+        }
+        // A read of a static leaves the original in static storage.
+        // Its copy is a separate installation in local storage.
+        if out.len() > before {
+            if let Fact::Store {
+                dest,
+                origin:
+                    Some(StoreOrigin::StaticRead {
+                        item,
+                        source,
+                        address,
+                    }),
+                ..
+            } = &out[before].fact
+            {
+                let fact = Fact::StaticCopy {
+                    dest: dest.clone(),
+                    item: item.clone(),
+                    source: source.clone(),
+                    address: *address,
+                };
+                let saved = &out[before];
+                out.push(Proven {
+                    fact,
+                    domain: saved.domain.clone(),
+                    node: saved.node,
+                    order: (saved.order.0, 1, 0),
+                    evidence: saved.evidence.clone(),
+                    route: saved.route.clone(),
+                    context: saved.context.clone(),
+                    arm: saved.arm,
+                    cue: saved.cue.clone(),
+                    capture: None,
+                    contrast: None,
+                    approach: saved.approach,
+                    departure: saved.departure,
+                    both: None,
+                    last_read: None,
+                });
             }
         }
         if let Some((split, join)) = merge {
@@ -872,12 +1083,15 @@ pub(super) fn prove<'tcx>(
             omit(
                 r,
                 "predicate unproved",
-                (!matches!(r.question, Question::Access(_))).then_some(at),
+                (!matches!(r.question, Question::Access(_) | Question::MergedAccess(..)))
+                    .then_some(at),
             )
         }
     }
+    c.companion_drops(requests, &mut state, &mut out);
     c.paired_calls(requests, &mut out);
     c.alias_arguments(requests, &mut out);
+    c.occurrences(singles, &mut state, &mut out, nodes);
     c.end_operands(&mut out);
     c.result_inputs(&mut out);
     let mut spoken = Compiler::result_calls(&out);
@@ -890,9 +1104,16 @@ pub(super) fn prove<'tcx>(
         }
     }
     c.protocol_outputs(requests, &mut out, &mut spoken);
+    c.nested_calls(&mut out, results, nodes);
+    c.macro_inputs(requests, &mut out, nodes);
+    c.outputs(&mut out, nodes);
+    c.qualify_paths(&mut out);
     for result in &mut out {
         state.reassignment(&c, result);
+        c.supply(result);
+        state.explain_use(&c, result);
     }
+    c.elements(&mut out);
     // If the parameter's last direct use was already proved on
     // this operation's output edge, don't print it again on input.
     let direct: BTreeSet<_> = out
@@ -910,6 +1131,67 @@ pub(super) fn prove<'tcx>(
         })
         .collect();
     out.retain(|p|!matches!((&p.fact,&p.domain.witness),(Fact::LastUse{holder,..},MarkWitness::Point(Cut::At(at))) if direct.contains(&(holder.id.local,*at))));
+    // Coalesce a separately proved final read with the local caller
+    // boundary on the very same surface and branch. Preserve both cuts
+    // in the proof log. A later loan end remains a distinct sentence.
+    let mut reads = BTreeMap::new();
+    for p in &out {
+        if let (Fact::LastUse { holder, .. }, MarkWitness::Point(Cut::At(at))) =
+            (&p.fact, &p.domain.witness)
+        {
+            reads
+                .entry((p.node, p.arm, holder.id.local))
+                .or_insert_with(BTreeSet::new)
+                .insert(*at);
+        }
+    }
+    let mut combined = BTreeSet::new();
+    for p in &mut out {
+        let Fact::CallerBoundary {
+            holder, boundary, ..
+        } = &p.fact
+        else {
+            continue;
+        };
+        let local = if let Boundary::Alias { alias, .. } = boundary {
+            alias.id.local
+        } else {
+            holder.id.local
+        };
+        let Some(points) = reads.get(&(p.node, p.arm, local)) else {
+            continue;
+        };
+        let Some(&at) = points.first().filter(|_| points.len() == 1) else {
+            continue;
+        };
+        let same = match boundary {
+            Boundary::Staged { read, .. } => *read == format!("{at:?}"),
+            Boundary::Reborrow { issue, .. } | Boundary::BorrowSlot { issue, .. } => {
+                *issue == format!("{at:?}")
+            }
+            Boundary::Alias { .. } => matches!(p.domain.witness,MarkWitness::Edge(x,_) if x==at),
+            _ => false,
+        };
+        if same && combined.insert((p.node, p.arm, local, at)) {
+            p.last_read = Some(at);
+            p.evidence
+                .push_str(&format!("; final direct read of {local:?} at {at:?}"));
+        }
+    }
+    out.retain(|p| !matches!((&p.fact,&p.domain.witness),(Fact::LastUse{holder,..},MarkWitness::Point(Cut::At(at))) if combined.contains(&(p.node,p.arm,holder.id.local,*at))));
+    c.bind(&mut out, nodes, gaps);
+    if extra.timeline {
+        c.relay_marks(&mut out, nodes, extra);
+        let n = out.len();
+        c.missing(wanted, extra, &mut state, &mut out);
+        c.capture_writes(wanted, extra, &mut out);
+        c.describe_captures(&mut out);
+        c.successes(wanted, extra, &mut out);
+        c.qualify_paths(&mut out[n..]);
+        let demands = required(&out);
+        c.handoffs(wanted, &demands, accept, extra, nodes, &mut out);
+        c.field_recipients(&mut out);
+    }
     out
 }
 
@@ -972,12 +1254,12 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         }
     }
     fn home(&self, r: &Request) -> Option<(Location, usize, Option<Location>)> {
-        if matches!(r.question, Question::Access(_)) {
-            return (r.domain.window == Window::Throughout).then_some((
-                START_BLOCK.start_location(),
-                0,
-                None,
-            ));
+        if matches!(r.question, Question::Access(_) | Question::MergedAccess(..)) {
+            return matches!(
+                r.domain.mark,
+                MarkRef::Stroke { .. } | MarkRef::Piece { .. }
+            )
+            .then_some((START_BLOCK.start_location(), 0, None));
         }
         if r.domain.window != Window::At {
             return None;
@@ -1021,9 +1303,22 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         {
             return Some(n.clone());
         }
-        let mut name = self.names.get(&p.local)?.clone();
+        let mut skip = 0;
+        let name = if let Some(n) = self.names.get(&p.local) {
+            n.clone()
+        } else if let Some((n, root, ..)) = self.environment(p) {
+            skip = n;
+            format!("the captured {root}")
+        } else if self.ref_pattern(p.local) {
+            format!("parameter {}", p.local.index())
+        } else {
+            return None;
+        };
+        self.name_projection(p, skip, name)
+    }
+    fn name_projection(&self, p: Place<'tcx>, skip: usize, mut name: String) -> Option<Named> {
         let mut variant = None;
-        for (base, e) in p.iter_projections() {
+        for (base, e) in p.iter_projections().skip(skip) {
             if self.iterators.contains(&p.local) {
                 return None;
             }
@@ -1039,7 +1334,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                 // The index local is retained in PlaceId. Giving it the
                 // value of a literal or a user's index variable would be a
                 // data-flow prediction. Only describe the projection.
-                ProjectionElem::Index(_) if !name.contains(' ') => {
+                ProjectionElem::Index(_) if ty.is_array() || ty.is_slice() => {
                     name = format!("the indexed element of {name}")
                 }
                 ProjectionElem::Field(f, _) => {
@@ -1063,7 +1358,8 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         _ => return None,
                     };
                     if name.contains(' ') {
-                        return None;
+                        name = format!("field {field} of {name}");
+                        continue;
                     }
                     if name.starts_with('*') {
                         name = format!("({name})")
@@ -1080,6 +1376,41 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         name = format!("({name})")
                     }
                     name = format!("{name}[{offset}]");
+                }
+                ProjectionElem::ConstantIndex {
+                    offset,
+                    from_end: false,
+                    ..
+                } if ty.is_slice() || ty.is_array() => name = format!("element {offset} of {name}"),
+                ProjectionElem::ConstantIndex {
+                    offset,
+                    from_end: true,
+                    ..
+                } if offset > 0 => {
+                    name = if offset == 1 {
+                        format!("the last element of {name}")
+                    } else {
+                        format!("element {offset} from the end of {name}")
+                    };
+                }
+                ProjectionElem::Subslice {
+                    from,
+                    to,
+                    from_end: false,
+                } => name = format!("the slice {from}..{to} of {name}"),
+                ProjectionElem::Subslice {
+                    from,
+                    to,
+                    from_end: true,
+                } => {
+                    name = match (from, to) {
+                        (0, 0) => format!("the entire slice of {name}"),
+                        (i, 0) => format!("the slice of {name} starting at {i}"),
+                        (0, j) => format!("the slice of {name} excluding its last {j} elements"),
+                        (i, j) => format!(
+                            "the slice of {name} excluding the first {i} and last {j} elements"
+                        ),
+                    }
                 }
                 _ => return None,
             }
@@ -1104,6 +1435,23 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
     fn term(&self, at: Location) -> Option<&TerminatorKind<'tcx>> {
         (self.mir.terminator_loc(at.block) == at).then(|| &self.mir[at.block].terminator().kind)
     }
+    // Mutable access to a binding or its direct fields requires mut
+    // on the binding. Do not infer that from a write through &mut,
+    // a closure environment, an index projection or a compiler temp.
+    fn mut_binding(&self, p: Place<'tcx>) -> Option<String> {
+        let decl = &self.mir.local_decls[p.local];
+        if !decl.is_user_variable()
+            || !decl.mutability.is_mut()
+            || !p
+                .projection
+                .iter()
+                .all(|e| matches!(e, ProjectionElem::Field(..)))
+            || self.shadowed.contains(&p.local)
+        {
+            return None;
+        }
+        self.names.get(&p.local).cloned()
+    }
     fn kind(&self, k: usize) -> Option<Loan> {
         let (&at, bd) = self.bwf.borrow_set.location_map().get_index(k)?;
         if !self.raw.issued.contains(&(k as u32, loc(at))) {
@@ -1112,11 +1460,17 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         let kind = match bd.kind() {
             BorrowKind::Shared => LoanKind::Shared,
             BorrowKind::Mut {
+                kind: MutBorrowKind::ClosureCapture,
+            } => LoanKind::Unique,
+            BorrowKind::Mut {
                 kind: MutBorrowKind::Default | MutBorrowKind::TwoPhaseBorrow,
             } => LoanKind::Mutable,
             _ => return None,
         };
-        let source = self.named(bd.borrowed_place())?;
+        let source = self
+            .named(bd.borrowed_place())
+            .or_else(|| self.temporary_subject(at, bd.borrowed_place()))
+            .or_else(|| self.borrow_subject(at, bd.borrowed_place()))?;
         let receiver = self.named(bd.assigned_place());
         if let Some(h) = &receiver {
             if !matches!(
@@ -1127,6 +1481,12 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             }
         }
         Some(Loan {
+            needs_mut: if kind == LoanKind::Mutable {
+                self.mut_binding(bd.borrowed_place())
+            } else {
+                None
+            },
+            via: None,
             index: Some(k),
             source,
             receiver,
@@ -1151,8 +1511,13 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         if !matches!(dest.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,_,m) if !m.is_mut()) {
             return None;
         }
-        let source = self.named(*p)?;
+        let source = self
+            .named(*p)
+            .or_else(|| self.temporary_subject(at, *p))
+            .or_else(|| self.borrow_subject(at, *p))?;
         Some(Loan {
+            needs_mut: None,
+            via: None,
             index: None,
             region: vid.as_u32(),
             source,
@@ -1280,9 +1645,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         if !s.uses.contains(&l.as_u32()) || !s.inputs.iter().any(|i| i.local == l.as_u32()) {
             return None;
         }
-        if self.raw.mir.exposed.contains_key(&l.as_u32())
-            || self.mir.local_decls[l].mutability.is_mut()
-        {
+        if self.exposed.contains(&l) || self.mir.local_decls[l].mutability.is_mut() {
             return None;
         }
         let definition = match self
@@ -1311,7 +1674,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         let l = p.local;
         if !p.projection.is_empty()
             || !self.mir.local_decls[l].mutability.is_mut()
-            || self.raw.mir.exposed.contains_key(&l.as_u32())
+            || self.exposed.contains(&l)
         {
             return None;
         }
@@ -1381,7 +1744,15 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                             .projection
                             .contains(&crate::facts::EndProjection::Deref)
                 }) {
-                    answer(Fact::WriteThrough { dest }, 2, 0, s.stmt.clone());
+                    answer(
+                        Fact::WriteThrough {
+                            dest,
+                            closure: None,
+                        },
+                        2,
+                        0,
+                        s.stmt.clone(),
+                    );
                 }
             }
         }
@@ -1414,6 +1785,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                                         Fact::Reserve {
                                             loan,
                                             slice_coercion: false,
+                                            aggregate: None,
                                         },
                                         1,
                                         site.slot,
@@ -1431,6 +1803,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                                         Fact::Reserve {
                                             loan,
                                             slice_coercion: true,
+                                            aggregate: None,
                                         },
                                         1,
                                         site.slot,
@@ -1440,6 +1813,32 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                                             self.raw.mir.steps[&loc(active)].stmt
                                         ),
                                     );
+                                }
+                                Some(TwoPhaseActivation::ActivatedAt(active))
+                                    if self.consumer(at, *dest) == Some(active) =>
+                                {
+                                    if let Some((_, Rvalue::Aggregate(_, ops))) =
+                                        self.assignment(active)
+                                    {
+                                        if let Some(i) =
+                                            ops.iter().position(|op| op.place() == Some(*dest))
+                                        {
+                                            answer(
+                                                Fact::Reserve {
+                                                    loan,
+                                                    slice_coercion: false,
+                                                    aggregate: Some((format!("{active:?}"), i)),
+                                                },
+                                                1,
+                                                site.slot,
+                                                format!(
+                                                    "{} activation {active:?} operand {i} {}",
+                                                    s.stmt,
+                                                    self.raw.mir.steps[&loc(active)].stmt
+                                                ),
+                                            )
+                                        }
+                                    }
                                 }
                                 None | Some(TwoPhaseActivation::NotTwoPhase) => answer(
                                     Fact::Borrow {
@@ -1470,6 +1869,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                     }
                     let fact = if let Some(part) = pattern {
                         Fact::Parameter {
+                            wild: false,
                             dest,
                             part: Some(part),
                         }
@@ -1478,9 +1878,13 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         .projection
                         .contains(&crate::facts::EndProjection::Deref)
                     {
-                        Fact::WriteThrough { dest }
+                        Fact::WriteThrough {
+                            dest,
+                            closure: None,
+                        }
                     } else {
                         Fact::Store {
+                            stored: None,
                             iterator: self.iterators.contains(&dest.id.local),
                             origin,
                             dest,
@@ -1512,10 +1916,14 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                 if let Some(dest) = self.named(*destination).filter(|d| &d.id == p) {
                     answer(
                         Fact::Store {
+                            stored: None,
                             iterator: self.iterators.contains(&dest.id.local),
-                            origin: self.store_origin(at).or_else(|| {
-                                self.string_origin(destination.ty(self.mir, self.tcx).ty)
-                            }),
+                            origin: self
+                                .store_origin(at)
+                                .or_else(|| {
+                                    self.string_origin(destination.ty(self.mir, self.tcx).ty)
+                                })
+                                .or_else(|| self.returned_adt(at)),
                             dest: dest.clone(),
                         },
                         3,
@@ -1554,6 +1962,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             {
                 answer(
                     Fact::Activate {
+                        site: ActivationSite::Call,
                         method: self.activation_method(issue, at),
                         loan: loan.clone(),
                     },

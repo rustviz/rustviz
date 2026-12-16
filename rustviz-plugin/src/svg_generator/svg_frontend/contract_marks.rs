@@ -550,7 +550,13 @@ fn homes_from_svg(&mut self, svg: &str, bodies: &[SingleBody], dot_lines: &BTree
                 // placed reads as it did with none.)
                 if let Some(fallback) = c.fallback.take() {
                     let tags: Vec<&String> = c.targets.iter().filter_map(|t| t.stmt.as_ref()).collect();
-                    if !tags.is_empty() && tags.iter().all(|t| unplaced_tag(t)) { c = *fallback; }
+                    if !tags.is_empty() && tags.iter().all(|t| unplaced_tag(t)) {
+                        let same = c.effect.is_some() && c.effect == fallback.effect;
+                        c = *fallback;
+                        if crate::text_oracle::v2::enabled() && same && !stmt.is_empty() {
+                            c.original_stmt = Some(stmt.clone());
+                        }
+                    }
                 }
                 let stmt = c.stmt.clone().unwrap_or_default();
                 if c.token.as_deref().is_some_and(|t| t.starts_with("wild:")) {

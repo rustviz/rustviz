@@ -14,9 +14,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let &[pack] = self.definitions.get(&p.local)?.as_slice() else {
             return None;
         };
-        if self.mir.local_decls[p.local].is_user_variable()
-            || self.raw.mir.exposed.contains_key(&p.local.as_u32())
-        {
+        if self.mir.local_decls[p.local].is_user_variable() || self.exposed.contains(&p.local) {
             return None;
         }
         let (_, Rvalue::Aggregate(kind, ops)) = self.assignment(pack)? else {
@@ -113,7 +111,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let (_, Rvalue::Use(Operand::Copy(q))) = self.assignment(def)? else {
                 return None;
             };
-            if self.straight(def, at)? != 1 || self.raw.mir.exposed.contains_key(&local.as_u32()) {
+            if self.straight(def, at)? != 1 || self.exposed.contains(&local) {
                 return None;
             }
             self.named(Place::from(q.as_local()?))?
@@ -192,7 +190,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let &[def] = self.definitions.get(&local)?.as_slice() else {
                     return None;
                 };
-                if self.raw.mir.exposed.contains_key(&local.as_u32()) {
+                if self.exposed.contains(&local) {
                     return None;
                 }
                 let distance = self.straight(def, split)?;
@@ -246,6 +244,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         });
                     }
                 }
+                if distance == 1
+                    && matches!(self.assignment(def), Some((slot,Rvalue::Use(Operand::Constant(c)))) if slot.as_local()==Some(local) && c.const_.ty().is_bool())
+                    && !self.mir.source_info(def).span.from_expansion()
+                    && !self.mir.source_info(split).span.from_expansion()
+                {
+                    // Name the test result without evaluating the literal.
+                    return Some(Cue::LiteralTest {
+                        definition: format!("{def:?}"),
+                        value: target(1),
+                    });
+                }
                 let (_, Rvalue::Use(Operand::Copy(p))) = self.assignment(def)? else {
                     return None;
                 };
@@ -289,6 +298,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 return None;
             }
             return Some(Cue::Pattern {
+                tested: self.named(Place::from(local)),
                 local: local.as_u32(),
                 number: n.to_string(),
                 otherwise,
@@ -299,7 +309,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         };
         self.straight(def, split)?;
-        if self.raw.mir.exposed.contains_key(&local.as_u32()) {
+        if self.exposed.contains(&local) {
             return None;
         }
         let ty::Adt(adt, _) = p.ty(self.mir, self.tcx).ty.kind() else {
@@ -348,7 +358,7 @@ impl Compiler<'_, '_> {
     // comparison. An anonymous "the comparison" would appear to refer
     // to that second expression. Verify the standard macro identity
     // and a diverging failure call in the very same expansion.
-    fn assertion_success(&self, split: Location, leg: Location) -> Option<Cue> {
+    pub(super) fn assertion_success(&self, split: Location, leg: Location) -> Option<Cue> {
         use rustc_span::sym;
         let expn = self.mir[split.block]
             .terminator()

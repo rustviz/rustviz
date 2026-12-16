@@ -446,7 +446,7 @@ pub(crate) fn render_crate(
         }
         if v2 {
           let audit = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, &facts["contract"]);
+            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows);
           if crate::facts::enabled() || crate::facts::claims::export() { facts["tooltip_v2"] = audit; }
         } else {
           let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))

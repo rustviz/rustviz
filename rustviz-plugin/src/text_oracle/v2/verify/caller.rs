@@ -23,9 +23,23 @@ impl Compiler<'_, '_> {
                 .any(|s| s.uses.contains(&l.as_u32()))
     }
 
+    // A pattern such as ref mut x binds the reference, not the
+    // original argument slot it borrows. Establish both identities.
+    pub(super) fn ref_pattern(&self, l: Local) -> bool {
+        use rustc_hir::{def::DefKind, ByRef, PatKind};
+        let def = self.mir.source.def_id();
+        matches!(self.tcx.def_kind(def),DefKind::Fn|DefKind::AssocFn)
+            && self.mir.spread_arg.is_none() && self.mir.args_iter().any(|x|x==l)
+            && !self.raw.mir.names.contains_key(&l.as_u32())
+            && self.tcx.hir_maybe_body_owned_by(def.expect_local()).is_some_and(|h|
+                h.params.len()==self.mir.arg_count &&
+                matches!(h.params[l.index()-1].pat.kind,PatKind::Binding(b,_,_,None) if matches!(b.0,ByRef::Yes(..))))
+            && self.mir[START_BLOCK].statements.iter().any(|s|matches!(&s.kind,StatementKind::Assign(a)
+                if matches!(a.1,Rvalue::Ref(_,_,q) if q.as_local()==Some(l)) && a.0.as_local().is_some_and(|x|self.mir.local_decls[x].is_user_variable())))
+    }
     pub(super) fn parameter(&self, l: Local) -> Option<Named> {
         self.named(Place::from(l)).or_else(|| {
-            self.unnamed_parameter(l).then(|| Named {
+            (self.unnamed_parameter(l) || self.ref_pattern(l)).then(|| Named {
                 components: vec![],
                 id: PlaceId::local(l),
                 name: format!("parameter {}", l.index()),
@@ -35,12 +49,23 @@ impl Compiler<'_, '_> {
     }
 
     fn caller(&self, p: &PlaceId, slot: usize) -> Option<Named> {
+        if self.definitions.contains_key(&p.local) {
+            return None;
+        }
+        self.incoming(p, slot)
+    }
+    pub(super) fn incoming(&self, p: &PlaceId, slot: usize) -> Option<Named> {
+        if self.exposed.contains(&p.local) {
+            return None;
+        }
+        self.input_slot(p, slot)
+    }
+
+    // Identity alone. Taking the address of a parameter does not
+    // change its ABI position. It does bar alias/value inferences.
+    pub(super) fn input_slot(&self, p: &PlaceId, slot: usize) -> Option<Named> {
         let l = p.local;
-        if !p.projection.is_empty()
-            || !self.mir.args_iter().any(|a| a == l)
-            || self.definitions.contains_key(&l)
-            || self.raw.mir.exposed.contains_key(&l.as_u32())
-        {
+        if !p.projection.is_empty() || !self.mir.args_iter().any(|a| a == l) {
             return None;
         }
         // An unused, unnamed reference still precedes later inputs.
@@ -81,7 +106,7 @@ impl Compiler<'_, '_> {
         if q != &alias.id
             || p.local == q.local
             || alias.ty != holder.ty
-            || self.raw.mir.exposed.contains_key(&q.local.as_u32())
+            || self.exposed.contains(&q.local)
             || !self.real_edge(at, to)
         {
             return None;
@@ -193,7 +218,7 @@ impl Compiler<'_, '_> {
                     .is_some_and(|(p, _)| p.local == l && p.is_indirect()))
     }
 
-    fn dead_on_entry(&mut self, at: Location, l: Local) -> bool {
+    pub(super) fn dead_on_entry(&mut self, at: Location, l: Local) -> bool {
         // For a backward analysis the state after applying the primary
         // effect includes uses at the instruction itself.
         self.live.seek_after_primary_effect(at);
@@ -519,6 +544,7 @@ impl Compiler<'_, '_> {
         if !supported(&ended) || !supported(&continues) || ended == continues {
             return None;
         }
+        let mut recipient = None;
         let (fact, slot, use_at, evidence) = match &r.question {
             Question::Change(p, Some(k), _) => {
                 let (issue, loan) = self.issued(*k)?;
@@ -580,6 +606,30 @@ impl Compiler<'_, '_> {
                 if !self.direct_use(cursor, p.local) {
                     return None;
                 }
+                // If the arm reads through the parameter to reborrow
+                // into another holder, name the actual recipient. A use
+                // in this arm need not still be pending at the join.
+                if let Some((
+                    dest,
+                    Rvalue::Ref(_, BorrowKind::Shared | BorrowKind::Mut { .. }, source),
+                )) = self.assignment(cursor)
+                {
+                    if source.local == p.local
+                        && matches!(&source.projection[..], [ProjectionElem::Deref])
+                    {
+                        recipient = self
+                            .named(*dest)
+                            .map(|n| (n, format!("{cursor:?}")))
+                            .or_else(|| {
+                                let at = self.consumer(cursor, *dest)?;
+                                let (out, Rvalue::Use(op)) = self.assignment(at)? else {
+                                    return None;
+                                };
+                                (op.place() == Some(*dest)).then_some(())?;
+                                Some((self.named(*out)?, format!("{at:?}")))
+                            });
+                    }
+                }
                 (
                     fact,
                     *slot,
@@ -603,12 +653,140 @@ impl Compiler<'_, '_> {
             departure: None,
             both: None,
             approach: None,
+            last_read: None,
             contrast: Some(Contrast {
+                recipient,
                 other,
                 ended,
                 continues,
                 use_at,
             }),
         })
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Trace a *particular* use back to the argument by typed definitions.
+    // Neither the carrier's local nor the caller's slot is itself a loan.
+    // A future redefinition need not keep the incoming reference live.
+    fn trace_input(
+        &self,
+        mut l: Local,
+        parameter: Local,
+        mut at: Location,
+    ) -> Option<Vec<Location>> {
+        let mut path = vec![];
+        while l != parameter {
+            if path.len() >= 16 || self.exposed.contains(&l) || l.index() <= self.mir.arg_count {
+                return None;
+            }
+            let &[def] = self.definitions.get(&l)?.as_slice() else {
+                return None;
+            };
+            let (dst, rhs) = self.assignment(def)?;
+            if dst.as_local() != Some(l)
+                || !dst.ty(self.mir, self.tcx).ty.is_ref()
+                || !self.precedes(def, at)
+            {
+                return None;
+            }
+            l = match rhs {
+                Rvalue::Use(Operand::Copy(q) | Operand::Move(q)) => q.as_local()?,
+                Rvalue::Ref(_, BorrowKind::Shared | BorrowKind::Mut { .. }, q)
+                    if matches!(q.projection.first(), Some(ProjectionElem::Deref)) =>
+                {
+                    q.local
+                }
+                _ => return None,
+            };
+            at = def;
+            path.push(def);
+        }
+        // Every predecessor reaching the read must still carry the
+        // incoming value, including loop backedges. An exposed slot
+        // could be replaced without writing this MIR local.
+        if self.definitions.contains_key(&l) {
+            let mut work = vec![at];
+            let mut seen = BTreeSet::new();
+            while let Some(n) = work.pop() {
+                if !seen.insert(n) {
+                    continue;
+                }
+                if self.definitions.get(&l)?.contains(&n) {
+                    return None;
+                }
+                work.extend(self.prev.get(&n).into_iter().flatten().copied());
+            }
+        }
+        path.reverse();
+        Some(path)
+    }
+    fn precedes(&self, a: Location, b: Location) -> bool {
+        if a.block == b.block {
+            return a.statement_index < b.statement_index;
+        }
+        self.mir
+            .basic_blocks
+            .dominators()
+            .dominates(a.block, b.block)
+    }
+    pub(super) fn carried_boundary(
+        &mut self,
+        p: &PlaceId,
+        q: &PlaceId,
+        slot: usize,
+        w: &MarkWitness,
+    ) -> Option<(Fact, String)> {
+        let MarkWitness::Edge(at, to) = *w else {
+            return None;
+        };
+        let holder = self.incoming(p, slot)?;
+        let via = self.named(Place::from(q.local))?;
+        if !q.projection.is_empty() || !self.real_edge(at, to) || !self.dead_on_entry(to, p.local) {
+            return None;
+        }
+        let (trail, region) = if self.direct_use(at, q.local) && self.dead_on_entry(to, q.local) {
+            (self.trace_input(q.local, p.local, at)?, None)
+        } else {
+            let mut through = None;
+            for &issue in &self.reachable {
+                let Some((_, Rvalue::Ref(_, _, src))) = self.assignment(issue) else {
+                    continue;
+                };
+                if !matches!(src.projection.first(), Some(ProjectionElem::Deref)) {
+                    continue;
+                }
+                if q != p && src.local != q.local {
+                    continue;
+                }
+                let Some(loan) = self.at_issue(issue) else {
+                    continue;
+                };
+                if !self.ends(issue, &loan, at, to) {
+                    continue;
+                }
+                let Some(mut nodes) = self.trace_input(src.local, p.local, issue) else {
+                    continue;
+                };
+                nodes.push(issue);
+                if through.replace((nodes, Some(loan.region))).is_some() {
+                    return None;
+                }
+            }
+            through?
+        };
+        let ev = format!(
+            "incoming {:?}, via {:?} {trail:?}, region {region:?}, dead on entry to {to:?}",
+            p.local, q.local
+        );
+        let boundary = Boundary::Carried { via, trail, region };
+        Some((
+            Fact::CallerBoundary {
+                holder,
+                slot,
+                boundary,
+            },
+            ev,
+        ))
     }
 }

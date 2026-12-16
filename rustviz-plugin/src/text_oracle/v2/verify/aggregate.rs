@@ -4,8 +4,11 @@
 use super::*;
 
 impl Component {
-    fn project(&self, id: &mut PlaceId, name: &mut String) {
+    pub(super) fn project(&self, id: &mut PlaceId, name: &mut String) {
         use crate::facts::EndProjection as E;
+        if name.starts_with('*') && !name.contains(' ') {
+            *name = format!("({name})");
+        }
         let field = match self {
             Self::Array { index, length } => {
                 id.projection.push(E::ConstantIndex {
@@ -234,6 +237,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             constant,
         });
         Some(Fact::Store {
+            stored: None,
             dest,
             origin,
             iterator: false,
@@ -257,6 +261,67 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .then_some(StoreOrigin::OwnedString)
     }
 
+    // A call into an ordinary binding still has a statically known
+    // destination type even if the constructor is in a different body.
+    // Include nested generic arguments in the lifetime test. No
+    // conclusion about pointer provenance follows from this fact.
+    pub(super) fn returned_adt(&self, at: Location) -> Option<StoreOrigin> {
+        use rustc_middle::ty::TypeVisitableExt;
+        let TerminatorKind::Call {
+            destination,
+            target: Some(success),
+            ..
+        } = self.term(at)?
+        else {
+            return None;
+        };
+        let local = destination.as_local()?;
+        let decl = &self.mir.local_decls[local];
+        if !decl.is_user_variable()
+            || self.iterators.contains(&local)
+            || decl.ty.has_param()
+            || decl.ty.has_aliases()
+        {
+            return None;
+        }
+        let ty::Adt(def, _) = decl.ty.kind() else {
+            return None;
+        };
+        if !def.is_enum() && !def.is_struct() {
+            return None;
+        }
+        let type_name = self.tcx.opt_item_name(def.did())?.to_string();
+        let copy = self.tcx.type_is_copy_modulo_regions(
+            self.mir.typing_env(self.tcx),
+            self.tcx.erase_and_anonymize_regions(decl.ty),
+        );
+        let no_lifetimes = !decl.ty.walk().any(|a| a.as_region().is_some());
+        // A concrete Rc/Arc has no built-in mutable dereference.
+        // Ask rustc for every possibly matching impl, blanket impls
+        // included. Even an ambiguous candidate blocks the negative.
+        let no_deref_mut = if self.tcx.is_diagnostic_item(rustc_span::sym::Rc, def.did())
+            || self.tcx.is_diagnostic_item(rustc_span::sym::Arc, def.did())
+        {
+            self.tcx.lang_items().deref_mut_trait().is_some_and(|tr| {
+                let mut candidate = false;
+                self.tcx.for_each_relevant_impl(
+                    tr,
+                    self.tcx.erase_and_anonymize_regions(decl.ty),
+                    |_| candidate = true,
+                );
+                !candidate
+            })
+        } else {
+            false
+        };
+        Some(StoreOrigin::ReturnedAdt {
+            type_name,
+            copy,
+            no_lifetimes,
+            no_deref_mut,
+            normal: success.start_location(),
+        })
+    }
     pub(super) fn construction(&self, rv: &Rvalue<'tcx>) -> Option<StoreOrigin> {
         let Rvalue::Aggregate(kind, ops) = rv else {
             if matches!(rv,Rvalue::Use(op) if self.primitive_constant(op)) {
@@ -286,7 +351,24 @@ impl<'tcx> Compiler<'_, 'tcx> {
         // every slot is supplied by a primitive constant operand.
         let constants = matches!(form, Construction::Array | Construction::Variant { .. })
             && ops.iter().all(|op| self.primitive_constant(op));
+        // Only report a negative Copy query for a concrete, non-generic
+        // record. An abstract T without a Copy bound could still be Copy.
+        let ty = rv.ty(self.mir, self.tcx);
+        let record_copy = match ty.kind() {
+            ty::Adt(def, args)
+                if def.is_struct()
+                    && args.is_empty()
+                    && matches!(form, Construction::Struct(_)) =>
+            {
+                Some(
+                    self.tcx
+                        .type_is_copy_modulo_regions(self.mir.typing_env(self.tcx), ty),
+                )
+            }
+            _ => None,
+        };
         Some(StoreOrigin::Aggregate {
+            record_copy,
             form,
             arity,
             constants,
@@ -326,7 +408,30 @@ impl<'tcx> Compiler<'_, 'tcx> {
         ) {
             return None;
         }
+        // In a field replacement both the target place and the
+        // receiving component identify the projected field. Keep
+        // its type and field name separately from a product build.
+        let field = match self.assignment(at)? {
+            (place, Rvalue::Use(_))
+                if let [ProjectionElem::Field(f, _)] = &place.projection[..] =>
+            {
+                match self.mir.local_decls[place.local].ty.kind() {
+                    ty::Adt(adt, _) if adt.is_struct() => {
+                        let v = adt.non_enum_variant();
+                        Some(Component::Field {
+                            index: f.index(),
+                            field: v.fields[*f].name.to_string(),
+                            adt: v.name.to_string(),
+                        })
+                    }
+                    ty::Tuple(_) => Some(Component::Tuple(f.index())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         Some(ResultPath::Staged {
+            field,
             source: PlaceId::new(self.tcx, tmp),
             operand,
             copy,
@@ -341,12 +446,47 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // local and the same allocation at the making of that reference.
     pub(super) fn item_read(&self, at: Location, rv: &Rvalue<'tcx>) -> Option<StoreOrigin> {
         use rustc_hir::def::DefKind;
-        let Rvalue::Use(op) = rv else { return None };
+        // Literal slices are often staged as an anonymous &'_ str,
+        // then immediately reborrowed for the binding. The bytes must
+        // come from the very definition behind this dereference.
+        let op = match rv {
+            Rvalue::Use(op) => op,
+            Rvalue::Ref(_, BorrowKind::Shared, p)
+                if matches!(&p.projection[..], [ProjectionElem::Deref]) =>
+            {
+                let prev = Location {
+                    block: at.block,
+                    statement_index: at.statement_index.checked_sub(1)?,
+                };
+                let (tmp, Rvalue::Use(op @ Operand::Constant(..))) = self.assignment(prev)? else {
+                    return None;
+                };
+                if tmp.as_local() != Some(p.local)
+                    || self.mir.local_decls[p.local].is_user_variable()
+                    || !matches!(tmp.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,t,m) if !m.is_mut() && matches!(t.kind(),ty::Str))
+                {
+                    return None;
+                }
+                op
+            }
+            _ => return None,
+        };
         let item = |id: rustc_hir::def_id::DefId| {
             let name = self.tcx.opt_item_name(id)?.to_string();
             (id.is_local() && self.tcx.def_path_str(id) == name).then_some(name)
         };
         match op {
+            Operand::Constant(c) if matches!(c.const_.ty().kind(),ty::Ref(_,t,m) if !m.is_mut() && matches!(t.kind(),ty::Str)) =>
+            {
+                // Require actual constant bytes, not just a &'_ str type.
+                let bytes = match c.const_ {
+                    Const::Val(value, _) => value.try_get_slice_bytes_for_diagnostics(self.tcx)?,
+                    Const::Ty(_, value) => value.try_to_value()?.try_to_raw_bytes(self.tcx)?,
+                    _ => return None,
+                };
+                std::str::from_utf8(bytes).ok()?;
+                Some(StoreOrigin::StaticStr)
+            }
             Operand::Constant(c) if self.primitive_constant(op) => {
                 let Const::Unevaluated(u, _) = c.const_ else {
                     return None;

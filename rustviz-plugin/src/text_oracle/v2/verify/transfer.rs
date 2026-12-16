@@ -53,32 +53,53 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
-        let (indirect, f) = match &p.projection[..] {
-            [ProjectionElem::Field(f, _)] => (false, *f),
-            [ProjectionElem::Deref, ProjectionElem::Field(f, _)] => (true, *f),
-            _ => return None,
-        };
+        let indirect = matches!(p.projection.first(), Some(ProjectionElem::Deref));
+        let mut components = Vec::new();
+        let mut index = false;
+        for (i, (base, proj)) in p.iter_projections().enumerate() {
+            let ty = base.ty(self.mir, self.tcx).ty;
+            match proj {
+                ProjectionElem::Deref if i == 0 && ty.is_ref() => continue,
+                ProjectionElem::Field(f, _) => {
+                    components.push(match ty.kind() {
+                        ty::Tuple(_) => f.index().to_string(),
+                        ty::Adt(d, _) if d.is_struct() => {
+                            d.non_enum_variant().fields[f].name.to_string()
+                        }
+                        _ => return None,
+                    });
+                }
+                ProjectionElem::ConstantIndex {
+                    offset,
+                    from_end: false,
+                    ..
+                } if ty.is_array() && !indirect && p.projection.len() == 1 => {
+                    index = true;
+                    components.push(format!("element {offset}"));
+                }
+                ProjectionElem::Subslice {
+                    from,
+                    to,
+                    from_end: false,
+                } if ty.is_array() && !indirect && p.projection.len() == 1 => {
+                    index = true;
+                    components.push(format!("elements {from}..{to}"));
+                }
+                _ => return None,
+            }
+        }
+        if components.is_empty() {
+            return None;
+        }
+        let field = components.join(".");
         if self.mir[at.block].statements[..at.statement_index]
             .iter()
             .any(|s| matches!(&s.kind,StatementKind::Assign(a) if a.0.local==p.local))
         {
             return None;
         }
-        let ty = self.mir.local_decls[p.local].ty;
-        let product = if indirect {
-            let ty::Ref(_, inner, _) = ty.kind() else {
-                return None;
-            };
-            *inner
-        } else {
-            ty
-        };
-        let field = match product.kind() {
-            ty::Tuple(_) => f.index().to_string(),
-            ty::Adt(d, _) if d.is_struct() => d.non_enum_variant().fields[f].name.to_string(),
-            _ => return None,
-        };
         Some(PatternField {
+            index,
             source: PlaceId::new(self.tcx, p),
             arg: p.local.index(),
             field,
@@ -203,7 +224,50 @@ impl<'tcx> Compiler<'_, 'tcx> {
             operands.extend(args.iter().map(|arg| &arg.node));
         }
         let mut selected = operands.into_iter().enumerate().filter_map(|(i, op)| {
-            let src = self.named(op.place()?)?;
+            let place = op.place()?;
+            let src = self.named(place).or_else(|| {
+                if place.projection.is_empty() {
+                    return None;
+                }
+                if self.mir.local_decls[place.local].ty.is_raw_ptr()
+                    && place.projection[..] == [ProjectionElem::Deref]
+                    && matches!(op, Operand::Copy(_))
+                {
+                    let pointer = self.named(Place::from(place.local))?;
+                    return self.name_projection(place, 1, format!("*{}", pointer.name));
+                }
+                if matches!(op, Operand::Copy(_))
+                    && matches!(
+                        &place.projection[..],
+                        [ProjectionElem::Field(..), ProjectionElem::Index(_)]
+                    )
+                {
+                    if let Some(source) = self.direct_place(place) {
+                        return Some(source);
+                    }
+                }
+                // Reading a union field says nothing about the
+                // initialization or availability of its siblings.
+                if let [prefix @ .., ProjectionElem::Field(i, _)] = &place.projection[..] {
+                    let base = Place {
+                        local: place.local,
+                        projection: self.tcx.mk_place_elems(prefix),
+                    };
+                    if let ty::Adt(adt, _) = base.ty(self.mir, self.tcx).ty.kind() {
+                        if adt.is_union() && matches!(op, Operand::Copy(_)) {
+                            let union = self.named(base)?;
+                            let field = adt.non_enum_variant().fields[*i].name;
+                            return self.name_projection(
+                                place,
+                                place.projection.len(),
+                                format!("field {field} of union {}", union.name),
+                            );
+                        }
+                    }
+                }
+                self.temporary_subject(at, place)
+                    .or_else(|| self.anonymous_storage(at, place))
+            })?;
             if !p.contains(&src.id) {
                 return None;
             }
@@ -272,7 +336,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 ) => {}
                 Some(TerminatorKind::Call {
                     target: Some(_), ..
-                }) if !self.raw.mir.exposed.contains_key(&l.as_u32()) => {}
+                }) if !self.exposed.contains(&l) => {}
                 _ => return None,
             }
         }
@@ -297,7 +361,6 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let l = tuple.as_local()?;
         if !matches!(**kind, AggregateKind::Tuple)
             || self.definitions.get(&l)?.as_slice() != [packed]
-            || self.raw.mir.exposed.contains_key(&l.as_u32())
         {
             return None;
         }
@@ -309,14 +372,28 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .macro_backtrace()
             .filter_map(|e| e.macro_def_id)
             .find_map(|id| {
-                ["print", "println", "eprint", "eprintln", "format"]
-                    .into_iter()
-                    .find(|name| {
-                        self.tcx.is_diagnostic_item(
-                            rustc_span::Symbol::intern(&format!("{name}_macro")),
-                            id,
-                        )
-                    })
+                if [
+                    "std_panic_macro",
+                    "core_panic_macro",
+                    "core_panic_2021_macro",
+                ]
+                .iter()
+                .any(|s| {
+                    self.tcx
+                        .is_diagnostic_item(rustc_span::Symbol::intern(s), id)
+                }) {
+                    return Some("panic");
+                }
+                [
+                    "print", "println", "eprint", "eprintln", "format", "write", "writeln",
+                ]
+                .into_iter()
+                .find(|name| {
+                    self.tcx.is_diagnostic_item(
+                        rustc_span::Symbol::intern(&format!("{name}_macro")),
+                        id,
+                    )
+                })
             })?;
         let field = fields.iter().position(|op| op.place() == Some(*p))?;
         let mut cursor = packed;
@@ -333,6 +410,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     && matches!(&src.projection[..],
                     [ProjectionElem::Field(f,_),ProjectionElem::Deref] if f.index()==field)
                 {
+                    if self.exposed.contains(&l) {
+                        self.isolated_tuple(l, packed, cursor)?;
+                    }
                     let builder = self.consumer(cursor, *tmp)?;
                     let TerminatorKind::Call {
                         args,
@@ -458,7 +538,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 at: format!("{at:?}"),
             });
         }
+        // check_legal_trait_for_method_call rejects explicit
+        // Drop methods. Distinguish the by-value diagnostic function
+        // and require a destructor on this exact argument type.
+        let explicit_drop = func
+            .const_fn_def()
+            .is_some_and(|(id, _)| self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id))
+            && matches!(self.term(at),Some(TerminatorKind::Call{args,..}) if i==0 && args.len()==1 &&
+                args[0].node.ty(self.mir,self.tcx).ty_adt_def().is_some_and(|d|d.destructor(self.tcx).is_some()));
         Some(Destination::Call {
+            explicit_drop,
             callee: self.callee(at, func)?,
             argument: i + 1,
             at: format!("{at:?}"),
@@ -492,7 +581,39 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let argument = args.iter().position(|op| op.node.place() == Some(dest))? + 1;
         let callee = self.callee(call, func)?;
         route.push(call);
+        // Match the actual closure operand to the *formal* type
+        // parameter and the declared outlives predicate on that
+        // same parameter. A different 'static argument is irrelevant.
+        let static_bound = (|| {
+            let (def, params) = func.const_fn_def()?;
+            let sig = self
+                .tcx
+                .fn_sig(def)
+                .instantiate_identity()
+                .skip_norm_wip()
+                .skip_binder();
+            let ty::Param(param) = sig.inputs().get(argument - 1)?.kind() else {
+                return None;
+            };
+            if params.type_at(param.index as usize) != dest.ty(self.mir, self.tcx).ty {
+                return None;
+            }
+            self.tcx
+                .predicates_of(def)
+                .predicates
+                .iter()
+                .find_map(|(p, _)| {
+                    let ty::ClauseKind::TypeOutlives(ty::OutlivesPredicate(t, r)) =
+                        p.kind().skip_binder()
+                    else {
+                        return None;
+                    };
+                    (r.is_static() && matches!(t.kind(),ty::Param(q) if q==param))
+                        .then_some(param.index)
+                })
+        })();
         Some(Destination::CapturedArgument {
+            static_bound,
             at: format!("{call:?}"),
             callee,
             argument,
@@ -1020,6 +1141,11 @@ impl Compiler<'_, '_> {
         after: Location,
         dest: &Named,
     ) -> Option<(Location, Loan, FormatUse)> {
+        let (issue, loan) = self.lent_result(after, dest)?;
+        let formatting = self.formatting(issue, &loan)?;
+        Some((issue, loan, formatting))
+    }
+    pub(super) fn lent_result(&self, after: Location, dest: &Named) -> Option<(Location, Loan)> {
         let l = dest.id.local;
         let statement_index=self.mir[after.block].statements.iter().position(|s|
             !matches!(s.kind,StatementKind::StorageDead(k)|StatementKind::StorageLive(k) if k!=l))?;
@@ -1051,6 +1177,8 @@ impl Compiler<'_, '_> {
             return None;
         }
         let loan = Loan {
+            needs_mut: None,
+            via: None,
             issue: format!("{issue:?}"),
             source: dest.clone(),
             kind: LoanKind::Shared,
@@ -1058,8 +1186,7 @@ impl Compiler<'_, '_> {
             region: vid.as_u32(),
             receiver: None,
         };
-        let formatting = self.formatting(issue, &loan)?;
-        Some((issue, loan, formatting))
+        Some((issue, loan))
     }
     pub(super) fn temporary_result(
         &self,
@@ -1224,6 +1351,7 @@ impl Compiler<'_, '_> {
                 arm,
                 cue: arm.and_then(|(a, b)| self.cue(a, b)),
                 approach: None,
+                last_read: None,
                 contrast: None,
                 both: None,
                 capture: None,
@@ -1256,6 +1384,7 @@ impl Compiler<'_, '_> {
                     arm,
                     cue: arm.and_then(|(a, b)| self.cue(a, b)),
                     approach: None,
+                    last_read: None,
                     contrast: None,
                     both: None,
                     capture: None,
@@ -1278,7 +1407,7 @@ impl Compiler<'_, '_> {
     // A store to _0 is only the final delivery if every normal
     // continuation returns it intact. Disallow other writes, calls,
     // switches and loop back edges, even if _0 has a single definition.
-    fn returns_intact(&self, mut at: Location) -> bool {
+    pub(super) fn returns_intact(&self, mut at: Location) -> bool {
         for _ in 0..self.next.len() {
             let [after] = self.next[&at].as_slice() else {
                 return false;
@@ -1509,6 +1638,7 @@ impl Compiler<'_, '_> {
                 arm,
                 cue: arm.and_then(|(a, b)| self.cue(a, b)),
                 approach: None,
+                last_read: None,
                 contrast: None,
                 both: None,
                 capture: None,
@@ -1624,6 +1754,138 @@ impl Compiler<'_, '_> {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+// A shared end can carry several indistinguishable loans. Recover
+// the field or element for which each reference was prepared. Reuse
+// only a completed handoff with the matching Ref operand, not a
+// reservation or a candidate for a later conditional assignment.
+impl Compiler<'_, '_> {
+    pub(super) fn field_recipients(&self, facts: &mut [Proven]) {
+        let mut counts = BTreeMap::new();
+        let mut inputs = BTreeMap::<_, Vec<_>>::new();
+        for p in facts.iter() {
+            match &p.fact {
+                Fact::End { loan, .. } => {
+                    *counts.entry((p.node, loan.source.id.clone())).or_insert(0) += 1
+                }
+                Fact::Handoff { delivery: d }
+                    if !d.source_side
+                        && d.selection.is_empty()
+                        && d.binding_read.is_none()
+                        && d.parcel.is_none() =>
+                {
+                    let Recipient::Binding { dest, .. } = &d.destination else {
+                        continue;
+                    };
+                    if dest.id.projection.is_empty() || dest.ty != Category::SharedRef {
+                        continue;
+                    }
+                    let ItemOrigin::Borrow {
+                        source,
+                        kind: LoanKind::Shared,
+                        issue,
+                        ..
+                    } = &d.origin
+                    else {
+                        continue;
+                    };
+                    let (Some(&first), Some(&last)) = (p.route.first(), p.route.last()) else {
+                        continue;
+                    };
+                    if first != *issue {
+                        if p.route.get(1) != Some(issue) {
+                            continue;
+                        }
+                        let Some((tmp, Rvalue::Ref(_, BorrowKind::Shared, base))) =
+                            self.assignment(first)
+                        else {
+                            continue;
+                        };
+                        let Some((_, Rvalue::Ref(_, BorrowKind::Shared, via))) =
+                            self.assignment(*issue)
+                        else {
+                            continue;
+                        };
+                        if *via != self.tcx.mk_place_deref(*tmp)
+                            || PlaceId::new(self.tcx, *base) != source.id
+                            || first.successor_within_block() != *issue
+                            || self.prior(*tmp, *issue) != Some(first)
+                        {
+                            continue;
+                        }
+                    }
+                    if self.run(first, last).is_none() {
+                        continue;
+                    }
+                    inputs.entry(format!("{first:?}")).or_default().push((
+                        source.id.clone(),
+                        dest.clone(),
+                        p.route.clone(),
+                    ));
+                }
+                _ => (),
+            }
+        }
+        for p in facts {
+            let Fact::End {
+                loan,
+                operand,
+                link: None,
+                possible: None,
+                guard_end: None,
+                purpose: None,
+                secondary,
+                ..
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            if operand.is_some()
+                || loan.kind != LoanKind::Shared
+                || loan.receiver.is_some()
+                || loan.via.is_some()
+                || p.both.is_some()
+                || p.contrast.is_some()
+                || secondary.as_ref().is_some_and(|s| s.prepared.is_some())
+                || counts[&(p.node, loan.source.id.clone())] < 2
+            {
+                continue;
+            }
+            let MarkWitness::Edge(at, to) = p.domain.witness else {
+                continue;
+            };
+            let Some(group) = inputs.get(&loan.issue) else {
+                continue;
+            };
+            let Some((source, dest, route)) = group.first() else {
+                continue;
+            };
+            if *source != loan.source.id
+                || group.iter().any(|(_, d, _)| d.id != dest.id)
+                || self.run(*route.last().unwrap(), at).is_none()
+                || !self.ends(route[0], loan, at, to)
+            {
+                continue;
+            }
+            *operand = Some(EndOperand::Component {
+                dest: dest.clone(),
+                route: route.clone(),
+            });
+            // A more specific identity must never evict an end.
+            let (long, short) = templates::render(p);
+            if long.split_whitespace().count() > 25 || short.split_whitespace().count() > 25 {
+                if let Fact::End { operand, .. } = &mut p.fact {
+                    *operand = None
+                }
+            } else {
+                p.evidence.push_str(&format!(
+                    "; reference prepared for {:?} along {route:?}",
+                    dest.id
+                ));
             }
         }
     }

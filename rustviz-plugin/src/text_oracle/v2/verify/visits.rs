@@ -118,7 +118,7 @@ impl Compiler<'_, '_> {
         true
     }
 
-    fn diverging(&self, at: Location, to: Location) -> bool {
+    pub(super) fn diverging(&self, at: Location, to: Location) -> bool {
         matches!(self.term(at),Some(TerminatorKind::Call {
             target:None, unwind:UnwindAction::Cleanup(bb), ..
         }) if bb.start_location()==to && self.mir[*bb].is_cleanup)
@@ -684,6 +684,7 @@ impl Compiler<'_, '_> {
                     Fact::Reserve {
                         loan: x.loan.clone(),
                         slice_coercion: false,
+                        aggregate: None,
                     },
                 ),
                 (
@@ -691,6 +692,7 @@ impl Compiler<'_, '_> {
                     x.end,
                     y.end,
                     Fact::Activate {
+                        site: ActivationSite::Call,
                         loan: x.loan.clone(),
                         method: None,
                     },
@@ -722,6 +724,7 @@ impl Compiler<'_, '_> {
                     departure: None,
                     capture: None,
                     cue: None,
+                    last_read: None,
                     contrast: None,
                     both: Some(pair.clone()),
                     approach: None,
@@ -840,5 +843,156 @@ impl Compiler<'_, '_> {
             .iter()
             .all(|&a| !self.real_edge(a, join) || arrivals.contains(&a))
             .then_some(join)
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Track the frontier through normal successors, holding a block
+    // until every real input has arrived. Several let-chain failures
+    // can merge in stages. No segment can traverse a back edge or
+    // discard an alternative in order to establish a meeting.
+    pub(super) fn first_meet(&self, edges: &[(Location, Location)]) -> Option<Location> {
+        let mut open: BTreeSet<_> = edges.iter().copied().collect();
+        if open.len() < 2
+            || open.iter().any(|&(a, b)| {
+                !self.real_edge(a, b)
+                    || !matches!(self.term(a), Some(TerminatorKind::SwitchInt { .. }))
+            })
+        {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(&(_, first)) = open.first() {
+            let ready = |p| {
+                self.prev.get(&p).is_some_and(|pred| {
+                    pred.iter()
+                        .all(|&a| !self.real_edge(a, p) || open.contains(&(a, p)))
+                })
+            };
+            if open.len() >= 2 && open.iter().all(|&(_, p)| p == first) && ready(first) {
+                return Some(first);
+            }
+            let &(_, p) = open.iter().find(|&&(_, p)| ready(p))?;
+            if !seen.insert(p) {
+                return None;
+            }
+            open.retain(|&(_, x)| x != p);
+            let next: Vec<_> = self
+                .next
+                .get(&p)?
+                .iter()
+                .copied()
+                .filter(|&z| self.real_edge(p, z))
+                .collect();
+            if next.is_empty() {
+                return None;
+            }
+            for z in next {
+                open.insert((p, z));
+            }
+        }
+        None
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Added dots get their own occurrence, so a terminal can share
+    // cleanup with another terminal. Starting at the proposed exit,
+    // prove its actual continuation all the way to this exact Drop.
+    // No new definitions, other decisions or loop trips can intervene.
+    pub(super) fn destruction_route(
+        &self,
+        exit: Option<Location>,
+        leg: Option<Location>,
+        at: Location,
+    ) -> Option<Vec<Location>> {
+        let Some(exit) = exit else {
+            return (leg.is_none() && self.reachable.contains(&at)).then_some(vec![at]);
+        };
+        if !self.reachable.contains(&exit) {
+            return None;
+        }
+        let mut route = vec![exit];
+        if self.mir[at.block].is_cleanup {
+            let TerminatorKind::Call {
+                target: None,
+                unwind: UnwindAction::Cleanup(first),
+                ..
+            } = *self.term(exit)?
+            else {
+                return None;
+            };
+            if leg != Some(first.start_location()) {
+                return None;
+            }
+            let mut pad = first;
+            let mut seen = BTreeSet::new();
+            while self.mir[pad].is_cleanup && seen.insert(pad) {
+                let x = self.mir.terminator_loc(pad);
+                route.push(x);
+                if x == at {
+                    return Some(route);
+                }
+                pad = match self.term(x)? {
+                    TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => {
+                        *target
+                    }
+                    _ => return None,
+                }
+            }
+            return None;
+        }
+        if exit == at {
+            return leg.is_none().then_some(route);
+        }
+        let mut cursor = if let Some(next) = leg {
+            let selected = match self.term(exit)? {
+                TerminatorKind::SwitchInt { .. } => true,
+                TerminatorKind::Drop { target, .. } | TerminatorKind::Goto { target } => {
+                    target.start_location() == next
+                }
+                TerminatorKind::FalseEdge { real_target, .. }
+                | TerminatorKind::FalseUnwind { real_target, .. } => {
+                    real_target.start_location() == next
+                }
+                _ => false,
+            };
+            if !selected || !self.real_edge(exit, next) {
+                return None;
+            }
+            next
+        } else {
+            *self
+                .next
+                .get(&exit)?
+                .iter()
+                .find(|&&n| self.real_edge(exit, n) && self.only_return(exit, n))?
+        };
+        let mut seen = BTreeSet::new();
+        while cursor != exit && seen.insert(cursor) {
+            route.push(cursor);
+            if cursor == at {
+                return Some(route);
+            }
+            if let Some(s) = self.mir[cursor.block]
+                .statements
+                .get(cursor.statement_index)
+            {
+                if !matches!(s.kind, StatementKind::StorageDead(_) | StatementKind::Nop) {
+                    return None;
+                }
+            } else if !matches!(
+                self.term(cursor)?,
+                TerminatorKind::Drop { replace: false, .. } | TerminatorKind::Goto { .. }
+            ) {
+                return None;
+            }
+            cursor = *self
+                .next
+                .get(&cursor)?
+                .iter()
+                .find(|&&n| self.real_edge(cursor, n) && self.only_return(cursor, n))?;
+        }
+        None
     }
 }

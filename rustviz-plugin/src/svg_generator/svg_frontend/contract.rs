@@ -221,6 +221,10 @@ pub(crate) struct Census {
     /// V2 keeps the exact body and arrow identity for those rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result_arrow: Option<(u32, usize)>,
+    /// When a placement fallback replaces the presentation of an
+    /// effect, retain its pre-fallback identity for the V2 audit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_stmt: Option<String>,
     pub rule: &'static str,
     pub fn_line: usize,
     pub var: String,
@@ -2966,6 +2970,10 @@ use crate::facts::draw_model::sites::{note_stmt, scope_stmt};
 /// D46.2: whether a transport runs (a store in code that never runs, or
 /// past a call that never returns, is no runtime transfer), by its fact
 /// effects, else by its block.
+pub(crate) fn v2_transport(body:&SingleBody,t:&crate::facts::draw_model::transfers::Transfer)->bool{
+    !super::transport_restated(body,t) && transport_runs(body,t)
+}
+
 fn transport_runs(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer) -> bool {
     let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
     (if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) })

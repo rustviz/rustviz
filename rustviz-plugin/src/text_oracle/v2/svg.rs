@@ -59,6 +59,7 @@ pub(super) fn emit<'tcx>(
     bodies: &[SingleBody],
     facts: &CrateFacts,
     log: &mut Audit,
+    rows: &marks::Rows,
 ) -> Result<String, &'static str> {
     let first = log.records.len();
     let doc = Document::parse(xml).map_err(|_| "invalid layout XML")?;
@@ -72,6 +73,7 @@ pub(super) fn emit<'tcx>(
         })
         .collect();
     let mut planned = BTreeSet::new();
+    let mut painted = BTreeMap::new();
     let mut unanswered = BTreeMap::<_, Vec<_>>::new();
     for (i, n) in nodes.iter().enumerate() {
         if !n.has_attribute(TEXT) || !n.has_attribute("data-rv-id") {
@@ -114,7 +116,11 @@ pub(super) fn emit<'tcx>(
         .iter()
         .find_map(|a| n.attribute(*a)?.split_once(':')?.0.parse::<u32>().ok());
         if let Some(plan) = body.and_then(|b| plans.get_mut(&b)) {
+            if n.attribute("data-rv-kind") == Some("dot") {
+                painted.insert(i, plan.painted(*n));
+            }
             let len = plan.requests.len();
+            plan.tagged(i, *n);
             plan.ask(i, *n);
             if plan.requests.len() > len {
                 planned.insert(i);
@@ -122,11 +128,19 @@ pub(super) fn emit<'tcx>(
         }
     }
     let mut proofs = vec![];
+    let mut extra = marks::Extra::new(rows, nodes.len(), panel);
     for p in plans.into_values() {
         let answers = verify::prove(
             tcx,
             p.facts.def_id.expect_local(),
             &p.requests,
+            &p.single,
+            &p.results(),
+            &p.unplaced(),
+            &|proofs| p.required(proofs),
+            &|i, v| p.accept(i, v),
+            &mut extra,
+            &nodes,
             &mut log.unproved,
         );
         if std::env::var_os("RV3_TOOLTIP_LOG").is_some() {
@@ -142,16 +156,98 @@ pub(super) fn emit<'tcx>(
         }
         proofs.extend(answers);
     }
+    if extra.timeline {
+        let visible = bodies
+            .iter()
+            .map(|b| b.function.body.expect_local())
+            .collect::<Vec<_>>();
+        for f in &facts.bodies {
+            let id = f.def_id.expect_local();
+            if visible.contains(&id) {
+                continue;
+            }
+            let Some(w) = plan::detached(f, &visible) else {
+                continue;
+            };
+            proofs.extend(verify::prove(
+                tcx,
+                id,
+                &[],
+                &[],
+                &BTreeSet::new(),
+                &w,
+                &|_| vec![],
+                &|_, _| false,
+                &mut extra,
+                &nodes,
+                &mut log.unproved,
+            ));
+        }
+    }
     // An arrow takes priority for a transfer. The source dot can
     // still state a separately proved change, e.g. loss of access.
+    // A whole and projected dot may carry the same exact end.
+    // Choose the most precise proved column before claiming the key.
+    let exact = |p: &verify::Proven| {
+        let id = match p.fact() {
+            Fact::End { loan, .. } | Fact::Borrow { loan, .. } | Fact::Reserve { loan, .. } => {
+                &loan.source.id
+            }
+            Fact::Drop { place, .. } => &place.id,
+            _ => return false,
+        };
+        painted.get(&p.node()).is_some_and(|ps| ps.contains(id))
+    };
+    let mut precise = BTreeSet::new();
+    for p in &proofs {
+        if matches!(p.fact(), Fact::End { .. } | Fact::Drop { .. }) && exact(p) {
+            precise.insert(p.key());
+        }
+    }
+    proofs.retain(|p| {
+        !matches!(p.fact(), Fact::End { .. } | Fact::Drop { .. })
+            || exact(p)
+            || !precise.contains(&p.key())
+    });
+    // Prioritize the *mark*, never an individual record ahead of
+    // other changes at the same point (including a last read).
+    let loop_marks: BTreeSet<_> = proofs
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.fact(),
+                Fact::Borrow {
+                    usage: Some(BorrowUse::Loop { .. }),
+                    ..
+                }
+            )
+        })
+        .map(|p| p.node())
+        .collect();
     proofs.sort_by_key(|p| {
         (
             p.capture().is_some(),
+            // Keep the loop-setup proof when the same occurrence
+            // was also proved as a generic into_iter call. It carries
+            // the exact argument slot through deduplication.
+            !loop_marks.contains(&p.node()),
             !matches!(p.domain().mark, MarkRef::Arrow(_)),
             p.node(),
             p.order(),
         )
     });
+    if extra.timeline && proofs.iter().any(|p| p.capture().is_some()) {
+        let ids = bodies
+            .iter()
+            .map(|b| {
+                (
+                    b.function.body.index.as_u32(),
+                    b.function.body.expect_local(),
+                )
+            })
+            .collect();
+        verify::inline::separate_frames(tcx, &ids, &mut proofs, &mut extra);
+    }
     let direct: BTreeSet<_> = proofs
         .iter()
         .filter(|p| matches!(p.fact(), Fact::End { link: None, .. }))
@@ -160,6 +256,39 @@ pub(super) fn emit<'tcx>(
     proofs.retain(|p| {
         !matches!(p.fact(), Fact::End { link: Some(_), .. }) || !direct.contains(&p.key())
     });
+    // Append only marks with a proof, then seal the complete
+    // geometry as the reference document for attachment replay.
+    let mut reserved = BTreeSet::new();
+    proofs.retain(|p| {
+        if p.node() < extra.first {
+            reserved.insert(p.key());
+            return true;
+        }
+        let (a, b) = templates::render(p);
+        if a.split_whitespace().count() > 25 || b.split_whitespace().count() > 25 {
+            log.gaps
+                .push(json!({"panel":panel,"reason":"word limit","evidence":p.key()}));
+            return false;
+        }
+        reserved.insert(p.key())
+    });
+    let expanded = if !extra.empty() {
+        Some(extra.layout(xml, &doc, &mut proofs)?)
+    } else {
+        None
+    };
+    let parsed = expanded
+        .as_deref()
+        .map(Document::parse)
+        .transpose()
+        .map_err(|_| "invalid added marks")?;
+    let xml = expanded.as_deref().unwrap_or(xml);
+    let doc = parsed.as_ref().unwrap_or(&doc);
+    let nodes = if parsed.is_some() {
+        doc.descendants().filter(|n| n.is_element()).collect()
+    } else {
+        nodes
+    };
     let mut claimed = BTreeSet::new();
     let mut occupied = BTreeMap::new();
     let mut expected = BTreeMap::<usize, Print>::new();
@@ -233,7 +362,7 @@ pub(super) fn emit<'tcx>(
         *a += e.len() + 1;
         *c += b.len() + 1;
     }
-    audit(&doc, &out, &granted, &log.records[first..])?;
+    audit(doc, &out, &granted, &log.records[first..])?;
     Ok(out)
 }
 
@@ -252,7 +381,7 @@ fn record(
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
             "route":p.route().iter().map(|at|format!("{at:?}")).collect::<Vec<_>>(),
-            "departure":p.departure.map(|a|format!("{a:?}")),
+            "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
             "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
