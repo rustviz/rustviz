@@ -2643,7 +2643,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
 
     impl<'tcx> Visitor<'tcx> for Checker<'tcx> {
         fn visit_stmt(&mut self, stmt: &'tcx Stmt<'tcx>) {
-            if stmt.span.from_expansion() {
+            if !crate::text_oracle::v2::enabled() && stmt.span.from_expansion() {
                 let data = stmt.span.ctxt().outer_expn_data();
                 if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
                     && data.macro_def_id.is_some_and(|d| d.is_local())
@@ -2681,7 +2681,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
             if matches!(expr.kind, ExprKind::Closure(..)) {
                 return;
             }
-            if expr.span.from_expansion() {
+            if !crate::text_oracle::v2::enabled() && expr.span.from_expansion() {
                 let data = expr.span.ctxt().outer_expn_data();
                 if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
                     && data.macro_def_id.is_some_and(|d| d.is_local())

@@ -3083,7 +3083,8 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
                 && e.occurrence.at == drop.id.occurrence.at && e.occurrence.exit.is_some())
                 .map(crate::facts::draw_model::sites::effect_stmt).collect()
         } else { Vec::new() };
-        let disposition = if no_op { "proven_no_op".to_owned() }
+        let disposition = if no_op && drop.static_use && crate::text_oracle::v2::enabled() { "checked_drop_use".to_owned() }
+            else if no_op { "proven_no_op".to_owned() }
             else if optional { "optional:unwind_note_off".to_owned() }
             else { "owed".to_owned() };
         self.push_census(Census {

@@ -450,6 +450,9 @@ pub(crate) struct Flow<'a, 'tcx> {
     /// Memoized value queries (place, location, contents?) and those in progress.
     memo: RefCell<BTreeMap<(PlaceKey, Location, u64), Provenance<'tcx>>>,
     active: RefCell<BTreeSet<(PlaceKey, Location, u64)>>,
+    // A dereference walk can re-enter even after value() returns a cached
+    // answer. A loop carrying a subslice adds another projection each lap.
+    resolving: RefCell<BTreeSet<(PlaceKey, Location, u64, bool)>>,
     /// The projection lengths of the value queries in progress, per
     /// (local, location, stop set). A query that re-enters one of them with
     /// a longer projection is following a value around a loop one lap
@@ -590,6 +593,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let mut flow = Self {
             tcx, body, defs, made, returns, entry: BTreeMap::new(), runs,
             memo: RefCell::new(BTreeMap::new()), active: RefCell::new(BTreeSet::new()),
+            resolving: RefCell::default(),
             active_roots: RefCell::new(BTreeMap::new()),
         };
         // The fixed point, in reverse postorder.
@@ -791,6 +795,16 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// `(*base).rest`, read at `at` (`place`: as a place, not its value):
     /// through each reference `base` may hold.
     fn through_reference(&self, base: Place<'tcx>, rest: &[PlaceElem<'tcx>], at: Location, stop: Stop<'_>, place: bool) -> Provenance<'tcx> {
+        let key = (place_key(base), at, stop.key(), place);
+        if self.resolving.borrow().len() >= MAX_VALUE_DEPTH || !self.resolving.borrow_mut().insert(key.clone()) {
+            return Provenance::unknown(Unknown::Cycle);
+        }
+        let result = self.follow_reference(base, rest, at, stop, place);
+        self.resolving.borrow_mut().remove(&key);
+        result
+    }
+
+    fn follow_reference(&self, base: Place<'tcx>, rest: &[PlaceElem<'tcx>], at: Location, stop: Stop<'_>, place: bool) -> Provenance<'tcx> {
         let traced = |origin| Provenance::one(Traced { origin, via: Vec::new(), copied: false, through: Vec::new(), coerced: false });
         let reference = self.value(base, at, stop);
         let mut out = Provenance { alternatives: Vec::new(), unknown: reference.unknown.clone() };

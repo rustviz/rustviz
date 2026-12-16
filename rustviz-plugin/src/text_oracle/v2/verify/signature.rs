@@ -289,6 +289,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             );
             answer(
                 Fact::Signature {
+                    call:at,
                     callee: callee.clone(),
                     argument: i + 1,
                     dest: dest.clone(),

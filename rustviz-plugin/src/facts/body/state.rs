@@ -705,6 +705,9 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         if w == "unassigned" && !place.projection.is_empty() && root_unassigned() {
             continue;
         }
+        // State records the history the line describes. Rustc may
+        // also keep a value on a false edge, or see no value at all
+        // despite a mixture of histories. Keep those cases distinct.
         st.state.insert(name.clone(), w);
         if w == "moved" && place.ty(body, tcx).ty.is_ref() {
             if let Some(parent) = ancestors(&move_data, *mpi).into_iter().skip(1)
@@ -716,6 +719,9 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
         if s.word() == "maybe" && w == "moved" { st.borrowck_maybe.insert(name.clone()); }
         record_type(name, *place);
+        if w=="maybe" && !s.may_init {
+            st.empty_on_every_path.insert(name.clone());
+        }
         if w == "maybe" {
             // Moved on some way here, or only never assigned?
             let moved = moved_here(*mpi, true);
@@ -744,8 +750,8 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             let whole_move = mixed && moved_here(*mpi, false);
             if mixed {
                 st.mixed_init.insert(name.clone(), MixedInit {
-                    may_hold_value: rt_here.as_ref().map_or(s.may_init, |r| r.may_init),
-                    may_hold_value_at_runtime: rt_here.as_ref().is_some_and(|r| r.may_init),
+                    may_hold_value: s.may_init,
+                    may_hold_value_at_runtime: rt_here.as_ref().map(|r| r.may_init),
                     whole_move,
                     imaginary_move: imaginary,
                     assigned_in_some_arms: false,
@@ -1826,7 +1832,18 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
     }
-    liveness.mark(&mut st, &reference_slots, exits, after, edge_to);
+    // A backward cursor positioned on Call sees the old destination.
+    // On a normal return we need the successor's input even when two
+    // alternative calls share that successor.
+    let read_edge = edge_to.or_else(|| match exits {
+        [at] if after && *at == body.terminator_loc(at.block) =>
+            match body[at.block].terminator().kind {
+                TerminatorKind::Call { target: Some(to), .. } => Some(to.start_location()),
+                _ => None,
+            },
+        _ => None,
+    });
+    liveness.mark(&mut st, &reference_slots, exits, after, read_edge);
 
         let _ = &mut st;
     }

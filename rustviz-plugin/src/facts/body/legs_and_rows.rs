@@ -897,7 +897,6 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
     let body = env.body;
     let cx = env.cx;
     let rt_body = env.rt_body;
-    let drop_body = env.drop_body;
     let checked = env.checked;
     let executes = env.executes;
     let move_data = env.move_data;
@@ -915,7 +914,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
     let ldom = |a: Location, b: Location| env.ldom(a, b);
     let runtime_blocks = |bb: BasicBlock| env.runtime_blocks(bb);
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
-    let _ = (bwf, rt_body, drop_body, move_data, rt_md, doms, iterators, item_moves, storage_entries, ldom, runtime_blocks);
+    let _ = (bwf, rt_body, move_data, rt_md, doms, iterators, item_moves, storage_entries, ldom, runtime_blocks);
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = crate::facts::control::loop_boundaries(tcx, body, &checked);
     // #2020: a loan the `None` edge releases that a path through the loop

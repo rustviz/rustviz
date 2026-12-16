@@ -248,6 +248,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route: vec![at],
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

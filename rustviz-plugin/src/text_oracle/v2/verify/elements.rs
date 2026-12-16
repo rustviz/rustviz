@@ -120,6 +120,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         contrast: None,
                         departure: p.departure,
                         approach: p.approach,
+                        expansion: None,
                         capture: None,
                         both: None,
                     });

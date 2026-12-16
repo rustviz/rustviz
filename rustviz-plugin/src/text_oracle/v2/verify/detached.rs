@@ -64,6 +64,7 @@ impl Compiler<'_, '_> {
         let Fact::Drop {
             place,
             decision,
+            scope_resource:None,
             block,
             temporary: false,
             flag: false,
@@ -123,6 +124,7 @@ impl Compiler<'_, '_> {
             let fact = Fact::Drop {
                 place,
                 decision,
+                scope_resource:None,
                 block,
                 temporary: false,
                 flag: false,
@@ -140,6 +142,7 @@ impl Compiler<'_, '_> {
                 route: vec![at],
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

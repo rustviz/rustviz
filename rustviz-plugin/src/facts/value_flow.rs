@@ -1030,7 +1030,9 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                         // type: `push((if c { r } else { &b }, &c))` puts &b
                         // in field 0, `extend([(&a, &mut b)])` &mut b in
                         // field 1 of element 0.)
-                        let path = if rest.is_empty() { Some(Vec::new()) } else if through_call { None } else {
+                        let path = if rest.is_empty() { Some(Vec::new()) } else if through_call && !matches!(self.body[at.block].terminator().kind,
+                            TerminatorKind::Call{ref func,..} if func.const_fn_def().and_then(|(id,_)| self.tcx.trait_of_assoc(id))
+                                .is_some_and(|tr| [self.tcx.lang_items().fn_trait(),self.tcx.lang_items().fn_mut_trait(),self.tcx.lang_items().fn_once_trait()].contains(&Some(tr)))) { None } else {
                             aggregate_path(self.body, usage.from.project_deeper(rest, self.tcx))
                         };
                         (Target::End(Destination::Argument(*at, *i, field, path)), None)

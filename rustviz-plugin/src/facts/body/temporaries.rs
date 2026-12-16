@@ -453,7 +453,7 @@ pub(super) fn collect<'tcx>(
 }
 
 /// A downcast move selects its active variant. Untracked siblings inherit the parent's init bit.
-fn has_glue<'tcx>(
+pub(super) fn has_glue<'tcx>(
     tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Location], after: bool,
     place: Place<'tcx>, moved: Option<Place<'tcx>>,
 ) -> bool {

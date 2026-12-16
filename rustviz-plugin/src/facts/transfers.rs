@@ -1083,7 +1083,15 @@ fn collect_source_transfers<'a, 'tcx>(labels: &Labels<'a, 'tcx>, out: &mut Vec<T
                             argument_part = parts.clone();
                             (place_wording::component_phrase(built.noun_phrase().with_plain(" passed to ").with(callee), &parts), false, None)
                         }
-                        else if fn_span.from_expansion() || occurrence_protocol(tcx, body, *call) == Some("closure-call") { (callee, false, None) }
+                        else if occurrence_protocol(tcx, body, *call) == Some("closure-call") {
+                            // The tuple is the Fn ABI, but the components
+                            // inside each argument belong to the student.
+                            if let Some([ReturnPart::Tuple(_), inner @ ..])=component.map(Vec::as_slice) {
+                                argument_part.extend_from_slice(inner);
+                            }
+                            (callee,false,None)
+                        }
+                        else if fn_span.from_expansion() { (callee, false, None) }
                         // A written call's direct argument is its operand's own
                         // move or copy. A component of an aggregate built for the
                         // argument is not: name the component the read fills.

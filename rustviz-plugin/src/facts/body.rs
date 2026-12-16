@@ -6,6 +6,8 @@
 
 use crate::row_space::RowOf;
 use super::direct_holders::{self, DirectHolders, Installation};
+mod elaboration;
+use elaboration::{elaborate,Elaboration};
 mod events;
 mod holder_ends;
 mod holders;
@@ -500,90 +502,6 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
         }
     }
     out
-}
-
-/// Tag each original Drop before rustc elaborates its ladder. Original
-/// SourceInfo can be shared; child scopes preserve its lint root and
-/// distinguish those drops across CFG simplification. Only switches on
-/// elaboration-created Booleans count as flag tests. Keep these tests
-/// on the drop-elaborated CFG, separate from source-level conditions.
-fn tested_drop_flags<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> BTreeMap<Location, Vec<Place<'tcx>>> {
-    let mut body = original.clone();
-    let mut owners = BTreeMap::new();
-    for (bb, block) in body.basic_blocks.as_mut_preserves_cfg().iter_enumerated_mut() {
-        let end = block.terminator_mut();
-        if !matches!(end.kind, TerminatorKind::Drop { .. }) { continue; }
-        let parent = end.source_info.scope;
-        let mut scope = body.source_scopes[parent].clone();
-        scope.parent_scope = Some(parent);
-        let scope = body.source_scopes.push(scope);
-        end.source_info.scope = scope;
-        owners.insert(scope.index(), original.terminator_loc(bb));
-    }
-    rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
-    // Open Box drops lower their dereference through a fresh pointer
-    // temporary. Resolve it back to the Box projection that supplied it.
-    let mut pointers = BTreeMap::new();
-    for block in body.basic_blocks.iter() {
-        for stmt in &block.statements {
-            let StatementKind::Assign(a) = &stmt.kind else { continue };
-            let Rvalue::Cast(rustc_middle::mir::CastKind::Transmute, Operand::Copy(src), _) = a.1 else { continue };
-            let [prefix @ .., ProjectionElem::Field(..), ProjectionElem::Field(..)] = &src.projection[..] else { continue };
-            if a.0.local.index() >= original.local_decls.len() && a.0.projection.is_empty() {
-                let owner = Place::from(src.local).project_deeper(prefix, tcx);
-                if owner.ty(&body.local_decls, tcx).ty.is_box() { pointers.insert(a.0.local, owner); }
-            }
-        }
-    }
-    let mut tested = BTreeMap::<_, Vec<_>>::new();
-    for block in body.basic_blocks.iter() {
-        let end = block.terminator();
-        let TerminatorKind::SwitchInt { discr: Operand::Copy(flag), ref targets } = end.kind else { continue };
-        if !flag.projection.is_empty() || flag.local.index() < original.local_decls.len()
-            || !body.local_decls[flag.local].ty.is_bool() { continue; }
-        let Some(&loc) = owners.get(&end.source_info.scope.index()) else { continue };
-        if original[loc.block].is_cleanup != block.is_cleanup { continue; }
-        let places = tested.entry(loc).or_default();
-        // Only operations on the initialized edge before it rejoins the
-        // absent edge are guarded. Later drops of siblings share the tag.
-        let mut seen = BTreeSet::new();
-        let mut work = vec![targets.target_for_value(0)];
-        while let Some(bb) = work.pop() {
-            let term = body[bb].terminator();
-            if seen.insert(bb) && term.source_info.scope == end.source_info.scope {
-                work.extend(term.successors().filter(|b| body[*b].is_cleanup == block.is_cleanup));
-            }
-        }
-        work.push(targets.target_for_value(1));
-        while let Some(bb) = work.pop() {
-            if !seen.insert(bb) { continue; }
-            let data = &body[bb];
-            let term = data.terminator();
-            if term.source_info.scope != end.source_info.scope || data.is_cleanup != block.is_cleanup { continue; }
-            let mut record = |mut p: Place<'tcx>| {
-                // For a nested Box the owner may itself be reached through
-                // a pointer temporary created by the same lowering pass.
-                for _ in 0..pointers.len() {
-                    let Some(owner) = pointers.get(&p.local) else { break; };
-                    if p.projection.first() != Some(&ProjectionElem::Deref) { break; }
-                    p = owner.project_deeper(p.projection, tcx);
-                }
-                if !places.contains(&p) { places.push(p); }
-            };
-            if let TerminatorKind::Drop { place, .. } = term.kind { record(place); }
-            for stmt in &data.statements {
-                if let StatementKind::Assign(a) = &stmt.kind {
-                    match a.1 {
-                        Rvalue::Ref(_, _, p) if p.ty(&body.local_decls, tcx).ty.is_box() => record(p),
-                        Rvalue::Discriminant(p) => record(p),
-                        _ => {}
-                    }
-                }
-            }
-            work.extend(term.successors().filter(|b| body[*b].is_cleanup == block.is_cleanup));
-        }
-    }
-    tested
 }
 
 /// Enumerate rustc's per-index move paths, including expanded subslices.
@@ -2048,43 +1966,6 @@ fn may_entry(
     entry
 }
 
-/// txfix4 follow-up: which move paths were moved out on every path (and
-/// not given a value since), at each block's entry: a forward "must"
-/// dataflow (intersection at joins) of `moved_transfer` over the
-/// non-cleanup blocks. Only moves count, never an inactive variant's
-/// payload. A block no non-cleanup block reaches has no entry.
-fn must_moved_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
-    let mut entry: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> = BTreeMap::new();
-    entry.insert(rustc_middle::mir::START_BLOCK, BTreeSet::new());
-    let rpo: Vec<_> = body.basic_blocks.reverse_postorder().to_vec();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &bb in &rpo {
-            let data = &body.basic_blocks[bb];
-            if data.is_cleanup { continue; }
-            let Some(mut set) = entry.get(&bb).cloned() else { continue };
-            for i in 0..=data.statements.len() {
-                moved_transfer(md, body, &mut set, Location { block: bb, statement_index: i });
-            }
-            for succ in data.terminator().successors() {
-                match entry.get_mut(&succ) {
-                    Some(e) => {
-                        let before = e.len();
-                        e.retain(|m| set.contains(m));
-                        changed |= e.len() != before;
-                    }
-                    None => {
-                        entry.insert(succ, set.clone());
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-    entry
-}
-
 /// The set of a [`may_entry`] dataflow after `loc`.
 fn may_after(
     entry: &BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>>,
@@ -2297,10 +2178,8 @@ pub fn body_facts<'tcx>(
     let moved_entry = maybe_moved_entry(body, &move_data);
     let unassigned_entry = maybe_unassigned_entry(body, &move_data);
     let rb = setup::build_runtime_bodies(body);
-    let drop_md = MoveData::gather_moves(&rb.drop_body, tcx, |_| true);
     let rt_md = MoveData::gather_moves(&rb.rt_body, tcx, |_| true);
     let rt_moved_entry = maybe_moved_entry(&rb.rt_body, &rt_md);
-    let rt_must_moved_entry = must_moved_entry(&rb.rt_body, &rt_md);
     let rt_unassigned_entry = maybe_unassigned_entry(&rb.rt_body, &rt_md);
     let mut cursors = setup::FlowCursors {
         flow: Flow {
@@ -2311,10 +2190,6 @@ pub fn body_facts<'tcx>(
             uninit: MaybeUninitializedPlaces::new(tcx, body, &move_data).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             ever: EverInitializedPlaces::new(body, &move_data).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
         },
-        drop_init: MaybeInitializedPlaces::new(tcx, &rb.drop_body, &drop_md)
-            .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
-        drop_uninit: MaybeUninitializedPlaces::new(tcx, &rb.drop_body, &drop_md)
-            .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
         rt: Flow {
             unwind_from: None,
             body: &rb.rt_body,
@@ -2366,12 +2241,12 @@ pub fn body_facts<'tcx>(
         let env = setup::BodyEnv {
             tcx, bwf, body, def_id, typing_env, cx: &cx, bindings, switches: &switches,
             constant_refs: &constant_refs, skipped_closure_returns: &skipped_closure_returns,
-            rt_body: &rb.rt_body, drop_body: &rb.drop_body,
+            rt_body: &rb.rt_body,
             runs: &rb.runs, checked: &rb.checked,
             executes: &rb.executes,
-            move_data: &move_data, drop_md: &drop_md, rt_md: &rt_md,
+            move_data: &move_data, rt_md: &rt_md,
             moved_entry: &moved_entry, unassigned_entry: &unassigned_entry,
-            rt_moved_entry: &rt_moved_entry, rt_must_moved_entry: &rt_must_moved_entry,
+            rt_moved_entry: &rt_moved_entry,
             rt_unassigned_entry: &rt_unassigned_entry,
         };
 
@@ -2489,6 +2364,7 @@ pub fn body_facts<'tcx>(
         returned_operand_loans,
         never_return_drops,
         effect_sites: rows_dead.effect_sites,
+        checked_drops:events_data.checked_drops,
         drop_flags: events_data.drop_flags,
         drop_part_flags: events_data.drop_part_flags,
         emptied_box_drops: events_data.emptied_box_drops,

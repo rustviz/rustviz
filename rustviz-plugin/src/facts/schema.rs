@@ -361,6 +361,10 @@ impl DropHow {
 
 #[derive(Serialize)]
 pub struct BodyFacts {
+    /// Borrowck uses surviving a projected move. The runtime drop
+    /// ladder may omit the entire object, or only one variant.
+    #[serde(skip)]
+    pub(crate) checked_drops:BTreeSet<(Location,PlaceId)>,
     /// MIR control flow retained for the claim layer, indexed by claims::View.
     #[serde(skip)]
     pub cfgs: [Option<super::claims::Cfg>; 4],
@@ -1476,6 +1480,8 @@ pub struct PartialDrop {
     pub payloads_moved_on_some_paths: Vec<String>,
     /// No value inside this enum field reaches its destructor.
     pub payloads_empty: Vec<String>,
+    /// An enum carrying a product, with no reachable drop for any part.
+    pub empty_product: bool,
     pub variant_drops: Vec<VariantDrop>,
     pub drops_resource: bool,
     /// Part of the drop has no named field.
@@ -1505,12 +1511,27 @@ pub enum VariantPayload {
 /// The borrow checker considers both a skipped assignment and a move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MixedInit {
+    /// A possible value on the borrow checker's CFG, including false edges.
     pub may_hold_value: bool,
-    pub may_hold_value_at_runtime: bool,
+    /// A possible value on the executable CFG, if it has a corresponding path.
+    pub may_hold_value_at_runtime: Option<bool>,
     pub whole_move: bool,
     pub imaginary_move: bool,
     /// At a join, a write reaches it from one arm and another skips it.
     pub assigned_in_some_arms: bool,
+}
+
+impl State {
+    /// Borrowck's initialization lattice, before runtime path selection.
+    pub(crate) fn availability(&self, name:&str) -> Option<&'static str> {
+        let history=*self.state.get(name)?;
+        Some(match history {
+            "moved" if self.borrowck_maybe.contains(name) => "maybe",
+            "maybe" if self.empty_on_every_path.contains(name) => "empty",
+            "unassigned" | "moved" => "empty",
+            word => word,
+        })
+    }
 }
 
 /// States of the columns after a row, as the next row sees them.
@@ -1526,7 +1547,9 @@ pub struct State {
     /// reached with different sibling bindings has no single local for it.
     #[serde(skip)]
     pub locals: BTreeMap<String, Option<rustc_middle::mir::Local>>,
-    /// column -> "own" | "moved" | "maybe" | "partly" | "unassigned"
+    /// History used to draw the line. A mixture of moves and skipped
+    /// assignments is a "maybe" history even if the place is empty.
+    /// Use availability() for the set of values seen by borrowck.
     pub state: BTreeMap<String, &'static str>,
     /// For "partly" columns (and "own" columns some of whose fields may
     /// have been moved): which fields.
@@ -1542,6 +1565,10 @@ pub struct State {
     /// boundary. Runtime drop wording uses the executable paths (Q5).
     #[serde(skip)]
     pub mixed_init: BTreeMap<String, MixedInit>,
+    /// This "maybe" history includes a skipped assignment, but no
+    /// incoming path leaves a value. Includes storage reset in loops.
+    #[serde(skip)]
+    pub(crate) empty_on_every_path:BTreeSet<String>,
     /// variable column (a whole local: `r`, `h`; not a field column such
     /// as `h.r` or `p.0`) -> the loans its value keeps borrowed where the
     /// next row of the same path starts, as the borrow checker counts

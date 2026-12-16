@@ -7,7 +7,6 @@ use super::*;
 /// Stored on the stack in `body_facts` so `BodyEnv` and `FlowCursors` can borrow them.
 pub(super) struct RuntimeBodies<'tcx> {
     pub(super) rt_body: Body<'tcx>,
-    pub(super) drop_body: Body<'tcx>,
     pub(super) runs: BTreeSet<BasicBlock>,
     pub(super) checked: BTreeSet<BasicBlock>,
     pub(super) executes: BTreeSet<BasicBlock>,
@@ -26,25 +25,20 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) constant_refs: &'a BTreeSet<Local>,
     pub(super) skipped_closure_returns: &'a BTreeMap<BasicBlock, Option<Location>>,
     pub(super) rt_body: &'a Body<'tcx>,
-    pub(super) drop_body: &'a Body<'tcx>,
     pub(super) runs: &'a BTreeSet<BasicBlock>,
     pub(super) checked: &'a BTreeSet<BasicBlock>,
     pub(super) executes: &'a BTreeSet<BasicBlock>,
     pub(super) move_data: &'a MoveData<'tcx>,
-    pub(super) drop_md: &'a MoveData<'tcx>,
     pub(super) rt_md: &'a MoveData<'tcx>,
     pub(super) moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) unassigned_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
-    pub(super) rt_must_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_unassigned_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
 }
 
 /// Mutable MIR dataflow cursors shared across `body_facts` stages.
 pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
     pub(super) flow: Flow<'a, 'bwf, 'tcx>,
-    pub(super) drop_init: ResultsCursor<'a, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>,
-    pub(super) drop_uninit: ResultsCursor<'a, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>,
     pub(super) rt: Flow<'a, 'a, 'tcx>,
     pub(super) storage: ResultsCursor<'bwf, 'tcx, MaybeStorageLive<'static>>,
     pub(super) inscope: ResultsCursor<'bwf, 'tcx, Borrows<'bwf, 'tcx>>,
@@ -162,7 +156,7 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// shared with normal execution, or normal only.
     pub(super) fn drop_route(&self, loc: Location, exits: &[(usize, Location)]) -> DropRoute {
         if exits.is_empty() { return DropRoute::Normal; }
-        let real_predecessors = self.drop_body.basic_blocks.predecessors();
+        let real_predecessors = self.rt_body.basic_blocks.predecessors();
         let mut seen: BTreeSet<_> = exits.iter().map(|(_, at)| *at).collect();
         let mut work = vec![loc];
         while let Some(at) = work.pop() {
@@ -215,7 +209,7 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// Real predecessors for executable blocks, borrowck predecessors for imaginary blocks.
     pub(super) fn predecessors(&self, loc: Location) -> &[BasicBlock] {
         if self.runs.contains(&loc.block) {
-            &self.drop_body.basic_blocks.predecessors()[loc.block]
+            &self.rt_body.basic_blocks.predecessors()[loc.block]
         } else {
             &self.body.basic_blocks.predecessors()[loc.block]
         }
@@ -326,13 +320,11 @@ pub(super) fn build_runtime_bodies<'tcx>(body: &Body<'tcx>) -> RuntimeBodies<'tc
             }
         }
     }
-    let drop_body = rt_body.clone();
     let executes = runs.clone();
     // A later test gets its own successors, even if it repeats
     // an earlier guard. Keep the same paths for prose and drop flags.
     RuntimeBodies {
         rt_body,
-        drop_body,
         runs,
         checked,
         executes,

@@ -198,7 +198,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let source = Named {
             components: vec![],
             id: PlaceId::new(self.tcx, p),
-            name: "the item from this iterator".into(),
+            name: "the iterator item".into(),
             ty: self.category(p.ty(self.mir, self.tcx).ty),
         };
         Some((iter, source, call))
@@ -267,6 +267,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 self.temporary_subject(at, place)
                     .or_else(|| self.anonymous_storage(at, place))
+                    .or_else(|| self.anonymous_component(place))
             })?;
             if !p.contains(&src.id) {
                 return None;
@@ -1354,6 +1355,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact: Fact::Relay {
@@ -1387,6 +1389,7 @@ impl Compiler<'_, '_> {
                     last_read: None,
                     contrast: None,
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: None,
                     fact,
@@ -1641,6 +1644,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact,

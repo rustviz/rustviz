@@ -3493,6 +3493,8 @@ pub(crate) struct EffectOccurrence {
 /// projection and route remain distinct even when several effects share a dot.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DropRecord {
+    #[serde(skip)]
+    pub static_use:bool,
     pub id: EffectId,
     pub row: usize,
     pub route: DropRoute,
@@ -3650,7 +3652,9 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let extended = extended && !before_else;
     let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
         && temp_drop_bypassed(body, ev.location, typed.local);
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
+    let static_use=id.occurrence.exit.is_none() && id.occurrence.successor.is_none()
+        && facts.checked_drops.contains(&(id.occurrence.at,place.clone()));
+    Some(DropRecord { static_use,id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else, bypassed })
 }
 

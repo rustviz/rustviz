@@ -28,10 +28,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
         extra: &mut marks::Extra<'_>,
         state: &mut state::State<'_, 'tcx>,
         out: &mut Vec<Proven>,
-    ) {
+    ) -> usize {
+        // This prefix already has path proofs. Replacing two old
+        // requests for one drop must not shift the first new fact
+        // past the path qualification pass.
+        let mut first_new=out.len();
         let body = w.base.body.def_index();
         if body != self.mir.source.def_id().index.as_u32() {
-            return;
+            return first_new;
         }
         self.propose(w, extra, state, out);
         self.extra_activations(w, extra, out);
@@ -86,6 +90,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 evidence,
                 order: (0, 0, p.local.index()),
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,
@@ -148,7 +153,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     .iter()
                     .find_map(|g| self.receipt(at, *destination, &callee, g))
                     .or_else(|| {
-                        if !w.calls.contains(&at) {
+                        // A projected use may still have an independently
+                        // provable normal return. Do not infer delivery to
+                        // that use from the type of the return value.
+                        let autoref=func.const_fn_def().and_then(|(id,_)|self.tcx.trait_of_assoc(id)).is_some_and(|id|
+                            self.tcx.is_lang_item(id,rustc_hir::LangItem::DerefMut)
+                            || self.tcx.is_lang_item(id,rustc_hir::LangItem::Deref))
+                            && destination.ty(self.mir,self.tcx).ty.is_ref();
+                        if !(w.calls.contains(&at)||autoref) {
                             return None;
                         }
                         let (dest, via) = if let Some(d) = self.receiving_place(*destination) {
@@ -215,6 +227,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     route,
                     context: vec![Cut::At(at), Cut::OnEdge(at, normal)],
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: None,
                     last_read: None,
@@ -224,10 +237,41 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
         }
         let mut runtime = None;
-        for (p, at, exit, temp, row, leg) in &w.drops {
+        let mut drops = w.drops.clone();
+        for &at in &self.reachable {
+            let Some(TerminatorKind::Drop{place,replace:true,..}) = self.term(at) else { continue };
+            if self.environment(*place).is_none() { continue }
+            let id=PlaceId::new(self.tcx,*place);
+            if !drops.iter().any(|(p,t,..)|p==&id && at==*t) {
+                let row=self.tcx.row_of(self.mir.source_info(at).span.source_callsite()).0;
+                drops.push((id,at,None,false,row,None));
+            }
+        }
+        for (p, at, exit, temp, row, leg) in &drops {
             let at = *at;
             let unwind = self.mir[at.block].is_cleanup;
             let selected = leg.filter(|_| !unwind);
+            let mut known=if !unwind && !*temp && exit.is_none() && leg.is_none() && w.detached.is_none() &&
+                matches!(self.term(at),Some(TerminatorKind::Drop{place,replace:false,..}) if
+                    place.ty(self.mir,self.tcx).ty.ty_adt_def().is_some_and(|d|d.is_enum())){
+                runtime.get_or_insert_with(||runtime::Replay::new(self)).as_ref().and_then(|rt|rt.fixed_variant(self,at,p))
+            }else{None};
+            if known.is_some(){
+                let mut replaced=false;
+                let mut kept=0;
+                out.retain_mut(|x|{
+                    let in_prefix=kept<first_new;kept+=1;
+                    if !matches!(&x.fact,Fact::Drop{place,exit:None,leg:None,..} if
+                        place.id==*p && x.domain.witness==MarkWitness::Point(Cut::At(at))){return true}
+                    let Some((fact,evidence))=known.take() else{
+                        if in_prefix {first_new-=1;}
+                        kept-=1;
+                        return false
+                    };
+                    x.fact=fact;x.evidence=evidence;replaced=true;true
+                });
+                if replaced{continue}
+            }
             if out.iter().any(|x|matches!(&x.fact,Fact::Drop{place,exit:e,leg:b,..} if place.id==*p &&
                     *e==exit.map(loc)&&*b==selected.map(loc) && x.domain.witness==MarkWitness::Point(Cut::At(at)))) {continue}
             let Some(route) = self.destruction_route(*exit, *leg, at) else {
@@ -236,31 +280,35 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let mut domain = w.base.clone();
             domain.mark = MarkRef::Operand(at);
             domain.witness = MarkWitness::Point(Cut::At(at));
-            let Some((mut fact, mut evidence)) = state
+            let Some((mut fact, mut evidence)) = (if known.is_some(){None}else{state
                 .destruction(self, p, at, *temp, *exit, &domain.witness)
                 .or_else(|| {
-                    if !w.retained.contains(&(at, p.clone())) {
+                    if !w.retained.contains(&(at, p.clone())) &&
+                        !matches!(self.term(at),Some(TerminatorKind::Drop{place,replace:true,..}) if
+                            self.environment(*place).is_some() && PlaceId::new(self.tcx,*place)==*p) {
                         return None;
                     }
                     runtime
                         .get_or_insert_with(|| runtime::Replay::new(self))
                         .as_ref()?
                         .drop_at(self, at, p, *temp, *exit)
-                })
+                })})
             else {
-                // A contradicted positive Drop is *not* discharged
-                // by explaining the absence of a payload destructor.
-                if *temp || unwind || exit.is_some() || leg.is_some() || w.detached.is_some() {
+                // A static use without a runtime destructor needs a
+                // separate certificate for both views of this exact slot.
+                if unwind || exit.is_some() || leg.is_some() || w.detached.is_some() {
                     continue;
                 }
-                let Some((fact, evidence)) = runtime
+                runtime.get_or_insert_with(|| runtime::Replay::new(self));
+                let Some((fact, evidence)) = known.or_else(||runtime
                     .as_ref()
                     .and_then(Option::as_ref)
-                    .and_then(|rt| rt.skipped_payload(self, at, p))
+                    .and_then(|rt| if *temp{None}else{rt.skipped_payload(self, at, p)}
+                        .or_else(||rt.checked_use(self,at,p,*temp))))
                 else {
                     continue;
                 };
-                let Fact::NoPayload { place, .. } = &fact else {
+                let (Fact::NoPayload {place,..} | Fact::CheckedUse{place,..}) = &fact else {
                     continue;
                 };
                 let Some(node) =
@@ -280,6 +328,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     route,
                     context: vec![Cut::At(at)],
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: None,
                     last_read: None,
@@ -327,6 +376,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route,
                 context,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: *exit,
                 last_read: None,
@@ -334,6 +384,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 contrast: None,
             });
         }
+        first_new
     }
 }
 
@@ -450,6 +501,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route: vec![issue, at],
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

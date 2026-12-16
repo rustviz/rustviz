@@ -60,6 +60,7 @@ pub(super) fn emit<'tcx>(
     facts: &CrateFacts,
     log: &mut Audit,
     rows: &marks::Rows,
+    columns: &marks::Columns,
 ) -> Result<String, &'static str> {
     let first = log.records.len();
     let doc = Document::parse(xml).map_err(|_| "invalid layout XML")?;
@@ -129,7 +130,8 @@ pub(super) fn emit<'tcx>(
     }
     let mut proofs = vec![];
     let mut extra = marks::Extra::new(rows, nodes.len(), panel);
-    for p in plans.into_values() {
+    for mut p in plans.into_values() {
+        p.producers(&mut extra);
         let answers = verify::prove(
             tcx,
             p.facts.def_id.expect_local(),
@@ -236,18 +238,6 @@ pub(super) fn emit<'tcx>(
             p.order(),
         )
     });
-    if extra.timeline && proofs.iter().any(|p| p.capture().is_some()) {
-        let ids = bodies
-            .iter()
-            .map(|b| {
-                (
-                    b.function.body.index.as_u32(),
-                    b.function.body.expect_local(),
-                )
-            })
-            .collect();
-        verify::inline::separate_frames(tcx, &ids, &mut proofs, &mut extra);
-    }
     let direct: BTreeSet<_> = proofs
         .iter()
         .filter(|p| matches!(p.fact(), Fact::End { link: None, .. }))
@@ -272,8 +262,8 @@ pub(super) fn emit<'tcx>(
         }
         reserved.insert(p.key())
     });
-    let expanded = if !extra.empty() {
-        Some(extra.layout(xml, &doc, &mut proofs)?)
+    let expanded = if extra.timeline {
+        Some(extra.layout(xml, &doc, &mut proofs, columns, tcx, facts)?)
     } else {
         None
     };
@@ -289,6 +279,19 @@ pub(super) fn emit<'tcx>(
     } else {
         nodes
     };
+    // The move consequence already names the source and effect.
+    // Merge an otherwise identical source-only move on this same
+    // dot. Never absorb an arrow, another visit or a named recipient.
+    let consumed:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Consumed{source,..}=p.fact() else{return None};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return None};
+        Some((p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    }).collect();
+    proofs.retain(|p|{
+        let Fact::Move{source,to:Destination::Unspecified,..}=p.fact() else{return true};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return true};
+        !consumed.contains(&(p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    });
     let mut claimed = BTreeSet::new();
     let mut occupied = BTreeMap::new();
     let mut expected = BTreeMap::<usize, Print>::new();
@@ -297,7 +300,7 @@ pub(super) fn emit<'tcx>(
         // interleave their MIR orders on a single surface.
         if occupied
             .get(&p.node())
-            .is_some_and(|b| *b != p.domain().body.def_index())
+            .is_some_and(|b| *b != p.domain().body.def_index() && !p.capture().is_some_and(|c| c.outer==*b))
             || !claimed.insert(p.key())
         {
             continue;
@@ -309,7 +312,7 @@ pub(super) fn emit<'tcx>(
                 .push(json!({"panel":panel,"node":p.node(),"reason":"word limit"}));
             continue;
         }
-        occupied.insert(p.node(), p.domain().body.def_index());
+        occupied.entry(p.node()).or_insert(p.domain().body.def_index());
         let id = log.records.len();
         let (range, brief) = expected.entry(p.node()).or_default().append(&p, id);
 
@@ -384,6 +387,23 @@ fn record(
             "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
-            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
+            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"expansion":p.expansion,"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
             "brief_qualifier":label.as_ref().map(|s|[brief[0],brief[0]+s.len()]),"fact":p.fact(),"range":range,"brief_range":brief})
+}
+
+// Typed SVG producers quote attributes with either delimiter. Work on
+// the serialized input because the failing stage may be the XML parser.
+pub(super) fn without_tooltips(xml: &str) -> String {
+    let mut clean = xml.to_owned();
+    for attr in [TEXT, BRIEF, IDS] {
+        for quote in ['"', '\''] {
+            let key = format!(" {attr}={quote}");
+            while let Some(start) = clean.find(&key) {
+                let from = start + key.len();
+                let Some(length) = clean[from..].find(quote) else {break};
+                clean.replace_range(start..from+length+1, "");
+            }
+        }
+    }
+    clean
 }

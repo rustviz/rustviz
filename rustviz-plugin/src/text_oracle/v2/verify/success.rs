@@ -41,6 +41,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
             r
         };
         match r {
+            Rvalue::Ref(r,BorrowKind::Shared,q)
+                if q.projection[..]==[ProjectionElem::Deref]
+                    && matches!(r.kind(),ty::ReVar(_))
+                    && matches!(self.mir.local_decls[q.local].ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+                    && self.follow_reborrow(self.prior(Place::from(q.local),def)?,Place::from(q.local))==Some(def) =>
+            {
+                self.success_path(goal,Place::from(q.local),def,parts,path)
+            }
             Rvalue::Use(input) => {
                 self.passing(input)?;
                 self.success_path(goal, input.place()?, def, parts, path)
@@ -222,6 +230,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 context: vec![cut],
                 evidence,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

@@ -325,7 +325,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         _ => (),
                     }
                     let Some((fact, subject, ev)) =
-                        self.unwind_boundary(event, a, b).or_else(|| {
+                        self.unwind_boundary(event, a, b).or_else(||{
+                            let Candidate::Loan(site)=&event.kind else {return None};
+                            let (_,l)=self.issued(*site)?;
+                            let (f,e)=state.split_end(self,&l.source.id,*site,a,b)
+                                .or_else(|| state.merged_exit(self,&l.source.id,*site,a,b))?;
+                            Some((f,l.source,e))
+                        }).or_else(|| {
                             let Candidate::Caller(slot, p) = &event.kind else {
                                 return None;
                             };
@@ -356,6 +362,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         cue: arm.and_then(|(x, y)| self.cue(x, y)),
                         evidence: format!("{}; {ev}", event.token),
                         both: None,
+                        expansion: None,
                         capture: None,
                         departure: None,
                         last_read: None,
@@ -409,6 +416,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             ev,
                         )
                     }
+                    (Candidate::Caller(slot, p), Some(z)) => {
+                        if !matches!(self.term(at), Some(TerminatorKind::Drop{target,..}) if target.start_location()==z) {continue}
+                        let Some((Fact::CallerBoundary{holder,boundary:Boundary::Slot{before,during,unwind:false},..},ev))
+                            =self.slot_boundary(p,*slot,at,z,false) else {continue};
+                        let subject=holder.name.clone();
+                        let boundary=Boundary::CleanupRead{exit:loc(exit),before,during};
+                        (Fact::CallerBoundary{holder,slot:*slot,boundary},"hold_end",subject,ev)
+                    }
                     (Candidate::Caller(slot, p), None) => {
                         let Some((
                             Fact::CallerBoundary {
@@ -452,6 +467,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     cue: arm.and_then(|(x, y)| self.cue(x, y)),
                     evidence,
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: Some(exit),
                     last_read: None,
@@ -515,6 +531,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                 cue: arm.and_then(|(x, y)| self.cue(x, y)),
                                 evidence,
                                 both: None,
+                                expansion: None,
                                 capture: None,
                                 departure: None,
                                 last_read: None,
@@ -614,6 +631,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         order: (0, 2, 0),
                         evidence: self.raw.mir.steps[&loc(at)].stmt.clone(),
                         both: None,
+                        expansion: None,
                         capture: None,
                         departure: None,
                         last_read: None,
@@ -722,6 +740,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     contrast: None,
                     both: None,
                     approach: None,
+                    expansion: None,
                     capture: None,
                     last_read: None,
                 });
@@ -1058,9 +1077,28 @@ impl Compiler<'_, '_> {
 impl<'tcx> Compiler<'_, 'tcx> {
     // A product or literal in fresh scratch storage is itself the
     // source. Naming the place does not assert which variant is live.
+    // Identity-only fallback for a projected operand. A caller that
+    // needs the origin or a later holder must independently establish
+    // its reaching definition. The type and exact projection suffice
+    // to describe a move from the actual anonymous slot.
+    pub(super) fn anonymous_component(&self, p: Place<'tcx>) -> Option<Named> {
+        if p.local.index()<=self.mir.arg_count || p.is_indirect() || p.projection.is_empty()
+            || self.mir.local_decls[p.local].is_user_variable()
+            || self.raw.mir.names.contains_key(&p.local.as_u32()) {return None}
+        let desc=match self.mir.local_decls[p.local].ty.kind() {
+            ty::Adt(adt,_) if !adt.is_union()=>format!("a temporary {}",self.tcx.item_name(adt.did())),
+            ty::Tuple(_)=>"a temporary tuple".to_owned(),
+            ty::Array(..)=>"a temporary array".to_owned(),
+            _=>return None,
+        };
+        self.name_projection(p,0,desc)
+    }
+
     pub(super) fn anonymous_storage(&self, at: Location, p: Place<'tcx>) -> Option<Named> {
         let root = Place::from(p.local);
-        let def = self.prior(root, at)?;
+        // A sibling may already have been removed. Require the
+        // reaching whole-product definition for this exact component.
+        let def = self.prior(p, at)?;
         let (d, r) = self.assignment(def)?;
         if *d != root {
             return None;
@@ -1084,7 +1122,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     pub(super) fn borrow_subject(&self, at: Location, p: Place<'tcx>) -> Option<Named> {
         let l = p.local;
         if !p.is_indirect() {
-            return self.anonymous_storage(at, p);
+            return self.anonymous_storage(at, p).or_else(||self.anonymous_component(p));
         }
         let decl = &self.mir.local_decls[l];
         if decl.ty.is_raw_ptr() && p.projection[..] == [ProjectionElem::Deref] {
@@ -1247,7 +1285,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 if m.is_mut() {
                     "a temporary mutable reference"
                 } else {
-                    "a temporary shared reference"
+                    immutable!("a temporary "," reference")
                 }
             }
             ty::Array(..) => "a temporary array",

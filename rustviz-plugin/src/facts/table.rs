@@ -1345,7 +1345,7 @@ fn cells_of(st: &State) -> Cells {
         let Some(place) = st.places.get(col) else { continue };
         let lent = st.lent.get(col).cloned().unwrap_or_default();
         let parts = st.parts.get(col).cloned();
-        let may = init == Init::Maybe || parts.as_ref().is_some_and(|p| !p.maybe.is_empty());
+        let may = st.availability(col)==Some("maybe") || parts.as_ref().is_some_and(|p| !p.maybe.is_empty());
         cells.insert(
             place.clone(),
             Cell {
@@ -1643,6 +1643,7 @@ pub(super) mod tests {
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
+            checked_drops: Default::default(),
             segment_points: Default::default(),
             row_plan_points: Default::default(),
             legs: Default::default(),

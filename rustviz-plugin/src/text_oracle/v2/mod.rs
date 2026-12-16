@@ -16,6 +16,12 @@ mod marks;
 mod plan;
 mod replay;
 mod svg;
+// Keep the student-facing spelling separate from the stable
+// internal "shared" transfer and loan tags.
+macro_rules! immutable {
+    ($s:literal)=>{immutable!("",$s)};
+    ($p:literal,$s:literal)=>{concat!($p,"immutable",$s)};
+}
 mod templates;
 mod verify;
 
@@ -158,6 +164,7 @@ enum ItemOrigin {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Parcel {
+    InterruptedVector { list: VectorList, index: usize, diverges: String },
     Pending {
         store: String,
     },
@@ -467,6 +474,13 @@ struct GuardProof {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct MacroSite {
+    mac:String,
+    expansion:String,
+    #[serde(serialize_with="location")]
+    effect:Location,
+}
+#[derive(Debug, Clone, Serialize)]
 struct CaptureProof {
     outer: u32,
     column: PlaceId,
@@ -666,6 +680,7 @@ struct TryDuration {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Boundary {
+    CleanupRead { exit:(u32,u32), before:bool, during:bool },
     UnusedReturn {
         exit: (u32, u32),
     },
@@ -910,6 +925,7 @@ struct PreparedArgument {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 enum EndLink {
+    StorageKilled { base:Named, conditional:bool, states:usize },
     Analysis {
         unreachable: bool,
         checked: usize,
@@ -1215,8 +1231,26 @@ enum ActivationSite {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind")]
 enum Fact {
+    Consumed {
+        source: Named,
+        recipient: Option<Named>,
+        resource: bool,
+        mutable: bool,
+        replaced: bool,
+        macro_name: Option<String>,
+        expansion_input: Option<Box<Delivery>>,
+    },
+    CheckedUse {
+        place: Named,
+        blocks: Vec<u32>,
+        moves: Vec<String>,
+    },
     NoPayload {
         place: Named,
+        subject: PlaceId,
+        boxed: bool,
+        known: Option<String>,
+        checked: bool,
         variant: Option<String>,
         blocks: Vec<u32>,
         moves: Vec<String>,
@@ -1344,6 +1378,9 @@ enum Fact {
         place: Named,
         #[serde(flatten)]
         decision: DropDecision,
+        /// Some iff this is the binding's scope end, and then true
+        /// only for a concrete type requiring drop.
+        scope_resource: Option<bool>,
         flag: bool,
         block: u32,
         temporary: bool,
@@ -1358,6 +1395,10 @@ enum Fact {
         place: Named,
         access: Access,
         span: SpanProof,
+        readable_fields: Vec<Named>,
+        copy:bool,
+        owned_type:Option<String>,
+        holder:Option<Named>,
     },
     FieldsMoved {
         place: Named,
@@ -1376,6 +1417,8 @@ enum Fact {
         argument: usize,
     },
     Signature {
+        #[serde(serialize_with="location")]
+        call:Location,
         callee: String,
         argument: usize,
         dest: Named,
@@ -1387,6 +1430,9 @@ enum Fact {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    Reborrowed { holder: Option<Named> },
+    SharedDuring,
+    StoredValue,
     ReferenceSlot,
     UntilDead,
     Refilled {
@@ -1421,17 +1467,18 @@ pub(crate) fn finish<'tcx>(
     facts: &CrateFacts,
     contract: &Value,
     rows: &marks::Rows,
+    columns: &marks::Columns,
 ) -> Value {
     let mut audit = svg::Audit::default();
     // No fall-through to unchecked prose, including on malformed input.
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
-        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows);
+        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns);
         match result {
             Ok(s) => *xml = s,
             Err(reason) => {
                 audit.errors.push(format!("{panel} {reason}"));
-                xml.clear();
-                xml.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
+                // Preserve the layout but never expose unchecked V1 text.
+                *xml = svg::without_tooltips(xml);
             }
         }
     }
@@ -1440,6 +1487,11 @@ pub(crate) fn finish<'tcx>(
         && std::env::var_os("RV3_TOOLTIP_LOG").is_none()
     {
         return Value::Null;
+    }
+    for gap in &audit.unproved {
+        if gap["reason"].as_str().is_some_and(|r|r.starts_with("recheck:")) {
+            audit.errors.push(gap.to_string());
+        }
     }
     let obligations = census::required(tcx, &audit, contract, bodies);
     let symbols: BTreeMap<_, _> = facts

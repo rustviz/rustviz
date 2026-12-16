@@ -15,6 +15,7 @@ use rustc_span::{
 type Key = (u32, Location);
 #[derive(Default)]
 pub(super) struct Classes {
+    pub consumed: BTreeSet<(u32,Location,Local)>,
     reservations: BTreeMap<Key, usize>,
     internal: BTreeMap<Key, Value>,
     arrows: BTreeMap<(u32, usize), Location>,
@@ -63,12 +64,13 @@ fn internal_result(mir: &Body<'_>, uses: &Uses, at: Location) -> Option<Value> {
     let local = destination.as_local()?;
     // A direct binding, user field or return slot receives an
     // externally visible result even if the callee came from a macro.
-    if !matches!(mir.local_kind(local), LocalKind::Temp)
-        || mir.local_decls[local].is_user_variable()
-    {
-        return None;
-    }
     let mut common = invocations(*fn_span);
+    let internal = |l:Local,scope:ExpnId| {
+        matches!(mir.local_kind(l),LocalKind::Temp) &&
+            (!mir.local_decls[l].is_user_variable() ||
+                invocations(mir.local_decls[l].source_info.span).contains(&scope))
+    };
+    common.retain(|&x|internal(local,x));
     if common.is_empty() {
         return None;
     }
@@ -87,10 +89,8 @@ fn internal_result(mir: &Body<'_>, uses: &Uses, at: Location) -> Option<Value> {
         }
         if let Some(stmt) = mir[site.block].statements.get(site.statement_index) {
             if let StatementKind::Assign(a) = &stmt.kind {
-                if !matches!(mir.local_kind(a.0.local), LocalKind::Temp)
-                    || mir.local_decls[a.0.local].is_user_variable()
-                    || a.0.is_indirect()
-                {
+                common.retain(|&x|internal(a.0.local,x));
+                if common.is_empty() || a.0.is_indirect() {
                     return None;
                 }
             }
@@ -122,6 +122,23 @@ impl Classes {
             }
             let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
             let mir = &bwf.body;
+            // The obligation inventory uses actual non-Copy operand reads.
+            // The independent checker requires a rustc MoveOut at the site.
+            let runs=crate::facts::draw_model::running_blocks(tcx,mir);
+            for (bb, block) in mir.basic_blocks.iter_enumerated() {
+                if !runs.contains(&bb) || block.is_cleanup {continue}
+                let mut reads=MoveReads::default();
+                reads.visit_basic_block_data(bb,block);
+                for (at,l) in reads.0 {
+                    let d=&mir.local_decls[l];
+                    if d.is_user_variable() && !d.source_info.span.from_expansion() &&
+                        mir.var_debug_info.iter().any(|dbg|!dbg.source_info.span.from_expansion() &&
+                            matches!(dbg.value,rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local()==Some(l))) &&
+                        !tcx.type_is_copy_modulo_regions(mir.typing_env(tcx),tcx.erase_and_anonymize_regions(d.ty)) {
+                        classes.consumed.insert((index,at,l));
+                    }
+                }
+            }
             for (k, (&at, loan)) in bwf.borrow_set.location_map().iter().enumerate() {
                 if !matches!(loan.activation_location(), TwoPhaseActivation::NotTwoPhase)
                     && matches!(mir[at.block].statements.get(at.statement_index).map(|s|&s.kind),
@@ -184,6 +201,16 @@ impl Classes {
             json!("Reservation")
         } else {
             e["role"].clone()
+        }
+    }
+}
+
+#[derive(Default)]
+struct MoveReads(Vec<(Location, Local)>);
+impl<'tcx> Visitor<'tcx> for MoveReads {
+    fn visit_operand(&mut self,op:&rustc_middle::mir::Operand<'tcx>,at:Location){
+        if let rustc_middle::mir::Operand::Move(p)=op{
+            if let Some(l)=p.as_local(){self.0.push((at,l))}
         }
     }
 }

@@ -436,3 +436,43 @@ impl Compiler<'_, '_> {
         })
     }
 }
+
+impl Compiler<'_, '_> {
+    // Locate natural loop headers by rustc dominance and a real
+    // backedge. HIR supplies the extent, never the edge identity.
+    pub(super) fn loop_boundaries(&self,rows:&marks::Rows)->Vec<(usize,usize,Location)> {
+        use crate::row_space::RowOf;
+        let mut wild=Wildcards::default();
+        let mut out=vec![];
+        let Some(id)=self.mir.source.def_id().as_local() else{return out};
+        wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
+        if wild.1.is_empty(){return out}
+        let dom=self.mir.basic_blocks.dominators();
+        for (&head,preds) in &self.prev {
+            if head.statement_index!=0 || !self.reachable.contains(&head) ||
+                !preds.iter().any(|&p| self.real_edge(p,head) && self.reachable.contains(&p)
+                    && dom.dominates(head.block,p.block)) {continue}
+            let span=self.mir.source_info(head).span.source_callsite();
+            if let Some(scope)=wild.1.iter().filter(|s|s.contains(span)).min_by_key(|s|s.hi()-s.lo()) {
+                if let (Some(&(a,_)),Some(&(b,_)))=(rows.get(&self.tcx.row_of(*scope).0),rows.get(&self.tcx.end_row_of(*scope).0)) {
+                    out.push((a,b,head));
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn beyond_loop(&self,head:Location,at:Location)->bool {
+        if !self.reachable.contains(&at) ||
+            !self.mir.basic_blocks.dominators().dominates(head.block,at.block){return false}
+        let mut seen=BTreeSet::new();
+        let mut work=vec![at];
+        while let Some(t)=work.pop(){
+            if t==head{return false}
+            if seen.insert(t){
+                work.extend(self.next.get(&t).into_iter().flatten().copied().filter(|&u|self.real_edge(t,u)))
+            }
+        }
+        true
+    }
+}
