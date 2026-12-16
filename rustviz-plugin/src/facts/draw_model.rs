@@ -993,13 +993,9 @@ fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures:
     while let Some(b) = queue.pop() {
         let data = &body.basic_blocks[b];
         if data.is_cleanup || seen.contains_key(&b) { continue; }
-        let next: Vec<_> = match &data.terminator().kind {
-            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-            TerminatorKind::Unreachable => Vec::new(),
-            // (A call of a local closure whose MIR never returns, `(|| -> i32
-            // { panic!() })()`: nothing after it runs, `skipped_closure_returns`.)
+        let next = match &data.terminator().kind {
             TerminatorKind::Call { func, .. } if closures && super::body::closure_has_no_return(tcx, func) => Vec::new(),
-            other => other.successors().filter(|s| !body.basic_blocks[*s].is_cleanup).collect(),
+            _ => super::graph::View::RuntimeNormal.successors(body,b),
         };
         queue.extend(next.iter().copied());
         seen.insert(b, next);
@@ -1502,9 +1498,9 @@ fn records_apart(body: &Body<'_>, records: &[ArrowRecord]) -> Vec<BTreeSet<usize
     let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| -> bool {
         reach.entry(from).or_insert_with(|| {
             let mut seen = BTreeSet::new();
-            let mut stack: Vec<rustc_middle::mir::BasicBlock> = body.basic_blocks[from].terminator().successors().collect();
+            let mut stack: Vec<rustc_middle::mir::BasicBlock> = crate::facts::graph::borrow_edges(body.basic_blocks[from].terminator()).collect();
             while let Some(b) = stack.pop() {
-                if seen.insert(b) { stack.extend(body.basic_blocks[b].terminator().successors()); }
+                if seen.insert(b) { stack.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
             }
             seen
         }).contains(&to)
@@ -1724,11 +1720,11 @@ pub(crate) fn release_lender<'tcx>(
 pub(crate) fn assigned_between(body: &Body<'_>, local: Local, from: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> bool {
     let reaches = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| {
         if a.block == b.block && a.statement_index <= b.statement_index { return true; }
-        let (mut seen, mut queue) = (BTreeSet::new(), body.basic_blocks[a.block].terminator().successors().collect::<Vec<_>>());
+        let (mut seen, mut queue) = (BTreeSet::new(), crate::facts::graph::borrow_edges(body.basic_blocks[a.block].terminator()).collect::<Vec<_>>());
         while let Some(x) = queue.pop() {
             if x == b.block { return true; }
             if body.basic_blocks[x].is_cleanup || !seen.insert(x) { continue; }
-            queue.extend(body.basic_blocks[x].terminator().successors());
+            queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[x].terminator()));
         }
         false
     };
@@ -2315,7 +2311,7 @@ impl Routes {
 pub(crate) fn reachable_blocks(body: &Body<'_>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
     let (mut seen, mut queue) = (BTreeSet::new(), vec![rustc_middle::mir::START_BLOCK]);
     while let Some(b) = queue.pop() {
-        if seen.insert(b) { queue.extend(body.basic_blocks[b].terminator().successors()); }
+        if seen.insert(b) { queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
     }
     seen
 }
@@ -2969,7 +2965,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         let mut work = vec![from];
         while let Some(b) = work.pop() {
             if b == bb { return true; }
-            if seen.insert(b) { work.extend(body[b].terminator().successors()); }
+            if seen.insert(b) { work.extend(crate::facts::graph::borrow_edges(body[b].terminator())); }
         }
         false
     };
@@ -2980,7 +2976,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         // reach it. `assert!`'s condition keeps its written span, inside
         // the invocation.)
         if matches!(body[up].terminator().kind, TerminatorKind::SwitchInt { .. })
-            && body[up].terminator().successors().any(|s| !reaches(s)) {
+            && crate::facts::graph::borrow_edges(body[up].terminator()).any(|s| !reaches(s)) {
             let decided = outer(body[up].terminator().source_info.span);
             return if fn_span.from_expansion() && site.contains(decided) { Some("panics") }
                 else if line(decided) == line(site) { Some("runs") }
@@ -3493,6 +3489,8 @@ pub(crate) struct EffectOccurrence {
 /// projection and route remain distinct even when several effects share a dot.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DropRecord {
+    #[serde(skip)]
+    pub static_use:bool,
     pub id: EffectId,
     pub row: usize,
     pub route: DropRoute,
@@ -3570,7 +3568,7 @@ fn temp_drop_bypassed(body: &Body<'_>, at: Location, local: Local) -> bool {
         if assigns(b) { continue; }
         match &body[b].terminator().kind {
             TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
-            _ => work.extend(body[b].terminator().successors()),
+            _ => work.extend(crate::facts::graph::borrow_edges(body[b].terminator())),
         }
     }
     false
@@ -3650,7 +3648,9 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let extended = extended && !before_else;
     let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
         && temp_drop_bypassed(body, ev.location, typed.local);
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
+    let static_use=id.occurrence.exit.is_none() && id.occurrence.successor.is_none()
+        && facts.checked_drops.contains(&(id.occurrence.at,place.clone()));
+    Some(DropRecord { static_use,id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else, bypassed })
 }
 
@@ -3689,7 +3689,7 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, in
     };
     let next = |l: Location| -> Vec<Location> {
         if l.statement_index < body[l.block].statements.len() { return vec![l.successor_within_block()]; }
-        body[l.block].terminator().successors().filter(|bb| !body[*bb].is_cleanup)
+        crate::facts::graph::View::CheckedNormal.successors(body, l.block).into_iter()
             .map(|bb| Location { block: bb, statement_index: 0 }).collect()
     };
     let mut seen = BTreeSet::new();
@@ -5928,7 +5928,7 @@ fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Ve
 fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
     if a.block == b.block { return a.statement_index < b.statement_index; }
     let doms = body.basic_blocks.dominators();
-    let forward = |from: rustc_middle::mir::BasicBlock| body[from].terminator().successors().filter(move |&to| !doms.dominates(to, from));
+    let forward = |from: rustc_middle::mir::BasicBlock| crate::facts::graph::borrow_edges(body[from].terminator()).filter(move |&to| !doms.dominates(to, from));
     let mut seen = BTreeSet::new();
     let mut work: Vec<_> = forward(a.block).collect();
     while let Some(block) = work.pop() {
@@ -5984,7 +5984,7 @@ fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: r
     if from.statement_index < body[from.block].statements.len() { return Some(from.successor_within_block()); }
     match body[from.block].terminator().kind {
         TerminatorKind::Call { target: Some(block), .. } if block == to.block =>
-            (body.basic_blocks.predecessors()[to.block].len() == 1).then_some(to),
+            (crate::facts::graph::incoming(body, to.block).len() == 1).then_some(to),
         TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. } | TerminatorKind::Call { .. } => Some(from),
         _ => Some(to),
     }

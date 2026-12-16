@@ -427,6 +427,19 @@ pub(crate) fn render_crate(
   let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
+  let mut v2_columns=std::collections::BTreeMap::new();
+  if v2 {
+    for (&hash,places) in &drawing_columns.column_places {
+      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
+        v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));
+      }
+    }
+    for (&hash,q) in &drawing_columns.synthetic_places {
+      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
+        v2_columns.entry(hash).or_insert_with(||(start.body.index.as_u32(),Vec::new())).1.push(q.clone());
+      }
+    }
+  }
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
@@ -446,7 +459,7 @@ pub(crate) fn render_crate(
         }
         if v2 {
           let audit = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows);
+            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows,&v2_columns);
           if crate::facts::enabled() || crate::facts::claims::export() { facts["tooltip_v2"] = audit; }
         } else {
           let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))

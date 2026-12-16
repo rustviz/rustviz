@@ -446,6 +446,21 @@ impl<'a> Plan<'a> {
             })
             .collect()
     }
+    // A producer in a body with no drawn locals still needs a call
+    // boundary proof. Ask directly, without emitting an invisible icon.
+    pub fn producers(&mut self, extra:&mut marks::Extra<'_>) {
+        let body=self.model.body_id.def_index();
+        if !extra.timeline || self.requests.iter().any(|r|matches!(r.domain.mark, MarkRef::DotEffect(_)|MarkRef::DotInput(_)|MarkRef::DotOutput(_))) { return }
+        let mut seen=BTreeSet::new();
+        for t in &self.model.transfers {
+            let Some(at)=t.producer.filter(|_|t.how=="argument" && t.proof.producer.is_none()) else{continue};
+            let Some(call)=self.model.calls.get(&at).filter(|c|!c.is_macro) else{continue};
+            if !seen.insert(at) {continue}
+            let Some(node)=extra.reserve(body,at,t.row,"fn","result",call.name.clone()) else{continue};
+            self.requests.push(Request{node,domain:self.domain(MarkRef::Operand(at)),question:Question::CallBoundary,
+                folded:vec![Cut::At(at)],anchors:vec![],ends:vec![],arm_edge:None,terminal_edge:None,departure:None,after_join:None});
+        }
+    }
     pub fn unplaced(&self) -> Unplaced {
         let start = rustc_middle::mir::START_BLOCK.start_location();
         let params = self
@@ -569,7 +584,7 @@ impl<'a> Plan<'a> {
                 borrow: call.borrow,
             });
         }
-        let drops = self
+        let mut drops:Vec<_> = self
             .model
             .drop_records
             .iter()
@@ -585,6 +600,18 @@ impl<'a> Plan<'a> {
                 )
             })
             .collect();
+        // A replacement through a captured reference may have no
+        // separate drawing record. Keep the original drop occurrence.
+        for row in &self.facts.rows {
+            for event in &row.facts {
+                if !matches!(event.fact,crate::facts::Fact::Drop{at_reassign:true,..}) {continue}
+                let Some(q)=&event.place else {continue};
+                let o=event.occurrence;
+                if !drops.iter().any(|(p,at,exit,_,_,leg)| p==q && *at==o.at && *exit==o.exit && *leg==o.successor){
+                    drops.push((q.clone(),o.at,o.exit,false,row.line,o.successor));
+                }
+            }
+        }
         let mut events = vec![];
         for item in &self.model.transfer_inventory {
             let e = &item.id;
@@ -658,7 +685,7 @@ impl<'a> Plan<'a> {
             .model
             .drop_records
             .iter()
-            .filter(|r| r.how != crate::facts::schema::DropHow::NothingToDrop)
+            .filter(|r| r.static_use || r.how != crate::facts::schema::DropHow::NothingToDrop)
             .map(|r| (r.id.occurrence.at, r.place.clone()))
             .collect();
         Unplaced {
@@ -690,6 +717,8 @@ impl<'a> Plan<'a> {
             )
             .collect()
     }
+    // All possible bindings on this physical column. This is a
+    // layout index only, never proof of a particular occurrence.
     pub fn painted(&self, n: roxmltree::Node<'_, '_>) -> BTreeSet<PlaceId> {
         let b = self.model.body_id.def_index();
         ids(n, "data-rv-site")

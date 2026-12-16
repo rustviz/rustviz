@@ -434,6 +434,7 @@ fn call_on_dot_svg(title: &str, rv: &str, hash: u64, cx: i64, cy: i64, drop: boo
 
 #[derive(Debug, Clone)]
 pub struct TimelineColumnData {
+    pub borrowed_via: Option<u64>,
     pub name: String,
     pub x_val: i64,
     pub title: String,
@@ -912,6 +913,10 @@ fn compute_column_layout<'a>(
             };
             let mut ref_bool = false;
 
+            let borrowed_via=match &timeline.resource_access_point {
+                ResourceAccessPoint::Owner(owner)=>owner.borrowed_via,
+                _=>None,
+            };
             // render reference label
             let label_len = if timeline.resource_access_point.is_ref() {
                 let temp_name = shown.clone() + "|*" + &shown;
@@ -921,7 +926,7 @@ fn compute_column_layout<'a>(
                 ref_bool = true;
                 temp_name.chars().count() as i64
             } else {
-                shown.chars().count() as i64
+                shown.chars().count() as i64 + if borrowed_via.is_some(){2}else{0}
             };
 
             // Labels are centred on their column, so the previous
@@ -992,6 +997,7 @@ fn compute_column_layout<'a>(
                         } else { ", ".to_owned() + &title })
                         + &hover_messages::shadowed_name_note(&name, visualization_data.shadow_notes.get(hash)),
                     is_ref: ref_bool,
+                    borrowed_via,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
                     is_member: timeline.resource_access_point.is_member(),
                     owner: timeline.resource_access_point.get_owner(),
@@ -1060,6 +1066,19 @@ fn render_labels_string(
             data.name = new_name;
         }
 
+        // A field reached through a reference is never drawn as a
+        // separate owner. The leading ampersand and dashed bracket
+        // connect each projection to the written parent reference.
+        if let Some(parent)=column_data.borrowed_via {
+            if let Some(first)=resource_owners_layout.get(&parent){
+                data.name=format!(r#"<tspan data-rv-borrowed-via="{parent}" font-style="italic">&amp; {}</tspan>"#,column_data.name);
+                let x=column_data.x_val;
+                let start=first.x_val;
+                let y=y_val+5;
+                let bracket=format!(r#"<path data-hash="{parent}" d="M {start} {y} v 4 H {x} v -4" style="fill:none;stroke-dasharray:3 3;stroke-width:1.2;pointer-events:none"/>"#);
+                output.get_mut(&-1).unwrap().0.labels.push_str(&bracket);
+            }
+        }
         // push to individual timelines
         if column_data.is_struct_group {
             let owner_entry = ensure_owner_entry(output, column_data.owner as i64);

@@ -4,7 +4,7 @@
 use super::*;
 use rustc_hir::def_id::LocalDefId;
 
-impl Compiler<'_, '_> {
+impl<'tcx> Compiler<'_, 'tcx> {
     pub(super) fn capture(
         &self,
         outer: LocalDefId,
@@ -46,21 +46,48 @@ impl Compiler<'_, '_> {
         if indirect && rest != [ProjectionElem::Deref] || !indirect && !rest.is_empty() {
             return None;
         }
+        self.capture_column(outer,column,*place,field)
+    }
+
+    pub(super) fn capture_column(&self, outer:LocalDefId,column:Local,place:Place<'tcx>,field:usize) -> Option<CaptureProof> {
+        let owner=self.mir.source.def_id().expect_local();
+        if !self.raw.mir.closure_body || self.tcx.local_parent(owner)!=outer || self.environment(place)?.2 != field {
+            return None
+        }
+        let cap=self.tcx.closure_captures(owner).get(field)?;
+        // Rustc records projections both in the upvar and in the
+        // operand supplying the aggregate field. Check their identity
+        // before seeking a column for the field or any ancestor.
         let upper = &crate::portable::get_body_with_borrowck_facts(self.tcx, outer).body;
-        if !upper.local_decls.get(column)?.is_user_variable() {
+        let guard=matches!(upper.local_decls.get(column)?.local_info(),LocalInfo::User(BindingForm::RefForGuard(_)));
+        let supplied=|q:Place<'tcx>|{
+            use rustc_middle::hir::place::ProjectionKind;
+            let parts=if guard{
+                let [ProjectionElem::Deref,suffix @ ..]=&q.projection[..] else{return false};
+                suffix
+            }else{&q.projection[..]};
+            q.local==column && cap.place.projections.len()==parts.len()
+            && cap.place.projections.iter().zip(parts.iter().copied()).all(|(a,b)|match (a.kind,b){
+                (ProjectionKind::Deref,ProjectionElem::Deref)=>true,
+                (ProjectionKind::Field(x,_),ProjectionElem::Field(y,_))=>x==y,
+                _=>false,
+            })
+        };
+        let indirect=matches!(cap.info.capture_kind,ty::UpvarCapture::ByRef(_));
+        if !guard && !upper.local_decls.get(column)?.is_user_variable() {
             return None;
         }
         let root = self.tcx.hir_name(cap.get_root_variable());
-        // Reject ambiguous debug labels. Equality of labels does not
-        // identify the outer place: the aggregate operand below must.
-        let mut labels = upper.var_debug_info.iter().filter_map(|d| match d.value {
-            VarDebugInfoContents::Place(p) if d.name == root => p.as_local(),
-            _ => None,
-        });
-        if labels.next() != Some(column) || labels.next().is_some() {
+        // A shadow may repeat the spelling. The aggregate operand
+        // identifies one local; check the debug spelling on that local.
+        // Rustc records a separate, borrowed local for a match guard.
+        if !upper.var_debug_info.iter().any(|d|d.name==root &&
+            matches!(d.value,VarDebugInfoContents::Place(q) if q.as_local()==Some(column))){
             return None;
         }
-        let mut entry = None;
+        let mut cleanup=vec![];
+        let mut normal=vec![];
+        let mut entry:Option<CaptureProof> = None;
         for (bb, block) in upper.basic_blocks.iter_enumerated() {
             for (i, stmt) in block.statements.iter().enumerate() {
                 let StatementKind::Assign(a) = &stmt.kind else {
@@ -75,11 +102,18 @@ impl Compiler<'_, '_> {
                 if id != owner.to_def_id() {
                     continue;
                 }
-                if entry.is_some() || block.is_cleanup {
-                    return None;
+                let input = ops.iter().nth(field)?.place()?;
+                // Replacement stores can be cloned onto the unwind
+                // edge. Such a clone cannot establish a normal capture.
+                // Require the same input as a checked normal site.
+                if block.is_cleanup {
+                    cleanup.push(input);
+                    continue;
                 }
-                let operand = ops.iter().nth(field)?.place()?.as_local()?;
+                normal.push(input);
+                let mut from=input;
                 let via_ref = if indirect {
+                    let operand=input.as_local()?;
                     // Single-stage, fresh scratch. Only other Ref
                     // assignments and storage markers may intervene.
                     if operand.index() <= upper.arg_count
@@ -98,7 +132,8 @@ impl Compiler<'_, '_> {
                                     let Rvalue::Ref(_, _, source) = b.1 else {
                                         return None;
                                     };
-                                    if source.as_local() != Some(column) {
+                                    from=source;
+                                    if !supplied(source) {
                                         return None;
                                     }
                                     found = Some(format!(
@@ -119,7 +154,7 @@ impl Compiler<'_, '_> {
                     }
                     Some(found?)
                 } else {
-                    if operand != column {
+                    if !supplied(input) {
                         return None;
                     }
                     None
@@ -131,78 +166,31 @@ impl Compiler<'_, '_> {
                         statement_index: i
                     }
                 );
+                // Guard alternatives and split initialization can
+                // duplicate the aggregate in MIR. The same column must
+                // supply this field at every construction of this closure.
+                if let Some(first)=&mut entry {
+                    if first.column!=PlaceId::new(self.tcx,from){return None}
+                    first.other_sites.push((aggregate,via_ref));
+                    continue;
+                }
                 entry = Some(CaptureProof {
+                    other_sites:vec![],
                     outer: outer.local_def_index.as_u32(),
-                    column: PlaceId::local(column),
+                    column: PlaceId::new(self.tcx,from),
                     field,
                     aggregate,
                     via_ref,
                     source: Named {
                         components: vec![],
-                        id: PlaceId::new(self.tcx, *place),
-                        name: format!("the captured {root}"),
+                        id: PlaceId::new(self.tcx, place),
+                        name: format!("the captured {}", self.environment(place)?.1),
                         ty: self.category(place.ty(self.mir, self.tcx).ty),
                     },
                 });
             }
         }
+        if !cleanup.iter().all(|p|normal.contains(p)){return None}
         entry
-    }
-}
-
-// The environment is constructed by the parent. Even when it is on
-// the same line, an invocation of the child executes in another MIR
-// body. If both need one hit target, give the inner occurrence its
-// own mark, retaining the complete capture proof.
-pub(in crate::text_oracle::v2) fn separate_frames(
-    tcx: TyCtxt<'_>,
-    ids: &BTreeMap<u32, LocalDefId>,
-    proofs: &mut [Proven],
-    extra: &mut marks::Extra<'_>,
-) {
-    use crate::row_space::RowOf;
-    let mut owner = BTreeMap::new();
-    let mut spoken = BTreeSet::new();
-    for p in proofs {
-        // An earlier arrow may already have taken this fact. Its
-        // duplicate on the dot will not occupy the hit target.
-        if !spoken.insert(p.key()) {
-            continue;
-        }
-        let body = p.domain.body.def_index();
-        if *owner.entry(p.node).or_insert(body) == body {
-            continue;
-        }
-        let Some(c) = p.capture.as_ref() else {
-            continue;
-        };
-        let Some(&id) = ids.get(&body) else { continue };
-        let (at, cut) = match p.domain.witness {
-            MarkWitness::Point(Cut::At(a)) => (a, Cut::At(a)),
-            MarkWitness::Edge(a, b) => (a, Cut::OnEdge(a, b)),
-            _ => continue,
-        };
-        let source = match &p.fact {
-            Fact::Borrow { loan, .. }
-            | Fact::End { loan, .. }
-            | Fact::Reserve { loan, .. }
-            | Fact::Activate { loan, .. } => &loan.source,
-            _ => continue,
-        };
-        if c.source.id != source.id || tcx.local_parent(id).local_def_index.as_u32() != c.outer {
-            continue;
-        }
-        let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-        if mir.source.def_id() != id.to_def_id() {
-            continue;
-        }
-        let row = tcx.row_of(mir.source_info(at).span.source_callsite()).0;
-        let Some(n) = extra.reserve(body, at, row, "dot", "closure_body", source.name.clone())
-        else {
-            continue;
-        };
-        p.node = n;
-        p.domain.mark = MarkRef::Operand(at);
-        p.context = vec![cut];
     }
 }

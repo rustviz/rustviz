@@ -148,7 +148,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         format!("the value behind the reference moved from {}", source.name)
                     }
                     Pass::Copy | Pass::ByValue => {
-                        format!("the value behind the reference from {}", source.name)
+                        format!("the value behind {}", source.name)
                     }
                 }
             } else {
@@ -169,7 +169,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if slot.as_local() != Some(p.local) {
             return None;
         }
-        self.name_projection(p, 0, format!("the temporary returned by {callee}"))
+        self.name_projection(p, 0, format!("{callee}’s result"))
     }
 
     // No integer conversions, opaque casts or arithmetic are
@@ -198,7 +198,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     kind: MutBorrowKind::TwoPhaseBorrow,
                 } if issue == at
                     && (!defs.is_empty()
-                        || self.activation_in_tuple(issue, *slot)
+                        || self.activation_in_product(issue, *slot)
                         || self
                             .first_after(issue, *slot)
                             .and_then(|x| self.writer(x))
@@ -311,7 +311,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         let source = self.name_projection(
                             *p,
                             0,
-                            format!("a shared reference to {}", referent.name),
+                            format!(immutable!("an ", " reference to {}"), referent.name),
                         )?;
                         return Some(ItemOrigin::Borrow {
                             producer: None,
@@ -892,32 +892,36 @@ impl<'tcx> Compiler<'_, 'tcx> {
             {
                 // A selected outer product was opened, but the
                 // inner product still reaches the final slot intact.
-                let [last, pack] = steps.as_slice() else {
-                    return None;
-                };
+                // Destructuring assignment lowers to pack, extract,
+                // stage, drop old value and install. A selected route
+                // requires its own selector. Otherwise replay *every*
+                // projection backwards from the final use and require a
+                // unique definition at every step, including after drops.
                 if goal.selection.is_none() {
-                    if self.relay_def(initial, *pack) != Some(at)
-                        || self.relay_def(op.place()?, *last) != Some(*pack)
-                    {
-                        return None;
+                    let mut q=op.place()?;
+                    for pair in steps.windows(2) {
+                        let [use_at,pack]=*pair else {return None};
+                        if self.relay_def(q,use_at)!=Some(pack) {return None}
+                        q=self.unpack(q,pack)?.0;
                     }
-                } else if goal.selection.as_deref() != Some(&[*pack, at])
-                    || self.run(at, *pack).is_none()
-                {
-                    return None;
+                    if q!=initial || self.relay_def(q,*steps.last()?)!=Some(at) {return None}
+                }else{
+                    let [_,pack]=steps.as_slice() else {return None};
+                    if goal.selection.as_deref() != Some(&[*pack, at])
+                        || self.run(at, *pack).is_none() {return None}
                 }
-                let mut dest = self.receiving_place(*dest)?;
+                let mut dest = self.receiving_place(*dest).or_else(||self.direct_place(*dest))?;
                 let root = dest.id.clone();
                 for c in path {
                     c.project(&mut dest.id, &mut dest.name)
                 }
                 dest.components = path.to_vec();
                 route.truncate(1);
-                route.extend([*pack, *last]);
+                route.extend(steps.into_iter().rev());
                 return Some(Recipient::Binding { root, dest });
             }
             if path.is_empty()
-                && goal.source_side
+                && (goal.source_side || goal.receipt)
                 && goal.selection.is_none()
                 && place.as_local().is_some()
             {
@@ -1035,7 +1039,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         BorrowKind::Mut {
                             kind: MutBorrowKind::TwoPhaseBorrow,
                         } if self.activated_input(cursor, *dest)
-                            || self.activation_in_tuple(cursor, *dest) =>
+                            || self.activation_in_product(cursor, *dest) =>
                         {
                             ()
                         }
@@ -1057,7 +1061,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // For Fn* calls activation may be the argument tuple
     // construction. Certify the activating input independently.
-    fn activation_in_tuple(&self, issue: Location, temp: Place<'tcx>) -> bool {
+    fn activation_in_product(&self, issue: Location, temp: Place<'tcx>) -> bool {
         let Some(&i) = self.issues.get(&issue) else {
             return false;
         };
@@ -1071,7 +1075,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
             && loan.assigned_place() == temp
             && self.first_after(issue, temp) == Some(pack)
             && matches!(self.assignment(pack),Some((_,Rvalue::Aggregate(k,ops))) if
-                matches!(**k,AggregateKind::Tuple) && ops.iter().filter(|o|o.place()==Some(temp)).count()==1)
+                matches!(**k,AggregateKind::Tuple|AggregateKind::Adt(_,_,_,_,None))
+                && ops.iter().filter(|o|o.place()==Some(temp)).count()==1)
     }
 
     fn receive(
@@ -1393,6 +1398,23 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 definitions.push(first)
             }
         }
+        // A residual branch can be nested inside a destructuring
+        // assignment. The projected success value still carries the
+        // complete producing chain back through Try::branch.
+        if let ItemOrigin::Projection{producer:call,..}=&origin {
+            if let Some(&last)=definitions.last(){
+                if let Some((_,Rvalue::Use(Operand::Move(success))))=self.assignment(last) {
+                    if self.question_slots.contains(&success.local) {
+                        let (ItemOrigin::Projection{producer:branch,..},extended)=self.desugared_item(*success,last)? else{return None};
+                        if branch!=*call || !steps.starts_with(&definitions) || steps[definitions.len()..]!=extended {
+                            return None
+                        }
+                        definitions.extend(extended);
+                        producer=Some(format!("{branch:?}"));
+                    }
+                }
+            }
+        }
         let dest = self.named(target)?;
         let parcel = Parcel::Carried {
             from: PlaceId::new(self.tcx, field),
@@ -1526,10 +1548,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let mut dest = self.receiving_place(output)?;
             let root = dest.id.clone();
             dest.components = outer.iter().chain(&d.components).cloned().collect();
-            for part in &dest.components {
+            // The field receiving the vector is a real projection
+            // of the outer aggregate. Slots within the vector belong
+            // to a separate allocation, not to the enclosing place.
+            for part in &outer {
                 part.project(&mut dest.id, &mut dest.name)
             }
-            dest.id = root.clone();
+            let mut element = list.array.clone();
+            for part in &d.components {
+                part.project(&mut element, &mut dest.name)
+            }
             let Recipient::Binding { dest: input, .. } = &d.destination else {
                 return None;
             };
@@ -1710,7 +1738,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             if matches!(ty.kind(),ty::Ref(_,_,m) if m.is_mut()) {
                                 "a mutable slice"
                             } else {
-                                "a shared slice"
+                                immutable!("an "," slice")
                             }
                             .into(),
                             false,
@@ -1801,7 +1829,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         if m.is_mut() {
                             "a mutable slice"
                         } else {
-                            "a shared slice"
+                            immutable!("an "," slice")
                         }
                     }
                     (_, ty::Dynamic(..)) => {
@@ -2216,6 +2244,41 @@ impl<'tcx> Compiler<'_, 'tcx> {
         ))
     }
 
+    // The destination of an already evaluated operand can be
+    // identified from a dead continuation. It cannot be described
+    // as a completed vector. Require that the intervening element's
+    // call has no real return path, as checked on the closure MIR.
+    fn interrupted_vector(&self, g:&Demand, list:VectorList) -> Option<(Delivery, Vec<Location>)> {
+        if !g.source_side || g.receipt || g.argument!=Some(0) || g.selection.is_some()
+            || g.operand!=Some(0) || !self.reachable.contains(&g.read)
+            || [list.build,list.pass,g.at].iter().any(|x|self.reachable.contains(x)) {return None}
+        let (tmp,Rvalue::Use(op))=self.assignment(g.read)? else{return None};
+        let (input,mode)=match op {
+            Operand::Move(p)=>(*p,Pass::Move),
+            Operand::Copy(p)=>(*p,Pass::Copy),
+            _=>return None,
+        };
+        let place=self.named(input)?;
+        let id=PlaceId::new(self.tcx,input);
+        let stop=self.mir.terminator_loc(g.read.block);
+        let TerminatorKind::Call{destination,target:Some(dead),..}=self.term(stop)? else{return None};
+        if place.id!=id || !self.reachable.contains(&stop) || *dead!=list.build.block ||
+            self.consumer(g.read,*tmp)!=Some(list.build) || self.exposed.contains(&tmp.local)
+            || self.consumer(stop,*destination)!=Some(list.build) {return None}
+        let (_,Rvalue::Aggregate(_,ops))=self.assignment(list.build)? else{return None};
+        let index=ops.iter().position(|o|matches!(o,Operand::Move(p) if p==tmp))?;
+        if !ops.iter().skip(index+1).any(|o|matches!(o,Operand::Move(p) if p==destination)){return None}
+        let route=vec![g.read,list.build,list.pass,g.at];
+        Some((Delivery{
+            or_pattern:None,reborrow:None,binding_read:None,same_arm:false,selector:None,
+            parcel:Some(Parcel::InterruptedVector{list,index,diverges:format!("{stop:?}")}),
+            extracted:false,selection:vec![],origin:ItemOrigin::Binding{place,mode},
+            mode,operand:Some(0),input:Some(id),
+            destination:Recipient::Argument{slot:0,callee:"vec!".into()},
+            read:g.read,source_side:true,receipt:false,components:vec![],definitions:vec![],
+        },route))
+    }
+
     fn delivery(&self, g: &Demand) -> Option<(Delivery, Vec<Location>)> {
         if g.argument.is_some() {
             if let Some(pair) = self.assertion_delivery(g) {
@@ -2247,6 +2310,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .unwrap_or(g.at);
         if g.read != g.at && !g.receipt && self.raw.mir.steps.get(&loc(vector))?.vec_list {
             let list = self.vector_array(vector)?;
+            if !self.reachable.contains(&vector) {
+                return self.interrupted_vector(g,list);
+            }
             let TerminatorKind::Call { destination, .. } = self.term(vector)? else {
                 return None;
             };
@@ -2392,7 +2458,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         ),
                     )) = self.assignment(g.read)
                     {
-                        if !self.activation_in_tuple(g.read, *slot) {
+                        if !self.activation_in_product(g.read, *slot) {
                             return None;
                         }
                         Some(format!("{:?}", g.read))
@@ -2912,6 +2978,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 context: vec![cut],
                 evidence: String::new(),
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

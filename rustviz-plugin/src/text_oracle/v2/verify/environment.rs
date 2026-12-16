@@ -19,10 +19,7 @@ fn captured_name<'tcx>(tcx: TyCtxt<'tcx>, cap: &ty::CapturedPlace<'tcx>) -> Opti
                     }
                     _ => return None,
                 };
-                if name.starts_with('*') {
-                    name = format!("({name})")
-                }
-                name = format!("{name}.{field}")
+                name = format!("{}.{field}", name.trim_start_matches('*'))
             }
             _ => return None,
         }
@@ -248,6 +245,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route: vec![at],
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

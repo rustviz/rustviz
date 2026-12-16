@@ -152,6 +152,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         context: vec![Cut::At(start), Cut::At(issue), Cut::At(use_at)],
                         departure: None,
                         cue: selection.and_then(|(a, b)| self.cue(a, b)),
+                        expansion: None,
                         capture: None,
                     });
                 }

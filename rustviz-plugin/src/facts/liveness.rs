@@ -156,9 +156,9 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let next = |l: Location| -> Vec<Location> {
             let data = &body[l.block];
             if l.statement_index < data.statements.len() { vec![l.successor_within_block()] }
-            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+            else { crate::facts::graph::View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
         };
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let prev = |l: Location| -> Vec<Location> {
             if l.statement_index > 0 { vec![Location { block: l.block, statement_index: l.statement_index - 1 }] }
             else { preds[l.block].iter().map(|&p| body.terminator_loc(p)).collect() }
@@ -262,7 +262,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let mut found: Vec<Vec<(B, usize)>> = Vec::new();
         let mut work: Vec<(Location, usize)> = Vec::new();
         let exits = |ap: &mut ArmPaths, work: &mut Vec<(Location, usize)>, bb: BasicBlock, path: usize| {
-            for b in body[bb].terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup) {
+            for b in crate::facts::graph::View::CheckedNormal.successors(body, bb).into_iter() {
                 work.push((b.start_location(), ap.enter(path, b, arms_of)));
             }
         };
@@ -377,7 +377,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let next = |loc: Location| -> Vec<Location> {
             let data = &body[loc.block];
             if loc.statement_index < data.statements.len() { vec![loc.successor_within_block()] }
-            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+            else { crate::facts::graph::View::CheckedNormal.successors(body, loc.block).into_iter().map(|b| b.start_location()).collect() }
         };
         // (The locations from which a path reaches a read of the slot
         // before a kill, following `next`: a read, or no kill and a
@@ -392,7 +392,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             }
             let mut set: std::collections::BTreeSet<Location> = uses.iter().filter(|(_, (reads, _))| *reads).map(|(l, _)| *l).collect();
             let mut work: Vec<Location> = set.iter().copied().collect();
-            let preds = body.basic_blocks.predecessors();
+            let preds = crate::facts::graph::Inputs(body);
             while let Some(loc) = work.pop() {
                 let before: Vec<Location> = if loc.statement_index > 0 {
                     vec![Location { block: loc.block, statement_index: loc.statement_index - 1 }]

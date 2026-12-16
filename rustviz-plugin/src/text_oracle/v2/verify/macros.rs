@@ -130,7 +130,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             ) = (&p.fact, &p.domain.witness)
             {
                 if used.insert(*at) {
-                    work.push((*at, loan.clone(), None, p.node, p.domain.clone(), p.order));
+                    work.push((*at, loan.clone(), None, p.node, p.domain.clone(), p.order, None));
                 }
             }
             if let Fact::Result {
@@ -142,7 +142,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     used.insert(call);
                 }
             }
-            let rank = match nodes[p.node].attribute("data-rv-kind") {
+            let rank = match nodes.get(p.node).and_then(|n| n.attribute("data-rv-kind")) {
                 Some("fn") => 0,
                 Some("call") => 1,
                 Some("arrow") => 2,
@@ -189,9 +189,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
             if self.run(call, issue).is_none() || !used.insert(issue) {
                 continue;
             }
-            work.push((issue, loan, Some(name), node, domain, order))
+            work.push((issue, loan, Some(name), node, domain, order, Some(call)))
         }
-        for (issue, loan, producer, node, domain, order) in work {
+        for (issue, loan, producer, node, domain, order, produced) in work {
             let mut inputs = vec![];
             if let Some(
                 a @ BorrowUse::Assertion {
@@ -252,6 +252,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     purpose: x.purpose,
                     loan: loan.clone(),
                     producer: producer.clone(),
+                    source_call: produced.into_iter().collect(),
                     arg: x.arg,
                     passed: x.passed,
                 };
@@ -263,7 +264,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     fact,
                     arm,
                     cue,
-                    context: vec![Cut::At(issue), Cut::At(at)],
+                    context: produced.into_iter().map(Cut::At).chain([Cut::At(issue), Cut::At(at)]).collect(),
                     evidence,
                     route: x.route,
                     last_read: None,
@@ -271,8 +272,57 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     approach: None,
                     both: None,
                     departure: None,
+                    expansion: None,
                     capture: None,
                 });
+            }
+        }
+    }
+}
+
+impl Compiler<'_, '_> {
+    // An interpolated expression keeps its call-site context. For
+    // "let t = $e" the statement's target binding is in the expansion.
+    // Verify the source span is inside that very invocation and that
+    // rustc identifies a single binding initialization.
+    pub(super) fn expansion_site(&self,at:Location)->Option<MacroSite> {
+        use rustc_span::hygiene::{ExpnKind,MacroKind};
+        let source=self.mir.source_info(at).span;
+        let mut span=source;
+        if !source.from_expansion() {
+            let (dst,_)=self.assignment(at)?;
+            let l=dst.as_local()?;
+            let decl=&self.mir.local_decls[l];
+            if !decl.is_user_variable() || self.definitions.get(&l)?.as_slice()!=[at] {return None}
+            span=decl.source_info.span;
+            if !span.from_expansion() || !span.source_callsite().contains(source) {return None}
+        }
+        let mut selected=None;
+        for data in span.macro_backtrace() {
+            if let ExpnKind::Macro(MacroKind::Bang,sym)=data.kind {
+                selected=Some(MacroSite{mac:sym.as_str().rsplit("::").next()?.to_owned(),
+                    expansion:format!("{:?} at {:?}",data.macro_def_id,data.call_site),effect:at});
+            }
+        }
+        selected
+    }
+    pub(super) fn expansion_sites(&self,proofs:&mut [Proven]){
+        for p in proofs {
+            let at=match p.domain.witness {
+                MarkWitness::Point(c)=>origin(c),
+                MarkWitness::Edge(a,_)=>a,
+                _=>continue,
+            };
+            let slot=match &p.fact {
+                Fact::Move{source,..}|Fact::Copy{source,..}|Fact::Consumed{source,..}=>&source.id,
+                Fact::Borrow{loan,..}|Fact::Reserve{loan,..}|Fact::End{loan,..}=>&loan.source.id,
+                Fact::WriteThrough{dest,..}|Fact::Store{dest,..}=>&dest.id,
+                Fact::Drop{place,..}=>&place.id,
+                _=>continue,
+            };
+            if self.names.contains_key(&slot.local) &&
+                !self.mir.local_decls[slot.local].source_info.span.from_expansion() {
+                p.expansion=self.expansion_site(at);
             }
         }
     }

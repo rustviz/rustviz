@@ -62,7 +62,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     ) -> Option<(Fact, String)> {
         let (issue, loan) = c.issued(site)?;
         let k = loan.index?;
-        if !p.contains(&loan.source.id) || !c.real_edge(at, to) || c.ends(issue, &loan, at, to) {
+        let cleanup=c.diverging(at,to);
+        if !p.contains(&loan.source.id) || !(c.real_edge(at, to)||cleanup) || c.ends(issue, &loan, at, to) {
+
             return None;
         }
         let region = c.raw.regions.get(&loan.region)?;
@@ -110,7 +112,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 Fact::End {
                     loan,
                     returning: None,
-                    link: None,
+                    link: cleanup.then(|| EndLink::Unwind{cleanup:format!("{to:?}")}),
                     possible,
                     purpose: None,
                     guard_end: None,
@@ -324,6 +326,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 Fact::Drop {
                     place,
                     decision,
+                    scope_resource:None,
                     flag: false,
                     temporary,
                     block,
@@ -376,7 +379,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             matches!(ty.kind(), ty::Ref(_, _, Mutability::Mut))
                         }
                         ProjectionElem::Field(..) => {
-                            matches!(ty.kind(), ty::Tuple(..) | ty::Adt(..))
+                            matches!(ty.kind(), ty::Tuple(..) | ty::Adt(..) | ty::Closure(..))
                                 && !ty.ty_adt_def().is_some_and(|adt| adt.is_union())
                         }
                         ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => {
@@ -428,6 +431,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             Fact::Drop {
                 place,
                 decision,
+                scope_resource:None,
                 flag,
                 block,
                 temporary,
@@ -780,6 +784,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 }
             }
             self.field_readable(c, place)?;
+            if !self.use_regions_live(c,place.local,at) { return None; }
             return Some(Access::Read);
         }
         let l = place.local;
@@ -838,6 +843,16 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 continue;
             }
             match bd.kind() {
+                BorrowKind::Mut {kind:MutBorrowKind::Default}
+                    if matches!(c.mir.local_decls[l].ty.kind(),ty::Ref(_,_,m) if m.is_mut())
+                    && p.projection[..]==[ProjectionElem::Deref] && c.continuous(k.index(),at) => {
+                    // Reassignment of the reference slot need not revoke
+                    // a loan through its old contents. Require the same
+                    // incoming reference at each point of the stroke.
+                    if !c.mir.args_iter().any(|x|x==l) || c.definitions.contains_key(&l) || c.exposed.contains(&l) {return None}
+                    let holder=bd.assigned_place().as_local().filter(|h|c.definitions.get(h).is_some_and(|d|d.len()==1)).and_then(|h|c.named(Place::from(h)));
+                    return Some(Access::Reborrowed{holder});
+                }
                 BorrowKind::Shared => {
                     // An outstanding shared field borrow doesn't prohibit
                     // reading the enclosing value.
@@ -862,10 +877,24 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         {
             c.live.seek_after_primary_effect(at);
             if !c.live.get().contains(l) {
-                return None;
+                return (!c.mir.local_decls[l].ty.is_ref() && restriction.is_none()).then_some(Access::StoredValue);
             }
         }
+        if !self.use_regions_live(c, l, at) {
+            return (!c.mir.local_decls[l].ty.is_ref() && restriction.is_none()).then_some(Access::StoredValue);
+        }
         Some(restriction.unwrap_or(Access::Read))
+    }
+
+    // NLL's use-live transfer for a hypothetical use of a local generates
+    // every origin in use_of_var_derefs_origin, even where dropck is
+    // allowed to ignore one. If the solved regions already include this
+    // point, adding those constraints requires no region to grow.
+    fn use_regions_live(&self, c: &Compiler<'_, 'tcx>, l: Local, at: Location) -> bool {
+        let Some(input) = c.bwf.input_facts.as_ref() else { return false };
+        input.use_of_var_derefs_origin.iter().filter(|(x,_)|*x==l).all(|(_,r)| {
+            c.raw.regions.get(&r.as_u32()).is_some_and(|set| set.contains(&loc(at)))
+        })
     }
 
     // A whole-product column may end at the last component move.
@@ -1207,6 +1236,244 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
         None
     }
+    // A vertical segment may run past the switch where a reference
+    // stops being used on one edge. A proof just on the surviving
+    // edge would then authorize a read on the opposite edge too.
+    // Take the union of the MIR corridor and normal exits of compiler
+    // operations physically covered by the stroke. Geometry can only
+    // add obligations, never establish liveness or select a path.
+    pub(super) fn visible_cuts(
+        c: &Compiler<'_, 'tcx>,
+        rows: &marks::Rows,
+    ) -> BTreeMap<usize,BTreeSet<Location>> {
+        use crate::row_space::RowOf;
+        let mut cuts = BTreeMap::<usize,BTreeSet<Location>>::new();
+        for &at in &c.reachable {
+            if c.mir[at.block].is_cleanup {continue}
+            let span = c.mir.source_info(at).span.source_callsite();
+            if span.is_dummy() {continue}
+            let Some(&(row,_))=rows.get(&c.tcx.end_row_of(span).0) else {continue};
+            for &to in c.next.get(&at).into_iter().flatten() {
+                if !c.real_edge(at,to) || c.mir[to.block].is_cleanup {continue}
+                let next=c.mir.source_info(to).span.source_callsite();
+                if next.is_dummy(){continue}
+                let Some(&(entry,_))=rows.get(&c.tcx.row_of(next).0) else {continue};
+                // Never sample in the middle of evaluating an expression
+                // on the same row. Its temporary loans and the old value
+                // being replaced do not describe the next source gap.
+                if row<entry {
+                    cuts.entry(row).or_default().insert(to);
+                    cuts.entry(entry-1).or_default().insert(to);
+                }
+            }
+        }
+        cuts
+    }
+
+    // A source-level move would consume the local. Even when it is
+    // available now, the insertion fails if later code uses it. Walk
+    // all normal successors, accepting only an implicit whole-value
+    // drop or the end of this storage lifetime as a last touch.
+    fn final_value(c:&Compiler<'_, 'tcx>,l:Local,points:&BTreeSet<Location>)->bool{
+        let mut pending:Vec<_>=points.iter().copied().collect();
+        let mut seen=BTreeSet::new();
+        while let Some(at)=pending.pop(){
+            if !seen.insert(at){continue}
+            if c.uses.storage.contains(&(l,at)){continue}
+            if c.uses.touches.get(&l).is_some_and(|s|s.contains(&at)){
+                if matches!(c.term(at),Some(TerminatorKind::Drop{place,..}) if place.as_local()==Some(l)){
+                    continue
+                }
+                return false
+            }
+            pending.extend(c.next.get(&at).into_iter().flatten().copied()
+                .filter(|&to| c.real_edge(at,to) && !c.mir[to.block].is_cleanup));
+        }
+        true
+    }
+
+    pub(super) fn visible_permissions(
+        &mut self, c:&mut Compiler<'_, 'tcx>, proofs:&mut Vec<Proven>,
+        nodes:&[roxmltree::Node<'_, '_>], rows:&marks::Rows, gaps:&mut Vec<Value>,
+    ) {
+        let cuts = Self::visible_cuts(c,rows);
+        let loops=c.loop_boundaries(rows);
+        proofs.retain_mut(|p|{
+            let Fact::Access{place,access,holder:borrower,owned_type,copy,gap,..}=&mut p.fact else{return true};
+            let Some(node)=nodes.get(p.node) else{return false};
+            let line=|key|node.attribute(key)?.parse::<usize>().ok();
+            let (Some(lo),Some(hi))=(line("data-rv-line"),line("data-rv-line-end")) else{return false};
+            if let MarkWitness::DrawnSpan{from,to,..}=&p.domain.witness {
+                if let Some((_,_,head))=loops.iter().find(|(a,b,head)| {
+                    *a<=lo && lo<=*b && *b<hi && c.beyond_loop(*head,from.at()) &&
+                        to.iter().all(|cut|c.beyond_loop(*head,cut.at()))
+                }) {
+                    p.cue=Some(Cue::LoopExit{repeat:format!("{head:?}"),operation:format!("{from:?}")});
+                }
+            }
+            if !matches!(access,Access::Read|Access::SharedLoan|Access::SharedDuring|Access::ExclusiveLoan|Access::Reborrowed{..}) {return true}
+            let Some(exact)=Self::product_place(c,&place.id) else{return false};
+            let Some(paths)=self.field_paths(exact) else{return false};
+            let mut count=0;
+            let mut holder=false;
+            let mut borrowed=false;
+            let mut extra_sites=BTreeSet::new();
+            if matches!(access,Access::Read) && place.ty!=Category::Value &&
+                cuts.range(lo.min(hi)..lo.max(hi)).next().is_none() {
+                holder = true;
+            }
+            for (_,sites) in cuts.range(lo.min(hi)..lo.max(hi)) {
+                for &at in sites {
+                    count+=1;
+                    extra_sites.insert(at);
+                    let sample=self.sample(c,exact,&paths,at);
+                    borrowed |= matches!(sample,Some(Access::SharedLoan));
+                    if sample.as_ref()==Some(access) || matches!((&*access,&sample),
+                        (Access::Read|Access::SharedDuring,Some(Access::Read|Access::SharedLoan))) {continue}
+                    if matches!(access,Access::Read) && self.reference_slot(c,exact,&paths,at).is_some() {
+                        holder=true;
+                        continue;
+                    }
+                    gaps.push(json!({"reason":"access changes across drawn rows","node":p.node,"at":format!("{at:?}"),"prior":access,"sample":sample}));
+                    return false;
+                }
+            }
+            if holder { *access=Access::ReferenceSlot; }
+            let l=exact.local;
+            if exact.projection.is_empty() && place.ty==Category::Value &&
+                matches!(access,Access::Read|Access::SharedDuring|Access::SharedLoan) {
+                if let Some((mut samples,_))=Self::sampling_points(c,&p.domain.witness) {
+                    samples.extend(extra_sites.iter().copied());
+                    let mut source=None;
+                    let mut unique=true;
+                    for at in samples {
+                        self.loans.seek_before_primary_effect(at);
+                        let mut active=false;
+                        for i in self.loans.get().iter(){
+                            let Some((&issue,bd))=c.bwf.borrow_set.location_map().get_index(i.index()) else{return false};
+                            if bd.borrowed_place().local!=l || !matches!(bd.kind(),BorrowKind::Shared){continue}
+                            borrowed=true;
+                            if bd.borrowed_place()!=exact{continue}
+                            active=true;
+                            if source.replace(issue).is_some_and(|prev|prev!=issue){unique=false}
+                            if let Some(h)=bd.assigned_place().as_local(){
+                                c.live.seek_after_primary_effect(at);
+                                if !c.live.get().contains(h) || c.exposed.contains(&h) ||
+                                    !c.definitions.get(&h).is_some_and(|v|v.as_slice()==[issue]){unique=false}
+                            }else{unique=false}
+                        }
+                        if !active{unique=false}
+                    }
+                    if matches!(access,Access::SharedLoan) && unique {
+                        *borrower=source.and_then(|at|c.assignment(at)).and_then(|(dst,_)|c.named(*dst));
+                    }else if borrowed && matches!(access,Access::Read){
+                        *access=Access::SharedDuring;
+                    }
+                }
+                if let ty::Adt(def,_)=c.mir.local_decls[l].ty.kind() {
+                    if !def.is_union() && c.names.contains_key(&l){
+                        *owned_type=Some(c.tcx.item_name(def.did()).to_string());
+                        // Distinguish a transient immutable borrow on a row
+                        // from one that reaches into a gap. Require exact
+                        // coverage, including both sides of every choice.
+                        if !*copy && matches!(access,Access::Read|Access::SharedDuring)
+                            && c.mir.local_decls[l].is_user_variable() && !c.exposed.contains(&l)
+                            && !c.mir.local_decls[l].ty.walk().any(|a|a.as_region().is_some())
+                            && hi>lo && cuts.range(lo..hi).count()==hi-lo && !extra_sites.is_empty()
+                            && extra_sites.iter().all(|&at|{
+                                self.loans.seek_before_primary_effect(at);
+                                self.loans.get().iter().all(|id|c.bwf.borrow_set.location_map()
+                                    .get_index(id.index()).is_some_and(|(_,b)|b.borrowed_place().local!=l))
+                            }){
+                            *gap=Some(FreeOwner{
+                                movable:Self::final_value(c,l,&extra_sites) && extra_sites.iter().all(|&point|c.dead_on_entry(point,l)),
+                                writable:c.mir.local_decls[l].mutability.is_mut(),
+                                cuts:extra_sites.iter().map(|p|(p.block.index(),p.statement_index)).collect(),
+                            });
+                        }
+                    }
+                }
+            }
+            p.evidence.push_str(&format!("; {count} additional compiler exits covered by the stroke"));
+            true
+        });
+    }
+
+    // Check the result as a universal statement. Reject uninitialized
+    // values and incompatible loans even if the classification pass
+    // accidentally chose an affirmative permission. A may-loan alone
+    // never proves a *definite* loan on this path.
+    pub(super) fn check_permissions(&mut self,c:&mut Compiler<'_, 'tcx>,out:&mut Vec<Proven>,gaps:&mut Vec<Value>){
+        let mut absent=BTreeMap::new();
+        out.retain(|p|{
+            let Fact::Access{access,place,gap,..}=&p.fact else{return true};
+            if !matches!(access,Access::Read|Access::SharedDuring|Access::SharedLoan|Access::ExclusiveLoan|Access::Reborrowed{..}){return true}
+            let MarkWitness::DrawnSpan{to,avoid,..}=&p.domain.witness else{return true};
+            let Some((run,_))=Self::sampling_points(c,&p.domain.witness) else{return false};
+            let deny=|gaps:&mut Vec<Value>,msg:&str,at:Location|{
+                gaps.push(json!({"reason":format!("recheck: {msg}"),"body":p.domain.body.def_index(),"node":p.node,
+                    "at":format!("{at:?}"),"access":access,"place":place}));
+                false
+            };
+            let l=place.id.local;
+            if let Some(free)=gap {
+                // Cross-check the claimed loan-free points with each
+                // loan's rustc region and issuance, without relying on
+                // the painted style or its set of interval endpoints.
+                if free.writable && !c.mir.local_decls[l].mutability.is_mut(){return false}
+                let mut matched=0;
+                for &(bb,statement_index) in &free.cuts {
+                    let point=Location{block:BasicBlock::from_usize(bb),statement_index};
+                    if !c.reachable.contains(&point){return false}
+                    matched+=1;
+                    if free.movable {
+                        c.live.seek_after_primary_effect(point);
+                        if c.live.get().contains(l){return deny(gaps,"live after claimed move",point)}
+                    }
+                    self.loans.seek_before_primary_effect(point);
+                    if self.loans.get().iter().any(|k|c.bwf.borrow_set.location_map().get_index(k.index())
+                        .is_none_or(|(_,b)|b.borrowed_place().local==l)){
+                        return deny(gaps,"outstanding borrow in gap",point)
+                    }
+                }
+                if matched==0 || matched!=free.cuts.len(){return false}
+            }
+            for &cut in avoid {
+                let at=origin(cut);
+                if matches!(cut,Cut::OnEdge(..)) || !run.contains(&at){continue}
+                if !matches!(cut,Cut::Before(_)) && to.contains(&Cut::Before(at)){continue}
+                return deny(gaps,"crossed a competing mark",at)
+            }
+            if !place.id.projection.is_empty(){return true}
+            let Some(paths)=self.paths(l) else{return false};
+            for &at in &run {
+                self.uninit.seek_before_primary_effect(at);
+                if paths.iter().any(|&i|self.uninit.get().contains(i)){
+                    return deny(gaps,"access to missing component",at)
+                }
+                self.loans.seek_before_primary_effect(at);
+                let mut must=false;
+                for k in self.loans.get().iter(){
+                    let Some((_,b))=c.bwf.borrow_set.location_map().get_index(k.index()) else{return false};
+                    if b.borrowed_place().local!=l{continue}
+                    let immutable=matches!(b.kind(),BorrowKind::Shared);
+                    if matches!(access,Access::Read|Access::SharedDuring|Access::SharedLoan) && !immutable {
+                        return deny(gaps,"read during exclusive loan",at)
+                    }
+                    if immutable==matches!(access,Access::SharedLoan) &&
+                        (b.borrowed_place().projection.is_empty() || matches!(access,Access::Reborrowed{..})) &&
+                        absent.entry(k.index()).or_insert_with(||c.may_lack(k.index())).as_ref().is_some_and(|s|!s.contains(&at)) {
+                        must=true
+                    }
+                }
+                if !must && matches!(access,Access::SharedLoan|Access::ExclusiveLoan|Access::Reborrowed{..}){
+                    return deny(gaps,"restriction missing on a predecessor",at)
+                }
+            }
+            true
+        })
+    }
+
     pub fn access(
         &mut self,
         c: &mut Compiler<'_, 'tcx>,
@@ -1267,7 +1534,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         if valid && live>0 && dead>0 && from.iter().all(|s|matches!(s,Cut::OnEdge(_,z) if {
                             self.dead.seek_before_primary_effect(*z); !self.dead.get().contains(p.local)
                         })){
-                            return Some((Fact::Access{place,access:Access::UntilDead,span},format!("MoveOut before each of {live} active points to StorageDead at {death:?}; {dead} dead points before stop, no StorageLive")))
+                            return Some((Fact::Access{place,gap:None,owned_type:None,holder:None,copy:false,access:Access::UntilDead,readable_fields:vec![],span},format!("MoveOut before each of {live} active points to StorageDead at {death:?}; {dead} dead points before stop, no StorageLive")))
                         }
                     }
                 }
@@ -1291,9 +1558,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         Access::Read | Access::SharedLoan | Access::ExclusiveLoan,
                         Access::ReferenceSlot,
                     ) => Access::ReferenceSlot,
-                    (Access::SharedLoan, Access::Read) | (Access::Read, Access::SharedLoan) => {
-                        Access::Read
-                    }
+                    (Access::SharedLoan, Access::Read) | (Access::Read, Access::SharedLoan)
+                    | (Access::SharedDuring, Access::SharedLoan | Access::Read) => Access::SharedDuring,
+                    (Access::StoredValue,Access::Read) | (Access::Read,Access::StoredValue) => Access::StoredValue,
                     (
                         Access::Partial { missing, readable },
                         Access::Partial {
@@ -1369,7 +1636,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         // homes only for a denial by static analysis.
         if matches!(
             access,
-            Access::Read | Access::SharedLoan | Access::ExclusiveLoan
+            Access::Read | Access::SharedLoan | Access::SharedDuring | Access::ExclusiveLoan
         ) {
             let MarkWitness::DrawnSpan {
                 from,
@@ -1396,10 +1663,18 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 Cut::AfterNormal(at) => *c.next.get(&at)?.first()?,
                 _ => return None,
             };
-            if access != Access::ReferenceSlot
-                && (first == *stop || c.interval(*from, first, *stop, avoid, arms).is_none())
-            {
-                return None;
+            if access != Access::ReferenceSlot {
+                if first==*stop {return None}
+                let (corridor,_)=c.interval(*from,first,*stop,avoid,arms)?;
+                // A use after taking the opposite branch can extend a
+                // reference beyond the measured interval. A statement
+                // that the binding holds a reference remains distinct
+                // from permission to extend its loan on that branch.
+                if place.ty!=Category::Value && access==Access::Read &&
+                    corridor.iter().any(|x|x!=stop && c.next.get(x).into_iter().flatten().any(|z|
+                        c.real_edge(*x,*z) && !c.mir[z.block].is_cleanup && !corridor.contains(z))) {
+                    access=Access::ReferenceSlot;
+                }
             }
         }
         // A selected predecessor reaching a shared suffix has to
@@ -1429,10 +1704,29 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 }
             }
         }
+        let mut readable_fields=Vec::new();
+        if matches!(access,Access::Partial{..}|Access::PartMoved{..}) {
+            let count=match exact.ty(c.mir,c.tcx).ty.kind() {
+                ty::Adt(adt,_) if adt.is_struct() && adt.did().is_local()=>adt.non_enum_variant().fields.len(),
+                ty::Tuple(fields)=>fields.len(),
+                _=>0
+            };
+            for i in 0..count {
+                let Some(field)=Self::product_fields(c,exact,&[crate::facts::EndProjection::Field(i)]) else{continue};
+                if run.iter().all(|&at|{self.seek(at,false);self.field_readable(c,field).is_some()}) {
+                    if let Some(name)=c.named(field){readable_fields.push(name)}
+                }
+            }
+        }
         Some((
             Fact::Access {
                 place,
                 access,
+                readable_fields,
+                holder:None,
+                owned_type:None,
+                gap:None,
+                copy:c.tcx.type_is_copy_modulo_regions(c.mir.typing_env(c.tcx),c.tcx.erase_and_anonymize_regions(exact.ty(c.mir,c.tcx).ty)),
                 span,
             },
             format!(
@@ -1461,6 +1755,35 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         {
             return None;
         }
+        // A shared epilogue can merge two return paths, or just their
+        // cleanup ladders. Require an executable continuation while the
+        // binding still exists, before its cleanup or redefinition.
+        let mut work = vec![at];
+        let mut seen = BTreeSet::new();
+        let mut continues = false;
+        while let Some(x) = work.pop() {
+            if !seen.insert(x) || c.mir[x.block].is_cleanup { continue }
+            if let Some(s) = c.mir[x.block].statements.get(x.statement_index) {
+                match &s.kind {
+                    StatementKind::StorageDead(l) | StatementKind::StorageLive(l) if *l == p.local => continue,
+                    StatementKind::Assign(pair) if pair.0.local != RETURN_PLACE => { continues = true; break }
+                    _ => {}
+                }
+            } else {
+                match c.term(x)? {
+                    TerminatorKind::Drop {place,replace:true,..} if place.local==p.local=>{
+                        // A replacement joins before the old value’s
+                        // conditional drop, then initializes a new value.
+                        continues=true;break
+                    }
+                    TerminatorKind::Drop { place, .. } if place.local == p.local => continue,
+                    TerminatorKind::Call { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::Assert { .. } => { continues = true; break }
+                    _ => {}
+                }
+            }
+            work.extend(c.next.get(&x)?.iter().copied().filter(|&y| c.real_edge(x,y)));
+        }
+        if !continues {return None}
         let root = Self::product_place(c, p)?;
         let place = c.named(root)?;
         let paths = self.field_paths(root)?;
@@ -1650,8 +1973,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     ) -> Option<(Fact, String)> {
         let (issue, loan) = c.issued(site)?;
         let k = loan.index?;
+        let cleanup=if c.diverging(at,to){Some(EndLink::Unwind{cleanup:format!("{to:?}")})}else{None};
         if !p.contains(&loan.source.id)
-            || !c.real_edge(at, to)
+            || !(c.real_edge(at, to)||cleanup.is_some())
             || !c.reachable.contains(&issue)
             || c.ends(issue, &loan, at, to)
             || self.in_scope(k, to, false)
@@ -1670,6 +1994,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             operand: None,
         };
         if region.contains(&loc(to)) {
+            if cleanup.is_some(){return None}
             // StorageDead can kill the loan of *r while an outlives
             // constraint carries the inferred region onwards. This is
             // a compiler loan kill. It grants no use of the referent.
@@ -1809,10 +2134,10 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 absent: format!("{missing:?}"),
             };
             let evidence=format!("bw{k} issued at {start:?}, absent at {off:?}, histories meet at {join:?}, in scope at {at:?}, absent at {to:?}");
-            Some((result(loan, Some(possible), None), evidence))
+            Some((result(loan, Some(possible), cleanup), evidence))
         } else if !incomplete {
             let evidence=format!("bw{k} continuous from {start:?} on all real predecessors ({} steps) to {at:?}, absent at {to:?}",seen.len());
-            Some((result(loan, None, None), evidence))
+            Some((result(loan, None, cleanup), evidence))
         } else {
             None
         }
@@ -1849,22 +2174,31 @@ impl<'tcx> State<'_, 'tcx> {
         if !region.contains(&loc(at)) {
             return None;
         }
+        // A reborrow can cease to be tracked when the *reference*
+        // goes out of scope, even while its inferred region continues.
+        // Require the kill, both Borrows states and a direct dereference
+        // through this exact storage slot. Do not infer a free pointee.
+        let mut storage_ended=false;
         let replacement = if region.contains(&loc(to)) {
             if self.in_scope(k, at, true) || !c.raw.killed.contains(&(k as u32, loc(at))) {
                 return None;
             }
-            let (dst, _) = c.assignment(at)?;
+            let dst=if let Some((d,_))=c.assignment(at){*d}
+                else if let StatementKind::StorageDead(local)=c.mir[at.block].statements.get(at.statement_index)?.kind {
+                    storage_ended=true;
+                    Place::from(local)
+                }else{return None};
             let (_, Rvalue::Ref(_, _, q)) = c.assignment(issue)? else {
                 return None;
             };
             if !dst.ty(c.mir, c.tcx).ty.is_ref()
                 || dst.local != q.local
-                || !PlaceId::new(c.tcx, *dst).contains(&PlaceId::new(c.tcx, *q))
+                || !PlaceId::new(c.tcx, dst).contains(&PlaceId::new(c.tcx, *q))
                 || q.projection.get(dst.projection.len()) != Some(&ProjectionElem::Deref)
             {
                 return None;
             }
-            Some(c.named(*dst)?)
+            Some(c.named(dst)?)
         } else {
             if !self.in_scope(k, at, true) {
                 return None;
@@ -1921,10 +2255,10 @@ impl<'tcx> State<'_, 'tcx> {
                 evidence,
             ));
         }
-        let link = Some(EndLink::Tracked {
-            replacement,
-            conditional,
-            states,
+        let link = Some(if storage_ended {
+            EndLink::StorageKilled{base:replacement?,conditional,states}
+        } else {
+            EndLink::Tracked { replacement, conditional, states }
         });
         Some((
             Fact::End {

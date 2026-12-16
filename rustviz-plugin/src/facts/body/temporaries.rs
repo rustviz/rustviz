@@ -123,7 +123,7 @@ pub(super) fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Loca
             }
             break;
         }
-        let mut incoming = body.basic_blocks.predecessors()[at.block].iter().copied()
+        let mut incoming = crate::facts::graph::incoming(body, at.block).iter().copied()
             .filter(|p| reaches(*p, at.block));
         let Some(first) = incoming.next() else { break };
         if let Some(second) = incoming.next() {
@@ -288,8 +288,10 @@ pub(super) fn collect<'tcx>(
         let mut held_by = holders.remove(&local).unwrap_or_default();
         held_by.sort();
         held_by.dedup();
+        let macro_output = format_outputs.contains(&local)
+            || cx.vec_results.get(&span.ctxt().outer_expn()).is_some_and(|(_, place)| place.as_local() == Some(local));
         temps.insert(local, TempInfo {
-            local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
+            macro_output, local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
             root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: shorten_expression(&what), ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()), created_line, held_by,
@@ -453,7 +455,7 @@ pub(super) fn collect<'tcx>(
 }
 
 /// A downcast move selects its active variant. Untracked siblings inherit the parent's init bit.
-fn has_glue<'tcx>(
+pub(super) fn has_glue<'tcx>(
     tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Location], after: bool,
     place: Place<'tcx>, moved: Option<Place<'tcx>>,
 ) -> bool {

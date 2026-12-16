@@ -722,6 +722,7 @@ impl Compiler<'_, '_> {
                     route: vec![],
                     arm: None,
                     departure: None,
+                    expansion: None,
                     capture: None,
                     cue: None,
                     last_read: None,

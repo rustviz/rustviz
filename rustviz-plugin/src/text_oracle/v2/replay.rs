@@ -103,6 +103,17 @@ pub(super) fn audit(
         }
         let mut ids = String::new();
         let (mut explain, mut brief) = (String::new(), String::new());
+        let head=lines[0];
+        if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
+            let prefix=head["label"].as_str().ok_or("no arm heading")?;
+            if prefix.is_empty() || head["arm"].is_null() || head["cue"].is_null()
+                || !head["explain"].as_str().is_some_and(|s|s.starts_with(prefix))
+                || !head["brief"].as_str().is_some_and(|s|s.starts_with(prefix))
+                || lines.iter().skip(1).any(|r|r["scope_anchor"]!=head["id"]
+                    || ["body","arm","cue","label","qualifier"].iter().any(|&k|r[k]!=head[k])) {
+                return Err("unproved common arm");
+            }
+        }
         for r in lines {
             if r["mark"].as_str() != n.attribute("data-rv-id")
                 || r["role"].as_str() != n.attribute("data-rv-kind")

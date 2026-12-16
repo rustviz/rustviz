@@ -161,7 +161,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             if p.capture.is_some() {
                 continue;
             }
-            let n = nodes[p.node];
+            let Some(&n) = nodes.get(p.node) else {continue};
             let priority = match n.attribute("data-rv-kind") {
                 Some("fn") => 0,
                 Some("call") => 1,
@@ -281,6 +281,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 context,
                 departure: None,
                 cue: arm.and_then(|(a, b)| self.cue(a, b)),
+                expansion: None,
                 capture: None,
             });
         }
@@ -307,13 +308,18 @@ impl Compiler<'_, '_> {
             let Fact::Relay { callee, .. } = &p.fact else {
                 return true;
             };
-            if nodes[p.node].attribute("data-rv-kind") != Some("dot") {
+            if !matches!(nodes.get(p.node).and_then(|n| n.attribute("data-rv-kind")),Some("dot"|"arrow")) {
                 return true;
             }
             let MarkWitness::Edge(call, normal) = p.domain.witness else {
                 return false;
             };
-            if !self.real_edge(call, normal) || p.route.first() != Some(&call) {
+            // A method receipt may begin at a unique receiver definition
+            // before the call. Require the entire def-use chain to agree,
+            // then attach its result at the call, never at the receiver arrow.
+            let receiver=matches!(&p.fact,Fact::Relay{mode:RelayMode::Method{..}|RelayMode::Reborrow{..},..})
+                && p.route.contains(&call) && p.route.windows(2).all(|w|self.run(w[0],w[1]).is_some());
+            if !self.real_edge(call, normal) || (p.route.first() != Some(&call) && !receiver) {
                 return false;
             }
             let row = self

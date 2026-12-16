@@ -480,7 +480,7 @@ fn collect_let_bindings_and_jumps<'tcx>(
             let statements = &body.basic_blocks[bb].statements;
             let end = (from..statements.len()).find(|&i| matches!(statements[i].kind, StatementKind::StorageDead(l) if l == local));
             ranges.push((bb, from, end.unwrap_or(statements.len())));
-            if end.is_none() { work.extend(body.basic_blocks[bb].terminator().successors().map(|to| (to, 0))); }
+            if end.is_none() { work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[bb].terminator()).map(|to| (to, 0))); }
         }
     };
     use rustc_hir::{ExprKind, MatchSource};
@@ -3134,7 +3134,7 @@ fn collect_params_and_continuations<'a, 'tcx>(
                 .filter(|e| matches!(&e.fact, Fact::Drop { path, early_exit: Some(_), .. } if path == name || path.starts_with(&format!("{name}."))))
                 .map(|e| e.occurrence.at.block).collect();
             let dropped_before = |ret: rustc_middle::mir::BasicBlock| {
-                let predecessors = body.basic_blocks.predecessors();
+                let predecessors = crate::facts::graph::Inputs(body);
                 let (mut work, mut seen) = (vec![ret], BTreeSet::new());
                 while let Some(bb) = work.pop() {
                     if !seen.insert(bb) || exit_drops.contains(&bb) { continue; }
@@ -3178,7 +3178,7 @@ fn collect_params_and_continuations<'a, 'tcx>(
     let loop_branches: Vec<rustc_hir::HirId> = {
         let doms = body.basic_blocks.dominators();
         let back_edges: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
-            .flat_map(|(from, data)| data.terminator().successors().map(move |to| (from, to)))
+            .flat_map(|(from, data)| crate::facts::graph::borrow_edges(data.terminator()).map(move |to| (from, to)))
             .filter(|&(from, to)| doms.dominates(to, from)).collect();
         let mut out = Vec::new();
         for switch in &facts.switches {
@@ -3409,7 +3409,7 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
         while let Some(b) = queue.pop() {
             if body.basic_blocks[b].is_cleanup || !seen.insert(b) { continue; }
             if matches!(body.basic_blocks[b].terminator().kind, TerminatorKind::Return) { return true; }
-            queue.extend(body.basic_blocks[b].terminator().successors());
+            queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()));
         }
         false
     };
@@ -3673,7 +3673,7 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
             _ => None,
         };
         let Some(local) = drop_on(sw.edge.successor) else { continue };
-        if body[sw.edge.switch.block].terminator().successors().all(|bb| drop_on(bb) == Some(local)) {
+        if crate::facts::graph::borrow_edges(body[sw.edge.switch.block].terminator()).all(|bb| drop_on(bb) == Some(local)) {
             routes.operand_drops.insert((key, local));
         }
     }
@@ -3819,7 +3819,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
             while let Some(block) = todo.pop() {
                 if !seen.insert(block) || !guard.contains(body.source_info(body.terminator_loc(block)).span) && block != at.block { continue; }
                 if matches!(body[block].terminator().kind, TerminatorKind::SwitchInt { .. }) && !known(block) { return true; }
-                todo.extend(body[block].terminator().successors());
+                todo.extend(crate::facts::graph::borrow_edges(body[block].terminator()));
             }
             false
         };
@@ -3901,7 +3901,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
         // whose `FalseUnwind` MIR spans with the loop expression.)
         let latches: Vec<(rustc_span::Span, rustc_span::Span, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
             .filter(|(from, data)| runs.contains(from) && !data.is_cleanup)
-            .filter_map(|(from, data)| data.terminator().successors().find(|to| runs.contains(to) && doms.dominates(*to, from))
+            .filter_map(|(from, data)| crate::facts::graph::borrow_edges(data.terminator()).find(|to| runs.contains(to) && doms.dominates(*to, from))
                 .map(|to| (data.terminator().source_info.span.source_callsite(), body[to].terminator().source_info.span.source_callsite(), to)))
             .collect();
         for lp in &mut routes.loops {
@@ -3918,7 +3918,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
             if lp.bare && lp.ends && !lp.returns {
                 if let Some(head) = lp.head_at.map(|at| at.block) {
                     let running = |b: &rustc_middle::mir::BasicBlock| runs.contains(b) && !body.basic_blocks[*b].is_cleanup;
-                    let preds = body.basic_blocks.predecessors();
+                    let preds = crate::facts::graph::Inputs(body);
                     let mut in_loop: BTreeSet<rustc_middle::mir::BasicBlock> = BTreeSet::from([head]);
                     let mut stack: Vec<rustc_middle::mir::BasicBlock> = preds[head].iter().copied()
                         .filter(|b| running(b) && doms.dominates(head, *b)).collect();
@@ -3926,7 +3926,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
                         if !in_loop.insert(b) { continue; }
                         stack.extend(preds[b].iter().copied().filter(|p| running(p) && !in_loop.contains(p)));
                     }
-                    lp.ends = in_loop.iter().any(|b| body.basic_blocks[*b].terminator().successors().any(|s| running(&s) && !in_loop.contains(&s)));
+                    lp.ends = in_loop.iter().any(|b| crate::facts::graph::borrow_edges(body.basic_blocks[*b].terminator()).any(|s| running(&s) && !in_loop.contains(&s)));
                 }
             }
         }
@@ -3998,7 +3998,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
                     let partial = heads.iter().any(|&head| {
                         let real = |b: BasicBlock| runs.contains(&b) && !body.basic_blocks[b].is_cleanup;
                         let sources: Vec<BasicBlock> = body.basic_blocks.iter_enumerated()
-                            .filter(|(b, d)| real(*b) && doms.dominates(head, *b) && d.terminator().successors().any(|s| s == head))
+                            .filter(|(b, d)| real(*b) && doms.dominates(head, *b) && crate::facts::graph::borrow_edges(d.terminator()).any(|s| s == head))
                             .map(|(b, _)| b).collect();
                         // (A written exit inside this loop that leaves the pass:
                         // a `return`, a `?`, or a `break`/`continue` of this
@@ -4124,11 +4124,11 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
             while let Some(b) = queue.pop() {
                 if seen.contains(&b) || body.basic_blocks[b].is_cleanup { continue; }
                 seen.push(b);
-                queue.extend(body.basic_blocks[b].terminator().successors());
+                queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()));
             }
             seen
         };
-        let succ: Vec<_> = data.terminator().successors().collect();
+        let succ: Vec<_> = crate::facts::graph::borrow_edges(data.terminator()).collect();
         let [a, b] = succ.as_slice() else { if dbg { eprintln!("DUMP short {at:?}: {} successors", succ.len()); } continue };
         let (ra, rb) = (reach(*a), reach(*b));
         let Some(&join) = ra.iter().filter(|x| rb.contains(x)).min_by_key(|x| rpo[x.index()]) else { if dbg { eprintln!("DUMP short {at:?}: no join"); } continue };
@@ -4144,7 +4144,7 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
         }
         // Each incoming path's last sampled point: in the join's
         // predecessor, or up its chain of single predecessors.
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let last_in = |b: rustc_middle::mir::BasicBlock| samples.iter()
             .filter_map(|s| point_locations(s.output).last().copied().filter(|l| l.block == b).map(|l| (l.statement_index, s.output)))
             .max_by_key(|(i, _)| *i).map(|(_, p)| p);
@@ -4152,7 +4152,7 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
             let (mut b, mut seen) = (p, BTreeSet::from([p]));
             loop {
                 if let Some(point) = last_in(b) { return Some(point); }
-                match preds[b].as_slice() { [only] if seen.insert(*only) => b = *only, _ => return None }
+                match &preds[b] { [only] if seen.insert(*only) => b = *only, _ => return None }
             }
         }).collect();
         // (The leg that runs the switch's block, or the join's.)
@@ -4316,7 +4316,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
                 // as the `return` after it, runs on none of them alone.)
                 if body.basic_blocks[b].is_cleanup || !seen.insert(b) { continue; }
                 if runs { queue.extend(crate::facts::rows::real_successor_blocks(body, b)); }
-                else { queue.extend(body.basic_blocks[b].terminator().successors()); }
+                else { queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
             }
             seen
         };
@@ -4615,7 +4615,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     // others, with that earlier end's holder and call.
     {
         let doms = body.basic_blocks.dominators();
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let loops = release_ends::loop_break_exits(tcx, body, &runs);
         let reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| {
             let mut seen = BTreeSet::new();
@@ -4623,7 +4623,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
             while let Some(b) = work.pop() {
                 if b == to { return true; }
                 if !seen.insert(b) { continue; }
-                work.extend(body[b].terminator().successors().filter(|s| runs.contains(s)));
+                work.extend(crate::facts::graph::borrow_edges(body[b].terminator()).filter(|s| runs.contains(s)));
             }
             false
         };
@@ -5100,7 +5100,7 @@ fn resolve_place_contents<'a, 'tcx>(
         // below the row is on the paths that go on to the next row, the
         // other arm's, and none of those passes the join first: it holds
         // what that next row's input holds.)
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         // (The next row's inputs, on any leg: the trunk may have none there,
         // the arm's code alone runs on it.)
         let into_join: Vec<((Leg, usize), Vec<rustc_middle::mir::Location>)> = contents.keys()

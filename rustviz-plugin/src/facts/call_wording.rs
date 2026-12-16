@@ -113,7 +113,7 @@ fn operand_assignment<'a, 'tcx>(
                 _ => {}
             }
         }
-        let &[pred] = body.basic_blocks.predecessors()[loc.block].as_slice() else {
+        let &[pred] = crate::facts::graph::incoming(body, loc.block) else {
             return None;
         };
         match body[pred].terminator().kind {

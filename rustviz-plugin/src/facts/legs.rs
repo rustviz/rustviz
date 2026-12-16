@@ -189,7 +189,7 @@ impl LegFlow {
         for (block, data) in body.basic_blocks.iter_enumerated() {
             if data.is_cleanup { continue; }
             let from = body.terminator_loc(block);
-            for target in data.terminator().successors() {
+            for target in crate::facts::graph::borrow_edges(data.terminator()) {
                 let to = target.start_location();
                 if !body[target].is_cleanup && executes(from, to) {
                     self.predecessors.entry(target).or_default().insert(from);

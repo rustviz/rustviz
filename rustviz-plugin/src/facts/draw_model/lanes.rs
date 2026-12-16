@@ -650,6 +650,23 @@ fn resolve_lane_rows(
         || leg_arm_list(r.leg).iter().any(|(key, index)| ctx.loop_body.get(key).is_some_and(|(end, body)| body != index
             && branches.get(key).and_then(|b| b.fork).is_some_and(|head| head <= row && row < *end)));
     let gone = |i: usize, row: usize| leaving(runs[i].leg, row) || exits_loop(&runs[i], row);
+    // A loop's bypass and its exhaustion edge can both geometrically
+    // cross the body. Neither executes the gap between two observations
+    // *inside* that iteration. An enclosing loop's bypass has the same
+    // problem. Compare the innermost witnessed loop before considering
+    // the other lane preferences. This uses the HIR for-loop match arm
+    // and the two sites of a real MIR step, never the resource state.
+    let iteration = |r:&Run<'_>| {
+        if r.kind != RunKind::Step || r.sites.from.is_none() || r.sites.to.is_none() {
+            return None;
+        }
+        leg_arm_list(r.leg).iter().filter_map(|(key,index)| {
+            let &(end,body)=ctx.loop_body.get(key)?;
+            let lp=loops.iter().find(|lp| lp.end==end && lp.head<=r.from && r.to<=lp.end)?;
+            (*index==body).then_some(lp.end-lp.head)
+        }).min()
+    };
+    let iterations:Vec<_>=runs.iter().map(iteration).collect();
     let rank = |i: usize, row: usize, held_by: &[usize]| {
         let r = &runs[i];
         // Once a nested break lands, its earlier moved state cannot
@@ -660,7 +677,11 @@ fn resolve_lane_rows(
         let yields = landed || gone(i, row) && held_by.iter().any(|&j| !gone(j, row) && runs[j].state.init != "unassigned");
         let unborn = r.state.init == "unassigned" && held_by.iter().any(|&j| runs[j].state.has_value());
         let across = match r.kind { RunKind::Over => 1, RunKind::Break => 2, _ => 0 };
-        (yields, unborn, foreign(r.leg, row), across, std::cmp::Reverse(depth(r.leg)), r.kind, std::cmp::Reverse(r.from))
+        let outside_iteration=held_by.iter().filter_map(|&j|iterations[j]).min()
+            .is_some_and(|width| iterations[i]!=Some(width) && (r.kind==RunKind::Over ||
+                leg_arm_list(r.leg).iter().any(|(key,index)| ctx.loop_body.get(key)
+                    .is_some_and(|&(end,body)| *index!=body && row<end))));
+        (outside_iteration, yields, unborn, foreign(r.leg, row), across, std::cmp::Reverse(depth(r.leg)), r.kind, std::cmp::Reverse(r.from))
     };
     let mut rows: BTreeMap<Leg, BTreeMap<usize, RowWinner>> = BTreeMap::new();
     let mut held: BTreeMap<Leg, usize> = BTreeMap::new();

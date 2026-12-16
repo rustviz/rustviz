@@ -48,6 +48,7 @@ pub(crate) mod places;
 pub(crate) mod repoints;
 pub(crate) mod slot_writes;
 mod direct_holders;
+pub(crate) mod graph;
 mod rows;
 mod runtime;
 pub mod schema;
@@ -117,7 +118,9 @@ pub fn collect_crate(
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::maybe_fail("facts", &func);
             let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def_id);
-            body::body_facts(tcx, bwf, func.clone(), bindings)
+            let facts = body::body_facts(tcx, bwf, func.clone(), bindings);
+            crate::fact_map::compare(tcx, bwf, &facts);
+            facts
         }));
         match r {
             Ok(b) => bodies.push(b),

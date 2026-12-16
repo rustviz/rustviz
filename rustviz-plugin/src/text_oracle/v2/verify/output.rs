@@ -264,7 +264,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     pub(super) fn outputs(&self, out: &mut Vec<Proven>, nodes: &[roxmltree::Node<'_, '_>]) {
         let mut anchors = BTreeMap::new();
         for p in out.iter() {
-            let n = nodes[p.node];
+            let Some(&n) = nodes.get(p.node) else {continue};
             if p.capture.is_some() || n.attribute("data-rv-kind") != Some("dot") {
                 continue;
             }
@@ -360,6 +360,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         arm,
                         cue,
                         departure: None,
+                        expansion: None,
                         capture: None,
                         contrast: None,
                         approach: None,
@@ -396,6 +397,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let mut text = name.to_string();
         for (base, elem) in p.iter_projections().skip(1) {
             match elem {
+                ProjectionElem::Deref if base.ty(self.mir,self.tcx).ty.is_ref() => {
+                    text=format!("*{text}");
+                }
                 ProjectionElem::Index(i) => {
                     let def = self.prior(Place::from(i), at)?;
                     let (_, Rvalue::Use(Operand::Constant(c))) = self.assignment(def)? else {

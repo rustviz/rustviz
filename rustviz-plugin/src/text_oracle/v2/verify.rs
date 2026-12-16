@@ -17,10 +17,12 @@ use rustc_mir_dataflow::{
 mod aggregate;
 mod arms;
 mod binding;
+mod recheck;
 mod builders;
 mod caller;
 mod chains;
 mod companions;
+mod consequences;
 mod delivery;
 mod demand;
 mod detached;
@@ -81,6 +83,7 @@ pub(super) struct Proven {
     context: Vec<Cut>,
     pub(super) departure: Option<Location>,
     cue: Option<Cue>,
+    pub(super) expansion:Option<MacroSite>,
     capture: Option<CaptureProof>,
 }
 impl Proven {
@@ -147,9 +150,9 @@ impl Proven {
             Fact::Access { .. } => format!("{id}:piece:{}", self.node),
             Fact::Drop {
                 place,
-                decision: DropDecision::Inside { visit, .. },
+                decision: DropDecision::Inside { visit, future, .. },
                 ..
-            } => format!("{id}:{w:?}:drop:{place:?}:{visit:?}"),
+            } => format!("{id}:{w:?}:drop:{place:?}:{visit:?}:{future:?}"),
             Fact::Drop {
                 place, exit, leg, ..
             } => format!("{id}:{w:?}:drop:{place:?}:{exit:?}:{leg:?}"),
@@ -159,7 +162,7 @@ impl Proven {
             Fact::Result { dest, .. } => format!("{id}:{w:?}:result:{:?}", dest.id),
             Fact::CallerBoundary {
                 slot,
-                boundary: Boundary::UnusedReturn { exit },
+                boundary: Boundary::UnusedReturn { exit } | Boundary::CleanupRead { exit, .. },
                 ..
             } => format!("{id}:{w:?}:caller:{slot}:{exit:?}"),
             Fact::End {
@@ -201,6 +204,7 @@ fn origin(c: Cut) -> Location {
 }
 
 struct Compiler<'a, 'tcx> {
+    uses: binding::Uses<'tcx>,
     tcx: TyCtxt<'tcx>,
     mir: &'tcx Body<'tcx>,
     bwf: &'tcx BodyWithBorrowckFacts<'tcx>,
@@ -243,6 +247,11 @@ pub(super) fn prove<'tcx>(
     };
     let bwf = crate::portable::get_body_with_borrowck_facts(tcx, body);
     let mir = &bwf.body;
+    // A closure's debug scopes start a new MIR body. The lexical
+    // scopes of its enclosing function still count for shadow labels.
+    // Resolve the HIR binding through the MIR lint root using a fresh
+    // naming table, independent of column registration and layout.
+    let lexical=crate::expr_visitor_utils::BindingNameCache::default().body_binding_names(&tcx,body);
     let mut names = BTreeMap::new();
     let mut counts = BTreeMap::<_, Vec<Local>>::new();
     for (&id, name) in &raw.mir.names {
@@ -252,7 +261,9 @@ pub(super) fn prove<'tcx>(
         {
             continue;
         }
-        let display = raw.mir.numbered.get(&id).unwrap_or(name).clone();
+        let display=lexical.local(tcx,mir,l)
+            .map(|(_,s)|crate::expr_visitor_utils::display_text(&s))
+            .unwrap_or_else(||raw.mir.numbered.get(&id).unwrap_or(name).clone());
         counts.entry(display.clone()).or_default().push(l);
         names.insert(l, display);
     }
@@ -315,6 +326,27 @@ pub(super) fn prove<'tcx>(
         }
         next.insert(at, edges);
     }
+    // Fn call terminators can name a normal successor even for
+    // closures containing only panic! or loop {}. Inspect the actual
+    // closure MIR independently of the renderer's reachability set.
+    let no_return=|op:&Operand<'_>| -> Option<bool> {
+        let (func,args)=op.const_fn_def()?;
+        let tr=tcx.trait_of_assoc(func)?;
+        if ![tcx.lang_items().fn_trait(),tcx.lang_items().fn_mut_trait(),tcx.lang_items().fn_once_trait()].contains(&Some(tr)) {return None}
+        let ty::Closure(def,_) = args.type_at(0).kind() else{return None};
+        let called=&crate::portable::get_body_with_borrowck_facts(tcx,def.as_local()?).body;
+        let mut seen=BTreeSet::new();
+        let mut todo=vec![START_BLOCK];
+        while let Some(bb)=todo.pop(){
+            if !seen.insert(bb)||called[bb].is_cleanup {continue}
+            match called[bb].terminator().kind {
+                TerminatorKind::Return=>return Some(false),
+                TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..}=>todo.push(real_target),
+                _=>todo.extend(called[bb].terminator().successors())
+            }
+        }
+        Some(true)
+    };
     // A real path is necessary to narrate an operation. Keep the
     // complete graph above for restrictions, joins and liveness.
     reachable.clear();
@@ -325,6 +357,7 @@ pub(super) fn prove<'tcx>(
         }
         if mir.terminator_loc(at.block) == at {
             match mir[at.block].terminator().kind {
+                TerminatorKind::Call{ref func,..} if no_return(func)==Some(true)=>continue,
                 TerminatorKind::FalseEdge { real_target, .. }
                 | TerminatorKind::FalseUnwind { real_target, .. } => {
                     queue.push(real_target.start_location());
@@ -444,6 +477,7 @@ pub(super) fn prove<'tcx>(
         .map(|(&id, _)| Local::from_u32(id))
         .collect();
     let mut c = Compiler {
+        uses:binding::Uses::read(tcx,mir),
         input_scope: Default::default(),
         capture_inputs,
         shadowed,
@@ -458,11 +492,8 @@ pub(super) fn prove<'tcx>(
         mir,
         bwf,
         raw: &raw,
-        // Either analysis can veto a snapshot. Neither can prove it.
-        exposed: escape::escaped(tcx, mir)
-            .into_iter()
-            .chain(raw.mir.exposed.keys().map(|&id| Local::from_u32(id)))
-            .collect(),
+        // Derive the veto independently from MIR, even for reborrows.
+        exposed: escape::escaped(tcx, mir),
         next,
         prev,
         reachable,
@@ -547,6 +578,7 @@ pub(super) fn prove<'tcx>(
                     route: vec![],
                     arm: None,
                     cue: None,
+                    expansion: None,
                     capture: None,
                     fact,
                     evidence,
@@ -633,6 +665,7 @@ pub(super) fn prove<'tcx>(
                 evidence,
                 arm,
                 cue: cue.clone(),
+                expansion: None,
                 capture: capture.clone(),
                 context: r.folded.iter().chain(&r.anchors).copied().collect(),
             });
@@ -1064,6 +1097,7 @@ pub(super) fn prove<'tcx>(
                     context: saved.context.clone(),
                     arm: saved.arm,
                     cue: saved.cue.clone(),
+                    expansion: None,
                     capture: None,
                     contrast: None,
                     approach: saved.approach,
@@ -1179,18 +1213,98 @@ pub(super) fn prove<'tcx>(
         }
     }
     out.retain(|p| !matches!((&p.fact,&p.domain.witness),(Fact::LastUse{holder,..},MarkWitness::Point(Cut::At(at))) if combined.contains(&(p.node,p.arm,holder.id.local,*at))));
-    c.bind(&mut out, nodes, gaps);
+    state.visible_permissions(&mut c,&mut out,nodes,extra.rows,gaps);
+
     if extra.timeline {
         c.relay_marks(&mut out, nodes, extra);
-        let n = out.len();
-        c.missing(wanted, extra, &mut state, &mut out);
+        let n = c.missing(wanted, extra, &mut state, &mut out);
         c.capture_writes(wanted, extra, &mut out);
         c.describe_captures(&mut out);
         c.successes(wanted, extra, &mut out);
+        c.consequences(wanted, &md, extra, &mut out);
         c.qualify_paths(&mut out[n..]);
         let demands = required(&out);
         c.handoffs(wanted, &demands, accept, extra, nodes, &mut out);
         c.field_recipients(&mut out);
+        if c.raw.mir.closure_body {
+            let outer=c.tcx.local_parent(body);
+            let upper=&crate::portable::get_body_with_borrowck_facts(c.tcx,outer).body;
+            // Resolve an inner operand by its MIR environment slot. The
+            // closure aggregate in the parent proves which outer place
+            // supplied that slot. The operation and path stay in the child.
+            for p in &mut out[n..] {
+                // Index and deref often receive a temporary reborrow
+                // of an environment field. Trace that operand before
+                // resolving its slot in the outer closure aggregate.
+                if p.node>=extra.first && matches!(p.fact(),Fact::Result{..}|Fact::Relay{..}){
+                    if let Some(related)=c.related_place(p){
+                        p.capture=related.places.iter().find_map(|place|{
+                            let q=*c.uses.environment.get(place)?;
+                            let (_,_,field,..)=c.environment(q)?;
+                            upper.local_decls.indices().find_map(|col|c.capture_column(outer,col,q,field))
+                        });
+                        if p.capture.is_some(){continue}
+                    }
+                }
+                let source=match p.fact(){
+                    Fact::Move{source,..}|Fact::Copy{source,..}|Fact::Consumed{source,..}=>source,
+                    Fact::Borrow{loan,..}|Fact::Reserve{loan,..}|Fact::Activate{loan,..}|Fact::End{loan,..}=>loan.via.as_ref().map_or(&loan.source,|v|&v.base),
+                    Fact::WriteThrough{closure:Some(_),dest,..}=>dest,
+                    Fact::Drop{decision:DropDecision::Guard{guard},temporary:true,..}=>&guard.input,
+                    Fact::Drop{place,..}=>place,
+                    Fact::Result{via:ResultPath::Deref{receiver:Some(q),..},..}=>q,
+                    _=>continue,
+                };
+                let Some(&q)=c.uses.environment.get(&source.id) else{continue};
+                let Some((_,_,field,..))=c.environment(q) else{continue};
+                p.capture=upper.local_decls.indices().find_map(|col|c.capture_column(outer,col,q,field));
+            }
+        }
+    }
+    // Include derived requests and new marks in the independent
+    // operand pass. No proposal gets a late path around it.
+    c.scope_drops(&mut out);
+    c.check_conditions(&mut out,gaps);
+    state.check_permissions(&mut c,&mut out,gaps);
+    c.bind(&mut out,nodes,gaps);
+    c.expansion_sites(&mut out);
+    out.retain(|p|!c.builtin_read(p));
+    // The anonymous payload bound by a lowered question mark has
+    // no source identifier. Prefer the actual recipient of that
+    // precise operand, if any. This list is local to one MIR body
+    // and only includes transfers that survived rebinding.
+    let mut recipients = BTreeMap::new();
+    for proof in &out {
+        let (at,input,dest)=match &proof.fact {
+            Fact::Handoff{delivery:d}=> {
+                let (Some(input),Recipient::Binding{dest,..},Pass::Move)=(&d.input,&d.destination,&d.mode) else{continue};
+                (d.read,input,dest)
+            },
+            Fact::Move{source,to:Destination::Place(dest),..}=>{
+                let Some(&at)=proof.route.first() else{continue};
+                (at,&source.id,dest)
+            },
+            _=>continue,
+        };
+        recipients.entry((at,input.clone())).or_insert_with(BTreeSet::new).insert(dest.id.clone());
+    }
+    for p in out.iter_mut().filter(|p|p.node>=extra.first){
+        let mut partner=c.related_place(p);
+        if let Fact::Consumed{source, recipient,..}=&p.fact {
+            if let (true,Some(&at))=(source.name=="the success value from ?",p.route.first()) {
+                let related=partner.get_or_insert_with(marks::Related::default);
+                if let Some(dest)=recipient{related.places.push(dest.id.clone())}
+                if let Some(dest)=recipients.get(&(at,source.id.clone())){related.places.extend(dest.iter().cloned())}
+            }
+        }
+        if let Some(origin)=partner{
+            for &(op,ref name) in &origin.calls {
+                p.evidence.push_str(&format!(" | {op:?} {name} returned this operand"));
+                if !p.context.contains(&Cut::At(op)){p.context.push(Cut::At(op))}
+            }
+            if !origin.places.is_empty(){p.evidence.push_str(&format!(" | referenced {:?}",origin.places))}
+            extra.related.insert((p.node,p.key()),origin);
+        }
     }
     out
 }
@@ -1264,11 +1378,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
         if r.domain.window != Window::At {
             return None;
         }
-        let at = match r.domain.witness {
-            MarkWitness::Point(c) => origin(c),
-            MarkWitness::Edge(a, _) => a,
-            _ => return None,
-        };
+        let at=self.operation(r)?;
         if !self.reachable.contains(&at) {
             return Some((at, self.cleanup_visit(r, at)?, None));
         }
@@ -1326,7 +1436,7 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
             match e {
                 ProjectionElem::Deref if ty.is_ref() || ty.is_box() => {
                     name = if name.contains(' ') {
-                        format!("*({name})")
+                        if ty.is_box(){format!("the contents of {name}")}else{format!("the value behind {name}")}
                     } else {
                         format!("*{name}")
                     };
@@ -1346,10 +1456,10 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         ty::Adt(adt, _) if adt.is_enum() => {
                             let v = adt.variant(variant.take()?);
                             name = if v.fields.len() == 1 {
-                                format!("the {} payload of {name}", v.name)
+                                format!("the {} part of {name}", v.name)
                             } else {
                                 format!(
-                                    "field {} of the {} variant of {name}",
+                                    "field {} of {} in {name}",
                                     v.fields[f].name, v.name
                                 )
                             };
@@ -1361,8 +1471,10 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         name = format!("field {field} of {name}");
                         continue;
                     }
+                    // Field access implicitly dereferences a & or Box.
+                    // Avoid writing the compiler's explicit (*self).
                     if name.starts_with('*') {
-                        name = format!("({name})")
+                        name=name.trim_start_matches('*').to_owned();
                     }
                     name = format!("{name}.{field}");
                 }

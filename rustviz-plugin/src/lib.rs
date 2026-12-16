@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod facts;
+mod fact_map;
 pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
 pub(crate) mod approx_notes;
