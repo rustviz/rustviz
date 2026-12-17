@@ -1591,6 +1591,10 @@ enum Fact {
     PartTaken {
         place: Named,
         part: Named,
+        /// One source pattern gives both destinations their values.
+        /// Its byte range and the two MIR instructions (block, first, last).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        some_pair: Option<[u32; 5]>,
     },
     FieldsMoved {
         place: Named,
@@ -1642,6 +1646,9 @@ enum WriteRoute {
 enum Access {
     BeforeBinding{binding:String,first:usize,last:usize},
     LoopBack{head:usize},
+    ArmValue,
+    CheckedMove{line:usize},
+    CheckedWithPart{whole:Named,line:usize,child:Named,taken:usize},
     Pending{method:String,line:usize,loan:usize},
     Crossing{target:Named,mutable:bool,line:usize,loan:usize,through:bool,reserved:bool,carried:bool,imaginary:bool,conditional:bool},
     Contact{target:Named,mutable:bool,line:usize,loan:usize,via:Option<Named>,reserved:bool,pattern:bool},
@@ -1782,4 +1789,20 @@ struct DerefInput {
     producer: String,
     callee: String,
     through: Option<Named>,
+}
+
+impl Fact {
+    /// The binding introduced by a receipt. A source-side account of
+    /// the same transfer can already be true during the initializer.
+    fn receipt(&self) -> Option<&Named> {
+        match self {
+            Self::Store { dest, .. } | Self::Result { dest, .. }
+                | Self::Borrow { loan: Loan { receiver: Some(dest), .. }, .. } => Some(dest),
+            Self::Handoff { delivery } if !delivery.source_side => match &delivery.destination {
+                Recipient::Binding { dest, .. } => Some(dest),
+                Recipient::Argument { .. } => None,
+            },
+            _ => None,
+        }
+    }
 }

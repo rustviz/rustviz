@@ -412,7 +412,7 @@ impl Compiler<'_, '_> {
 // at that use. Only the operator on the defining statement counts.
 // This also covers an overloaded comparison lowered to a trait call.
 impl Compiler<'_, '_>{
-    fn written_comparison(&self,def:Location)->Option<String>{
+    pub(super) fn written_comparison(&self,def:Location)->Option<String>{
         use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
         let span=self.mir.source_info(def).span;
         if span.is_dummy() || span.from_expansion(){return None}
@@ -427,25 +427,36 @@ impl Compiler<'_, '_>{
                 self.tcx.item_name(callee).to_string()
             }
         };
-        struct Binary(rustc_span::Span,String,usize);
+        struct Binary(rustc_span::Span,String,usize,Option<u8>);
         impl<'v> Visitor<'v> for Binary{
             fn visit_expr(&mut self,e:&'v Expr<'v>){
-                if let ExprKind::Binary(op,_,_)=e.kind{
+                if let ExprKind::Binary(op,_,right)=e.kind{
                     if !e.span.from_expansion() && self.0.with_parent(None)==e.span.with_parent(None)
                         && format!("{:?}",op.node).to_ascii_lowercase()==self.1{
                         self.2+=1;
+                        if let ExprKind::Lit(lit)=right.kind{
+                            if let rustc_ast::LitKind::Byte(b)=lit.node{self.3=Some(b)}
+                        }
                     }
                 }
                 intravisit::walk_expr(self,e)
             }
         }
         let body=self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
-        let mut check=Binary(span,operator,0);
+        let mut check=Binary(span,operator,0,None);
         check.visit_body(body);
         if check.2!=1{return None}
         let text=self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        // Rust writes b' ' as an integer in MIR. Require that
+        // rustc parsed exactly the scalar that the comparison uses.
+        let byte=if let Some(n)=check.3{
+            let (_,Rvalue::BinaryOp(_,pair))=self.assignment(def)? else{return None};
+            let constant=pair.1.constant()?;
+            constant.const_.ty()==self.tcx.types.u8 &&
+                constant.const_.try_to_scalar_int()?.to_bits_unchecked()==u128::from(n)
+        }else{false};
         if text.len()>52 || text.split_whitespace().count()>6 || !text.chars().all(|c|
-            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c)) || text.contains(".."){return None}
+            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c) || byte && c=='\'') || text.contains(".."){return None}
         Some(text)
     }
 }
