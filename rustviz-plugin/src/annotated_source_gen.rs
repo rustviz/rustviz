@@ -161,6 +161,21 @@ pub fn annotate_body<'tcx>(
     annotator.annotate_expr(hir_body.value);
 }
 
+/// Return the written name and exact identifier span. Hashes come
+/// only from the normal sequential allocator used for all call tokens.
+pub(crate) fn macro_token(tcx: TyCtxt<'_>, span: Span) -> Option<(String, Span)> {
+    let label=crate::facts::syntax_notes::user_macro_name(span)?;
+    let site=span.source_callsite();
+    let sm=tcx.sess.source_map();
+    let snippet=sm.span_to_snippet(site).ok()?;
+    let bang=snippet.find('!')?;
+    let start=snippet[..=bang].strip_suffix(&label)?.len();
+    let lo=site.lo()+rustc_span::BytePos(start.try_into().ok()?);
+    let hi=lo+rustc_span::BytePos(label.len().try_into().ok()?);
+    let token=site.with_lo(lo).with_hi(hi);
+    Some((label,token))
+}
+
 impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_src(&mut self, name: String, s: Span, is_func: bool, hash: u64) {
         // A `// rustviz: skip` variable has no column, so a colour for it
@@ -206,6 +221,13 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
             return;
         }
         if expr.span.from_expansion() {
+            if crate::text_oracle::v2::enabled() {
+                if let Some((label,token))=macro_token(self.tcx,expr.span) {
+                    if let Some(&hash)=self.drawing.functions.get(&fn_key(&label)) {
+                        self.annotate_src(label,token,true,hash);
+                    }
+                }
+            }
             if crate::facts::syntax_notes::user_macro_name(expr.span)
                 .is_some_and(|m| ARG_TRACING_MACROS.contains(&m.as_str()))
             {
@@ -230,6 +252,16 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 return;
             }
             if matches!(expr.span.desugaring_kind(), Some(DesugaringKind::ForLoop)) {
+                // A synthetic loop body may contain a statement-form
+                // match instead of a tail expression. Walk through
+                // desugaring wrappers to each written argument and
+                // body, even on that lowering. The regular walk below
+                // also recovers the source pattern.
+                if crate::text_oracle::v2::enabled() {
+                    let mut written=UserArgs {args:Vec::new()};
+                    intravisit::walk_expr(&mut written,expr);
+                    for arg in written.args {self.annotate_expr(arg)}
+                }
                 // `for pat in iter { body }` lowers to `match into_iter(iter) { mut iter => loop { match next(&mut iter) { None => break, Some(pat) => body } } }`
                 if let ExprKind::Match(ctor_call, [outer_arm], _) = expr.kind {
                     if let ExprKind::Call(_, [iter_arg]) = ctor_call.kind {
@@ -320,7 +352,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                         res: rustc_hir::def::Res::Def(_, id),
                         ..
                     },
-                )) if !id.is_local() => match fn_args {
+                )) if !id.is_local() && (!crate::text_oracle::v2::enabled() || fn_expr.span.from_expansion()) => match fn_args {
                     [Expr {
                         kind: ExprKind::Call(_, a),
                         ..

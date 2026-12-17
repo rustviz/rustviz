@@ -450,6 +450,9 @@ pub(crate) struct Flow<'a, 'tcx> {
     /// Memoized value queries (place, location, contents?) and those in progress.
     memo: RefCell<BTreeMap<(PlaceKey, Location, u64), Provenance<'tcx>>>,
     active: RefCell<BTreeSet<(PlaceKey, Location, u64)>>,
+    // A dereference walk can re-enter even after value() returns a cached
+    // answer. A loop carrying a subslice adds another projection each lap.
+    resolving: RefCell<BTreeSet<(PlaceKey, Location, u64, bool)>>,
     /// The projection lengths of the value queries in progress, per
     /// (local, location, stop set). A query that re-enters one of them with
     /// a longer projection is following a value around a loop one lap
@@ -463,13 +466,7 @@ const MAX_VALUE_DEPTH: usize = 256;
 
 /// Normal control-flow successors. Keep every switch target.
 pub(crate) fn runtime_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
-    let data = &body.basic_blocks[block];
-    let targets = match &data.terminator().kind {
-        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-        TerminatorKind::Unreachable => Vec::new(),
-        other => other.successors().collect(),
-    };
-    targets.into_iter().filter(|b| !body.basic_blocks[*b].is_cleanup).collect()
+    super::graph::View::RuntimeNormal.successors(body, block)
 }
 
 impl<'a, 'tcx> Flow<'a, 'tcx> {
@@ -590,6 +587,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let mut flow = Self {
             tcx, body, defs, made, returns, entry: BTreeMap::new(), runs,
             memo: RefCell::new(BTreeMap::new()), active: RefCell::new(BTreeSet::new()),
+            resolving: RefCell::default(),
             active_roots: RefCell::new(BTreeMap::new()),
         };
         // The fixed point, in reverse postorder.
@@ -791,6 +789,16 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// `(*base).rest`, read at `at` (`place`: as a place, not its value):
     /// through each reference `base` may hold.
     fn through_reference(&self, base: Place<'tcx>, rest: &[PlaceElem<'tcx>], at: Location, stop: Stop<'_>, place: bool) -> Provenance<'tcx> {
+        let key = (place_key(base), at, stop.key(), place);
+        if self.resolving.borrow().len() >= MAX_VALUE_DEPTH || !self.resolving.borrow_mut().insert(key.clone()) {
+            return Provenance::unknown(Unknown::Cycle);
+        }
+        let result = self.follow_reference(base, rest, at, stop, place);
+        self.resolving.borrow_mut().remove(&key);
+        result
+    }
+
+    fn follow_reference(&self, base: Place<'tcx>, rest: &[PlaceElem<'tcx>], at: Location, stop: Stop<'_>, place: bool) -> Provenance<'tcx> {
         let traced = |origin| Provenance::one(Traced { origin, via: Vec::new(), copied: false, through: Vec::new(), coerced: false });
         let reference = self.value(base, at, stop);
         let mut out = Provenance { alternatives: Vec::new(), unknown: reference.unknown.clone() };
@@ -1606,9 +1614,9 @@ pub(crate) fn single_successor_chain(body: &Body<'_>, mut block: BasicBlock, sto
     let mut chain = vec![block];
     let mut seen = BTreeSet::from([block]);
     loop {
-        let mut next = body.basic_blocks[block].terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup);
+        let mut next = super::graph::View::CheckedNormal.successors(body, block).into_iter();
         let (Some(b), None) = (next.next(), next.next()) else { return chain };
-        if stop_at_join && body.basic_blocks.predecessors()[b].len() != 1 { return chain; }
+        if stop_at_join && crate::facts::graph::incoming(body, b).len() != 1 { return chain; }
         if !seen.insert(b) { return chain; }
         chain.push(b);
         block = b;

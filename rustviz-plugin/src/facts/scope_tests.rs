@@ -168,7 +168,7 @@ fn check_reference_join(func: &str, column: &str, expected_arms: usize) {
         let arms: Vec<_> = facts.arm_boundaries[branch].values().filter_map(|arm| arm.join.as_ref()).collect();
         assert_eq!(arms.len(), expected_arms);
         for arm in arms {
-            assert_eq!(arm.state.get(column), Some(&"own"), "{func} arm before initialization");
+            assert_eq!(arm.state.get(column), Some(&crate::facts::availability::Init::Own), "{func} arm before initialization");
         }
     });
 }
@@ -249,7 +249,7 @@ fn issue_1966_shared_storage_end_keeps_both_inputs() {
             assert_eq!(to.block, at.block);
             assert!(input.runs);
             assert_eq!(input.cells.locals.get("y"), Some(&Some(local)));
-            assert_eq!(input.cells.state.get("y"), Some(&"own"));
+            assert_eq!(input.cells.state.get("y"), Some(&crate::facts::availability::Init::Own));
             incoming.insert(from.block, to.block);
         }
         // Both the printing and the bypass arms leave the copied item
@@ -267,7 +267,7 @@ fn issue_1966_irrefutable_if_let_keeps_its_selected_join_input() {
             .collect::<Vec<_>>(), [Some(0)]);
         let bounds = &facts.arm_boundaries[branch][&0];
         assert!(bounds.join_runs);
-        assert_eq!(bounds.join.as_ref().unwrap().state["value"], "own");
+        assert_eq!(bounds.join.as_ref().unwrap().state["value"], crate::facts::table::Init::Own);
     });
 }
 
@@ -285,7 +285,7 @@ fn issue_1966_join_inputs_follow_guards_nested_arms_and_break_cleanup() {
                     let arm = edge.arm.expect("each executable input has a selected arm");
                     let bounds = &facts.arm_boundaries[branch][&arm];
                     assert!(bounds.join_runs);
-                    assert_eq!(bounds.join.as_ref().unwrap().state["saved"], "own", "{name}, arm {arm}");
+                    assert_eq!(bounds.join.as_ref().unwrap().state["saved"], crate::facts::table::Init::Own, "{name}, arm {arm}");
                     arm
                 }).collect();
                 arms.sort_unstable();

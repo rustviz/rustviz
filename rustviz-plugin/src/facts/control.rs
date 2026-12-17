@@ -397,7 +397,7 @@ pub(super) fn conditional_joins<'hir>(
                     locals
                 }).collect();
                 let mut candidates = body.basic_blocks.indices().filter(|&target| {
-                    let preds = &body.basic_blocks.predecessors()[target];
+                    let preds = crate::facts::graph::incoming(body, target);
                     if preds.is_empty() || !checked.contains(&target) { return false; }
                     let destination = body.source_info(target.start_location()).span;
                     if arms.iter().any(|arm| arm.span.contains(destination.source_callsite())) { return false; }
@@ -645,7 +645,7 @@ pub(super) fn conditional_joins<'hir>(
                 };
                 let arm = candidate(tcx, body, body.terminator_loc(block))?;
                 (arm == (SourceArm { branch: id, index: 1 }) && checked.contains(&real_target)
-                    && body.basic_blocks.predecessors()[real_target].as_slice() == [block])
+                    && crate::facts::graph::incoming(body, real_target) == [block])
                     .then_some(real_target.start_location())
             });
             if let Some(at) = continuations.next().filter(|_| continuations.next().is_none()) {
@@ -929,7 +929,7 @@ pub(super) fn loop_boundaries(tcx: TyCtxt<'_>, body: &Body<'_>, checked: &BTreeS
         let TerminatorKind::FalseUnwind { .. } = term.kind else { return None; };
         let span = term.source_info.span;
         let id = constructs.loops.get(&span).copied().flatten()?;
-        let (backedges, entries) = body.basic_blocks.predecessors()[head].iter().copied()
+        let (backedges, entries) = crate::facts::graph::incoming(body, head).iter().copied()
             .filter(|bb| checked.contains(bb) && !body[*bb].is_cleanup)
             .map(|bb| body.terminator_loc(bb)).partition(|p| doms.dominates(head, p.block));
         let mut exits = Vec::new();

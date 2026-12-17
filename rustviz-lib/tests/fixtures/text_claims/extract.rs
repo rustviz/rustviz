@@ -11,6 +11,16 @@ extern crate rustc_span;
 #[path = "../../../../rustviz-plugin/src/text_oracle/operands.rs"]
 mod extract;
 
+// The standalone driver includes operands.rs without the plugin. Mirror
+// its feature selection, including custom MIR argument recovery.
+mod text_oracle {
+    pub(crate) mod v2 {
+        pub(crate) fn enabled() -> bool {
+            std::env::var_os("RV3_TOOLTIP_V2").is_some_and(|v| v == "1")
+        }
+    }
+}
+
 struct Dump;
 impl rustc_driver::Callbacks for Dump {
     fn config(&mut self, cfg: &mut rustc_interface::interface::Config) {

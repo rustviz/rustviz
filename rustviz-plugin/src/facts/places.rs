@@ -81,7 +81,11 @@ impl<'tcx> Names<'tcx> {
             // Only bindings the user wrote: not `val` of a `?`, `iter` of
             // a `for`, `args` of `format_args!` (MIR's own).
             if span.from_expansion() && span.desugaring_kind().is_none()
-                || span.desugaring_kind().is_some_and(|k| !matches!(k, rustc_span::DesugaringKind::ForLoop))
+                || span.desugaring_kind().is_some_and(|k| !matches!(k, rustc_span::DesugaringKind::ForLoop) &&
+                    !(crate::text_oracle::v2::enabled() && k==rustc_span::DesugaringKind::Async &&
+                    body.args_iter().any(|a|a==place.local) && tcx.coroutine_kind(owner).is_none() &&
+                    matches!(tcx.def_kind(owner),rustc_hir::def::DefKind::Fn|rustc_hir::def::DefKind::AssocFn) &&
+                    tcx.asyncness(owner).is_async()))
             {
                 continue;
             }
@@ -94,9 +98,31 @@ impl<'tcx> Names<'tcx> {
             {
                 continue;
             }
+            // The async resume argument appears in debug info even
+            // though only the compiler can supply it. Keep captures.
+            if crate::text_oracle::v2::enabled() && place.local.index()==2 &&
+                body.args_iter().any(|l|l==place.local) &&
+                matches!(tcx.coroutine_kind(owner),Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_))){
+                continue
+            }
             let Some((id, label)) = names.local(tcx, body, place.local) else { continue };
             bindings.declarations.insert(id, place.local);
             bindings.locals.insert(place.local, label);
+        }
+        // custom_mir constructs the ABI directly and omits the debug
+        // declarations. Only recover a plain, by-value HIR argument
+        // when the ABI index and exact declaration span both agree.
+        if crate::text_oracle::v2::enabled() && body.is_custom_mir() && body.spread_arg.is_none() {
+            let params=tcx.hir_body_owned_by(owner).params;
+            if params.len()==body.arg_count {
+                for (param,l) in params.iter().zip(body.args_iter()){
+                    let rustc_hir::PatKind::Binding(mode,id,ident,None)=param.pat.kind else{continue};
+                    if !matches!(mode.0,rustc_hir::ByRef::No) || ident.span.from_expansion() ||
+                        ident.span!=body.local_decls[l].source_info.span || bindings.locals.contains_key(&l){continue}
+                    bindings.declarations.insert(id,l);
+                    bindings.locals.insert(l,binding_cache.binding_name(&tcx,id));
+                }
+            }
         }
         for (local, label) in unnamed_parameters(tcx, body) {
             bindings.locals.entry(local).or_insert(label);

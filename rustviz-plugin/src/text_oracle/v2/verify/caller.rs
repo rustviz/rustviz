@@ -256,7 +256,11 @@ impl Compiler<'_, '_> {
                 let [MarkWitness::Edge(a, b), MarkWitness::Edge(c, d)] = edges.as_slice() else {
                     return None;
                 };
-                if a == c
+                let (test,other)=self.branch(*c)?;
+                if test!=*a || other==*b || !self.forces_test(other.block,c.block)
+                    || !matches!(self.term(test),Some(TerminatorKind::SwitchInt{targets,..}) if
+                        targets.all_targets().iter().all(|&t| t==b.block || t==other.block))
+                    || a == c
                     || !self.real_edge(*a, *b)
                     || !self.real_edge(*c, *d)
                     || !self.dead_on_entry(*b, l)
@@ -465,6 +469,7 @@ impl Compiler<'_, '_> {
             return None;
         }
         Some(TryDuration {
+            carrier:None,
             reborrow,
             slot: k.slot,
             split,
@@ -640,6 +645,7 @@ impl Compiler<'_, '_> {
             _ => return None,
         };
         Some(Proven {
+            execution:Default::default(),
             node: r.node,
             domain: r.domain.clone(),
             order: (0, 5, slot),
@@ -649,6 +655,7 @@ impl Compiler<'_, '_> {
             arm: None,
             cue: None,
             route: vec![],
+            expansion: None,
             capture: None,
             departure: None,
             both: None,
@@ -788,5 +795,51 @@ impl Compiler<'_, '_> {
             },
             ev,
         ))
+    }
+}
+
+
+// A transfer from the Continue payload alone cannot identify whose
+// loan is used. Trace a fresh token from this exact reborrow, require
+// it in the outer origin of the binding at the final dereference and
+// match the independent, successful exit of this same region.
+impl Compiler<'_, '_>{
+    pub(super) fn success_holders(&self,proofs:&mut [Proven], rows:&marks::Rows){
+        use crate::row_space::RowOf;
+        for i in 0..proofs.len(){
+            let p=&proofs[i];
+            let Fact::CallerBoundary{boundary:Boundary::ThroughTry(t),..}=&p.fact else{continue};
+            let MarkWitness::Edge(issue,_)=p.domain.witness else{continue};
+            let Some(demand)=self.local_demands(Some(issue)) else{continue};
+            let arm=Some((t.split,t.success));
+            let mut found=proofs.iter().filter_map(|e|{
+                let Fact::End{loan,link:None,secondary:None,..}=&e.fact else{return None};
+                let MarkWitness::Edge(last,after)=e.domain.witness else{return None};
+                if e.arm!=arm || loan!=&t.reborrow || !self.ends(issue,loan,last,after){return None}
+                self.run(t.continued,last)?;
+                let (_,Rvalue::Use(op))=self.assignment(last)? else{return None};
+                let place=op.place()?;
+                if place.projection.as_ref()!=[ProjectionElem::Deref]{return None}
+                let ty::Ref(r,_,_)=self.mir.local_decls[place.local].ty.kind() else{return None};
+                let ty::ReVar(origin)=r.kind() else{return None};
+                if !demand.through.contains(&(last,origin.as_u32())){return None}
+                let dest=proofs.iter().find_map(|s|{
+                    let Fact::Store{dest,stored:Some(st),..}=&s.fact else{return None};
+                    let Supply::Payload{question:true,split,leg,..}=&st.source else{return None};
+                    (s.arm==arm && (*split,*leg)==(t.split,t.success) &&
+                        dest.id==PlaceId::local(place.local) &&
+                        s.domain.witness==MarkWitness::Point(Cut::At(t.continued))).then_some(dest)
+                })?;
+                let span=self.mir.source_info(last).span;
+                if span.is_dummy() || span.from_expansion(){return None}
+                let line=rows.get(&self.tcx.row_of(span).0)?.0;
+                Some((dest.clone(),line))
+            });
+            let Some(pair)=found.next() else{continue};
+            if found.next().is_some(){continue}
+            if let Fact::CallerBoundary{boundary:Boundary::ThroughTry(t),..}=&mut proofs[i].fact{
+                t.carrier=Some(pair);
+            }
+        }
     }
 }

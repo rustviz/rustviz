@@ -331,7 +331,7 @@ impl<'tcx> DeclOrderCollector<'_, 'tcx> {
 
 impl<'tcx> Visitor<'tcx> for DeclOrderCollector<'_, 'tcx> {
     fn visit_local(&mut self, local: &'tcx LetStmt<'tcx>) {
-        if local.span.from_expansion() {
+        if local.span.from_expansion() && !(crate::text_oracle::v2::enabled() && matches!(local.source,hir::LocalSource::AsyncFn)) {
             return;
         }
         if matches!(local.source, hir::LocalSource::AssignDesugar) {
@@ -1068,6 +1068,9 @@ fn register_local_column<'tcx>(
     idx.hash_to_name.insert(hash, name.to_owned());
     idx.by_local.insert(local, (hash, name.to_owned()));
 
+    if event_fields() && ty.is_ref() {
+        borrowed_fields(tcx,facts,fn_start,PlaceId::local(local),name,ty,hash,rap_hash_num,drawing);
+    }
     // Register struct/tuple/partial-box members recursively.
     let skip_tuple_refs = is_tuple_struct && !is_let_pat;
     if let Some(inner) = box_inner {
@@ -1105,6 +1108,68 @@ fn register_local_column<'tcx>(
     }
 
     hash
+}
+
+pub(crate) fn event_fields() -> bool {
+    crate::text_oracle::v2::enabled()
+}
+
+// A separately named field is useful when its access diverges from
+// its parent. A bare Copy, or an implicit scope event projected from
+// dropping the whole, doesn't introduce a separate access.
+fn own_access(facts:&BodyFacts, field:&PlaceId)->bool{
+    use crate::facts::schema::Fact;
+    use crate::facts::value_flow::OperandEffect;
+    let affects=|p:&PlaceId| field.contains(p);
+    // A move of an enclosing member affects every nested field.
+    // A copied member supplying an actual destination has its own
+    // transfer, unlike a Copy consumed by an operator.
+    let part=|p:&PlaceId| !p.projection.is_empty() && p.contains(field);
+    facts.checked_drops.iter().any(|(_,q)|affects(q)) ||
+    facts.value_flow.writes.iter().any(|(at,(q,_))|affects(q) && !facts.dead_blocks.contains(&at.block)) ||
+    facts.value_flow.transfers.iter().any(|(r,destinations)|match &r.effect{
+        OperandEffect::Move(s)=>affects(&s.place)||part(&s.place),
+        OperandEffect::Borrow{source:s,..}=>affects(&s.place),
+        OperandEffect::Copy(s)=>!destinations.is_empty() && affects(&s.place),
+    }) ||
+    facts.loans.iter().any(|l|l.runs && l.issue.is_some() &&
+        l.lender_place.as_ref().is_some_and(affects)) ||
+    facts.rows.iter().flat_map(|r|&r.facts).any(|ev|{
+        !facts.dead_blocks.contains(&ev.location.block) &&
+            matches!(ev.fact,Fact::Move{..}|Fact::Borrow{..}|Fact::Init{..}|
+            Fact::Repoint{..}|Fact::Drop{at_reassign:true,..}) &&
+            ev.place.as_ref().is_some_and(|q|affects(q)||matches!(ev.fact,Fact::Move{..}) && part(q))
+    })
+}
+
+// A reference projection has its own label and typed identity.
+// Its access restrictions can be drawn directly. Never give it
+// ownership or inherit the outer variable's scope end.
+fn borrowed_fields<'tcx>(
+    tcx:TyCtxt<'tcx>,facts:&BodyFacts,fn_start:FunctionStart,
+    mut q:PlaceId, name:&str, mut ty:Ty<'tcx>, parent:u64,
+    rap_hash_num:&mut usize,drawing:&mut DrawingColumns,
+){
+    use crate::facts::EndProjection;
+    while let TyKind::Ref(_,inner,_) = *ty.kind(){
+        q.projection.push(EndProjection::Deref);
+        ty=inner;
+    }
+    for (i,(ident,ft)) in member_fields(tcx,ty).into_iter().enumerate(){
+        let mut field=q.clone();
+        field.projection.push(EndProjection::Field(i));
+        if !own_access(facts,&field){continue}
+        let label=format!("{name}.{ident}");
+        let hash=*rap_hash_num as u64;
+        *rap_hash_num+=1;
+        // Keep it out of the ownership indices and the parent's
+        // drop path. The place identity still selects access marks.
+        let rap=ResourceAccessPoint::Owner(Owner{name:label.clone(),hash,borrowed_via:Some(parent),..Default::default()});
+        drawing.timelines.insert(hash,Timeline{resource_access_point:rap});
+        drawing.fn_source_lines.insert(hash,fn_start);
+        drawing.column_places.insert(hash,vec![field.clone()]);
+        borrowed_fields(tcx,facts,fn_start,field,&label,ft,parent,rap_hash_num,drawing);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1484,6 +1549,69 @@ fn register_temp_column<'tcx>(
     }
 }
 
+// First build the complete set of typed places. Only decide which
+// headers to print after the model has elaborated drops and staged
+// operand destinations. Removing a header never changes the census.
+fn filter_members<'tcx>(tcx:TyCtxt<'tcx>,mir:&MirBody<'tcx>,facts:&BodyFacts,
+    single:&SingleBody,idx:&mut BodyColumnIndex,drawing:&mut DrawingColumns){
+    use crate::facts::EndProjection;
+    use crate::facts::value_flow::ReturnPart;
+    let mut events=BTreeSet::new();
+    let mut moves=BTreeSet::new();
+    for d in &single.model.drop_records{
+        if d.how!=crate::facts::DropHow::NothingToDrop{
+            events.insert(d.place.clone());
+        }
+    }
+    for t in &single.model.transfers{
+        let proof=&t.proof;
+        if let Some(src)=&proof.source {
+            events.insert(src.clone());
+        }
+        if let Some(store)=&proof.store{
+            let mut dest=store.clone();
+            // A literal is part of constructing the parent, not a
+            // separate access to that field. A staged operand, call
+            // result or reference does carry a value to it.
+            if proof.source.is_some() || proof.producer.is_some() || t.reference{
+                for part in &proof.destination_component{
+                    let (ReturnPart::Field(i,..)|ReturnPart::Tuple(i))=part else{break};
+                    dest.projection.push(EndProjection::Field(*i));
+                }
+            }
+            if t.how!="carried" || proof.source.as_ref().is_some_and(|q|!q.projection.is_empty()){
+                events.insert(dest);
+            }
+        }
+    }
+    // Even a whole move invalidates the field. A field reinitialized
+    // separately may have a different post-join state from its parent.
+    struct Moves<'a,'tcx>(TyCtxt<'tcx>, &'a mut BTreeSet<PlaceId>);
+    impl<'tcx> MirVisitor<'tcx> for Moves<'_, 'tcx>{
+        fn visit_operand(&mut self,op:&Operand<'tcx>,_:Location){
+            if let Operand::Move(q)=op{self.1.insert(PlaceId::new(self.0,*q));}
+        }
+    }
+    Moves(tcx,&mut moves).visit_body(mir);
+    let keep=|field:&PlaceId|{
+        own_access(facts,field) || events.iter().any(|e|field.contains(e)) ||
+        moves.iter().any(|m|m.contains(field)||field.contains(m)) ||
+        facts.loans.iter().any(|l|l.runs && (l.region_holder.as_ref().is_some_and(|q|field.contains(q))
+            || l.inherited_holders.iter().any(|q|field.contains(q))))
+    };
+    let remove=idx.hash_to_name.keys().copied().filter(|hash|{
+        drawing.timelines.get(hash).is_some_and(|t|t.resource_access_point.is_member()) &&
+            drawing.column_places.get(hash).is_some_and(|places|!places.is_empty() && !places.iter().any(&keep))
+    }).collect::<Vec<_>>();
+    for hash in remove{
+        if let Some(name)=idx.hash_to_name.remove(&hash){idx.by_name.remove(&name);}
+        idx.struct_or_member.remove(&hash);
+        drawing.timelines.remove(&hash);
+        drawing.fn_source_lines.remove(&hash);
+        drawing.column_places.remove(&hash);
+    }
+}
+
 /// Phase 2 (after `single_body` is constructed): register drawn temporary
 /// columns, function/macro/operator RAPs, let-chain `binding_columns`, and
 /// annotate the body's code panel without `ExprVisitor`.
@@ -1510,11 +1638,15 @@ pub(crate) fn finish_body<'tcx>(
         line: fn_start_line,
     };
 
+    if event_fields(){
+        filter_members(tcx,mir_body,facts,single_body,idx,drawing);
+    }
+
     // 0. If a `// rustviz: skip` variable participates in an arrow with a
     //    non-skipped column (e.g. `let n = 5; // rustviz: skip` followed by
     //    `match n { x => ... }`), register its column so the arrow draws while
     //    keeping it in `idx.skip_raps` (unhighlighted in the code panel).
-    if !idx.skipped_locals.is_empty() {
+    if !crate::text_oracle::v2::enabled() && !idx.skipped_locals.is_empty() {
         let shadow_info = bindings.binding_names(&tcx, owner_id);
         let skipped_list = idx.skipped_locals.clone();
         for (local, col_name, is_mut) in skipped_list {
@@ -1616,7 +1748,35 @@ pub(crate) fn finish_body<'tcx>(
                 }
             }
             let is_iter = ti.iterator_binding.is_some();
-            let keep = extended
+            // Lowered ? and for expressions need not have a unique
+            // matching HIR expression. Identify the temporary by its
+            // actual definition and the compiler's desugaring identity.
+            let lowered_result = || {
+                use rustc_middle::mir::{StatementKind,Rvalue,TerminatorKind};
+                let [at]=ti.created_at.as_slice() else{return false};
+                let block=&mir_body[at.block];
+                if let Some(stmt)=block.statements.get(at.statement_index) {
+                    let StatementKind::Assign(a)=&stmt.kind else{return false};
+                    let Rvalue::Use(Operand::Move(q))=a.1 else{return false};
+                    a.0.as_local()==Some(place.local) && q.as_local().is_some()
+                        && mir_body.var_debug_info.iter().any(|info|matches!(info.value,
+                            rustc_middle::mir::VarDebugInfoContents::Place(p) if p==q)
+                            && mir_body.source_scopes[info.source_info.scope].span
+                                .is_desugaring(rustc_span::DesugaringKind::QuestionMark))
+                }else{
+                    matches!(&block.terminator().kind,TerminatorKind::Call{func,destination,target:Some(_),..}
+                        if destination.as_local()==Some(place.local)
+                        && func.const_fn_def().is_some_and(|(id,_)|tcx.is_lang_item(id,hir::LangItem::IteratorNext))
+                        && block.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::ForLoop))
+                }
+            };
+            let own_drop = crate::text_oracle::v2::enabled()
+                && dropped_temps.contains(&place)
+                && ti.needs_drop
+                && (ti.macro_output || lowered_result() || ti.expression.is_some_and(|e|!tcx.hir_span(e).from_expansion()))
+                && single_body.model.drop_records.iter().any(|d|d.temporary && d.place==place
+                    && d.column.is_none() && d.lent_with.is_empty());
+            let keep = extended || own_drop
                 || (is_iter && dropped_temps.contains(&place))
                 || ti.expression.is_some_and(|e| {
                     expr_is_drawn_temp(
@@ -1692,6 +1852,11 @@ fn register_hir_call_hashes<'tcx>(
         fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
             if matches!(expr.kind, ExprKind::Closure(..)) {
                 return;
+            }
+            if expr.span.from_expansion() && crate::text_oracle::v2::enabled() {
+                if let Some(name)=crate::facts::syntax_notes::user_macro_name(expr.span) {
+                    self.drawing.get_or_alloc_fn_hash(fn_key(&name), self.rap_hash_num);
+                }
             }
             if !expr.span.from_expansion() {
                 match expr.kind {
@@ -2643,7 +2808,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
 
     impl<'tcx> Visitor<'tcx> for Checker<'tcx> {
         fn visit_stmt(&mut self, stmt: &'tcx Stmt<'tcx>) {
-            if stmt.span.from_expansion() {
+            if !crate::text_oracle::v2::enabled() && stmt.span.from_expansion() {
                 let data = stmt.span.ctxt().outer_expn_data();
                 if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
                     && data.macro_def_id.is_some_and(|d| d.is_local())
@@ -2681,7 +2846,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
             if matches!(expr.kind, ExprKind::Closure(..)) {
                 return;
             }
-            if expr.span.from_expansion() {
+            if !crate::text_oracle::v2::enabled() && expr.span.from_expansion() {
                 let data = expr.span.ctxt().outer_expn_data();
                 if matches!(data.kind, ExpnKind::Macro(MacroKind::Bang, _))
                     && data.macro_def_id.is_some_and(|d| d.is_local())

@@ -98,7 +98,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        let copied=matches!(rv,Rvalue::Use(Operand::Copy(_)));
+        if !borrowed && copied!=self.tcx.type_is_copy_modulo_regions(self.mir.typing_env(self.tcx),
+            self.tcx.erase_and_anonymize_regions(p.ty(self.mir,self.tcx).ty)){return None}
         Some(PatternField {
+            copied,arrival:None,last_input:false,
             index,
             source: PlaceId::new(self.tcx, p),
             arg: p.local.index(),
@@ -198,7 +202,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let source = Named {
             components: vec![],
             id: PlaceId::new(self.tcx, p),
-            name: "the item from this iterator".into(),
+            name: "the iterator item".into(),
             ty: self.category(p.ty(self.mir, self.tcx).ty),
         };
         Some((iter, source, call))
@@ -267,6 +271,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 self.temporary_subject(at, place)
                     .or_else(|| self.anonymous_storage(at, place))
+                    .or_else(|| self.anonymous_component(place))
             })?;
             if !p.contains(&src.id) {
                 return None;
@@ -276,7 +281,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 SourceSlot::Operand(k) if *k == i => {}
                 _ => return None,
             }
-            Some((self.classify(op, src, Destination::Unspecified, i)?, i))
+            let to=if self.future_parameter(place).is_some(){
+                let (dest,Rvalue::Use(input))=self.assignment(at)? else{return None};
+                if input.place()!=Some(place) || dest.as_local().is_none(){return None}
+                Destination::Place(self.named(*dest)?)
+            }else if self.environment(place).is_some() &&
+                matches!(self.assignment(at),Some((dst,Rvalue::Use(input)))
+                    if dst.as_local()==Some(RETURN_PLACE) && input.place()==Some(place)) &&
+                self.returns_intact(at) {
+                Destination::Return
+            }else{Destination::Unspecified};
+            Some((self.classify(op, src, to, i)?, i))
         });
         let first = selected.next()?;
         selected.next().is_none().then_some(first)
@@ -546,8 +561,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .is_some_and(|(id, _)| self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id))
             && matches!(self.term(at),Some(TerminatorKind::Call{args,..}) if i==0 && args.len()==1 &&
                 args[0].node.ty(self.mir,self.tcx).ty_adt_def().is_some_and(|d|d.destructor(self.tcx).is_some()));
+        let for_loop = i == 0 && self.mir.source_info(at).span.is_desugaring(rustc_span::DesugaringKind::ForLoop)
+            && func.const_fn_def().is_some_and(|(id, _)| self.tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter));
         Some(Destination::Call {
             explicit_drop,
+            for_loop,
             callee: self.callee(at, func)?,
             argument: i + 1,
             at: format!("{at:?}"),
@@ -625,6 +643,44 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // first operand is the reference created at the reservation. A
     // small scalar literal can distinguish repeated calls. Never
     // evaluate an expression or substitute for a variable.
+    /// Prove a read of this receiver while evaluating an actual
+    /// argument. An intervening mention, a read in a sibling branch or
+    /// a call using a previously saved receiver is insufficient.
+    pub(super) fn argument_read(&self,p:&Proven)->Option<(String,String,bool,Location,Location)>{
+        let Fact::Reserve{loan,aggregate:None,slice_coercion:false}=p.fact() else{return None};
+        let MarkWitness::Point(Cut::At(issue))=p.domain.witness else{return None};
+        let (&start,data)=self.bwf.borrow_set.location_map().get_index(loan.index?)?;
+        let TwoPhaseActivation::ActivatedAt(call)=data.activation_location() else{return None};
+        let target=data.borrowed_place();
+        if issue!=start || target.as_local()!=Some(loan.source.id.local) ||
+            !loan.source.id.projection.is_empty() || loan.issue!=format!("{issue:?}"){return None}
+        let method=self.activation_method(issue,call)?;
+        let TerminatorKind::Call{args,..}=self.term(call)? else{return None};
+        let supplies=|at,slot:Place<'tcx>| self.consumer(at,slot)==Some(call) &&
+            args.iter().skip(1).any(|x| matches!(x.node,Operand::Move(q)|Operand::Copy(q) if q==slot));
+        let mut at=start;
+        for _ in 1..self.straight(start,call)?{
+            at=self.next.get(&at)?[0];
+            let Some((slot,value))=self.assignment(at) else{continue};
+            if let Rvalue::Use(Operand::Copy(q))=value {
+                if q.local==target.local && q.projection.iter().all(|a|matches!(a,ProjectionElem::Field(..))) &&
+                    supplies(at,*slot){
+                    let name=self.named(*q)?.name;
+                    return Some((method.method,name,false,at,call))
+                }
+            }
+            if !matches!(value,Rvalue::Ref(_,BorrowKind::Shared,q) if *q==target){continue}
+            let read=self.consumer(at,*slot)?;
+            let inner=self.activation_method(at,read)?;
+            let TerminatorKind::Call{args:inputs,destination,target:Some(_),..}=self.term(read)? else{return None};
+            if !supplies(read,*destination) || self.straight(read,call).is_none(){return None}
+            let name=if inputs.len()==1{format!("{}.{}()",loan.source.name,inner.method)}
+                else{format!("{}.{}(…)",loan.source.name,inner.method)};
+            return Some((method.method,name,true,read,call))
+        }
+        None
+    }
+
     pub(super) fn activation_method(&self, issue: Location, at: Location) -> Option<ReceiverUse> {
         let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
             return None;
@@ -675,6 +731,56 @@ impl<'tcx> Compiler<'_, 'tcx> {
             (Operand::Move(_), true) => Some(Pass::ByValue),
             _ => None,
         }
+    }
+
+    // After the selected branch, a staging slot can have many incoming
+    // definitions. Follow this occurrence forward through the merge,
+    // never taking a predecessor from the other arm. Require a unique
+    // normal continuation, a chain made only of reborrows, then an
+    // intact _0 through Return. Do not infer this from the return type.
+    pub(super) fn returned_chain(&self,at:Location)->Option<(BorrowUse,Vec<Location>)>{
+        let (tmp,Rvalue::Ref(_,k,q))=self.assignment(at)? else{return None};
+        if !matches!(&q.projection[..],[ProjectionElem::Deref]) ||
+            !self.mir.local_decls[q.local].ty.is_ref(){return None}
+        let holder=self.named(Place::from(q.local))?;
+        let mut l=tmp.as_local()?;
+        let mut route=vec![at];
+        let mut steps=vec![];
+        let mut cursor=at;
+        let mut mutable=matches!(k,BorrowKind::Mut{kind:MutBorrowKind::Default});
+        let mut seen=BTreeSet::new();
+        while seen.insert(cursor){
+            if l==RETURN_PLACE || self.exposed.contains(&l) || self.names.contains_key(&l) ||
+                !self.mir.local_decls[l].ty.is_ref(){return None}
+            let &[next]=self.next.get(&cursor)?.as_slice() else{return None};
+            if !self.real_edge(cursor,next){return None}
+            cursor=next;
+            if matches!(self.term(cursor),Some(TerminatorKind::Goto{..})){continue}
+            let s=self.mir[cursor.block].statements.get(cursor.statement_index)?;
+            match &s.kind{
+                StatementKind::StorageLive(x)|StatementKind::StorageDead(x) if *x!=l=>continue,
+                StatementKind::Nop=>continue,
+                _=>{}
+            }
+            let (dst,Rvalue::Ref(r,bk,base))=self.assignment(cursor)? else{return None};
+            if base.local!=l || base.projection.as_slice()!=[ProjectionElem::Deref]{return None}
+            let kind=match bk{
+                BorrowKind::Shared=>{mutable=false;LoanKind::Shared},
+                BorrowKind::Mut{kind:MutBorrowKind::Default} if mutable=>LoanKind::Mutable,
+                _=>return None,
+            };
+            let ty::ReVar(vid)=r.kind() else{return None};
+            let site=self.second_site(cursor,vid.as_u32())?;
+            if mutable && site.index.is_none(){return None}
+            l=dst.as_local()?;
+            steps.push(site);
+            route.push(cursor);
+            if l==RETURN_PLACE{
+                if !self.returns_intact(cursor){return None}
+                return Some((BorrowUse::Returned{steps,holder,kind},route))
+            }
+        }
+        None
     }
 
     pub(super) fn transfer(
@@ -769,6 +875,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                 i,
                                 route,
                             ));
+                        }
+                    }
+                }
+                if *to==Target::Return && loan.receiver.is_none(){
+                    if let Some((usage,path))=self.returned_chain(at){
+                        if path.len()>2 || self.projected_use(*dest,at).is_none(){
+                            return Some((Fact::Borrow{loan,to:Some(Destination::Return),formatting:None,usage:Some(usage)},0,path))
                         }
                     }
                 }
@@ -1177,6 +1290,7 @@ impl Compiler<'_, '_> {
             return None;
         }
         let loan = Loan {
+            reborrow_through:None,
             needs_mut: None,
             via: None,
             issue: format!("{issue:?}"),
@@ -1343,6 +1457,7 @@ impl Compiler<'_, '_> {
             let mut domain = r.domain.clone();
             domain.witness = MarkWitness::Edge(call, item.normal);
             proofs.push(Proven {
+                execution:Default::default(),
                 node: r.node,
                 domain,
                 context: r.folded.clone(),
@@ -1354,6 +1469,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact: Fact::Relay {
@@ -1376,6 +1492,7 @@ impl Compiler<'_, '_> {
                 domain.witness = MarkWitness::Edge(at, normal);
                 let arm = self.branch(at);
                 proofs.push(Proven {
+                    execution:Default::default(),
                     node: r.node,
                     domain,
                     context: r.folded.clone(),
@@ -1387,6 +1504,7 @@ impl Compiler<'_, '_> {
                     last_read: None,
                     contrast: None,
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: None,
                     fact,
@@ -1630,6 +1748,7 @@ impl Compiler<'_, '_> {
                 context.push(Cut::At(call));
             }
             extra.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 context,
@@ -1641,6 +1760,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact,
@@ -1887,6 +2007,72 @@ impl Compiler<'_, '_> {
                     dest.id
                 ));
             }
+        }
+    }
+}
+
+impl Compiler<'_, '_>{
+    // The ABI argument and a binding in its pattern are distinct
+    // places. State receipt once, and test the last direct *slot*
+    // access independently of any loans the fields still carry.
+    pub(super) fn patterned_inputs(&mut self,rows:&mut [Proven]){
+        let mut first=BTreeMap::new();
+        for (i,r) in rows.iter_mut().enumerate(){
+            let Fact::Parameter{part:Some(part),..}=&mut r.fact else{continue};
+            let MarkWitness::Point(Cut::At(at))=r.domain.witness else{continue};
+            let l=part.source.local;
+            let ty=self.mir.local_decls[l].ty;
+            first.entry(l).and_modify(|v:&mut (usize,usize)|*v=(*v).min((at.statement_index,i))).or_insert((at.statement_index,i));
+            if !ty.is_ref() || self.definitions.contains_key(&l){continue}
+            self.live.seek_after_primary_effect(at);
+            if !self.live.get().contains(l){continue}
+            let next=at.successor_within_block();
+            self.live.seek_after_primary_effect(next);
+            part.last_input=!self.live.get().contains(l);
+        }
+        for (l,(_,i)) in first{
+            if let Fact::Parameter{part:Some(field),..}=&mut rows[i].fact{
+                field.arrival=Some(self.category(self.mir.local_decls[l].ty));
+            }
+        }
+    }
+}
+
+impl Compiler<'_, '_>{
+    // The borrow introduced by a parameter pattern can end on
+    // the same edge as a later reborrow of the holder. Require both
+    // NLL cuts, even where rustc omitted either BorrowIndex.
+    pub(super) fn input_ends(&self,rows:&mut [Proven]){
+        let mut seen=BTreeSet::new();
+        for r in rows{
+            let (h,at,to)=match (&r.fact,&r.domain.witness){
+                (Fact::LastUse{holder,..},MarkWitness::Point(Cut::At(at)))=>{
+                    let Some(&[to])=self.next.get(at).map(Vec::as_slice) else{continue};
+                    (holder,*at,to)
+                }
+                (Fact::End{loan,..},MarkWitness::Edge(at,to))=>{
+                    let h=loan.reborrow_through.as_ref().unwrap_or(&loan.source);
+                    (h,*at,*to)
+                }
+                _=>continue,
+            };
+            if !h.id.projection.is_empty() || h.ty!=Category::SharedRef ||
+                !self.real_edge(at,to) || self.mir[to.block].is_cleanup{continue}
+            let Some(&[issue])=self.definitions.get(&h.id.local).map(Vec::as_slice) else{continue};
+            let Some((slot,rv))=self.assignment(issue) else{continue};
+            let Rvalue::Ref(region,BorrowKind::Shared,q)=rv else{continue};
+            let ty::ReVar(vid)=region.kind() else{continue};
+            if slot.as_local()!=Some(h.id.local) || self.pattern(issue,h,rv).is_none() ||
+                self.bwf.borrow_set.location_map().contains_key(&issue) ||
+                !self.live_since(issue,None,vid.as_u32(),at) ||
+                !self.raw.regions.get(&vid.as_u32()).is_some_and(|pts|pts.contains(&loc(at)) && !pts.contains(&loc(to))) ||
+                seen.contains(&(issue,at,to)){continue}
+            r.execution.input_end=Some((format!("{issue:?}"),format!("{at:?}"),format!("{to:?}"),
+                PlaceId::new(self.tcx,*q),h.id.clone(),vid.as_u32(),h.name.clone()));
+            let (e,b)=templates::render(r);
+            if e.split_whitespace().count()>25 || b.split_whitespace().count()>25{r.execution.input_end=None;continue}
+            r.evidence.push_str(&format!(" | {issue:?} {vid:?} ends at {at:?}->{to:?}"));
+            seen.insert((issue,at,to));
         }
     }
 }

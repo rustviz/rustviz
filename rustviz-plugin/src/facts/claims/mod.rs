@@ -62,7 +62,7 @@ pub enum MarkRef {
     JoinSummary(SiteId),
 }
 /// Borrowck MIR numbering. AfterNormal excludes diverging and unwinding exits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Cut {
     Before(Location),
     At(Location),
@@ -95,7 +95,7 @@ impl Cut {
 /// per start cut, ending at the first stop or path end. A return to
 /// the source first disqualifies that traversal. Union indexes its
 /// children depth-first. Empty Union denotes an unresolved mark.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum MarkWitness {
     Point(Cut),
     Edge(Location, Location),

@@ -174,7 +174,7 @@ fn normalize_leg_observations(
             let mut j = i;
             // (Unassigned, a slot not yet holding the value: a move out is
             // the leg's own effect, never filled.)
-            while j < points.len() && points[j].state.as_ref().is_some_and(|s| s.init == "unassigned") { j += 1; }
+            while j < points.len() && points[j].state.as_ref().is_some_and(|s| s.init == Init::Unassigned) { j += 1; }
             // (On one row: a value missing over rows is missing there.)
             if j > i && j < points.len() && points[j].state.as_ref() == Some(&held) && points[i..=j].iter().all(|o| o.row == points[j].row)
                 && !points[i..=j].iter().any(|o| painted_at(o.site)) {
@@ -246,7 +246,7 @@ fn collect_leg_step_runs<'a>(
         // Usability follows the borrow checker (Q5): from the leg's last
         // point on, the run shows the merged state, and its first site
         // is the merge (`merge` rule; the merge's mark states it).)
-        let merges = arrives != state && arrives.init == "maybe" && state.init != "maybe"
+        let merges = arrives != state && arrives.init == Init::Maybe && state.init != Init::Maybe
             && !per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > a && o.row <= b && !(o.row == b && forks_at(l, b))))
             && !boundaries.iter().any(|x| matches!(x.structure, "fork" | "join") && x.row >= a && x.row < b)
             && !loops.iter().any(|lp| lp.head <= b && lp.end >= a)
@@ -267,7 +267,7 @@ fn collect_leg_step_runs<'a>(
         // one that may have no value, the borrow checker's merge with a
         // path that never runs: its mark states it, and the run from it
         // holds the merged state.)
-        let joined_here = arrives.init == "maybe" && state.init != "maybe"
+        let joined_here = arrives.init == Init::Maybe && state.init != Init::Maybe
             && boundaries.iter().any(|x| x.leg == *leg && x.row == a && x.structure == "join")
             && !per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > a && o.row <= b));
         // (t5b, K41: a loan that arrives on the leg's next point with
@@ -403,7 +403,7 @@ fn collect_leg_edge_runs<'a>(
             // with nothing of the arm's own before its first point: an
             // or-pattern's alternatives, `(x, _) | (_, x)`, the one that
             // can't run moving `u.1` as the borrow checker sees it.)
-            if arrives.init == "maybe" && state.init != "maybe" && prev.row < first.row
+            if arrives.init == Init::Maybe && state.init != Init::Maybe && prev.row < first.row
                 && branches.get(&key).is_some_and(|b| !b.divides())
                 && !boundaries.iter().any(|x| x.leg == *leg && x.row < first.row) {
                 runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: arrives.clone(),
@@ -426,7 +426,7 @@ fn collect_leg_edge_runs<'a>(
             } else if let Some((lp, state)) = ctx.loops.iter().find(|lp| lp.end == end && lp.ends && lp.head <= last.row && last.row < lp.end)
                 .zip(last.state.as_ref()).filter(|(lp, s)| at_break && live_value(s) && next.state.as_ref() != Some(*s)
                     // (A place that exists past the loop: not one of its body's.)
-                    && next.state.as_ref().is_some_and(|n| n.init != "unassigned" && live_value(n))
+                    && next.state.as_ref().is_some_and(|n| n.init != Init::Unassigned && live_value(n))
                     && lane == lane_of(branches, anc, lp.end, true)) {
                 // (A `break` out of a loop whose exits meet in different
                 // states: beside the code it skips, to the loop's exit row.)
@@ -466,7 +466,7 @@ fn collect_leg_edge_runs<'a>(
         let comes_back = per_leg.iter().any(|(l, ps)| leg_arm_list(l).last().is_some_and(|(k, _)| *k == key)
             && arm_of(branches, l).is_some_and(|a| a.leaves_branch() && a.exit_row().is_some_and(|e| ps.iter().any(|o| o.row > e))));
         let only_arm = branches.get(&key).is_some_and(|b| b.arms.iter().filter(|a| !a.leaves_branch()).count() == 1)
-            && last.state.as_ref().is_some_and(|s| !s.partial && s.init == "own");
+            && last.state.as_ref().is_some_and(|s| !s.partial && s.init == Init::Own);
         let unjoined = (comes_back || only_arm) && branches.get(&key).is_some_and(|b| b.join.is_none() && b.compiler_join.is_none());
         let arrivals: Vec<Option<&Permission>> = per_leg.iter()
             .filter(|(l, _)| leg_arm_list(l).last().is_some_and(|(k, _)| *k == key) && arm_of(branches, l).is_some_and(|a| !a.leaves_branch()))
@@ -536,7 +536,7 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
         for (leg, points) in per_leg.iter().filter(|(leg, _)| !rejoins(leg) && !inner_pass(leg, lp)) {
             let Some(last) = points.iter().rfind(|o| o.row >= lp.head && o.row < lp.end) else { continue };
             let Some(state) = last.state.as_ref().filter(|s| live_value(s)) else { continue };
-            let maybe_join = state.init == "maybe" && ctx.join_sites.values().any(|sites| sites.contains(&last.site))
+            let maybe_join = state.init == Init::Maybe && ctx.join_sites.values().any(|sites| sites.contains(&last.site))
                 && !runs.iter().any(|r| r.leg == leg && r.from <= last.row && r.to > last.row);
             if left_by(leg, last.row) || points.iter().any(|o| o.row > last.row && o.row <= lp.end) && !maybe_join { continue; }
             if per_leg.values().flatten().any(|o| o.row > last.row && o.row < lp.end && o.state.as_ref() != Some(state)) { continue; }
@@ -650,17 +650,38 @@ fn resolve_lane_rows(
         || leg_arm_list(r.leg).iter().any(|(key, index)| ctx.loop_body.get(key).is_some_and(|(end, body)| body != index
             && branches.get(key).and_then(|b| b.fork).is_some_and(|head| head <= row && row < *end)));
     let gone = |i: usize, row: usize| leaving(runs[i].leg, row) || exits_loop(&runs[i], row);
+    // A loop's bypass and its exhaustion edge can both geometrically
+    // cross the body. Neither executes the gap between two observations
+    // *inside* that iteration. An enclosing loop's bypass has the same
+    // problem. Compare the innermost witnessed loop before considering
+    // the other lane preferences. This uses the HIR for-loop match arm
+    // and the two sites of a real MIR step, never the resource state.
+    let iteration = |r:&Run<'_>| {
+        if r.kind != RunKind::Step || r.sites.from.is_none() || r.sites.to.is_none() {
+            return None;
+        }
+        leg_arm_list(r.leg).iter().filter_map(|(key,index)| {
+            let &(end,body)=ctx.loop_body.get(key)?;
+            let lp=loops.iter().find(|lp| lp.end==end && lp.head<=r.from && r.to<=lp.end)?;
+            (*index==body).then_some(lp.end-lp.head)
+        }).min()
+    };
+    let iterations:Vec<_>=runs.iter().map(iteration).collect();
     let rank = |i: usize, row: usize, held_by: &[usize]| {
         let r = &runs[i];
         // Once a nested break lands, its earlier moved state cannot
         // truncate a still-initialized sibling stroke approaching the join.
-        let landed = r.state.init == "moved" && leg_arm_list(r.leg).iter().any(|(key, index)| branches.get(key)
+        let landed = r.state.init == Init::Moved && leg_arm_list(r.leg).iter().any(|(key, index)| branches.get(key)
             .and_then(|b| b.arms.iter().find(|a| a.index == *index)).is_some_and(|a| a.breaks_to == Some(row)))
             && held_by.iter().any(|&j| runs[j].from > r.from && runs[j].state.has_value() && runs[j].to == r.to);
-        let yields = landed || gone(i, row) && held_by.iter().any(|&j| !gone(j, row) && runs[j].state.init != "unassigned");
-        let unborn = r.state.init == "unassigned" && held_by.iter().any(|&j| runs[j].state.has_value());
+        let yields = landed || gone(i, row) && held_by.iter().any(|&j| !gone(j, row) && runs[j].state.init != Init::Unassigned);
+        let unborn = r.state.init == Init::Unassigned && held_by.iter().any(|&j| runs[j].state.has_value());
         let across = match r.kind { RunKind::Over => 1, RunKind::Break => 2, _ => 0 };
-        (yields, unborn, foreign(r.leg, row), across, std::cmp::Reverse(depth(r.leg)), r.kind, std::cmp::Reverse(r.from))
+        let outside_iteration=held_by.iter().filter_map(|&j|iterations[j]).min()
+            .is_some_and(|width| iterations[i]!=Some(width) && (r.kind==RunKind::Over ||
+                leg_arm_list(r.leg).iter().any(|(key,index)| ctx.loop_body.get(key)
+                    .is_some_and(|&(end,body)| *index!=body && row<end))));
+        (outside_iteration, yields, unborn, foreign(r.leg, row), across, std::cmp::Reverse(depth(r.leg)), r.kind, std::cmp::Reverse(r.from))
     };
     let mut rows: BTreeMap<Leg, BTreeMap<usize, RowWinner>> = BTreeMap::new();
     let mut held: BTreeMap<Leg, usize> = BTreeMap::new();

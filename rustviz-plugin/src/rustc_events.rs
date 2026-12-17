@@ -1,0 +1,1262 @@
+//! Completeness control. This starts from compiler body owners before
+//! layout, captions, or any product extraction. The wire format records
+//! operand occurrence, move path, concrete successor and projection
+//! separately. A second process joins the streams after rendering.
+mod c9;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
+use rustc_middle::{
+    mir::{visit::Visitor, *},
+    ty::{self, TyCtxt},
+};
+use rustc_mir_dataflow::{
+    impls::{MaybeInitializedPlaces, MaybeLiveLocals, MaybeUninitializedPlaces},
+    move_paths::{LookupResult, MoveData},
+    Analysis,
+};
+use rustc_span::{hygiene::ExpnKind, Span};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{BufWriter, Write},
+};
+
+fn pos(at: Location) -> [u32; 2] {
+    [at.block.as_u32(), at.statement_index as u32]
+}
+
+fn slot(p: Place<'_>) -> Value {
+    let projection:Vec<_>=p.projection.iter().map(|e|match e{
+        ProjectionElem::Deref=>json!("deref"),
+        ProjectionElem::Field(f,_)=>json!({"field":f.index()}),
+        ProjectionElem::Index(l)=>json!({"index":l.index()}),
+        ProjectionElem::Downcast(_,v)=>json!({"downcast":v.index()}),
+        ProjectionElem::ConstantIndex{offset,min_length,from_end}=>json!({"constant_index":{"offset":offset,"min_length":min_length,"from_end":from_end}}),
+        ProjectionElem::Subslice{from,to,from_end}=>json!({"subslice":{"from":from,"to":to,"from_end":from_end}}),
+        ProjectionElem::OpaqueCast(t)=>json!({"opaque_cast":t.to_string()}),
+        ProjectionElem::UnwrapUnsafeBinder(t)=>json!({"unwrap_unsafe_binder":t.to_string()}),
+    }).collect();
+    json!({"local":p.local.index(),"projection":projection})
+}
+
+fn source(tcx: TyCtxt<'_>, mut span: Span) -> Value {
+    let mut macros = vec![];
+    let mut lowering = vec![];
+    let written = [span.lo().0, span.hi().0];
+    while span.from_expansion() {
+        let id = span.ctxt().outer_expn();
+        let data = id.expn_data();
+        match data.kind {
+            ExpnKind::Macro(_, name) => macros.push(json!([format!("{id:?}"), name.to_string()])),
+            k => lowering.push(format!("{k:?}")),
+        }
+        if span.ctxt() == data.call_site.ctxt() {
+            break;
+        }
+        span = data.call_site;
+    }
+    let line = tcx.sess.source_map().lookup_char_pos(span.lo()).line;
+    json!({"line":line,"callsite":[span.lo().0,span.hi().0],"span":written,"macros":macros,"lowering":lowering})
+}
+
+#[derive(Default)]
+struct Operands<'tcx>(Vec<Operand<'tcx>>, BTreeSet<Local>);
+impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
+    fn visit_operand(&mut self, op: &Operand<'tcx>, at: Location) {
+        self.0.push(op.clone());
+        self.super_operand(op, at);
+    }
+    fn visit_place(&mut self, p: &Place<'tcx>, ctx: visit::PlaceContext, at: Location) {
+        if ctx.is_use()
+            && !ctx.is_drop()
+            && (!ctx.is_place_assignment() || !p.projection.is_empty())
+        {
+            self.1.insert(p.local);
+        }
+        self.super_place(p, ctx, at)
+    }
+}
+
+fn execution_edges(b: &Body<'_>, at: Location) -> Vec<Location> {
+    let data = &b[at.block];
+    if at.statement_index < data.statements.len() {
+        return vec![at.successor_within_block()];
+    }
+    let term = data.terminator();
+    match term.kind {
+        TerminatorKind::FalseEdge { real_target, .. }
+        | TerminatorKind::FalseUnwind { real_target, .. } => vec![real_target.start_location()],
+        _ => term.successors().map(|bb| bb.start_location()).collect(),
+    }
+}
+
+// Sample each incoming execution edge before merging. A return
+// suffix may contain further joins (short-circuit expressions),
+// so retain their edges too. This is a replay of rustc's actual
+// dataflow transfers including successful return destinations.
+fn drop_arrivals(b:&Body<'_>,real:&BTreeSet<BasicBlock>,stop:BasicBlock)->Vec<Vec<BasicBlock>> {
+    let mut pending=vec![vec![stop]];
+    let mut result=vec![];
+    while let Some(route)=pending.pop(){
+        let head=route[0];
+        for &previous in &b.basic_blocks.predecessors()[head] {
+            if !real.contains(&previous) || b[previous].is_cleanup {continue}
+            let mut successors=execution_edges(b,b.terminator_loc(previous));
+            successors.retain(|p|!b[p.block].is_cleanup);
+            if !successors.contains(&head.start_location()){continue}
+            let mut path=vec![previous];
+            path.extend_from_slice(&route);
+            if successors.len()==1 && !route.contains(&previous) {pending.push(path.clone())}
+            result.push(path);
+        }
+    }
+    result
+}
+fn replay_arrival<'tcx,A:Analysis<'tcx>>(
+    state:&mut rustc_mir_dataflow::ResultsCursor<'_,'tcx,A>,
+    b:&Body<'tcx>,route:&[BasicBlock],
+){
+    state.seek_after_primary_effect(b.terminator_loc(route[0]));
+    for pair in route.windows(2) {
+        let prev=pair[0];
+        let next=pair[1];
+        if let TerminatorEdges::AssignOnReturn{return_,place,..}=b[prev].terminator().edges(){
+            if return_.contains(&next){
+                state.apply_custom_effect(|a,s|a.apply_call_return_effect(s,prev,place));
+            }
+        }
+        let data=&b[next];
+        for (i,statement) in data.statements.iter().enumerate(){
+            let at=Location{block:next,statement_index:i};
+            state.apply_custom_effect(|a,s|a.apply_primary_statement_effect(s,statement,at));
+        }
+        if next!=*route.last().unwrap(){
+            state.apply_custom_effect(|a,s|{
+                let _=a.apply_primary_terminator_effect(s,data.terminator(),b.terminator_loc(next));
+            });
+        }
+    }
+}
+
+// Form a covering set of move paths for all destructor-bearing
+// parts. Only expand ordinary products without their own destructor.
+// A missing child is not evidence of an uninitialized field: retain
+// its nearest tracked parent as an obligation in that case.
+fn glue_paths<'tcx>(tcx:TyCtxt<'tcx>,body:&Body<'tcx>,moves:&MoveData<'tcx>,p:Place<'tcx>)->Vec<Value>{
+    let mut pending=vec![p];
+    let mut parts=vec![];
+    while let Some(place)=pending.pop(){
+        let ty=tcx.erase_and_anonymize_regions(place.ty(body,tcx).ty);
+        if !ty.needs_drop(tcx,body.typing_env(tcx)){continue}
+        if let ty::Array(_,length)=*ty.kind(){
+            if let Some(len)=length.try_to_target_usize(tcx){
+                // Expand only if every exact child is present. Bound
+                // the work by the available number of move paths.
+                if len>0 && len<=moves.move_paths.len() as u64 {
+                    let children=(0..len).map(|offset|place.project_deeper(&[
+                        ProjectionElem::ConstantIndex{offset,min_length:len,from_end:false}],tcx));
+                    let children=children.take_while(|q|matches!(moves.rev_lookup.find(q.as_ref()),LookupResult::Exact(_))).collect::<Vec<_>>();
+                    if children.len()==len as usize{
+                        pending.extend(children);
+                        continue;
+                    }
+                }
+            }
+        }
+        let fields=match *ty.kind(){
+            ty::Tuple(fields)=>fields.iter().collect::<Vec<_>>(),
+            ty::Adt(def,args) if def.is_struct() && !def.has_dtor(tcx) =>
+                def.non_enum_variant().fields.iter().map(|f|f.ty(tcx,args)).collect(),
+            _=>vec![],
+        };
+        if fields.is_empty() {
+            parts.push(slot(place));
+            continue;
+        }
+        for (i,t) in fields.into_iter().enumerate(){
+            if !tcx.erase_and_anonymize_regions(t).needs_drop(tcx,body.typing_env(tcx)){continue}
+            let child=place.project_deeper(&[ProjectionElem::Field(rustc_abi::FieldIdx::from_usize(i),t)],tcx);
+            if matches!(moves.rev_lookup.find(child.as_ref()),LookupResult::Exact(_)){
+                pending.push(child)
+            }else{
+                parts.push(slot(place))
+            }
+        }
+    }
+    parts
+}
+
+fn reachable(b: &Body<'_>) -> BTreeSet<BasicBlock> {
+    let mut reached = BTreeSet::new();
+    let mut work = vec![START_BLOCK];
+    while let Some(bb) = work.pop() {
+        if reached.insert(bb) {
+            work.extend(
+                execution_edges(b, b.terminator_loc(bb))
+                    .into_iter()
+                    .map(|l| l.block),
+            )
+        }
+    }
+    reached
+}
+
+// Retain every cleanup and every borrow-check edge. The independent
+// comparison can then distinguish a coercion of a constant, an external
+// move in a macro, a fake read, an ordinary edge or a real cleanup.
+// Only a written method expression directly discarded by a semicolon
+// qualifies. The return value of a shadowing method or a nested call
+// is not covered by the map-insertion decision.
+fn ignored_insert(tcx:TyCtxt<'_>,b:&Body<'_>,at:Location)->bool{
+    use rustc_hir::{intravisit::{self,Visitor},ExprKind,Stmt,StmtKind};
+    struct Discard(Span,bool);
+    impl<'v> Visitor<'v> for Discard{
+        fn visit_stmt(&mut self,s:&'v Stmt<'v>){
+            if let StmtKind::Semi(e)=s.kind{
+                self.1|=e.span==self.0 && matches!(e.kind,ExprKind::MethodCall(..));
+            }
+            intravisit::walk_stmt(self,s)
+        }
+    }
+    let span=b.source_info(at).span;
+    if span.is_dummy() || span.from_expansion(){return false}
+    let Some(h)=b.source.def_id().as_local().and_then(|d|tcx.hir_maybe_body_owned_by(d)) else{return false};
+    let mut discard=Discard(span,false);
+    discard.visit_expr(h.value);
+    discard.1
+}
+// Diagnostic only. Walk substituted fields as well as type arguments.
+// A concrete ADT with no lifetime parameters can still store &'static T
+// or a raw pointer. Unknown layouts and type parameters fail closed.
+fn plain<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
+    use ty::TypeVisitableExt;
+    if depth == 0 || t.has_param() || t.has_infer() || t.has_aliases() {
+        return false;
+    }
+    let next = |field| plain(tcx, field, depth - 1);
+    match *t.kind() {
+        ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Never => true,
+        ty::Tuple(fields) => fields.iter().all(next),
+        ty::Array(elem, _) => next(elem),
+        ty::Adt(def, args) => args.iter().all(|a| match a.kind() {
+            ty::GenericArgKind::Lifetime(_) => false,
+            ty::GenericArgKind::Type(t) => next(t),
+            ty::GenericArgKind::Const(_) => true,
+        }) && def.all_fields().all(|f| next(f.ty(tcx,args))),
+        ty::Closure(_, args) => args.as_closure().upvar_tys().iter().all(next),
+        _ => false,
+    }
+}
+
+fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
+    let b = &raw.body;
+    let id = b.source.def_id();
+    let props = |place: Place<'tcx>| {
+        let t = tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty);
+        json!({"plain":plain(tcx,t,24),"glue":t.needs_drop(tcx,b.typing_env(tcx))})
+    };
+    let mut events = Vec::new();
+    // Keep the source receiver available to raw-inventory consumers.
+    // A bare receiver and an explicit &*r have different HIR nodes.
+    struct Receivers<'v>(Vec<(Span,Span)>,Vec<Span>,TyCtxt<'v>,Vec<(Span,ty::Ty<'v>)>,Option<&'v ty::TypeckResults<'v>>);
+    impl<'v> rustc_hir::intravisit::Visitor<'v> for Receivers<'v>{
+        fn visit_stmt(&mut self,s:&'v rustc_hir::Stmt<'v>){
+            if let rustc_hir::StmtKind::Let(l)=s.kind {
+                if let Some(e) = l.init.filter(|e| matches!(l.pat.kind,rustc_hir::PatKind::Wild) && !e.span.from_expansion()) {
+                    self.1.push(e.span);
+                }
+            }
+            rustc_hir::intravisit::walk_stmt(self,s)
+        }
+        fn visit_expr(&mut self,e:&'v rustc_hir::Expr<'v>){
+            use rustc_hir::ExprKind;
+            use ty::adjustment::{Adjust,AutoBorrow};
+            // Array lengths in a struct or associated type have an
+            // anonymous const body. Never query typeck on that item.
+            if let Some(typeck)=self.4.filter(|t|t.hir_owner==e.hir_id.owner) {
+            for adj in typeck.expr_adjustments(e) {
+                if matches!(adj.kind,Adjust::Borrow(AutoBorrow::Ref(..))) {
+                    self.3.push((e.span,self.2.erase_and_anonymize_regions(adj.target)));
+                }
+            }
+            }
+            if let ExprKind::MethodCall(_,r,args,_)=e.kind{
+                if args.is_empty() && !e.span.from_expansion() && !r.span.from_expansion()
+                    && matches!(r.kind,ExprKind::Path(..)){
+                    self.0.push((e.span,r.span));
+                }
+            }
+            rustc_hir::intravisit::walk_expr(self,e)
+        }
+    }
+    let typeck=id.as_local().filter(|&d|tcx.has_typeck_results(d)).map(|d|tcx.typeck(d));
+    let mut receivers=Receivers(vec![],vec![],tcx,vec![],typeck);
+    if let Some(h)=id.as_local().and_then(|d|tcx.hir_maybe_body_owned_by(d)){
+        rustc_hir::intravisit::Visitor::visit_body(&mut receivers,h);
+    }
+    let moves = MoveData::gather_moves(b, tcx, |_| true);
+    let mut initialized = MaybeInitializedPlaces::new(tcx, b, &moves)
+        .iterate_to_fixpoint(tcx, b, None)
+        .into_results_cursor(b);
+    let mut uninit = MaybeUninitializedPlaces::new(tcx, b, &moves)
+        .iterate_to_fixpoint(tcx, b, None)
+        .into_results_cursor(b);
+    let mut live = MaybeLiveLocals
+        .iterate_to_fixpoint(tcx, b, None)
+        .into_results_cursor(b);
+    let mut borrows = Borrows::new(tcx, b, &raw.region_inference_context, &raw.borrow_set)
+        .iterate_to_fixpoint(tcx, b, None)
+        .into_results_cursor(b);
+    let caller: Vec<_> = b
+        .args_iter()
+        .filter(|&l| b.local_decls[l].ty.is_ref())
+        .collect();
+    let reachable = reachable(b);
+    let mut sites = BTreeMap::new();
+    let mut blocks = vec![];
+    let mut loans = vec![];
+    let mut unindexed_regions = BTreeSet::new();
+    for (k, (&issue, bd)) in raw.borrow_set.location_map().iter().enumerate() {
+        let activation = bd.activation_location();
+        let mut item = json!({"loan":k,"at":pos(issue),"place":slot(bd.borrowed_place()),"store":slot(bd.assigned_place()),"kind":format!("{:?}",bd.kind())});
+        if let TwoPhaseActivation::ActivatedAt(at) = activation {
+            item["activate"] = json!(pos(at));
+            events.push(
+                json!({"k":"Activation","at":pos(at),"loan":k,"place":slot(bd.borrowed_place())}),
+            );
+        }
+        loans.push(item);
+    }
+    // A cleanup edge can keep a loan live on a normal path even
+    // when we never display cleanup effects. Re-solve exactly the
+    // same rustc input facts with just those edges removed. Compare
+    // only normal points and require the actual NLL loan to be in scope.
+    let mut cleanup_keeps = BTreeSet::new();
+    let mut drop_live = BTreeSet::new();
+    let mut have_live = false;
+    if let (Some(input), Some(table)) = (&raw.input_facts, &raw.location_table) {
+        use polonius_engine::{Algorithm, Output};
+        if !input.var_dropped_at.is_empty() {
+            have_live = true;
+            let complete = Output::compute(input, Algorithm::Naive, true);
+            let locations = || {
+                b.basic_blocks.indices().flat_map(|block| {
+                    (0..=b[block].statements.len()).map(move |statement_index| Location {
+                        block,
+                        statement_index,
+                    })
+                })
+            };
+            for at in locations() {
+                for point in [table.start_index(at), table.mid_index(at)] {
+                    if let Some(ls) = complete.var_drop_live_on_entry.get(&point) {
+                        drop_live.extend(ls.iter().map(|&l| (at, l)));
+                    }
+                }
+            }
+            if !input.drop_of_var_derefs_origin.is_empty()
+                && b.basic_blocks.iter().any(|d| d.is_cleanup)
+            {
+                let mut reduced = input.clone();
+                reduced
+                    .cfg_edge
+                    .retain(|&(_, to)| !b[table.to_location(to).block].is_cleanup);
+                let normal = Output::compute(&reduced, Algorithm::Naive, true);
+                for at in locations() {
+                    let point = table.start_index(at);
+                    let Some(ls) = complete.loan_live_at.get(&point) else {
+                        continue;
+                    };
+                    if !reachable.contains(&at.block) || b[at.block].is_cleanup {
+                        continue;
+                    }
+                    let lost = ls.iter().filter(|l| {
+                        !normal
+                            .loan_live_at
+                            .get(&point)
+                            .is_some_and(|set| set.contains(l))
+                    });
+                    for &l in lost {
+                        borrows.seek_before_primary_effect(at);
+                        if borrows.get().contains(l) {
+                            cleanup_keeps.insert((l.index(), pos(at)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut debug = BTreeMap::<Local, Vec<_>>::new();
+    for v in &b.var_debug_info {
+        if let VarDebugInfoContents::Place(p) = v.value {
+            debug.entry(p.local).or_default().push(json!({"name":v.name.to_string(),"place":slot(p),"source":source(tcx,v.source_info.span)}))
+        }
+    }
+    if b.is_custom_mir() && b.spread_arg.is_none() {
+        let params=tcx.hir_body_owned_by(b.source.def_id().expect_local()).params;
+        if b.arg_count==params.len(){
+            for l in b.args_iter(){
+                let pat=params[l.index()-1].pat;
+                let rustc_hir::PatKind::Binding(m,_,ident,None)=pat.kind else{continue};
+                if matches!(m.0,rustc_hir::ByRef::No) && b.local_decls[l].source_info.span==ident.span &&
+                    !ident.span.from_expansion() && !debug.contains_key(&l){
+                    debug.insert(l,vec![json!({"name":ident.name.to_string(),"place":slot(Place::from(l)),
+                        "source":source(tcx,ident.span),"custom_input":true})]);
+                }
+            }
+        }
+    }
+    let file = tcx
+        .sess
+        .source_map()
+        .lookup_source_file(b.span.source_callsite().lo());
+    let markers = file
+        .src
+        .as_deref()
+        .map(|s| crate::utils::source_markers(s))
+        .unwrap_or_default();
+    // Keep the provenance of hidden items for the refusal ledger.
+    // A hidden item is not a skipped let and does not qualify for C5.
+    let mut hidden_owner=None;
+    if !markers.is_empty() {
+        let mut owner=Some(id);
+        while let Some(item)=owner {
+            // The crate root can share line 1 with a hidden import.
+            if item.is_crate_root(){break}
+            use rustc_hir::def::DefKind;
+            // Only a marked definition or enclosing item that the
+            // source panel actually hides can hide a body. In
+            // particular a marker on a module never hides its contents.
+            let span=tcx.def_span(item);
+            let item_hidden=matches!(tcx.def_kind(item),
+                DefKind::Fn|DefKind::AssocFn|DefKind::Impl{..}|DefKind::Trait|
+                DefKind::Static{..}|DefKind::Const{..}|DefKind::AssocConst{..});
+            let loc=tcx.sess.source_map().lookup_char_pos(span.lo());
+            if item_hidden && !span.from_expansion() && loc.file.start_pos==file.start_pos &&
+                matches!(markers.get(&loc.line),Some((_,crate::utils::SkipKind::Hide))) {
+                hidden_owner=Some(loc.line);
+                break;
+            }
+            owner=tcx.opt_parent(item);
+        }
+    }
+    let poll=matches!(tcx.coroutine_kind(id.expect_local()),
+        Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_)));
+    let vars:Vec<_>=b.local_decls.iter_enumerated().map(|(l,d)|{
+        let mut v=json!({"immutable_ref":matches!(d.ty.kind(),ty::Ref(_,_,m) if !m.is_mut()),"user":d.is_user_variable(),"arg":b.args_iter().any(|a|a==l),"ty":tcx.erase_and_anonymize_regions(d.ty).to_string(),
+            "needs_drop":tcx.erase_and_anonymize_regions(d.ty).needs_drop(tcx,b.typing_env(tcx)),"source":source(tcx,d.source_info.span)});
+        if l.index()>1 && b.args_iter().any(|a|a==l) &&
+            matches!(tcx.def_kind(id),rustc_hir::def::DefKind::Closure) &&
+            tcx.hir_maybe_body_owned_by(id.expect_local()).is_some_and(|h|
+               h.params.len()+1==b.arg_count &&
+               matches!(h.params[l.index()-2].pat.kind,rustc_hir::PatKind::Wild)){
+            v["closure_wild"]=json!(l.index()-1);
+        }
+        if l.index()>1 && b.args_iter().any(|a|a==l) && d.ty.is_unit() &&
+            matches!(tcx.def_kind(id),rustc_hir::def::DefKind::Closure) &&
+            tcx.hir_maybe_body_owned_by(id.expect_local()).is_some_and(|h|
+               h.params.len()+1==b.arg_count &&
+               matches!(h.params[l.index()-2].pat.kind,rustc_hir::PatKind::Tuple([],rest) if rest.as_opt_usize().is_none())){
+            v["closure_unit"]=json!(l.index()-1);
+        }
+        if let ty::Coroutine(def,args)=*d.ty.kind() {
+            if poll && l.index()==1 && b.args_iter().any(|a|a==l) && def==id {
+                let fields=args.as_coroutine().upvar_tys();
+                v["frame"]=json!({"body":id.index.as_u32(),"fields":fields.len(),
+                    "resources":fields.iter().enumerate().filter_map(|(i,t)|
+                        t.needs_drop(tcx,b.typing_env(tcx)).then_some(i)).collect::<Vec<_>>()});
+            }
+        }
+        if poll && l.index()==2 && b.args_iter().any(|a|a==l) {v["resume"]=json!(true)}
+        // Distinct fields of these products partition the whole.
+        // Exclude unions, variants and arbitrary Deref targets.
+        match *d.ty.kind() {
+            ty::Tuple(fields)=>v["product_fields"]=json!(fields.len()),
+            ty::Adt(adt,_) if adt.is_struct() && !adt.has_dtor(tcx)=>
+                v["product_fields"]=json!(adt.non_enum_variant().fields.len()),
+            _=>{}
+        }
+        v["ref"]=json!(d.ty.is_ref());
+        v["guard_ref"]=json!(d.is_ref_for_guard());
+        if let ty::Closure(owner,args)=*d.ty.kind(){
+            v["closure"]=json!(owner.index.as_u32());
+            v["drop_fields"]=json!(args.as_closure().upvar_tys().iter().enumerate()
+                .filter_map(|(i,t)|tcx.erase_and_anonymize_regions(t).needs_drop(tcx,b.typing_env(tcx)).then_some(i)).collect::<Vec<_>>());
+        }
+        if let LocalInfo::User(BindingForm::Var(form))=d.local_info(){
+            v["pattern"]=source(tcx,form.pat_span);
+            if let Some(root)=d.source_info.scope.lint_root(&b.source_scopes) {
+                use rustc_hir::{Node,LocalSource};
+                if matches!(tcx.hir_node(root),Node::Pat(_)) && tcx.hir_parent_iter(root).find_map(|(_,n)|
+                    match n{Node::LetStmt(s)=>Some(matches!(s.source,LocalSource::AssignDesugar)),_=>None})==Some(true){
+                    v["lhs"]=json!(true);
+                }
+            }
+        }
+        // A macro can supply the let or match but take a pattern
+        // from its invocation. The binding token is then unexpanded.
+        if d.is_user_variable() {
+            if let Some(root)=d.source_info.scope.lint_root(&b.source_scopes) {
+                if matches!(tcx.hir_node(root),rustc_hir::Node::Pat(_)) {
+                    if let Some(span)=tcx.hir_parent_iter(root).find_map(|(_,node)|match node{
+                        rustc_hir::Node::LetStmt(s)=>Some(s.span),
+                        rustc_hir::Node::Arm(a)=>Some(a.span),
+                        rustc_hir::Node::Expr(e)=>Some(e.span),
+                        _=>None,
+                    }){
+                        if span.from_expansion(){v["introducer"]=source(tcx,span)}
+                    }
+                }
+            }
+        }
+        v["copy_type"]=json!(tcx.type_is_copy_modulo_regions(b.typing_env(tcx),tcx.erase_and_anonymize_regions(d.ty)));
+        if let LocalInfo::StaticRef{def_id,..}=d.local_info(){
+            v["item"]=json!(tcx.item_name(*def_id).as_str());
+            v["item_body"]=json!(def_id.as_local().map(|d|d.local_def_index.as_u32()));
+        }
+        v["static"]=json!(matches!(d.local_info(),LocalInfo::StaticRef{..}));
+        if !markers.is_empty() && d.is_user_variable() && !d.source_info.span.from_expansion(){
+            if let Some(root)=d.source_info.scope.lint_root(&b.source_scopes) {
+                if let rustc_hir::Node::Pat(binding)=tcx.hir_node(root) {
+                    if let rustc_hir::PatKind::Binding(_,ident,..)=binding.kind {
+                        if let Some(stmt)=tcx.hir_parent_iter(root).find_map(|(_,node)|{
+                            if let rustc_hir::Node::LetStmt(s)=node {Some(s)}else{None}
+                        }){
+                            let line=tcx.sess.source_map().lookup_char_pos(stmt.span.lo()).line;
+                            if !stmt.span.from_expansion() && matches!(markers.get(&line),Some((_,crate::utils::SkipKind::Skip))){
+                                stmt.pat.each_binding(|_,bound,_,_|if bound==ident{v["skip"]=json!(line)});
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(names)=debug.remove(&l){v["names"]=Value::Array(names)}
+        v
+    }).collect();
+    let named = |l: Local| {
+        vars[l.index()]["names"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|n| n["place"]["projection"] == json!([])))
+    };
+    let refs = b
+        .local_decls
+        .indices()
+        .filter(|&l| b.local_decls[l].ty.is_ref() && named(l))
+        .collect::<Vec<_>>();
+    let entry = START_BLOCK.start_location();
+    live.seek_after_primary_effect(entry);
+    let unused: Vec<_> = caller
+        .iter()
+        .filter(|a| !live.get().contains(**a))
+        .copied()
+        .collect();
+    for arg in b.args_iter() {
+        events.push(json!({"k":"Parameter","at":pos(entry),"place":slot(Place::from(arg))}));
+    }
+    let checked: BTreeSet<_> = traversal::preorder(b).map(|(bb, _)| bb).collect();
+    for (bb, block) in b.basic_blocks.iter_enumerated() {
+        let term = block.terminator();
+        let last = b.terminator_loc(bb);
+        let mut meta = json!({"real":reachable.contains(&bb),"checked":checked.contains(&bb),"cleanup":block.is_cleanup,
+            "checked_targets":term.successors().map(|bb|pos(bb.start_location())).collect::<Vec<_>>(),
+            "end":pos(last),"targets":execution_edges(b,last).into_iter().map(pos).collect::<Vec<_>>()});
+        if let TerminatorKind::Assert{expected:false,target,msg,..}=&term.kind{
+            if let AssertKind::Overflow(code,..)=**msg{
+                meta["overflow"]=json!({"normal":pos(target.start_location()),"op":format!("{code:?}")});
+            }
+        }
+        if let TerminatorKind::Call{func,call_source,..}=&term.kind{
+            meta["call_source"]=json!(format!("{call_source:?}"));
+            if let Some((f,_))=func.const_fn_def(){
+                if tcx.opt_item_name(f).is_some_and(|s|s.as_str()=="insert") &&
+                    tcx.trait_of_assoc(f).is_none() && tcx.opt_associated_item(f).is_some_and(|a|a.is_method()) {
+                    if let TerminatorKind::Call{args,..}=&term.kind{
+                        if args.len()==3 && matches!(args[0].node.ty(b,tcx).kind(),ty::Ref(_,t,m) if m.is_mut()
+                            && t.ty_adt_def().is_some_and(|a|tcx.is_diagnostic_item(rustc_span::Symbol::intern("HashMap"),a.did())))
+                            && ignored_insert(tcx,b,last){
+                            meta["ignored_map_insert"]=json!(true);
+                        }
+                    }
+                }
+                if tcx.opt_associated_item(f).is_some_and(|a|a.is_method()){
+                    meta["method"]=json!(true);
+                    if let Some((_,receiver))=receivers.0.iter().find(|(span,_)|span.source_equal(term.source_info.span)){
+                        meta["bare_receiver"]=json!([receiver.lo().0,receiver.hi().0]);
+                    }
+                }
+                let lang = [
+                    (rustc_hir::LangItem::IntoIterIntoIter,"IntoIterator"),
+                    (rustc_hir::LangItem::IteratorNext,"IteratorNext"),
+                    (rustc_hir::LangItem::TryTraitBranch,"TryBranch"),
+                    (rustc_hir::LangItem::TryTraitFromResidual,"FromResidual"),
+                    (rustc_hir::LangItem::TryTraitFromOutput,"FromOutput"),
+                    (rustc_hir::LangItem::ResidualIntoTryType,"ResidualIntoTryType"),
+                    (rustc_hir::LangItem::IntoFutureIntoFuture,"IntoFuture"),
+                    (rustc_hir::LangItem::FuturePoll,"FuturePoll"),
+                ];
+                for (item,name) in lang{
+                    if tcx.is_lang_item(f,item){meta["lang"]=json!(name)}
+                }
+            }
+        }
+        if matches!(term.kind, TerminatorKind::Call { target: None, .. }) {
+            // Only the outermost written macro can establish that the
+            // line itself is a panic. Assertions have their own input.
+            let mut primary = false;
+            for frame in term.source_info.span.macro_backtrace() {
+                if let Some(callee) = frame.macro_def_id {
+                    primary = [
+                        "std_panic_macro",
+                        "core_panic_macro",
+                        "core_panic_2021_macro",
+                        "unreachable_macro",
+                        "todo_macro",
+                        "unimplemented_macro",
+                    ]
+                    .iter()
+                    .any(|s| tcx.is_diagnostic_item(rustc_span::Symbol::intern(s), callee));
+                }
+            }
+            meta["panic"] = json!(primary);
+        }
+        if let TerminatorKind::SwitchInt { discr, targets } = &term.kind {
+            meta["invalid"] = json!(targets
+                .all_targets()
+                .iter()
+                .filter_map(|&t| {
+                    let block = &b[t];
+                    (matches!(block.terminator().kind, TerminatorKind::Unreachable)
+                        && block.statements.iter().all(|s| {
+                            matches!(
+                                s.kind,
+                                StatementKind::FakeRead(_)
+                                    | StatementKind::PlaceMention(_)
+                                    | StatementKind::Nop
+                            )
+                        }))
+                    .then_some(t.index())
+                })
+                .collect::<Vec<_>>());
+            meta["switch"] = json!(targets
+                .iter()
+                .map(|(n, t)| (n.to_string(), t.index()))
+                .collect::<Vec<_>>());
+            meta["otherwise"] = json!(targets.otherwise().index());
+            if let Some(p) = discr.place() {
+                meta["tested"] = slot(p)
+            }
+        }
+        blocks.push(meta);
+        for statement_index in 0..=block.statements.len() {
+            let at = Location {
+                block: bb,
+                statement_index,
+            };
+            let mut ops = Operands::default();
+            let mut op = String::new();
+            let mut operator = None;
+            let mut unsize_slice = false;
+            let mut variants = None;
+            let mut aggregate = None;
+            let mut callable = None;
+            let mut actuals = None;
+            let mut constant = false;
+            let mut referent = None;
+            let mut output = None;
+            let mut to = None;
+            let mut call = None;
+            if let Some(s) = block.statements.get(statement_index) {
+                ops.visit_statement(s, at);
+                match s.kind {
+                    StatementKind::StorageDead(l) if named(l) => {
+                        events.push(
+                            json!({"k":"ScopeEnd","at":pos(at),"place":slot(Place::from(l))}),
+                        );
+                    }
+                    StatementKind::FakeRead(..)
+                    | StatementKind::AscribeUserType(..)
+                    | StatementKind::PlaceMention(..) => ops.1.clear(),
+                    StatementKind::Assign(ref a)
+                        if matches!(a.1, Rvalue::Ref(_, BorrowKind::Fake(_), _)) =>
+                    {
+                        ops.1.clear()
+                    }
+                    _ => {}
+                }
+                if let StatementKind::Assign(a) = &s.kind {
+                    output = Some(a.0);
+                    op = format!("{:?}", a.1)
+                        .split([' ', '(', '{'])
+                        .next()
+                        .unwrap_or("")
+                        .into();
+                    match a.1 {
+                        Rvalue::Ref(region, kind, p) => {
+                            let key = raw.borrow_set.location_map().get_index_of(&at);
+                            let reservation =
+                                raw.borrow_set.location_map().get(&at).is_some_and(|bd| {
+                                    !matches!(
+                                        bd.activation_location(),
+                                        TwoPhaseActivation::NotTwoPhase
+                                    )
+                                });
+                            let k = if matches!(kind, BorrowKind::Fake(_)) {
+                                "FakeLoan"
+                            } else if reservation {
+                                "Reservation"
+                            } else {
+                                "Borrow"
+                            };
+                            let vid = if let rustc_middle::ty::ReVar(v) = region.kind() {
+                                Some(v.as_u32())
+                            } else {
+                                None
+                            };
+                            if k == "Borrow" && key.is_none() {
+                                unindexed_regions.extend(vid);
+                            }
+                            events.push(json!({"k":k,"at":pos(at),"region":vid,"loan":key,"place":slot(p),"store":slot(a.0),"kind":format!("{kind:?}")}));
+                            op = "Ref".into();
+                        }
+                        Rvalue::BinaryOp(ref code, _) => {
+                            operator=Some(format!("{code:?}"));
+                            op = "Operator".into();
+                        }
+                        Rvalue::UnaryOp(..) => op = "Operator".into(),
+                        Rvalue::Use(ref operand) => {
+                            constant = matches!(operand, Operand::Constant(_));
+                            op = "Use".into()
+                        }
+                        Rvalue::Cast(kind,ref input,output) => {
+                            op = "Cast".into();
+                            if matches!(kind,CastKind::PointerCoercion(ty::adjustment::PointerCoercion::Unsize,_)){
+                                if let (ty::Ref(_,src,m),ty::Ref(_,dst,n))=(input.ty(b,tcx).kind(),output.kind()){
+                                    unsize_slice=m.is_mut() && n.is_mut() && matches!((src.kind(),dst.kind()),
+                                        (ty::Array(a,_),ty::Slice(b)) if tcx.erase_and_anonymize_regions(*a)==tcx.erase_and_anonymize_regions(*b));
+                                }
+                            }
+                        },
+                        Rvalue::Repeat(..) => op = "Repeat".into(),
+                        Rvalue::RawPtr(_, p) => {
+                            referent = Some(p);
+                            op = "RawPtr".into()
+                        }
+                        Rvalue::CopyForDeref(p) => {
+                            referent = Some(p);
+                            op = "CopyForDeref".into()
+                        }
+                        Rvalue::Discriminant(p) => {
+                            let enumeration=match *p.ty(b,tcx).ty.kind(){
+                                ty::Adt(adt,args) if adt.is_enum()=>Some((adt,args)),
+                                _=>None,
+                            };
+                            if let Some((adt,args))=enumeration {
+                                variants=Some(adt.discriminants(tcx).map(|(idx,d)|{
+                                    let v=adt.variant(idx);
+                                    let parts=v.fields.iter_enumerated().flat_map(|(i,f)|{
+                                        let child=p.project_deeper(&[
+                                            ProjectionElem::Downcast(Some(v.name),idx),
+                                            ProjectionElem::Field(i,f.ty(tcx,args)),
+                                        ],tcx);
+                                        glue_paths(tcx,b,&moves,child)
+                                    }).collect::<Vec<_>>();
+                                    json!({"index":idx.as_u32(),"tag":d.val.to_string(),"name":v.name.as_str(),"arity":v.fields.len(),"parts":parts,
+                                        "empty":v.fields.is_empty() && !adt.has_dtor(tcx),
+                                        "destructor":adt.has_dtor(tcx),
+                                        "glue":v.fields.iter_enumerated().filter_map(|(i,f)|{
+                                            tcx.erase_and_anonymize_regions(f.ty(tcx,args)).needs_drop(tcx,b.typing_env(tcx)).then_some(i.as_u32())
+                                        }).collect::<Vec<_>>()})
+                                }).collect::<Vec<_>>());
+                            }
+                            op = "Discriminant".into();
+                            referent = Some(p)
+                        }
+                        Rvalue::Aggregate(ref kind, ref values) => {
+                            op = "Aggregate".into();
+                            let arity = values.len();
+                            let constants=values.iter().enumerate().filter_map(|(j,val)|
+                                matches!(val,Operand::Constant(_)).then_some(j)).collect::<Vec<_>>();
+                            aggregate = match &**kind {
+                                AggregateKind::Adt(id, tag, _, _, None) => {
+                                    let def = tcx.adt_def(*id);
+                                    let variant = def.variant(*tag);
+                                    let fields: Vec<_> = variant.fields.iter().map(|f| f.name.to_string()).collect();
+                                    (!def.is_union() && fields.len() == arity).then(|| json!({
+                                        "kind":if def.is_enum(){"enum"}else{"struct"},
+                                        "adt":tcx.item_name(*id).to_string(),
+                                        "variant":tag.index(),"name":variant.name.to_string(),
+                                        "constants":constants,"destructor":def.has_dtor(tcx),
+                                    "fields":fields,"arity":arity
+                                    }))
+                                }
+                                AggregateKind::Tuple => Some(json!({"kind":"tuple","arity":arity,"constants":constants})),
+                                AggregateKind::Array(_) => Some(json!({"kind":"array","arity":arity,"constants":constants})),
+                                AggregateKind::Closure(id,..) => Some(json!({
+                                    "kind":"closure","arity":arity,"owner":id.index.as_u32()
+                                })),
+                                _ => None,
+                            };
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                ops.visit_terminator(term, at);
+                match &term.kind {
+                    TerminatorKind::Call {
+                        func,
+                        destination,
+                        target,
+                        ..
+                    } => {
+                        call = func.const_fn_def().map(|(f, _)| tcx.def_path_str(f));
+                        if let TerminatorKind::Call { args, .. } = &term.kind {
+                            actuals = Some(args.len());
+                        }
+                        if let Some((id, _)) = func.const_fn_def() {
+                            let lang = tcx.lang_items();
+                            if let Some(owner) = tcx.trait_of_assoc(id) {
+                                callable = [(lang.fn_trait(),"Fn"),(lang.fn_mut_trait(),"FnMut"),
+                                    (lang.fn_once_trait(),"FnOnce")].into_iter().find_map(|(tr,k)|
+                                    (tr==Some(owner)).then_some(k));
+                            }
+                        }
+                        op = "Call".into();
+                        if let Some(normal) = target {
+                            output = Some(*destination);
+                            to = Some(normal.start_location());
+                        }
+                    }
+                    TerminatorKind::Drop { place, replace, target, .. } => {
+                        let mut init = vec![];
+                        let mut absent = vec![];
+                        if checked.contains(&bb) {
+                            initialized.seek_before_primary_effect(at);
+                            uninit.seek_before_primary_effect(at);
+                            if let LookupResult::Exact(root) = moves.rev_lookup.find(place.as_ref())
+                            {
+                                let mut work = vec![root];
+                                while let Some(path) = work.pop() {
+                                    if initialized.get().contains(path) {
+                                        init.push(slot(moves.move_paths[path].place))
+                                    }
+                                    if uninit.get().contains(path) {
+                                        absent.push(slot(moves.move_paths[path].place))
+                                    }
+                                    let mut sub = moves.move_paths[path].first_child;
+                                    while let Some(child) = sub {
+                                        work.push(child);
+                                        sub = moves.move_paths[child].next_sibling
+                                    }
+                                }
+                            }
+                        }
+                        let exact = matches!(
+                            moves.rev_lookup.find(place.as_ref()),
+                            LookupResult::Exact(_)
+                        );
+                        let mut arrivals=vec![];
+                        if !block.is_cleanup && reachable.contains(&bb) && exact {
+                            let LookupResult::Exact(root)=moves.rev_lookup.find(place.as_ref()) else{unreachable!()};
+                            for route in drop_arrivals(b,&reachable,bb){
+                                replay_arrival(&mut initialized,b,&route);
+                                replay_arrival(&mut uninit,b,&route);
+                                let mut any=false;
+                                let mut whole=true;
+                                let mut effects=vec![];
+                                let mut walk=vec![root];
+                                while let Some(bit)=walk.pop(){
+                                    if bit!=root{
+                                        effects.push(json!({"place":slot(moves.move_paths[bit].place),
+                                            "init":initialized.get().contains(bit),"absent":uninit.get().contains(bit)}));
+                                    }
+                                    any|=initialized.get().contains(bit);
+                                    whole&=initialized.get().contains(bit) && !uninit.get().contains(bit);
+                                    let mut sub=moves.move_paths[bit].first_child;
+                                    while let Some(next)=sub {
+                                        walk.push(next);
+                                        sub=moves.move_paths[next].next_sibling;
+                                    }
+                                }
+                                arrivals.push(json!({"via":route.iter().map(|bb|bb.index()).collect::<Vec<_>>(),
+                                    "root":initialized.get().contains(root),"absent":uninit.get().contains(root),
+                                    "whole":whole,"any":any,"parts":effects}));
+                            }
+                        }
+                        events.push(json!({"k":"DropSite","glue_paths":glue_paths(tcx,b,&moves,*place),"arrivals":arrivals,"tracked":exact,"replace":replace,"normal":pos(target.start_location()),
+                            "drop_origins":raw.input_facts.as_ref().map(|input|input.drop_of_var_derefs_origin.iter()
+                                .filter(|(l,_)|*l==place.local).map(|(_,region)|region.index()).collect::<Vec<_>>()),"drop_live":have_live.then_some(drop_live.contains(&(at,place.local))),"at":pos(at),"place":slot(*place),"initialized":init,"absent":absent,
+                            "glue":tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty).needs_drop(tcx,b.typing_env(tcx))}));
+                    }
+                    TerminatorKind::Return => {
+                        for l in &unused {
+                            events.push(json!({"k":"CallerBoundary","at":pos(at),"unused_entry":true,"place":slot(Place::from(*l))}));
+                        }
+                    }
+                    TerminatorKind::Assert{msg,..}=>{
+                        op=match &**msg{
+                            AssertKind::Overflow(..)|AssertKind::OverflowNeg(..)|
+                            AssertKind::DivisionByZero(..)|AssertKind::RemainderByZero(..)=>"ArithmeticCheck",
+                            _=>"Assert",
+                        }.into();
+                    }
+                    TerminatorKind::SwitchInt { .. } => op = "SwitchInt".into(),
+                    _ => {}
+                }
+            }
+            if let Some(place) = output {
+                let unit = place.ty(b, tcx).ty.is_unit();
+                let source_unit = unit
+                    && tcx
+                        .sess
+                        .source_map()
+                        .span_to_snippet(b.source_info(at).span)
+                        .is_ok_and(|s| s.trim() == "()");
+                let autoref=op=="Ref" && receivers.3.iter().any(|&(span,t)|span==b.source_info(at).span &&
+                    t==tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty));
+                events.push(json!({"auto_ref":autoref,"unit":unit,"unit_literal":source_unit,"repr":props(place),"checked_c9":c9::check(tcx,b,at,place),"ignored_let":receivers.1.contains(&b.source_info(at).span),"k":if to.is_some(){"CallResult"}else{"Assignment"},"at":pos(at),"place":slot(place),
+                    "successor":to.map(pos),"op":op,"operator":operator,
+                    "unsize_slice":unsize_slice,"variants":variants,"aggregate":aggregate,"callable":callable,"arity":actuals,"constant":constant,"input":referent.map(slot),"callee":call}));
+            }
+            for (i, operand) in ops.0.iter().enumerate() {
+                let Some(p) = operand.place() else { continue };
+                let k = match operand {
+                    Operand::Move(_) => "Move",
+                    Operand::Copy(_) => "Copy",
+                    _ => "Operand",
+                };
+                let move_paths: Vec<_> = moves.loc_map[at]
+                    .iter()
+                    .filter_map(|&index| {
+                        let q = moves.move_paths[moves.moves[index].path].place;
+                        (q == p).then_some(index.index())
+                    })
+                    .collect();
+                events.push(json!({"k":k,"at":pos(at),"place":slot(p),"ordinal":i,"op":op,"move_out":move_paths,"repr":props(p),"checked_c9":c9::check(tcx,b,at,p),
+                    "copy_type":tcx.type_is_copy_modulo_regions(b.typing_env(tcx),tcx.erase_and_anonymize_regions(p.ty(b,tcx).ty))}));
+            }
+            if checked.contains(&bb) {
+                borrows.seek_before_primary_effect(at);
+                let mut active: BTreeSet<_> = borrows.get().iter().map(|x| x.index()).collect();
+                borrows.seek_after_primary_effect(at);
+                active.extend(borrows.get().iter().map(|x| x.index()));
+                // MaybeLiveLocals is a *backward* analysis. Compare
+                // entry to entry in execution order. Using live-out
+                // here also charges the operation before the final use.
+                live.seek_after_primary_effect(at);
+                let before = refs
+                    .iter()
+                    .copied()
+                    .filter(|&l| live.get().contains(l))
+                    .collect::<Vec<_>>();
+                let args: BTreeSet<_> = caller
+                    .iter()
+                    .copied()
+                    .filter(|l| live.get().contains(*l))
+                    .collect();
+                live.seek_before_primary_effect(at);
+                let mut paths = vec![];
+                for l in before {
+                    let defined = output.is_some_and(|q| q.as_local() == Some(l));
+                    if ops.1.contains(&l) && (defined || !live.get().contains(l)) {
+                        events.push(json!({"k":"ReferenceLastUse","at":pos(at),"place":slot(Place::from(l)),"also_defines":defined}));
+                    } else if live.get().contains(l)
+                        && !defined
+                        && at == last
+                        && matches!(term.kind, TerminatorKind::SwitchInt { .. })
+                    {
+                        paths.push(l)
+                    }
+                }
+                let edges: BTreeSet<_> = if at == last {
+                    term.successors().map(|z| z.start_location()).collect()
+                } else {
+                    BTreeSet::from([at.successor_within_block()])
+                };
+                let real = execution_edges(b, at);
+                for next in edges {
+                    borrows.seek_before_primary_effect(next);
+                    let here: BTreeSet<_> = borrows.get().iter().map(|x| x.index()).collect();
+                    for &loan in active.difference(&here) {
+                        events.push(
+                            json!({"k":"LoanEnd","at":pos(at),"successor":pos(next),"loan":loan,
+                            "place":loans[loan]["place"],"imaginary":!real.contains(&next)}),
+                        );
+                    }
+                    live.seek_after_primary_effect(next);
+                    for &l in &paths {
+                        if !live.get().contains(l) {
+                            events.push(
+                                json!({"k":"ReferenceBranch","at":pos(at),"successor":pos(next),
+                                "place":slot(Place::from(l)),"imaginary":!real.contains(&next)}),
+                            );
+                        }
+                    }
+                    for &arg in &args {
+                        if !live.get().contains(arg) {
+                            events.push(
+                                json!({"k":"CallerBoundary","at":pos(at),"successor":pos(next),
+                                "place":slot(Place::from(arg)),"imaginary":!real.contains(&next)}),
+                            );
+                        }
+                    }
+                }
+            }
+            let mut site=source(tcx,b.source_info(at).span);
+            // Retain the exact StorageDead location even for an
+            // unnamed compiler-generated assignment-pattern slot.
+            if let Some(Statement{kind:StatementKind::StorageDead(l),..})=block.statements.get(statement_index){
+                site["ends_slot"]=json!(l.index());
+            }
+            if let Some(Statement{kind:StatementKind::FakeRead(read),..})=block.statements.get(statement_index){
+                if matches!(read.0,FakeReadCause::ForLet(None)){
+                    site["bound"]=slot(read.1);
+                }
+            }
+            sites.insert(format!("{bb:?}[{statement_index}]"),site);
+        }
+    }
+    let mut lowered = vec![];
+    let mut runtime_graph=Vec::new();
+    if b.basic_blocks
+        .iter()
+        .any(|d| matches!(d.terminator().kind, TerminatorKind::Drop { .. }))
+    {
+        // A unique source scope tags each input terminator. Several
+        // destructors may be elaborated from a single source site.
+        let mut runtime = b.clone();
+        let mut origins = BTreeMap::new();
+        for (bb, block) in runtime
+            .basic_blocks
+            .as_mut_preserves_cfg()
+            .iter_enumerated_mut()
+        {
+            if !matches!(block.terminator().kind, TerminatorKind::Drop { .. } |
+                TerminatorKind::Call{target:None,unwind:UnwindAction::Cleanup(_),..}) {
+                continue;
+            }
+            let info = &mut block.terminator_mut().source_info;
+            let mut child = runtime.source_scopes[info.scope].clone();
+            child.parent_scope = Some(info.scope);
+            info.scope = runtime.source_scopes.push(child);
+            origins.insert(info.scope.index(), pos(b.terminator_loc(bb)));
+        }
+        // Lowering moves suspended locals into state-specific fields.
+        // The layout carries LocalDecl.source_info through that remap.
+        // Give every candidate its own scope, independently of the
+        // terminator tags above. A type or name alone isn't an identity.
+        let mut saved_slots=BTreeMap::new();
+        if poll {
+            for (l,decl) in runtime.local_decls.iter_enumerated_mut() {
+                if l.index()<=b.arg_count {continue}
+                let info=&mut decl.source_info;
+                let mut child=runtime.source_scopes[info.scope].clone();
+                child.parent_scope=Some(info.scope);
+                info.scope=runtime.source_scopes.push(child);
+                saved_slots.insert(info.scope.index(),l);
+            }
+        }
+        rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut runtime);
+        // Keep the actual fresh pointer in the event. Also export its
+        // defining operations so the comparison can identify a Box
+        // owner without equating fresh locals with the input locals.
+        let count=b.local_decls.len();
+        let mut definitions=BTreeMap::<Local,Vec<Location>>::new();
+        for (bb, block) in traversal::preorder(&runtime){
+            for (statement_index,s) in block.statements.iter().enumerate(){
+                if let StatementKind::Assign(a)=&s.kind {
+                    if let Some(l)=a.0.as_local().filter(|l|l.index()>=count){
+                        definitions.entry(l).or_default().push(Location{block:bb,statement_index});
+                    }
+                }
+            }
+        }
+        let pointer_path=|mut at:Location,mut q:Place<'tcx>,scope:SourceScope| -> Option<Value> {
+            let mut visited=BTreeSet::new();
+            let mut path=Vec::new();
+            let ty=q.ty(&runtime,tcx).ty;
+            while q.local.index()>=count{
+                if !visited.insert(q.local) || !matches!(q.projection.first(),Some(ProjectionElem::Deref)){
+                    return None;
+                }
+                let &[from]=definitions.get(&q.local)?.as_slice() else {return None};
+                if from.block==at.block{
+                    if from.statement_index>=at.statement_index{return None}
+                }else if !runtime.basic_blocks.dominators().dominates(from.block,at.block){
+                    return None;
+                }
+                let s=&runtime[from.block].statements[from.statement_index];
+                if s.source_info.scope!=scope{return None}
+                let StatementKind::Assign(a)=&s.kind else {return None};
+                let (owner,op,raw)=match a.1{
+                    Rvalue::Use(Operand::Copy(p)) if p.ty(&runtime,tcx).ty==runtime.local_decls[q.local].ty => (p,"Copy",p),
+                    Rvalue::Cast(CastKind::Transmute,Operand::Copy(p),t) => {
+                        let [rest @ ..,ProjectionElem::Field(x,_),ProjectionElem::Field(y,_)]=&p.projection[..] else{return None};
+                        if x.index()!=0 || y.index()!=0{return None}
+                        let parent=Place{local:p.local,projection:tcx.mk_place_elems(rest)};
+                        let pointee=parent.ty(&runtime,tcx).ty.boxed_ty()?;
+                        if t!=ty::Ty::new_imm_ptr(tcx,pointee) || t!=runtime.local_decls[q.local].ty{return None}
+                        (parent,"Box",p)
+                    }
+                    _=>return None,
+                };
+                path.push(json!({"at":pos(from),"dest":slot(a.0),"input":slot(raw),"op":op}));
+                q=owner.project_deeper(&q.projection[..],tcx);
+                at=from;
+            }
+            (!path.is_empty() && tcx.erase_and_anonymize_regions(ty)==tcx.erase_and_anonymize_regions(q.ty(b,tcx).ty))
+                .then(||json!({"path":path,"place":slot(q)}))
+        };
+        for (bb, data) in traversal::preorder(&runtime) {
+            let t = data.terminator();
+            // A Box has two operations. A Drop of the projected
+            // place can disappear while the call to Drop::drop on
+            // the Box survives. Reconstruct its explicit receiver
+            // independently of the V2 checker and export the whole
+            // control-flow graph for normal and cleanup partitions.
+            let allocation=(||{
+                let TerminatorKind::Call{ref func,ref args,target:Some(_),..}=t.kind else{return None};
+                let (method,_)=func.const_fn_def()?;
+                if !tcx.is_lang_item(tcx.trait_of_assoc(method)?,rustc_hir::LangItem::Drop){return None}
+                let [arg]=args.as_ref() else{return None};
+                let Operand::Move(q)=arg.node else{return None};
+                let l=q.as_local()?;
+                let &[at]=definitions.get(&l)?.as_slice() else{return None};
+                if at.block!=bb || at.statement_index+1!=data.statements.len(){return None}
+                let s=&data.statements[at.statement_index];
+                let StatementKind::Assign(a)=&s.kind else{return None};
+                let Rvalue::Ref(_,BorrowKind::Mut{..},owner)=a.1 else{return None};
+                if a.0!=q || !owner.ty(&runtime,tcx).ty.is_box() || s.source_info.scope!=t.source_info.scope{return None}
+                let recovered=pointer_path(at,owner,t.source_info.scope);
+                Some(json!({"place":slot(owner),"receiver":l.index(),"borrow":pos(at),
+                    "pointer":recovered,"method":tcx.def_path_str(method)}))
+            })();
+            let targets=t.successors().map(|x|x.index()).collect::<Vec<_>>();
+            let kind=match t.kind{
+                TerminatorKind::Goto{..}=>"goto",
+                TerminatorKind::SwitchInt{..}=>"switch",
+                TerminatorKind::Drop{..}=>"drop",
+                TerminatorKind::Call{..} if allocation.is_some()=>"box",
+                TerminatorKind::Call{..}=>"call",
+                _=>"other",
+            };
+            runtime_graph.push(json!({"bb":bb.index(),"cleanup":data.is_cleanup,
+                "at":origins.get(&t.source_info.scope.index()),"op":kind,"box":allocation,"targets":targets}));
+            if let TerminatorKind::Drop { place, .. } = &t.kind {
+                let pointer=pointer_path(runtime.terminator_loc(bb),*place,t.source_info.scope);
+                // A retained drop in a shared block is conditional
+                // only with a real fresh boolean gate on the drop
+                // block. The other edge must skip this same call.
+                let guard=(||{
+                    let &[pred]=runtime.basic_blocks.predecessors()[bb].as_slice() else{return None};
+                    let test=runtime[pred].terminator();
+                    let TerminatorKind::SwitchInt{discr,targets}=&test.kind else{return None};
+                    let flag=discr.place()?.as_local()?;
+                    let off=targets.target_for_value(0);
+                    if test.source_info.scope!=t.source_info.scope || flag.index()<count ||
+                        !runtime.local_decls[flag].ty.is_bool() || targets.target_for_value(1)!=bb ||
+                        off==bb{return None}
+                    Some(json!({"switch":pred.index(),"flag":flag.index(),"on":bb.index(),"off":off.index()}))
+                })();
+                // Keep the generated switch separate from a source
+                // test. Its unique incoming edge and the discriminant
+                // load are what make this particular destructor
+                // conditional on a subset of tags.
+                let variant_gate=(||{
+                    let &[pred]=runtime.basic_blocks.predecessors()[bb].as_slice() else{return None};
+                    let test=runtime[pred].terminator();
+                    if test.source_info.scope!=t.source_info.scope{return None}
+                    let TerminatorKind::SwitchInt{discr,targets}=&test.kind else{return None};
+                    let flag=discr.place()?.as_local()?;
+                    let stmt=runtime[pred].statements.last()?;
+                    let StatementKind::Assign(assign)=&stmt.kind else{return None};
+                    let Rvalue::Discriminant(subject)=assign.1 else{return None};
+                    if flag.index()<count || assign.0.as_local()!=Some(flag) ||
+                        stmt.source_info.scope!=test.source_info.scope{return None}
+                    let adt=subject.ty(&runtime,tcx).ty.ty_adt_def()?;
+                    if !adt.is_enum() || adt.has_dtor(tcx){return None}
+                    let tags=adt.discriminants(tcx).map(|(v,d)|json!({
+                        "variant":v.as_u32(),"name":adt.variant(v).name.to_string(),
+                        "tag":d.val.to_string(),"target":targets.target_for_value(d.val).index()
+                    })).collect::<Vec<_>>();
+                    Some(json!({"switch":pred.index(),"flag":flag.index(),"subject":slot(subject),"tags":tags}))
+                })();
+                let saved=(||{
+                    let [ProjectionElem::Deref,ProjectionElem::Downcast(_,state),ProjectionElem::Field(field,ty)]=
+                        &place.projection[..] else{return None};
+                    let frame=runtime.local_decls[place.local].ty.builtin_deref(true)?;
+                    if !matches!(frame.kind(),ty::Coroutine(d,_) if *d==id){return None}
+                    let layout=runtime.coroutine.as_ref()?.coroutine_layout.as_ref()?;
+                    let idx=*layout.variant_fields.get(*state)?.get(*field)?;
+                    let slot=&layout.field_tys[idx];
+                    let &l=saved_slots.get(&slot.source_info.scope.index())?;
+                    let env=runtime.typing_env(tcx);
+                    let original=tcx.try_normalize_erasing_regions(env,ty::Unnormalized::new(b.local_decls[l].ty)).ok()?;
+                    if slot.ty!=*ty || original!=tcx.erase_and_anonymize_regions(*ty){return None}
+                    Some(json!({"local":l.index(),"field":field.index(),"state":state.index()}))
+                })();
+                lowered.push(json!({"saved":saved,"variant_gate":variant_gate,"guard":guard,"pointer":pointer,"at":origins.get(&t.source_info.scope.index()),"runtime":pos(runtime.terminator_loc(bb)),
+                    "cleanup":data.is_cleanup,"place":slot(*place),"glue":tcx.erase_and_anonymize_regions(place.ty(&runtime,tcx).ty).needs_drop(tcx,runtime.typing_env(tcx))}));
+            }
+        }
+    }
+    // RegionInferenceContext::region_contains is crate-private in the
+    // pinned compiler. Export the compiler's original NLL rows, leaving
+    // interpretation and edge enumeration to the independent reader.
+    let mut inferred = BTreeMap::new();
+    if !unindexed_regions.is_empty() {
+        let opts = &tcx.sess.opts.unstable_opts;
+        let key = tcx.def_path(id).to_filename_friendly_no_crate();
+        let path = std::path::Path::new(&opts.dump_mir_dir).join(format!(
+            "{}.{key}.-------.nll.0.mir",
+            tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE)
+        ));
+        if let Ok(dump) = std::fs::read_to_string(path) {
+            let rows = dump
+                .lines()
+                .skip_while(|l| !l.contains("Inferred Region Values"))
+                .take_while(|l| !l.contains("Inference Constraints"));
+            for row in rows {
+                let Some((var, points)) = row.split_once('{') else {
+                    continue;
+                };
+                let Some(vid) = var
+                    .trim()
+                    .strip_prefix("| '?")
+                    .and_then(|s| s.split_whitespace().next()?.parse::<u32>().ok())
+                else {
+                    continue;
+                };
+                if unindexed_regions.contains(&vid) {
+                    inferred.insert(vid, points.to_owned());
+                }
+            }
+        }
+    }
+    let mut expirations=Vec::new();
+    for (at,indices) in rustc_borrowck::consumers::calculate_borrows_out_of_scope_at_location(
+        b,&raw.region_inference_context,&raw.borrow_set){
+        for loan in indices {expirations.push((pos(at),loan.index()));}
+    }
+    expirations.sort_unstable();
+    json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
+        "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered})
+}
+
+pub(crate) fn dump(tcx: TyCtxt<'_>, in_file: &dyn Fn(Span) -> bool) {
+    let Some(path) = std::env::var_os("RV3_RUSTC_EVENTS") else {
+        return;
+    };
+    let mut sink =
+        BufWriter::new(std::fs::File::create(path).expect("create rustc event inventory"));
+    for d in tcx.hir_body_owners() {
+        if !in_file(tcx.def_span(d).source_callsite()) {
+            continue;
+        }
+        let body = crate::portable::get_body_with_borrowck_facts(tcx, d);
+        let record = scan(tcx, body);
+        serde_json::to_writer(&mut sink, &record).unwrap();
+        writeln!(&mut sink).unwrap();
+    }
+    sink.flush().unwrap();
+}

@@ -130,7 +130,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             ) = (&p.fact, &p.domain.witness)
             {
                 if used.insert(*at) {
-                    work.push((*at, loan.clone(), None, p.node, p.domain.clone(), p.order));
+                    work.push((*at, loan.clone(), None, p.node, p.domain.clone(), p.order, None));
                 }
             }
             if let Fact::Result {
@@ -142,7 +142,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     used.insert(call);
                 }
             }
-            let rank = match nodes[p.node].attribute("data-rv-kind") {
+            let rank = match nodes.get(p.node).and_then(|n| n.attribute("data-rv-kind")) {
                 Some("fn") => 0,
                 Some("call") => 1,
                 Some("arrow") => 2,
@@ -189,9 +189,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
             if self.run(call, issue).is_none() || !used.insert(issue) {
                 continue;
             }
-            work.push((issue, loan, Some(name), node, domain, order))
+            work.push((issue, loan, Some(name), node, domain, order, Some(call)))
         }
-        for (issue, loan, producer, node, domain, order) in work {
+        for (issue, loan, producer, node, domain, order, produced) in work {
             let mut inputs = vec![];
             if let Some(
                 a @ BorrowUse::Assertion {
@@ -252,18 +252,20 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     purpose: x.purpose,
                     loan: loan.clone(),
                     producer: producer.clone(),
+                    source_call: produced.into_iter().collect(),
                     arg: x.arg,
                     passed: x.passed,
                 };
                 let phase = order.1 + 1 + usize::from(x.failure.is_some());
                 out.push(Proven {
+                    execution:Default::default(),
                     node,
                     domain: d,
                     order: (order.0, phase, x.arg),
                     fact,
                     arm,
                     cue,
-                    context: vec![Cut::At(issue), Cut::At(at)],
+                    context: produced.into_iter().map(Cut::At).chain([Cut::At(issue), Cut::At(at)]).collect(),
                     evidence,
                     route: x.route,
                     last_read: None,
@@ -271,8 +273,97 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     approach: None,
                     both: None,
                     departure: None,
+                    expansion: None,
                     capture: None,
                 });
+            }
+        }
+    }
+}
+
+impl Compiler<'_, '_> {
+    // An interpolated expression keeps its call-site context. For
+    // "let t = $e" the statement's target binding is in the expansion.
+    // Verify the source span is inside that very invocation and that
+    // rustc identifies a single binding initialization.
+    pub(super) fn packed_borrow(&self, at:Location)->Option<BorrowUse>{
+        let (temp,Rvalue::Ref(_,_,_))=self.assignment(at)? else{return None};
+        let span=self.mir.source_info(at).span;
+        let pack=self.consumer(at,*temp)?;
+        let (_,Rvalue::Aggregate(kind,inputs))=self.assignment(pack)? else{return None};
+        if span.from_expansion() || !self.mir.source_info(pack).span.source_callsite().contains(span)
+            || !matches!(**kind,AggregateKind::Tuple){return None}
+        let field=inputs.iter().position(|o|matches!(o,Operand::Move(p) if p==temp))?;
+        Some(BorrowUse::MacroTuple{mac:self.expansion_site(pack)?.mac,pack,field})
+    }
+    pub(super) fn macro_field(&self, at:Location)->Option<MacroField>{
+        let (_,Rvalue::Aggregate(k,inputs))=self.assignment(at)? else{return None};
+        let AggregateKind::Adt(def,tag,_,_,None)=**k else{return None};
+        let adt=self.tcx.adt_def(def);
+        if !adt.is_struct() || self.mir.source_info(at).span.from_expansion(){return None}
+        let mut supplied=inputs.iter().enumerate().filter_map(|(index,operand)|{
+            let Operand::Move(p)=operand else{return None};
+            let [produce]=self.definitions.get(&p.as_local()?)?.as_slice() else{return None};
+            let span=self.mir.source_info(*produce).span;
+            if !span.from_expansion() || !self.mir.source_info(at).span.contains(span.source_callsite())
+                || self.consumer(*produce,*p)!=Some(at){return None}
+            let mac=self.expansion_site(*produce)?.mac;
+            let name=adt.variant(tag).fields.iter().nth(index)?.name.to_string();
+            Some(MacroField{mac,produce:*produce,index,name,slot:PlaceId::new(self.tcx,*p)})
+        });
+        let field=supplied.next()?;
+        supplied.next().is_none().then_some(field)
+    }
+    pub(super) fn macro_operands(&self,out:&mut [Proven]){
+        for p in out {
+            let MarkWitness::Point(Cut::At(at))=p.domain.witness else{continue};
+            match &mut p.fact {
+                Fact::Borrow{usage:usage@None,formatting:None,to:None,loan,..}
+                    if loan.receiver.is_none() && loan.kind==LoanKind::Shared=>*usage=self.packed_borrow(at),
+                Fact::Store{origin:Some(StoreOrigin::Aggregate{expanded,record_copy:Some(false),
+                    form:Construction::Struct(_),..}),..}=>*expanded=self.macro_field(at),
+                _=>{}
+            }
+        }
+    }
+    pub(super) fn expansion_site(&self,at:Location)->Option<MacroSite> {
+        use rustc_span::hygiene::{ExpnKind,MacroKind};
+        let source=self.mir.source_info(at).span;
+        let mut span=source;
+        if !source.from_expansion() {
+            let (dst,_)=self.assignment(at)?;
+            let l=dst.as_local()?;
+            let decl=&self.mir.local_decls[l];
+            if !decl.is_user_variable() || self.definitions.get(&l)?.as_slice()!=[at] {return None}
+            span=decl.source_info.span;
+            if !span.from_expansion() || !span.source_callsite().contains(source) {return None}
+        }
+        let mut selected=None;
+        for data in span.macro_backtrace() {
+            if let ExpnKind::Macro(MacroKind::Bang,sym)=data.kind {
+                selected=Some(MacroSite{mac:sym.as_str().rsplit("::").next()?.to_owned(),
+                    expansion:format!("{:?} at {:?}",data.macro_def_id,data.call_site),effect:at});
+            }
+        }
+        selected
+    }
+    pub(super) fn expansion_sites(&self,proofs:&mut [Proven]){
+        for p in proofs {
+            let at=match p.domain.witness {
+                MarkWitness::Point(c)=>origin(c),
+                MarkWitness::Edge(a,_)=>a,
+                _=>continue,
+            };
+            let slot=match &p.fact {
+                Fact::Move{source,..}|Fact::Copy{source,..}|Fact::Consumed{source,..}=>&source.id,
+                Fact::Borrow{loan,..}|Fact::Reserve{loan,..}|Fact::End{loan,..}=>&loan.source.id,
+                Fact::WriteThrough{dest,..}|Fact::Store{dest,..}=>&dest.id,
+                Fact::Drop{place,..}=>&place.id,
+                _=>continue,
+            };
+            if self.names.contains_key(&slot.local) &&
+                !self.mir.local_decls[slot.local].source_info.span.from_expansion() {
+                p.expansion=self.expansion_site(at);
             }
         }
     }

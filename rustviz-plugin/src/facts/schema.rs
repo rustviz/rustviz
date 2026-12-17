@@ -3,7 +3,9 @@
 //! [`VERSION`]. Every map is a `BTreeMap` and every list is in MIR
 //! evaluation order or sorted, so the dump is deterministic.
 
+use crate::facts::availability::EmptyCause;
 use rustc_middle::mir::{BasicBlock, Local, Location};
+use super::availability::{Availability,Init};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -361,6 +363,23 @@ impl DropHow {
 
 #[derive(Serialize)]
 pub struct BodyFacts {
+    /// Named owners with a cleanup slot at a diverging call. The
+    /// boolean indicates whether all their move paths hold a value.
+    #[serde(skip)]
+    pub(crate) diverging_scope: BTreeMap<Location, Vec<(PlaceId,bool)>>,
+    /// Reference last reads and branch-local loss of liveness.
+    #[serde(skip)]
+    pub(crate) reference_limits: Vec<super::liveness::ReferenceLimit>,
+    /// BorrowSet boundaries in the unprojected borrow-check graph.
+    #[serde(skip)]
+    pub(crate) checked_ends: BTreeSet<(Location, Location, usize)>,
+    /// Retain activations even when the receiver is not a named column.
+    #[serde(skip)]
+    pub(crate) activation_sites: BTreeMap<usize,Location>,
+    /// Borrowck uses surviving a projected move. The runtime drop
+    /// ladder may omit the entire object, or only one variant.
+    #[serde(skip)]
+    pub(crate) checked_drops:BTreeSet<(Location,PlaceId)>,
     /// MIR control flow retained for the claim layer, indexed by claims::View.
     #[serde(skip)]
     pub cfgs: [Option<super::claims::Cfg>; 4],
@@ -469,18 +488,11 @@ pub struct BodyFacts {
     /// Loans whose references themselves reach an aggregate assigned to the return place.
     #[serde(skip)]
     pub returned_operand_loans: BTreeSet<usize>,
-    /// Standard vec! constructions that can complete on the body's normal CFG.
-    #[serde(skip)]
-    pub constructed_vecs: std::collections::HashMap<rustc_span::hygiene::ExpnId, usize>,
     #[serde(skip)]
     pub def_id: rustc_hir::def_id::DefId,
     /// Source spans of real MIR calls to the standard ManuallyDrop::take.
     #[serde(skip)]
     pub take_calls: BTreeSet<rustc_span::Span>,
-    /// Blocks only reached by assuming a local non-returning closure can
-    /// return, with the initiating call when there is only one.
-    #[serde(skip)]
-    pub skipped_closure_returns: BTreeMap<BasicBlock, Option<Location>>,
     /// `main`, `Foo::bar`, `main::{closure#0}`.
     pub func: String,
     /// `BodyKind::Fn` ("fn") or `BodyKind::Closure` ("closure").
@@ -860,7 +872,7 @@ pub struct JoinEdge {
     /// Index of the source arm selected on every executable path to this edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arm: Option<usize>,
-    pub state: BTreeMap<String, &'static str>,
+    pub state: BTreeMap<String, Init>,
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
@@ -879,7 +891,7 @@ impl Join {
     /// leaves the local initialized at a mixed join.
     pub(crate) fn assignment_input(&self, column: &str) -> Option<(Location, Location)> {
         if self.assignments.get(column) != Some(&JoinAssignment::Sometimes) { return None; }
-        let mut inputs = self.incoming.iter().filter(|edge| edge.runs && edge.state.get(column) == Some(&"own"));
+        let mut inputs = self.incoming.iter().filter(|edge| edge.runs && edge.state.get(column) == Some(&Init::Own));
         let from = inputs.next()?.from;
         inputs.next().is_none().then_some((from, self.at))
     }
@@ -1476,6 +1488,8 @@ pub struct PartialDrop {
     pub payloads_moved_on_some_paths: Vec<String>,
     /// No value inside this enum field reaches its destructor.
     pub payloads_empty: Vec<String>,
+    /// An enum carrying a product, with no reachable drop for any part.
+    pub empty_product: bool,
     pub variant_drops: Vec<VariantDrop>,
     pub drops_resource: bool,
     /// Part of the drop has no named field.
@@ -1505,12 +1519,21 @@ pub enum VariantPayload {
 /// The borrow checker considers both a skipped assignment and a move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MixedInit {
+    /// A possible value on the borrow checker's CFG, including false edges.
     pub may_hold_value: bool,
-    pub may_hold_value_at_runtime: bool,
+    /// A possible value on the executable CFG, if it has a corresponding path.
+    pub may_hold_value_at_runtime: Option<bool>,
     pub whole_move: bool,
     pub imaginary_move: bool,
     /// At a join, a write reaches it from one arm and another skips it.
     pub assigned_in_some_arms: bool,
+}
+
+impl State {
+    /// Borrowck's initialization lattice, before runtime path selection.
+    pub(crate) fn availability(&self, name:&str) -> Option<Availability> {
+        self.observed.get(name).copied()
+    }
 }
 
 /// States of the columns after a row, as the next row sees them.
@@ -1526,8 +1549,10 @@ pub struct State {
     /// reached with different sibling bindings has no single local for it.
     #[serde(skip)]
     pub locals: BTreeMap<String, Option<rustc_middle::mir::Local>>,
-    /// column -> "own" | "moved" | "maybe" | "partly" | "unassigned"
-    pub state: BTreeMap<String, &'static str>,
+    /// History used to draw the line. A mixture of moves and skipped
+    /// assignments is a "maybe" history even if the place is empty.
+    /// Use availability() for the set of values seen by borrowck.
+    pub state: BTreeMap<String, Init>,
     /// For "partly" columns (and "own" columns some of whose fields may
     /// have been moved): which fields.
     pub parts: BTreeMap<String, Parts>,
@@ -1537,11 +1562,15 @@ pub struct State {
     /// "unassigned" (never given a value on some way here) or "imaginary"
     /// (moved only on a way borrowck checks but that never runs: an
     /// or-pattern's unreachable alternative; still not usable).
-    pub cause: BTreeMap<String, &'static str>,
+    pub cause: BTreeMap<String, EmptyCause>,
     /// For wording where both a move and a skipped assignment reach the
     /// boundary. Runtime drop wording uses the executable paths (Q5).
     #[serde(skip)]
     pub mixed_init: BTreeMap<String, MixedInit>,
+    /// Rustc's initialization state, recorded independently of any
+    /// adjustments to the history displayed on the line.
+    #[serde(skip)]
+    pub(crate) observed:BTreeMap<String,Availability>,
     /// variable column (a whole local: `r`, `h`; not a field column such
     /// as `h.r` or `p.0`) -> the loans its value keeps borrowed where the
     /// next row of the same path starts, as the borrow checker counts
@@ -2488,6 +2517,10 @@ pub struct TempMove {
 
 #[derive(Serialize)]
 pub struct TempInfo {
+    /// The expansion's actual outgoing value, as distinct from
+    /// formatting buffers, argument arrays or allocator helpers.
+    #[serde(skip)]
+    pub(crate) macro_output: bool,
     #[serde(serialize_with = "local")]
     pub local: rustc_middle::mir::Local,
     /// Unique typed expression for this local, if the compiler gives one.
