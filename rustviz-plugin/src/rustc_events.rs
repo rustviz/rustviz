@@ -315,6 +315,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let mut blocks = vec![];
     let mut loans = vec![];
     let mut unindexed_regions = BTreeSet::new();
+    let mut indexed_regions = BTreeSet::new();
     for (k, (&issue, bd)) in raw.borrow_set.location_map().iter().enumerate() {
         let activation = bd.activation_location();
         let mut item = json!({"loan":k,"at":pos(issue),"place":slot(bd.borrowed_place()),"store":slot(bd.assigned_place()),"kind":format!("{:?}",bd.kind())});
@@ -714,6 +715,8 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                             };
                             if k == "Borrow" && key.is_none() {
                                 unindexed_regions.extend(vid);
+                            } else if key.is_some() {
+                                indexed_regions.extend(vid);
                             }
                             events.push(json!({"k":k,"at":pos(at),"region":vid,"loan":key,"place":slot(p),"store":slot(a.0),"kind":format!("{kind:?}")}));
                             op = "Ref".into();
@@ -1204,7 +1207,10 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     // pinned compiler. Export the compiler's original NLL rows, leaving
     // interpretation and edge enumeration to the independent reader.
     let mut inferred = BTreeMap::new();
-    if !unindexed_regions.is_empty() {
+    // A loan can go out of scope on a kill inside its inferred region.
+    // Retain the actual membership rows separately for attachment checks.
+    let mut indexed = BTreeMap::new();
+    if !unindexed_regions.is_empty() || !indexed_regions.is_empty() {
         let opts = &tcx.sess.opts.unstable_opts;
         let key = tcx.def_path(id).to_filename_friendly_no_crate();
         let path = std::path::Path::new(&opts.dump_mir_dir).join(format!(
@@ -1230,6 +1236,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 if unindexed_regions.contains(&vid) {
                     inferred.insert(vid, points.to_owned());
                 }
+                if indexed_regions.contains(&vid) {
+                    indexed.insert(vid, points.to_owned());
+                }
             }
         }
     }
@@ -1239,7 +1248,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         for loan in indices {expirations.push((pos(at),loan.index()));}
     }
     expirations.sort_unstable();
-    json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
+    json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"indexed":indexed,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
         "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered})
 }
 

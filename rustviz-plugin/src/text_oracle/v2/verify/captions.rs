@@ -58,6 +58,9 @@ impl Label{
                     let role=if *arg{" parameter"}else{""};
                     if let Some((prev,raw,line))=shadow{
                         format!("{name} shadows {}. It’s a new {mode}{role} variable named {raw}, declared on line {line}.",prev.name)
+                    }else if !*m && place.ty==Category::MutRef{
+                        return (format!("{name}, a mutable reference{role}. You can’t reassign {name}."),
+                            format!("{name}, a mutable reference{role}. No reassignment."))
                     }else{format!("{name}, {mode}{role}")}
                 }else{format!("{name}, field")}
             }
@@ -374,7 +377,9 @@ impl Compiler<'_, '_>{
             if let Some(trait_id)=self.tcx.trait_of_assoc(def){
                 for (item,name) in [(rustc_hir::LangItem::Add,"+"),(rustc_hir::LangItem::Index,"index"),
                                     (rustc_hir::LangItem::IndexMut,"index_mut")]{
-                    if endpoints.contains(&Some(name)) && self.tcx.is_lang_item(trait_id,item){return label(name.to_owned())}
+                    if endpoints.contains(&Some(name)) && self.tcx.is_lang_item(trait_id,item){
+                        return label(self.operator_expression(at).unwrap_or_else(||name.to_owned()))
+                    }
                 }
             }
         }

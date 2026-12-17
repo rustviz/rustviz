@@ -765,6 +765,17 @@ impl<'tcx> State<'_, 'tcx> {
         Some(seen)
     }
 
+    pub(super) fn loan_entries(witness:&MarkWitness,out:&mut Vec<Location>){
+        let mut add=|c:&Cut|if let Cut::OnEdge(a,_)=c{out.push(*a)};
+        match witness{
+            MarkWitness::Union(ws)=>for w in ws{Self::loan_entries(w,out)},
+            MarkWitness::Edge(a,_)=>out.push(*a),
+            MarkWitness::DrawnSpan{from,..}|MarkWitness::LaneSpan{from,..}|MarkWitness::Point(from)=>add(from),
+            MarkWitness::Span{from,..}=>from.iter().for_each(add),
+            _=>()
+        }
+    }
+
     pub(in super::super) fn check_restrictions(
         &self,
         c: &Compiler<'_, 'tcx>,
@@ -796,6 +807,12 @@ impl<'tcx> State<'_, 'tcx> {
                 let src=c.mir.source_info(issue).span.source_callsite();
                 if rows.get(&c.tcx.row_of(src).0)?.0!=line{return None}
                 let live=cache.entry(k).or_insert_with(||Self::checked_reach(c,k)).as_ref()?;
+                if let Access::Constraint{specific,..}=access{
+                    let mut entries=Vec::new();
+                    Self::loan_entries(&p.domain.witness,&mut entries);
+                    if !entries.is_empty() && !entries.iter().any(|x|*x==issue || live.contains(x)){return None}
+                    if *specific && entries.iter().any(|&x|!issue.dominates(x,c.mir.basic_blocks.dominators())){return None}
+                }
                 let check=|point:Location,before:bool|{
                     if before && !live.contains(&point){return false}
                     if !before && point!=issue{return false}
