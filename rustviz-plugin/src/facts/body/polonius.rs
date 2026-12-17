@@ -53,7 +53,7 @@ impl<'tcx> PoloniusData<'tcx> {
     pub(super) fn last_holders(&self, env: &BodyEnv<'_, '_, 'tcx>, loc: Location, loan: BorrowIndex) -> Vec<PlaceId> {
         let body = env.body;
         let table = env.bwf.location_table.as_ref();
-        let preds_all = body.basic_blocks.predecessors();
+        let preds_all = crate::facts::graph::Inputs(body);
         let holders_at = |p: Point, loan: BorrowIndex| self.holders_at(p, loan);
     let Some(t) = table else { return Vec::new() };
     let mut seen: BTreeSet<Location> = BTreeSet::new();
@@ -405,7 +405,7 @@ pub(super) fn collect_loan_holders_any<'tcx>(
     // location where some variable's origin contains it; the union over
     // the ways (two arms can leave it in different variables). Empty when
     // the search can't finish (it decides nothing then).
-    let preds_all = body.basic_blocks.predecessors();
+    let preds_all = crate::facts::graph::Inputs(body);
     let last_holders = |loc: Location, loan: BorrowIndex| -> Vec<PlaceId> {
         let Some(t) = table else { return Vec::new() };
         let mut seen: BTreeSet<Location> = BTreeSet::new();

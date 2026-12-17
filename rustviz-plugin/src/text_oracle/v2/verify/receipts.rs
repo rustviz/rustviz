@@ -515,7 +515,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
         } else {
             (0, format!("{callee}’s result"))
         };
-        let source = self.name_projection(p, skip, root)?;
+        let mut source = self.name_projection(p, skip, root)?;
+        // A rest pattern on a returned slice. Keep the precise bounds
+        // without repeating "the slice of the slice".
+        if let [ProjectionElem::Deref,ProjectionElem::Subslice{from,to:0,from_end:true}]=p.projection[..] {
+            if matches!(destination.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,ty,_) if ty.is_slice()) {
+                source.name=format!("{callee}’s result from index {from} onward");
+            }
+        }
         let mut through = None;
         let mut dest = self.receiving_place(*out).or_else(|| {
             if out.projection.first() == Some(&ProjectionElem::Deref) {
@@ -659,6 +666,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 .collect::<Vec<_>>()
                 .join(" → ");
             out.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 fact,
@@ -669,6 +677,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route,
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

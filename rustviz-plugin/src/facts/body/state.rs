@@ -2,6 +2,7 @@
 //! split into column/synthetic evaluation, live-loan scanning, Polonius holder resolution,
 //! and final cell enrichment + reference liveness.
 
+use crate::facts::availability::EmptyCause;
 use super::*;
 use super::events::EventsData;
 use super::holder_ends::DropCtx;
@@ -561,11 +562,8 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let typing_env = env.typing_env;
         let move_data = env.move_data;
         let rt_md = env.rt_md;
-        let rt_body = env.rt_body;
-        let moved_entry = env.moved_entry;
-        let unassigned_entry = env.unassigned_entry;
-        let rt_moved_entry = env.rt_moved_entry;
-        let rt_unassigned_entry = env.rt_unassigned_entry;
+
+
         let columns = &self.cols.columns;
         let synth = &self.cols.synth;
         let reference_slots = &self.loans_data.reference_slots;
@@ -628,13 +626,8 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         default_runtime = exits.iter().copied().flat_map(runtime_locations).collect::<Vec<_>>();
         &default_runtime
     };
-    let moved_here = |mpi, include_parts| {
-        let paths = if include_parts { descendants(&move_data, mpi) } else { vec![mpi] };
-        exits.iter().any(|e| {
-            let set = may_after(&moved_entry, &|st, l| moved_transfer(&move_data, body, st, l), *e, after);
-            paths.iter().any(|m| set.contains(m))
-        })
-    };
+    let checked_causes = flow.row_causes(exits, after);
+    let real_causes = rt.row_causes(rt_exits, after);
     for (mpi, place, name) in columns {
         let s = flow.state(exits, after, *mpi);
         let rt_mpi = match rt_md.rev_lookup.find(place.as_ref()) {
@@ -645,19 +638,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         // Moved out (or, for `unassigned`, never given a value) on some
         // path that runs, by the runtime CFG's own move / assignment
         // dataflows.
-        let rt_may = |entry: &BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>>, unassigned: bool| {
-            rt_mpi.is_some_and(|rm| {
-                let desc = descendants(&rt_md, rm);
-                rt_exits.iter().any(|e| {
-                    let set = if unassigned {
-                        may_after(entry, &|st, l| unassigned_transfer(&rt_md, &rt_body, st, l), *e, after)
-                    } else {
-                        may_after(entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), *e, after)
-                    };
-                    if unassigned { set.contains(&rm) } else { desc.iter().any(|m| set.contains(m)) }
-                })
-            })
-        };
+        let rt_unassigned = rt_mpi.is_some_and(|rm| real_causes.unassigned.contains(&rm));
         // What runs, for the words (Q5 refined): moved on every real
         // execution, though borrowck's imaginary edges skip the move (an
         // or-pattern's second alternative after an irrefutable first,
@@ -668,25 +649,21 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         // (borrowck's own "moved"), but never given one on another: not
         // moved on every path (`let x; if c { x = ..; drop(x); }` after
         // the `if`): maybe (moved).
-        let never_assigned_somewhere = || {
-            exits.iter().any(|e| {
-                may_after(&unassigned_entry, &|st, l| unassigned_transfer(&move_data, body, st, l), *e, after).contains(mpi)
-            })
-        };
-        let w = match s.word() {
-            "moved" if never_assigned_somewhere() => "maybe",
-            "maybe"
+        let never_assigned_somewhere = checked_causes.unassigned.contains(mpi);
+        let w = match s.history() {
+            Init::Moved if never_assigned_somewhere => Init::Maybe,
+            Init::Maybe
                 if rt_here.as_ref().is_some_and(|r| r.may_uninit && !r.may_init && r.ever_init)
-                    && !rt_may(&rt_unassigned_entry, true) =>
+                    && !rt_unassigned =>
             {
-                "moved"
+                Init::Moved
             }
             w => w,
         };
         // A variable not assigned yet (and its fields): no column yet.
         let mut root_unassigned = || {
             columns.iter().any(|(m, rp, _)| {
-                rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state(exits, after, *m).word() == "unassigned"
+                rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state(exits, after, *m).history() == Init::Unassigned
             })
         };
         // A variable is a column from its declaration (`let r;`: storage
@@ -702,50 +679,54 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                 if unwind { st.unwind_before_write.insert(name.clone()); }
             }
         }
-        if w == "unassigned" && !place.projection.is_empty() && root_unassigned() {
+        if w == Init::Unassigned && !place.projection.is_empty() && root_unassigned() {
             continue;
         }
+        // State records the history the line describes. Rustc may
+        // also keep a value on a false edge, or see no value at all
+        // despite a mixture of histories. Keep those cases distinct.
         st.state.insert(name.clone(), w);
-        if w == "moved" && place.ty(body, tcx).ty.is_ref() {
+        if w == Init::Moved && place.ty(body, tcx).ty.is_ref() {
             if let Some(parent) = ancestors(&move_data, *mpi).into_iter().skip(1)
-                .find(|&parent| flow.state(exits, after, parent).word() == "moved")
+                .find(|&parent| flow.state(exits, after, parent).history() == Init::Moved)
                 .and_then(column_name)
             {
                 st.reference_moved_with.insert(name.clone(), parent);
             }
         }
-        if s.word() == "maybe" && w == "moved" { st.borrowck_maybe.insert(name.clone()); }
+        if s.history() == Init::Maybe && w == Init::Moved { st.borrowck_maybe.insert(name.clone()); }
         record_type(name, *place);
-        if w == "maybe" {
+        st.observed.insert(name.clone(),s.availability());
+        if w == Init::Maybe {
             // Moved on some way here, or only never assigned?
-            let moved = moved_here(*mpi, true);
+            let moved = descendants(move_data, *mpi).iter().any(|d| checked_causes.moved.contains(d));
             // Moved only on borrowck's imaginary edges (the unreachable
             // alternative), never on a path that runs: it still can't be
             // used, but nothing was moved. (A maybe that is only "never
             // assigned" on an imaginary path is `unassigned`: E0381.)
-            let imaginary = moved && rt_mpi.is_some() && !rt_may(&rt_moved_entry, false);
+            let imaginary = moved && rt_mpi.is_some_and(|rm| descendants(rt_md, rm).iter().all(|d| !real_causes.moved.contains(d)));
             // Borrow checking may see an empty place, although every
             // path that actually runs holds a value here.
-            if rt_here.as_ref().is_some_and(|r| r.word() == "own") {
+            if rt_here.as_ref().is_some_and(|r| r.history() == Init::Own) {
                 st.always_assigned.insert(name.clone());
             }
             // (agg5, #995: or every path that runs gave it a value, so
             // only borrow checking's path that never runs, an
             // irrefutable `if let`'s else edge, leaves it unassigned,
             // though it may since have been dropped or moved out.)
-            if !moved && rt_here.as_ref().is_some_and(|r| r.ever_init) && !rt_may(&rt_unassigned_entry, true) {
+            if !moved && rt_here.as_ref().is_some_and(|r| r.ever_init) && !rt_unassigned {
                 st.assigned_on_running_paths.insert(name.clone());
             }
-            if rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
+            if rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.history() == Init::Partly)
                 && rest_how(&mut rt, &rt_exits, after, rm) == DropHow::NothingToDrop) {
                 st.partial_without_drop.insert(name.clone());
             }
-            let mixed = moved && never_assigned_somewhere();
-            let whole_move = mixed && moved_here(*mpi, false);
+            let mixed = moved && never_assigned_somewhere;
+            let whole_move = mixed && checked_causes.moved.contains(mpi);
             if mixed {
                 st.mixed_init.insert(name.clone(), MixedInit {
-                    may_hold_value: rt_here.as_ref().map_or(s.may_init, |r| r.may_init),
-                    may_hold_value_at_runtime: rt_here.as_ref().is_some_and(|r| r.may_init),
+                    may_hold_value: s.may_init,
+                    may_hold_value_at_runtime: rt_here.as_ref().map(|r| r.may_init),
                     whole_move,
                     imaginary_move: imaginary,
                     assigned_in_some_arms: false,
@@ -755,11 +736,11 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             // that skipped assigning the whole place gives E0381
             // even if another path moved a field (E0382 for that field).
             let cause = if !moved || (mixed && !whole_move) {
-                "unassigned"
+                EmptyCause::Unassigned
             } else if imaginary {
-                "imaginary"
+                EmptyCause::Imaginary
             } else {
-                "moved"
+                EmptyCause::Moved
             };
             st.cause.insert(name.clone(), cause);
         }
@@ -791,18 +772,18 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         // scope end whose drop flag drops what may be left; a struct or
         // tuple keeps the owner's style there, it still owns its other
         // fields.)
-        if is_enum && (w == "partly" || w == "own") && !(s.sub_moved.is_empty() && s.sub_maybe.is_empty())
+        if is_enum && (w == Init::Partly || w == Init::Own) && !(s.sub_moved.is_empty() && s.sub_maybe.is_empty())
             && s.sub_moved.iter().chain(s.sub_maybe.iter()).all(&in_payload) {
             st.enum_payload_part.insert(name.clone());
         }
-        if w == "partly" && s.sub_maybe.is_empty() && !s.sub_moved.is_empty()
+        if w == Init::Partly && s.sub_maybe.is_empty() && !s.sub_moved.is_empty()
             && is_enum
             && s.sub_moved.iter().all(&in_payload)
-            && rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.word() == "partly")
+            && rt_mpi.is_some_and(|rm| rt_here.as_ref().is_some_and(|r| r.history() == Init::Partly)
                 && rest_how(&mut rt, &rt_exits, after, rm) == DropHow::NothingToDrop) {
             st.partial_without_drop.insert(name.clone());
         }
-        if (w == "partly" || w == "own") && (!s.sub_moved.is_empty() || !s.sub_maybe.is_empty()) {
+        if (w == Init::Partly || w == Init::Own) && (!s.sub_moved.is_empty() || !s.sub_maybe.is_empty()) {
             // A part borrowck counts as moved on some paths only is moved
             // for sure when only its imaginary edges skip the move (an
             // irrefutable `if let (p, q) = pair && ..`'s `else`): which
@@ -895,7 +876,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
             any
         };
-        if through_ref && pw != "own" {
+        if through_ref && pw != Init::Own {
             continue;
         }
         if !through_ref && fp.ty(&body.local_decls, tcx).ty.needs_drop(tcx, typing_env) {
@@ -907,40 +888,43 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         // A field without its own move path may still be initialized
         // when a sibling's move affects the tracked parent's state.
         // Ask whether the ancestor itself was ever empty.
-        let live_sibling = !through_ref && pw == "maybe" && exits.iter().all(|&loc| {
-            let moved = may_after(&moved_entry, &|st, l| moved_transfer(&move_data, body, st, l), loc, after);
-            let unassigned = may_after(&unassigned_entry, &|st, l| unassigned_transfer(&move_data, body, st, l), loc, after);
-            !moved.contains(parent) && !unassigned.contains(parent)
-        });
-        st.state.insert(name.clone(), if pw == "partly" || live_sibling { "own" } else { pw });
+        let live_sibling = !through_ref && pw == Init::Maybe
+            && !checked_causes.moved.contains(parent) && !checked_causes.unassigned.contains(parent);
+        st.state.insert(name.clone(), if pw == Init::Partly || live_sibling { Init::Own } else { pw });
+        // This field has no separate move path. Partial availability
+        // of its parent concerns tracked siblings. A whole-parent move
+        // still invalidates the field.
+        if let Some(raw)=st.availability(&pn) {
+            st.observed.insert(name.clone(),match raw{
+                Availability::Partial=>Availability::Whole,
+                _ if live_sibling=>Availability::Whole,
+                a=>a,
+            });
+        }
         record_type(name, *fp);
         if live_sibling { continue; }
-        if pw == "moved" && fp.ty(body, tcx).ty.is_ref() {
+        if pw == Init::Moved && fp.ty(body, tcx).ty.is_ref() {
             st.reference_moved_with.insert(name.clone(), pn.clone());
         }
         if let Some(c) = st.cause.get(&pn).copied() {
             // An untracked field can inherit a possible move of its
             // parent even when the runtime moves only a sibling.
-            let imaginary = c == "moved" && !through_ref && !rt_exits.is_empty()
+            let imaginary = c == EmptyCause::Moved && !through_ref && !rt_exits.is_empty()
                 && match rt_md.rev_lookup.find(fp.as_ref()) {
                     LookupResult::Parent(Some(rm)) => {
-                        rt_exits.iter().all(|&loc| {
-                            let moved = may_after(&rt_moved_entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), loc, after);
-                            let unassigned = may_after(&rt_unassigned_entry, &|st, l| unassigned_transfer(&rt_md, &rt_body, st, l), loc, after);
-                            !moved.contains(&rm) && !unassigned.contains(&rm)
-                        })
+                        !real_causes.moved.contains(&rm) && !real_causes.unassigned.contains(&rm)
                     }
                     _ => false,
                 };
             // A sibling move can affect the parent's usability without
             // moving this field. Only a move of its tracked ancestor
             // can give this synthesized field a mixed history.
-            let mut cause = if imaginary { "imaginary" } else { c };
+            let mut cause = if imaginary { EmptyCause::Imaginary } else { c };
             if let Some(mixed) = st.mixed_init.get(&pn).copied().filter(|_| !through_ref) {
                 if mixed.whole_move {
                     st.mixed_init.insert(name.clone(), mixed);
                 } else {
-                    cause = "unassigned";
+                    cause = EmptyCause::Unassigned;
                 }
             }
             st.cause.insert(name.clone(), cause);
@@ -982,8 +966,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let body = env.body;
         let cx = env.cx;
         let runs = env.runs;
-        let move_data = env.move_data;
-        let moved_entry = env.moved_entry;
+
         let table = bwf.location_table.as_ref();
         let columns = &self.cols.columns;
         let synth = &self.cols.synth;
@@ -1019,10 +1002,8 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let st = &mut work.st;
         let edge_to = work.edge_to;
         let _ = (runs, columns, synth, pol, spol, origins_of, reference_slots, activation, reborrows, exec_order, stores, direct, direct_slots, reborrow_slots, synthetic_lenders, unchanged_arguments, held_by, ldom, point);
-    let mut moved_set = None;
-    let mut moved = |m: MovePathIndex| moved_set.get_or_insert_with(|| exits.iter().flat_map(|e|
-        may_after(&moved_entry, &|st, l| moved_transfer(&move_data, body, st, l), *e, after)).collect::<BTreeSet<_>>())
-        .contains(&m);
+    let moved_set = (!synthetic_places.is_empty()).then(|| flow.row_causes(exits, after).moved);
+    let mut moved = |m: MovePathIndex| moved_set.as_ref().is_some_and(|set| set.contains(&m));
     st.synthetic = synthetic_places.iter().filter_map(|(key, &place)| {
         let cell = temporaries::synthetic_cell(tcx, &mut flow, place, exits, after, &mut moved)?;
         Some((key.clone(), cell))
@@ -1192,7 +1173,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             let mut carrying = iterator_paths.iter().filter(|&&(local, path)| {
                 let holds_at = |&(at, after): &(Location, bool)| {
                     let point = if after { t.mid_index(at) } else { t.start_index(at) };
-                    held_by(local, point).contains(&l.loan) && flow.state(&[at], after, path).word() == "own"
+                    held_by(local, point).contains(&l.loan) && flow.state(&[at], after, path).history() == Init::Own
                 };
                 // An exit from the loop can end a shared loan on one
                 // edge while the iterator keeps it on the continuing edge.
@@ -1222,11 +1203,11 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                 for (local, os) in origins_of {
                     if !os.iter().any(carries) { continue; }
                     let n = cx.names.locals[local].clone();
-                    if st.locals.get(&n) != Some(&Some(*local)) || st.state.get(&n) != Some(&"own") { continue; }
+                    if st.locals.get(&n) != Some(&Some(*local)) || st.state.get(&n) != Some(&Init::Own) { continue; }
                     if l.runs { st.holder_sources.entry(n.clone()).or_default().insert(l.loan); }
                     let mut fields = Vec::new();
                     for (_, fp, field) in columns.iter().chain(synth) {
-                        if fp.projection.is_empty() || fp.local != *local || st.state.get(field) != Some(&"own") {
+                        if fp.projection.is_empty() || fp.local != *local || st.state.get(field) != Some(&Init::Own) {
                             continue;
                         }
                         if let TyKind::Ref(region, ..) = fp.ty(&body.local_decls, tcx).ty.kind() {
@@ -1247,7 +1228,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
         if let Some(direct) = l.direct_holder.as_ref().filter(|_| point.is_none()) {
             if let Some(label) = holder_label(direct).filter(|label| st.locals.get(label) == Some(&Some(direct.local))) {
-                if st.state.get(&label) == Some(&"own") && reborrows.get(&l.loan).is_some_and(|children|
+                if st.state.get(&label) == Some(&Init::Own) && reborrows.get(&l.loan).is_some_and(|children|
                     children.iter().any(|(child, through)| through == direct && live.contains_key(child))) {
                     current.insert(label);
                     current_places.insert(direct.clone());
@@ -1259,7 +1240,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             current.retain(|n| st.locals.get(n.split(['.', '[']).next().unwrap_or(n)).copied().flatten().is_none_or(|local| !stale(local)));
             for k in &keepers {
                 let Some(n) = cx.names.locals.get(k) else { continue };
-                if st.locals.get(n) != Some(&Some(*k)) || st.state.get(n) != Some(&"own") { continue; }
+                if st.locals.get(n) != Some(&Some(*k)) || st.state.get(n) != Some(&Init::Own) { continue; }
                 current.insert(n.clone());
                 current_places.insert(PlaceId::local(*k));
             }
@@ -1278,7 +1259,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                     return !res_between(a.statement_index, e.statement_index, a.block);
                 }
                 let mut seen = BTreeSet::new();
-                let mut work: Vec<_> = body.basic_blocks[a.block].terminator().successors().collect();
+                let mut work: Vec<_> = crate::facts::graph::borrow_edges(body.basic_blocks[a.block].terminator()).collect();
                 while let Some(bb) = work.pop() {
                     let res_here = reservation.filter(|r| r.block == bb);
                     if bb == e.block && res_here.is_none_or(|r| e.statement_index < r.statement_index || (!after && e.statement_index == r.statement_index)) {
@@ -1288,7 +1269,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                         continue;
                     }
                     if seen.insert(bb) {
-                        work.extend(body.basic_blocks[bb].terminator().successors());
+                        work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[bb].terminator()));
                     }
                 }
                 false
@@ -1309,7 +1290,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             let Some((_, _, c)) = columns.iter().chain(synth).find(|(_, p, _)| PlaceId::new(tcx, *p) == *place) else { continue };
             if st.locals.get(c).is_some_and(|local| *local != Some(place.local)) { continue; }
             // Only columns that hold a value can be lent.
-            if matches!(st.state.get(c), Some(&"own" | &"partly" | &"maybe")) {
+            if matches!(st.state.get(c), Some(&Init::Own | &Init::Partly | &Init::Maybe)) {
                 st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), holder_place: holder_place.clone(), iterator, iterator_handoff, current: current.clone(), current_places: current_places.clone(), ..Default::default() });
                 for (slot, name, kind) in reference_slots {
                     if *name != c || st.locals.get(c) != Some(&Some(slot.local)) { continue; }
@@ -1438,7 +1419,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         let mut option_holds: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
         // A block more than one way of code that runs comes into (a
         // join).
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let is_join = |bb: rustc_middle::mir::BasicBlock| {
             preds[bb]
                 .iter()
@@ -1555,7 +1536,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                     };
                     for (local, os) in origins_of {
                         let name = &cx.names.locals[local];
-                        if declared(*local) && matches!(st.state.get(name), Some(&"own" | &"partly")) {
+                        if declared(*local) && matches!(st.state.get(name), Some(&Init::Own | &Init::Partly)) {
                             let held = held_between(os);
                             if !held.is_empty() {
                                 holds.entry(name.clone()).or_default().extend(held);
@@ -1563,7 +1544,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                         }
                     }
                     for &(local, name, ref origins) in reference_fields {
-                        if st.locals.get(name) != Some(&Some(local)) || st.state.get(name) != Some(&"own")
+                        if st.locals.get(name) != Some(&Some(local)) || st.state.get(name) != Some(&Init::Own)
                         {
                             continue;
                         }
@@ -1574,7 +1555,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                     }
                     for &(local, name, ref origins, ref loans) in drop_holders_at_reassign {
                         if untracked || !runs.contains(&e.block) || st.locals.get(name) != Some(&Some(local))
-                            || st.state.get(name) != Some(&"own") { continue; }
+                            || st.state.get(name) != Some(&Init::Own) { continue; }
                         let mut held = at(last, origins);
                         if let Some((first, _)) = nx {
                             let there = at(first, origins);
@@ -1586,7 +1567,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                     }
                     let active_option = |local: Local, name: &str| {
                         matches!(st.holder_types.get(name), Some(HolderType::OptionRef { local: i, .. }) if *i == local.index())
-                            && st.state.get(name) == Some(&"own")
+                            && st.state.get(name) == Some(&Init::Own)
                     };
                     for &(local, name, origin) in option_fields {
                         if active_option(local, name) {
@@ -1712,7 +1693,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
     for (_, place, name) in columns.iter().chain(synth) {
         if st.locals.get(name) != Some(&Some(place.local)) { continue; }
         st.value_types.insert(name.clone(), crate::facts::semantics::ValueType::of(tcx, body.typing_env(tcx), place.ty(body, tcx).ty));
-        if st.state.get(name) != Some(&"own") { continue; }
+        if st.state.get(name) != Some(&Init::Own) { continue; }
         let restrictions = st.holder_sources.get(name).into_iter().flatten().copied()
             .chain(st.holds.get(name).into_iter().flatten().copied())
             .chain(st.option_holds.get(name).into_iter().flatten().copied())
@@ -1757,7 +1738,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         }
     }
     for take in manually_taken {
-        if st.state.get(&take.column) != Some(&"own") { continue; }
+        if st.state.get(&take.column) != Some(&Init::Own) { continue; }
         let mut paths = ExtractionPaths::default();
         for &loc in rt_exits {
             if let Some(status) = take.boundaries.get(&(loc, after)) {
@@ -1826,7 +1807,18 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
             }
         }
     }
-    liveness.mark(&mut st, &reference_slots, exits, after, edge_to);
+    // A backward cursor positioned on Call sees the old destination.
+    // On a normal return we need the successor's input even when two
+    // alternative calls share that successor.
+    let read_edge = edge_to.or_else(|| match exits {
+        [at] if after && *at == body.terminator_loc(at.block) =>
+            match body[at.block].terminator().kind {
+                TerminatorKind::Call { target: Some(to), .. } => Some(to.start_location()),
+                _ => None,
+            },
+        _ => None,
+    });
+    liveness.mark(&mut st, &reference_slots, exits, after, read_edge);
 
         let _ = &mut st;
     }

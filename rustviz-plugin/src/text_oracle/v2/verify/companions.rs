@@ -138,6 +138,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     };
                     evidence.push_str(&format!("; {start:?} and {issue:?} lend operands of {use_at:?}, operand {} borrows {storage:?}",i+1));
                     out.push(Proven {
+                        execution:Default::default(),
                         last_read: None,
                         contrast: None,
                         both: None,
@@ -152,6 +153,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         context: vec![Cut::At(start), Cut::At(issue), Cut::At(use_at)],
                         departure: None,
                         cue: selection.and_then(|(a, b)| self.cue(a, b)),
+                        expansion: None,
                         capture: None,
                     });
                 }

@@ -41,6 +41,27 @@ impl<'tcx> Compiler<'_, 'tcx> {
             r
         };
         match r {
+            Rvalue::Ref(r,BorrowKind::Shared,q)
+                if q.projection[..]==[ProjectionElem::Deref]
+                    && matches!(r.kind(),ty::ReVar(_))
+                    && matches!(self.mir.local_decls[q.local].ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+                    && self.follow_reborrow(self.prior(Place::from(q.local),def)?,Place::from(q.local))==Some(def) =>
+            {
+                self.success_path(goal,Place::from(q.local),def,parts,path)
+            }
+            // The success value itself moved into the local. A method
+            // called on that value can take a fresh mutable reborrow.
+            // Prove that specific activation and the reaching definition.
+            Rvalue::Ref(r,BorrowKind::Mut { .. },q)
+                if q.projection[..]==[ProjectionElem::Deref]
+                    && matches!(r.kind(),ty::ReVar(_))
+                    && matches!(self.mir.local_decls[q.local].ty.kind(),ty::Ref(_,_,m) if m.is_mut())
+                    && goal.call.is_some() && parts.is_empty() && !goal.copy
+                    && self.prior(Place::from(q.local),def)==Some(goal.read)
+                    && self.follow_reborrow(goal.read,Place::from(q.local))==Some(def) =>
+            {
+                self.success_path(goal,Place::from(q.local),def,parts,path)
+            }
             Rvalue::Use(input) => {
                 self.passing(input)?;
                 self.success_path(goal, input.place()?, def, parts, path)
@@ -145,6 +166,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         let (destination, components, mut path) = candidates.pop()?;
+        let reborrow = path.iter().find(|&&point| matches!(self.assignment(point),
+            Some((_,Rvalue::Ref(_,BorrowKind::Mut{..},_))))).map(|p|format!("{p:?}"));
         path.extend(defs.iter().copied());
         path.reverse();
         let parcel = Parcel::Success {
@@ -155,7 +178,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some((
             Delivery {
                 or_pattern: None,
-                reborrow: None,
+                reborrow,
                 origin,
                 destination,
                 components,
@@ -210,6 +233,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 .collect::<Vec<_>>()
                 .join(" → ");
             out.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 fact: Fact::Handoff {
@@ -222,12 +246,92 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 context: vec![cut],
                 evidence,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,
                 approach: None,
                 contrast: None,
             });
+        }
+    }
+}
+
+
+// A success receipt says nothing about the other outcome. Follow the
+// failure operand backwards from the conversion into the return slot.
+// The conversion can change the error type. Do not assert identity of
+// the two errors, or ascribe Result semantics to a user Try impl.
+impl Compiler<'_, '_>{
+    fn failure(&self,at:Location)->Option<(Fact,Vec<Location>,Location)>{
+        use rustc_hir::LangItem;
+        use rustc_span::DesugaringKind::QuestionMark;
+        let TerminatorKind::Call{func,args,destination,target:Some(target),..}=self.term(at)? else{return None};
+        let [arg]=args.as_ref() else{return None};
+        let normal=target.start_location();
+        if destination.as_local()!=Some(RETURN_PLACE) || !self.real_edge(at,normal)
+            || !self.tcx.is_lang_item(func.const_fn_def()?.0,LangItem::TryTraitFromResidual)
+            || !self.mir.source_info(at).span.is_desugaring(QuestionMark){return None}
+        let (split,leg)=self.branch(at)?;
+        let Cue::Enum{choice:Choice::Residual,source,..}=self.single_cue(split,leg)? else{return None};
+        let mut route=vec![at];
+        let mut q=arg.node.place()?;
+        let mut before=at;
+        while let Some(l)=q.as_local(){
+            let &[def]=self.definitions.get(&l)?.as_slice() else{return None};
+            if self.exposed.contains(&l) || route.contains(&def){return None}
+            let (dest,Rvalue::Use(input))=self.assignment(def)? else{return None};
+            if *dest!=q || input.place().is_none(){return None}
+            self.straight(def,before)?;
+            route.push(def);
+            before=def;
+            q=input.place()?;
+        }
+        let [ProjectionElem::Downcast(_,v),ProjectionElem::Field(f,_)]=q.projection[..] else{return None};
+        let base=Place::from(q.local);
+        let ty::Adt(adt,_)=base.ty(self.mir,self.tcx).ty.kind() else{return None};
+        if f.index()!=0 || PlaceId::new(self.tcx,base)!=source || self.exposed.contains(&q.local) ||
+           !self.tcx.is_lang_item(adt.variant(v).def_id,LangItem::ControlFlowBreak){return None}
+        // rustc inserts an imaginary edge to the Continue arm. It
+        // constrains liveness but cannot transfer this payload.
+        let first=match self.term(leg){
+            Some(TerminatorKind::FalseEdge{real_target,..})=>real_target.start_location(),
+            _=>leg,
+        };
+        self.straight(first,before)?;
+        let &[branch]=self.definitions.get(&q.local)?.as_slice() else{return None};
+        let TerminatorKind::Call{func,args,destination:out,..}=self.term(branch)? else{return None};
+        if *out!=base || !self.tcx.is_lang_item(func.const_fn_def()?.0,LangItem::TryTraitBranch)
+            || !self.mir.source_info(branch).span.is_desugaring(QuestionMark){return None}
+        let [input]=args.as_ref() else{return None};
+        let input=input.node.place()?;
+        let family=match (input.ty(self.mir,self.tcx).ty.kind(),self.mir.return_ty().kind()){
+            (ty::Adt(a,_),ty::Adt(b,_)) if a==b && self.tcx.is_diagnostic_item(rustc_span::sym::Result,a.did())=>"Result",
+            (ty::Adt(a,_),ty::Adt(b,_)) if a==b && self.tcx.lang_items().option_type()==Some(a.did())=>"Option",
+            _=>"Try"
+        };
+        route.extend([split,branch]);
+        route.reverse();
+        let via=ResultPath::EarlyReturn{branch,family,input:PlaceId::new(self.tcx,input),residual:PlaceId::new(self.tcx,q)};
+        Some((Fact::Result{callee:"FromResidual::from_residual".into(),dest:self.receiving_place(*destination)?,via},route,normal))
+    }
+    pub(super) fn early_returns(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){
+        use crate::row_space::RowOf;
+        for bb in self.mir.basic_blocks.indices(){
+            let at=self.mir.terminator_loc(bb);
+            let Some((fact,route,normal))=self.failure(at) else{continue};
+            let arm=self.branch(at);
+            let mut domain=w.base.clone();
+            let row=self.tcx.row_of(self.mir.source_info(at).span.source_callsite()).0;
+            let Some(node)=extra.reserve(domain.body.def_index(),at,row,"fn","result","?".into()) else{continue};
+            domain.mark=MarkRef::Operand(at);
+            domain.witness=MarkWitness::Edge(at,normal);
+            let evidence=route.iter().map(|&q|format!("{q:?} {}",self.raw.mir.steps[&loc(q)].stmt))
+                .collect::<Vec<_>>().join(" → ");
+            out.push(Proven{domain,node,fact,route,arm,evidence,order:(0,3,0),
+                cue:arm.and_then(|(x,y)|self.cue(x,y)),context:vec![Cut::At(at),Cut::OnEdge(at,normal)],
+                both:None,expansion:None,capture:None,departure:None,last_read:None,
+                approach:None,contrast:None,execution:Default::default()});
         }
     }
 }

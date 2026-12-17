@@ -1796,6 +1796,21 @@ fn build_transfer_or_borrow_event<'b>(
         })
     };
     match arrow {
+        // The legacy Return drawing uses a Copy arrow even when
+        // every transfer behind it is a borrow. Keep it only for a
+        // bare immutable reference copied to the return place.
+        Arrow::Return{..} if crate::text_oracle::v2::enabled() && res.return_reborrow
+            && body.model.return_is_ref
+            && !recs.iter().all(|r|r.at.is_some_and(|at|body.named_shared_returns.contains(&at)))
+            && rec.is_some_and(|head|recs.iter().all(|other|
+                other.transfer_kind()==head.transfer_kind()))=>{
+            let is_reborrow=from.is_ref();
+            if rec.is_some_and(|r|matches!(r.transfer_kind(),TransferKind::Borrow(k) if k.exclusive())){
+                GivenArrow::MutableBorrow{from,to,is_partial,is_reborrow,break_alt:None,via:None,id}
+            }else{
+                GivenArrow::StaticBorrow{from,to,is_partial,is_reborrow,break_alt:None,via:None,id}
+            }
+        }
         Arrow::Move { .. } | Arrow::Return { .. } if copied => {
             let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
             let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
@@ -3282,7 +3297,9 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
-    if contract.enabled() && !call_to_call {
+    // The optional coverage export cannot decide whether V2 knows
+    // the endpoints of a visible arrow.
+    if (contract.enabled() || crate::text_oracle::v2::enabled()) && !call_to_call {
         let (f, t) = ev.endpoints();
         // (S5d: the arrow's contract handle, `data-rv-mark`.)
         let handle = contract::MarkHandle::Arrow { body: body.function.body.index.as_u32(),
@@ -3294,8 +3311,10 @@ fn finalize_arrow_event_and_notes<'b>(
             rec: rec.and_then(|r| body.model.arrow_records.iter().position(|o| std::ptr::eq(o, r))),
             from: contract_from.clone().unwrap_or_else(|| f.name().to_string()), to: t.name().to_string(), copied };
         if let Some(identity) = identities.get_mut(&id) { identity.push_str(&rv_attrs::identity_attrs(&[("mark", handle.token())])); }
-        bctx.drawn.insert(arrow.clone());
-        if matches!(arrow, Arrow::Release { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
+        if contract.enabled() {
+            bctx.drawn.insert(arrow.clone());
+            if matches!(arrow, Arrow::Release { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
+        }
     }
     // G3: a transfer on one outcome of a boolean test (an
     // or-pattern's alternative) says which.

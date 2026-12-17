@@ -28,14 +28,17 @@ impl Component {
                 index,
                 field,
                 variant_name,
+                option_string,
                 arity,
             } => {
                 id.projection
                     .extend([E::Downcast(*variant), E::Field(*index)]);
-                *name = if *arity == 1 {
+                *name = if *option_string && !name.ends_with(']') {
+                    format!("the String in {name}")
+                }else if *arity == 1 {
                     format!("the {variant_name} payload of {name}")
                 } else {
-                    format!("field {field} of the {variant_name} variant in {name}")
+                    variant_label(field,variant_name,name)
                 };
                 return;
             }
@@ -49,7 +52,7 @@ impl Component {
             }
         };
         if name.contains(' ') {
-            *name = format!("field {field} of {name}")
+            *name = component_label(field,name)
         } else {
             name.push('.');
             name.push_str(&field)
@@ -73,7 +76,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 length: n,
             },
             AggregateKind::Tuple => Component::Tuple(i),
-            AggregateKind::Adt(id, v, .., None) => {
+            AggregateKind::Adt(id, v, args, .., None) => {
                 let adt = self.tcx.adt_def(*id);
                 let variant = adt.variant(*v);
                 if variant.fields.len() != n || adt.is_union() {
@@ -90,6 +93,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         index: i,
                         field,
                         variant_name: variant.name.to_string(),
+                        option_string:n==1 && self.tcx.lang_items().option_type()==Some(*id) &&
+                            args.type_at(0).ty_adt_def().is_some_and(|d|
+                                self.tcx.is_lang_item(d.did(),rustc_hir::LangItem::String)),
                         arity: n,
                     }
                 } else {
@@ -369,6 +375,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         };
         Some(StoreOrigin::Aggregate {
             record_copy,
+            expanded: None,
             form,
             arity,
             constants,
@@ -441,6 +448,25 @@ impl<'tcx> Compiler<'_, 'tcx> {
 }
 
 impl<'tcx> Compiler<'_, 'tcx> {
+    pub(super) fn constant_static(&self, source:&PlaceId, address:Location) -> Option<u32>{
+        let LocalInfo::StaticRef{def_id,is_thread_local:false}=*self.mir.local_decls[source.local].local_info()
+            else{return None};
+        let (slot,Rvalue::Use(Operand::Constant(c)))=self.assignment(address)? else{return None};
+        if slot.as_local()!=Some(source.local) || c.check_static_ptr(self.tcx)!=Some(def_id) ||
+            self.tcx.is_mutable_static(def_id) {return None}
+        let item=def_id.as_local()?;
+        if !self.tcx.hir_body_owners().any(|d| d==item) {return None}
+        let init=&crate::portable::get_body_with_borrowck_facts(self.tcx,item).body;
+        let ty=init.local_decls[RETURN_PLACE].ty;
+        if init.basic_blocks.len()!=1{return None}
+        let block=&init[START_BLOCK];
+        let [stmt]=block.statements.as_slice() else{return None};
+        if !matches!(block.terminator().kind,TerminatorKind::Return) ||
+            !matches!(*ty.kind(),ty::Ref(_,_,m) if !m.is_mut()) ||
+            !matches!(&stmt.kind,StatementKind::Assign(a) if a.0.as_local()==Some(RETURN_PLACE) &&
+                matches!(a.1,Rvalue::Use(Operand::Constant(_)))) {return None}
+        Some(item.local_def_index.as_u32())
+    }
     // A const operand has no source place. A static read really
     // does copy from a place. Require both rustc's static reference
     // local and the same allocation at the making of that reference.
@@ -485,7 +511,15 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     _ => return None,
                 };
                 std::str::from_utf8(bytes).ok()?;
-                Some(StoreOrigin::StaticStr)
+                use rustc_lexer::{FrontmatterAllowed,LiteralKind,TokenKind,tokenize};
+                let literal=!c.span.is_dummy() && !c.span.from_expansion() &&
+                    self.tcx.sess.source_map().span_to_snippet(c.span).is_ok_and(|text|{
+                        let mut tokens=tokenize(&text,FrontmatterAllowed::No);
+                        matches!(tokens.next().map(|t|t.kind),
+                            Some(TokenKind::Literal{kind:LiteralKind::Str{terminated:true}|LiteralKind::RawStr{n_hashes:Some(_)}, suffix_start}) if suffix_start as usize==text.len())
+                            && tokens.next().is_none()
+                    });
+                Some(if literal {StoreOrigin::StaticStr}else{StoreOrigin::ConstantStr})
             }
             Operand::Constant(c) if self.primitive_constant(op) => {
                 let Const::Unevaluated(u, _) = c.const_ else {
@@ -530,5 +564,82 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             _ => None,
         }
+    }
+}
+
+impl<'tcx> Compiler<'_, 'tcx>{
+    pub(super) fn value_label(&self,p:Place<'tcx>)->Option<String>{
+        let t=p.ty(self.mir,self.tcx).ty;
+        Some(match t.kind(){
+            ty::Bool|ty::Char|ty::Int(_)|ty::Uint(_)|ty::Float(_)=>t.to_string(),
+            ty::Adt(def,_)=>self.tcx.item_name(def.did()).to_string(),
+            ty::Closure(..)=>"closure".into(),
+            ty::Array(..)=>"array".into(),
+            ty::Tuple(fields) if fields.is_empty()=>"unit value".into(),
+            ty::Tuple(_)=>"tuple".into(),
+            ty::RawPtr(..)=>"raw pointer".into(),
+            ty::FnPtr(..)=>"function pointer".into(),
+            ty::FnDef(def,_)=>format!("function item {}",self.tcx.item_name(*def)),
+            ty::Coroutine(def,_) if matches!(self.tcx.coroutine_kind(*def),
+                Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_)))=>"future".into(),
+            ty::Alias(ty::AliasTy{kind:ty::Opaque{def_id},args,..})=>{
+                let lang=self.tcx.lang_items();
+                // Only the declared trait and exact self type matter.
+                // Reject a bound if either would require normalization.
+                let bounds=self.tcx.item_bounds(*def_id).instantiate(self.tcx,args).skip_normalization();
+                let mut out=None;
+                for bound in bounds.iter(){
+                    let Some(tr)=bound.as_trait_clause() else{continue};
+                    let tr=tr.skip_binder();
+                    if tr.self_ty()!=t || tr.polarity!=ty::PredicatePolarity::Positive{continue}
+                    let id=Some(tr.def_id());
+                    if id==lang.future_trait(){out=Some("future");break}
+                    if [lang.fn_trait(),lang.fn_mut_trait(),lang.fn_once_trait()].contains(&id){
+                        out=Some("callable value");
+                    }
+                }
+                out?.into()
+            },
+            ty::Param(p)=>format!("value of type {}",p.name),
+            _=>return None,
+        })
+    }
+}
+
+impl Compiler<'_, '_> {
+    // For a named reference initialized directly from a static, peel
+    // only shared reborrows of a unique scratch pointer. A projected
+    // field, a reference copied out of the static and a promoted
+    // constant all have different meanings.
+    pub(super) fn static_reference(&self,p:&Proven)->Option<(String,Vec<String>)>{
+        let Fact::Store{dest,origin:None,..}=&p.fact else{return None};
+        let MarkWitness::Point(Cut::At(mut at))=p.domain.witness else{return None};
+        if !dest.id.projection.is_empty() || !self.names.contains_key(&dest.id.local){return None}
+        let mut slot=dest.id.local;
+        let mut path=vec![];
+        let mut seen=BTreeSet::new();
+        while seen.insert(at){
+            let (output,value)=self.assignment(at)?;
+            if output.as_local()!=Some(slot){return None}
+            path.push(format!("{at:?}"));
+            match value{
+                Rvalue::Ref(_,BorrowKind::Shared,place) if place.projection[..]==[ProjectionElem::Deref]=>{
+                    slot=place.local;
+                    if slot.index()<=self.mir.arg_count || self.names.contains_key(&slot) ||
+                        self.mir.local_decls[slot].is_user_variable(){return None}
+                    at=self.prior(Place::from(slot),at)?;
+                }
+                Rvalue::Use(Operand::Constant(c)) if path.len()>1=>{
+                    let LocalInfo::StaticRef{def_id,is_thread_local:false}=*self.mir.local_decls[slot].local_info()
+                        else{return None};
+                    if !def_id.is_local() || self.tcx.is_mutable_static(def_id) ||
+                        c.check_static_ptr(self.tcx)!=Some(def_id){return None}
+                    path.reverse();
+                    return Some((self.tcx.def_path_str(def_id),path))
+                }
+                _=>return None,
+            }
+        }
+        None
     }
 }

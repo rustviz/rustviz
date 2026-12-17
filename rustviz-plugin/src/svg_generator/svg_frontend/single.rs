@@ -26,6 +26,7 @@
 //! (`append_line`, the dot and arrow markup, `Rv` attributes), so element
 //! ids keep the `col@L{row}:{kind}:{detail}` scheme.
 
+use crate::facts::availability::EmptyCause;
 use crate::facts::draw_model::{BranchId, Leg};
 use crate::facts::schema::{BodyKind, DropHow, FactBorrowKind, LentKind, LoanSource};
 use rustc_middle::mir::Location;
@@ -88,6 +89,7 @@ pub(crate) struct SingleBody {
     pub(crate) selection: crate::facts::selection::Selection,
     variants: BTreeSet<rustc_middle::mir::Local>,
     closures: BTreeSet<rustc_middle::mir::Local>,
+    named_shared_returns:BTreeSet<Location>,
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     // A signature can keep a container borrowed while the receiving
     // reference has an entirely different referent type.
@@ -1642,7 +1644,7 @@ fn sole_return(body: &rustc_middle::mir::Body<'_>, model: &BodyModel) -> bool {
         if own.contains(&block) || !seen.insert(block) { continue; }
         let data = &body.basic_blocks[block];
         if matches!(data.terminator().kind, TerminatorKind::Return) { return false; }
-        work.extend(data.terminator().successors());
+        work.extend(crate::facts::graph::borrow_edges(data.terminator()));
     }
     true
 }
@@ -1663,14 +1665,14 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
         let mut work = vec![START_BLOCK];
         while let Some(block) = work.pop() {
             if all.contains(&block) || !pre.insert(block) { continue; }
-            work.extend(body.basic_blocks[block].terminator().successors());
+            work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[block].terminator()));
         }
         for (arm, entry) in &arms {
             let mut reaches: BTreeSet<BasicBlock> = pre.iter().copied()
-                .filter(|&b| body.basic_blocks[b].terminator().successors().any(|n| entry.contains(&n))).collect();
+                .filter(|&b| crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()).any(|n| entry.contains(&n))).collect();
             loop {
                 let more: Vec<_> = pre.iter().copied().filter(|b| !reaches.contains(b)
-                    && body.basic_blocks[*b].terminator().successors().any(|n| reaches.contains(&n))).collect();
+                    && crate::facts::graph::borrow_edges(body.basic_blocks[*b].terminator()).any(|n| reaches.contains(&n))).collect();
                 if more.is_empty() { break; }
                 reaches.extend(more);
             }
@@ -1749,7 +1751,7 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     // block is reached only from its switch (or from itself, a loop). (A
     // `falseEdge`'s imaginary target is a borrowck-only edge: the Break
     // arm's guard-shaped edge back to the Continue block never runs.)
-    continues.retain(|(c, sw, _, _)| body.basic_blocks.predecessors()[*c].iter().all(|p| p == sw || dom.dominates(*c, *p)
+    continues.retain(|(c, sw, _, _)| crate::facts::graph::incoming(body, *c).iter().all(|p| p == sw || dom.dominates(*c, *p)
         || matches!(body[*p].terminator().kind, TerminatorKind::FalseEdge { imaginary_target, .. } if imaginary_target == *c)));
     for bb in body.basic_blocks.indices() {
         for index in 0..=body[bb].statements.len() {
@@ -1870,13 +1872,8 @@ fn unbound_loan_ends<'tcx>(
                 TerminatorKind::Call { target, .. } => *target,
                 _ => None,
             };
-            let succs: Vec<BasicBlock> = match &term.kind {
-                TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-                TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-                _ => term.successors().collect(),
-            };
-            for succ in succs {
-                if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+            let view = if target_in_cleanup { crate::facts::graph::View::RuntimeWithUnwind } else { crate::facts::graph::View::RuntimeNormal };
+            for succ in view.successors(body, bb) {
                 let edge_written = written || (call_writes_dest && call_return_bb == Some(succ));
                 if let Some(ts) = target_succ {
                     if term_loc == target_at && ts.block == succ {
@@ -1922,13 +1919,8 @@ fn unbound_loan_ends<'tcx>(
                     reached_written = true;
                     break;
                 }
-                let succs: Vec<BasicBlock> = match &term.kind {
-                    TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-                    TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-                    _ => term.successors().collect(),
-                };
-                for succ in succs {
-                    if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+                let view = if target_in_cleanup { crate::facts::graph::View::RuntimeWithUnwind } else { crate::facts::graph::View::RuntimeNormal };
+                for succ in view.successors(body, bb) {
                     if fseen.insert(succ) { fqueue.push((succ, 0)); }
                 }
             }
@@ -2011,8 +2003,6 @@ fn guard_arm_info<'tcx>(
     let real_succs = |bb: BasicBlock| -> Vec<BasicBlock> {
         let term = body.basic_blocks[bb].terminator();
         let raw: Vec<BasicBlock> = match &term.kind {
-            TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-            TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
             TerminatorKind::SwitchInt { discr, targets } => {
                 let exhaustive = {
                     let discr_local = discr.place().and_then(|p| p.as_local());
@@ -2035,10 +2025,10 @@ fn guard_arm_info<'tcx>(
                 if exhaustive {
                     targets.iter().map(|(_, t)| t).collect()
                 } else {
-                    term.successors().collect()
+                    crate::facts::graph::View::RuntimeNormal.successors(body, bb)
                 }
             }
-            _ => term.successors().collect(),
+            _ => crate::facts::graph::View::RuntimeNormal.successors(body, bb),
         };
         raw.into_iter().filter(|&succ| {
             !body.basic_blocks[succ].is_cleanup
@@ -2964,6 +2954,9 @@ pub(crate) fn single_body<'tcx>(
         selection: crate::facts::selection::Selection::collect(tcx, body),
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
+        named_shared_returns:if crate::text_oracle::v2::enabled(){
+            crate::facts::semantics::named_shared_returns(tcx,body)
+        }else{BTreeSet::new()},
         metadata_copies,
         shared_ref_slots: {
             use crate::facts::EndProjection;
@@ -3175,7 +3168,7 @@ pub(crate) fn single_body<'tcx>(
         // dot. Only exclusive entry edges can identify it there.
         committed: facts.switches.iter().filter_map(|s| {
             let target = s.edge.successor;
-            let preds = &body.basic_blocks.predecessors()[target];
+            let preds = crate::facts::graph::incoming(body, target);
             (preds.len() == 1 && preds[0] == s.edge.switch.block)
                 .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
         }).collect(),
@@ -3375,7 +3368,7 @@ pub(crate) fn single_body<'tcx>(
         local_call_args: local_call_args(body),
         static_statements: static_statements(tcx, body),
         manual_drops: manual_drops(tcx, body).into_iter().chain(op_assign_index_writes(tcx, body)).collect(),
-        never_drops: never_drops(tcx, body, &model),
+        never_drops: never_drops(tcx, body, &model, facts),
         returned_paths: facts.value_flow.returned_paths().into_iter().map(|(at, path)| {
             let resource = (at.statement_index == body[at.block].statements.len()).then(|| match &body[at.block].terminator().kind {
                 rustc_middle::mir::TerminatorKind::Call { destination, .. } =>
@@ -3473,7 +3466,7 @@ pub(crate) fn single_body<'tcx>(
             loop {
                 let more: Vec<_> = blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && !returns.contains(bb)
                     && (matches!(data.terminator().kind, TerminatorKind::Return)
-                        || data.terminator().successors().any(|s| !blocks[s].is_cleanup && returns.contains(&s)))).map(|(bb, _)| bb).collect();
+                        || crate::facts::graph::borrow_edges(data.terminator()).any(|s| !blocks[s].is_cleanup && returns.contains(&s)))).map(|(bb, _)| bb).collect();
                 if more.is_empty() { break; }
                 returns.extend(more);
             }
@@ -4321,11 +4314,11 @@ impl MarkIdentity {
 }
 
 /// S5d: a stroke's contract handle (`contract::MarkHandle::Stroke`) as a
-/// ready `data-rv-mark` attribute; nothing outside contract mode.
+/// ready `data-rv-mark` attribute for contract recording and V2 binding.
 #[allow(clippy::too_many_arguments)]
 fn stroke_mark(recording: bool, body: u32, hash: u64, lane: &Leg, row: usize, end: usize, state: Option<&Permission>, inactive: Option<&str>) -> String {
     let mut attrs = String::new();
-    if recording {
+    if recording || crate::text_oracle::v2::enabled() {
         attrs.push_str(&rv_attrs::identity_attrs(&[("mark", contract::MarkHandle::Stroke { body, hash, leg: lane.clone(), row, end,
             state: state.cloned(), inactive: inactive.map(str::to_owned) }.token())]));
     }
@@ -4593,7 +4586,7 @@ fn merge_single_dot_lines(
             "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only."
         }));
     }
-    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess(_));
+    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::LetElseSuccess(_));
     let push_notes = |stmts: &mut Vec<Statement>, filter: bool| {
         for note in notes.iter().filter(|n| qualifies(n) == filter) {
             // (S5: a note of the dot's own, `DotNote::Other`, states the dot's effects.)
@@ -4610,7 +4603,7 @@ fn merge_single_dot_lines(
 }
 
 fn has_value(p: &Permission) -> bool {
-    matches!(p.init, "own" | "maybe" | "partly") && p.reference_live != Some(false)
+    p.init.has_value() && p.reference_live != Some(false)
 }
 
 /// A sentence continued after a leading clause ("On an outgoing branch,
@@ -6200,24 +6193,6 @@ fn transfer_title_meta(
         }
         None => base_text,
     };
-    // (D46.2: past a call that never returns, `NeverReturning`, the
-    // transport never happens; the borrow checker still checks it.)
-    if body.model.never_returning.cuts_transfer(transfer) {
-        let text = match transfer.how {
-            "receipt" | "return" if !body.model.never_returning.after.contains(&transfer.at.block) =>
-                format!("{destination} would receive {source} here, but the call never returns"),
-            how => {
-                let text = match how {
-                    "move" => format!("{source} would be moved to {destination} here"),
-                    "copy" => format!("{source} would be copied to {destination} here"),
-                    "shared" | "mut" => format!("{destination} would receive a {} reference to {source} here", if how == "mut" { "mutable" } else { "shared" }),
-                    _ => format!("If this code ran, {}", lower_first(&base_text)),
-                };
-                format!("{text}, but this code never runs; the borrow checker still checks it as if it could run")
-            }
-        };
-        return (text, LineMeta::default());
-    }
     let mut meta = LineMeta::default();
     if let (Some(reg), Some(from), Some(place)) = (&body.claims, &transfer.proof.source, &transfer.proof.store) {
         if transfer.source_side && !transfer.alternative && matches!(transfer.how, "copy" | "move")
@@ -7447,7 +7422,7 @@ fn stroke_permission(body: &SingleBody, table: &StateTable, place: &crate::facts
 }
 
 fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
-    if p.init == "maybe" {
+    if p.init == crate::facts::table::Init::Maybe {
         State::FullPrivilege { s: LineState::Uninit }
     } else if p.mutable {
         State::RevokedPrivilege
@@ -7898,7 +7873,7 @@ pub(super) fn stroke_cell<'a>(
     // 2b. A maybe run the lane plan starts at a merge (`merge`): its state
     //     is the merged cell at the drawn leg's next point, after `row`,
     //     which says why the value may be missing.
-    if let Some(source) = source.filter(|_| state.init == "maybe") {
+    if let Some(source) = source.filter(|_| state.init == crate::facts::table::Init::Maybe) {
         let next = place.cell_after.iter().filter(|((l, r), _)| l == source && *r > row).min_by_key(|((_, r), _)| *r)
             .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
         if next.is_some() { return next; }
@@ -7974,7 +7949,7 @@ fn connector_title(
     body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel,
     rap: &ResourceAccessPoint, lane: &Leg, rows: std::ops::Range<usize>, state: &Permission, entering: bool,
 ) -> String {
-    if state.shared && !state.mutable && state.init == "own" && !state.partial && !rap.is_ref() {
+    if state.shared && !state.mutable && state.init == crate::facts::table::Init::Own && !state.partial && !rap.is_ref() {
         let entry = entering.then(|| arm_entry_cell(body, table, place, lane)).flatten();
         let ended = entry.map_or_else(|| {
             let StrokeCells { cells, dead, live, .. } = stroke_cells(body, table, place, lane, rows, state, entering);
@@ -7994,16 +7969,16 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
     use crate::svg_generator::hover_messages as hm;
     let name = rap.name();
     let n = styled_name_html(name);
-    if p.init == "moved" {
+    if p.init == crate::facts::table::Init::Moved {
         return hm::state_value_moved(name, rap.is_mut());
     }
-    if p.init == "unassigned" {
+    if p.init == crate::facts::table::Init::Unassigned {
         return hm::state_uninitialized(name);
     }
-    if p.init == "maybe" {
+    if p.init == crate::facts::table::Init::Maybe {
         return hm::state_maybe(name, None);
     }
-    if p.partial || p.init == "partly" {
+    if p.partial || p.init == crate::facts::table::Init::Partly {
         return format!("Part of {n} was moved out, so {n} can't be used as a whole");
     }
     if p.mutable {
@@ -8526,7 +8501,7 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
         };
         lanes.iter().any(|l| p.cell_after.range((l.clone(), 0)..=(l.clone(), until)).next_back()
             .and_then(|(_, cref)| resolve_cell(table, body.function, column, *cref)).and_then(|o| o.cell.ok())
-            .is_some_and(|c| matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly | crate::facts::table::Init::Maybe)))
+            .is_some_and(|c| c.init.has_value()))
     };
     // (A `let` still being finished holds it in the value it's preparing.)
     if place.is_some_and(|p| staged_on_leg(p, lane, row)) {
@@ -8935,7 +8910,7 @@ fn staged_at(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
 /// txfix29 C019: `place` has a value on no lane on `row` and gets one on a
 /// later row: a binding whose `let` hasn't finished (or not started).
 pub(super) fn unbound_yet(place: &crate::facts::draw_model::PlaceModel, row: usize) -> bool {
-    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::draw_model::Permission>| matches!(iv.state.init, "own" | "maybe" | "partly");
+    let valued = |iv: &&crate::facts::draw_model::Interval<crate::facts::draw_model::Permission>| iv.state.init.has_value();
     !place.legs.values().flatten().filter(valued).any(|iv| iv.from <= row && row <= iv.to)
         && place.legs.values().flatten().filter(valued).any(|iv| iv.from > row)
 }
@@ -9885,8 +9860,8 @@ fn entry_keeps_value(body: &SingleBody, table: &StateTable, place: &crate::facts
 /// where the stroke runs on from that join with no effect of the place in
 /// between. The stroke's text and the contract's OWN.C3 both read it.
 pub(super) fn join_why(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint,
-    row: usize, state: &Permission) -> Option<&'static str> {
-    if state.init != "maybe" || rap.is_ref() { return None; }
+    row: usize, state: &Permission) -> Option<EmptyCause> {
+    if state.init != crate::facts::table::Init::Maybe || rap.is_ref() { return None; }
     let join = place.boundaries.iter().filter(|b| b.row <= row && (b.structure == "join" || b.merge)).max_by_key(|b| b.row)?;
     // (Nothing of the place's own happens between the join and the stroke.)
     let join_pos = body.model.boundary_pos(join);
@@ -9906,7 +9881,7 @@ pub(super) fn join_why(body: &SingleBody, table: &StateTable, place: &crate::fac
                 (Some(head), Some(pos)) => body.model.exec_order.in_loop(head.block, pos),
                 _ => o.row >= lp.head && o.row <= lp.end,
             });
-        if moves { return Some("moved"); }
+        if moves { return Some(EmptyCause::Moved); }
         // (Entered without one: what last left it empty above the loop, a
         // move, or no assignment at all.)
         let above = place.boundaries.iter().filter(|o| o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Init))
@@ -9916,9 +9891,9 @@ pub(super) fn join_why(body: &SingleBody, table: &StateTable, place: &crate::fac
                 })
             .max_by_key(|o| (body.model.boundary_pos(o).map(|p| body.model.exec_order.key(p)), o.row));
         return match above {
-            Some(o) if o.effects.contains(&Fx::Move) => Some("moved"),
+            Some(o) if o.effects.contains(&Fx::Move) => Some(EmptyCause::Moved),
             Some(_) => None,
-            None => Some("unassigned"),
+            None => Some(EmptyCause::Unassigned),
         };
     }
     join.merge_cause.or_else(|| {
@@ -10146,9 +10121,9 @@ fn explain_vague(
     }
     let vague = crate::svg_generator::hover_messages::state_maybe(rap.name(), None);
     if !title.contains(&vague) { return title; }
-    let cause = join_why(body, table, place, rap, row, state).filter(|c| matches!(*c, "moved" | "unassigned"))
+    let cause = join_why(body, table, place, rap, row, state).filter(|c| matches!(*c, EmptyCause::Moved | EmptyCause::Unassigned))
         .or_else(|| stroke_maybe_cause(body, table, place, rap, leg, row, through, state))
-        .filter(|c| matches!(*c, "moved" | "unassigned"));
+        .filter(|c| matches!(*c, EmptyCause::Moved | EmptyCause::Unassigned));
     match cause {
         Some(cause) => title.replacen(&vague, &crate::svg_generator::hover_messages::state_maybe(rap.name(), Some(cause)), 1),
         None => title,
@@ -10168,15 +10143,15 @@ fn stroke_maybe_cause(
     row: usize,
     through: usize,
     state: &Permission,
-) -> Option<&'static str> {
-    if state.init != "maybe" || rap.is_ref() { return None; }
+) -> Option<EmptyCause> {
+    if state.init != crate::facts::table::Init::Maybe || rap.is_ref() { return None; }
     let col = place_column(body, place);
     // (A place initialized where it is declared becomes uninitialized only
     // by a move: a maybe state of one is "may have been moved out".)
     let declared_init = || {
         let first = place.boundaries.iter().filter(|b| b.leg.is_empty()).min_by_key(|b| b.row)?;
         let c = place.cell_after.get(&(Leg::default(), first.row)).and_then(|cref| resolve_cell(table, body.function, col, *cref))?.cell.ok()?;
-        matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly).then_some("moved")
+        c.init.definitely_present().then_some(EmptyCause::Moved)
     };
     let obs = (row..=through.max(row)).find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
         .and_then(|cref| resolve_cell(table, body.function, col, *cref)));
@@ -10184,7 +10159,7 @@ fn stroke_maybe_cause(
     cell.cause.or_else(|| table.cell(body.function, &cell.place, row, row)
         .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause))
         // (Else a move the cell itself records on its way here, `Why::Moved`.)
-        .or_else(|| cell.why.iter().any(|w| matches!(w, crate::facts::table::Why::Moved { .. })).then_some("moved"))
+        .or_else(|| cell.why.iter().any(|w| matches!(w, crate::facts::table::Why::Moved { .. })).then_some(EmptyCause::Moved))
         .or_else(declared_init)
 }
 
@@ -10582,16 +10557,12 @@ fn stroke_title_inner(
         // writes through it to what it points to, never to the binding.)
         format!("{n} is uniquely borrowed by the closure, which can write through {n} to what it points to ({n} itself can't be changed); other code cannot use {n} while this borrow is live")
     } else if let Some(obs) = obs {
-        let unreached = vd
-            .approx_notes
-            .iter()
-            .any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash()));
         let captures = table.closure_captures(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).unwrap_or(0);
         let cell_opt = obs.cell.ok();
         let fallback = |st: &State, _with_row: bool| {
             titles::model_owner_fallback_title(rap, st, captures, cell_opt)
         };
-        let mut side = SideFacts::for_model(unreached, &fallback);
+        let mut side = SideFacts::for_model(&fallback);
         side.in_arm = !leg.0.is_empty();
         side.installing = place
             .boundaries
@@ -10707,7 +10678,7 @@ fn stroke_title_inner(
                 .flatten()
         })
         .unwrap_or_else(|| fallback_permission_title(rap, state))
-    } else if state.init == "maybe" && !rap.is_ref() {
+    } else if state.init == crate::facts::table::Init::Maybe && !rap.is_ref() {
         // (OWN.C3, mf7: a stroke with no cell of its own, a connector into
         // or out of an arm, says why the place may hold nothing, from the
         // first cell its leg observes over its rows.)
@@ -10748,11 +10719,11 @@ fn stroke_title_inner(
     // path that runs moved the place, only borrow checking counting one
     // that didn't, says so. A merged entry's edges outrank a single
     // pre-merge observation on the same row.)
-    if state.init == "maybe" && !rap.is_ref() && !entry_maybe && !title.contains("borrow checker") {
+    if state.init == crate::facts::table::Init::Maybe && !rap.is_ref() && !entry_maybe && !title.contains("borrow checker") {
         let col = place_column(body, place);
         let checked = (row..=through.max(row)).find_map(|r| place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|cref| resolve_cell(table, body.function, col, *cref)))
-            .and_then(|o| o.cell.ok()).is_some_and(|c| c.borrowck_maybe && matches!(c.init, crate::facts::table::Init::Maybe | crate::facts::table::Init::Moved) && c.cause != Some("unassigned"));
+            .and_then(|o| o.cell.ok()).is_some_and(|c| c.borrowck_maybe && matches!(c.init, crate::facts::table::Init::Maybe | crate::facts::table::Init::Moved) && c.cause != Some(EmptyCause::Unassigned));
         if checked {
             let n = styled_name_html(rap.name());
             title = format!("{n} was moved out, so it can't be used here");
@@ -10767,19 +10738,19 @@ fn stroke_title_inner(
                 // irrefutable `if let`'s else edge, leaves it unassigned:
                 // never "hasn't been assigned on every path", which is false
                 // for what runs, and no "every path that reaches this point".)
-                let unassigned = crate::svg_generator::hover_messages::state_maybe(rap.name(), Some("unassigned"));
+                let unassigned = crate::svg_generator::hover_messages::state_maybe(rap.name(), Some(EmptyCause::Unassigned));
                 let imaginary = crate::svg_generator::hover_messages::state_imaginary_unassigned(rap.name());
-                if state.init == "maybe" && !rap.is_ref() && title.contains(&unassigned) {
+                if state.init == crate::facts::table::Init::Maybe && !rap.is_ref() && title.contains(&unassigned) {
                     title = title.replacen(&unassigned, &imaginary, 1);
                     continue;
                 }
                 // (agg5: the cell's own title says it already, #995's
                 // `assigned_on_running_paths`.)
-                if state.init == "maybe" && !rap.is_ref() && title.contains(&imaginary) { continue; }
+                if state.init == crate::facts::table::Init::Maybe && !rap.is_ref() && title.contains(&imaginary) { continue; }
                 // (A stroke whose checked state isn't own, the borrow
                 // checker's merge with a path that never runs: that path
                 // doesn't leave the place initialized.)
-                for part in join_reason_parts(rap.name(), jc, state.init == "own") {
+                for part in join_reason_parts(rap.name(), jc, state.init == crate::facts::table::Init::Own) {
                     if seen_join_reasons.insert(part.clone()) {
                         let sep = if title.trim_end().ends_with('.') { " " } else { ". " };
                         title.push_str(sep);
@@ -10791,14 +10762,14 @@ fn stroke_title_inner(
     }
     // OWN.C5: what a closure it owns captured, and how (rustc's capture
     // analysis), not only how many values it holds.
-    if rap.is_closure() && state.init == "own" && !state.partial {
+    if rap.is_closure() && state.init == crate::facts::table::Init::Own && !state.partial {
         let list = table.closure_capture_list(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed);
         if !list.is_empty() {
             let items: Vec<Option<String>> = list.iter().map(|(place, how)| Some(format!("{} {how}", styled_name_html(place)))).collect();
             title.push_str(&format!(". The closure captures {}", crate::svg_generator::hover_messages::place_list(&items, "and")));
         }
     }
-    if !rap.is_ref() && state.init == "own" && !state.partial {
+    if !rap.is_ref() && state.init == crate::facts::table::Init::Own && !state.partial {
         if let Some(contents) = stored_reference_title(body, table, place, leg, row, rows.end) {
             // (bkfix 9: the contents named, the hedge that they aren't goes.)
             title = title.replace(titles::REFERENCES_UNKNOWN, "");
@@ -10853,7 +10824,7 @@ fn stroke_title_inner(
     } else { title };
     // (txfix15 C044: what it refers to was moved out since: the reference
     // is still there, but reading it would be an error.)
-    let title = match reference_targets_moved(body, table, place, leg, row).filter(|_| rap.is_ref() && state.init == "own") {
+    let title = match reference_targets_moved(body, table, place, leg, row).filter(|_| rap.is_ref() && state.init == crate::facts::table::Init::Own) {
         Some(names) => format!("{} still holds a {} reference to {}, but {} {} been moved out since, so this reference can't be used",
             styled_name_html(rap.name()), if rap.is_mutref() { "mutable" } else { "shared" }, names.join(" or "),
             crate::svg_generator::hover_messages::place_list(&names.iter().cloned().map(Some).collect::<Vec<_>>(), "and"),
@@ -11054,7 +11025,6 @@ struct SingleDot {
     metas: Vec<LineMeta>,
     drop: bool,
     notes: Vec<titles::DotNote>,
-    never_initialized: bool,
     /// Its row is in a region that never runs (N2): it describes the
     /// checked path only.
     dead: bool,
@@ -11365,7 +11335,7 @@ fn never_kind_text(call: &str, kind: crate::facts::Divergence, n: &str, held: Op
 }
 
 /// agg4 (NEVER-FN): `SingleBody::never_drops`.
-fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, model: &BodyModel) -> Vec<(usize, String, String)> {
+fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, model: &BodyModel, facts: &crate::facts::BodyFacts) -> Vec<(usize, String, String)> {
     let running = crate::facts::draw_model::running_blocks(tcx, body);
     let mut out: Vec<(usize, String, String)> = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb)) {
@@ -11382,10 +11352,9 @@ fn never_drops<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let line = tcx.row_of(data.terminator().source_info.span.source_callsite()).0;
         // (By MIR's scope at the call, not its unwind drop records: a call
         // that can't unwind, `loop {}`, has none, `scope_call_can_unwind`.)
-        for (place, whole) in crate::facts::scope_at_call(tcx, body, at) {
-            let mine = crate::facts::schema::PlaceId::new(tcx, place);
-            let Some(column) = model.place_at(&mine).map(|p| p.name.clone()) else { continue };
-            let text = never_kind_text(&call, kind, &styled_name_html(&column), Some(("resource", whole)));
+        for (mine, whole) in facts.diverging_scope.get(&at).into_iter().flatten() {
+            let Some(column) = model.place_at(mine).map(|p| p.name.clone()) else { continue };
+            let text = never_kind_text(&call, kind, &styled_name_html(&column), Some(("resource", *whole)));
             if !out.iter().any(|(_, c, t)| *c == column && *t == text) { out.push((line, column, text)); }
         }
     }
@@ -11550,9 +11519,6 @@ impl titles::ApproxDot for SingleDot {
         if !self.notes.contains(&note) {
             self.notes.push(note);
         }
-    }
-    fn mark_never_initialized(&mut self) {
-        self.never_initialized = true;
     }
 }
 
@@ -12436,7 +12402,7 @@ impl<'a> Ctx<'a> {
         // partly moved one, `break l.name`.)
         let at_row = || ivs.iter().filter(|iv| iv.from == b.row);
         let Some(after) = at_row().filter(|iv| breaks_here && iv.state.partial && has_value(&iv.state)).last().or_else(|| at_row().last()).or_else(|| further.then_some(before).filter(|iv| iv.to > b.row)) else { return Vec::new() };
-        if !(before.state.init == "own" && !before.state.partial || further) || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
+        if !(before.state.init == crate::facts::table::Init::Own && !before.state.partial || further) || !after.state.partial || !has_value(&after.state) { return Vec::new(); }
         // (r57k4 C302: an arm's leg whose first interval, on the row the
         // arm forks, is the state before that row's move (`if let P { a:
         // ref r, b } = *bq`, the pattern moving `bq.b`): the leg it forks
@@ -13110,7 +13076,7 @@ impl<'a> Ctx<'a> {
             let cell = &jc.cell;
             // At a replacement join, the incoming state describes the old
             // value only. The same mark also reports the subsequent store.
-            if cell.init == Init::Maybe && cell.cause == Some("moved")
+            if cell.init == Init::Maybe && cell.cause == Some(EmptyCause::Moved)
                 && branch.and_then(|id| self.body.model.branch_joins.get(&crate::facts::draw_model::branch_key(id)))
                     .is_some_and(|&at| self.place.boundaries.iter().any(|b| b.row == row && b.reassigned_value
                         && b.effects.contains(&Fx::Init) && self.body.model.boundary_pos(b).is_some_and(|p|
@@ -13160,9 +13126,9 @@ impl<'a> Ctx<'a> {
                     text.push_str(". The reference is no longer used here; its slot is still initialized");
                 }
                 text
-            } else if !self.rap.is_ref() && cell.init == Init::Maybe && cell.cause == Some("moved")
+            } else if !self.rap.is_ref() && cell.init == Init::Maybe && cell.cause == Some(EmptyCause::Moved)
                 && before.is_some_and(has_value)
-                && !self.place.legs.values().flatten().any(|iv| iv.from == row && iv.to > row && iv.state.init == "own")
+                && !self.place.legs.values().flatten().any(|iv| iv.from == row && iv.to > row && iv.state.init == crate::facts::table::Init::Own)
             {
                 // (mf7, Join R2: why the paths differ, from the join's own
                 // changes. A move in the conditional's test or scrutinee
@@ -13217,7 +13183,7 @@ impl<'a> Ctx<'a> {
                     hm::event_dot_branch_merge_move_on_paths(name, (!self.rap.drops_nothing() && !nothing_after).then(|| noun(self.rap)), self.rap.is_mut(), &self.rap.drop_note(), None, Some(&cell),
                         change.moved, change.moves_on_all_paths, whole_moved.as_deref())
                 }
-            } else if cell.init == Init::Maybe && cell.cause == Some("unassigned") && jc.runtime_init == Some(Init::Own)
+            } else if cell.init == Init::Maybe && cell.cause == Some(EmptyCause::Unassigned) && jc.runtime_init == Some(Init::Own)
                 && !self.rap.is_ref() && !titles::has_partial_move(cell) {
                 // (txfix16: as the strokes say it, lfM R2: every path that
                 // runs reaches the join assigned, only the borrow checker's
@@ -13410,7 +13376,7 @@ impl<'a> Ctx<'a> {
         // also states the drop this row runs: "unassigned here" beside "is
         // dropped here" says both of one moment. Say which paths still hold
         // it up to the drop here, then the state after it.)
-        let unassigned = cell.map(|c| c.init == Init::Unassigned).unwrap_or_else(|| merged.as_ref().is_some_and(|m| m.init == "unassigned"));
+        let unassigned = cell.map(|c| c.init == Init::Unassigned).unwrap_or_else(|| merged.as_ref().is_some_and(|m| m.init == crate::facts::table::Init::Unassigned));
         let drops_here = self.place.boundaries.iter().any(|o| o.row == b.row && (o.leg == b.leg || b.leg.starts_with(&o.leg) || o.leg.starts_with(&b.leg))
             && o.effects.iter().any(|e| matches!(e, Fx::TempDrop | Fx::Drop)));
         let breaks_arrive = b.looped_exit.is_some_and(|lp| lp.own_break)
@@ -13432,16 +13398,16 @@ impl<'a> Ctx<'a> {
             (None, Some(m)) => match (m.init, m.partial) {
                 // (Without the target's cell the cause, a move or a skipped
                 // assignment, isn't known: the hedged sentence.)
-                ("maybe", _) => { let _ = before; hm::state_maybe(name, b.merge_cause) }
-                ("own", false) if b.imaginary && (m.shared || m.mutable) => format!(
+                (crate::facts::table::Init::Maybe, _) => { let _ = before; hm::state_maybe(name, b.merge_cause) }
+                (crate::facts::table::Init::Own, false) if b.imaginary && (m.shared || m.mutable) => format!(
                     "As the borrow checker sees it, {n} may still be {} borrowed here: it also checks a way into this arm through an earlier arm's guard",
                     if m.mutable { "mutably" } else { "immutably" }),
-                ("own", false) if b.entry && (m.shared || m.mutable) => format!(
+                (crate::facts::table::Init::Own, false) if b.entry && (m.shared || m.mutable) => format!(
                     "On at least one of the paths into this branch, {n} is still {} borrowed, so the borrow checker treats {n} as borrowed here",
                     if m.mutable { "mutably" } else { "immutably" }),
-                ("own", false) => format!("On every path that reaches this point, {n} holds its {res}"),
-                ("moved", _) => format!("{n}'s value was moved out on every path that reaches this point"),
-                ("unassigned", _) => format!("The borrow checker considers {n} unassigned here; it cannot be used here"),
+                (crate::facts::table::Init::Own, false) => format!("On every path that reaches this point, {n} holds its {res}"),
+                (crate::facts::table::Init::Moved, _) => format!("{n}'s value was moved out on every path that reaches this point"),
+                (crate::facts::table::Init::Unassigned, _) => format!("The borrow checker considers {n} unassigned here; it cannot be used here"),
                 _ => format!("Part of {n} may have been moved out on a path that reaches this point, so {n} can't be used as a whole"),
             },
             // (Nothing goes on from it: no state to state, and no reason.)
@@ -14036,18 +14002,6 @@ pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -
     }).collect()
 }
 
-/// The columns of bindings that never get a value because every write of
-/// them lies past a call that never returns (`never_initialized`): they
-/// have no line and no mark, so no column; their rows' marks say why.
-pub(super) fn hidden_columns(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeSet<u64> {
-    vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
-        let start = vd.fn_source_lines.get(&hash)?;
-        let body = bodies.iter().find(|b| b.function.body == start.body)?;
-        if !vd.column_places.get(&hash)?.iter().any(|p| body.model.never_initialized.contains_key(p)) { return None; }
-        let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
-        place.observations.values().flatten().all(|o| o.state.as_ref().is_none_or(|p| !p.has_value())).then_some(hash)
-    }).collect()
-}
 
 /// The model's drawn arrows and dot positions from a side-effect-free pre-pass,
 /// used by `timeline_panel::plan_arrow_stack_rows` to compute exact blank-row
@@ -14508,11 +14462,7 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
         let mut work = from.to_vec();
         while let Some(b) = work.pop() {
             if body[b].is_cleanup || !seen.insert(b) { continue; }
-            match body[b].terminator().kind {
-                rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. }
-                | rustc_middle::mir::TerminatorKind::FalseUnwind { real_target, .. } => work.push(real_target),
-                ref kind => work.extend(kind.successors()),
-            }
+            work.extend(crate::facts::graph::View::RuntimeNormal.successors(body, b));
         }
         seen
     };
@@ -14801,9 +14751,9 @@ mod tests {
     #[test]
     fn only_values_in_use_are_stroked() {
         let p = |init, live| Permission { init, partial: false, shared: false, mutable: false, reference_live: live, reserved: false };
-        assert!(has_value(&p("own", None)));
-        assert!(has_value(&p("maybe", None)));
-        assert!(!has_value(&p("moved", None)));
-        assert!(!has_value(&p("own", Some(false))));
+        assert!(has_value(&p(crate::facts::table::Init::Own, None)));
+        assert!(has_value(&p(crate::facts::table::Init::Maybe, None)));
+        assert!(!has_value(&p(crate::facts::table::Init::Moved, None)));
+        assert!(!has_value(&p(crate::facts::table::Init::Own, Some(false))));
     }
 }

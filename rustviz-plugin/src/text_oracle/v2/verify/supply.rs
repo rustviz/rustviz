@@ -101,11 +101,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             definitions,
         })
     }
-    pub(super) fn supply(&self, result: &mut Proven) {
+    pub(super) fn supply(&self, result: &mut Proven, deferred:&mut Vec<(Location,Stored)>) {
         let Fact::Store {
             dest,
             origin,
-            stored,
+            stored: _,
             iterator: false,
         } = &mut result.fact
         else {
@@ -118,6 +118,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let Some(input) = self.supplied_value(at, dest, origin) else {
             return;
         };
+        // A dedicated field handoff is more specific. Let it be
+        // proved first and avoid saying the same thing twice.
+        if matches!(input.source,Supply::Payload{pair:Some(_),..}){
+            deferred.push((at,input));
+            return;
+        }
+        Self::install_input(result,at,input);
+    }
+    fn install_input(result:&mut Proven, at:Location, input:Stored) {
+        let Fact::Store{stored,..}=&mut result.fact else{return};
         result.route = input
             .definitions
             .iter()
@@ -129,6 +139,21 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .evidence
             .push_str(&format!("; store input {input:?}"));
         *stored = Some(Box::new(input));
+    }
+
+    pub(super) fn pair_stores(&self, out:&mut [Proven], pending:Vec<(Location,Stored)>){
+        for (at,input) in pending{
+            let Some((dst,_))=self.assignment(at) else{continue};
+            let id=PlaceId::new(self.tcx,*dst);
+            if out.iter().any(|p|matches!(&p.fact,Fact::Handoff{delivery:d} if d.read==at &&
+                    d.input.as_ref()==Some(&input.input) &&
+                    matches!(&d.destination,Recipient::Binding{dest,..} if dest.id==id))){continue}
+            if let Some(result)=out.iter_mut().find(|p|
+                    matches!(&p.domain.witness,MarkWitness::Point(Cut::At(x)) if *x==at) &&
+                    matches!(&p.fact,Fact::Store{dest,stored:None,origin:None,..} if dest.id==id)){
+                Self::install_input(result,at,input)
+            }
+        }
     }
 }
 
@@ -210,9 +235,28 @@ impl<'tcx> Compiler<'_, 'tcx> {
             definitions.push(call);
             return Some(Supply::Selection(Box::new(proof)));
         }
-        let [ProjectionElem::Downcast(_, v), ProjectionElem::Field(field, _)] = &p.projection[..]
+        let [ProjectionElem::Downcast(_, v), ProjectionElem::Field(field, payload), rest @ ..] = &p.projection[..]
         else {
             return None;
+        };
+        // For (i, &item) in an iterator of pairs, the second
+        // binding copies the pointee, not the reference itself.
+        let outer=Place{local:p.local,projection:self.tcx.mk_place_elems(&p.projection[..2])};
+        let pair=if rest.is_empty(){None}else{
+            let ty::Tuple(fields)=payload.kind() else{return None};
+            let [ProjectionElem::Field(i,t),more @ ..]=rest else{return None};
+            // A projection carries its own fresh region variables.
+            // Require the same types modulo regions and retain the
+            // exact operand. This is not a reference-lifetime claim.
+            if fields.len()!=2 || self.tcx.erase_and_anonymize_regions(*fields.get(i.index())?)!=
+                self.tcx.erase_and_anonymize_regions(*t) || read!=at ||
+               !matches!(self.assignment(at)?,(_,Rvalue::Use(Operand::Copy(q))) if *q==p){return None}
+            let deref=match more{
+                []=>false,
+                [ProjectionElem::Deref] if matches!(t.kind(),ty::Ref(_,_,m) if !m.is_mut())=>true,
+                _=>return None,
+            };
+            Some((i.index(),deref))
         };
         let ty = self.mir.local_decls[p.local].ty;
         let adt = ty.ty_adt_def()?;
@@ -256,6 +300,15 @@ impl<'tcx> Compiler<'_, 'tcx> {
             {
                 match &s.kind {
                     StatementKind::Assign(_) if cursor == test => (),
+                    // An earlier sibling Copy into a fresh binding
+                    // cannot modify the iterator payload or its tag.
+                    StatementKind::Assign(a) if pair.is_some() && a.0.as_local().is_some_and(|l|
+                        l!=p.local && l!=tag && self.mir.local_decls[l].is_user_variable()
+                        && !self.exposed.contains(&l) && self.definitions.get(&l).is_some_and(|ds|ds.as_slice()==[cursor]))
+                        && matches!(a.1,Rvalue::Use(Operand::Copy(q)) if q.local==p.local &&
+                            matches!(q.projection[..], [ProjectionElem::Downcast(_,tag),ProjectionElem::Field(x,_),
+                                ProjectionElem::Field(y,_)] if tag==*v && x==*field &&
+                                pair.is_some_and(|(which,_)|y.index()!=which)))=>(),
                     StatementKind::Nop
                     | StatementKind::PlaceMention(_)
                     | StatementKind::FakeRead(..) => (),
@@ -292,7 +345,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     ..
                 })
             );
-        let iterator = self.item(read, p).is_some();
+        let iterator = self.item(read, outer).is_some();
+        if pair.is_some() && (!iterator || question){return None}
         if !question && !iterator && self.mir.source_info(call).span.from_expansion() {
             return None;
         }
@@ -305,6 +359,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         definitions.push(call);
         Some(Supply::Payload {
             selected,
+            pair,
             variant,
             callee,
             question,

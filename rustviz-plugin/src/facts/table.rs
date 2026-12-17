@@ -8,6 +8,7 @@
 //! by the first row of the leg it draws, since rows above a leg's start
 //! may belong to another arm.
 
+use crate::facts::availability::EmptyCause;
 use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
 use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
@@ -25,34 +26,8 @@ pub struct FunctionStart {
     pub line: usize,
 }
 
-/// A column's value on a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Init {
-    Own,
-    Moved,
-    /// Moved or unassigned on some paths only.
-    Maybe,
-    /// Some fields moved out (`parts` says which).
-    Partly,
-    Unassigned,
-}
-
-impl Init {
-    pub(crate) fn has_value(self) -> bool {
-        matches!(self, Init::Own | Init::Partly | Init::Maybe)
-    }
-
-    pub(super) fn parse(s: &str) -> Option<Init> {
-        Some(match s {
-            "own" => Init::Own,
-            "moved" => Init::Moved,
-            "maybe" => Init::Maybe,
-            "partly" => Init::Partly,
-            "unassigned" => Init::Unassigned,
-            _ => return None,
-        })
-    }
-}
+pub use super::availability::Init;
+use super::availability::Availability;
 
 /// Why a cell differs from the row above (the row's own events about the
 /// column).
@@ -110,7 +85,7 @@ pub struct Cell {
     /// Lenders tracked through each current holder, on this same boundary.
     pub holder_sources: BTreeMap<PlaceId, BTreeSet<usize>>,
     /// For `Maybe`: "moved", "unassigned" or "imaginary".
-    pub cause: Option<&'static str>,
+    pub cause: Option<EmptyCause>,
     pub mixed_init: Option<MixedInit>,
     /// The loans its value keeps borrowed here, as the borrow checker
     /// counts them (by loan id; `State.holds`): none for a reference no
@@ -1020,7 +995,7 @@ impl StateTable {
             // Paths on which a block-local was never in scope can meet at
             // its StorageDead. Inside its scope the binding has its own state.
             if (definitely_dropped && here.init == Init::Own) || here.why.iter().any(|w| matches!(w, Why::Assigned { .. }))
-                || (cell.cause == Some("unassigned") && !boundary.cells.contains_key(column)) {
+                || (cell.cause == Some(EmptyCause::Unassigned) && !boundary.cells.contains_key(column)) {
                 return Some(here);
             }
             // Loans are read where the row's own path leaves it: the next
@@ -1341,11 +1316,11 @@ impl StateTable {
 fn cells_of(st: &State) -> Cells {
     let mut cells = Cells::new();
     for (col, s) in &st.state {
-        let Some(init) = Init::parse(s) else { continue };
+        let init = *s;
         let Some(place) = st.places.get(col) else { continue };
         let lent = st.lent.get(col).cloned().unwrap_or_default();
         let parts = st.parts.get(col).cloned();
-        let may = init == Init::Maybe || parts.as_ref().is_some_and(|p| !p.maybe.is_empty());
+        let may = st.availability(col)==Some(Availability::Conditional) || parts.as_ref().is_some_and(|p| !p.maybe.is_empty());
         cells.insert(
             place.clone(),
             Cell {
@@ -1589,7 +1564,7 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
             let change = join.changes.get(name).copied().unwrap_or_default();
             let shared_ref_unchanged = cell.local.and_then(|local| join.unchanged_shared_refs.get(&local).copied());
             let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
-                .map(|edge| edge.state.get(name).and_then(|state| Init::parse(state)))).flatten();
+                .map(|edge| edge.state.get(name).copied())).flatten();
             let leaving_moves = join.diverging.iter().filter(|edge| edge.moved.contains(name)).map(|edge| edge.returns).collect();
             Some((place, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, shared_ref_unchanged, runtime_init }))
         }).collect();
@@ -1604,10 +1579,10 @@ pub(super) mod tests {
     use super::*;
     use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, Row, State};
 
-    fn state(cols: &[(&str, &'static str)], lent: &[(&str, usize, LentKind)]) -> State {
+    fn state(cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)]) -> State {
         let mut after = State::default();
         for (c, s) in cols {
-            after.state.insert(c.to_string(), s);
+            after.state.insert(c.to_string(), *s);
             after.places.insert(c.to_string(), col(c).place);
             after.locals.insert(c.to_string(), Some(col(c).local));
         }
@@ -1617,7 +1592,7 @@ pub(super) mod tests {
         after
     }
 
-    fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, LentKind)], facts: Vec<(Option<usize>, Fact)>) -> Row {
+    fn row(line: usize, cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)], facts: Vec<(Option<usize>, Fact)>) -> Row {
         let facts = facts.into_iter().map(|(arm, fact)| Ev { destination: None, dest: None, loan_holders: BTreeSet::new(), location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, drop_route: DropRoute::Normal, place: match &fact { Fact::Move { path, .. } | Fact::Init { path, .. } | Fact::Drop { path, .. } => Some(col(path).place), _ => None }, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
@@ -1635,6 +1610,10 @@ pub(super) mod tests {
 
     pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
+            reference_limits: Default::default(),
+            activation_sites: Default::default(),
+            diverging_scope: Default::default(),
+            checked_ends: Default::default(),
             cfgs: Default::default(),
             claim_guards: Default::default(),
             nll_rows: Default::default(),
@@ -1643,6 +1622,7 @@ pub(super) mod tests {
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
+            checked_drops: Default::default(),
             segment_points: Default::default(),
             row_plan_points: Default::default(),
             legs: Default::default(),
@@ -1667,10 +1647,8 @@ pub(super) mod tests {
             emptied_box_drops: Default::default(),
             temp_drop_inputs: Default::default(),
             constant_ref_holders: Default::default(),
-            constructed_vecs: Default::default(),
             def_id: def(1),
             take_calls: BTreeSet::new(),
-            skipped_closure_returns: Default::default(),
             func: func.into(),
             kind: BodyKind::Fn,
             parent: None,
@@ -1769,22 +1747,22 @@ pub(super) mod tests {
     }
 
     fn main_body() -> BodyFacts {
-        let mut one_line = row(8, &[("s", "maybe")], &[], vec![(Some(0), Fact::Move { path: "s".into(), to: "f()".into(), in_macro: None })]);
-        one_line.after.cause.insert("s".into(), "moved");
+        let mut one_line = row(8, &[("s", Init::Maybe)], &[], vec![(Some(0), Fact::Move { path: "s".into(), to: "f()".into(), in_macro: None })]);
+        one_line.after.cause.insert("s".into(), EmptyCause::Moved);
         one_line.arms = vec![
             Arm { branch: 0, arm: 0, parent: None, col_lo: 10, col_hi: 20,
-                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(1) }, after: state(&[("s", "moved")], &[]) },
+                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(1) }, after: state(&[("s", Init::Moved)], &[]) },
             Arm { branch: 0, arm: 1, parent: None, col_lo: 30, col_hi: 40,
-                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(2) }, after: state(&[("s", "own")], &[]) },
+                edge: SwitchEdge { switch: rustc_middle::mir::Location::START, successor: rustc_middle::mir::BasicBlock::from_usize(2) }, after: state(&[("s", Init::Own)], &[]) },
         ];
         body("main", 1, &["s", "p", "p.a"], vec![
-            row(2, &[("s", "own")], &[], vec![(None, Fact::Init { path: "s".into(), from: "<value>".into(), reassign: false, maybe_had: false })]),
-            row(3, &[("s", "own")], &[("s", 0, LentKind::Shared)], vec![(None, Fact::Borrow { loan: 0, lender: "s".into(), kind: FactBorrowKind::Shared, holder: "r".into() })]),
-            row(5, &[("s", "own")], &[], vec![(None, Fact::BorrowEnd { loan: 0, lender: "s".into(), holder: "r".into(), why: "no further use".into(), to_line: 6, to_col: 5 })]),
-            row(6, &[("s", "own"), ("p", "partly"), ("p.a", "moved")], &[], vec![(None, Fact::Move { path: "p.a".into(), to: "x".into(), in_macro: None })]),
+            row(2, &[("s", Init::Own)], &[], vec![(None, Fact::Init { path: "s".into(), from: "<value>".into(), reassign: false, maybe_had: false })]),
+            row(3, &[("s", Init::Own)], &[("s", 0, LentKind::Shared)], vec![(None, Fact::Borrow { loan: 0, lender: "s".into(), kind: FactBorrowKind::Shared, holder: "r".into() })]),
+            row(5, &[("s", Init::Own)], &[], vec![(None, Fact::BorrowEnd { loan: 0, lender: "s".into(), holder: "r".into(), why: "no further use".into(), to_line: 6, to_col: 5 })]),
+            row(6, &[("s", Init::Own), ("p", Init::Partly), ("p.a", Init::Moved)], &[], vec![(None, Fact::Move { path: "p.a".into(), to: "x".into(), in_macro: None })]),
             one_line,
             // `}`: s dropped, out of scope (a state without it).
-            row(10, &[("q", "own")], &[], vec![(None, Fact::Drop { path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new() })]),
+            row(10, &[("q", Init::Own)], &[], vec![(None, Fact::Drop { path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new() })]),
         ])
     }
 
@@ -1801,8 +1779,8 @@ pub(super) mod tests {
             path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
         })]);
         boundary.facts[0].place = Some(PlaceId::local(local));
-        let mut before = state(&[("s", "maybe")], &[]);
-        before.cause.insert("s".into(), "unassigned");
+        let mut before = state(&[("s", Init::Maybe)], &[]);
+        before.cause.insert("s".into(), EmptyCause::Unassigned);
         before.locals.insert("s".into(), Some(local));
         boundary.before = Some(before);
         let table = StateTable::from_facts(&CrateFacts {
@@ -1812,7 +1790,7 @@ pub(super) mod tests {
     }
 
     fn table() -> StateTable {
-        let mut other = body("g", 1, &["s"], vec![row(2, &[("s", "moved")], &[], Vec::new())]);
+        let mut other = body("g", 1, &["s"], vec![row(2, &[("s", Init::Moved)], &[], Vec::new())]);
         other.def_id = def(2);
         StateTable::from_facts(&CrateFacts { version: 2, bodies: vec![main_body(), other], errors: Vec::new() })
     }
@@ -1830,7 +1808,7 @@ pub(super) mod tests {
         let outer = SourceArm { branch: branch(1), index: 0 };
         let sibling = SourceArm { branch: branch(1), index: 1 };
         let nested = |index| SourceArm { branch: branch(2), index };
-        let moved = cells_of(&state(&[("s", "moved")], &[]));
+        let moved = cells_of(&state(&[("s", Init::Moved)], &[]));
         let mut table = table();
         let rows = &mut table.bodies.get_mut(&function.body).unwrap().rows;
         rows.insert(7, RowCells {
@@ -1845,7 +1823,7 @@ pub(super) mod tests {
         });
         rows.insert(8, RowCells {
             snapshot: true,
-            cells: cells_of(&state(&[("s", "maybe")], &[])),
+            cells: cells_of(&state(&[("s", Init::Maybe)], &[])),
             arm_paths: vec![vec![outer, nested(0)], vec![sibling]],
             ..Default::default()
         });
@@ -1907,7 +1885,7 @@ pub(super) mod tests {
         assert_eq!(a0.why, vec![Why::Moved { to: "f()".into() }]);
         assert!(a1.why.is_empty(), "the other arm's move is not this arm's");
         let row = t.cell(start(1), &col("s").place, 8, 0).unwrap();
-        assert_eq!((row.init, row.cause), (Init::Maybe, Some("moved")));
+        assert_eq!((row.init, row.cause), (Init::Maybe, Some(EmptyCause::Moved)));
     }
 
     #[test]
@@ -2004,8 +1982,8 @@ pub(super) mod tests {
                 let table = body_table(body);
                 let init = |cell: ObservedCell<'_>| cell.cell.unwrap().init;
                 let branch = body.joins.iter().find(|(_, join)| {
-                    join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"moved"))
-                        && join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"own"))
+                    join.incoming.iter().any(|edge| edge.state.get("item") == Some(&Init::Moved))
+                        && join.incoming.iter().any(|edge| edge.state.get("item") == Some(&Init::Own))
                 }).map(|(&branch, _)| branch).expect("the match on moves");
                 let drop_input = body.scope_ends.normal_inputs().find_map(|(place, _, point)|
                     (*place == PlaceId::local(local)).then_some(point)).expect("conditional drop of item");

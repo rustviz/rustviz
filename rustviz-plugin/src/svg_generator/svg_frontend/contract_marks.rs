@@ -51,7 +51,8 @@ pub(crate) enum MarkHandle {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ArrowRef { Model(usize), Move, Copy }
 
-const INITS: [&str; 10] = ["own", "maybe", "partly", "moved", "unassigned", "dropped", "imaginary", "uninit", "none", "borrowed"];
+use crate::facts::availability::Init;
+const INITS: [Init; 6] = [Init::Own, Init::Maybe, Init::Partly, Init::Moved, Init::Unassigned, Init::Departed];
 
 /// A handle field: percent-encoded, so a token has no space, `;`, `=`,
 /// `,` or markup.
@@ -105,7 +106,7 @@ fn perm_str(p: &Permission) -> String {
 
 fn parse_perm(s: &str) -> Option<Permission> {
     let (init, flags) = s.split_once('.')?;
-    let init = *INITS.iter().find(|i| **i == init)?;
+    let init = *INITS.iter().find(|i| i.as_str() == init)?;
     let f: Vec<char> = flags.chars().collect();
     if f.len() != 5 { return None; }
     Some(Permission { init, partial: f[0] == '1', shared: f[1] == '1', mutable: f[2] == '1',

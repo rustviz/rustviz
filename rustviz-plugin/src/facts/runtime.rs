@@ -98,7 +98,7 @@ pub(super) fn previous_option<'tcx>(
             None => {}
         }
         let size = work.len();
-        work.extend(body.basic_blocks.predecessors()[at.block].iter()
+        work.extend(crate::facts::graph::incoming(body, at.block).iter()
             .filter(|pred| reachable.contains(pred) && !body[**pred].is_cleanup)
             .map(|&pred| (body.terminator_loc(pred), Some(at.block))));
         if work.len() == size { return None; }

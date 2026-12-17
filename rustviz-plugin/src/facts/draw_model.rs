@@ -13,6 +13,7 @@
 //!
 //! The single-source renderer (`svg_frontend/single.rs`) draws from it:
 //! `single_body` builds one model per drawn body.
+use crate::facts::availability::EmptyCause;
 use crate::row_space::RowOf;
 use super::place_wording::{self, Root, Style};
 use super::legs::{Boundary as LegBoundary, Sample};
@@ -351,7 +352,7 @@ pub(crate) fn forks<B: PartialEq, S: PartialEq>(
 /// part of it: a new loan of the same kind keeps the same permissions.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Permission {
-    pub init: &'static str,
+    pub init: Init,
     pub partial: bool,
     pub shared: bool,
     pub mutable: bool,
@@ -440,11 +441,11 @@ pub(crate) fn painted(b: &ModelBoundary, branches: &BTreeMap<BranchId, PlaceBran
 pub(crate) fn merge_permissions(incoming: &[Permission]) -> Option<Permission> {
     let first = incoming.first()?;
     let init = if incoming.iter().all(|p| p.init == first.init) { first.init }
-        else if incoming.iter().any(Permission::has_value) && incoming.iter().any(|p| !p.has_value()) { "maybe" }
+        else if incoming.iter().any(Permission::has_value) && incoming.iter().any(|p| !p.has_value()) { Init::Maybe }
         else if incoming.iter().all(Permission::has_value) {
             // Present on every path, partly moved on some: not usable whole.
-            if incoming.iter().any(|p| p.init == "maybe") { "maybe" } else { "partly" }
-        } else { "moved" };
+            if incoming.iter().any(|p| p.init == Init::Maybe) { Init::Maybe } else { Init::Partly }
+        } else { Init::Moved };
     Some(Permission {
         init,
         partial: incoming.iter().any(|p| p.partial),
@@ -929,63 +930,7 @@ pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTre
 
 /// The blocks that run (`running_blocks`), each with the blocks that run
 /// after it: its runtime successors, no cleanup.
-pub(crate) fn running_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
-    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
-{
-    running_successors_with(tcx, body, true)
-}
-
-/// The blocks that run only past a call of a local closure that never
-/// returns: no path reaches them at runtime, though the borrow checker
-/// checks them (unlike an arm a constant switch never takes, which the
-/// drawing shows as checked).
-pub(crate) fn blocks_after_never_returning_calls<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
-    let running = running_successors_with(tcx, body, true);
-    running_successors_with(tcx, body, false).into_keys().filter(|b| !running.contains_key(b)).collect()
-}
-
-/// What the calls of local closures whose MIR never returns (`(|| -> T {
-/// panic!() })()`) cut off: MIR gives each a return edge, which never
-/// runs, so neither does the code only that edge reaches
-/// (`blocks_after_never_returning_calls`), nor the call's write of its
-/// result.
-#[derive(Debug, Default)]
-pub(crate) struct NeverReturning {
-    pub calls: BTreeSet<rustc_middle::mir::Location>,
-    pub after: BTreeSet<rustc_middle::mir::BasicBlock>,
-}
-
-impl NeverReturning {
-    pub(crate) fn of<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Self {
-        let calls = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup).filter_map(|(bb, data)| match &data.terminator().kind {
-            TerminatorKind::Call { func, target: Some(_), .. } if super::body::closure_has_no_return(tcx, func) => Some(body.terminator_loc(bb)),
-            _ => None,
-        }).collect();
-        Self { calls, after: blocks_after_never_returning_calls(tcx, body) }
-    }
-
-    /// Whether an effect at `occurrence` would happen only once such a
-    /// call returned: in the code after it, on its return edge, or (for
-    /// `result`, an `Init`) the call's write of its result.
-    pub(crate) fn cuts(&self, occurrence: Occurrence, result: bool) -> bool {
-        self.after.contains(&occurrence.at.block) || occurrence.successor.is_some_and(|s| self.after.contains(&s.block))
-            || result && self.calls.contains(&occurrence.at)
-    }
-
-    /// Whether a transport happens only past such a call: its code is
-    /// after the call, or it carries the call's result.
-    pub(crate) fn cuts_transfer(&self, transfer: &transfers::Transfer) -> bool {
-        self.after.contains(&transfer.at.block)
-            || transfer.producer.as_ref().is_some_and(|p| self.calls.contains(p))
-    }
-
-    /// Whether code at all of `locations` (some) runs only past such a call.
-    pub(crate) fn cuts_all(&self, locations: &BTreeSet<rustc_middle::mir::Location>) -> bool {
-        !locations.is_empty() && locations.iter().all(|l| self.after.contains(&l.block))
-    }
-}
-
-fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures: bool)
+pub(crate) fn running_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
     use rustc_middle::mir::START_BLOCK;
@@ -993,14 +938,7 @@ fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures:
     while let Some(b) = queue.pop() {
         let data = &body.basic_blocks[b];
         if data.is_cleanup || seen.contains_key(&b) { continue; }
-        let next: Vec<_> = match &data.terminator().kind {
-            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-            TerminatorKind::Unreachable => Vec::new(),
-            // (A call of a local closure whose MIR never returns, `(|| -> i32
-            // { panic!() })()`: nothing after it runs, `skipped_closure_returns`.)
-            TerminatorKind::Call { func, .. } if closures && super::body::closure_has_no_return(tcx, func) => Vec::new(),
-            other => other.successors().filter(|s| !body.basic_blocks[*s].is_cleanup).collect(),
-        };
+        let next = super::graph::View::RuntimeNormal.successors(body,b);
         queue.extend(next.iter().copied());
         seen.insert(b, next);
     }
@@ -1502,9 +1440,9 @@ fn records_apart(body: &Body<'_>, records: &[ArrowRecord]) -> Vec<BTreeSet<usize
     let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| -> bool {
         reach.entry(from).or_insert_with(|| {
             let mut seen = BTreeSet::new();
-            let mut stack: Vec<rustc_middle::mir::BasicBlock> = body.basic_blocks[from].terminator().successors().collect();
+            let mut stack: Vec<rustc_middle::mir::BasicBlock> = crate::facts::graph::borrow_edges(body.basic_blocks[from].terminator()).collect();
             while let Some(b) = stack.pop() {
-                if seen.insert(b) { stack.extend(body.basic_blocks[b].terminator().successors()); }
+                if seen.insert(b) { stack.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
             }
             seen
         }).contains(&to)
@@ -1724,11 +1662,11 @@ pub(crate) fn release_lender<'tcx>(
 pub(crate) fn assigned_between(body: &Body<'_>, local: Local, from: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> bool {
     let reaches = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| {
         if a.block == b.block && a.statement_index <= b.statement_index { return true; }
-        let (mut seen, mut queue) = (BTreeSet::new(), body.basic_blocks[a.block].terminator().successors().collect::<Vec<_>>());
+        let (mut seen, mut queue) = (BTreeSet::new(), crate::facts::graph::borrow_edges(body.basic_blocks[a.block].terminator()).collect::<Vec<_>>());
         while let Some(x) = queue.pop() {
             if x == b.block { return true; }
             if body.basic_blocks[x].is_cleanup || !seen.insert(x) { continue; }
-            queue.extend(body.basic_blocks[x].terminator().successors());
+            queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[x].terminator()));
         }
         false
     };
@@ -2224,13 +2162,7 @@ pub(crate) struct Routes {
     pub dead_arms: BTreeMap<BranchId, BTreeSet<usize>>,
     /// Each branch's MIR join row (`PlaceBranch::compiler_join`).
     pub compiler_joins: BTreeMap<BranchId, usize>,
-    /// The branches whose MIR join lies past calls that never return
-    /// (`NeverReturning`): every arm ends in one, so nothing joins.
-    pub cut_joins: BTreeSet<BranchId>,
-    /// The calls of local closures that never return (`NeverReturning`).
-    pub never_returning_calls: BTreeSet<rustc_middle::mir::Location>,
-    /// The arms (branch key, index) every edge of which into the branch's
-    /// join lies past such a call: they never reach it.
+    /// The arms that loop without reaching the join.
     pub cut_arms: BTreeSet<(BranchId, usize)>,
     /// Per returning arm (by leg label), the blocks its path runs through
     /// from its last edge to the function's `return` (single successors).
@@ -2315,7 +2247,7 @@ impl Routes {
 pub(crate) fn reachable_blocks(body: &Body<'_>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
     let (mut seen, mut queue) = (BTreeSet::new(), vec![rustc_middle::mir::START_BLOCK]);
     while let Some(b) = queue.pop() {
-        if seen.insert(b) { queue.extend(body.basic_blocks[b].terminator().successors()); }
+        if seen.insert(b) { queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
     }
     seen
 }
@@ -2969,7 +2901,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         let mut work = vec![from];
         while let Some(b) = work.pop() {
             if b == bb { return true; }
-            if seen.insert(b) { work.extend(body[b].terminator().successors()); }
+            if seen.insert(b) { work.extend(crate::facts::graph::borrow_edges(body[b].terminator())); }
         }
         false
     };
@@ -2980,7 +2912,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         // reach it. `assert!`'s condition keeps its written span, inside
         // the invocation.)
         if matches!(body[up].terminator().kind, TerminatorKind::SwitchInt { .. })
-            && body[up].terminator().successors().any(|s| !reaches(s)) {
+            && crate::facts::graph::borrow_edges(body[up].terminator()).any(|s| !reaches(s)) {
             let decided = outer(body[up].terminator().source_info.span);
             return if fn_span.from_expansion() && site.contains(decided) { Some("panics") }
                 else if line(decided) == line(site) { Some("runs") }
@@ -3314,7 +3246,7 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
 /// A place's drawn state, as the row planner compares it (`DrawKey`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Drawn {
-    pub init: &'static str,
+    pub init: Init,
     pub partial: bool,
     pub lent: Vec<(usize, &'static str)>,
     pub reference_live: Option<bool>,
@@ -3328,10 +3260,6 @@ impl Drawn {
             Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live(), cell.holds.clone()),
             Err(cell) => (cell.init, !cell.absent.is_empty() || !cell.maybe_absent.is_empty(), &cell.lent,
                 cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()), cell.holds.iter().copied().collect()),
-        };
-        let init = match init {
-            Init::Own => "own", Init::Moved => "moved", Init::Maybe => "maybe",
-            Init::Partly => "partly", Init::Unassigned => "unassigned",
         };
         // (A loan of a strict part of a reference's referent restricts that
         // part, not the reference: its stroke keeps its style, #1073. The
@@ -3349,7 +3277,7 @@ impl Drawn {
     }
 
     fn has_value(&self) -> bool {
-        matches!(self.init, "own" | "maybe" | "partly")
+        self.init.has_value()
     }
 
     pub(crate) fn permission(&self) -> Permission {
@@ -3367,7 +3295,7 @@ impl Drawn {
 
 impl Permission {
     pub(crate) fn has_value(&self) -> bool {
-        matches!(self.init, "own" | "maybe" | "partly")
+        self.init.has_value()
     }
 }
 
@@ -3493,6 +3421,8 @@ pub(crate) struct EffectOccurrence {
 /// projection and route remain distinct even when several effects share a dot.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DropRecord {
+    #[serde(skip)]
+    pub static_use:bool,
     pub id: EffectId,
     pub row: usize,
     pub route: DropRoute,
@@ -3570,7 +3500,7 @@ fn temp_drop_bypassed(body: &Body<'_>, at: Location, local: Local) -> bool {
         if assigns(b) { continue; }
         match &body[b].terminator().kind {
             TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
-            _ => work.extend(body[b].terminator().successors()),
+            _ => work.extend(crate::facts::graph::borrow_edges(body[b].terminator())),
         }
     }
     false
@@ -3650,7 +3580,9 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let extended = extended && !before_else;
     let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
         && temp_drop_bypassed(body, ev.location, typed.local);
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
+    let static_use=id.occurrence.exit.is_none() && id.occurrence.successor.is_none()
+        && facts.checked_drops.contains(&(id.occurrence.at,place.clone()));
+    Some(DropRecord { static_use,id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else, bypassed })
 }
 
@@ -3689,7 +3621,7 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, in
     };
     let next = |l: Location| -> Vec<Location> {
         if l.statement_index < body[l.block].statements.len() { return vec![l.successor_within_block()]; }
-        body[l.block].terminator().successors().filter(|bb| !body[*bb].is_cleanup)
+        crate::facts::graph::View::CheckedNormal.successors(body, l.block).into_iter()
             .map(|bb| Location { block: bb, statement_index: 0 }).collect()
     };
     let mut seen = BTreeSet::new();
@@ -3986,7 +3918,7 @@ pub(crate) struct ModelBoundary {
     pub imaginary: bool,
     /// geoM: why a merge join's place may have no value (`moved`,
     /// `unassigned`), from its incoming edges' cells, when they agree.
-    pub merge_cause: Option<&'static str>,
+    pub merge_cause: Option<EmptyCause>,
     /// geoR (M2): a place's own end in the cleanup on the join row of a
     /// branch that divides it, on an arm that goes on into the join, for a
     /// place it holds from before its fork: it runs after the arms meet, so
@@ -4552,7 +4484,7 @@ pub(crate) fn plan_branches(
         let Some(ivs) = legs.get(&b.leg) else { return false };
         let (Some(before), Some(after)) = (ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from), ivs.iter().filter(|iv| iv.from == b.row).last())
             else { return false };
-        before.state.init == "own" && !before.state.partial && after.state.partial && live_value(&after.state)
+        before.state.init == Init::Own && !before.state.partial && after.state.partial && live_value(&after.state)
     };
     // (An attachment other than a reference's last use explains a change on
     // the place itself.)
@@ -4619,7 +4551,7 @@ pub(crate) fn plan_branches(
             let Some(ivs) = legs.get(&b.leg) else { return false };
             let before = ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from);
             let after = ivs.iter().filter(|iv| iv.from == b.row).last();
-            before.is_some_and(|iv| iv.state.init == "own") && after.is_some_and(|iv| iv.state.init == "moved")
+            before.is_some_and(|iv| iv.state.init == Init::Own) && after.is_some_and(|iv| iv.state.init == Init::Moved)
         };
         let acts_in = departs || boundaries.iter().any(|b| !structural(b) && through(&b.leg, &key)
             && (!b.effects.is_empty() && !join_scope_end(b) || part_moved_out(b) && arms_seen > 1 && arms_within || attached(b)
@@ -5655,19 +5587,12 @@ pub(crate) struct BodyModel {
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
     pub transfer_inventory: Vec<InventoryTransfer>,
-    /// What the body's calls that never return cut off.
-    #[serde(skip)]
-    pub never_returning: NeverReturning,
     /// lfM (R2): the ends `reborrow_kill` leaves undrawn (a reborrow through
     /// a reference killed at the reference's `StorageDead` while its holder
     /// keeps the loan it was made through): the base loan's own end, at the
     /// holder's last use, states the release.
     #[serde(skip)]
     pub reborrow_kills: BTreeSet<EffectId>,
-    /// The bindings every write of which lies past such a call: they never
-    /// get a value. With the rows of those writes that run (the call's).
-    #[serde(skip)]
-    pub never_initialized: BTreeMap<PlaceId, (String, Vec<usize>)>,
     /// D53: the parts of parameters the body's patterns bind, from the
     /// caller (`transfer_census::param_arrivals`).
     #[serde(skip)]
@@ -5928,7 +5853,7 @@ fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Ve
 fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
     if a.block == b.block { return a.statement_index < b.statement_index; }
     let doms = body.basic_blocks.dominators();
-    let forward = |from: rustc_middle::mir::BasicBlock| body[from].terminator().successors().filter(move |&to| !doms.dominates(to, from));
+    let forward = |from: rustc_middle::mir::BasicBlock| crate::facts::graph::borrow_edges(body[from].terminator()).filter(move |&to| !doms.dominates(to, from));
     let mut seen = BTreeSet::new();
     let mut work: Vec<_> = forward(a.block).collect();
     while let Some(block) = work.pop() {
@@ -5984,7 +5909,7 @@ fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: r
     if from.statement_index < body[from.block].statements.len() { return Some(from.successor_within_block()); }
     match body[from.block].terminator().kind {
         TerminatorKind::Call { target: Some(block), .. } if block == to.block =>
-            (body.basic_blocks.predecessors()[to.block].len() == 1).then_some(to),
+            (crate::facts::graph::incoming(body, to.block).len() == 1).then_some(to),
         TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. } | TerminatorKind::Call { .. } => Some(from),
         _ => Some(to),
     }
@@ -7692,13 +7617,13 @@ mod tests {
         assert!(!forks(&7, true, &[vec![]], &[Some('a'), None]));
     }
 
-    fn perm(init: &'static str, shared: bool, live: Option<bool>) -> Permission {
+    fn perm(init: Init, shared: bool, live: Option<bool>) -> Permission {
         Permission { init, partial: false, shared, mutable: false, reference_live: live, reserved: false }
     }
 
     #[test]
     fn the_selection_rule_keeps_dots_for_effects_and_statement_changes() {
-        let (own, lent) = (perm("own", false, None), perm("own", true, None));
+        let (own, lent) = (perm(Init::Own, false, None), perm(Init::Own, true, None));
         // A fact effect is a dot even when nothing visible changes.
         assert_eq!(select(Some(&own), Some(&own), true, false, false), Selection::Effect);
         // Same permission, new loan ids: no dot.
@@ -7711,14 +7636,14 @@ mod tests {
         assert_eq!(select(Some(&own), Some(&lent), false, false, true), Selection::Seam);
         // A permission change at a statement with no effect: a dot, reported as a fact gap.
         assert_eq!(select(Some(&own), Some(&lent), false, true, true), Selection::Unexplained);
-        let (live, dead) = (perm("own", false, Some(true)), perm("own", false, Some(false)));
+        let (live, dead) = (perm(Init::Own, false, Some(true)), perm(Init::Own, false, Some(false)));
         assert_eq!(select(Some(&live), Some(&dead), false, true, true), Selection::Unexplained);
         assert_eq!(select(Some(&own), Some(&own), false, true, false), Selection::Unchanged);
         assert!([Selection::Effect, Selection::Lifetime, Selection::Unexplained].iter().all(|s| s.is_dot()));
         assert!([Selection::Seam, Selection::SamePermission, Selection::Unchanged].iter().all(|s| !s.is_dot()));
     }
 
-    fn drawn(init: &'static str, lent: &[(usize, &'static str)], live: Option<bool>, holds: &[usize]) -> Drawn {
+    fn drawn(init: Init, lent: &[(usize, &'static str)], live: Option<bool>, holds: &[usize]) -> Drawn {
         Drawn { init, partial: false, lent: lent.to_vec(), reference_live: live, holds: holds.to_vec() }
     }
 
@@ -7728,7 +7653,7 @@ mod tests {
 
     #[test]
     fn a_storage_end_of_an_empty_slot_is_no_dot() {
-        let (moved, unassigned) = (perm("moved", false, None), perm("unassigned", false, None));
+        let (moved, unassigned) = (perm(Init::Moved, false, None), perm(Init::Unassigned, false, None));
         assert_eq!(select(Some(&moved), Some(&unassigned), false, true, true), Selection::EmptyStorage);
         assert!(!Selection::EmptyStorage.is_dot());
     }
@@ -7738,7 +7663,7 @@ mod tests {
         assert!(related_places("s", "s") && related_places("s.a", "s") && related_places("s", "s.a.b"));
         assert!(related_places("*r", "r") && related_places("v[_]", "v"));
         assert!(!related_places("s", "st") && !related_places("s.a", "s.b"));
-        let (own, partly) = (drawn("own", &[], None, &[]), drawn("partly", &[], None, &[]));
+        let (own, partly) = (drawn(Init::Own, &[], None, &[]), drawn(Init::Partly, &[], None, &[]));
         // A move of `s.a` makes `s` partly moved.
         assert_eq!(attach_rule("s", &own, &partly, [rec(&["s.a"], None)].iter(), false), Some(Attachment::Place));
         assert_eq!(attach_rule("t", &own, &partly, [rec(&["s.a"], None)].iter(), false), None);
@@ -7746,30 +7671,30 @@ mod tests {
 
     #[test]
     fn a_loan_fact_explains_every_place_that_gains_or_loses_it() {
-        let (lent, free) = (drawn("own", &[(4, "shared")], None, &[]), drawn("own", &[], None, &[]));
+        let (lent, free) = (drawn(Init::Own, &[(4, "shared")], None, &[]), drawn(Init::Own, &[], None, &[]));
         assert_eq!(loan_changes(&lent, &free), BTreeSet::from([4]));
         // The release of loan 4 names other places, but `x` loses it.
         assert_eq!(attach_rule("x", &lent, &free, [rec(&["r"], Some(4))].iter(), false), Some(Attachment::Loan));
         // Another loan doesn't.
         assert_eq!(attach_rule("x", &lent, &free, [rec(&["r"], Some(5))].iter(), false), None);
         // A holder's hold counts too.
-        let (held, dropped) = (drawn("own", &[], Some(true), &[4]), drawn("own", &[], Some(true), &[]));
+        let (held, dropped) = (drawn(Init::Own, &[], Some(true), &[4]), drawn(Init::Own, &[], Some(true), &[]));
         assert_eq!(attach_rule("r", &held, &dropped, [rec(&["q"], Some(4))].iter(), false), Some(Attachment::Loan));
     }
 
     #[test]
     fn receipts_activations_and_liveness_ends_attach() {
-        let (empty, own) = (drawn("unassigned", &[], None, &[]), drawn("own", &[], None, &[]));
+        let (empty, own) = (drawn(Init::Unassigned, &[], None, &[]), drawn(Init::Own, &[], None, &[]));
         assert_eq!(attach_rule("x", &empty, &own, std::iter::empty(), true), Some(Attachment::Receipt));
         assert_eq!(attach_rule("x", &empty, &own, std::iter::empty(), false), None);
-        let (reserved, active) = (drawn("own", &[(2, "shared")], None, &[]), drawn("own", &[(2, "mut")], None, &[]));
+        let (reserved, active) = (drawn(Init::Own, &[(2, "shared")], None, &[]), drawn(Init::Own, &[(2, "mut")], None, &[]));
         assert!(activates(&reserved, &active));
         assert_eq!(attach_rule("v", &reserved, &active, std::iter::empty(), false), Some(Attachment::Activation));
-        let (live, dead) = (drawn("own", &[], Some(true), &[1]), drawn("own", &[], Some(false), &[]));
+        let (live, dead) = (drawn(Init::Own, &[], Some(true), &[1]), drawn(Init::Own, &[], Some(false), &[]));
         assert!(liveness_end(&live, &dead));
         assert_eq!(attach_rule("r", &live, &dead, std::iter::empty(), false), Some(Attachment::LivenessEnd));
         // Liveness plus a lost value is not just a liveness end.
-        assert!(!liveness_end(&live, &drawn("moved", &[], Some(false), &[])));
+        assert!(!liveness_end(&live, &drawn(Init::Moved, &[], Some(false), &[])));
     }
 
     #[test]
@@ -7802,28 +7727,28 @@ mod tests {
 
     #[test]
     fn a_dead_holder_has_no_live_value() {
-        assert!(live_value(&perm("own", false, Some(true))) && live_value(&perm("own", true, None)));
-        assert!(!live_value(&perm("own", false, Some(false))) && !live_value(&perm("moved", false, None)));
+        assert!(live_value(&perm(Init::Own, false, Some(true))) && live_value(&perm(Init::Own, true, None)));
+        assert!(!live_value(&perm(Init::Own, false, Some(false))) && !live_value(&perm(Init::Moved, false, None)));
         assert!(!Selection::DeadHolderRelease.is_dot());
     }
 
     #[test]
     fn a_break_target_merges_its_incoming_paths() {
-        let (own, moved, lent) = (perm("own", false, None), perm("moved", false, None), perm("own", true, None));
+        let (own, moved, lent) = (perm(Init::Own, false, None), perm(Init::Moved, false, None), perm(Init::Own, true, None));
         assert_eq!(merge_permissions(&[own.clone(), own.clone()]), Some(own.clone()));
-        assert_eq!(merge_permissions(&[own.clone(), moved.clone()]).map(|p| p.init), Some("maybe"));
-        assert_eq!(merge_permissions(&[moved.clone(), moved.clone()]).map(|p| p.init), Some("moved"));
+        assert_eq!(merge_permissions(&[own.clone(), moved.clone()]).map(|p| p.init), Some(Init::Maybe));
+        assert_eq!(merge_permissions(&[moved.clone(), moved.clone()]).map(|p| p.init), Some(Init::Moved));
         assert!(merge_permissions(&[own.clone(), lent]).is_some_and(|p| p.shared));
         // Partly moved on one path: the whole can't be used after the join.
-        assert_eq!(merge_permissions(&[own.clone(), perm("partly", false, None)]).map(|p| p.init), Some("partly"));
+        assert_eq!(merge_permissions(&[own.clone(), perm(Init::Partly, false, None)]).map(|p| p.init), Some(Init::Partly));
         assert_eq!(merge_permissions(&[]), None);
     }
 
     #[test]
     fn a_closures_unique_capture_is_an_exclusive_loan() {
-        let p = drawn("own", &[(1, "unique")], None, &[]).permission();
+        let p = drawn(Init::Own, &[(1, "unique")], None, &[]).permission();
         assert!(p.mutable && !p.shared);
-        let p = drawn("own", &[(1, "shared")], None, &[]).permission();
+        let p = drawn(Init::Own, &[(1, "shared")], None, &[]).permission();
         assert!(p.shared && !p.mutable);
     }
 
@@ -7833,7 +7758,7 @@ mod tests {
         let points = vec![(17, Some("own")), (18, Some("own")), (18, Some("shared")), (18, Some("mut")), (20, Some("mut"))];
         assert_eq!(without_row_transients(&points), vec![(17, Some("own")), (18, Some("own")), (18, Some("mut")), (20, Some("mut"))]);
         // A drop and a new value on one row: the drop stays.
-        let points = vec![(36, Some("own")), (37, Some("own")), (37, Some("moved")), (37, Some("moved")), (37, Some("own")), (37, Some("own"))];
+        let points = vec![(36, Some(Init::Own)), (37, Some(Init::Own)), (37, Some(Init::Moved)), (37, Some(Init::Moved)), (37, Some(Init::Own)), (37, Some(Init::Own))];
         assert_eq!(without_row_transients(&points), points);
     }
 
@@ -7875,10 +7800,10 @@ mod tests {
 
     #[test]
     fn a_terminal_boundary_needs_the_path_to_end() {
-        let per_leg: BTreeMap<Leg, Vec<(usize, Option<&str>)>> = BTreeMap::from([
-            (Leg(vec![(BranchId(15), 0)]), vec![(7, Some("own")), (8, Some("own"))]),
-            (Leg(vec![(BranchId(15), 0), (BranchId(29), 0)]), vec![(8, Some("own"))]),
-            (Leg(vec![(BranchId(15), 0), (BranchId(29), 1)]), vec![(8, Some("own")), (9, Some("own"))]),
+        let per_leg: BTreeMap<Leg, Vec<(usize, Option<Init>)>> = BTreeMap::from([
+            (Leg(vec![(BranchId(15), 0)]), vec![(7, Some(Init::Own)), (8, Some(Init::Own))]),
+            (Leg(vec![(BranchId(15), 0), (BranchId(29), 0)]), vec![(8, Some(Init::Own))]),
+            (Leg(vec![(BranchId(15), 0), (BranchId(29), 1)]), vec![(8, Some(Init::Own)), (9, Some(Init::Own))]),
         ]);
         // The `?` leaves leg 15.0 at L8; its continuing arm goes on.
         assert!(!path_ends(&per_leg, &Leg(vec![(BranchId(15), 0)]), 8));
@@ -7941,8 +7866,8 @@ mod tests {
 
     #[test]
     fn a_selected_attached_effect_divides_the_place() {
-        let own = perm("own", false, None);
-        let lent = perm("own", true, None);
+        let own = perm(Init::Own, false, None);
+        let lent = perm(Init::Own, true, None);
         let legs = BTreeMap::from([
             (Leg::default(), vec![Interval { from: 1, to: 2, state: own.clone() }, Interval { from: 5, to: 6, state: own.clone() }]),
             (Leg(vec![(BranchId(7), 0)]), vec![Interval { from: 2, to: 3, state: own.clone() }, Interval { from: 3, to: 4, state: lent }]),
@@ -7966,7 +7891,7 @@ mod tests {
 
     #[test]
     fn a_dividing_branch_owns_its_rows() {
-        let own = perm("own", false, None);
+        let own = perm(Init::Own, false, None);
         let legs = BTreeMap::from([
             (Leg::default(), vec![Interval { from: 1, to: 9, state: own.clone() }]),
             (Leg(vec![(BranchId(7), 0)]), vec![Interval { from: 3, to: 5, state: own.clone() }]),
@@ -7995,7 +7920,7 @@ mod tests {
 
     #[test]
     fn an_arm_is_drawn_up_to_its_join_or_its_exit() {
-        let own = perm("own", false, None);
+        let own = perm(Init::Own, false, None);
         let mut branches = BTreeMap::from([(BranchId(7), dividing_branch(3, Some(8), vec![
             arm(0, Some((3, 6)), vec![5], None), arm(1, Some((6, 8)), Vec::new(), Some(own.clone())),
         ]))]);
@@ -8028,23 +7953,23 @@ mod tests {
         // runs, `never_runs`, and the dead code moved the place there). The
         // path that runs leaves L2 owning the value and comes back at L5:
         // one run in that state, a jump beside L3-L4, not a stroke on them.
-        let own = perm("own", false, None);
-        let moved = Permission { init: "moved", ..own.clone() };
+        let own = perm(Init::Own, false, None);
+        let moved = Permission { init: Init::Moved, ..own.clone() };
         let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(moved)), (5, Some(own.clone())), (6, Some(own.clone()))])]);
         let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new());
         let spans: Vec<(usize, usize, bool)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect();
         assert_eq!(spans, vec![(1, 2, false), (2, 5, true), (5, 6, false)]);
         // Without the dead site the move is the leg's own: its line stops
         // at its last observation in its value.
-        let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(Permission { init: "moved", ..own.clone() })), (5, Some(own.clone()))])]);
+        let per_leg = BTreeMap::from([(Leg::default(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(Permission { init: Init::Moved, ..own.clone() })), (5, Some(own.clone()))])]);
         let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new());
         assert_eq!(lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.jump)).collect::<Vec<_>>(), vec![(1, 2, false)]);
     }
 
     #[test]
     fn a_lane_is_stroked_only_where_its_state_arrives() {
-        let (own, maybe, lent) = (perm("own", false, None), perm("own", false, None), perm("own", true, None));
-        let maybe = Permission { init: "maybe", ..maybe };
+        let (own, maybe, lent) = (perm(Init::Own, false, None), perm(Init::Own, false, None), perm(Init::Own, true, None));
+        let maybe = Permission { init: Init::Maybe, ..maybe };
         let mut branches = BTreeMap::new();
         // Own after L2, own arriving at L3: stroked. Own after L3, lent
         // arriving at L5 with nothing between: the state changed on an edge
@@ -8059,14 +7984,14 @@ mod tests {
         // merge (`merge`), not stopped in empty space.
         let per_leg = BTreeMap::from([(Leg::default(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(maybe.clone())), (6, Some(maybe.clone()))])]);
         let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeMap::new());
-        let rows: Vec<(usize, usize, &str)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
-        assert_eq!(rows, vec![(2, 3, "own"), (3, 6, "maybe")]);
+        let rows: Vec<(usize, usize, Init)> = lanes[&Leg::default()].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
+        assert_eq!(rows, vec![(2, 3, Init::Own), (3, 6, Init::Maybe)]);
         assert!(lanes[&Leg::default()].spans[1].sites.rules.contains(&"merge"));
     }
 
     #[test]
     fn a_dividing_branch_has_a_lane_per_arm_and_its_rows_are_theirs() {
-        let own = perm("own", false, None);
+        let own = perm(Init::Own, false, None);
         let mut branches = BTreeMap::from([(BranchId(7), dividing_branch(3, Some(6), vec![
             arm(0, Some((3, 5)), Vec::new(), Some(own.clone())), arm(1, None, Vec::new(), Some(own.clone())),
         ]))]);
@@ -8103,12 +8028,12 @@ mod tests {
 
     #[test]
     fn a_gap_between_equal_states_is_filled() {
-        let mut points = vec![(1, Some("own")), (2, None), (3, None), (4, Some("own")), (5, None), (6, Some("moved")), (7, None), (8, Some("moved"))];
-        fill_unobserved(&mut points, |s| *s == "own", &[]);
-        assert_eq!(points, vec![(1, Some("own")), (2, Some("own")), (3, Some("own")), (4, Some("own")), (5, None), (6, Some("moved")), (7, None), (8, Some("moved"))]);
+        let mut points = vec![(1, Some(Init::Own)), (2, None), (3, None), (4, Some(Init::Own)), (5, None), (6, Some(Init::Moved)), (7, None), (8, Some(Init::Moved))];
+        fill_unobserved(&mut points, |s| *s == Init::Own, &[]);
+        assert_eq!(points, vec![(1, Some(Init::Own)), (2, Some(Init::Own)), (3, Some(Init::Own)), (4, Some(Init::Own)), (5, None), (6, Some(Init::Moved)), (7, None), (8, Some(Init::Moved))]);
         // A row that never runs stays a gap.
-        let mut points = vec![(1, Some("own")), (2, None), (3, Some("own"))];
-        fill_unobserved(&mut points, |s| *s == "own", &[2]);
+        let mut points = vec![(1, Some(Init::Own)), (2, None), (3, Some(Init::Own))];
+        fill_unobserved(&mut points, |s| *s == Init::Own, &[2]);
         assert_eq!(points[1], (2, None));
     }
 

@@ -7,6 +7,9 @@
 //! processes. Unix uses RUSAGE_CHILDREN (each launcher waits for its child);
 //! Windows uses a Job Object, subtracting this test process's CPU time.
 //!
+//! Each program runs once in each tooltip mode, with an independent
+//! retry under the same CPU limit. Check the rendered mode as well.
+//!
 //! | program | lines | budget |
 //! |---|---|---|
 //! | `shapes/cr_p27_big` | 184, one function | 18 CPU s |
@@ -214,13 +217,12 @@ fn measure(clock: &cpu::Children, work: impl FnOnce()) -> Timing {
     }
 }
 
-fn render_time(clock: &cpu::Children, src: &str) -> Timing {
+fn render_time(clock: &cpu::Children, src: &str, v2: bool) -> Timing {
     measure(clock, || {
         let rv = Rustviz::new_uncached(src).unwrap_or_else(|e| panic!("the plugin failed: {e}"));
-        assert!(
-            rv.timeline_panel_string().contains("tooltip-trigger"),
-            "rendered without annotations"
-        );
+        let panel = rv.timeline_panel_string();
+        assert!(panel.contains("tooltip-trigger"), "rendered without annotations");
+        assert_eq!(panel.contains("data-tooltip-brief="), v2, "wrong tooltip mode");
     })
 }
 
@@ -357,30 +359,42 @@ fn long_programs_render_within_budget() {
     check_accounting(&clock);
     let os = std::env::consts::OS;
     let mut over = Vec::new();
-    for (name, budget) in BUDGETS {
-        let budget = budget * scale;
-        let src = std::fs::read_to_string(shapes_dir().join(format!("{name}.rs"))).unwrap();
-        let mut runs = vec![render_time(&clock, &src)];
-        if runs[0].cpu > budget {
-            before_retry();
-            runs.push(render_time(&clock, &src));
+    let previous = std::env::var_os("RV3_TOOLTIP_V2");
+    for (mode, v2) in [("default", false), ("V2", true)] {
+        if v2 {
+            std::env::set_var("RV3_TOOLTIP_V2", "1");
+        } else {
+            std::env::remove_var("RV3_TOOLTIP_V2");
         }
-        let best = runs.iter().map(|s| s.cpu).fold(f64::INFINITY, f64::min);
-        let shown: Vec<String> = runs
-            .iter()
-            .map(|s| format!("{:.2} CPU s ({:.2} wall s)", s.cpu, s.wall))
-            .collect();
-        summary(&format!(
-            "render budget ({os}): {name} ({} lines): {} (budget {budget:.1} CPU s)",
-            src.lines().count(),
-            shown.join(", then ")
-        ));
-        if best > budget {
-            over.push(format!(
-                "{name}: {} against a budget of {budget:.1} CPU s",
-                shown.join(" and ")
+        for (name, budget) in BUDGETS {
+            let budget = budget * scale;
+            let src = std::fs::read_to_string(shapes_dir().join(format!("{name}.rs"))).unwrap();
+            let mut runs = vec![render_time(&clock, &src, v2)];
+            if runs[0].cpu > budget {
+                before_retry();
+                runs.push(render_time(&clock, &src, v2));
+            }
+            let best = runs.iter().map(|s| s.cpu).fold(f64::INFINITY, f64::min);
+            let shown: Vec<String> = runs
+                .iter()
+                .map(|s| format!("{:.2} CPU s ({:.2} wall s)", s.cpu, s.wall))
+                .collect();
+            summary(&format!(
+                "render budget ({os}, {mode}): {name} ({} lines): {} (budget {budget:.1} CPU s)",
+                src.lines().count(),
+                shown.join(", then ")
             ));
+            if best > budget {
+                over.push(format!(
+                    "{mode} {name}: {} against a budget of {budget:.1} CPU s",
+                    shown.join(" and ")
+                ));
+            }
         }
+    }
+    match previous {
+        Some(v) => std::env::set_var("RV3_TOOLTIP_V2", v),
+        None => std::env::remove_var("RV3_TOOLTIP_V2"),
     }
     assert!(
         over.is_empty(),

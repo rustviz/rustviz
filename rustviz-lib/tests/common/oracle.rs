@@ -604,6 +604,7 @@ struct Dot {
 
 #[derive(Debug, Clone)]
 struct Seg {
+    id: String,
     hash: String,
     var: String,
     state: String,
@@ -728,7 +729,7 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                 });
                 let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
                     .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
-                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
+                d.segs.push(Seg { id:a("data-rv-id"), hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump, leg: a("data-rv-leg"),
                     stub: n.descendants().any(|c| c.attribute("data-rv-exit-stub") == Some("true")) });
             }
             "header" => {
@@ -1498,7 +1499,12 @@ pub fn check(src: &str, timeline: &str, code: &str) -> (Vec<Violation>, Vec<(u32
     };
     let mut pts = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
     pts.visit_file(&file);
-    let claims = claims(&pts, &d, &mut st.skips);
+    let claims = if timeline.contains("data-rv-proofs=") {
+        match permission::classified(src,&pts,d,&mut st.skips,&mut out) {
+            Ok(cs)=>cs,
+            Err(e)=>{out.push(infra(e));return (out,Vec::new(),st)}
+        }
+    }else{claims(&pts, &d, &mut st.skips)};
     verify(src, &pts, claims, st, out)
 }
 
@@ -2256,3 +2262,6 @@ pub fn derive_states(src: &str, extra: &[String], explicit: &[IssueProbe]) -> Re
     out.dedup();
     Ok(out)
 }
+
+#[path = "permission.rs"]
+pub mod permission;

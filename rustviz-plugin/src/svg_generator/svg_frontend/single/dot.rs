@@ -6,6 +6,7 @@
 //! normal scope-end clauses, part-move and exit-condition notes, early-exit/diverging
 //! clauses, and fallbacks/finalization.
 
+use crate::facts::availability::EmptyCause;
 use super::*;
 use crate::svg_generator::svg_frontend::text_claims::Point as BorrowPoint;
 use crate::facts::claims::fam1::P as BorrowClaim;
@@ -427,7 +428,7 @@ impl<'a> Ctx<'a> {
         // a one-row arm, `let Some(n) = o else { fail() };`: the line can't
         // divide there, so its mark says which path ends at the call.)
         let never_path = closure_end && exit_continues
-            && b.never_returns.is_some_and(|(at, _)| !self.body.model.never_returning.calls.contains(&at));
+            && b.never_returns.is_some();
         let closure_mark = closure_end && (!exit_continues || never_path);
         let di = DotInput {
             b, starts, before, continues, continues_on_drawing, exit_continues, reassigned, leaves_undivided,
@@ -531,7 +532,7 @@ impl<'a> Ctx<'a> {
                                 || (op == bp && o.row <= b.row),
                             _ => o.row <= b.row,
                         }).max_by_key(|o| (self.body.model.observation_pos(o).map(|p| self.body.model.exec_order.key(p)), o.row))
-                        .and_then(|o| o.state.as_ref()).is_some_and(|s| s.init == "own" && !s.partial);
+                        .and_then(|o| o.state.as_ref()).is_some_and(|s| s.init == Init::Own && !s.partial);
                     let next = whole.then(|| points.iter().filter(|o| o.state.is_some() && match (b_pos, self.body.model.observation_pos(o)) {
                             (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.acyclic_reaches(bp, op),
                             _ => o.row > b.row,
@@ -588,9 +589,6 @@ impl<'a> Ctx<'a> {
                 if let Some(t) = self.temporary() {
                     let mut text = format!("The timeline for {n} ends here because this call never returns.");
                     if t.extended { text.push_str(" A let binding kept this temporary alive past the end of its statement."); }
-                    // (A closure call's cleanup is an unwind note, D41, and
-                    // without it nothing is said of a drop.)
-                    let closure = b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
                     let panics = b.never_returns.is_some_and(|(_, panics)| panics);
                     let cleanup: Vec<_> = b.never_returns
                         .map(|(at, _)| self.body.model.drop_records.iter().filter(|d| d.temporary
@@ -598,7 +596,7 @@ impl<'a> Ctx<'a> {
                         && d.place.local.index() == t.local && d.id.occurrence.exit == Some(at)).collect()).unwrap_or_default();
                     // (D41: a call's cleanup is an unwind note unless the call
                     // starts a panic, `panic!`; a closure's always is.)
-                    let stated = !cleanup.is_empty() && (unwind_notes() || panics && !closure);
+                    let stated = !cleanup.is_empty() && (unwind_notes() || panics);
                     // (The cleanup's own margin note states each drop record.)
                     if stated {
                         text.push_str(if panics { " As the panic unwinds, the temporary is dropped during cleanup." }
@@ -606,9 +604,9 @@ impl<'a> Ctx<'a> {
                     } else if let (false, Some(kind)) = (cleanup.is_empty(), b.never_returns.and_then(|(at, _)| self.body.never_kinds.get(&at))) {
                         // (agg4, NEVER-FN: the called body says how it leaves.)
                         text.push_str(&format!(" The call {}, so the temporary is never dropped.", never_kind_words(*kind)));
-                    } else if !cleanup.is_empty() && !closure {
+                    } else if !cleanup.is_empty() {
                         text.push_str(" If the call never ends, or ends the program without unwinding (as `std::process::exit` does), the temporary is never dropped.");
-                    } else if t.needs_drop && before.is_some_and(has_value) && !closure {
+                    } else if t.needs_drop && before.is_some_and(has_value) {
                         text.push_str(" Whatever it holds is never dropped.");
                     }
                     push_meta(lines, metas, text, LineMeta { unwind_note: stated && !panics, ..Default::default() });
@@ -616,35 +614,28 @@ impl<'a> Ctx<'a> {
                 // (What its cleanup drops of the place: the call's own
                 // unwind drop records, which know a part already moved.)
                 let (at, panics) = b.never_returns.map_or((None, false), |(at, panics)| (Some(at), panics));
-                // (A local closure whose MIR has no return, `NeverReturning`:
-                // MIR goes on past its call, but nothing after it runs. What
-                // its cleanup drops is an unwind note, D41.)
-                let closure = at.is_some_and(|at| self.body.model.never_returning.calls.contains(&at));
                 // (D41: so is a `-> !` call's that may panic, `quit()`; only a
                 // panic it starts, `panic!`, is the path's way on.)
-                let drops = at.filter(|_| (panics && !closure) || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
+                let drops = at.filter(|_| panics || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
                 let stated: Vec<CleanupClause> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
                 let whole = stated.iter().all(|c| c.whole);
                 for d in &drops {
                     self.stated_effects.borrow_mut().push(d.id.clone());
                     self.stated_cleanup.borrow_mut().insert(d.id.clone());
                 }
-                let called = if b.call.as_deref().is_some_and(|c| !c.is_empty()) { format!("The call {}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default()))) }
-                    else { "This closure call".to_owned() };
-                let closure_text = format!("{called} never returns: no path through the closure's body returns, so the code after the call never runs");
                 // (rgap, D69.4: a call that ends the process runs no
                 // destructor; "if it never ends or ends the program" would
                 // hedge what is certain.)
                 let exit_call = at.and_then(|at| process_exit_call(self.body, at));
                 // (rgap, #1884: what the panic's unwinding releases of this
                 // column before its own drop: a holder's destructor runs first.)
-                let releases = at.filter(|_| panics && !closure).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
+                let releases = at.filter(|_| panics).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
                 // (agg4, NEVER-FN: a call whose body loops forever or ends the
                 // process drops nothing: said definitely, by the body's MIR.)
                 let known = at.and_then(|at| self.body.never_kinds.get(&at)).zip(b.call.as_deref().filter(|c| !c.is_empty()));
                 let mut never_unwind = false;
                 let line = if let Some(exit) = &exit_call {
-                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let owned = before.is_some_and(|p| p.init == Init::Own && !p.partial);
                     if self.rap.is_ref() || self.rap.drops_nothing() {
                         format!("`{exit}` ends the program here. {n} holds no resource to drop")
                     } else if owned {
@@ -653,22 +644,14 @@ impl<'a> Ctx<'a> {
                         format!("`{exit}` ends the program here without running any destructor, so whatever {n} still holds is never dropped")
                     }
                 } else if let Some((kind, written)) = known {
-                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let owned = before.is_some_and(|p| p.init == Init::Own && !p.partial);
                     never_kind_text(written, *kind, &n, (!self.rap.is_ref() && !self.rap.drops_nothing()).then_some((res, owned)))
-                } else if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
-                    format!("{closure_text}. {n} holds no resource to drop")
-                } else if closure && drops.is_empty() {
-                    format!("{closure_text}, and {n}'s timeline ends here")
-                } else if closure {
-                    never_unwind = true;
-                    let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
-                    format!("{closure_text}. If it panics, {} as the panic unwinds; if it never ends or ends the program, {rest}", CleanupClause::join_bare(&stated))
                 } else if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
                     // (Without a record of its own (a cleanup shared with an
                     // earlier call's), say only what the place's state shows.)
-                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let owned = before.is_some_and(|p| p.init == Init::Own && !p.partial);
                     let (clauses_here, clauses, whole) = if !stated.is_empty() { (CleanupClause::join_here(&stated), CleanupClause::join_bare(&stated), whole) }
                         else if owned { (format!("{n}'s {res} is dropped here"), format!("{n}'s {res} is dropped"), true) }
                         else { (format!("whatever {n} still holds is dropped here"), format!("whatever {n} still holds is dropped"), false) };
@@ -723,7 +706,7 @@ impl<'a> Ctx<'a> {
                 let mut took=None;
                 let holds = match before.map(|p| (p.init, p.partial)) {
                     _ if dropped_here => String::new(),
-                    Some((_, true) | ("partly", _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
+                    Some((_, true) | (Init::Partly, _)) if self.place.local.is_some_and(|l| self.body.model.temporaries.contains_key(&l)) =>
                         {
                             let moved=self.place.locals.iter().find_map(|l|self.body.selection.removed.get(l)).filter(|(loc,_)|{
                                 let breaks=self.body.model.exit_points.iter().filter(|e| e.kind==crate::facts::draw_model::ExitKind::Break);
@@ -734,8 +717,8 @@ impl<'a> Ctx<'a> {
                                 took=Some(who); String::new()
                             } else {format!("any unmoved parts of {n} stay behind when a value moves out")}
                         },
-                    Some(("maybe", _)) => format!("{n} may hold its {what}"),
-                    Some((_, true)) | Some(("partly", _)) => format!("{n} still holds what is left of its {what}"),
+                    Some((Init::Maybe, _)) => format!("{n} may hold its {what}"),
+                    Some((_, true)) | Some((Init::Partly, _)) => format!("{n} still holds what is left of its {what}"),
                     _ => format!("{n} still holds its {what}"),
                 };
                 // (The renderer qualifies a dot on a leaving path with its
@@ -859,7 +842,7 @@ impl<'a> Ctx<'a> {
         // join mark of the place since: a later one is the same state.)
         let b_pos = self.body.model.boundary_pos(b);
         let maybe_from = self.place.observations.get(&b.leg).and_then(|obs| {
-            let maybe = |o: &&crate::facts::draw_model::Observation| o.state.as_ref().is_some_and(|p| p.init == "maybe");
+            let maybe = |o: &&crate::facts::draw_model::Observation| o.state.as_ref().is_some_and(|p| p.init == Init::Maybe);
             let mut before_obs: Vec<_> = obs.iter().filter(|o| match (b_pos, self.body.model.observation_pos(o)) {
                 (Some(bp), Some(op)) => o.row != b.row && self.body.model.exec_order.strictly_acyclic_reaches(op, bp),
                 _ => o.row < b.row,
@@ -874,7 +857,7 @@ impl<'a> Ctx<'a> {
             from.or_else(|| obs.iter().filter(|o| o.row == b.row).find(maybe).map(|o| (o.row, self.body.model.observation_pos(o))))
         });
         if b.structure != "join" && !self.rap.is_ref()
-            && before_cell.is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("imaginary"))
+            && before_cell.is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some(EmptyCause::Imaginary))
             && maybe_from.is_some_and(|(from_row, from_pos)| !self.place.boundaries.iter().any(|o| {
                 let between = match (from_pos, b_pos, self.body.model.boundary_pos(o)) {
                     (Some(fp), Some(bp), Some(op)) => o.row != b.row
@@ -885,7 +868,7 @@ impl<'a> Ctx<'a> {
                 between || o.row == b.row && o.structure == "join"
             }))
         {
-            let text = hm::state_maybe(name, Some("imaginary"));
+            let text = hm::state_maybe(name, Some(EmptyCause::Imaginary));
             if !lines.contains(&text) { lines.push(text); }
         }
 
@@ -1268,7 +1251,7 @@ impl<'a> Ctx<'a> {
                     let same_loan = di.before_cell.zip(di.after_cell).is_some_and(|(old, new)|
                         !old.holds.is_empty() && old.holds == new.holds);
                     if ds.lines.contains(&format!("{n} is assigned a new reference")) { continue; }
-                    ds.lines.push(if !same_loan && di.before.is_some_and(|p| p.init == "own") {
+                    ds.lines.push(if !same_loan && di.before.is_some_and(|p| p.init == Init::Own) {
                         format!("{n} is given another reference")
                     } else {
                         format!("{n} is assigned a reference")
@@ -1658,7 +1641,7 @@ impl<'a> Ctx<'a> {
                     });
                 } else {
                     events.push("owner_drop_at_reassign");
-                    if before.is_some_and(|p| p.init == "own" && !p.partial) { draw_drop = true; }
+                    if before.is_some_and(|p| p.init == Init::Own && !p.partial) { draw_drop = true; }
                     lines.push(self.box_payload_overwrite(name, b.row));
                 }
             }
@@ -2524,7 +2507,16 @@ impl<'a> Ctx<'a> {
                 let labelled = leg_arms(&di.b.leg).iter().any(|(branch, arm)| self.body.path_labels.get(branch)
                     .and_then(|labels| labels.get(*arm)).is_some_and(|label| matches!(label.as_str(), "If" | "Else")));
                 let condition = if labelled && condition == " in this alternative" { String::new() } else { condition };
-                if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
+                // These clauses already contain XML character references.
+                // Never split at the semicolon in e.g. &lt;/span&gt;.
+                let line = &ds.lines[first];
+                if let Some((i, _)) = line.match_indices("; ").find(|(i, _)| {
+                    let prefix = &line[..*i];
+                    !prefix.rsplit_once('&').is_some_and(|(_, tail)| {
+                        !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#')
+                    })
+                }) {
+                    let (subject, effect) = (&line[..i], &line[i+2..]);
                     ds.lines[first] = if self.rap.conditional_payload() && !condition.is_empty() {
                         format!("{subject}{condition}. {effect}")
                     } else {
@@ -6789,7 +6781,7 @@ impl<'a> Ctx<'a> {
                             format!("{lead}. Rust drops the initialized parts of its previous value.{flag}"),
                             LineMeta::acquire(AcquireKind::Reassign { subject: written }));
                     }
-                    if before.is_some_and(|p| p.init == "own" && !p.partial) {
+                    if before.is_some_and(|p| p.init == Init::Own && !p.partial) {
                         draw_drop = true;
                     }
                 } else if moved_star_here {
@@ -6805,7 +6797,7 @@ impl<'a> Ctx<'a> {
                         c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}")))
                     });
                     let partly = before_cell.is_some_and(|c| c.init == Init::Partly || titles::has_partial_move(c));
-                    let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let can_draw_drop = before.is_some_and(|p| p.init == Init::Own && !p.partial);
                     let reassign_drops: Vec<_> = b.drops.iter().filter(|d| d.at_reassign).collect();
                     let is_idx = |e: &crate::facts::EndProjection| {
                         matches!(
@@ -6882,7 +6874,7 @@ impl<'a> Ctx<'a> {
                             format!("{lead}. Rust drops the initialized parts of its previous value.{flag}"),
                             LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
                         if can_draw_drop { draw_drop = true; }
-                    } else if how == Some(DropHow::DropsIfInit) || before.is_some_and(|p| p.init == "maybe") {
+                    } else if how == Some(DropHow::DropsIfInit) || before.is_some_and(|p| p.init == Init::Maybe) {
                         let mut text = hm::event_dot_owner_drop_at_reassign_if_initialized(name, &self.drop_note_for(local), assigned_none);
                         if flagged { text.push_str(" Rust tracks this with a runtime drop flag."); }
                         push_meta(lines, metas, text, LineMeta::acquire(AcquireKind::Reassign { subject: name.to_owned() }));
@@ -7114,7 +7106,7 @@ impl<'a> Ctx<'a> {
         let metas = &mut ds.metas;
         let mut draw_drop = ds.draw_drop;
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
-            let had_own_whole = before.is_some_and(|p| p.init == "own" && !p.partial) || before.is_none() && starts;
+            let had_own_whole = before.is_some_and(|p| p.init == Init::Own && !p.partial) || before.is_none() && starts;
             // (A drop elaboration tests a flag at, `drops_if_init`, isn't
             // after a move on every path: a move on this row is on one of
             // its arms, `if c { a } else { b }` on one line. MIR drops a
@@ -7156,7 +7148,7 @@ impl<'a> Ctx<'a> {
             }).flatten());
             // (Or the place gets its value on this row and loses it here, an
             // arm's binding dropped where its arm ends on its own row.)
-            let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial)
+            let can_draw_drop = before.is_some_and(|p| p.init == Init::Own && !p.partial)
                 || before.is_none_or(|p| !has_value(p)) && starts && proj_moves.is_empty()
                     && (init_here || self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init)));
             // (A path end with no MIR location whose one scope end another
@@ -7230,7 +7222,7 @@ impl<'a> Ctx<'a> {
                 self.state_box_scope_end(b, name, row_end.as_ref());
                 // (lfJ, K15/D42: its allocation is freed here, a drop of the
                 // partly moved Box, so its mark shows it, as below.)
-                if dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == "partly")) { draw_drop = true; }
+                if dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == Init::Partly)) { draw_drop = true; }
             // An array some elements of which were moved out (the scope
             // end's `ScopeArray`): what each element still drops. (Whether
             // a maybe-moved element still holds its value is a drop flag's
@@ -7255,16 +7247,20 @@ impl<'a> Ctx<'a> {
                 // are dropped: these clauses name which.)
                 // (lfJ, K15/D42: a partly moved array's remaining elements
                 // dropped here are a drop its mark shows, as for a struct.)
-                if drops && dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == "partly")) { draw_drop = true; }
+                if drops && dropped_fact && (can_draw_drop || before.is_some_and(|p| p.init == Init::Partly)) { draw_drop = true; }
             // Every payload the place still had was moved out on each path
             // that reaches here (the scope end's refined effect is empty).
             } else if let Some(split) = row_end.as_ref().filter(|e| e.effect == crate::facts::ScopeDrop::Empty && e.has_value && needs_drop)
-                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource) {
-                let mut clauses = vec![
-                    Clause::new(base.clone()),
-                    Clause::tagged("No payload remains to drop", ClauseTag::NoPayloadRemains),
-                    Clause::new("Rust drops its remaining parts, which hold nothing that needs dropping."),
-                ];
+                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource || p.empty_product) {
+                // A data-less variant can reach this same scope end. In
+                // that case explain the missing payload. Otherwise a
+                // remaining Copy field still exists, but has no destructor.
+                let effect = if split.variant_drops.iter().any(|v| matches!(v.payload, crate::facts::VariantPayload::Empty)) {
+                    Clause::tagged("No payload remains to drop.", ClauseTag::NoPayloadRemains)
+                } else {
+                    Clause::tagged("No resource is dropped.", ClauseTag::NoResourceDropped)
+                };
+                let mut clauses = vec![Clause::new(base.clone()), effect];
                 if split.variant_drops.iter().any(|v| v.variant == "None" && matches!(v.payload, crate::facts::VariantPayload::Empty)) {
                     clauses.push(Clause::new("None carries no payload."));
                 }
@@ -7272,7 +7268,7 @@ impl<'a> Ctx<'a> {
                 push_meta(lines, metas, text, LineMeta { clauses, ..Default::default() });
                 if let Some(end) = &row_end { self.stated_ends.borrow_mut().push(end.clone()); }
             } else if drop_how == Some(DropHow::NothingToDrop) && needs_drop {
-                let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
+                let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == Init::Moved) {
                     let moved = move_reason();
                     // (txfix15 C083: moved out on some paths that run and never
                     // assigned on others, `if c { s = ..; drop(s); }`: "its
@@ -7325,12 +7321,12 @@ impl<'a> Ctx<'a> {
             // (needs_drop without a resource proof: a trait object or an
             // unresolved alias may hold a no-drop value, G2.)
             } else if dropped_fact && needs_drop && self.rap.drops_nothing() && before.is_some_and(has_value) {
-                let condition = if before.is_some_and(|p| p.init == "maybe") { " if it is initialized (a runtime drop flag decides)" } else { "" };
+                let condition = if before.is_some_and(|p| p.init == Init::Maybe) { " if it is initialized (a runtime drop flag decides)" } else { "" };
                 lines.push(format!("{base}. Its value is dropped{condition}; any drop glue for its type runs here"));
                 if can_draw_drop { draw_drop = true; }
             } else if self.rap.is_closure() {
                 let captures = self.table.closure_captures(self.body.function, self.column_key().places).unwrap_or(0);
-                if captures > 0 && dropped_fact && before.is_some_and(|p| p.init == "maybe") {
+                if captures > 0 && dropped_fact && before.is_some_and(|p| p.init == Init::Maybe) {
                     let mut meta=LineMeta::default();
                     let restored=local.and_then(|l|self.body.flow.restored(l));
                     let conditional=local.filter(|&l|self.body.flow.only_initialized(l));
@@ -7361,7 +7357,7 @@ impl<'a> Ctx<'a> {
                 } else if captures > 0 && dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()) {
                     lines.push(hm::event_dot_closure_go_out_of_scope(&base, captures));
                     if can_draw_drop { draw_drop = true; }
-                } else if captures > 0 && (moved_here || before.is_some_and(|p| p.init == "moved")) {
+                } else if captures > 0 && (moved_here || before.is_some_and(|p| p.init == Init::Moved)) {
                     if !restated {
                         let moved = move_reason();
                         let tag = if moved.is_empty() { ClauseTag::NoResourceDropped } else { ClauseTag::Normal };
@@ -7393,14 +7389,14 @@ impl<'a> Ctx<'a> {
                 // dropped here, `user1` after `..user1` took `username`: the
                 // split proves a resource is dropped, so its mark shows it,
                 // as rv3 drew it. Its line, partly moved, reaches the dot.)
-                let partly_owned = before.is_some_and(|p| p.init == "partly");
+                let partly_owned = before.is_some_and(|p| p.init == Init::Partly);
                 if split.drops_resource && dropped_fact && (can_draw_drop || partly_owned) {
                     draw_drop = true;
                 }
             // (A place only the borrow checker sees as maybe-moved, through a
             // path that never runs (`(x, _) | (_, x)`), whose drop needs no
             // runtime flag: its drop is definite.)
-            } else if dropped_fact && (drop_how == Some(DropHow::DropsIfInit) || before.is_some_and(|p| p.init == "maybe") && drop_how != Some(DropHow::Drops) || flag_drop) {
+            } else if dropped_fact && (drop_how == Some(DropHow::DropsIfInit) || before.is_some_and(|p| p.init == Init::Maybe) && drop_how != Some(DropHow::Drops) || flag_drop) {
                 let flag = if drop_how == Some(DropHow::DropsIfInit) || flag_drop { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
                 let note = self.drop_note_for(local);
                 // (r57k4 C307: a Box whose contents were moved out on every
@@ -7433,7 +7429,7 @@ impl<'a> Ctx<'a> {
                 // names a runtime drop flag (matching `drop-without-value`'s rule).
                 if can_draw_drop { draw_drop = true; }
             } else if dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()
-                || drop_how == Some(DropHow::Drops) && !flag_drop && before.is_some_and(|p| p.init == "maybe")) {
+                || drop_how == Some(DropHow::Drops) && !flag_drop && before.is_some_and(|p| p.init == Init::Maybe)) {
                 // (Drop elaboration tests a runtime flag at this drop: the
                 // borrow checker also considers a path that moved it.)
                 let flagged = b.at.is_some_and(|at| self.body.model.drop_records.iter().any(|d| d.route == crate::facts::schema::DropRoute::Normal
@@ -7469,7 +7465,7 @@ impl<'a> Ctx<'a> {
                 // (Maybe-moved only on a checked path that never runs: this
                 // dot states the definite drop; its stroke stays the borrow
                 // checker's maybe, so no triangle.)
-                if drop_how == Some(DropHow::Drops) && !flag_drop && before.is_some_and(|p| p.init == "maybe") {
+                if drop_how == Some(DropHow::Drops) && !flag_drop && before.is_some_and(|p| p.init == Init::Maybe) {
                     if let Some(end) = &row_end { self.stated_ends.borrow_mut().push(end.clone()); }
                 }
             } else {
@@ -7484,7 +7480,7 @@ impl<'a> Ctx<'a> {
                 let unassigned_at_end = b.at.and_then(|at| self.table.row_plan_cell(
                     self.body.function, self.column_key(), SegmentPoint::Before(at)))
                     .is_some_and(|obs| obs.cell.is_ok_and(|c| c.init == Init::Unassigned));
-                if (moved_here || before.is_some_and(|p| p.init == "moved")) && (needs_drop || !self.rap.is_copy_owner()) {
+                if (moved_here || before.is_some_and(|p| p.init == Init::Moved)) && (needs_drop || !self.rap.is_copy_owner()) {
                     if restated { /* stated by the located boundary */ } else {
                         let reason = move_reason();
                         if needs_drop {
@@ -8077,7 +8073,7 @@ impl<'a> Ctx<'a> {
             if let (false, false, Some(kind)) = (drops.is_empty(), path_end_said, self.body.never_kinds.get(&at)) {
                 // (agg4, NEVER-FN: the called body says how it leaves.)
                 let whole = drops.iter().all(|d| self.cleanup_drop_clause(d).whole);
-                let owned = before.is_some_and(|p| p.init == "own" && !p.partial) && whole;
+                let owned = before.is_some_and(|p| p.init == Init::Own && !p.partial) && whole;
                 let text = never_kind_text(call, *kind, &n, Some((noun(self.rap), owned)));
                 if !lines.contains(&text) { lines.push(text); }
             } else if !*panics && !unwind_notes() && !drops.is_empty() && !path_end_said {
@@ -8122,16 +8118,10 @@ impl<'a> Ctx<'a> {
             // out: said so, never "goes out of scope" as at a scope end.)
             if never_exit.is_some() && !stated && lines.len() == lines_before {
                 let called = styled_name_html(call);
-                let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                let owned = before.is_some_and(|p| p.init == Init::Own && !p.partial);
                 // (Not a value this row moves away, into the call itself.)
                 let held = (!self.rap.is_ref() && !self.rap.drops_nothing() && before.is_some_and(has_value) && !moved_here).then_some((noun(self.rap), owned));
-                // (A local closure whose MIR never returns, `NeverReturning`.)
-                let closure = self.body.model.never_returning.calls.contains(&at);
-                let text = if closure {
-                    let closure_text = format!("The call {} never returns: no path through the closure's body returns, so the code after the call never runs",
-                        styled_name_html(&format!("{call}()")));
-                    if held.is_none() { format!("{closure_text}. {n} holds no resource to drop") } else { closure_text }
-                } else if let Some(kind) = self.body.never_kinds.get(&at) {
+                let text = if let Some(kind) = self.body.never_kinds.get(&at) {
                     never_kind_text(call, *kind, &n, held)
                 } else if let Some((res, owned)) = held {
                     // (No cleanup drop of the place recorded for this call,
@@ -8208,7 +8198,7 @@ impl<'a> Ctx<'a> {
         if exit_ends.is_empty() && !temporary_exit && self.body.exits.get(&b.row).is_some_and(|exits|
             exits.as_slice() == [Exit::Return])
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)))
-            && before.is_some_and(|p| p.init != "unassigned")
+            && before.is_some_and(|p| p.init != Init::Unassigned)
         {
             let cond = self.body.exit_cond_text(Exit::Return, b.row);
             let text = hm::scope_end_lead(name, temp_creator, true);
@@ -8324,7 +8314,7 @@ impl<'a> Ctx<'a> {
             // moved value, `n.0`, and is used there: said only of a
             // reference it still holds.)
             let moved_here = self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Move));
-            let line = if before.is_some_and(|p| p.init == "maybe") || moved_here {
+            let line = if before.is_some_and(|p| p.init == Init::Maybe) || moved_here {
                 format!("On the paths where {n} still holds its reference after this point, that reference is not used again")
             } else { format!("The reference {n} holds is not used after this point") };
             let used_on: Vec<(BranchId, BTreeSet<usize>)> = self.body.branches.iter()
@@ -8465,7 +8455,7 @@ impl<'a> Ctx<'a> {
         if matches!(self.rap, ResourceAccessPoint::Struct(s) if !s.is_box) && events.contains(&"move") && !later_part_move {
             let lane_of_cell = |leg: &Leg, row: usize| crate::facts::draw_model::lane_of(&self.place.plan.branches, leg, row, true);
             let all_moved = self.place.plan.lanes.values().flat_map(|l| &l.spans)
-                .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == "partly")
+                .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == Init::Partly)
                 .find_map(|sp| stroke_cell(self.body, self.table, self.place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                     .filter(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
                         && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(self.table, self.body.function, &cell.place, &|p| obs.related(p)))));
