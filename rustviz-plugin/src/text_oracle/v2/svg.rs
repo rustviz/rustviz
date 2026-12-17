@@ -559,6 +559,13 @@ fn record(
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
+    if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
+    if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if !p.execution.early_exits.is_empty(){
+        row["early_exits"]=json!(p.execution.early_exits.iter().map(|&(l,q,a)|(l,q,format!("{a:?}"))).collect::<Vec<_>>());
+        row["on_exit_row"]=json!(p.execution.on_exit_row);
+    }
+    if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
     if !p.execution.moved_elements.is_empty(){row["moved_elements"]=json!(p.execution.moved_elements)}
     if p.execution.test_borrow{row["test_borrow"]=json!(true)}
     if p.execution.destructuring{row["destructuring"]=json!(true)}

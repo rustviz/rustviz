@@ -162,6 +162,20 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             }
             i+=2;continue
         }
+        if r["phrase"]=="EmptyParameter" {
+            let q=*lines.get(i.checked_sub(1).ok_or("missing preceding parameter")?).ok_or("missing parameter end")?;
+            if q["fact"]["kind"]!="StorageEnd" || q["fact"]["parameter"]!=true ||
+                q["body"]!=r["body"] || q["fact"]["place"]!=r["fact"]["place"] ||
+                [q,r].iter().any(|x|!x["label"].is_null() || !x["arm"].is_null()) ||
+                r["fact"]["kind"]!="NoPayload" || r["fact"]["checked"]!=true ||
+                r["fact"]["boxed"]!=false || !r["fact"]["known"].is_null() ||
+                !r["fact"]["variant"].is_null() || r["fact"]["place"]["id"]!=r["fact"]["subject"] ||
+                !r["drop_regions"].as_array().is_some_and(|v|v.is_empty()){
+                return Err("different scope or payload for parameter")
+            }
+            i+=1;
+            continue
+        }
         if r["phrase"]=="EmptyArgument" {
             if r["fact"]["kind"]!="NoPayload" || r["moved_string"]!=true ||
                 !r["drop_regions"].as_array().is_some_and(|a|a.is_empty()) ||

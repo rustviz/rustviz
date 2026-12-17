@@ -127,8 +127,22 @@ function bindSharedDotTooltips(svg) {
         if (!dots.length || calls.length + dots.length < 2) continue;
         const marks = calls.concat(dots);
         for (const attr of ['data-tooltip-text', 'data-tooltip-brief']) {
-            const parts = marks.map(m => m.getAttribute(attr)).filter(Boolean);
-            const unique = [...new Set(parts)].filter(t => !parts.some(u => u !== t && u.includes(t)));
+            // A short call sentence can be the beginning of the
+            // dot's complete loan interval. Compare whole clauses
+            // including the path. Keep unrelated clauses and repeated
+            // operands within one mark intact.
+            const sentences = t => t.split(/(?<=\.)\s+|\n+/).filter(Boolean);
+            const parts = group => [...new Set(group.map(m => m.getAttribute(attr)).filter(Boolean))];
+            const dotText = parts(dots);
+            const spoken = dotText.flatMap(sentences);
+            const repeated = s => spoken.some(t => {
+                if (s === t) return true;
+                if (!s.endsWith('.') || !s.includes(' borrows ')) return false;
+                const stem = s.slice(0, -1);
+                return t.startsWith(stem + ' (requires mut on ') || t.startsWith(stem + ' until the call returns.');
+            });
+            const extra = parts(calls).map(t => sentences(t).filter(s => !repeated(s)).join(' ')).filter(Boolean);
+            const unique = [...new Set([...dotText, ...extra])];
             if (!unique.length) continue;
             const joined = unique.join(' ');
             for (const m of marks) {

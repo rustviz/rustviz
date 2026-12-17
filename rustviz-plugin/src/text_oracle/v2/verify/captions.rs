@@ -42,7 +42,7 @@ impl Label{
                 else{format!("{} gets its value when Rust finishes constructing {}.",place.name,root.name)}
             }
             Self::Function{name,..}=>name.clone(),
-            Self::Arm{gray:true,arm,..}=>format!("The gray stretch skips code outside {arm}."),
+            Self::Arm{gray:true,arm,..}=>format!("Gray lines skip code outside {arm}."),
             Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
             Self::Column{place,mutable,arg,bracket,source,shadow,permission,..}=>{
                 let name=&place.name;
@@ -249,10 +249,19 @@ impl Compiler<'_, '_>{
             rustc_hir::Node::Expr(e)=>match e.kind{
                 ExprKind::Match(_,arms,rustc_hir::MatchSource::Normal)=>{
                     let a=arms.get(index)?;
-                    let pat=self.tcx.sess.source_map().span_to_snippet(a.pat.span).ok()?;
-                    if a.guard.is_none() && !a.pat.span.from_expansion() && pat.len()<=30 &&
-                        !pat.contains(['<','>', '&', '\n','"']) && arms.iter().filter(|q|
-                            self.tcx.sess.source_map().span_to_snippet(q.pat.span).ok().as_ref()==Some(&pat)).count()==1 {
+                    let label=|q:&rustc_hir::Arm<'_>|->Option<String>{
+                        if q.pat.span.from_expansion(){return None}
+                        let source=self.tcx.sess.source_map();
+                        let mut pat=source.span_to_snippet(q.pat.span).ok()?;
+                        if let Some(guard)=q.guard{
+                            if guard.span.from_expansion() || !e.span.contains(guard.span){return None}
+                            pat.push_str(" if ");
+                            pat.push_str(&source.span_to_snippet(guard.span).ok()?);
+                        }
+                        Some(pat)
+                    };
+                    if let Some(pat)=label(a).filter(|s|s.len()<=30 && s.split_whitespace().count()<=8 &&
+                        !s.contains(['&','\n','"']) && arms.iter().filter(|q|label(q).as_ref()==Some(s)).count()==1){
                         format!("the {pat} arm")
                     }else{format!("match arm {}",index+1)}
                 },
@@ -525,6 +534,12 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
             route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),arm:None,cue:None,order:p.order,
             both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None};
     }
+    let mut headers=BTreeMap::new();
+    for p in proofs.iter().skip(first){
+        if let Fact::Caption{label:Label::Column{place,hash,bracket:false,..}}=p.fact(){
+            headers.insert((p.domain.body.def_index(),*hash),place.clone());
+        }
+    }
     let mut by_line=BTreeMap::<&str,Vec<usize>>::new();
     let mut placed=BTreeSet::new();
     let mut taken=Vec::new();
@@ -563,6 +578,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
             let effect=|key:&str|n.attribute("data-rv-effect").is_some_and(|s|s.split_whitespace().any(|t|t==key));
             let location=|at:Location|arg("at=").is_some_and(|s|s.split("%2C").any(|x|
                 x==format!("{}.{}",at.block.as_u32(),at.statement_index)));
+            let mut field_end=None;
             let reason=match (&p.fact,&p.domain.witness) {
                 (Fact::End{loan,..},MarkWitness::Edge(at,to)) if kind=="dot" && member("lent_with_parent") &&
                     same(&loan.source.id) && loan.index.is_some_and(|idx|effect(&format!("BorrowEnd@{at:?}~{to:?}/loan{idx}")))=>
@@ -650,19 +666,51 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
                         "index reads this exact operand",
                 (Fact::Parameter{part:None,dest,..},_) if kind=="dot" && member("init_ref_param") && on(&dest.id)=>"parameter entry",
                 (Fact::Drop{place,..}|Fact::StorageEnd{place,..}|Fact::CheckedUse{place,..},MarkWitness::Point(cut))
-                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>"same scope end on a component",
+                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>{
+                    if !on(&place.id){
+                        // Never replay the parent's list of dropped and
+                        // moved siblings under an unrelated field. Bind
+                        // the component to its checked column header and
+                        // the actual end of the containing local.
+                        let Some(hash)=n.attribute("data-hash").and_then(|s|s.parse().ok()) else{continue};
+                        let Some(child)=headers.get(&(body,hash)) else{continue};
+                        if !place.id.contains(&child.id) || !child.id.projection.iter()
+                            .all(|x|matches!(x,crate::facts::EndProjection::Field(_))){continue}
+                        let Some(end)=p.execution.scope_end else{continue};
+                        field_end=Some((child,place,end));
+                    }
+                    "same scope end on a component"
+                }
                 (Fact::Copy{source,..}|Fact::Move{source,..},MarkWitness::Point(cut)) if kind=="dot" &&
                     on(&source.id) && location(cut.at()) && (matches!(p.fact,Fact::Copy{..}) && member("duplicate") ||
                     matches!(p.fact,Fact::Move{..}) && member("move"))=>"same source and instruction",
                 _=>continue,
             };
-            let (explain,brief)=templates::hover(p);
+            let (explain,brief)=if let Some((child,place,_))=field_end{
+                let path=templates::prefix(p).unwrap_or_default();
+                let name=&child.name;
+                let parent=&place.name;
+                (format!("{path}{name} goes out of scope with {parent}."),
+                 format!("{path}{name} leaves scope with {parent}."))
+            }else if kind=="dot" && matches!(p.execution.phrase,Some(templates::Phrase::Coerced{..})){
+                // This dot and the adjacent call glyph share one
+                // hover. Use the complete, already verified pair
+                // including its argument name, not a second, shorter
+                // statement of just the borrow.
+                let Some(q)=proofs.get(i+1).filter(|q|q.node==p.node &&
+                    q.domain.body==p.domain.body && matches!(q.execution.phrase,Some(templates::Phrase::AsParameter)))
+                    else{continue};
+                let (a,b)=templates::render(p);
+                let (c,d)=templates::render(q);
+                (format!("{a} {c}"),format!("{b} {d}"))
+            }else{templates::hover(p)};
             if [&explain,&brief].iter().any(|s|s.split_whitespace().count()>25){continue}
             if !messages.insert((explain.clone(),brief.clone())){continue}
             if let Some(k)=&coord{occupied.insert(k.clone());}
             let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief}};
             proofs.push(Proven{execution:Default::default(),node,domain:p.domain.clone(),
-                context:p.context.clone(),route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),
+                context:p.context.clone(),route:p.route.clone(),fact,evidence:field_end.map_or_else(||
+                    format!("{reason}, proof {i}"),|(child,_,end)|format!("{reason}, proof {i}, {:?} ends at {end:?}",child.id)),
                 arm:None,cue:None,order:p.order,both:None,expansion:None,capture:None,
                 departure:None,last_read:None,approach:None,contrast:None});
         }
