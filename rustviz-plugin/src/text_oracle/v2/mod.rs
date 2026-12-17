@@ -1640,6 +1640,7 @@ enum WriteRoute {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    BeforeBinding{binding:String,first:usize,last:usize},
     LoopBack{head:usize},
     Pending{method:String,line:usize,loan:usize},
     Crossing{target:Named,mutable:bool,line:usize,loan:usize,through:bool,reserved:bool,carried:bool,imaginary:bool,conditional:bool},
@@ -1648,7 +1649,7 @@ enum Access {
     AtBranch{target:Named,line:usize,loan:usize,mutable:bool,ending:bool},
     // A loan must be accounted for statically throughout this visit,
     // but need not have been issued on every predecessor of a join.
-    Constraint{target:Named, mutable:bool, line:usize, loan:usize, guarded:bool, through:bool, entire:bool},
+    Constraint{target:Named, specific:bool, mutable:bool, line:usize, loan:usize, guarded:bool, through:bool, entire:bool},
     Reborrowed { holder: Option<Named> },
     SharedDuring,
     Initialized,
