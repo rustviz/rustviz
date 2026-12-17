@@ -696,7 +696,7 @@ impl Compiler<'_, '_> {
                     }
                     ok && frontier.is_empty()
                 },
-                Fact::PartTaken{place,part}=>place.id.contains(&part.id) && part.id!=place.id &&
+                Fact::PartTaken{place,part,..}=>place.id.contains(&part.id) && part.id!=place.id &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(q,m)|*m && q.as_ref()==Some(&part.id))),
                 Fact::FieldsMoved{place,paths}=>!paths.is_empty() && paths.iter().all(|q|place.id.contains(q)) &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(slot,moved)|*moved && slot.as_ref().is_some_and(|q|place.id.contains(q)))),

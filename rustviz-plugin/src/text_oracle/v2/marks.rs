@@ -33,6 +33,10 @@ struct Item {
     event: &'static str,
 }
 impl<'a> Extra<'a> {
+    pub fn source_line(&self, node: usize, body: u32) -> Option<usize> {
+        let item = self.items.get(node.checked_sub(self.first)?)?;
+        (item.body == body).then_some(item.line)
+    }
     pub fn has_call<'tcx>(&self,tcx:TyCtxt<'tcx>,mir:&rustc_middle::mir::Body<'tcx>,proof:&verify::Proven)->bool{
         self.items.get(proof.node().wrapping_sub(self.first))
             .is_some_and(|i|self.tokens.call(tcx,mir,proof,i.at,self.rows,None).is_some())
@@ -200,6 +204,26 @@ impl<'a> Extra<'a> {
             Some(((p.domain().body.def_index(),line,p.delivery()?,passed.clone()),p.node()))
         }).collect::<BTreeMap<_,_>>();
         for p in proofs {
+            // A fallible initializer may write the return place
+            // and end the slot on the ? row. Reuse a single existing
+            // dot of this binding there. Never create a mark for
+            // this annotation or choose between lanes by spelling.
+            if let Fact::StorageEnd{place,parameter:false,..}=p.fact(){
+                let body=p.domain().body.def_index();
+                if let Some(&(line,_,_))=p.execution.early_exits.first(){
+                    if p.capture().is_none() && p.execution.early_exits.iter().all(|x|x.0==line){
+                        if let Some(hash)=columns.get(&(body,place.id.clone())).filter(|h|h.len()==1).and_then(|h|h.first()){
+                            if let Some([i])=dots.get(&(body,*hash,line)).map(Vec::as_slice){
+                                if nodes[*i].attribute("data-rv-leg").is_none(){
+                                    p.placed(*i);
+                                    p.execution.on_exit_row=true;
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let old=nodes.get(p.node());
             let Item {body,at,line,y,event}=if let Some(n)=old {
                 if n.attribute("data-rv-kind")!=Some("dot") || p.capture().is_some() ||
@@ -324,6 +348,12 @@ impl<'a> Extra<'a> {
                     p.placed(index);
                     continue;
                 }
+            }
+            // These writes have no new drawing site. The target (or
+            // source of a static store) needs its own existing dot.
+            if matches!(p.fact(),Fact::IndirectWrite{via:WriteRoute::Assignment,..}){
+                p.placed(usize::MAX);
+                continue
             }
             let (x, label, hash) = if let Some((hash, (x, label))) =
                 column.and_then(|h| headers.get(&h).map(|v| (h, *v)))
