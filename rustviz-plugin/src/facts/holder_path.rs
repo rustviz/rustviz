@@ -120,7 +120,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                     break None;
                 }
                 if at.statement_index == 0 {
-                    let predecessors = self.body.basic_blocks.predecessors()[at.block].iter().copied().filter(|bb| {
+                    let predecessors = crate::facts::graph::incoming(self.body, at.block).iter().copied().filter(|bb| {
                         self.runs.contains(bb)
                             && !self.body[*bb].is_cleanup
                             && match self.body[*bb].terminator().kind {
@@ -270,7 +270,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                 _ => false,
             }) { return false; }
             let before = work.len();
-            work.extend(self.body.basic_blocks.predecessors()[at.block].iter()
+            work.extend(crate::facts::graph::incoming(self.body, at.block).iter()
                 .filter(|bb| self.runs.contains(bb) && !self.body[**bb].is_cleanup)
                 .filter(|&&bb| match self.body[bb].terminator().kind {
                     TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == at.block,

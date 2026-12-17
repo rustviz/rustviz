@@ -16,6 +16,7 @@ pub(super) struct LoansData<'a, 'tcx> {
     pub(super) reference_slots: Vec<(Place<'tcx>, &'a String, ReferenceType)>,
     pub(super) reference_fields: Vec<(Local, &'a String, Vec<Origin>)>,
     pub(super) evs: BTreeMap<usize, Vec<Ev>>,
+    pub(super) checked_ends: BTreeSet<(Location, Location, usize)>,
     pub(super) activation: BTreeMap<usize, Location>,
     pub(super) reserved_places: BTreeMap<usize, Place<'tcx>>,
     pub(super) temp_holders: BTreeMap<Local, Vec<String>>,
@@ -445,6 +446,7 @@ pub(super) fn collect_tracked_loans<'a, 'tcx>(
         reference_slots,
         reference_fields,
         evs,
+        checked_ends: BTreeSet::new(),
         activation,
         reserved_places,
         temp_holders,
@@ -663,6 +665,37 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     let holders_at = |p: Point, loan: BorrowIndex| pol_data.holders_at(p, loan);
     let last_holders = |loc: Location, loan: BorrowIndex| pol_data.last_holders(env, loc, loan);
     let LoansData { loans, evs, .. } = loans_data;
+    // Preserve all compiler boundaries before filtering to row
+    // locations, displayable lenders, and normal paths. Compare
+    // before and after each effect to entry on each successor.
+    // A loan issued and killed between statements still has an end.
+    if !bwf.borrow_set.location_map().is_empty() {
+        for (block, data) in rustc_middle::mir::traversal::preorder(body) {
+            for statement_index in 0..=data.statements.len() {
+                let at = Location { block, statement_index };
+                inscope.seek_before_primary_effect(at);
+                let mut active: BTreeSet<_> = inscope.get().iter().collect();
+                inscope.seek_after_primary_effect(at);
+                active.extend(inscope.get().iter());
+                if active.is_empty() { continue }
+                let mut record = |to| {
+                    inscope.seek_before_primary_effect(to);
+                    for &loan in &active {
+                        if !inscope.get().contains(loan) {
+                            loans_data.checked_ends.insert((at, to, loan.index()));
+                        }
+                    }
+                };
+                if statement_index == data.statements.len() {
+                    for bb in crate::facts::graph::borrow_edges(data.terminator()) {
+                        record(bb.start_location());
+                    }
+                } else {
+                    record(at.successor_within_block());
+                }
+            }
+        }
+    }
     // Keep the borrowck cursor and Polonius origin membership at MIR
     // points. In particular, do not restrict carriers to named locals.
     // Default last-use wording also needs the carrier trace. Keep the

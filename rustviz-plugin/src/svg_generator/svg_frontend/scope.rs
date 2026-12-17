@@ -265,7 +265,7 @@ impl DropFacts {
                             stack.push(real_target);
                         }
                         _ => {
-                            for succ in data.terminator().successors() {
+                            for succ in crate::facts::graph::borrow_edges(data.terminator()) {
                                 if !body.basic_blocks[succ].is_cleanup {
                                     stack.push(succ);
                                 }

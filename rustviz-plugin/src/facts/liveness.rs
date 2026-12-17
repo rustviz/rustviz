@@ -156,9 +156,9 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let next = |l: Location| -> Vec<Location> {
             let data = &body[l.block];
             if l.statement_index < data.statements.len() { vec![l.successor_within_block()] }
-            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+            else { crate::facts::graph::View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
         };
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let prev = |l: Location| -> Vec<Location> {
             if l.statement_index > 0 { vec![Location { block: l.block, statement_index: l.statement_index - 1 }] }
             else { preds[l.block].iter().map(|&p| body.terminator_loc(p)).collect() }
@@ -262,7 +262,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let mut found: Vec<Vec<(B, usize)>> = Vec::new();
         let mut work: Vec<(Location, usize)> = Vec::new();
         let exits = |ap: &mut ArmPaths, work: &mut Vec<(Location, usize)>, bb: BasicBlock, path: usize| {
-            for b in body[bb].terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup) {
+            for b in crate::facts::graph::View::CheckedNormal.successors(body, bb).into_iter() {
                 work.push((b.start_location(), ap.enter(path, b, arms_of)));
             }
         };
@@ -377,7 +377,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         let next = |loc: Location| -> Vec<Location> {
             let data = &body[loc.block];
             if loc.statement_index < data.statements.len() { vec![loc.successor_within_block()] }
-            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+            else { crate::facts::graph::View::CheckedNormal.successors(body, loc.block).into_iter().map(|b| b.start_location()).collect() }
         };
         // (The locations from which a path reaches a read of the slot
         // before a kill, following `next`: a read, or no kill and a
@@ -392,7 +392,7 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
             }
             let mut set: std::collections::BTreeSet<Location> = uses.iter().filter(|(_, (reads, _))| *reads).map(|(l, _)| *l).collect();
             let mut work: Vec<Location> = set.iter().copied().collect();
-            let preds = body.basic_blocks.predecessors();
+            let preds = crate::facts::graph::Inputs(body);
             while let Some(loc) = work.pop() {
                 let before: Vec<Location> = if loc.statement_index > 0 {
                     vec![Location { block: loc.block, statement_index: loc.statement_index - 1 }]
@@ -457,4 +457,59 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                     || self.lent_under(place.local, exits, after, edge_to)));
         }
     }
+}
+
+/// A fact about a slot's current reference. A reference copied from
+/// it, or a loan of the referent, can remain live independently.
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Ord,PartialOrd)]
+pub(crate) struct ReferenceLimit {
+    pub at: Location,
+    pub after: Option<Location>,
+    pub local: Local,
+}
+
+pub(crate) fn reference_limits<'tcx>(tcx:TyCtxt<'tcx>,raw:&BodyWithBorrowckFacts<'tcx>)->Vec<ReferenceLimit>{
+    use std::collections::BTreeSet;
+    use rustc_middle::mir::{BorrowKind,Rvalue,StatementKind,TerminatorKind,VarDebugInfoContents};
+    if !crate::text_oracle::v2::enabled(){return vec![]}
+    let (Some(f),Some(table))=(&raw.input_facts,&raw.location_table) else{return vec![]};
+    let b=&raw.body;
+    let refs=b.var_debug_info.iter().filter_map(|d|{
+        let VarDebugInfoContents::Place(p)=d.value else{return None};
+        let l=p.as_local()?;
+        b.local_decls[l].ty.is_ref().then_some(l)
+    }).collect::<BTreeSet<_>>();
+    if refs.is_empty(){return vec![]}
+    let mut out=BTreeSet::new();
+    let mut live=MaybeLiveLocals.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
+    let run=super::draw_model::running_blocks(tcx,b);
+    for &(l,p) in &f.var_used_at{
+        if !refs.contains(&l){continue}
+        let at=table.to_location(p);
+        let block=&b[at.block];
+        if block.is_cleanup || !run.contains(&at.block){continue}
+        if let Some(s)=block.statements.get(at.statement_index){
+            let StatementKind::Assign(a)=&s.kind else{continue};
+            if matches!(a.1,Rvalue::Ref(_,BorrowKind::Fake(_),_)){continue}
+        }
+        live.seek_before_primary_effect(at);
+        let replaces=f.var_defined_at.iter().any(|&(x,pt)|x==l && table.to_location(pt)==at);
+        if replaces || !live.get().contains(l){out.insert(ReferenceLimit{local:l,at,after:None});}
+    }
+    for &bb in &run{
+        if b[bb].is_cleanup{continue}
+        let TerminatorKind::SwitchInt{targets,..}=&b[bb].terminator().kind else{continue};
+        let at=b.terminator_loc(bb);
+        live.seek_before_primary_effect(at);
+        let before=refs.iter().copied().filter(|&l|live.get().contains(l)).collect::<Vec<_>>();
+        for &target in targets.all_targets(){
+            if !run.contains(&target){continue}
+            let to=target.start_location();
+            live.seek_after_primary_effect(to);
+            for &l in &before{
+                if !live.get().contains(l){out.insert(ReferenceLimit{local:l,at,after:Some(to)});}
+            }
+        }
+    }
+    out.into_iter().collect()
 }

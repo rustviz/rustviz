@@ -338,6 +338,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
             } else {
                 Choice::Residual
             }
+        } else if self.tcx.is_lang_item(v.def_id,rustc_hir::LangItem::PollReady) &&
+            p.as_local().and_then(|l|self.definitions.get(&l)).is_some_and(|defs|
+                matches!(defs.as_slice(),[call] if self.mir.source_info(*call).span.is_desugaring(rustc_span::DesugaringKind::Await)
+                    && matches!(self.term(*call),Some(TerminatorKind::Call{func,destination,..})
+                        if destination==p && func.const_fn_def().is_some_and(|(id,_)|self.tcx.is_lang_item(id,rustc_hir::LangItem::FuturePoll)))
+                    && self.straight(*call,def).is_some())) {
+            Choice::AwaitReady
         } else if p.as_local().and_then(|l|self.definitions.get(&l))
             .is_some_and(|defs|matches!(defs.as_slice(),[call] if self.raw.mir.steps[&loc(*call)].for_next && self.straight(*call,def).is_some())) {
             Choice::Next(v.name.to_string())

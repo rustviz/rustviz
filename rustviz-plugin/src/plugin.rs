@@ -143,6 +143,7 @@ pub(crate) fn render_crate(
   let mut rap_hash_num: usize = 1;
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
+  crate::rustc_events::dump(tcx, &in_target);
   let mut crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
   // A body the fact layer failed on would be drawn without its facts (or
   // not at all): fail the render instead, naming it.
@@ -172,7 +173,9 @@ pub(crate) fn render_crate(
   for d in owners.iter().copied().filter(|d| crate::facts::draws_inline(tcx, *d)) {
     let Some(parent) = tcx.opt_parent(d.to_def_id()).and_then(|p| p.as_local()) else { continue };
     if drawn.contains(&parent) {
-      inline_closures.entry(parent).or_default().push(d);
+      let mut root=parent;
+      while tcx.is_closure_like(root.to_def_id()) {root=tcx.local_parent(root)}
+      inline_closures.entry(root).or_default().push(d);
       drawn.insert(d);
     }
   }
@@ -356,6 +359,10 @@ pub(crate) fn render_crate(
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
       approx_notes.extend(notes);
       async_explained.extend(explained);
+      if let Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,source))=tcx.coroutine_kind(def_id){
+        let owner=if source==rustc_hir::CoroutineSource::Fn{tcx.local_parent(def_id)}else{def_id};
+        async_explained.insert(owner.to_def_id());
+      }
       single_bodies.push(single_body);
     }
   }
@@ -427,6 +434,19 @@ pub(crate) fn render_crate(
   let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
+  let mut v2_columns=std::collections::BTreeMap::new();
+  if v2 {
+    for (&hash,places) in &drawing_columns.column_places {
+      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
+        v2_columns.insert(hash,(start.body.index.as_u32(),places.clone()));
+      }
+    }
+    for (&hash,q) in &drawing_columns.synthetic_places {
+      if let Some(start)=drawing_columns.fn_source_lines.get(&hash) {
+        v2_columns.entry(hash).or_insert_with(||(start.body.index.as_u32(),Vec::new())).1.push(q.clone());
+      }
+    }
+  }
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(&mut a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
@@ -446,7 +466,7 @@ pub(crate) fn render_crate(
         }
         if v2 {
           let audit = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows);
+            &ctx.bodies, &crate_facts, &facts["contract"], &ctx.v2_rows,&v2_columns);
           if crate::facts::enabled() || crate::facts::claims::export() { facts["tooltip_v2"] = audit; }
         } else {
           let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))

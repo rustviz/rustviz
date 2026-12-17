@@ -643,10 +643,7 @@ impl Evidence {
                 let mut work = vec![start];
                 while let Some(bb) = work.pop() {
                     if bb == switch || !seen.insert(bb) { continue; }
-                    match &body[bb].terminator().kind {
-                        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
-                        term => work.extend(term.successors().filter(|bb| !body[*bb].is_cleanup)),
-                    }
+                    work.extend(crate::facts::graph::View::RuntimeNormal.successors(body, bb));
                 }
                 seen
             };

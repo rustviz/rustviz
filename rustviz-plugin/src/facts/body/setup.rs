@@ -7,7 +7,6 @@ use super::*;
 /// Stored on the stack in `body_facts` so `BodyEnv` and `FlowCursors` can borrow them.
 pub(super) struct RuntimeBodies<'tcx> {
     pub(super) rt_body: Body<'tcx>,
-    pub(super) drop_body: Body<'tcx>,
     pub(super) runs: BTreeSet<BasicBlock>,
     pub(super) checked: BTreeSet<BasicBlock>,
     pub(super) executes: BTreeSet<BasicBlock>,
@@ -26,25 +25,20 @@ pub(super) struct BodyEnv<'a, 'bwf, 'tcx> {
     pub(super) constant_refs: &'a BTreeSet<Local>,
     pub(super) skipped_closure_returns: &'a BTreeMap<BasicBlock, Option<Location>>,
     pub(super) rt_body: &'a Body<'tcx>,
-    pub(super) drop_body: &'a Body<'tcx>,
     pub(super) runs: &'a BTreeSet<BasicBlock>,
     pub(super) checked: &'a BTreeSet<BasicBlock>,
     pub(super) executes: &'a BTreeSet<BasicBlock>,
     pub(super) move_data: &'a MoveData<'tcx>,
-    pub(super) drop_md: &'a MoveData<'tcx>,
     pub(super) rt_md: &'a MoveData<'tcx>,
     pub(super) moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) unassigned_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
-    pub(super) rt_must_moved_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
     pub(super) rt_unassigned_entry: &'a BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
 }
 
 /// Mutable MIR dataflow cursors shared across `body_facts` stages.
 pub(super) struct FlowCursors<'a, 'bwf, 'tcx> {
     pub(super) flow: Flow<'a, 'bwf, 'tcx>,
-    pub(super) drop_init: ResultsCursor<'a, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>,
-    pub(super) drop_uninit: ResultsCursor<'a, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>,
     pub(super) rt: Flow<'a, 'a, 'tcx>,
     pub(super) storage: ResultsCursor<'bwf, 'tcx, MaybeStorageLive<'static>>,
     pub(super) inscope: ResultsCursor<'bwf, 'tcx, Borrows<'bwf, 'tcx>>,
@@ -162,7 +156,7 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// shared with normal execution, or normal only.
     pub(super) fn drop_route(&self, loc: Location, exits: &[(usize, Location)]) -> DropRoute {
         if exits.is_empty() { return DropRoute::Normal; }
-        let real_predecessors = self.drop_body.basic_blocks.predecessors();
+        let real_predecessors = crate::facts::graph::Inputs(self.rt_body);
         let mut seen: BTreeSet<_> = exits.iter().map(|(_, at)| *at).collect();
         let mut work = vec![loc];
         while let Some(at) = work.pop() {
@@ -215,9 +209,9 @@ impl<'a, 'bwf, 'tcx> BodyEnv<'a, 'bwf, 'tcx> {
     /// Real predecessors for executable blocks, borrowck predecessors for imaginary blocks.
     pub(super) fn predecessors(&self, loc: Location) -> &[BasicBlock] {
         if self.runs.contains(&loc.block) {
-            &self.drop_body.basic_blocks.predecessors()[loc.block]
+            crate::facts::graph::incoming(self.rt_body, loc.block)
         } else {
-            &self.body.basic_blocks.predecessors()[loc.block]
+            crate::facts::graph::incoming(self.body, loc.block)
         }
     }
 }
@@ -307,32 +301,14 @@ pub(super) fn build_runtime_bodies<'tcx>(body: &Body<'tcx>) -> RuntimeBodies<'tc
     }
     // Blocks that run: borrowck checks the imaginary ones too (states keep
     // its view), but events only happen on code that runs.
-    let mut runs: BTreeSet<rustc_middle::mir::BasicBlock> = BTreeSet::new();
-    {
-        let mut work = vec![rustc_middle::mir::START_BLOCK];
-        while let Some(bb) = work.pop() {
-            // (MIR's `unreachable` fall-throughs don't run either.)
-            if !is_unreachable(&rt_body, bb) && runs.insert(bb) {
-                work.extend(rt_body.basic_blocks[bb].terminator().successors());
-            }
-        }
-    }
-    let mut checked = BTreeSet::new();
-    {
-        let mut work = vec![rustc_middle::mir::START_BLOCK];
-        while let Some(bb) = work.pop() {
-            if !is_unreachable(body, bb) && !body[bb].is_cleanup && checked.insert(bb) {
-                work.extend(body[bb].terminator().successors());
-            }
-        }
-    }
-    let drop_body = rt_body.clone();
+    use crate::facts::graph::View;
+    let runs = View::RuntimeWithUnwind.visible(body);
+    let checked = View::CheckedNormal.visible(body);
     let executes = runs.clone();
     // A later test gets its own successors, even if it repeats
     // an earlier guard. Keep the same paths for prose and drop flags.
     RuntimeBodies {
         rt_body,
-        drop_body,
         runs,
         checked,
         executes,
@@ -369,7 +345,7 @@ pub(super) fn collect_call_and_lender_flags<'bwf, 'tcx>(
             .filter(|target| executes.contains(&target.block) && original_location(*target).block == edge.successor)
             .map(|target| target.block).filter(|&target| {
                 let mut enters_from_switch = false;
-                let exclusive = rt_body.basic_blocks.predecessors()[target].iter().copied()
+                let exclusive = crate::facts::graph::incoming(rt_body, target).iter().copied()
                     .filter(|p| executes.contains(p)).all(|p| {
                         if dom.dominates(target, p) { return true; }
                         let from_switch = original_location(rt_body.terminator_loc(p)) == edge.switch;
@@ -673,6 +649,23 @@ pub(super) fn collect_columns_and_short_circuits<'tcx>(
         };
         for exit in switches.iter_mut().filter(|e| e.branch.is_none() && !body[e.edge.switch.block].is_cleanup) {
             let Some((branch, 0)) = operand_of(exit.edge.switch) else { continue };
+            // Scope lookup stops at a nested if or match. Such a
+            // boundary on the right does not mean we bypassed it.
+            // When rustc switches on the entire left operand, read
+            // the executing edge directly, including its polarity.
+            if let (Node::Expr(rustc_hir::Expr {kind:ExprKind::Binary(op,lhs,_),..}),
+                    TerminatorKind::SwitchInt{discr,targets})=
+                (tcx.hir_node(branch),&body[exit.edge.switch.block].terminator().kind) {
+                if discr.ty(&body.local_decls,tcx).is_bool()
+                && body.source_info(exit.edge.switch).span==lhs.span
+                && targets.target_for_value(0)!=targets.target_for_value(1)
+            {
+                let run=targets.target_for_value(u128::from(op.node==rustc_hir::BinOpKind::And));
+                exit.arm=Some(usize::from(exit.edge.successor!=run));
+                exit.branch=Some(branch);
+                continue;
+                }
+            }
             let first = body[exit.edge.successor].statements.iter()
                 .position(|st| !matches!(st.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop))
                 .unwrap_or(body[exit.edge.successor].statements.len());

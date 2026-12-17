@@ -2277,7 +2277,13 @@ pub(crate) fn state_arm_join(label: &str, kind: ArmKind) -> String {
 
 
 pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String {
-    let Some(mixed) = cell.mixed_init else { return state_maybe(name, cell.cause) };
+    let Some(mixed) = cell.mixed_init else {
+        if !cell.may && cell.init==crate::facts::table::Init::Maybe {
+            let n=styled_name_html(name);
+            return format!("{n} has no value here. It wasn't assigned on every path, so you can't use it here");
+        }
+        return state_maybe(name, cell.cause)
+    };
     let moved = match (mixed.imaginary_move, mixed.whole_move) {
         (true, true) => "also considers a path that never runs, on which it has no value",
         (true, false) => "also considers a path that never runs, on which part of it has no value",
@@ -2285,7 +2291,10 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
         (_, false) => "also considers paths on which part of it may have been moved out",
     };
     let me = styled_name_html(name);
-    if !mixed.may_hold_value {
+    // "Has no value" concerns paths that execute. Borrow checking can
+    // retain a value on a false edge even if every real path skipped
+    // initialization or consumed the value.
+    if !mixed.may_hold_value_at_runtime.unwrap_or(mixed.may_hold_value) {
         let movement = match (mixed.imaginary_move, mixed.whole_move) {
             (true, true) => "a path that never runs, on which it has no value",
             (true, false) => "a path that never runs, on which part of it has no value",
@@ -2294,7 +2303,7 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
         };
         return format!("{me} has no value here. The borrow checker considers both skipped assignments and {movement}, so {me} can't be used here");
     }
-    let runtime = if mixed.imaginary_move && mixed.may_hold_value_at_runtime {
+    let runtime = if mixed.imaginary_move && mixed.may_hold_value_at_runtime == Some(true) {
         " It can still hold a value at runtime."
     } else {
         ""

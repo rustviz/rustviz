@@ -7,7 +7,7 @@ use super::*;
 impl<'tcx> Compiler<'_, 'tcx> {
     // Must pass the setup assignment on every path from entry.
     // Iterate over predecessors to a fixed point, including back edges.
-    fn setup_dominates(&self, setup: Location, next: Location) -> bool {
+    pub(super) fn setup_dominates(&self, setup: Location, next: Location) -> bool {
         let mut seen = BTreeSet::new();
         let mut todo = vec![next];
         let mut reached = false;
@@ -90,7 +90,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             into,
         })
     }
-    fn loop_setup(
+    pub(super) fn loop_setup(
         &self,
         at: Location,
         tmp: Place<'tcx>,

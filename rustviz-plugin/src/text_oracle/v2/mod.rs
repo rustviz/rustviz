@@ -11,11 +11,18 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod census;
+mod components;
 mod classify;
 mod marks;
 mod plan;
 mod replay;
 mod svg;
+// Keep the student-facing spelling separate from the stable
+// internal "shared" transfer and loan tags.
+macro_rules! immutable {
+    ($s:literal)=>{immutable!("",$s)};
+    ($p:literal,$s:literal)=>{concat!($p,"immutable",$s)};
+}
 mod templates;
 mod verify;
 
@@ -158,6 +165,7 @@ enum ItemOrigin {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Parcel {
+    InterruptedVector { list: VectorList, index: usize, diverges: String },
     Pending {
         store: String,
     },
@@ -298,6 +306,7 @@ struct SuccessGoal {
     row: usize,
 }
 struct Unplaced {
+    references: Vec<crate::facts::liveness::ReferenceLimit>,
     successes: Vec<SuccessGoal>,
     detached: Option<Vec<rustc_hir::def_id::LocalDefId>>,
     retained: BTreeSet<(Location, PlaceId)>,
@@ -320,7 +329,7 @@ struct Unplaced {
 }
 impl Unplaced {
     fn empty(&self) -> bool {
-        self.successes.is_empty()
+        self.references.is_empty() && self.successes.is_empty()
             && self.portions.is_empty()
             && self.uses.is_empty()
             && !self.transports
@@ -399,6 +408,9 @@ enum DropDecision {
     Inside {
         frame: String,
         visit: Option<(u32, (u32, u32))>,
+        /// A creation site is not a visit to the body. The result
+        /// column is only the subject of a conditional statement.
+        future: Option<(u32, (u32, u32), PlaceId, usize)>,
         operation: Box<DropDecision>,
     },
     Runtime {
@@ -421,6 +433,7 @@ enum DropDecision {
     },
     Unwind {
         cleanup: Cleanup,
+        staged:Option<Named>,
     },
     Replacement {
         replacement: String,
@@ -467,17 +480,31 @@ struct GuardProof {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct MacroSite {
+    mac:String,
+    expansion:String,
+    #[serde(serialize_with="location")]
+    effect:Location,
+}
+#[derive(Debug, Clone, Serialize)]
 struct CaptureProof {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    through: Vec<(u32, usize, String, Option<String>, PlaceId)>,
     outer: u32,
     column: PlaceId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment: Option<PlaceId>,
     field: usize,
     aggregate: String,
     via_ref: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_sites: Vec<(String, Option<String>)>,
     source: Named,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Choice {
+    AwaitReady,
     Variant(String),
     Continue,
     Residual,
@@ -516,6 +543,12 @@ enum Cue {
         value: bool,
     },
     All(Vec<(String, String, Cue)>),
+    WrittenArm {
+        label:String,
+        #[serde(serialize_with="location")]
+        operation:Location,
+        path:Box<Cue>,
+    },
     Wildcard {
         operation: String,
     },
@@ -602,6 +635,7 @@ enum Destination {
         argument: usize,
         at: String,
         explicit_drop: bool,
+        for_loop: bool,
     },
     Invocation {
         at: String,
@@ -633,6 +667,8 @@ struct Intermediate {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct Loan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reborrow_through: Option<Named>,
     #[serde(skip_serializing_if = "Option::is_none")]
     needs_mut: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -666,6 +702,7 @@ struct TryDuration {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Boundary {
+    CleanupRead { exit:(u32,u32), before:bool, during:bool },
     UnusedReturn {
         exit: (u32, u32),
     },
@@ -853,6 +890,14 @@ enum ResultPath {
         store: Location,
     },
     Scratch,
+    /// The deref method is selected by its trait, not by its spelling.
+    /// The source, when present, is the referent of its actual argument.
+    Deref {
+        receiver: Option<Named>,
+        produced: Option<DerefInput>,
+        borrow: Option<String>,
+        target: Option<String>,
+    },
     FormattedReturn,
     VectorReturn,
     IntegerCast {
@@ -910,6 +955,7 @@ struct PreparedArgument {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 enum EndLink {
+    StorageKilled { base:Named, conditional:bool, states:usize },
     Analysis {
         unreachable: bool,
         checked: usize,
@@ -926,6 +972,7 @@ enum EndLink {
     Unused {
         holder: Named,
         store: String,
+        captured: bool,
     },
     Tracked {
         replacement: Option<Named>,
@@ -982,6 +1029,8 @@ enum MacroUse {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum BorrowUse {
+    Returned {steps:Vec<ReborrowSite>,holder:Named,kind:LoanKind},
+    Guard { slot: PlaceId, binding:String },
     AfterDivergence {
         #[serde(serialize_with = "location")]
         split: Location,
@@ -1215,8 +1264,26 @@ enum ActivationSite {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind")]
 enum Fact {
+    Consumed {
+        source: Named,
+        recipient: Option<Named>,
+        resource: bool,
+        mutable: bool,
+        replaced: bool,
+        macro_name: Option<String>,
+        expansion_input: Option<Box<Delivery>>,
+    },
+    CheckedUse {
+        place: Named,
+        blocks: Vec<u32>,
+        moves: Vec<String>,
+    },
     NoPayload {
         place: Named,
+        subject: PlaceId,
+        boxed: bool,
+        known: Option<String>,
+        checked: bool,
         variant: Option<String>,
         blocks: Vec<u32>,
         moves: Vec<String>,
@@ -1250,6 +1317,8 @@ enum Fact {
         purpose: MacroUse,
         loan: Loan,
         producer: Option<String>,
+        #[serde(serialize_with = "locations")]
+        source_call: Vec<Location>,
         arg: usize,
         passed: PlaceId,
     },
@@ -1325,6 +1394,11 @@ enum Fact {
         slot: usize,
         boundary: Boundary,
     },
+    DirectLimit {
+        holder: Named,
+        limit: ReferenceLimitKind,
+        exposed: bool,
+    },
     LastUse {
         holder: Named,
         definition: String,
@@ -1336,6 +1410,19 @@ enum Fact {
         #[serde(skip_serializing_if = "Option::is_none")]
         stored: Option<Box<Stored>>,
     },
+    IndirectWrite {
+        slot: PlaceId,
+        anchor: Named,
+        via: WriteRoute,
+    },
+    ReferentWrite {
+        dest: Named,
+        holder: Named,
+        target: Named,
+        source: Option<Named>,
+        #[serde(serialize_with = "location")]
+        issue: Location,
+    },
     WriteThrough {
         closure: Option<(usize, String)>,
         dest: Named,
@@ -1344,6 +1431,9 @@ enum Fact {
         place: Named,
         #[serde(flatten)]
         decision: DropDecision,
+        /// Some iff this is the binding's scope end, and then true
+        /// only for a concrete type requiring drop.
+        scope_resource: Option<bool>,
         flag: bool,
         block: u32,
         temporary: bool,
@@ -1352,12 +1442,26 @@ enum Fact {
         leg: Option<(u32, u32)>,
     },
     StorageEnd {
+        initialized: Option<bool>,
         place: Named,
     },
     Access {
+        iterator: bool,
         place: Named,
         access: Access,
         span: SpanProof,
+        readable_fields: Vec<Named>,
+        copy:bool,
+        owned_type:Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gap:Option<FreeOwner>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cleanup_holder:Option<Named>,
+        holder:Option<Named>,
+    },
+    PartTaken {
+        place: Named,
+        part: Named,
     },
     FieldsMoved {
         place: Named,
@@ -1376,6 +1480,8 @@ enum Fact {
         argument: usize,
     },
     Signature {
+        #[serde(serialize_with="location")]
+        call:Location,
         callee: String,
         argument: usize,
         dest: Named,
@@ -1386,7 +1492,20 @@ enum Fact {
     },
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
+enum ReferenceLimitKind { Branch, Current, Updated }
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum WriteRoute {
+    Guard(GuardProof),
+    Item(Named),
+    Calls {holder:Named,first:String,second:String},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Access {
+    Reborrowed { holder: Option<Named> },
+    SharedDuring,
+    StoredValue,
     ReferenceSlot,
     UntilDead,
     Refilled {
@@ -1421,17 +1540,19 @@ pub(crate) fn finish<'tcx>(
     facts: &CrateFacts,
     contract: &Value,
     rows: &marks::Rows,
+    columns: &marks::Columns,
 ) -> Value {
     let mut audit = svg::Audit::default();
     // No fall-through to unchecked prose, including on malformed input.
+    let tokens = marks::FunctionTokens::read(code);
     for (panel, xml) in [("code", code), ("timeline", timeline)] {
-        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows);
+        let result = svg::emit(tcx, xml, panel, bodies, facts, &mut audit, rows,columns,&tokens);
         match result {
             Ok(s) => *xml = s,
             Err(reason) => {
                 audit.errors.push(format!("{panel} {reason}"));
-                xml.clear();
-                xml.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#);
+                // Preserve the layout but never expose unchecked V1 text.
+                *xml = svg::without_tooltips(xml);
             }
         }
     }
@@ -1440,6 +1561,11 @@ pub(crate) fn finish<'tcx>(
         && std::env::var_os("RV3_TOOLTIP_LOG").is_none()
     {
         return Value::Null;
+    }
+    for gap in &audit.unproved {
+        if gap["reason"].as_str().is_some_and(|r|r.starts_with("recheck:")) {
+            audit.errors.push(gap.to_string());
+        }
     }
     let obligations = census::required(tcx, &audit, contract, bodies);
     let symbols: BTreeMap<_, _> = facts
@@ -1462,6 +1588,7 @@ pub(crate) fn finish<'tcx>(
         }
     }
     let report = json!({"mir_bodies":symbols,"legacy_store_checks":extra,"records":audit.records,"gaps":audit.gaps,"unproved":audit.unproved,"errors":audit.errors,
+                        "internal":audit.internal,"components":components::required(tcx,facts,&audit),
                         "cohorts":census::cohorts(tcx,facts),"obligations":obligations});
     if let Some(path) = std::env::var_os("RV3_TOOLTIP_LOG") {
         if let Err(e) = std::fs::write(path, report.to_string()) {
@@ -1481,4 +1608,23 @@ enum EndOperand {
     Reborrow(PreparedArgument),
     Formatting(FormatUse),
     Parameter(usize),
+}
+
+
+/// Whole local, still initialized, with no outstanding loans at *any*
+/// compiler cut in the source gap. The enclosing span can include a
+/// temporary borrow during evaluation of either adjacent expression.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct FreeOwner {
+    cuts: Vec<(usize,usize)>,
+    movable: bool,
+    writable: bool,
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct DerefInput {
+    producer: String,
+    callee: String,
+    through: Option<Named>,
 }

@@ -198,7 +198,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let source = Named {
             components: vec![],
             id: PlaceId::new(self.tcx, p),
-            name: "the item from this iterator".into(),
+            name: "the iterator item".into(),
             ty: self.category(p.ty(self.mir, self.tcx).ty),
         };
         Some((iter, source, call))
@@ -267,6 +267,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 self.temporary_subject(at, place)
                     .or_else(|| self.anonymous_storage(at, place))
+                    .or_else(|| self.anonymous_component(place))
             })?;
             if !p.contains(&src.id) {
                 return None;
@@ -276,7 +277,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 SourceSlot::Operand(k) if *k == i => {}
                 _ => return None,
             }
-            Some((self.classify(op, src, Destination::Unspecified, i)?, i))
+            let to=if self.future_parameter(place).is_some(){
+                let (dest,Rvalue::Use(input))=self.assignment(at)? else{return None};
+                if input.place()!=Some(place) || dest.as_local().is_none(){return None}
+                Destination::Place(self.named(*dest)?)
+            }else{Destination::Unspecified};
+            Some((self.classify(op, src, to, i)?, i))
         });
         let first = selected.next()?;
         selected.next().is_none().then_some(first)
@@ -546,8 +552,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .is_some_and(|(id, _)| self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id))
             && matches!(self.term(at),Some(TerminatorKind::Call{args,..}) if i==0 && args.len()==1 &&
                 args[0].node.ty(self.mir,self.tcx).ty_adt_def().is_some_and(|d|d.destructor(self.tcx).is_some()));
+        let for_loop = i == 0 && self.mir.source_info(at).span.is_desugaring(rustc_span::DesugaringKind::ForLoop)
+            && func.const_fn_def().is_some_and(|(id, _)| self.tcx.is_lang_item(id, rustc_hir::LangItem::IntoIterIntoIter));
         Some(Destination::Call {
             explicit_drop,
+            for_loop,
             callee: self.callee(at, func)?,
             argument: i + 1,
             at: format!("{at:?}"),
@@ -677,6 +686,56 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
     }
 
+    // After the selected branch, a staging slot can have many incoming
+    // definitions. Follow this occurrence forward through the merge,
+    // never taking a predecessor from the other arm. Require a unique
+    // normal continuation, a chain made only of reborrows, then an
+    // intact _0 through Return. Do not infer this from the return type.
+    pub(super) fn returned_chain(&self,at:Location)->Option<(BorrowUse,Vec<Location>)>{
+        let (tmp,Rvalue::Ref(_,k,q))=self.assignment(at)? else{return None};
+        if !matches!(&q.projection[..],[ProjectionElem::Deref]) ||
+            !self.mir.local_decls[q.local].ty.is_ref(){return None}
+        let holder=self.named(Place::from(q.local))?;
+        let mut l=tmp.as_local()?;
+        let mut route=vec![at];
+        let mut steps=vec![];
+        let mut cursor=at;
+        let mut mutable=matches!(k,BorrowKind::Mut{kind:MutBorrowKind::Default});
+        let mut seen=BTreeSet::new();
+        while seen.insert(cursor){
+            if l==RETURN_PLACE || self.exposed.contains(&l) || self.names.contains_key(&l) ||
+                !self.mir.local_decls[l].ty.is_ref(){return None}
+            let &[next]=self.next.get(&cursor)?.as_slice() else{return None};
+            if !self.real_edge(cursor,next){return None}
+            cursor=next;
+            if matches!(self.term(cursor),Some(TerminatorKind::Goto{..})){continue}
+            let s=self.mir[cursor.block].statements.get(cursor.statement_index)?;
+            match &s.kind{
+                StatementKind::StorageLive(x)|StatementKind::StorageDead(x) if *x!=l=>continue,
+                StatementKind::Nop=>continue,
+                _=>{}
+            }
+            let (dst,Rvalue::Ref(r,bk,base))=self.assignment(cursor)? else{return None};
+            if base.local!=l || base.projection.as_slice()!=[ProjectionElem::Deref]{return None}
+            let kind=match bk{
+                BorrowKind::Shared=>{mutable=false;LoanKind::Shared},
+                BorrowKind::Mut{kind:MutBorrowKind::Default} if mutable=>LoanKind::Mutable,
+                _=>return None,
+            };
+            let ty::ReVar(vid)=r.kind() else{return None};
+            let site=self.second_site(cursor,vid.as_u32())?;
+            if mutable && site.index.is_none(){return None}
+            l=dst.as_local()?;
+            steps.push(site);
+            route.push(cursor);
+            if l==RETURN_PLACE{
+                if !self.returns_intact(cursor){return None}
+                return Some((BorrowUse::Returned{steps,holder,kind},route))
+            }
+        }
+        None
+    }
+
     pub(super) fn transfer(
         &self,
         at: Location,
@@ -769,6 +828,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                 i,
                                 route,
                             ));
+                        }
+                    }
+                }
+                if *to==Target::Return && loan.receiver.is_none(){
+                    if let Some((usage,path))=self.returned_chain(at){
+                        if path.len()>2 || self.projected_use(*dest,at).is_none(){
+                            return Some((Fact::Borrow{loan,to:Some(Destination::Return),formatting:None,usage:Some(usage)},0,path))
                         }
                     }
                 }
@@ -1177,6 +1243,7 @@ impl Compiler<'_, '_> {
             return None;
         }
         let loan = Loan {
+            reborrow_through:None,
             needs_mut: None,
             via: None,
             issue: format!("{issue:?}"),
@@ -1343,6 +1410,7 @@ impl Compiler<'_, '_> {
             let mut domain = r.domain.clone();
             domain.witness = MarkWitness::Edge(call, item.normal);
             proofs.push(Proven {
+                execution:Default::default(),
                 node: r.node,
                 domain,
                 context: r.folded.clone(),
@@ -1354,6 +1422,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact: Fact::Relay {
@@ -1376,6 +1445,7 @@ impl Compiler<'_, '_> {
                 domain.witness = MarkWitness::Edge(at, normal);
                 let arm = self.branch(at);
                 proofs.push(Proven {
+                    execution:Default::default(),
                     node: r.node,
                     domain,
                     context: r.folded.clone(),
@@ -1387,6 +1457,7 @@ impl Compiler<'_, '_> {
                     last_read: None,
                     contrast: None,
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: None,
                     fact,
@@ -1630,6 +1701,7 @@ impl Compiler<'_, '_> {
                 context.push(Cut::At(call));
             }
             extra.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 context,
@@ -1641,6 +1713,7 @@ impl Compiler<'_, '_> {
                 last_read: None,
                 contrast: None,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 fact,

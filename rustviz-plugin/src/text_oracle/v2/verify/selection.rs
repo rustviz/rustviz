@@ -699,7 +699,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // Use the resolved trait and the type of the actual reference
     // returned by this call. A method called deref need not implement
     // Deref, and a user-defined smart pointer can have any Target.
-    fn deref_target(&self, f: &Operand<'tcx>, p: Place<'tcx>) -> Option<String> {
+    pub(super) fn deref_target(&self, f: &Operand<'tcx>, p: Place<'tcx>) -> Option<String> {
         let id = self.tcx.trait_of_assoc(f.const_fn_def()?.0)?;
         let items = self.tcx.lang_items();
         if ![items.deref_trait(), items.deref_mut_trait()].contains(&Some(id)) {

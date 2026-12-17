@@ -41,6 +41,27 @@ impl<'tcx> Compiler<'_, 'tcx> {
             r
         };
         match r {
+            Rvalue::Ref(r,BorrowKind::Shared,q)
+                if q.projection[..]==[ProjectionElem::Deref]
+                    && matches!(r.kind(),ty::ReVar(_))
+                    && matches!(self.mir.local_decls[q.local].ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+                    && self.follow_reborrow(self.prior(Place::from(q.local),def)?,Place::from(q.local))==Some(def) =>
+            {
+                self.success_path(goal,Place::from(q.local),def,parts,path)
+            }
+            // The success value itself moved into the local. A method
+            // called on that value can take a fresh mutable reborrow.
+            // Prove that specific activation and the reaching definition.
+            Rvalue::Ref(r,BorrowKind::Mut { .. },q)
+                if q.projection[..]==[ProjectionElem::Deref]
+                    && matches!(r.kind(),ty::ReVar(_))
+                    && matches!(self.mir.local_decls[q.local].ty.kind(),ty::Ref(_,_,m) if m.is_mut())
+                    && goal.call.is_some() && parts.is_empty() && !goal.copy
+                    && self.prior(Place::from(q.local),def)==Some(goal.read)
+                    && self.follow_reborrow(goal.read,Place::from(q.local))==Some(def) =>
+            {
+                self.success_path(goal,Place::from(q.local),def,parts,path)
+            }
             Rvalue::Use(input) => {
                 self.passing(input)?;
                 self.success_path(goal, input.place()?, def, parts, path)
@@ -145,6 +166,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         }
         let (destination, components, mut path) = candidates.pop()?;
+        let reborrow = path.iter().find(|&&point| matches!(self.assignment(point),
+            Some((_,Rvalue::Ref(_,BorrowKind::Mut{..},_))))).map(|p|format!("{p:?}"));
         path.extend(defs.iter().copied());
         path.reverse();
         let parcel = Parcel::Success {
@@ -155,7 +178,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some((
             Delivery {
                 or_pattern: None,
-                reborrow: None,
+                reborrow,
                 origin,
                 destination,
                 components,
@@ -210,6 +233,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 .collect::<Vec<_>>()
                 .join(" → ");
             out.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 fact: Fact::Handoff {
@@ -222,6 +246,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 context: vec![cut],
                 evidence,
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

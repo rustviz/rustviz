@@ -335,6 +335,20 @@ impl<'tcx> Replay<'tcx> {
         }
         let (parts, block, q, retained, allocation) =
             candidates.into_iter().min_by_key(|e| (e.0, e.1))?;
+        // DerefSeparator inserts a copy of the captured &mut. Recover
+        // that projection in the tagged block and verify the normal
+        // continuation writes precisely the place that was destroyed.
+        if let Some(TerminatorKind::Drop{replace:true,target,..})=c.term(at) {
+            let next=target.start_location();
+            if set.len()==1 && entry==block && !allocation && !parts && !cleanup &&
+                q==base && c.environment(base).is_some() && exit.is_none() && !temp &&
+                c.assignment(next).is_some_and(|(dst,_)| *dst==base) && c.real_edge(at,next) &&
+                base.ty(c.mir,c.tcx).ty.needs_drop(c.tcx,c.mir.typing_env(c.tcx)) {
+                return Some((Fact::Drop{scope_resource:None,place:c.named(base)?,decision:DropDecision::Replacement{replacement:format!("{next:?}")},
+                    flag:false,block:block.as_u32(),temporary:false,leg:None,exit:None},
+                    format!("{at:?} {base:?}, retained in {block:?}, replaced at {next:?}")))
+            }
+        }
         let (place, parent) = if retained != *p && retained.contains(p) {
             // Whole structural drop glue visits each owned field.
             // Reject variants, unions, ManuallyDrop and custom Drop.
@@ -354,11 +368,20 @@ impl<'tcx> Replay<'tcx> {
                         adt.non_enum_variant().fields.get(i)?.ty(c.tcx, args)
                     }
                     ty::Tuple(ts) => *ts.get(i.index())?,
+                    ty::Closure(id,args) if q.local.index()==1 && *id==c.mir.source.def_id() &&
+                        field.as_local()==Some(q.local)=>*args.as_closure().upvar_tys().get(i.index())?,
                     _ => return None,
                 };
                 field = field.project_deeper(&[ProjectionElem::Field(i, t)], c.tcx);
             }
-            (self.label(c, p, field, false)?, Some(c.named(q)?))
+            {
+                let owner=if c.raw.mir.closure_body && q.as_local().is_some_and(|l|l.index()==1) &&
+                    matches!(q.ty(c.mir,c.tcx).ty.kind(),ty::Closure(id,_) if *id==c.mir.source.def_id()){
+                    let (_,_,_,ty::UpvarCapture::ByValue,_)=c.environment(field)? else{return None};
+                    Named{components:vec![],id:PlaceId::new(c.tcx,q),name:"the closure".into(),ty:Category::Value}
+                }else{c.named(q)?};
+                (self.label(c,p,field,false)?,Some(owner))
+            }
         } else {
             (self.label(c, p, q, temp)?, None)
         };
@@ -476,6 +499,7 @@ impl<'tcx> Replay<'tcx> {
             Fact::Drop {
                 place,
                 decision,
+                scope_resource:None,
                 block: block.as_u32(),
                 flag,
                 temporary: temp,
@@ -504,11 +528,148 @@ impl<'tcx> Replay<'tcx> {
 }
 
 impl<'tcx> Replay<'tcx> {
-    // Negative cleanup facts have no positive Drop credit. For an
-    // enum argument, follow the entry discriminant independently for
-    // every variant. Accept only whole moves or moves of *all* fields.
-    // Also require an empty destructor group after elaboration. A
-    // missing tag alone would be no evidence at all.
+    // Separate two claims. The borrow checker records a drop at this
+    // exact point on an initialized path. The executable ladder has
+    // no payload destructor. Neither claim follows from the other.
+    // Exposure precludes a value-provenance claim. It has no
+    // bearing on these two compiler observations: borrow checking
+    // visits this exact drop and the runtime operation is absent.
+    pub(super) fn checked_use(&self, c:&Compiler<'_, 'tcx>, at:Location,
+        p:&PlaceId, temp:bool) -> Option<(Fact,String)> {
+        let TerminatorKind::Drop{place:base,replace:false,..}=*c.term(at)? else{return None};
+        let l=base.as_local()?;
+        let table=c.bwf.location_table.as_ref()?;
+        if !c.reachable.contains(&at) || c.mir[at.block].is_cleanup || PlaceId::local(l)!=*p ||
+            !base.ty(c.mir,c.tcx).ty.needs_drop(c.tcx,c.mir.typing_env(c.tcx)) ||
+            !c.bwf.input_facts.as_ref()?.var_dropped_at.iter().any(|&(x,k)|x==l&&table.to_location(k)==at){return None}
+        let md=MoveData::gather_moves(c.mir,c.tcx,|_|true);
+        let rustc_mir_dataflow::move_paths::LookupResult::Exact(root)=md.rev_lookup.find(base.as_ref()) else{return None};
+        let mut init=MaybeInitializedPlaces::new(c.tcx,c.mir,&md)
+            .iterate_to_fixpoint(c.tcx,c.mir,None).into_results_cursor(c.mir);
+        init.seek_before_primary_effect(at);
+        if !init.get().contains(root){return None}
+        let mut blocks=vec![];
+        for &bb in self.groups.get(&at).into_iter().flatten() {
+            if !matches!(self.body[bb].terminator().kind,TerminatorKind::Goto{..}|TerminatorKind::SwitchInt{..}){return None}
+            blocks.push(bb.as_u32());
+        }
+        let moves=md.moves.iter().filter_map(|m|{
+            let q=md.move_paths[m.path].place;
+            (q.local==l&&q!=base&&c.reachable.contains(&m.source)).then(||format!("{:?} {q:?}",m.source))
+        }).collect::<Vec<_>>();
+        if moves.is_empty(){return None}
+        let place=c.named(base).or_else(||temp.then(||Named{
+            id:p.clone(),components:vec![],name:"the temporary".into(),ty:c.category(base.ty(c.mir,c.tcx).ty)
+        }))?;
+        let evidence=format!("{at:?} {base:?} var_dropped_at, may-init {root:?}, no runtime operation {blocks:?}, {moves:?}");
+        Some((Fact::CheckedUse{place,blocks,moves},evidence))
+    }
+
+    /// The enum at this Drop has a unique constructor. Verify the
+    /// constructor against the *original* body, then evaluate its tag
+    /// test in the independent replay. Other tags may retain destructors.
+    pub(super) fn fixed_variant(&self,c:&Compiler<'_, 'tcx>,at:Location,p:&PlaceId)->Option<(Fact,String)>{
+        use crate::facts::EndProjection;
+        let TerminatorKind::Drop{place:base,replace:false,..}=*c.term(at)? else{return None};
+        let l=base.as_local()?;
+        if l!=p.local || c.mir[at.block].is_cleanup ||
+            !c.reachable.contains(&at) || c.exposed.contains(&l){return None}
+        let t=base.ty(c.mir,c.tcx).ty;
+        let ty::Adt(def,_)=t.kind() else{return None};
+        if !def.is_enum()||def.has_dtor(c.tcx)||!t.needs_drop(c.tcx,c.mir.typing_env(c.tcx)){return None}
+        let table=c.bwf.location_table.as_ref()?;
+        if !c.bwf.input_facts.as_ref()?.var_dropped_at.iter().any(|&(x,i)|x==l&&table.to_location(i)==at){return None}
+        let mut constructor=None;
+        for (bb,data) in c.mir.basic_blocks.iter_enumerated(){
+            for (statement_index,s) in data.statements.iter().enumerate(){
+                let st=Location{block:bb,statement_index};
+                match &s.kind{
+                    StatementKind::Assign(a) if a.0.local==l=>{
+                        if a.0!=base{return None}
+                        let Rvalue::Aggregate(k,_)=&a.1 else{return None};
+                        let AggregateKind::Adt(id,v,..)=**k else{return None};
+                        if id!=def.did() || constructor.replace((st,v)).is_some(){return None}
+                    }
+                    StatementKind::SetDiscriminant{place,..} if place.local==l=>return None,
+                    StatementKind::Assign(a) if matches!(a.1,Rvalue::RawPtr(_,q)|Rvalue::Ref(_,BorrowKind::Mut{..},q) if q.local==l)=>return None,
+                    _=>{}
+                }
+            }
+            if matches!(data.terminator().kind,TerminatorKind::Call{destination,..} if destination.local==l){return None}
+        }
+        let (src,v)=if l.index()<=c.mir.arg_count {
+            if constructor.is_some(){return None}
+            // With no assignment or alias, one immutable input tag
+            // feeds all tests. Check reachability for each tag.
+            let mut possible=vec![];
+            for (idx,d) in def.discriminants(c.tcx){
+                let mut pending=vec![START_BLOCK];
+                let mut seen=BTreeSet::new();
+                while let Some(bb)=pending.pop(){
+                    if !seen.insert(bb){continue}
+                    if bb==at.block{possible.push(idx);break}
+                    let block=&c.mir[bb];
+                    match &block.terminator().kind {
+                        TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..}=>pending.push(*real_target),
+                        TerminatorKind::SwitchInt{discr,targets} if block.statements.last().is_some_and(|s|
+                            matches!(&s.kind,StatementKind::Assign(a) if discr.place()==Some(a.0) &&
+                                matches!(a.1,Rvalue::Discriminant(x) if x==base)))=>pending.push(targets.target_for_value(d.val)),
+                        _=>pending.extend(block.terminator().successors().filter(|x|!c.mir[*x].is_cleanup)),
+                    }
+                }
+            }
+            let [v]=possible[..] else{return None};
+            (START_BLOCK.start_location(),v)
+        }else{
+            let (src,v)=constructor?;
+            if !src.dominates(at,c.mir.basic_blocks.dominators()){return None}
+            (src,v)
+        };
+        let md=MoveData::gather_moves(c.mir,c.tcx,|_|true);
+        let rustc_mir_dataflow::move_paths::LookupResult::Exact(root)=md.rev_lookup.find(base.as_ref()) else{return None};
+        let mut init=MaybeInitializedPlaces::new(c.tcx,c.mir,&md).iterate_to_fixpoint(c.tcx,c.mir,None).into_results_cursor(c.mir);
+        init.seek_before_primary_effect(at);
+        if !init.get().contains(root){return None}
+        let variant=match &p.projection[..]{
+            []=>None,
+            [EndProjection::Downcast(j),EndProjection::Field(k)]=>{
+                if *j==v.index() && !md.moves.iter().any(|m|
+                    PlaceId::new(c.tcx,md.move_paths[m.path].place)==*p && c.reachable.contains(&m.source)){return None}
+                let other=def.variants().get(rustc_abi::VariantIdx::from_usize(*j))?;
+                let field=other.fields.get(rustc_abi::FieldIdx::from_usize(*k))?;
+                Some(format!("{} field {}",other.name,field.name))
+            }
+            _=>return None
+        };
+        let set=self.groups.get(&at)?;
+        let mut work=set.iter().copied().filter(|&b|b==START_BLOCK ||
+            self.body.basic_blocks.predecessors()[b].iter().any(|z|!set.contains(z))).collect::<Vec<_>>();
+        let mut seen=BTreeSet::new();
+        let tag=def.discriminant_for_variant(c.tcx,v).val;
+        let mut tests=vec![];
+        while let Some(z)=work.pop(){
+            if !set.contains(&z)||!seen.insert(z){continue}
+            let b=&self.body[z];
+            match &b.terminator().kind{
+                TerminatorKind::Goto{target}=>work.push(*target),
+                TerminatorKind::SwitchInt{discr,targets}=>{
+                    let key=discr.place()?;
+                    let StatementKind::Assign(a)=&b.statements.last()?.kind else{return None};
+                    let Rvalue::Discriminant(q)=a.1 else{return None};
+                    if q!=base||a.0!=key{return None}
+                    let target=targets.target_for_value(tag);
+                    tests.push((z,target));work.push(target)
+                }
+                _=>return None
+            }
+        }
+        if tests.is_empty(){return None}
+        let name=def.variant(v).name.to_string();
+        let evidence=format!("{src:?} {name}, {at:?} {base:?} var_dropped_at, {root:?} may init, {tests:?} bypass every payload operation");
+        Some((Fact::NoPayload{subject:p.clone(),place:c.named(base)?,checked:true,boxed:false,
+            known:Some(name),variant,blocks:seen.into_iter().map(|b|b.as_u32()).collect(),moves:vec![]},evidence))
+    }
+
     pub(super) fn skipped_payload(
         &self,
         c: &Compiler<'_, 'tcx>,
@@ -528,78 +689,69 @@ impl<'tcx> Replay<'tcx> {
         if p.local != l || !c.reachable.contains(&at) {
             return None;
         }
-        let set = self.groups.get(&at)?;
+        let empty = BTreeSet::new();
+        let set = self.groups.get(&at).unwrap_or(&empty);
         let blocks = set.iter().map(|b| b.as_u32()).collect::<Vec<_>>();
+        let table = c.bwf.location_table.as_ref()?;
+        let drop_use = c.bwf.input_facts.as_ref()?.var_dropped_at.iter().any(|&(x,point)|
+            x == l && table.to_location(point) == at);
+        let md = MoveData::gather_moves(c.mir, c.tcx, |_| true);
+        let rustc_mir_dataflow::move_paths::LookupResult::Exact(root) = md.rev_lookup.find(base.as_ref()) else { return None };
+        let mut init = MaybeInitializedPlaces::new(c.tcx,c.mir,&md)
+            .iterate_to_fixpoint(c.tcx,c.mir,None).into_results_cursor(c.mir);
+        init.seek_before_primary_effect(at);
+        let checked = drop_use && init.get().contains(root);
+        if !checked {return None}
         let mut moves = vec![];
+        let boxed = matches!(p.projection.first(),Some(EndProjection::Deref));
         let (place, variant) = match &p.projection[..] {
-            [] => {
-                if !c.mir.args_iter().any(|x| x == l)
-                    || c.exposed.contains(&l)
-                    || set.iter().any(|&b| {
-                        !matches!(
-                            self.body[b].terminator().kind,
-                            TerminatorKind::SwitchInt { .. } | TerminatorKind::Goto { .. }
-                        )
-                    })
-                {
-                    return None;
-                }
-                let ty::Adt(adt, _) = base.ty(c.mir, c.tcx).ty.kind() else {
-                    return None;
+            [] | [EndProjection::Downcast(_)] => {
+                let ty = base.ty(c.mir, c.tcx).ty;
+                if !ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) ||
+                    c.exposed.contains(&l) || set.iter().any(|&b| !matches!(
+                        self.body[b].terminator().kind,
+                        TerminatorKind::SwitchInt { .. } | TerminatorKind::Goto { .. }
+                    )) {return None}
+                let variant = match (&p.projection[..],ty.kind()) {
+                    ([EndProjection::Downcast(v)],ty::Adt(adt,_)) if adt.is_enum() && !adt.has_dtor(c.tcx) =>
+                        Some(adt.variants().get(rustc_abi::VariantIdx::from_usize(*v))?.name.to_string()),
+                    ([],ty::Adt(adt,_)) if (adt.is_enum() || adt.is_struct()) && !adt.has_dtor(c.tcx) => None,
+                    ([],ty::Tuple(_)) => None,
+                    _ => return None,
                 };
-                if !adt.is_enum() || adt.has_dtor(c.tcx) || adt.variants().len() < 2 {
-                    return None;
-                }
-                let test = c.mir.terminator_loc(START_BLOCK);
-                let TerminatorKind::SwitchInt { discr, targets } = c.term(test)? else {
-                    return None;
-                };
-                let StatementKind::Assign(a) = &c.mir[START_BLOCK].statements.last()?.kind else {
-                    return None;
-                };
-                if discr.place() != Some(a.0)
-                    || !matches!(a.1,Rvalue::Discriminant(x) if x==base)
-                    || c.definitions.contains_key(&l)
-                {
-                    return None;
-                }
-                for (v, d) in adt.discriminants(c.tcx) {
-                    let mut pos = targets.target_for_value(d.val).start_location();
-                    let mut seen = BTreeSet::new();
-                    let mut remaining: BTreeSet<_> = adt.variant(v).fields.indices().collect();
-                    let mut moved = false;
-                    while !remaining.is_empty() || !moved {
-                        if pos == at || !seen.insert(pos) {
-                            return None;
-                        }
-                        if let Some((dst, rv)) = c.assignment(pos) {
-                            if dst.local == l {
-                                return None;
-                            }
-                            if let Rvalue::Use(Operand::Move(q)) = rv {
-                                if q.local == l {
-                                    match &q.projection[..] {
-                                        [] => remaining.clear(),
-                                        [ProjectionElem::Downcast(_, i), ProjectionElem::Field(f, _)]
-                                            if *i == v && remaining.remove(f) =>
-                                        {
-                                            ()
-                                        }
-                                        _ => return None,
-                                    }
-                                    moved = true;
-                                    moves.push(format!("{pos:?} {q:?}"));
-                                }
-                            }
-                        }
-                        pos = *c
-                            .next
-                            .get(&pos)?
-                            .iter()
-                            .find(|&&z| c.real_edge(pos, z) && c.only_return(pos, z))?;
+                for m in md.moves.iter() {
+                    let q = md.move_paths[m.path].place;
+                    if p.contains(&PlaceId::new(c.tcx,q)) && c.reachable.contains(&m.source) {
+                        moves.push(format!("{:?} {q:?}",m.source));
                     }
                 }
-                (c.parameter(l)?, None)
+                // Even when a complete variant goes down a different
+                // path, this arm needs evidence of a move of its own.
+                if moves.is_empty() {return None}
+                (c.named(base)?,variant)
+            }
+            [EndProjection::Deref] => {
+                // Only a deallocation is left. This is stronger than
+                // finding a Box destructor among other operations.
+                let inner=base.ty(c.mir,c.tcx).ty.boxed_ty()?;
+                if !inner.needs_drop(c.tcx,c.mir.typing_env(c.tcx)){return None}
+                let mut alloc=false;
+                for &bb in set {
+                    match self.body[bb].terminator().kind {
+                        TerminatorKind::Call{..} if self.allocation(c,bb)?==base=>alloc=true,
+                        TerminatorKind::Goto{..}|TerminatorKind::SwitchInt{..}=>{},
+                        _=>return None,
+                    }
+                }
+                if !alloc{return None}
+                for m in md.moves.iter() {
+                    let q=md.move_paths[m.path].place;
+                    if p.contains(&PlaceId::new(c.tcx,q)) && c.reachable.contains(&m.source) {
+                        moves.push(format!("{:?} {q:?}",m.source));
+                    }
+                }
+                if moves.is_empty(){return None}
+                (c.named(base)?,None)
             }
             [EndProjection::Deref, EndProjection::Downcast(v)] => {
                 // An unconditional Box destructor is distinct from
@@ -699,10 +851,10 @@ impl<'tcx> Replay<'tcx> {
             .map(|&b| format!("{b:?} {:?}", self.body[b].terminator().kind))
             .collect::<Vec<_>>()
             .join(", ");
-        let evidence = format!("{at:?} {base:?} no payload {variant:?}, {ops}, {moves:?}");
+        let evidence = format!("{at:?} {base:?} var_dropped_at + may-init {root:?}, no payload {variant:?}, {ops}, {moves:?}");
         Some((
             Fact::NoPayload {
-                place,
+                subject:p.clone(), checked, boxed, known:None, place,
                 variant,
                 blocks,
                 moves,

@@ -368,7 +368,11 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
   // The captured binding precedes the closure's own shadows. Number all
   // locals once, in the same presentation table used for their HIR paths.
   let mut captured = HashMap::new();
-  if tcx.is_closure_like(owner.to_def_id()) {
+  // The constructor captures the async function's argument and
+  // rustc rebinds it inside the coroutine. This is one written name.
+  let lowered_parameter=crate::text_oracle::v2::enabled() && matches!(tcx.coroutine_kind(owner),
+    Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,rustc_hir::CoroutineSource::Fn)));
+  if tcx.is_closure_like(owner.to_def_id()) && !lowered_parameter {
     for cap in tcx.closure_captures(owner) {
       if cap.place.projections.is_empty() {
         let name = cache.binding_name(tcx, cap.get_root_variable());

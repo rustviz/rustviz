@@ -640,6 +640,7 @@ impl Compiler<'_, '_> {
             _ => return None,
         };
         Some(Proven {
+            execution:Default::default(),
             node: r.node,
             domain: r.domain.clone(),
             order: (0, 5, slot),
@@ -649,6 +650,7 @@ impl Compiler<'_, '_> {
             arm: None,
             cue: None,
             route: vec![],
+            expansion: None,
             capture: None,
             departure: None,
             both: None,

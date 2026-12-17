@@ -123,6 +123,10 @@ impl Body {
         let mut needed: BTreeSet<_> = b.borrows.values().map(|x| x.region)
             .chain(b.mir.steps.values().filter_map(typed::Step::shared_region)).collect();
         if include_reborrows {
+            // A hypothetical read requires *all* the regions of this
+            // value to include the read. Drop-liveness alone can omit
+            // lifetimes in references inside containers.
+            needed.extend(f.use_of_var_derefs_origin.iter().map(|(_, r)| r.as_u32()));
             use rustc_middle::mir::{BorrowKind, Rvalue, StatementKind};
             for s in mir.basic_blocks.iter().flat_map(|b| &b.statements) {
                 let StatementKind::Assign(a) = &s.kind else { continue };

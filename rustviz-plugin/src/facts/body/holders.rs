@@ -1463,7 +1463,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
                         retained.iter().any(|slot| slot.matches(tcx, *p))
                             || origins.definite_loan() == Some(*loan) || (|| {
                             let (next, slot) = origins.definite_call()?;
-                            let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
+                            let [block] = crate::facts::graph::incoming(body, next.block) else { return None };
                             let call = call_relationships.call(body.terminator_loc(*block))?;
                             let lender = call.return_lender.as_ref()?;
                             let t = table?;

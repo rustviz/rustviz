@@ -2524,7 +2524,16 @@ impl<'a> Ctx<'a> {
                 let labelled = leg_arms(&di.b.leg).iter().any(|(branch, arm)| self.body.path_labels.get(branch)
                     .and_then(|labels| labels.get(*arm)).is_some_and(|label| matches!(label.as_str(), "If" | "Else")));
                 let condition = if labelled && condition == " in this alternative" { String::new() } else { condition };
-                if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
+                // These clauses already contain XML character references.
+                // Never split at the semicolon in e.g. &lt;/span&gt;.
+                let line = &ds.lines[first];
+                if let Some((i, _)) = line.match_indices("; ").find(|(i, _)| {
+                    let prefix = &line[..*i];
+                    !prefix.rsplit_once('&').is_some_and(|(_, tail)| {
+                        !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#')
+                    })
+                }) {
+                    let (subject, effect) = (&line[..i], &line[i+2..]);
                     ds.lines[first] = if self.rap.conditional_payload() && !condition.is_empty() {
                         format!("{subject}{condition}. {effect}")
                     } else {
@@ -7259,12 +7268,16 @@ impl<'a> Ctx<'a> {
             // Every payload the place still had was moved out on each path
             // that reaches here (the scope end's refined effect is empty).
             } else if let Some(split) = row_end.as_ref().filter(|e| e.effect == crate::facts::ScopeDrop::Empty && e.has_value && needs_drop)
-                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource) {
-                let mut clauses = vec![
-                    Clause::new(base.clone()),
-                    Clause::tagged("No payload remains to drop", ClauseTag::NoPayloadRemains),
-                    Clause::new("Rust drops its remaining parts, which hold nothing that needs dropping."),
-                ];
+                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource || p.empty_product) {
+                // A data-less variant can reach this same scope end. In
+                // that case explain the missing payload. Otherwise a
+                // remaining Copy field still exists, but has no destructor.
+                let effect = if split.variant_drops.iter().any(|v| matches!(v.payload, crate::facts::VariantPayload::Empty)) {
+                    Clause::tagged("No payload remains to drop.", ClauseTag::NoPayloadRemains)
+                } else {
+                    Clause::tagged("No resource is dropped.", ClauseTag::NoResourceDropped)
+                };
+                let mut clauses = vec![Clause::new(base.clone()), effect];
                 if split.variant_drops.iter().any(|v| v.variant == "None" && matches!(v.payload, crate::facts::VariantPayload::Empty)) {
                     clauses.push(Clause::new("None carries no payload."));
                 }

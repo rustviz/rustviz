@@ -96,6 +96,10 @@ impl<'tcx> Names<'tcx> {
             }
             let Some((id, label)) = names.local(tcx, body, place.local) else { continue };
             bindings.declarations.insert(id, place.local);
+            let label=if crate::text_oracle::v2::enabled() && place.local.index()==2 && body.args_iter().any(|l|l==place.local)
+                && matches!(tcx.coroutine_kind(owner),Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_))){
+                "(poll context)".to_string()
+            }else{label};
             bindings.locals.insert(place.local, label);
         }
         for (local, label) in unnamed_parameters(tcx, body) {

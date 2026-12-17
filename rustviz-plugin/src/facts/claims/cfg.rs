@@ -337,8 +337,7 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, body: &mir::Body<'tcx>) -> [Option
             Term::FalseEdge { real_target, imaginary_target } => {
                 vec![(Real, *real_target), (Imaginary, *imaginary_target)]
             }
-            _ => term
-                .successors()
+            _ => crate::facts::graph::borrow_edges(term)
                 .enumerate()
                 .map(|(i, b)| {
                     let value = match term.kind {

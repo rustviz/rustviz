@@ -19,7 +19,7 @@ pub(super) struct HolderEndsData {
 pub(super) struct DropCtx<'a, 'bwf, 'tcx> {
     env: &'a BodyEnv<'a, 'bwf, 'tcx>,
     cols: &'a ColumnsData<'tcx>,
-    tested_flags: std::cell::OnceCell<BTreeMap<Location, Vec<Place<'tcx>>>>,
+    tested_flags: std::cell::OnceCell<Elaboration<'tcx>>,
 }
 
 impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
@@ -107,157 +107,28 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
 
     }
 
-    /// Stage 5c2: determines what a `Drop` of `top` does at `at` (`Drops`, `DropsRest`,
-    /// `DropFlag`, or `None`), descending through fields when partially moved.
+    /// At a MIR Drop use the ladder rustc emitted. A remaining
+    /// discriminant alone does not imply any destruction. For a
+    /// hypothetical drop at an ordinary statement there is no ladder
+    /// to inspect; use the same query as a staged temporary.
     pub(super) fn remaining(
-        &self,
-        rt: &mut Flow<'_, '_, 'tcx>,
-        at: &[Location],
-        after: bool,
-        top: MovePathIndex,
-        drop_only: bool,
-    ) -> DropHow {
-        let tcx = self.env.tcx;
-        let body = self.env.body;
-        let rt_body = self.env.rt_body;
-        let rt_md = self.env.rt_md;
-        let rt_must_moved_entry = self.env.rt_must_moved_entry;
-        let ty_info = |ty: Ty<'tcx>| self.env.ty_info(ty);
-    let top_state = rt.state(at, after, top);
-    let how = drop_how(&top_state);
-    // (nfix1: a struct or tuple moved whole on some paths and taken
-    // apart on the others, `Err(self)` in one arm and `self.title`,
-    // `self.tags` moved in the other: drop elaboration opens it and
-    // drops each part by that part's own state, so where every part
-    // that needs drop is gone on every path, no drop and no flag test
-    // runs. Its fields decide, as for a partly moved one.)
-    let top_ty = rt.md.move_paths[top].place.ty(&body.local_decls, tcx).ty;
-    let opened = how == DropHow::DropsIfInit && drop_only
-        && (!top_state.sub_moved.is_empty() || !top_state.sub_maybe.is_empty())
-        && match top_ty.kind() {
-            TyKind::Tuple(_) => true,
-            TyKind::Adt(def, _) => def.is_struct() && !top_ty.is_box() && !def.has_dtor(tcx),
-            _ => false,
-        };
-    if how != DropHow::DropsRest && !opened {
-        return how;
-    }
-    let mut work = vec![top];
-    while let Some(m) = work.pop() {
-        let mty = rt.md.move_paths[m].place.ty(&body.local_decls, tcx).ty;
-        if drop_only && !ty_info(mty).1 {
-            continue;
-        }
-        let st = rt.state(at, after, m);
-        match (st.may_init, st.may_uninit) {
-            // Moved out on every path: nothing in it left.
-            (false, _) => continue,
-            // (The opened top: its parts decide, below.)
-            (true, true) if opened && m == top => {}
-            // Moved on some paths only: dropped behind a flag.
-            (true, true) => return how,
-            (true, false) => {}
-        }
-        if st.sub_moved.is_empty() && st.sub_maybe.is_empty() {
-            return how;
-        }
-        let enum_ty = match mty.kind() {
-            TyKind::Adt(def, args) if def.is_enum() => Some((def, args)),
-            _ => None,
-        };
-        if let Some((def, args)) = enum_ty {
-            // Moving a payload does not empty the enum's tag.
-            if !drop_only { return how; }
-            // Visit every field needing drop. A missing payload path
-            // may still hold a value (e.g. the wildcard in Both(s, _)).
-            let root = rt.md.move_paths[m].place;
-            // (txfix4 follow-up: a variant a part of which was moved out
-            // on every path is the active one on every path, and the
-            // others hold nothing: after `let Ok(n) = r`, nothing of r
-            // is left to drop. Only moves count: an inactive variant's
-            // payload is uninitialized too, but was never moved.)
-            let gone = at.iter().map(|&l| if rt_must_moved_entry.contains_key(&l.block) {
-                may_after(&rt_must_moved_entry, &|set, l| moved_transfer(&rt_md, &rt_body, set, l), l, after)
-            } else { BTreeSet::new() }).reduce(|a, b| a.intersection(&b).copied().collect()).unwrap_or_default();
-            let active = st.sub_moved.iter().filter(|g| gone.contains(g)).find_map(|&g|
-                match rt.md.move_paths[g].place.projection.get(root.projection.len()) {
-                    Some(ProjectionElem::Downcast(_, index)) => Some(*index),
-                    _ => None,
-                });
-            for (variant, v) in def.variants().iter_enumerated() {
-                if active.is_some_and(|a| a != variant) { continue; }
-                for (f, field) in v.fields.iter_enumerated() {
-                    let ty = field.ty(tcx, args);
-                    if !ty_info(ty).1 { continue; }
-                    let path = descendants(rt.md, m).into_iter().find(|&path| {
-                        let p = rt.md.move_paths[path].place;
-                        matches!(&p.projection[root.projection.len()..],
-                            [ProjectionElem::Downcast(_, index), ProjectionElem::Field(field, _)]
-                            if *index == variant && *field == f)
-                    });
-                    let Some(path) = path else { return how };
-                    work.push(path);
-                }
+        &self, rt:&mut Flow<'_, '_, 'tcx>, at:&[Location], after:bool, top:MovePathIndex
+    )->DropHow{
+        let place=rt.md.move_paths[top].place;
+        let how=drop_how(&rt.state(at,after,top));
+        if how==DropHow::NothingToDrop{return how}
+        let tcx=self.env.tcx;
+        if !after && !at.is_empty() && at.iter().all(|&site|
+            site==rt.body.terminator_loc(site.block) &&
+            matches!(rt.body[site.block].terminator().kind,TerminatorKind::Drop{place:root,..} if place_under(place,root)))
+            && self.elaboration().available(){
+            if at.iter().all(|&loc|self.elaboration().affects(tcx,self.env.original_location(loc),place,rt,&[loc],false)==Some(false)){
+                return DropHow::NothingToDrop
             }
-            continue;
+        }else if !temporaries::has_glue(tcx,rt,at,after,place,None){
+            return DropHow::NothingToDrop
         }
-        if let TyKind::Array(_, len) = mty.kind() {
-            let Some(len) = len.try_to_target_usize(tcx) else { return how };
-            // Untracked elements may still be initialized. Prove
-            // that moved move paths cover the entire array.
-            let mut moved = Vec::new();
-            let mut child = rt.md.move_paths[m].first_child;
-            while let Some(path) = child {
-                child = rt.md.move_paths[path].next_sibling;
-                if rt.state(at, after, path).may_init { continue; }
-                let range = match *rt.md.move_paths[path].place.projection.last().unwrap() {
-                    ProjectionElem::ConstantIndex { offset, from_end, .. } => {
-                        let index = if from_end { len - offset } else { offset };
-                        (index, index + 1)
-                    }
-                    ProjectionElem::Subslice { from, to, from_end } =>
-                        (from, if from_end { len - to } else { to }),
-                    _ => continue,
-                };
-                moved.push(range);
-            }
-            moved.sort_unstable();
-            let mut covered = 0;
-            for (start, end) in moved {
-                if start > covered { return how; }
-                covered = covered.max(end);
-            }
-            if covered < len { return how; }
-            continue;
-        }
-        // A Box frees its allocation even after all payload moves.
-        let fields: Vec<rustc_middle::ty::Ty<'tcx>> = match mty.kind() {
-            TyKind::Tuple(tys) => tys.iter().collect(),
-            TyKind::Adt(def, args) if def.is_struct() && !mty.is_box() => def.non_enum_variant().fields.iter().map(|fd| fd.ty(tcx, args)).collect(),
-            _ => return how,
-        };
-        let mut child: BTreeMap<usize, MovePathIndex> = BTreeMap::new();
-        let mut c = rt.md.move_paths[m].first_child;
-        while let Some(ch) = c {
-            match rt.md.move_paths[ch].place.projection.last() {
-                Some(ProjectionElem::Field(f, _)) => {
-                    child.insert(f.index(), ch);
-                }
-                _ => return how,
-            }
-            c = rt.md.move_paths[ch].next_sibling;
-        }
-        for (i, fty) in fields.iter().enumerate() {
-            match child.get(&i) {
-                Some(ch) => work.push(*ch),
-                // (No move path: it holds a value wherever its parent does.)
-                None if !drop_only || ty_info(*fty).1 => return how,
-                None => {}
-            }
-        }
-    }
-    DropHow::NothingToDrop
-
+        how
     }
 
     /// Whether a part of `top` that needs drop and is uninitialized at `at` was moved out
@@ -291,7 +162,7 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         after: bool,
         top: MovePathIndex,
     ) -> DropHow {
-        let how = self.remaining(rt, at, after, top, true);
+        let how = self.remaining(rt, at, after, top);
         if how == DropHow::DropsRest && self.parts_moved(rt, at, after, top) == Some(false) { DropHow::Drops } else { how }
     }
 
@@ -359,7 +230,7 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
             }
             outcomes.insert((held, refilled));
         } else {
-            work.extend(rt_body.basic_blocks.predecessors()[loc.block].iter()
+            work.extend(crate::facts::graph::incoming(rt_body, loc.block).iter()
                 .filter(|p| executes.contains(p) && !rt_body.basic_blocks[**p].is_cleanup)
                 .map(|&p| (rt_body.terminator_loc(p), true, pending, held, refilled)));
         }
@@ -375,7 +246,11 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
 
     /// Places whose drop at `loc` is guarded by a tested drop flag in rustc's drop elaboration.
     pub(super) fn guarded_places(&self, loc: Location) -> Option<&Vec<Place<'tcx>>> {
-        self.tested_flags.get_or_init(|| tested_drop_flags(self.env.tcx, self.env.body)).get(&loc)
+        self.elaboration().flags.get(&loc)
+    }
+
+    pub(super) fn elaboration(&self) -> &Elaboration<'tcx> {
+        self.tested_flags.get_or_init(|| elaborate(self.env.tcx, self.env.body))
     }
 
     /// Whether `loc` tests a drop flag for `place` or any place under/above it.
@@ -433,11 +308,9 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         let rt_body = self.env.rt_body;
         let rt_md = self.env.rt_md;
         let rt_moved_entry = self.env.rt_moved_entry;
-        let rt_must_moved_entry = self.env.rt_must_moved_entry;
         let ty_info = |ty: Ty<'tcx>| self.env.ty_info(ty);
         let runtime_locations = |loc: Location| self.env.runtime_locations(loc);
         let tests_flag = |loc: Location, place: Place<'tcx>| self.tests_flag(loc, place);
-        let _ = (rt_must_moved_entry, runtime_locations);
     let place = rt_md.move_paths[root].place;
     let ty = place.ty(&body.local_decls, tcx).ty;
     let TyKind::Adt(def, args) = *ty.kind() else { return Vec::new() };
@@ -693,7 +566,9 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
                         if let Some(parent) = parent {
                             observed_enums.insert((parent, name));
                         }
-                        if parent.is_some_and(|p| rest_how(rt, at, after, p) == DropHow::NothingToDrop) {
+                        let retained=parent.is_some_and(|p|drop_at.is_some_and(|loc|
+                            at.contains(&loc) && self.elaboration().runs(loc,move_paths[p].place)==Some(true)));
+                        if !retained && parent.is_some_and(|p| rest_how(rt, at, after, p) == DropHow::NothingToDrop) {
                             let empty_place = move_paths[parent.unwrap()].place;
                             empty_places.insert(PlaceId::new(tcx, empty_place), (empty_place, name.clone()));
                             if !split.payloads_empty.contains(name) {
@@ -782,10 +657,19 @@ impl<'a, 'bwf, 'tcx> DropCtx<'a, 'bwf, 'tcx> {
         {
             continue;
         }
+        // Single-field variant descriptions cannot name a tuple or
+        // several fields. Only summarize a checked-empty product.
+        let product = |q:Place<'tcx>| {
+            let TyKind::Adt(def,args)=*q.ty(&body.local_decls,tcx).ty.kind() else {return false};
+            def.is_enum() && def.variants().iter().any(|v|
+                v.fields.len()>1 || v.fields.iter().any(|f|matches!(f.ty(tcx,args).kind(),TyKind::Tuple(..))))
+        };
+        split.empty_product=empty_places.values().any(|(q,_)|*q==place) && product(place);
         for (empty_id, (empty_place, empty)) in empty_places.iter().filter(|(_, (p, _))| *p != place) {
             out.push((empty_id.clone(), PartialDrop {
                 flag: drop_at.is_some_and(|loc| tests_flag(loc, *empty_place)),
                 payloads_empty: vec![empty.clone()],
+                empty_product:product(*empty_place),
                 payloads_moved: split.payloads_moved.iter().filter(|name| *name == empty).cloned().collect(),
                 variant_drops: split.variant_drops.iter().filter(|drop| drop.column == *empty).cloned().collect(),
                 ..PartialDrop::default()
@@ -854,13 +738,8 @@ pub(super) fn collect_per_holder_ends<'a, 'bwf, 'tcx>(
             if loc.statement_index < data.statements.len() {
                 return vec![loc.successor_within_block()];
             }
-            data.terminator()
-                .successors()
-                .filter(|s| !body.basic_blocks[*s].is_cleanup && !is_unreachable(body, *s) && runs.contains(s))
-                .filter(|s| match &data.terminator().kind {
-                    TerminatorKind::FalseEdge { real_target, .. } => s == real_target,
-                    _ => true,
-                })
+            crate::facts::graph::executable(body, loc.block).into_iter()
+                .filter(|s| runs.contains(s))
                 .map(|s| Location { block: s, statement_index: 0 })
                 .collect()
         };

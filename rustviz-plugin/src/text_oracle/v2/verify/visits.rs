@@ -716,12 +716,14 @@ impl Compiler<'_, '_> {
                 let mut domain = l.domain.clone();
                 domain.witness = MarkWitness::Union(vec![domain.witness, r.domain.witness.clone()]);
                 out.push(Proven {
+                    execution:Default::default(),
                     node: l.node,
                     domain,
                     order: (stage, 0, 0),
                     route: vec![],
                     arm: None,
                     departure: None,
+                    expansion: None,
                     capture: None,
                     cue: None,
                     last_read: None,

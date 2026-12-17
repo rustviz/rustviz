@@ -7,6 +7,7 @@ use std::fmt::Write;
 #[derive(Default)]
 pub(super) struct Audit {
     pub records: Vec<Value>,
+    pub internal: Vec<Value>,
     pub gaps: Vec<Value>,
     pub unproved: Vec<Value>,
     pub errors: Vec<String>,
@@ -20,8 +21,8 @@ struct Print {
 }
 
 impl Print {
-    fn append(&mut self, proof: &verify::Proven, id: usize) -> ([usize; 2], [usize; 2]) {
-        let (e, b) = templates::render(proof);
+    fn append(&mut self, proof: &verify::Proven, id: usize, under_arm:bool) -> ([usize; 2], [usize; 2]) {
+        let (e, b) = templates::sentence(proof,under_arm);
         if !self.ids.is_empty() {
             self.ids.push(' ');
             self.explain.push(' ');
@@ -60,6 +61,8 @@ pub(super) fn emit<'tcx>(
     facts: &CrateFacts,
     log: &mut Audit,
     rows: &marks::Rows,
+    columns: &marks::Columns,
+    tokens: &marks::FunctionTokens,
 ) -> Result<String, &'static str> {
     let first = log.records.len();
     let doc = Document::parse(xml).map_err(|_| "invalid layout XML")?;
@@ -129,7 +132,8 @@ pub(super) fn emit<'tcx>(
     }
     let mut proofs = vec![];
     let mut extra = marks::Extra::new(rows, nodes.len(), panel);
-    for p in plans.into_values() {
+    for mut p in plans.into_values() {
+        p.producers(&mut extra);
         let answers = verify::prove(
             tcx,
             p.facts.def_id.expect_local(),
@@ -163,7 +167,9 @@ pub(super) fn emit<'tcx>(
             .collect::<Vec<_>>();
         for f in &facts.bodies {
             let id = f.def_id.expect_local();
-            if visible.contains(&id) {
+            // Keep the proof on the constructor receipt as well as the
+            // parameter's own mark. Even an unpolled future owns its input.
+            if visible.contains(&id) && !tcx.is_coroutine(id.to_def_id()) {
                 continue;
             }
             let Some(w) = plan::detached(f, &visible) else {
@@ -184,6 +190,19 @@ pub(super) fn emit<'tcx>(
             ));
         }
     }
+    // Keep independently verified operand routes for testing C1.
+    // An assertion's generated failure reporter never becomes a caption
+    // or a credit for its successful comparison.
+    proofs.retain(|p|{
+        let report = matches!(p.fact(),Fact::MacroInput{purpose:MacroUse::Failure,..}) ||
+            matches!(p.fact(),Fact::Handoff{delivery} if matches!(delivery.parcel,Some(Parcel::Assertion{failure:true,..})));
+        if report && std::env::var_os("RV3_TOOLTIP_LOG").is_some(){
+            log.internal.push(json!({"fact":p.fact(),"body":p.domain().body.def_index(),"cue":p.cue(),
+                "route":p.route().iter().map(|l|format!("{l:?}")).collect::<Vec<_>>(),
+                "witness":format!("{:?}",p.domain().witness)}));
+        }
+        !report
+    });
     // An arrow takes priority for a transfer. The source dot can
     // still state a separately proved change, e.g. loss of access.
     // A whole and projected dot may carry the same exact end.
@@ -227,6 +246,9 @@ pub(super) fn emit<'tcx>(
     proofs.sort_by_key(|p| {
         (
             p.capture().is_some(),
+            // State ownership at future creation before discussing
+            // operations conditional on later polls.
+            p.execution.poll.is_some(),
             // Keep the loop-setup proof when the same occurrence
             // was also proved as a generic into_iter call. It carries
             // the exact argument slot through deduplication.
@@ -236,18 +258,6 @@ pub(super) fn emit<'tcx>(
             p.order(),
         )
     });
-    if extra.timeline && proofs.iter().any(|p| p.capture().is_some()) {
-        let ids = bodies
-            .iter()
-            .map(|b| {
-                (
-                    b.function.body.index.as_u32(),
-                    b.function.body.expect_local(),
-                )
-            })
-            .collect();
-        verify::inline::separate_frames(tcx, &ids, &mut proofs, &mut extra);
-    }
     let direct: BTreeSet<_> = proofs
         .iter()
         .filter(|p| matches!(p.fact(), Fact::End { link: None, .. }))
@@ -272,8 +282,8 @@ pub(super) fn emit<'tcx>(
         }
         reserved.insert(p.key())
     });
-    let expanded = if !extra.empty() {
-        Some(extra.layout(xml, &doc, &mut proofs)?)
+    let expanded = if extra.timeline {
+        Some(extra.layout(xml, &doc, &mut proofs, columns, tcx, facts,tokens)?)
     } else {
         None
     };
@@ -289,32 +299,94 @@ pub(super) fn emit<'tcx>(
     } else {
         nodes
     };
+    proofs.retain(|p| {
+        if p.node()!=usize::MAX{return true}
+        log.gaps.push(json!({"panel":panel,"reason":"no related visible surface","body":p.domain().body.def_index(),
+            "evidence":p.key(),"fact":p.fact(),"route":format!("{:?}",p.route()),"words":templates::render(p).0}));
+        false
+    });
+    // The move consequence already names the source and effect.
+    // Merge an otherwise identical source-only move on this same
+    // dot. Never absorb an arrow, another visit or a named recipient.
+    let consumed:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Consumed{source,..}=p.fact() else{return None};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return None};
+        Some((p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    }).collect();
+    proofs.retain(|p|{
+        let Fact::Move{source,to:Destination::Unspecified,..}=p.fact() else{return true};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return true};
+        !consumed.contains(&(p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    });
+    // Layout may merge a newly proved parameter move with an existing
+    // later event. Order the merged poll marks by MIR reverse postorder
+    // within the frame, preserving ties and the earlier receipt.
+    if proofs.iter().any(|p|p.execution.poll.is_some()){
+        proofs.sort_by_key(|p|p.execution.poll.as_ref().map(|_|(p.domain().body.def_index(),p.node(),p.execution.order)));
+    }
     let mut claimed = BTreeSet::new();
     let mut occupied = BTreeMap::new();
     let mut expected = BTreeMap::<usize, Print>::new();
+    // A coroutine body may explain a future only after a separate
+    // direct call receipt proves its exact creation and destination.
+    let creations:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Result{dest,via:ResultPath::Whole,..}=p.fact() else{return None};
+        let [at]=p.route() else{return None};
+        Some((p.domain().body.def_index(),(at.block.as_u32(),at.statement_index as u32),dest.id.clone()))
+    }).collect();
     for p in proofs {
+        let surface_body=if let Fact::Drop{decision:DropDecision::Inside{future:Some((caller,create,dest,_)),..},..}=p.fact(){
+            let on_destination=nodes[p.node()].attribute("data-hash").and_then(|s|s.parse().ok())
+                .and_then(|h|columns.get(&h)).is_some_and(|(body,places)|body==caller && places.contains(dest));
+            if !on_destination || !creations.contains(&(*caller,*create,dest.clone())){continue}
+            *caller
+        }else if let Some(c)=p.capture(){
+            // Nested bodies may speak on the same parent column. The
+            // capture proof identifies the *physical* owner, not the
+            // body of the invocation whose operation we describe.
+            if !c.through.is_empty() && !nodes[p.node()].attribute("data-hash")
+                .and_then(|s|s.parse().ok()).and_then(|h|columns.get(&h))
+                .is_some_and(|(body,places)|*body==c.outer && places.contains(&c.column)){continue}
+            c.outer
+        }else{p.domain().body.def_index()};
         // Parent capture and later execution are independent. Never
         // interleave their MIR orders on a single surface.
         if occupied
             .get(&p.node())
-            .is_some_and(|b| *b != p.domain().body.def_index())
+            .is_some_and(|b| *b != surface_body)
             || !claimed.insert(p.key())
         {
             continue;
         }
-        let n = nodes[p.node()];
         let (e, b) = templates::render(&p);
         if e.split_whitespace().count() > 25 || b.split_whitespace().count() > 25 {
             log.gaps
                 .push(json!({"panel":panel,"node":p.node(),"reason":"word limit"}));
             continue;
         }
-        occupied.insert(p.node(), p.domain().body.def_index());
-        let id = log.records.len();
-        let (range, brief) = expected.entry(p.node()).or_default().append(&p, id);
-
-        log.records.push(record(&p, id, n, panel, range, brief));
+        occupied.entry(p.node()).or_insert(surface_body);
         log.printed.push(p);
+    }
+    // One arm heading can scope an entire mark. Never infer shared
+    // scope from identical prose, or across an intervening other
+    // path. Compare MIR body, directed edge and the whole certificate.
+    let mut heads=BTreeMap::new();
+    let mut mixed=BTreeSet::new();
+    for (id,p) in log.printed.iter().enumerate().skip(first) {
+        let head=*heads.entry(p.node()).or_insert(id);
+        let a=&log.printed[head];
+        if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
+            || p.domain().body.def_index()!=a.domain().body.def_index()
+            || !matches!(p.cue(),Some(Cue::Enum{choice:Choice::Variant(_),..}|Cue::WrittenArm{..}))
+            || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
+            mixed.insert(p.node());
+        }
+    }
+    for (id,p) in log.printed.iter().enumerate().skip(first) {
+        let head=heads[&p.node()];
+        let anchor=(id!=head && !mixed.contains(&p.node())).then_some(head);
+        let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
+        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor));
     }
     let mut out = String::with_capacity(xml.len());
     let mut pos = 0;
@@ -349,8 +421,17 @@ pub(super) fn emit<'tcx>(
     let mut granted = vec![];
     let mut offsets = BTreeMap::<_, (usize, usize)>::new();
     for (i, p) in log.printed.iter().enumerate().skip(first) {
-        let (e, b) = templates::render(p);
         let (a, c) = offsets.entry(p.node()).or_default();
+        let anchor=if *a!=0 && p.arm().is_some() && templates::prefix(p).is_some()
+            && matches!(p.cue(),Some(Cue::Enum{choice:Choice::Variant(_),..}|Cue::WrittenArm{..})) {
+            let same=|r:&verify::Proven|r.node()==p.node();
+            let mut all=log.printed[first..].iter().filter(|r|same(r));
+            if all.all(|r|r.domain().body.def_index()==p.domain().body.def_index()
+                && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
+                log.printed[first..i].iter().position(same).map(|n|first+n)
+            }else{None}
+        }else{None};
+        let (e,b)=templates::sentence(p,anchor.is_some());
         granted.push(record(
             p,
             i,
@@ -358,6 +439,7 @@ pub(super) fn emit<'tcx>(
             panel,
             [*a, *a + e.len()],
             [*c, *c + b.len()],
+            anchor,
         ));
         *a += e.len() + 1;
         *c += b.len() + 1;
@@ -373,10 +455,12 @@ fn record(
     panel: &str,
     range: [usize; 2],
     brief: [usize; 2],
+    anchor:Option<usize>,
 ) -> Value {
     let d = p.domain();
     let label = templates::prefix(p);
-    let (explain, short) = templates::render(p);
+    let (explain, short) = templates::sentence(p,anchor.is_some());
+    let start=if anchor.is_some(){0}else{range[0]};
     json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
@@ -384,6 +468,23 @@ fn record(
             "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
-            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
+            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"expansion":p.expansion,"cue":p.cue(),"label":label,"scope_anchor":anchor,"qualifier":label.as_ref().map(|s|[start,start+s.len()]),
             "brief_qualifier":label.as_ref().map(|s|[brief[0],brief[0]+s.len()]),"fact":p.fact(),"range":range,"brief_range":brief})
+}
+
+// Typed SVG producers quote attributes with either delimiter. Work on
+// the serialized input because the failing stage may be the XML parser.
+pub(super) fn without_tooltips(xml: &str) -> String {
+    let mut clean = xml.to_owned();
+    for attr in [TEXT, BRIEF, IDS] {
+        for quote in ['"', '\''] {
+            let key = format!(" {attr}={quote}");
+            while let Some(start) = clean.find(&key) {
+                let from = start + key.len();
+                let Some(length) = clean[from..].find(quote) else {break};
+                clean.replace_range(start..from+length+1, "");
+            }
+        }
+    }
+    clean
 }
