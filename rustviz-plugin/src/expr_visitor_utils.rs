@@ -288,7 +288,12 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
           // of `?`, `args` of `println!`) never get a column.
           // Lowered loop bindings can have a dummy identifier span while
           // the binding pattern carries rustc's desugaring provenance.
-          if !ident.span.from_expansion() && !p.span.from_expansion() {
+          let async_arg=crate::text_oracle::v2::enabled() &&
+              p.span.is_desugaring(rustc_span::DesugaringKind::Async) &&
+              matches!(self.tcx.hir_parent_iter(hir_id).next(),Some((_,rustc_hir::Node::Param(_)))) &&
+              self.tcx.sess.source_map().span_to_snippet(p.span).ok()
+                  .is_some_and(|s|s.split(|c:char|!c.is_alphanumeric() && c!='_').any(|x|x==ident.name.as_str()));
+          if !ident.span.from_expansion() && !p.span.from_expansion() || async_arg {
             // A binding of a shape `binding_scope` doesn't know is
             // taken to stay in scope to the end of the fn.
             let scope = binding_scope(self.tcx, hir_id, self.body_span)
@@ -368,7 +373,11 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId, cac
   // The captured binding precedes the closure's own shadows. Number all
   // locals once, in the same presentation table used for their HIR paths.
   let mut captured = HashMap::new();
-  if tcx.is_closure_like(owner.to_def_id()) {
+  // The constructor captures the async function's argument and
+  // rustc rebinds it inside the coroutine. This is one written name.
+  let lowered_parameter=crate::text_oracle::v2::enabled() && matches!(tcx.coroutine_kind(owner),
+    Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,rustc_hir::CoroutineSource::Fn)));
+  if tcx.is_closure_like(owner.to_def_id()) && !lowered_parameter {
     for cap in tcx.closure_captures(owner) {
       if cap.place.projections.is_empty() {
         let name = cache.binding_name(tcx, cap.get_root_variable());

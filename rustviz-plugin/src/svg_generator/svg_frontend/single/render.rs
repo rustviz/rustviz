@@ -2529,6 +2529,22 @@ fn emit_lane_span_segments(
             continue;
         }
         let mut cuts: Vec<usize> = vec![from, to];
+        if crate::text_oracle::v2::enabled(){
+            // An unchanged state on the chosen leg can cross lines
+            // occupied by a sibling. A hover target must not straddle
+            // the fork, merge or a loop back edge. Use the same arm
+            // extents as the layout and the branch keys from HIR.
+            let mut add=|cut:usize|{
+                if from<cut && cut<to && y_of(cut).is_some(){cuts.push(cut)}
+            };
+            for branch in plan.values(){
+                for cut in branch.fork.into_iter().chain(branch.join){add(cut);}
+                for (lo,hi) in branch.arms.iter().filter_map(|arm|arm.rows){
+                    add(lo);add(hi);
+                }
+            }
+            for &(first,last) in body.loop_heads.values(){add(first);add(last)}
+        }
         // (A lender-write dot changes nothing of the place: its
         // stroke runs on through it, one stroke with one account.)
         let neutral = |m: usize| !seams.contains(&m) && neutral_marks.contains(&(lane.clone(), m))
@@ -6416,9 +6432,7 @@ fn finalize_dots_and_render_arrows(
         bodies.iter().map(|b| (b.function.body.index, b.model.effect_ids.iter().map(|(id, _)| (id.clone(),
             (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
     } else { BTreeMap::new() };
-    let mut drawn_bodies=BTreeSet::new();
     for dot in pending_dots {
-        if crate::text_oracle::v2::enabled() && !dot.dead{drawn_bodies.insert(dot.body);}
         // (D41.1, lfH, Book c13_10: a dot whose every note is about a
         // macro's own panicking leg, narration that is off by default, adds
         // no mark: an unwind note is tooltip text, never a dot of its own.
@@ -6577,32 +6591,9 @@ fn finalize_dots_and_render_arrows(
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
             r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
     }
-    // A function with no displayed bindings may still pass a
-    // call result to another operation. Give that producer its own
-    // call mark. The location is the compiler call, not a match
-    // against neighbouring source text or a name on another row.
+    // Additional V2 marks use the same row centres as the column dots.
     if v2 {
         rctx.v2_rows=rs.display.iter().map(|(source,svg)|(source.0,(svg_rows.panel_line(*svg).0,get_y_axis_pos(svg.0)+5))).collect();
-        let mut slots=BTreeMap::new();
-        let start=right+14;
-        for body in bodies{
-            if drawn_bodies.contains(&body.function.body.index){continue}
-            let id=body.function.body.index.as_u32();
-            let mut seen=BTreeSet::new();
-            for t in &body.model.transfers{
-                let Some(call)=t.producer.filter(|_|t.how=="argument" && t.proof.producer.is_none()) else{continue};
-                if !seen.insert(call) || !body.model.calls.get(&call).is_some_and(|c|!c.is_macro){continue}
-                let Some(&SvgRow(row))=rs.display.get(&ModelRow(t.row)) else{continue};
-                let x=slots.entry(row).or_insert(start);
-                let y=get_y_axis_pos(row)+5;
-                let rv=Rv::new(rv_attrs::FN).event("result").var(&body.model.calls[&call].name).row(row).identity(&call_key(id,call)).attrs();
-                ensure_owner_entry(output,-1);
-                output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
-                    r#"<text x="{x}" y="{y}" class="functionLogo tooltip-trigger fn-trigger" data-tooltip-text=""{rv} data-underline="none">f</text>"#));
-                *x+=28;
-                right=right.max(*x);
-            }
-        }
     }
     (bottom.max(painted.ceil() as i64), right)
 }

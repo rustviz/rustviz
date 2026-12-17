@@ -147,8 +147,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
             } else {
                 match data.terminator().kind {
                     TerminatorKind::Return => reaches_exit_free = true,
-                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => pending.push((real_target.start_location(), Some(at))),
-                    _ => pending.extend(data.terminator().successors().map(|b| (b.start_location(), Some(at)))),
+                    _ => pending.extend(crate::facts::graph::View::RuntimeWithUnwind.successors(body, at.block).into_iter().map(|b| (b.start_location(), Some(at)))),
                 }
             }
         }

@@ -5,27 +5,36 @@
 use super::replay::escape;
 use super::*;
 use std::fmt::Write;
+pub(crate) type Columns=BTreeMap<u64,(u32,Vec<PlaceId>)>;
 pub(crate) type Rows = BTreeMap<usize, (usize, i64)>;
+#[derive(Default)]
+pub(super) struct Related {
+    pub places:Vec<PlaceId>,
+    pub calls:Vec<(Location,String)>,
+}
 pub(super) struct Extra<'a> {
+    pub exits:BTreeMap<(u32,PlaceId,usize),usize>,
+    pub related:BTreeMap<(usize,String),Related>,
     pub rows: &'a Rows,
     pub first: usize,
     pub timeline: bool,
     items: Vec<Item>,
     slots: BTreeMap<(u32, usize, Location, String, String), usize>,
 }
+#[derive(Clone)]
 struct Item {
     body: u32,
     at: Location,
-    label: String,
     line: usize,
     y: i64,
-    role: &'static str,
     event: &'static str,
 }
 impl<'a> Extra<'a> {
     pub fn new(rows: &'a Rows, first: usize, panel: &str) -> Self {
         Self {
             rows,
+            exits:BTreeMap::new(),
+            related:BTreeMap::new(),
             first,
             timeline: panel == "timeline",
             items: vec![],
@@ -51,24 +60,23 @@ impl<'a> Extra<'a> {
             self.items.push(Item {
                 body,
                 at,
-                label,
                 line,
                 y,
-                role,
                 event,
             });
             i
         });
         Some(node)
     }
-    pub fn empty(&self) -> bool {
-        self.items.is_empty()
-    }
     pub fn layout(
         self,
         xml: &str,
         doc: &roxmltree::Document<'_>,
         proofs: &mut [verify::Proven],
+        registered:&Columns,
+        tcx: TyCtxt<'_>,
+        facts: &CrateFacts,
+        tokens: &FunctionTokens,
     ) -> Result<String, &'static str> {
         let root = doc.root_element();
         let width = root.attribute_node("width").ok_or("missing panel width")?;
@@ -77,48 +85,302 @@ impl<'a> Extra<'a> {
             .trim_end_matches("px")
             .parse::<i64>()
             .map_err(|_| "bad panel width")?;
-        let mut furthest = start;
-        let mut positions = BTreeMap::new();
+        let nodes: Vec<_> = doc.descendants().filter(|n| n.is_element()).collect();
+        // Physical coordinates come from actual columns, never from
+        // matching the spelling of a local. Two bindings can share a name.
+        let mut headers = BTreeMap::new();
+        for n in &nodes {
+            if n.attribute("data-rv-kind") != Some("header") {
+                continue;
+            }
+            if let (Some(hash), Some(x), Some(label)) = (
+                n.attribute("data-hash"),
+                n.attribute("x"),
+                n.attribute("data-rv-var"),
+            ) {
+                headers.insert(hash, (x, label));
+            }
+        }
+        let mut columns = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut dots = BTreeMap::<_, Vec<_>>::new();
+        // A folded exit site may list places from several columns.
+        // Only registration maps a RAP hash to its compiler identities.
+        // Never reverse a label, even if the spelling looks unique.
+        for (&hash, &(body,ref places)) in registered {
+            let key=hash.to_string();
+            let Some((&hash,_))=headers.get_key_value(key.as_str()) else{continue};
+            for q in places {columns.entry((body,q.clone())).or_default().insert(hash);}
+        }
+        let mut physical=BTreeMap::new();
+        for (i,n) in nodes.iter().enumerate(){
+            if n.attribute("data-rv-kind")!=Some("dot"){continue}
+            let Some(hash)=n.attribute("data-hash") else{continue};
+            let Some(&(body,_))=hash.parse().ok().and_then(|h|registered.get(&h)) else{continue};
+            if let Some(line)=n.attribute("data-rv-line").and_then(|s|s.parse::<usize>().ok()) {
+                dots.entry((body,hash,line)).or_default().push(i);
+                if let Some(circle)=n.descendants().find(|c|c.is_element() && c.has_tag_name("circle")){
+                    if let (Some(x),Some(y))=(circle.attribute("cx"),circle.attribute("cy").and_then(|v|v.parse::<i64>().ok())){
+                        physical.insert((x,y),i);
+                    }
+                }
+            }
+        }
+        let bodies: BTreeMap<_, _> = facts
+            .bodies
+            .iter()
+            .map(|b| (b.def_id.index.as_u32(), b.def_id.expect_local()))
+            .collect();
+        // Lowering clones the body of a guard for each or-pattern
+        // alternative. The local numbers differ but the original
+        // binding, its debug declaration and pattern spans are one.
+        // Guard aliases additionally carry rustc's exact target Local.
+        for (&body,&id) in &bodies {
+            use rustc_middle::mir::{BindingForm,LocalInfo,VarDebugInfoContents};
+            let mir=&crate::portable::get_body_with_borrowck_facts(tcx,id).body;
+            let mut aliases=BTreeMap::<_,BTreeSet<_>>::new();
+            for info in &mir.var_debug_info {
+                let VarDebugInfoContents::Place(p)=info.value else{continue};
+                let Some(l)=p.as_local() else{continue};
+                let LocalInfo::User(BindingForm::Var(v))=mir.local_decls[l].local_info() else{continue};
+                let span=info.source_info.span;
+                if span.is_dummy() || span.from_expansion() || v.pat_span.is_dummy() || v.pat_span.from_expansion(){continue}
+                aliases.entry((span.lo(),span.hi(),v.pat_span.lo(),v.pat_span.hi(),info.name.to_string())).or_default().insert(l);
+            }
+            let mut extend=|original:rustc_middle::mir::Local, alias:rustc_middle::mir::Local|{
+                let mut initial=Vec::new();
+                for ((b,q),hashes) in &columns {
+                    if *b==body && q.local==original {
+                        let mut key=q.clone();
+                        key.local=alias;
+                        initial.push((key,hashes.clone()));
+                    }
+                }
+                for (q,h) in initial{columns.entry((body,q)).or_default().extend(h);}
+            };
+            for group in aliases.values().filter(|g|g.len()>1) {
+                for &l in group{for &other in group{if l!=other{extend(l,other);}}}
+            }
+            for (l,decl) in mir.local_decls.iter_enumerated(){
+                if let LocalInfo::User(BindingForm::RefForGuard(actual))=decl.local_info(){
+                    extend(*actual,l);
+                }
+            }
+        }
+        let mut skipped=BTreeMap::new();
         let mut new = String::new();
         let mut next = self.first;
-        let mut indices = BTreeMap::new();
-        for p in proofs.iter_mut().filter(|p| p.node() >= self.first) {
-            let node = p.node();
-            let item = &self.items[node - self.first];
-            let Item {
-                body,
-                at,
-                label,
-                line,
-                y,
-                role,
-                event,
-            } = item;
-            if p.domain().body.def_index() != *body
+        let mut assigned = BTreeMap::new();
+        let mut icons=BTreeMap::new();
+        let mut symbols=BTreeMap::new();
+        let mut occupied=BTreeSet::new();
+        for n in &nodes {
+            if n.has_tag_name("text") || n.has_tag_name("circle") {
+                let get=|attr| n.attribute(attr).and_then(|s|s.parse::<i64>().ok());
+                if let (Some(x),Some(y))=(get("x").or_else(||get("cx")),get("y").or_else(||get("cy"))){
+                    occupied.insert((x,y));
+                }
+            }
+        }
+        // The failure belongs to the question mark, not to a common
+        // receiver borrow. Prefer the existing visible result icon of
+        // the precise operand passed to this same Try::branch.
+        let question_calls=proofs.iter().filter_map(|p|{
+            let Fact::Relay{mode:RelayMode::QuestionMark(_),passed,..}=p.fact() else{return None};
+            let n=nodes.get(p.node())?;
+            if n.attribute("data-rv-kind")!=Some("fn"){return None}
+            let line=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+            Some(((p.domain().body.def_index(),line,p.delivery()?,passed.clone()),p.node()))
+        }).collect::<BTreeMap<_,_>>();
+        for p in proofs {
+            let old=nodes.get(p.node());
+            let Item {body,at,line,y,event}=if let Some(n)=old {
+                if n.attribute("data-rv-kind")!=Some("dot") || p.capture().is_some() ||
+                    !matches!(p.fact(),Fact::WriteThrough{..}|Fact::Move{..}|Fact::Copy{..}|Fact::Output{..}|Fact::End{..}|Fact::CallerBoundary{..}|Fact::Activate{..}|Fact::Borrow{..}|Fact::Reserve{..}|Fact::Drop{..}){continue}
+                let at=match p.domain().witness {MarkWitness::Point(c)=>c.at(),MarkWitness::Edge(a,_)=>a,_=>continue};
+                let Some(line)=n.attribute("data-rv-line").and_then(|s|s.parse().ok()) else{continue};
+                let Some(&(_,y))=self.rows.values().find(|(l,_)|*l==line) else{continue};
+                Item{body:p.domain().body.def_index(),at,line,y,event:"change"}
+            }else{self.items[p.node()-self.first].clone()};
+            if old.is_none() && (p.domain().body.def_index() != body
                 || !p.context().iter().any(|c| match c {
-                    Cut::OnEdge(from, _) => from == at,
-                    _ => c.at() == *at,
-                })
+                    Cut::OnEdge(from, _) => *from == at,
+                    _ => c.at() == at,
+                }))
             {
                 return Err("added mark outside occurrence");
             }
-            let index=*indices.entry(node).or_insert_with(||{
-                let x=positions.entry(*y).or_insert(start+14);
-                let key=format!("extra-{body}-{}-{}-{next}",at.block.as_u32(),at.statement_index);
-                let event=escape(event);
-                let title=escape(label);
-                let id=format!("{title}@L{line}:{role}:{event}#{key}");
-                if *role=="fn"{
-                    writeln!(new,r#"<text x="{x}" y="{y}" class="functionLogo tooltip-trigger fn-trigger" stroke="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="{role}" data-rv-event="{event}" data-rv-var="{title}" data-rv-line="{line}" data-underline="none">f</text>"#).unwrap();
-                    *x+=26;
-                }else if *role=="arrow"{
-                    writeln!(new,r#"<text x="{x}" y="{y}" class="label tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="arrow" data-rv-event="{event}" data-rv-var="{title}" data-rv-line="{line}" data-underline="none">{title}</text>"#).unwrap();
-                    *x+=24+13*label.chars().count() as i64;
-                }else{
-                    writeln!(new,r#"<text x="{x}" y="{y}" class="label tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="{role}" data-rv-event="{event}" data-rv-var="{title}" data-rv-line="{line}" data-underline="none">● {title}</text>"#).unwrap();
-                    *x+=34+13*label.chars().count() as i64;
+            if let Fact::Result{via:ResultPath::EarlyReturn{branch,input,..},..}=p.fact(){
+                if let Some(&n)=question_calls.get(&(body,line,*branch,input.clone())){
+                    p.placed(n);
+                    continue
                 }
-                furthest=furthest.max(*x);
+            }
+            let related=(p.node()>=self.first).then(||self.related.get(&(p.node(),p.key()))).flatten();
+            let mut candidates = subjects(p.fact());
+            if let Some(origin)=related{candidates.extend(origin.places.iter().cloned())}
+            let column_body = if let Fact::Drop{decision:DropDecision::Inside{future:Some((caller,_,dest,_)),..},..}=p.fact(){
+                candidates=vec![dest.clone()];
+                *caller
+            }else if let Some(capture)=p.capture(){
+                candidates=vec![capture.column.clone()];
+                // When a captured variable has no column, the
+                // environment holding that exact field can stand for it.
+                if capture.through.is_empty(){candidates.extend(capture.environment.iter().cloned())}
+                capture.outer
+            }else{body};
+            let owner = |q: &PlaceId| {
+                let mut place = q.clone();
+                loop {
+                    if let Some(hashes) = columns.get(&(column_body, place.clone())) {
+                        if hashes.len() == 1 {
+                            return hashes.first().copied();
+                        }
+                    }
+                    place.projection.pop()?;
+                }
+            };
+            if let Some(n)=old {
+                let Some(primary)=candidates.first().and_then(owner) else{continue};
+                if n.attribute("data-hash")==Some(primary){continue}
+            }
+            // If no participant has a column, look only at operands of
+            // the verified operations. An unrelated dot on the same line
+            // cannot serve as an anchor.
+            if column_body==body && !candidates.iter().any(|q| owner(q).is_some()) {
+                if let Some(&id) = bodies.get(&body) {
+                    let bwf = crate::portable::get_body_with_borrowck_facts(tcx, id);
+                    let mut related = Participants(tcx, &mut candidates);
+                    for &point in std::iter::once(&at).chain(p.route()) {
+                        let block = &bwf.body[point.block];
+                        use rustc_middle::mir::visit::Visitor;
+                        if let Some(stmt) = block.statements.get(point.statement_index) {
+                            related.visit_statement(stmt, point)
+                        } else {
+                            related.visit_terminator(block.terminator(), point)
+                        }
+                    }
+                }
+            }
+            let column = candidates.iter().find_map(owner);
+            if let Some(indices) = column.and_then(|hash| dots.get(&(column_body, hash, line))) {
+                // Prefer an existing mark for this very operation. At
+                // shared dots the authorization remains per occurrence.
+                let mut matching = indices.iter().copied().filter(|&i| {
+                    nodes[i].attribute("data-rv-effect").is_some_and(|s| {
+                        s.split_whitespace()
+                            .any(|k| k.contains(&format!("@{at:?}")))
+                    })
+                });
+                if let Some(index) = matching
+                    .next()
+                    .or_else(|| (indices.len() == 1).then_some(indices[0]))
+                {
+                    p.placed(index);
+                    continue;
+                }
+            }
+            let (x, label, hash) = if let Some((hash, (x, label))) =
+                column.and_then(|h| headers.get(&h).map(|v| (h, *v)))
+            {
+                (
+                    x.to_owned(),
+                    escape(label),
+                    format!(r#" data-hash="{hash}""#),
+                )
+            } else {
+                // Do not reintroduce an explicitly hidden binding at
+                // a synthetic call mark. A mixed operation has already
+                // had its visible participant considered above.
+                if column_body==body && matches!(p.fact(),Fact::Result{..}|Fact::Handoff{..}){
+                    if let Some(&id)=bodies.get(&body) {
+                        let mir=&crate::portable::get_body_with_borrowck_facts(tcx,id).body;
+                        let lines=skipped.entry(body).or_insert_with(||{
+                            let file=tcx.sess.source_map().lookup_source_file(mir.span.lo());
+                            crate::utils::source_markers(file.src.as_deref().map_or("",String::as_str))
+                        });
+                        if !lines.is_empty() && candidates.iter().any(|q|{
+                            let d=&mir.local_decls[q.local];
+                            d.is_user_variable() && !d.source_info.span.from_expansion() &&
+                                matches!(lines.get(&tcx.sess.source_map().lookup_char_pos(d.source_info.span.lo()).line),
+                                    Some((_,crate::utils::SkipKind::Skip)))
+                        }) {
+                            p.placed(usize::MAX);
+                            continue
+                        }
+                    }
+                }
+                // No column. Link a call only to the actual source
+                // token on its own row. A request without a surface
+                // remains missing instead of sharing a spare column.
+                let index=(||{
+                    // A drop in a hidden function is anchored in the
+                    // *calling* body. Its local block number has no
+                    // meaning there. Recheck the exact cross-body edge.
+                    let visit=match p.fact(){
+                        Fact::Drop{decision:DropDecision::Inside{visit:Some((caller,(bb,i))),frame,..},..}=>{
+                            let point=Location{block:rustc_middle::mir::BasicBlock::from_u32(*bb),statement_index:*i as usize};
+                            let target=bodies.get(&body)?.to_def_id();
+                            let mir=&crate::portable::get_body_with_borrowck_facts(tcx,*bodies.get(caller)?).body;
+                            if mir.terminator_loc(point.block)!=point{return None}
+                            let rustc_middle::mir::TerminatorKind::Call{ref func,..}=mir[point.block].terminator().kind else{return None};
+                            if func.const_fn_def()?.0!=target{return None}
+                            Some((*caller,point,frame))
+                        },
+                        _=>None
+                    };
+                    let body=visit.map_or(body,|v|v.0);
+                    let bwf=crate::portable::get_body_with_borrowck_facts(tcx,*bodies.get(&body)?);
+                    let anchor=tokens.call(tcx,&bwf.body,p,at,self.rows,related);
+                    if anchor.is_none(){
+                        let symbol=match p.fact(){
+                            Fact::Handoff{delivery} if matches!(&delivery.destination,Recipient::Binding{root,..} if root.local.index()==0)=> "↩",
+                            Fact::Result{dest,..} if dest.id.local.index()==0=>"↩",
+                            Fact::Copy{source,..}|Fact::Consumed{source,..}|Fact::Move{source,..}
+                                if source.name=="the success value from ?"=>"?",
+                            _=>return None,
+                        };
+                        if let Some(i)=symbols.get(&(body,line,symbol)){return Some(*i)}
+                        let y=y-5;
+                        let x=(14..start-15).step_by(23).find(|x|occupied.iter().all(|(px,py)|
+                            (y-py).abs()>16 || (x-px).abs()>19))?;
+                        occupied.insert((x,y));
+                        let id=format!("{symbol}@L{line}:fn:output#occ-{body}-{next}");
+                        writeln!(new,r#"<text x="{x}" y="{y}" text-anchor="middle" font-size="17" font-weight="bold" fill="var(--rv-code)" class="tooltip-trigger" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="fn" data-rv-event="output" data-rv-var="{symbol}" data-rv-line="{line}" data-rv-exit="{body}:{symbol}">{symbol}</text>"#).unwrap();
+                        let i=next;next+=1;symbols.insert((body,line,symbol),i);return Some(i)
+                    }
+                    let (op,row,baseline,name,hash)=anchor?;
+                    if let Some(&index)=icons.get(&(body,op)){return Some(index)}
+                    let label=escape(&name);
+                    // Reuse an existing unambiguous icon for that call.
+                    if tokens.unique(row,hash){
+                        let matches=nodes.iter().enumerate().filter(|(_,n)|{
+                            n.attribute("data-rv-kind")==Some("fn") &&
+                            n.attribute("data-rv-line").and_then(|s|s.parse::<usize>().ok())==Some(row) &&
+                            n.attribute("data-hash").and_then(|s|s.parse::<usize>().ok())==Some(hash) &&
+                            n.attribute("data-tooltip-text").is_some() &&
+                            n.attribute("class").is_some_and(|c|c.split_whitespace().any(|v|v=="tooltip-trigger"))
+                        }).map(|(i,_)|i).collect::<Vec<_>>();
+                        if let [i]=matches.as_slice(){icons.insert((body,op),*i);return Some(*i)}
+                    }
+                    let y=baseline-5;
+                    let x=(14..start-15).step_by(23).find(|x|occupied.iter().all(|(px,py)|
+                        (y-py).abs()>16 || (x-px).abs()>18))?;
+                    occupied.insert((x,y));
+                    let id=format!("{label}&gt;@L{row}:fn:call#occ-{body}-{next}");
+                    writeln!(new,r#"<text x="{x}" y="{y}" data-hash="{hash}" fill="var(--rv-code)" class="functionLogo tooltip-trigger fn-trigger" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="fn" data-rv-event="call" data-rv-var="{label}" data-rv-to="" data-rv-line="{row}" data-rv-call="{body}:{op:?}">f</text>"#).unwrap();
+                    let i=next;next+=1;icons.insert((body,op),i);Some(i)
+                })();
+                p.placed(index.unwrap_or(usize::MAX));
+                continue;
+            };
+            let cy = y - 5;
+            if let Some(&i)=physical.get(&(x.as_str(),cy)){
+                p.placed(i);
+                continue;
+            }
+            let index=*assigned.entry((column_body,x.clone(),cy)).or_insert_with(||{
+                let id=format!("{label}@L{line}:dot:{event}#occ-{body}-{next}");
+                writeln!(new,r#"<circle cx="{x}" cy="{cy}" r="5"{hash} class="tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="dot" data-rv-event="{event}" data-rv-var="{label}" data-rv-line="{line}" data-underline="none"/>"#).unwrap();
                 next+=1;
                 next-1
             });
@@ -127,7 +389,192 @@ impl<'a> Extra<'a> {
         let mut extended = xml.to_owned();
         let end = xml.rfind("</svg>").ok_or("missing panel end")?;
         extended.insert_str(end, &new);
-        extended.replace_range(width.range_value(), &format!("{furthest}px"));
         Ok(extended)
+    }
+}
+struct Participants<'a, 'tcx>(TyCtxt<'tcx>, &'a mut Vec<PlaceId>);
+impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for Participants<'_, 'tcx> {
+    fn visit_place(
+        &mut self,
+        p: &rustc_middle::mir::Place<'tcx>,
+        ctx: rustc_middle::mir::visit::PlaceContext,
+        _: Location,
+    ) {
+        if ctx.is_use() {
+            self.1.push(PlaceId::new(self.0, *p))
+        }
+    }
+}
+fn subjects(f: &Fact) -> Vec<PlaceId> {
+    use Fact::*;
+    let mut out = vec![];
+    match f {
+        Copy{source,to:Destination::Place(dest),..}|Move{source,to:Destination::Place(dest),..}=>out.extend([source.id.clone(),dest.id.clone()]),
+        Consumed { source, .. }
+        | Move { source, .. }
+        | Copy { source, .. }
+        | Output { source, .. } => out.push(source.id.clone()),
+        Drop{place,decision:DropDecision::Unwind{staged:Some(source),..},..}=>
+            out.extend([place.id.clone(),source.id.clone()]),
+        Drop {
+            decision: DropDecision::Alongside { other, .. },
+            place,
+            ..
+        } => out.extend([place.id.clone(), other.id.clone()]),
+        Drop { place, .. }
+        | CheckedUse { place,.. }
+        | NoPayload { place, .. }
+        | StorageEnd { place, .. }
+        | PartTaken { place, .. }
+        | FieldsMoved { place, .. }
+        | Join { place, .. }
+        | Access { place, .. } => out.push(place.id.clone()),
+        GuardView { binding, .. } => out.push(binding.id.clone()),
+        CallerBoundary { holder, .. } | DirectLimit { holder, .. } | LastUse { holder, .. } => out.push(holder.id.clone()),
+        Result { via:ResultPath::Deref{receiver: Some(source),produced,..}, .. } => {
+            out.push(source.id.clone());
+            if let Some(q)=produced.as_ref().and_then(|p|p.through.as_ref()){out.push(q.id.clone())}
+        },
+        IndirectWrite { anchor:target, .. } | ReferentWrite { target, .. } => out.push(target.id.clone()),
+        Parameter { dest, .. }
+        | WriteThrough { dest, .. }
+        | Result { dest, .. }
+        | Store { dest, .. }
+        | Constant { dest, .. }
+        | StaticCopy { dest, .. }
+        | Signature { dest, .. }
+        | Yielded { dest, .. } => out.push(dest.id.clone()),
+        Relay { passed, .. } => out.push(passed.clone()),
+        MacroInput { loan, .. }
+        | Borrow { loan, .. }
+        | Reserve { loan, .. }
+        | End { loan, .. }
+        | Duration { loan, .. }
+        | HeldThrough { loan, .. }
+        | Activate { loan, .. } => {
+            out.push(
+                loan.via
+                    .as_ref()
+                    .map_or(&loan.source.id, |v| &v.base.id)
+                    .clone(),
+            );
+            if let Some(receiver) = &loan.receiver {
+                out.push(receiver.id.clone())
+            }
+        }
+        Handoff { delivery: d } => {
+            if let Recipient::Binding { dest, .. } = &d.destination {
+                out.push(dest.id.clone())
+            }
+            if let ItemOrigin::Binding { place, .. }
+            | ItemOrigin::Borrow { source: place, .. }
+            | ItemOrigin::Projection { part: place, .. } = &d.origin
+            {
+                out.insert(if d.source_side { 0 } else { out.len() }, place.id.clone());
+            }
+            out.extend(d.input.iter().cloned());
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+pub(super) struct FunctionTokens(BTreeMap<usize,Vec<(String,usize)>>);
+impl FunctionTokens {
+    pub fn read(code:&str)->Self{
+        let mut map=Self::default();
+        let Ok(doc)=roxmltree::Document::parse(code) else{return map};
+        for n in doc.descendants().filter(|n|n.attribute("class")==Some("fn")){
+            if let (Some(name),Some(hash),Some(row))=(n.text(),
+                n.attribute("hash").and_then(|s|s.parse().ok()),
+                n.ancestors().find_map(|p|p.attribute("data-rv-line")?.parse().ok())){
+                map.0.entry(row).or_default().push((name.to_owned(),hash));
+            }
+        }
+        map
+    }
+    fn unique(&self,row:usize,hash:usize)->bool{
+        self.0.get(&row).is_some_and(|v|v.iter().filter(|(_,h)|*h==hash).count()==1)
+    }
+    fn call<'tcx>(&self,tcx:TyCtxt<'tcx>,mir:&rustc_middle::mir::Body<'tcx>,
+        proof:&verify::Proven,at:Location,rows:&Rows,related:Option<&Related>)->Option<(Location,usize,i64,String,usize)>{
+        use crate::row_space::RowOf;
+        use rustc_middle::mir::TerminatorKind;
+        use rustc_utils::BodyExt;
+        // Try the recipient first. For desugared consumers such as
+        // into_iter, the written producer is often the only real icon.
+        let mut options=Vec::new();
+        match proof.fact(){
+            Fact::Drop{decision:DropDecision::Inside{visit:Some((_,(bb,i))),frame,..},..}=>{
+                options.push((Location{block:rustc_middle::mir::BasicBlock::from_u32(*bb),statement_index:*i as usize},frame))
+            }
+            Fact::Relay{callee,receiver,..}=>{
+                options.push((proof.delivery()?,receiver));
+                if let Some(&produce)=proof.route().first(){options.push((produce,callee))}
+            }
+            Fact::Handoff{delivery:d}=>{
+                if let (Recipient::Argument{callee,..}, Some(at))=(&d.destination,proof.delivery()){
+                    options.push((at,callee))
+                }
+                match &d.origin{
+                    ItemOrigin::Call{callee,producer,..}=>options.push((*producer,callee)),
+
+                    _=>{}
+                }
+            }
+            Fact::Result{callee,via,..}=>{
+                if let ResultPath::Portion{call,..}=via{options.push((*call,callee))}
+                options.push((at,callee));
+                if let Some(&produce)=proof.route().first(){options.push((produce,callee))}
+            }
+            Fact::MacroInput{producer:Some(name),source_call,..}=>{
+                let [create]=source_call.as_slice() else{return None};
+                options.push((*create,name))
+            }
+            _=>{},
+        }
+        if let Some(r)=related{options.extend(r.calls.iter().map(|(at,name)|(*at,name)))}
+        options.into_iter().find_map(|(target,label)|{
+        // An expansion-internal operation has no student-visible
+        // function token. Only its proven external result can point
+        // at the written invocation. Check both span and macro name.
+        if label.ends_with('!') {
+            let span=mir.source_info(target).span;
+            let written=crate::facts::syntax_notes::user_macro_name(span)?;
+            if label.strip_prefix("a call in ").unwrap_or(label)!=written{return None}
+            let (name,token)=crate::annotated_source_gen::macro_token(tcx,span)?;
+            let &(row,y)=rows.get(&tcx.row_of(token).0)?;
+            let mut hits=self.0.get(&row)?.iter().filter(|(t,_)|*t==name);
+            let hash=hits.next()?.1;
+            return hits.next().is_none().then_some((target,row,y,name,hash))
+        }
+        if target.statement_index!=mir[target.block].statements.len(){return None}
+        let TerminatorKind::Call{fn_span,ref func,..}=mir[target.block].terminator().kind else{return None};
+        if let Some((id,_))=func.const_fn_def(){
+            let last=label.rsplit("::").next()?;
+            if tcx.opt_item_name(id).is_some_and(|item|item.as_str()!=last){return None}
+        }
+        let hir=tcx.hir_node(mir.location_to_hir_id(target));
+        let exact=match hir{
+            rustc_hir::Node::Expr(expr)=>match expr.kind {
+                rustc_hir::ExprKind::MethodCall(seg,..)=>Some(seg.ident.span),
+                rustc_hir::ExprKind::Call(path,_)=>Some(path.span),
+                _=>None,
+            },
+            _=>None,
+        };
+        for span in exact.into_iter().chain([fn_span]){
+            let Some(&(row,y))=rows.get(&tcx.row_of(span.source_callsite()).0) else{continue};
+            let Some(ts)=self.0.get(&row) else{continue};
+            let exact=ts.iter().any(|(t,_)|t==label);
+            let names=ts.iter().filter(|(t,_)|t==label || (!exact &&
+                t.rsplit("::").next()==label.rsplit("::").next())).collect::<BTreeSet<_>>();
+            if names.len()==1{
+                let (token,h)=names.first()?;
+                return Some((target,row,y,token.clone(),*h))
+            }
+        }
+        None
+        })
     }
 }

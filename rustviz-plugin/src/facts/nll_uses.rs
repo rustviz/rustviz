@@ -124,13 +124,13 @@ fn cleanup(body: &Body<'_>, b: BasicBlock) -> bool {
 
 fn predecessors(body: &Body<'_>, at: Location) -> Vec<Location> {
     if at.statement_index > 0 { return vec![Location { statement_index: at.statement_index - 1, ..at }]; }
-    body.basic_blocks.predecessors()[at.block].iter().copied().filter(|b| !cleanup(body, *b))
+    crate::facts::graph::incoming(body, at.block).iter().copied().filter(|b| !cleanup(body, *b))
         .map(|b| body.terminator_loc(b)).collect()
 }
 
 fn successors(body: &Body<'_>, at: Location) -> Vec<Location> {
     if at.statement_index < body[at.block].statements.len() { return vec![at.successor_within_block()]; }
-    body[at.block].terminator().successors().filter(|b| !cleanup(body, *b)).map(|b| b.start_location()).collect()
+    super::graph::View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location()).collect()
 }
 
 /// hfix1 C4: per row, the variables rustc counts as used after the row,

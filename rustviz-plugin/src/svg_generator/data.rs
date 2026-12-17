@@ -77,6 +77,9 @@ impl Hash for Owner {
 
 #[derive(Clone, Debug, Default)]
 pub struct Owner {
+    /// Prototype field-only slot tied to the reference through which
+    /// it is accessed. It never inherits owner state or drop events.
+    pub borrowed_via: Option<u64>,
     pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,

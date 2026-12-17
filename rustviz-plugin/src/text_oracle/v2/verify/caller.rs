@@ -256,7 +256,11 @@ impl Compiler<'_, '_> {
                 let [MarkWitness::Edge(a, b), MarkWitness::Edge(c, d)] = edges.as_slice() else {
                     return None;
                 };
-                if a == c
+                let (test,other)=self.branch(*c)?;
+                if test!=*a || other==*b || !self.forces_test(other.block,c.block)
+                    || !matches!(self.term(test),Some(TerminatorKind::SwitchInt{targets,..}) if
+                        targets.all_targets().iter().all(|&t| t==b.block || t==other.block))
+                    || a == c
                     || !self.real_edge(*a, *b)
                     || !self.real_edge(*c, *d)
                     || !self.dead_on_entry(*b, l)
@@ -640,6 +644,7 @@ impl Compiler<'_, '_> {
             _ => return None,
         };
         Some(Proven {
+            execution:Default::default(),
             node: r.node,
             domain: r.domain.clone(),
             order: (0, 5, slot),
@@ -649,6 +654,7 @@ impl Compiler<'_, '_> {
             arm: None,
             cue: None,
             route: vec![],
+            expansion: None,
             capture: None,
             departure: None,
             both: None,

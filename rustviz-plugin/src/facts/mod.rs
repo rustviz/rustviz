@@ -40,7 +40,7 @@ pub(crate) mod call_wording;
 mod holder_path;
 mod iterators;
 pub(crate) mod legs;
-mod liveness;
+pub(crate) mod liveness;
 pub(crate) mod notes;
 pub(crate) mod nll_uses;
 pub(crate) mod place_wording;
@@ -48,6 +48,7 @@ pub(crate) mod places;
 pub(crate) mod repoints;
 pub(crate) mod slot_writes;
 mod direct_holders;
+pub(crate) mod graph;
 mod rows;
 mod runtime;
 pub mod schema;
@@ -77,7 +78,10 @@ pub fn enabled() -> bool {
 pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
-        .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure))
+        .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) ||
+            crate::text_oracle::v2::enabled() && matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
+                crate::portable::get_body_with_borrowck_facts(tcx,*d).body.local_decls.iter().any(|decl|
+                    decl.is_user_variable() && !decl.source_info.span.from_expansion()))
         .filter(|d| {
             let sp = tcx.def_span(*d);
             !sp.from_expansion() && in_target(sp)
@@ -90,13 +94,21 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
     owners
 }
 
-/// clos1: a closure the drawing draws inline in the body it is written
-/// in: a plain closure the student wrote (not an `async` block, an `async`
-/// closure or a coroutine), written directly in a `fn` or method body. A
-/// closure inside another closure is not drawn: its parent's drawing states
-/// its drops (`single::closure_drops`).
+/// The default drawing inlines directly nested plain closures. V2 also
+/// draws nested closure bodies and the separate poll bodies of async
+/// functions and blocks. Each frame keeps its own body identity.
 pub(crate) fn draws_inline(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
     let d = def_id.to_def_id();
+    if crate::text_oracle::v2::enabled() && tcx.def_kind(d)==DefKind::Closure {
+        use rustc_hir::{CoroutineDesugaring,CoroutineKind};
+        if matches!(tcx.coroutine_kind(d),Some(CoroutineKind::Desugared(CoroutineDesugaring::Async,_))){
+            return true
+        }
+        if tcx.opt_parent(d).is_some_and(|parent|tcx.def_kind(parent)==DefKind::Closure){
+            return matches!(tcx.hir_node_by_def_id(def_id),rustc_hir::Node::Expr(rustc_hir::Expr{kind:rustc_hir::ExprKind::Closure(c),..})
+                if c.kind==rustc_hir::ClosureKind::Closure)
+        }
+    }
     tcx.def_kind(d) == DefKind::Closure
         && matches!(tcx.hir_node_by_def_id(def_id), rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Closure(c), .. })
             if c.kind == rustc_hir::ClosureKind::Closure)
@@ -117,7 +129,9 @@ pub fn collect_crate(
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::maybe_fail("facts", &func);
             let bwf = crate::portable::get_body_with_borrowck_facts(tcx, def_id);
-            body::body_facts(tcx, bwf, func.clone(), bindings)
+            let facts = body::body_facts(tcx, bwf, func.clone(), bindings);
+            crate::fact_map::compare(tcx, bwf, &facts);
+            facts
         }));
         match r {
             Ok(b) => bodies.push(b),

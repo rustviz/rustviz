@@ -48,7 +48,7 @@ pub(crate) fn record_built<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_span::def_id::Loc
     let mut reached = BTreeSet::new();
     let mut work = vec![rustc_middle::mir::START_BLOCK];
     while let Some(b) = work.pop() {
-        if reached.insert(b) { work.extend(body.basic_blocks[b].terminator().successors()); }
+        if reached.insert(b) { work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
     }
     let mut spans = Vec::new();
     // (A block that ends `unreachable` is the builder's own: the
@@ -111,14 +111,14 @@ pub(crate) fn dead_regions<'tcx>(
     rows: &BTreeMap<Location, usize>, dead_lines: &BTreeSet<usize>, run_lines: &BTreeSet<usize>,
     line_of: &dyn Fn(rustc_span::Span) -> usize,
 ) -> Vec<DeadRegion> {
-    let preds = body.basic_blocks.predecessors();
+    let preds = crate::facts::graph::Inputs(body);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for &start in dead {
         if !seen.insert(start) { continue; }
         let (mut component, mut work) = (BTreeSet::from([start]), vec![start]);
         while let Some(b) = work.pop() {
-            let next = body.basic_blocks[b].terminator().successors().chain(preds[b].iter().copied());
+            let next = crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()).chain(preds[b].iter().copied());
             for n in next.collect::<Vec<_>>() {
                 if dead.contains(&n) && seen.insert(n) { component.insert(n); work.push(n); }
             }
@@ -162,13 +162,13 @@ pub(crate) fn join_cause<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, executes: &dyn Fn(BasicBlock) -> bool, join: BasicBlock, incoming: &[Location],
     line_of: &dyn Fn(rustc_span::Span) -> usize,
 ) -> DeadCause {
-    let preds = body.basic_blocks.predecessors();
+    let preds = crate::facts::graph::Inputs(body);
     let mut causes = BTreeSet::new();
     for from in incoming {
         let (mut p, mut to, mut seen) = (from.block, join, BTreeSet::new());
         let cause = loop {
             if executes(p) { break edge_cause(tcx, body, p, to, line_of); }
-            match preds[p].as_slice() {
+            match &preds[p] {
                 [only] if seen.insert(p) => { to = p; p = *only; }
                 _ => break DeadCause::Unknown,
             }

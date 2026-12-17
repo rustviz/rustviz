@@ -699,7 +699,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // Use the resolved trait and the type of the actual reference
     // returned by this call. A method called deref need not implement
     // Deref, and a user-defined smart pointer can have any Target.
-    fn deref_target(&self, f: &Operand<'tcx>, p: Place<'tcx>) -> Option<String> {
+    pub(super) fn deref_target(&self, f: &Operand<'tcx>, p: Place<'tcx>) -> Option<String> {
         let id = self.tcx.trait_of_assoc(f.const_fn_def()?.0)?;
         let items = self.tcx.lang_items();
         if ![items.deref_trait(), items.deref_mut_trait()].contains(&Some(id)) {
@@ -727,5 +727,124 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             _ => None,
         }
+    }
+}
+
+
+// A call written as Deref::deref or .deref() must remain visible.
+// A compiler adjustment has a different CallSource. Check the result,
+// immediate reborrow, final argument slot and the original receiver
+// again here, independently of the route built by relay().
+impl<'tcx> Compiler<'_, 'tcx>{
+    pub(super) fn adjustment(&self,p:&Proven)->Option<Adjustment>{
+        use rustc_hir::LangItem;
+        let Fact::Relay{mode,passed,argument,..}=&p.fact else{return None};
+        let (source,kind)=match mode{
+            RelayMode::Reborrow{source,kind,..}=>(Some(source),*kind),
+            RelayMode::Lent{kind,deref:true}=>(None,*kind),
+            _=>return None
+        };
+        let MarkWitness::Edge(at,ret)=p.domain.witness else{return None};
+        let TerminatorKind::Call{call_source:CallSource::OverloadedOperator,func,args,destination,
+            target:Some(bb),..}=self.term(at)? else{return None};
+        let mutable=kind==LoanKind::Mutable;
+        let target=if mutable{LangItem::DerefMut}else{LangItem::Deref};
+        if !self.tcx.is_lang_item(self.tcx.trait_of_assoc(func.const_fn_def()?.0)?,target) ||
+            args.len()!=1 || bb.start_location()!=ret{return None}
+        let input=args[0].node.place()?;
+        let ty::Ref(_,base,m)=*input.ty(self.mir,self.tcx).ty.kind() else{return None};
+        if m.is_mut()!=mutable{return None}
+        let ty::Ref(_,out,_) = *destination.ty(self.mir,self.tcx).ty.kind() else{return None};
+        let standard=base.ty_adt_def().is_some_and(|def|
+            self.tcx.is_lang_item(def.did(),LangItem::String) && matches!(out.kind(),ty::Str) ||
+            self.tcx.is_diagnostic_item(rustc_span::sym::Vec,def.did()) &&
+                matches!((base.kind(),out.kind()),(ty::Adt(_,a),ty::Slice(t)) if a.type_at(0)==*t));
+        let [before @ ..,call,read,send]=p.route() else{return None};
+        if *call!=at || Some(*send)!=p.delivery(){return None}
+        let (scratch,Rvalue::Ref(_,k,q))=self.assignment(*read)? else{return None};
+        if destination.as_local()!=Some(q.local) || q.projection[..]!=[ProjectionElem::Deref] ||
+            !matches!((k,kind),(BorrowKind::Shared,LoanKind::Shared)|(BorrowKind::Mut{..},LoanKind::Mutable))
+            || PlaceId::new(self.tcx,*scratch)!=*passed || self.consumer(*read,*scratch)!=Some(*send){return None}
+        self.straight(ret,*read)?;
+        let TerminatorKind::Call{args,..}=self.term(*send)? else{return None};
+        if args.get(argument.checked_sub(1)?)?.node.place()!=Some(*scratch){return None}
+        if let Some(source)=source{
+            let (&first,more)=before.split_first()?;
+            let (a,Rvalue::Ref(_,k,original))=self.assignment(first)? else{return None};
+            if self.named(*original).as_ref()!=Some(source) ||
+                !matches!((k,kind),(BorrowKind::Shared,LoanKind::Shared)|(BorrowKind::Mut{..},LoanKind::Mutable)){
+                return None
+            }
+            match more{
+                [] if *a==input=>(),
+                [via]=>{
+                    let (b,Rvalue::Ref(_,BorrowKind::Shared,x))=self.assignment(*via)? else{return None};
+                    if a.as_local()!=Some(x.local) || x.projection[..]!=[ProjectionElem::Deref] ||
+                        *b!=input || kind!=LoanKind::Shared{return None}
+                    self.straight(first,*via)?;
+                }
+                _=>return None
+            }
+            self.straight(*before.last()?,at)?;
+        }else if !before.is_empty(){return None}
+        Some(Adjustment{input:PlaceId::new(self.tcx,input),result:PlaceId::new(self.tcx,*destination),standard})
+    }
+}
+
+
+impl Compiler<'_, '_>{
+    pub(super) fn named_immutable_return(&self,p:&Proven)->Option<()>{
+        use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
+        let Fact::Borrow{loan,to:Some(Destination::Return),usage:None,..}=&p.fact else{return None};
+        let holder=loan.reborrow_through.as_ref()?;
+        let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
+        let (place,Rvalue::Ref(_,BorrowKind::Shared,x))=self.assignment(at)? else{return None};
+        let input=self.mir.local_decls[x.local].ty;
+        if place.as_local()!=Some(RETURN_PLACE) || x.projection[..]!=[ProjectionElem::Deref] ||
+            holder.id!=PlaceId::local(x.local) || holder.ty!=Category::SharedRef ||
+            !self.tcx.type_is_copy_modulo_regions(self.mir.typing_env(self.tcx),
+                self.tcx.erase_and_anonymize_regions(input)) ||
+            self.tcx.erase_and_anonymize_regions(input)!=self.tcx.erase_and_anonymize_regions(self.mir.return_ty())
+            || !self.returns_intact(at){return None}
+        struct Path(rustc_span::Span,usize);
+        impl<'h> Visitor<'h> for Path{
+            fn visit_expr(&mut self,e:&'h Expr<'h>){
+                if matches!(e.kind,ExprKind::Path(..)) && e.span.source_equal(self.0){self.1+=1;}
+                intravisit::walk_expr(self,e)
+            }
+        }
+        let span=self.mir.source_info(at).span;
+        if span.from_expansion() || span.is_dummy(){return None}
+        let mut path=Path(span,0);
+        path.visit_body(self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?);
+        let name=self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        (path.1==1 && name.strip_prefix("r#").unwrap_or(&name)==holder.name).then_some(())
+    }
+
+    // Only standard indexing lets us say the returned reference
+    // points into this collection. Index for a user type can return
+    // an unrelated static reference.
+    pub(super) fn indexed_owner(&self,p:&Proven)->Option<String>{
+        let Fact::Result{via:ResultPath::Selection(s),dest,..}=&p.fact else{return None};
+        if s.operation!=ProjectionCall::Index || !s.reborrow ||
+            !matches!(dest.ty,Category::SharedRef|Category::MutRef){return None}
+        let (_,Rvalue::Ref(_,_,src))=self.assignment(s.issue)? else{return None};
+        let ty=src.ty(self.mir,self.tcx).ty;
+        if !matches!(ty.kind(),ty::Str|ty::Array(..)|ty::Slice(..)) &&
+            !ty.ty_adt_def().is_some_and(|d|self.tcx.is_diagnostic_item(rustc_span::sym::Vec,d.did()) ||
+                self.tcx.is_lang_item(d.did(),rustc_hir::LangItem::String)){return None}
+        let TerminatorKind::Call{func,args,..}=self.term(s.call)? else{return None};
+        let (_,types)=func.const_fn_def()?;
+        if types.type_at(0)!=ty || args.len()!=2{return None}
+        // SliceIndex is sealed, but user-defined Index<MyKey> for
+        // a foreign collection can still select an unrelated value.
+        let key=args[1].node.ty(self.mir,self.tcx);
+        if !matches!(key.kind(),ty::Uint(ty::UintTy::Usize)) && !key.ty_adt_def()
+            .is_some_and(|d|Some(d.did().krate)==self.tcx.lang_items().sized_trait().map(|i|i.krate)){return None}
+        if src.projection[..]==[ProjectionElem::Deref] &&
+            self.mir.local_decls[src.local].ty.is_ref(){
+            return Some(self.named(Place::from(src.local))?.name)
+        }
+        Some(self.named(*src)?.name)
     }
 }

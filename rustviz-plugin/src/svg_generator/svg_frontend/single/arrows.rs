@@ -1796,6 +1796,21 @@ fn build_transfer_or_borrow_event<'b>(
         })
     };
     match arrow {
+        // The legacy Return drawing uses a Copy arrow even when
+        // every transfer behind it is a borrow. Keep it only for a
+        // bare immutable reference copied to the return place.
+        Arrow::Return{..} if crate::text_oracle::v2::enabled() && res.return_reborrow
+            && body.model.return_is_ref
+            && !recs.iter().all(|r|r.at.is_some_and(|at|body.named_shared_returns.contains(&at)))
+            && rec.is_some_and(|head|recs.iter().all(|other|
+                other.transfer_kind()==head.transfer_kind()))=>{
+            let is_reborrow=from.is_ref();
+            if rec.is_some_and(|r|matches!(r.transfer_kind(),TransferKind::Borrow(k) if k.exclusive())){
+                GivenArrow::MutableBorrow{from,to,is_partial,is_reborrow,break_alt:None,via:None,id}
+            }else{
+                GivenArrow::StaticBorrow{from,to,is_partial,is_reborrow,break_alt:None,via:None,id}
+            }
+        }
         Arrow::Move { .. } | Arrow::Return { .. } if copied => {
             let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
             let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);

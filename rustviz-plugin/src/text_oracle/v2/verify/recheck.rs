@@ -1,0 +1,258 @@
+//! Negative checks on completed certificates. In particular a prefix
+//! omitted by a backwards walk is discoverable by walking forwards
+//! from the entry and attempting to bypass the named switch. These
+//! checks run before either style can print or earn a contract credit.
+use super::*;
+
+type Edge = (Location, Location);
+
+impl Compiler<'_, '_> {
+    // All real continuations must enter the next test. A cycle
+    // avoiding it or a return is a counterexample. Use a forward
+    // traversal of MIR blocks, independent of entering_cuts and of
+    // the renderer’s selection of predecessors.
+    pub(super) fn forces_test(&self, start: BasicBlock, test: BasicBlock) -> bool {
+        let mut seen = BTreeMap::new();
+        let mut work = vec![(start, false)];
+        while let Some((bb, exit)) = work.pop() {
+            if bb == test {
+                continue;
+            }
+            if exit {
+                seen.insert(bb, true);
+                continue;
+            }
+            match seen.get(&bb) {
+                Some(true) => continue,
+                Some(false) => return false,
+                None => {}
+            }
+            seen.insert(bb, false);
+            work.push((bb, true));
+            let term = self.mir[bb].terminator();
+            let mut has_next = false;
+            for to in term.successors() {
+                if self.mir[to].is_cleanup
+                    || matches!(term.kind,
+                    TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..} if real_target!=to)
+                {
+                    continue;
+                }
+                has_next = true;
+                work.push((to, false));
+            }
+            if !has_next {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn condition_chain(
+        &self,
+        last: Edge,
+        cue: &Cue,
+        switches: &BTreeMap<(String, String), Edge>,
+    ) -> Option<()> {
+        let mut here = START_BLOCK;
+        let mut verify = |a: &str, b: &str| {
+            let &(test, to) = switches.get(&(a.to_owned(), b.to_owned()))?;
+            if !self.forces_test(here, test.block) {
+                return None;
+            }
+            here = to.block;
+            Some((test, to))
+        };
+        match cue {
+            Cue::WrittenArm{label,operation,path}=>{
+                self.condition_chain(last,path,switches)?;
+                if !self.forces_test(last.1.block,operation.block){return None}
+                let point=self.mir.source_info(*operation).span;
+                let test=self.mir.source_info(last.0).span;
+                let source=self.tcx.sess.source_map();
+                // Re-read pattern and guard separately. A witnessed
+                // operation must lie in the selected source arm, and
+                // may never be a subexpression of the guard itself.
+                let mut hits=0;
+                use rustc_utils::BodyExt;
+                let id=self.mir.location_to_hir_id(*operation);
+                for (_,node) in std::iter::once((id,self.tcx.hir_node(id))).chain(self.tcx.hir_parent_iter(id)){
+                    let rustc_hir::Node::Expr(expr)=node else{continue};
+                    let rustc_hir::ExprKind::Match(_,arms,rustc_hir::MatchSource::Normal)=expr.kind else{continue};
+                    if !expr.span.contains(test){continue}
+                    for a in arms{
+                        if !a.body.span.contains(point) && !a.pat.span.contains(point){continue}
+                        let mut pattern=source.span_to_snippet(a.pat.span).ok()?;
+                        if let Some(guard)=a.guard {
+                            if guard.span.contains(point) || !guard.span.source_equal(test){continue}
+                            pattern.push_str(" if ");
+                            pattern.push_str(&source.span_to_snippet(guard.span).ok()?);
+                        }
+                        if &pattern==label {hits+=1}
+                    }
+                }
+                return (hits==1).then_some(())
+            },
+            Cue::Route { choices } => {
+                let mut end = None;
+                for (a, b) in choices {
+                    end = Some(verify(a, b)?)
+                }
+                return (end == Some(last)).then_some(());
+            }
+            Cue::All(v) => {
+                let mut end = None;
+                for (a, b, _) in v {
+                    end = Some(verify(a, b)?)
+                }
+                return (end == Some(last)).then_some(());
+            }
+            Cue::Enum {
+                choice:
+                    Choice::Tuple {
+                        first: Some((_, a, b)),
+                        ..
+                    },
+                ..
+            } => {
+                // A tuple discriminator can itself mention an earlier
+                // test. Require it only when it qualifies the final arm.
+                if !self.forces_test(START_BLOCK, last.0.block) {
+                    verify(a, b)?;
+                }
+            }
+            // These identify a source arm, a completed merge or
+            // a loop exit. None claim to list tests leading to it.
+            Cue::Wildcard { .. }
+            | Cue::Frontier { .. }
+            | Cue::AfterJoin { .. }
+            | Cue::LoopExit { .. } => return Some(()),
+            _ => {}
+        }
+        self.forces_test(here, last.0.block).then_some(())
+    }
+
+    pub(super) fn check_conditions(&self, out: &mut Vec<Proven>, gaps: &mut Vec<Value>) {
+        let mut switches = BTreeMap::new();
+        for (bb, block) in self.mir.basic_blocks.iter_enumerated() {
+            if let TerminatorKind::SwitchInt { ref targets, .. } = block.terminator().kind {
+                let test = self.mir.terminator_loc(bb);
+                for &to in targets.all_targets() {
+                    let target = to.start_location();
+                    switches.insert((format!("{test:?}"), format!("{target:?}")), (test, target));
+                }
+            }
+        }
+        out.retain(|p|{
+            let (Some(last),Some(cue))=(p.arm,p.cue.as_ref()) else{return true};
+            if self.condition_chain(last,cue,&switches).is_some(){return true}
+            gaps.push(json!({"reason":"recheck: missing path condition","body":p.domain.body.def_index(),"node":p.node,"arm":format!("{last:?}"),"cue":cue}));
+            false
+        });
+    }
+
+    // A may-live bit cannot prove a restriction on all visits.
+    // Compute the complement of must-live by propagating paths
+    // that lack this loan forward. Issuance resets that bit.
+    pub(super) fn may_lack(&self, k: usize) -> Option<BTreeSet<Location>> {
+        let (&issue, bd) = self.bwf.borrow_set.location_map().get_index(k)?;
+        let region = self.raw.regions.get(&bd.region().as_u32())?;
+        let facts = self.bwf.input_facts.as_ref()?;
+        let table = self.bwf.location_table.as_ref()?;
+        let mut todo = vec![START_BLOCK.start_location()];
+        for &(i, p) in &facts.loan_killed_at {
+            let at = table.to_location(p);
+            if i.index() == k && at != issue {
+                if let Some(next) = self.next.get(&at) {
+                    todo.extend(next)
+                }
+            }
+        }
+        for &p in self.next.keys() {
+            if p != issue && !region.contains(&loc(p)) {
+                todo.push(p)
+            }
+        }
+        let mut absent = BTreeSet::new();
+        while let Some(at) = todo.pop() {
+            if !absent.insert(at) || at == issue {
+                continue;
+            }
+            if let Some(next) = self.next.get(&at) {
+                todo.extend(next)
+            }
+        }
+        Some(absent)
+    }
+}
+
+impl Compiler<'_, '_> {
+    // A retained destructor is not necessarily a lexical scope end.
+    // Never label a replacement, projection or unwind as one. Starting
+    // at the successful drop, require every continuation to end the
+    // slot without any intervening access (arguments have no StorageDead).
+    pub(super) fn scope_drops(&self, proofs: &mut [Proven]) {
+        use rustc_middle::ty::TypeVisitableExt;
+        for p in proofs {
+            let Fact::Drop {
+                place,
+                decision: DropDecision::Direct,
+                scope_resource,
+                temporary: false,
+                flag: false,
+                ..
+            } = &mut p.fact
+            else {
+                continue;
+            };
+            let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+                continue;
+            };
+            let Some(TerminatorKind::Drop {
+                place: q,
+                replace: false,
+                target,
+                ..
+            }) = self.term(at)
+            else {
+                continue;
+            };
+            let Some(l) = q.as_local() else { continue };
+            if place.id != PlaceId::local(l)
+                || !self.names.contains_key(&l)
+                || self.mir[at.block].is_cleanup
+            {
+                continue;
+            }
+            let mut cursor = target.start_location();
+            let mut checked = false;
+            for _ in 0..self.next.len() {
+                if self.uses.storage.contains(&(l, cursor))
+                    || matches!(self.term(cursor), Some(TerminatorKind::Return))
+                {
+                    checked = true;
+                    break;
+                }
+                if self
+                    .uses
+                    .touches
+                    .get(&l)
+                    .is_some_and(|s| s.contains(&cursor))
+                {
+                    break;
+                }
+                let Some([next]) = self.next.get(&cursor).map(Vec::as_slice) else {
+                    break;
+                };
+                cursor = *next;
+            }
+            if checked {
+                let ty = self.mir.local_decls[l].ty;
+                *scope_resource =
+                    Some(ty.needs_drop(self.tcx, self.mir.typing_env(self.tcx)) && !ty.has_param());
+                p.evidence
+                    .push_str(&format!("; no later access before {cursor:?}"));
+            }
+        }
+    }
+}

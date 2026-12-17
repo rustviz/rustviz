@@ -231,7 +231,7 @@ pub(super) fn head_input<'tcx>(
                 _ => return None,
             },
             None => {
-                let &[bb] = body.basic_blocks.predecessors()[at.block].as_slice() else { return None };
+                let &[bb] = crate::facts::graph::incoming(body, at.block) else { return None };
                 match body[bb].terminator().kind {
                     TerminatorKind::Call { destination, target: Some(target), .. }
                         if destination == place && target == at.block => {

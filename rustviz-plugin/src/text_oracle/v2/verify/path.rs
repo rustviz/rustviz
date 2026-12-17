@@ -8,9 +8,21 @@ use rustc_hir::{
 use rustc_span::Span;
 
 #[derive(Default)]
-struct Wildcards(Vec<(Span, Span)>, Vec<Span>);
+struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>);
+struct Written {
+    whole:Span,
+    pattern:Span,
+    guard:Option<Span>,
+    value:Span,
+}
 impl<'v> Visitor<'v> for Wildcards {
     fn visit_expr(&mut self, e: &'v Expr<'v>) {
+        if let ExprKind::If(test,_,Some(other))=e.kind {
+            if !e.span.from_expansion() && !other.span.from_expansion() &&
+                !test.span.from_expansion() && matches!(other.kind,ExprKind::Block(..)){
+                self.3.push((test.span,other.span));
+            }
+        }
         // For while and for the loop test itself supplies useful
         // exit information (false condition or exhausted iterator).
         // A break inside loop tests a value only at that break.
@@ -20,6 +32,14 @@ impl<'v> Visitor<'v> for Wildcards {
             self.1.push(e.span);
         }
         if let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind {
+            if !e.span.from_expansion() && arms.iter().any(|arm|arm.guard.is_some()) {
+                for arm in arms {
+                    if arm.pat.span.from_expansion() || arm.body.span.from_expansion()
+                        || arm.guard.is_some_and(|g|g.span.from_expansion())
+                        || matches!(arm.pat.kind,PatKind::Or(..)|PatKind::Wild){continue}
+                    self.2.push(Written{whole:e.span,pattern:arm.pat.span,guard:arm.guard.map(|g|g.span),value:arm.body.span});
+                }
+            }
             if let Some(last) = arms.last() {
                 if last.guard.is_none()
                     && matches!(last.pat.kind, PatKind::Wild)
@@ -107,7 +127,7 @@ impl Compiler<'_, '_> {
         Some(choices)
     }
 
-    fn full_cue(&self, earlier: &[Edge], edge: Edge, cue: Cue) -> Option<Cue> {
+    pub(super) fn full_cue(&self, earlier: &[Edge], edge: Edge, cue: Cue) -> Option<Cue> {
         if earlier.is_empty() {
             return Some(cue);
         }
@@ -279,9 +299,58 @@ impl Compiler<'_, '_> {
                     continue;
                 }
             }
-            p.cue = before
-                .as_ref()
-                .and_then(|edges| self.full_cue(edges, (split, leg), last));
+            p.cue = before.as_ref().and_then(|edges| self.full_cue(edges, (split, leg), last));
+            // Replace a *whole*, negative condition only. A false
+            // sub-test of && or a guard is not itself an else branch.
+            if matches!(p.cue,Some(Cue::Comparison{value:false,..}|Cue::Boolean{value:false,..}))
+                && p.contrast.is_none() && p.departure.is_none() && self.forces_test(leg.block,at.block) {
+                let test=self.mir.source_info(split).span;
+                let here=self.mir.source_info(at).span.source_callsite();
+                // The successor often starts with StorageDead for
+                // temporaries belonging to the comparison itself.
+                let mut start=leg;
+                while self.mir[start.block].statements.get(start.statement_index)
+                    .is_some_and(|s|matches!(s.kind,StatementKind::StorageDead(_)|StatementKind::Nop)){
+                    start=start.successor_within_block();
+                }
+                let first=self.mir.source_info(start).span.source_callsite();
+                p.execution.else_branch=!test.from_expansion() && !test.is_dummy() && !here.is_dummy() &&
+                    wild.3.iter().filter(|(cond,other)|cond.source_equal(test) &&
+                        other.contains(here) && other.contains(first)).count()==1;
+            }
+            // A short, unambiguous guard arm is a presentation of
+            // the same complete path certificate. Keep its tests so
+            // the independent forward replay can reject a missing
+            // prerequisite. Never label evaluation *of* the guard as
+            // the selected arm.
+            if p.contrast.is_some() || wild.2.is_empty() {continue}
+            if let (Some(path),Some(prerequisites))=(&p.cue,before.as_ref()) {
+                let test=self.mir.source_info(split).span;
+                let here=self.mir.source_info(at).span;
+                if here.from_expansion() || test.from_expansion() || here.is_dummy()
+                    || !self.forces_test(leg.block,at.block){continue}
+                let mut candidates=wild.2.iter().filter(|w|
+                    w.whole.contains(test)
+                    && prerequisites.iter().all(|(s,_)|w.whole.contains(self.mir.source_info(*s).span))
+                    && match w.guard {
+                        Some(g)=> g.source_equal(test) && (w.value.contains(here)||w.pattern.contains(here))
+                            && matches!(path,Cue::Comparison{value:true,..}|Cue::Boolean{value:true,..}),
+                        None=>w.value.contains(here) && !w.value.contains(test)
+                            && matches!(path,Cue::All(..)),
+                    });
+                let Some(w)=candidates.next() else{continue};
+                if candidates.next().is_some(){continue}
+                let span=w.guard.map_or(w.pattern,|g|w.pattern.to(g));
+                let sm=self.tcx.sess.source_map();
+                let Ok(label)=sm.span_to_snippet(span) else{continue};
+                if label.is_empty() || label.len()>34 || label.split_whitespace().count()>6
+                    || !label.chars().all(|c|c.is_alphanumeric()||" _()<>!=+-".contains(c)){continue}
+                let same=wild.2.iter().filter(|a|a.whole==w.whole &&
+                    sm.span_to_snippet(a.guard.map_or(a.pattern,|g|a.pattern.to(g))).ok().as_ref()==Some(&label)).count();
+                if same==1 {
+                    p.cue=Some(Cue::WrittenArm{operation:at,label,path:Box::new(path.clone())});
+                }
+            }
         }
     }
 }
@@ -434,5 +503,117 @@ impl Compiler<'_, '_> {
             edges,
             label,
         })
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Locate natural loop headers by rustc dominance and a real
+    // backedge. HIR supplies the extent, never the edge identity.
+    pub(super) fn loop_boundaries(&self,rows:&marks::Rows)->Vec<(usize,usize,Location)> {
+        use crate::row_space::RowOf;
+        let mut wild=Wildcards::default();
+        let mut out=vec![];
+        let Some(id)=self.mir.source.def_id().as_local() else{return out};
+        wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
+        if wild.1.is_empty(){return out}
+        let dom=self.mir.basic_blocks.dominators();
+        for (&head,preds) in &self.prev {
+            if head.statement_index!=0 || !self.reachable.contains(&head) ||
+                !preds.iter().any(|&p| self.real_edge(p,head) && self.reachable.contains(&p)
+                    && dom.dominates(head.block,p.block)) {continue}
+            let span=self.mir.source_info(head).span.source_callsite();
+            if let Some(scope)=wild.1.iter().filter(|s|s.contains(span)).min_by_key(|s|s.hi()-s.lo()) {
+                if let (Some(&(a,_)),Some(&(b,_)))=(rows.get(&self.tcx.row_of(*scope).0),rows.get(&self.tcx.end_row_of(*scope).0)) {
+                    out.push((a,b,head));
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn beyond_loop(&self,head:Location,at:Location)->bool {
+        if !self.reachable.contains(&at) ||
+            !self.mir.basic_blocks.dominators().dominates(head.block,at.block){return false}
+        let mut seen=BTreeSet::new();
+        let mut work=vec![at];
+        while let Some(t)=work.pop(){
+            if t==head{return false}
+            if seen.insert(t){
+                work.extend(self.next.get(&t).into_iter().flatten().copied().filter(|&u|self.real_edge(t,u)))
+            }
+        }
+        true
+    }
+}
+
+
+impl Compiler<'_, '_>{
+    // A tested expression can be the only normal way forward. Retain
+    // its full certificate. Elide its qualifier only when there is
+    // no competing occurrence of that line. A break or a shared
+    // cleanup at the same source location blocks this proof.
+    pub(super) fn continuations(&self, proofs:&mut [Proven]){
+        use crate::row_space::RowOf;
+        let mut alternatives=BTreeMap::new();
+        for p in proofs {
+            let Some((split,leg))=p.arm else{continue};
+            let loop_exit=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");
+            let success=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Continue,..}));
+            if !loop_exit && !success || p.contrast.is_some() || p.departure.is_some(){continue}
+            let at=match p.domain.witness{
+                MarkWitness::Point(c)=>origin(c),
+                MarkWitness::Edge(a,_)=>a,
+                _=>continue,
+            };
+            if !self.real_edge(split,leg){continue}
+            let (seen,lines,exits)=alternatives.entry((split,leg)).or_insert_with(||{
+                let mut seen=BTreeSet::new();
+                let mut rows=BTreeSet::new();
+                let mut exits=false;
+                let mut work=self.next[&split].iter().copied()
+                    .filter(|&n|n!=leg && self.real_edge(split,n) && !self.invalid_choice(n)).collect::<Vec<_>>();
+                while let Some(q)=work.pop(){
+                    if q==split || !seen.insert(q){continue}
+                    if matches!(self.term(q),Some(TerminatorKind::Return)){exits=true}
+                    if self.assignment(q).is_some() || matches!(self.term(q),
+                        Some(TerminatorKind::Drop{..}|TerminatorKind::Call{..})){
+                        let span=self.mir.source_info(q).span.source_callsite();
+                        if !span.is_dummy(){rows.insert(self.tcx.row_of(span).0);}
+                    }
+                    work.extend(self.next.get(&q).into_iter().flatten().copied()
+                        .filter(|&n|self.real_edge(q,n) && !self.invalid_choice(n)));
+                }
+                (seen,rows,exits)
+            });
+            if seen.is_empty() || seen.contains(&leg) || seen.contains(&at){continue}
+            let point=self.mir.source_info(at).span.source_callsite();
+            if point.is_dummy(){continue}
+            p.execution.exhaustion_only=loop_exit && !*exits;
+            let suffix=match &p.fact{
+                Fact::CallerBoundary{..}=>false,
+                // An iterator's own loan crosses the test. Only a
+                // separate borrow issued on the continuing suffix
+                // can lose the heading on its *end*.
+                Fact::End{loan,secondary:None,link:None,..}=>loan.index.and_then(|i|
+                    self.bwf.borrow_set.location_map().get_index(i)).is_some_and(|(&start,_)|{
+                        let issue=self.mir.source_info(start).span.source_callsite();
+                        self.branch(start)==Some((split,leg)) && !seen.contains(&start) &&
+                            self.at_issue(start).as_ref()==Some(loan) &&
+                            !issue.is_dummy() && issue.source_equal(point) &&
+                            self.mir.source_info(split).span.source_callsite().hi()<=issue.lo()
+                    }),
+                Fact::End{..}=>false,
+                _=>true
+            };
+            if p.execution.exhaustion_only && suffix{
+                let test=self.mir.source_info(split).span.source_callsite();
+                p.execution.continuation=!test.is_dummy() && test.hi()<=point.lo() &&
+                    !lines.contains(&self.tcx.row_of(point).0);
+            }
+            if success && *exits && !lines.contains(&self.tcx.row_of(point).0) &&
+                !matches!(p.fact,Fact::StorageEnd{..}|Fact::End{..}|Fact::CallerBoundary{..}|Fact::Drop{..}){
+                p.execution.continuation=true;
+            }
+        }
     }
 }
