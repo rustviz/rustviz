@@ -83,8 +83,7 @@ def program(item):
     }
     rows = collections.defaultdict(list)
     hir = args.work / "hirlog" / name
-    # Only the loop records changed in the second protocol.
-    hir_version = driver_version if b"loop" in raw else b""
+    hir_version = driver_version
     if (
         not hir.exists()
         or not (hir.parent / (hir.name + ".sha")).exists()
@@ -209,7 +208,9 @@ def program(item):
                 tmp.write_text(answer)
                 tmp.replace(result)
             answer = result.read_text()
-            if answer == "ok" and any(l <= line <= h for _, _, l, h in rows["return"]):
+            if answer == "ok" and any(
+                l <= line <= h for k in ("return", "break", "continue") for _, _, l, h in rows[k]
+            ):
                 # rustc does not run borrow checking on dead statements.
                 # Confirm dead probe code with its own unreachable lint.
                 q = subprocess.run(
@@ -217,8 +218,19 @@ def program(item):
                     input=edit,
                     capture_output=True,
                 )
-                if b'"code":"unreachable_code"' in q.stderr:
+                start = lo + code.index(expr.encode())
+                if any(
+                    sp["is_primary"] and sp["byte_start"] <= start < sp["byte_end"]
+                    for diag in q.stderr.splitlines() if diag.startswith(b"{")
+                    for j in [json.loads(diag)]
+                    if (j.get("code") or {}).get("code") == "unreachable_code"
+                    for sp in j["spans"]
+                ):
                     stats["dead probe"] += 1
+                    # Also check a reachable fallthrough at an enclosing
+                    # statement. Never transfer a successful dead use to
+                    # a sibling lane, or hide a live one behind a lint
+                    # raised by independent code elsewhere in the body.
                     return "unreachable"
             if "E0425" in answer or "syntax" not in answer and "E0308" not in answer:
                 stats["edits"] += 1
@@ -274,6 +286,34 @@ def program(item):
             if r["body"] not in controls_by_id:
                 controls_by_id[r["body"]] = controls(r)
             return controls_by_id[r["body"]]
+
+        # A while-let is not a match with an arm for the failing
+        # variant. Correlate the HIR pattern span with the switch, then
+        # walk *both* real legs to distinguish exhaustion from repetition.
+        if x.get("arm") and rows["while_pattern"]:
+            test, to = x["arm"].split(" -> ")
+            if any([a, b] == r["sites"][test]["callsite"]
+                   for a, b, *_ in rows["while_pattern"]):
+                block, target = (int(q.split("[")[0][2:]) for q in (test, to))
+                g, reach = graph()
+                bb = r["blocks"][block]
+                if (target in g.get(block, []) and block not in reach(target)
+                        and any(block in reach(z) for z in g[block] if z != target)):
+                    variants = [
+                        v["name"]
+                        for op in r["events"]
+                        if op.get("op") == "Discriminant" and op.get("place") == bb.get("tested")
+                        and op["at"][0] == block
+                        for v in op.get("variants") or []
+                        if dict(bb.get("switch", [])).get(v["tag"], bb["otherwise"]) == target
+                    ]
+                    stats["while exits"] += 1
+                    for t in (text, x["brief"]):
+                        if re.search(r"\b[Ii]n the \w+ arm,", t):
+                            flag("while", [test, to, variants, t])
+                        elif "After the loop ends on " in t and not any(
+                                "ends on " + v + "," in t for v in variants):
+                            flag("while-variant", [test, to, variants, t])
 
         # Carriers can be distinct from a restriction's principal name.
         # Confirm the live loan belongs to the lender in the original
@@ -653,6 +693,13 @@ def program(item):
                         results.get(target, {}).get(k) for k in ("assign", "mut")
                     ]:
                         flag("M1", ["writable target", target, results])
+                    elif "unreachable" in results.get(target, {}).values():
+                        for _, _, start, after, *_ in rows["if"]:
+                            if start <= line < after <= end:
+                                check = {op: probe(op, target, after) for op in ("assign", "mut")}
+                                stats["fallthrough checks"] += 1
+                                if "ok" in check.values():
+                                    flag("M1", ["writable fallthrough", target, after, check])
                 elif target.startswith(place + ".") or any(
                     "ok" in q.values()
                     for f, q in results.items()

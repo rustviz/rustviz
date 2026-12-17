@@ -123,6 +123,76 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
+        if let Some(src)=r["fact"]["label"]["Related"]["original"].as_u64(){
+            let link = &r["fact"]["label"]["Related"];
+            let position = src.checked_sub(all[0]["id"].as_u64().ok_or("missing first id")?)
+                .ok_or("original outside panel")? as usize;
+            let q = all.get(position).filter(|q| q["id"] == src).ok_or("missing original proof")?;
+            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] || !r["phrase"].is_null() ||
+                !["witness","body","route"].iter().all(|k|q[k] == r[k]) ||
+                r["explain"] != link["explain"] || r["brief"] != link["brief"] {
+                return Err("different linked occurrence")
+            }
+            if !link["component"].is_null() {
+                let child = &link["component"][0];
+                let place = &q["fact"]["place"];
+                let name = child["name"].as_str().ok_or("missing field name")?;
+                let root = place["name"].as_str().ok_or("missing owner")?;
+                let path = q["label"].as_str().unwrap_or("");
+                let fields = child["id"]["projection"].as_array().ok_or("missing fields")?;
+                let prefix = place["id"]["projection"].as_array().ok_or("missing parent")?;
+                if link["reason"] != "same scope end on a component" || r["role"] != "dot" ||
+                    !matches!(q["fact"]["kind"].as_str(), Some("StorageEnd" | "Drop" | "CheckedUse")) ||
+                    !q["scope_end"].is_string() || link["component"][1] != q["scope_end"] ||
+                    child["id"]["local"] != place["id"]["local"] || fields.len() <= prefix.len() ||
+                    !fields.starts_with(prefix) || fields.iter().any(|f| !f["field"].is_u64()) ||
+                    !all.iter().any(|t| {
+                        let header = &t["fact"]["label"]["Column"];
+                        t["body"] == q["body"] && header["bracket"] == false &&
+                            header["hash"] == r["column_hash"] && header["place"] == *child
+                    }) || r["explain"] != format!("{path}{name} goes out of scope with {root}.") ||
+                    r["brief"] != format!("{path}{name} leaves scope with {root}.") {
+                    return Err("different component, parent or storage end")
+                }
+                i+=1;
+                continue
+            }
+            if q["phrase"]["Coerced"].is_object() && r["role"]=="dot" {
+                let t = all.get(position+1).ok_or("missing adjusted parameter")?;
+                if t["node"] != q["node"] || t["body"] != q["body"] || t["phrase"]!="AsParameter" ||
+                    !["explain","brief"].iter().all(|k|
+                        Some(r[k].clone()) == q[k].as_str().zip(t[k].as_str())
+                            .map(|(a,b)| Value::String(format!("{a} {b}")))) {
+                    return Err("different adjusted parameter at dot")
+                }
+                i+=1;
+                continue
+            }
+            if q["phrase"] == "BothSome" || q["phrase"] == "NoWhole" {
+                let &[left, right] = lines else { return Err("missing paired move at join") };
+                let original = |z: &Value| all.iter().find(|o|o["id"] == z["fact"]["label"]["Related"]["original"]);
+                let x = original(left).ok_or("missing first move")?;
+                let y = original(right).ok_or("missing second move")?;
+                if x["node"] != y["node"] || x["node"] == r["node"] ||
+                    x["phrase"] != "BothSome" || y["phrase"] != "NoWhole" ||
+                    ["explain", "brief", "witness", "body", "route"].iter().any(|k| q[k] != r[k]) {
+                    return Err("different original paired move")
+                }
+                i += 1;
+                continue
+            }
+            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] ||
+                (if q["standalone"].is_array(){
+                    r["explain"]!=q["standalone"][0] || r["brief"]!=q["standalone"][1]
+                }else{r["explain"]!=q["explain"] || r["brief"]!=q["brief"]}) ||
+                ["witness","body","route"].iter().any(|&key|q[key]!=r[key]) ||
+                (!q["phrase"].is_null() && q["fact"]["kind"]!="Activate" && q["fact"]["kind"]!="End"
+                    && q["phrase"].get("Coerced").is_none() && q["phrase"].get("Input").is_none()){
+                return Err("different original occurrence")
+            }
+            i+=1;
+            continue
+        }
         if r["phrase"].is_null(){i+=1;continue}
         if matches!(r["phrase"].as_str(),Some("TryExit"|"TryRead")){
             let other=if r["phrase"]=="TryExit"{"TryRead"}else{"TryExit"};
@@ -161,6 +231,20 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 return Err("incompatible outcomes at common scope end")
             }
             i+=2;continue
+        }
+        if r["phrase"]=="EmptyParameter" {
+            let q=*lines.get(i.checked_sub(1).ok_or("missing preceding parameter")?).ok_or("missing parameter end")?;
+            if q["fact"]["kind"]!="StorageEnd" || q["fact"]["parameter"]!=true ||
+                q["body"]!=r["body"] || q["fact"]["place"]!=r["fact"]["place"] ||
+                [q,r].iter().any(|x|!x["label"].is_null() || !x["arm"].is_null()) ||
+                r["fact"]["kind"]!="NoPayload" || r["fact"]["checked"]!=true ||
+                r["fact"]["boxed"]!=false || !r["fact"]["known"].is_null() ||
+                !r["fact"]["variant"].is_null() || r["fact"]["place"]["id"]!=r["fact"]["subject"] ||
+                !r["drop_regions"].as_array().is_some_and(|v|v.is_empty()){
+                return Err("different scope or payload for parameter")
+            }
+            i+=1;
+            continue
         }
         if r["phrase"]=="EmptyArgument" {
             if r["fact"]["kind"]!="NoPayload" || r["moved_string"]!=true ||
@@ -203,17 +287,24 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
-        if let Some(src)=r["fact"]["label"]["Related"]["original"].as_u64(){
-            let q=all.iter().find(|q|q["id"]==src).ok_or("missing original proof")?;
-            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] ||
-                (if q["standalone"].is_array(){
-                    r["explain"]!=q["standalone"][0] || r["brief"]!=q["standalone"][1]
-                }else{r["explain"]!=q["explain"] || r["brief"]!=q["brief"]}) ||
-                ["witness","body","route"].iter().any(|&key|q[key]!=r[key]) ||
-                (!q["phrase"].is_null() && q["fact"]["kind"]!="Activate" && q["fact"]["kind"]!="End"
-                    && q["phrase"].get("Coerced").is_none() && q["phrase"].get("Input").is_none()){
-                return Err("different original occurrence")
+        if r["phrase"] == "BothSome" || r["phrase"] == "NoWhole" {
+            let &[x, y] = lines else { return Err("incomplete paired move") };
+            let pair = x["fact"]["some_pair"].as_array().ok_or("missing pair pattern")?;
+            if x["phrase"] != "BothSome" || y["phrase"] != "NoWhole" || pair.len() != 5 ||
+                x["arm"].is_null() || x["cue"].is_null() || y["scope_anchor"] != x["id"] ||
+                ["body", "arm", "cue", "route", "label"].iter().any(|k| x[k] != y[k]) ||
+                x["fact"]["place"] != y["fact"]["place"] || x["label"] != "In the Some arm, " ||
+                ![x, y].iter().enumerate().all(|(k, q)| {
+                    let f = &q["fact"];
+                    f["kind"] == "PartTaken" && f["some_pair"] == x["fact"]["some_pair"] &&
+                    f["part"]["id"]["local"] == f["place"]["id"]["local"] &&
+                    f["part"]["id"]["projection"] == serde_json::json!([{"downcast":1},{"field":0},{"field":k}]) &&
+                    q["witness"] == format!("Point(At(bb{}[{}]))", pair[2], pair[k+3])
+                }) {
+                return Err("different pattern, owner, path or field")
             }
+            i += 1;
+            continue
         }
         if r["phrase"]=="FieldOwner"{
             let b=*lines.get(i+1).ok_or("missing receipt")?;

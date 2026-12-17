@@ -1794,6 +1794,32 @@ fn plan_and_adjust_lanes(
         }
     }
     let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans);
+    // The final join or break target *inside* a match arm can be
+    // the very same MIR location as the join of the entire match.
+    // The parent lane uses the joined snapshot. An incoming lane
+    // ending there still carries its own exit cell. For example a move
+    // in Some(x) must not empty the None lane at a nested if's join.
+    // Keep the original endpoints. Replacing the observation earlier
+    // would coalesce away the two incoming edges witnessing this state.
+    for (leg, lane) in &mut lanes {
+        let Some(points) = lane_points.get(leg) else { continue };
+        let Some((key, index)) = leg.0.last() else { continue };
+        let Some(branch) = plan_branches.get(key).filter(|b| b.divides()) else { continue };
+        let Some(exit) = branch.arms.iter().find(|a| a.index == *index)
+            .and_then(|a| a.exit.as_ref()).filter(|s| s.init == Init::Own && !s.partial) else { continue };
+        let Some(at) = st.branches.iter().find(|(b, _)| branch_key(*b) == *key)
+            .and_then(|(b, _)| (i.joins_at)(*b)) else { continue };
+        for obs in points.iter().filter(|o| o.at == Some(at)
+            && (join_sites.values().any(|sites| sites.contains(&o.site))
+                || st.seam_tags.iter().any(|(l, r, why)| l == leg && *r == o.row && *why == "break_target"))) {
+            for span in lane.spans.iter_mut().filter(|s| s.leg == *leg && s.sites.from == Some(obs.site)
+                && s.sites.through.is_empty() && !s.jump && matches!(s.sites.rules.as_slice(), ["merge"] | ["exit"])) {
+                if matches!(span.state.init, Init::Maybe | Init::Partly) && obs.state.as_ref() == Some(&span.state) {
+                    span.state = exit.clone();
+                }
+            }
+        }
+    }
     // geo7a2 (D48): no exit fork where the lane its stub would leave
     // has no stroke going on past the exit's row (a `?` in a `while let` body whose
     // path the model draws on the lane the loop's test divides): a stub
