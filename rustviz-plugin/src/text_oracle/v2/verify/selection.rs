@@ -814,7 +814,32 @@ impl<'tcx> Compiler<'_, 'tcx>{
             }
             self.straight(*before.last()?,at)?;
         }else if !before.is_empty(){return None}
-        Some(Adjustment{input:PlaceId::new(self.tcx,input),result:PlaceId::new(self.tcx,*destination),standard})
+        // A Lent proof starts with the returned reference. Walk back
+        // to its input only when this exact autoref has one consumer.
+        let slice_owner = (|| {
+            if !standard {return None}
+            let &[def] = self.definitions.get(&input.as_local()?)?.as_slice() else {return None};
+            let (dst, Rvalue::Ref(_, _, owner)) = self.assignment(def)? else {return None};
+            if *dst != input || self.consumer(def, input) != Some(at) {return None}
+            let mut origin = *owner;
+            let mut end = def;
+            // The conversion may reborrow an explicit &v first.
+            // Follow only exact dereferences of single-definition
+            // temporary references, never a named reference variable.
+            while !self.mir.local_decls[origin.local].is_user_variable() {
+                if origin.projection[..] != [ProjectionElem::Deref] || self.names.contains_key(&origin.local) {return None}
+                let &[start] = self.definitions.get(&origin.local)?.as_slice() else {return None};
+                if start == end || !start.dominates(end,self.mir.basic_blocks.dominators()) {return None}
+                self.straight(start,end)?;
+                let (place,Rvalue::Ref(_,_,source))=self.assignment(start)? else {return None};
+                if place.as_local()!=Some(origin.local) {return None}
+                origin=*source;
+                end=start;
+            }
+            if self.shadowed.contains(&origin.local) {return None}
+            self.named(origin)
+        })();
+        Some(Adjustment{input:PlaceId::new(self.tcx,input),result:PlaceId::new(self.tcx,*destination),standard,slice_owner})
     }
 }
 
@@ -873,5 +898,128 @@ impl Compiler<'_, '_>{
             return Some(self.named(Place::from(src.local))?.name)
         }
         Some(self.named(*src)?.name)
+    }
+}
+
+// Keep the trait call and both operands in the proof. Choose a source
+// spelling only for implicit operators. Explicit .index() and .deref()
+// calls, including methods with coincidentally identical names, stay calls.
+#[derive(Serialize)]
+pub(in super::super) enum Written {
+    Index(String),
+    Dereference(String),
+    Method { method: String, receiver: String },
+    Coercion,
+}
+
+impl Compiler<'_, '_> {
+    pub(super) fn written_operation(&self, p: &Proven) -> Option<Written> {
+        if let Fact::Copy{to:Destination::Call{at,argument:2,..},..}=&p.fact{
+            let site=*p.route().last()?;
+            if *at!=format!("{site:?}") {return None}
+            return self.operator_expression(site).filter(|s|s.ends_with(']')).map(Written::Index)
+        }
+        let at = match &p.fact {
+            Fact::Borrow { to: Some(Destination::Call { at, argument: 1, .. }), .. } => {
+                let site = *p.route().last()?;
+                if *at != format!("{site:?}") {return None}
+                site
+            }
+            Fact::Relay { .. } => {
+                let MarkWitness::Edge(site, _) = p.domain.witness else { return None };
+                site
+            }
+            _ => return None
+        };
+        let TerminatorKind::Call {
+            call_source: CallSource::OverloadedOperator, func, destination, target: Some(next), ..
+        } = self.term(at)? else { return None };
+        let tr = self.tcx.trait_of_assoc(func.const_fn_def()?.0)?;
+        let lang = self.tcx.lang_items();
+        let span = self.mir.source_info(at).span;
+        if span.from_expansion() || span.is_dummy() { return None }
+        if [lang.index_trait(),lang.index_mut_trait()].contains(&Some(tr)) {
+            return self.operator_expression(at).map(Written::Index)
+        }
+        if ![lang.deref_trait(), lang.deref_mut_trait()].contains(&Some(tr)) { return None }
+        let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        if text.starts_with('*') {
+            return self.operator_expression(at).map(Written::Dereference);
+        }
+        // The compiler can schedule an unrelated argument between
+        // the coercion and its recipient. The explicit borrow and the
+        // overloaded operator's destination still identify this step.
+        if text.starts_with('&') && !text.contains('(')
+            && matches!(destination.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,target,_)
+                if matches!(target.kind(),ty::Slice(_)|ty::Str))
+        {
+            return Some(Written::Coercion)
+        }
+        // Confirm that this exact deref output supplies the written
+        // method receiver, without an intervening definition or a join.
+        let send=self.mir.terminator_loc(*next);
+        let TerminatorKind::Call{func,args,..}=self.term(send)? else{return None};
+        let method=self.tcx.item_name(func.const_fn_def()?.0).to_string();
+        let (read,_,true)=self.projected_use(*destination,at)? else{return None};
+        let (given,_)=self.assignment(read)?;
+        if !args.iter().any(|a|a.node.place()==Some(*given)) || self.consumer(read,*given)!=Some(send){return None}
+        if !self.mir.source_info(send).span.source_equal(span) {
+            if text.starts_with('&') && !text.contains('(') {return Some(Written::Coercion)}
+            return None
+        }
+        if args.first()?.node.place()!=Some(*given) {return None}
+        let (receiver,_)=text.rsplit_once(&format!(".{method}("))?;
+        let receiver = receiver.trim_end();
+        if !text.ends_with(')') || receiver.is_empty() || receiver.len()>40 ||
+           !receiver.chars().all(|c|c.is_alphanumeric() || "_().".contains(c)){return None}
+        Some(Written::Method{method,receiver:receiver.to_owned()})
+    }
+}
+
+// For the index operand the callee's span covers just the brackets.
+// Recover the complete expression with that bracket span, not a guess
+// from the column or the first identifier on the row.
+impl Compiler<'_, '_> {
+    pub(super) fn operator_expression(&self, at: Location) -> Option<String> {
+        use rustc_hir::{Expr, ExprKind, UnOp, intravisit::{self, Visitor}};
+        let TerminatorKind::Call{call_source:CallSource::OverloadedOperator,func,..}=self.term(at)? else{return None};
+        let op=self.tcx.trait_of_assoc(func.const_fn_def()?.0)?;
+        let items=self.tcx.lang_items();
+        let index=[items.index_trait(),items.index_mut_trait()].contains(&Some(op));
+        if !index && ![items.deref_trait(),items.deref_mut_trait()].contains(&Some(op)){return None}
+        let span=self.mir.source_info(at).span;
+        if span.is_dummy() || span.from_expansion(){return None}
+        struct Site(rustc_span::Span, bool, Vec<rustc_span::Span>);
+        impl<'h> Visitor<'h> for Site{
+            fn visit_expr(&mut self,e:&'h Expr<'h>){
+                let matches=match e.kind{
+                    ExprKind::Index(_,_,brackets) if self.1=>brackets.source_equal(self.0),
+                    ExprKind::Unary(UnOp::Deref,_) if !self.1=>e.span.source_equal(self.0),
+                    _=>false
+                };
+                if matches && !e.span.from_expansion(){self.2.push(e.span)}
+                intravisit::walk_expr(self,e)
+            }
+        }
+        let mut site=Site(span,index,vec![]);
+        site.visit_body(self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?);
+        let [whole]=site.2.as_slice() else{return None};
+        let code=self.tcx.sess.source_map().span_to_snippet(*whole).ok()?;
+        (code.len()<=48 && code.chars().all(|c|c.is_alphanumeric() || "_.[]()*".contains(c))).then_some(code)
+    }
+
+    pub(super) fn operator_place(&self,p:&Proven)->Option<String>{
+        let (caller,part)=match &p.fact{
+            Fact::Result{via:ResultPath::Portion{source,call,..},..}=>(*call,&source.id),
+            Fact::Handoff{delivery}=>match &delivery.origin{ItemOrigin::Projection{part,producer,..}=>(*producer,&part.id),_=>return None},
+            _=>return None
+        };
+        let TerminatorKind::Call{destination,..}=self.term(caller)? else{return None};
+        if destination.as_local()!=Some(part.local) || part.projection.is_empty() ||
+            !part.projection.iter().all(|s|matches!(s,crate::facts::EndProjection::Deref)){return None}
+        let expr=self.operator_expression(caller)?;
+        // Index::index and Deref::deref return a reference. Their
+        // written place syntax already performs the first dereference.
+        Some(format!("{}{expr}","*".repeat(part.projection.len()-1)))
     }
 }

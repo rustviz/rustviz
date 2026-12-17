@@ -20,7 +20,11 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     // so replay can still require the exact same transfer.
     if matches!(proof.fact(),Fact::CopyBehavior{..}|Fact::ReferenceType{..}){return None}
     if matches!(proof.execution.phrase,Some(Phrase::CommonScope|Phrase::CommonEmpty)){return None}
-    let path=path_prefix(proof);
+    let path=match proof.execution.binding_case{
+        Some(true)=>Some("On paths that completed the binding, ".to_owned()),
+        Some(false)=>Some("On paths that skipped the binding, ".to_owned()),
+        None=>path_prefix(proof),
+    };
     if let Some(frame)=&proof.execution.poll{
         let when=format!("While polling {frame}, ");
         return Some(match path{
@@ -687,6 +691,20 @@ fn call_borrow(proof:&verify::Proven,callee:&str,i:usize,kind:LoanKind,source:&s
         LoanKind::Mutable=>("mutable","mutably"),
         LoanKind::Unique=>("unique","uniquely")
     };
+    if matches!(proof.fact(),Fact::Borrow{..}){
+        match &proof.execution.written {
+            Some(verify::Written::Method{method,..})=>return (
+                format!("{method} {verb} {source} {how}."),
+                format!("{noun} {action} of {source} for {method}.")),
+            Some(verify::Written::Index(expr)|verify::Written::Dereference(expr))=>return (
+                format!("Rust {verb} {source} {how} for {expr}."),
+                format!("{noun} {action} of {source} for {expr}.")),
+            Some(verify::Written::Coercion)=>return (
+                format!("Rust {verb} {source} {how} for the conversion."),
+                format!("{noun} {action} of {source} for the conversion.")),
+            None=>()
+        }
+    }
     let target=call_target(proof,callee,i);
     if target==callee || proof.execution.input.as_ref().is_some_and(|x|x.receiver){
         (format!("{callee} {verb} {source} {how}."),format!("{noun} {action} of {source} for {callee}."))
@@ -873,9 +891,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             (ItemOrigin::Projection{part,..},Recipient::Binding{dest,..}) if delivery.extracted && delivery.mode==Pass::Move=>(
                 format!("This assignment moves {} to {}.",part.name,dest.name),
                 format!("Move {} to {}.",part.name,dest.name)),
-            _=>handoff(delivery),
+            _=>handoff(delivery,proof.execution.operator_place.as_ref()),
         },
-        Handoff{delivery}=>handoff(delivery),
+        Handoff{delivery}=>handoff(delivery,proof.execution.operator_place.as_ref()),
         Move{source,to:Destination::Unspecified,..}=>(
             format!("Move from {}.",source.name),
             format!("Move from {}.",source.name)),
@@ -884,6 +902,10 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Copy{source,to:Destination::Unspecified,..}=>(
             format!("This copies the {} in {}.",what(source.ty),source.name),
             format!("Copy from {}.",source.name)),
+        Copy{source,to:Destination::Call{argument:2,..},..} if matches!(proof.execution.written,Some(verify::Written::Index(_)))=>{
+            let Some(verify::Written::Index(expr))=&proof.execution.written else{unreachable!()};
+            (format!("{expr} uses a copy of {}.",source.name),format!("Copy of {} for {expr}.",source.name))
+        }
         Move{source,to,..}|Copy{source,to,..}=>{
             let verb=if matches!(proof.fact(),Move{..}){"Move"}else{"Copy"};
             let from=&source.name;
@@ -982,8 +1004,12 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     format!("The test against {literal:?} reborrows {callee}’s result.")),
                 RelayMode::Compared{mac,side,..}=>{
                     let which=if *side==0{"left"}else{"right"};
-                    (format!("The {which} side of {mac}! uses an {IMMUTABLE} reborrow of {callee}’s result."),
-                     format!("The {which} side of {mac}! reborrows {callee}’s result."))
+                    let from = match &proof.execution.written {
+                        Some(verify::Written::Index(code) | verify::Written::Dereference(code)) => code.clone(),
+                        _ => format!("{callee}’s result"),
+                    };
+                    (format!("The {which} side of {mac}! uses an {IMMUTABLE} reborrow of {from}."),
+                     format!("The {which} side of {mac}! reborrows {from}."))
                 }
                 RelayMode::Invoked{kind,..}=>(
                     format!("The closure call uses {} reborrow of {callee}’s result.",with_article(noun(*kind))),
@@ -997,6 +1023,27 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     };
                     (format!("The result of {callee} {verb} to {where_to}."),
                      format!("{action} {callee}’s result to {where_to}."))
+                }
+                // Vec<T> to [T] and String to str. Both are slices.
+                // A method on a reference may peel more than one layer,
+                // so prefixing the receiver with one star is insufficient.
+                RelayMode::Lent{kind,deref:true} if proof.execution.adjustment.as_ref().is_some_and(|a|a.standard)=>{
+                    let from = match (&proof.execution.written, &proof.execution.adjustment) {
+                        (Some(verify::Written::Method{receiver,..}),_) => format!("the slice from {receiver}"),
+                        (_, Some(verify::Adjustment{slice_owner: Some(owner),..})) => format!("the slice from {}",owner.name),
+                        _ => "the resulting slice".to_owned(),
+                    };
+                    call_borrow(proof,receiver,*argument,*kind,&from,true)
+                }
+                RelayMode::Reborrow{kind,..}|RelayMode::Lent{kind,deref:true}
+                    if matches!(proof.execution.written,Some(verify::Written::Index(_)|verify::Written::Dereference(_)|verify::Written::Method{..}))
+                    && (matches!(mode,RelayMode::Lent{..}) || !proof.execution.adjustment.as_ref().is_some_and(|a|a.standard))=>{
+                    let from=match proof.execution.written.as_ref().unwrap(){
+                        verify::Written::Index(expr)|verify::Written::Dereference(expr)=>expr.clone(),
+                        verify::Written::Method{receiver,..}=>format!("*{receiver}"),
+                        verify::Written::Coercion=>format!("{callee}’s result")
+                    };
+                    call_borrow(proof,receiver,*argument,*kind,&from,true)
                 }
                 RelayMode::Reborrow{source,kind,target:ty}=>{
                     if proof.execution.adjustment.as_ref().is_some_and(|a|a.standard) &&
@@ -1123,8 +1170,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 Extraction::Borrow=>("stores",format!("{} to ",with_article(what(dest.ty))),"Borrow of","for"),
             };
             let into=if *mode==Extraction::Borrow{"in"}else{"to"};
-            (format!("This {verb} {noun}{} {into} {}.",source.name,dest.name),
-                format!("{action} {} {prep} {}.",source.name,dest.name))
+            let item=proof.execution.operator_place.as_ref().unwrap_or(&source.name);
+            (format!("This {verb} {noun}{item} {into} {}.",dest.name),
+                format!("{action} {item} {prep} {}.",dest.name))
         }
         Result{dest,callee,via:ResultPath::Projection{path,mode,..}}=>{
             let mut part=format!("{callee}’s result");
@@ -1240,6 +1288,13 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     format!("{mac}! borrows {p} {IMMUTABLY} and copies the {side} operand."))
             }
         }
+        Borrow{loan,usage:Some(BorrowUse::Index(v)),..} if matches!(proof.execution.written,Some(verify::Written::Index(_)))=>{
+            let Some(verify::Written::Index(expr))=&proof.execution.written else{unreachable!()};
+            let (p,h)=(&loan.source.name,&v.recipient.name);
+            let how=if loan.kind==LoanKind::Shared{"immutably"}else{"mutably"};
+            (format!("{expr} borrows {p} {how} for {h}."),
+             format!("{expr} borrows {p} {how} for {h}."))
+        }
         Borrow{loan,usage:Some(BorrowUse::Index(v)),to:Some(Destination::Call{callee,argument,..}),..}=>(
             format!("For {}, {} receives {} reference to {}.",v.recipient.name,call_target(proof,callee,*argument),with_article(noun(loan.kind)),loan.source.name),
             format!("{} is borrowed for {} via {callee} ({}).",loan.source.name,v.recipient.name,noun(loan.kind))),
@@ -1249,6 +1304,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Borrow{loan,usage:Some(BorrowUse::Argument{second:Some(_),kind,..}),to:Some(Destination::Call{callee,argument,..}),..}=>{
             let (first,next)=(noun(loan.kind),noun(*kind));
             let p=&loan.source.name;
+            if matches!(proof.execution.written,Some(verify::Written::Coercion)){
+                return (
+                    format!("Rust takes {} reference to {p} and makes {} reborrow for the conversion.",with_article(first),with_article(next)),
+                    format!("{p} borrowed ({first}), then reborrowed for the conversion ({next})."))
+            }
             let to=call_target(proof,callee,*argument);
             let mut sentence=format!("Rust takes {a_first} reference to {p} and passes {a_next} reborrow to {to}.",
                 a_first=with_article(first),a_next=with_article(next));
@@ -2149,7 +2209,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             if proof.execution.mutable_owner=>{
                 let p=&place.name;
                 match owned_type{
-                    Some(t)=>(format!("{p} owns its {t} here."),format!("{p} owns its {t}.")),
+                    Some(t)=>(format!("{p} owns its {t}."),format!("{p} owns its {t}.")),
                     None=>(format!("{p} holds a value here."),format!("{p} holds a value.")),
                 }
             }
@@ -2168,17 +2228,25 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 (format!("{p} owns its {ty} here. You can read, borrow, change or move it."),
                     format!("{p} owns its {ty}. You can read, borrow, change or move it."))
             }else{
-                (format!("{p} owns its {ty} here."),format!("{p} owns its {ty}."))
+                (format!("{p} owns its {ty}."),format!("{p} owns its {ty}."))
             }
         }
         Access{place,access,readable_fields,copy,holder:borrower,owned_type,..}=>{
             let p=&place.name;
-            let fields=readable_fields.iter().map(|r|r.name.as_str()).collect::<Vec<_>>();
+            let mut siblings=readable_fields.iter().collect::<Vec<_>>();
+            if let Some((_,_,extra))=&proof.execution.field_gap {
+                siblings.extend(extra);
+                siblings.sort_by(|a,b|a.id.cmp(&b.id));
+            }
+            let fields=siblings.iter().map(|r|r.name.as_str()).collect::<Vec<_>>();
             let readable=match fields.as_slice(){
                 []=>None,[one]=>Some(one.to_string()),[a,b]=>Some(format!("{a} and {b}")),
                 [rest @ ..,last]=>Some(format!("{}, and {last}",rest.join(", ")))
             };
             match access {
+                super::Access::BeforeBinding{binding,..}=>(
+                    format!("The new {binding} isn’t in scope until its let ends."),
+                    format!("{binding} isn’t in scope yet.")),
                 super::Access::Crossing{target,line,mutable,through,reserved,carried,imaginary,conditional,..}=>{
                     let name=&target.name;
                     let kind=if *mutable{"mutable"}else{IMMUTABLE};
@@ -2190,7 +2258,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                         let action=if *mutable{"access"}else{"change"};
                         (format!("While L{line}’s {kind} reborrow through {p} lasts, you can’t {action} *{p} through {p}."),
                          format!("During L{line}’s reborrow, you can’t {action} *{p} through {p}."))
-                    }else if *conditional{
+                    }else if *conditional&& !*imaginary{
                         (format!("L{line}’s {what} of {name} can reach here. While it lasts, you can’t {action}."),
                          format!("L{line}’s {what} of {name} may still count. During it, you can’t {action}."))
                     }else if *imaginary{
@@ -2259,6 +2327,31 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::LoopBack{..}=>(
                     format!("Every path that repeats the loop leaves {p} initialized for the next iteration."),
                     format!("{p} is initialized going into the next iteration.")),
+                super::Access::Constraint{target,mutable,..} if proof.execution.test_borrow=>{
+                    let kind=if *mutable{"mutable"}else{IMMUTABLE};
+                    (format!("The {kind} borrow of {} reaches this test, before the paths split.",target.name),
+                     format!("{}’s {kind} borrow reaches the test.",target.name))
+                }
+                super::Access::Constraint{target,mutable:false,through:false,..}
+                    if target.id!=place.id && place.id.contains(&target.id)=>{
+                    let field=&target.name;
+                    let whole=if *copy{"replace"}else{"move"};
+                    let via=borrower.as_ref().map_or(String::new(),|h|format!(" through {}",h.name));
+                    (format!("While {field} is borrowed immutably{via}, you can’t {whole} {p} as a whole, change {field} or borrow {field} mutably."),
+                     format!("During {field}’s immutable borrow, you can’t {whole} all of {p}, change {field} or borrow {field} mutably."))
+                }
+                super::Access::Constraint{specific:false,target,mutable,through,..}=>{
+                    let how=if *mutable{"mutable"}else{"immutable"};
+                    let effect=if *through {
+                        let verb=if *mutable{"use"}else{"change"};
+                        format!("{verb} {} through {p}",target.name)
+                    }else if *mutable{format!("use {p} as a whole")}
+                    else if target.id!=place.id && place.id.contains(&target.id){format!("replace {p} as a whole or change {}",target.name)}
+                    else if *copy{format!("change {p} or borrow it mutably")}
+                    else{format!("move {p}, change it or borrow it mutably")};
+                    (format!("While the {how} borrow of {} lasts, you can’t {effect}.",target.name),
+                     format!("During {}’s {how} borrow, you can’t {effect}.",target.name))
+                }
                 super::Access::Constraint{target,mutable,line,through:true,..}=>{
                     let who=borrower.as_ref().map_or(String::new(),|n|format!(" in {}",n.name));
                     if *mutable{
@@ -2312,7 +2405,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                      format!("{p} is reached through the {kind} reference {name}."))
                 }
                 super::Access::Initialized=>match owned_type{
-                    Some(t) if !*copy=>(format!("{p} owns its {t} here."),format!("{p} owns its {t}.")),
+                    Some(t) if !*copy=>(format!("{p} owns its {t}."),format!("{p} owns its {t}.")),
                     Some(t)=>{let ty=if matches!(t.as_str(),"u8"|"u16"|"u32"|"u64"|"usize"|"u128"|"bool"|"char"){
                         with_article(t)
                     }else{format!("a value of type {t}")};(format!("{p} holds {ty} here."),format!("{p} holds {ty}."))},
@@ -2326,7 +2419,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::SharedDuring|super::Access::Read=>match owned_type {
                     Some(ty) if *copy=>(format!("{p} owns its {ty} here. This value’s type implements Copy."),
                         format!("{p} owns its {ty}. Its type is Copy.")),
-                    Some(ty)=>(format!("{p} owns its {ty} here."),format!("{p} owns its {ty}.")),
+                    Some(ty)=>(format!("{p} owns its {ty}."),format!("{p} owns its {ty}.")),
                     None if *copy && place.ty==Category::Value=>(format!("{p} holds a value of a Copy type."),format!("{p} holds a Copy value.")),
                     None=>(format!("{p} holds {} here.",with_article(what(place.ty))),
                         format!("{p} holds {}.",with_article(what(place.ty)))) ,
@@ -2344,6 +2437,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::UntilDead=>(
                     format!("{p} may have been moved out. You can’t read this binding again before it goes out of scope."),
                     format!("Possible move of {p}. No further read of this binding.")),
+                super::Access::ReferenceSlot if place.ty==Category::SharedRef=>(
+                    format!("{p} holds an immutable reference."),format!("{p}, immutable reference.")),
                 super::Access::ReferenceSlot=>{
                     let kind=if place.ty==Category::MutRef{"a mutable"}else{"an immutable"};
                     (format!("{p} holds {kind} reference here."),format!("{p} holds {kind} reference."))
@@ -2359,6 +2454,17 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (format!("The contents of {p} {verb} moved out. You can’t read {p}, but it still owns its allocation."),
                      format!("Contents {verb} moved out of {p}. No whole use. Allocation still owned."))
                 }
+                super::Access::PartMoved{..}|super::Access::Partial{..} if proof.execution.field_gap.is_some()=>{
+                    let (line,after,_)=proof.execution.field_gap.as_ref().unwrap();
+                    let before=if *after{"After the assignment on"}else{"Before"};
+                    let fields=readable.unwrap();
+                    let moved=match access{
+                        super::Access::Partial{missing,..}=>format!("{} moved out",missing.name),
+                        _=>format!("Part of {p} may have moved"),
+                    };
+                    (format!("{moved}. You can’t use {p} as a whole. {before} L{line}, you can still read {fields}."),
+                     format!("{moved}. No whole use of {p}. {before} L{line}, {fields} still usable."))
+                }
                 super::Access::PartMoved{missing,..}=>{
                     let tail=readable.as_ref().map_or(String::new(),|r|format!(" You can still read {r}."));
                     let short=readable.as_ref().map_or(String::new(),|r|format!(" {r} still usable."));
@@ -2366,16 +2472,49 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     (format!("{part} may have been moved out. You can’t use {p} as a whole.{tail}"),
                     if missing.is_some(){format!("Possible move of {part}. No whole use of {p}.{short}")}else{format!("Possible partial move. No whole use of {p}.{short}")})
                 }
+                super::Access::Partial{..} if !proof.execution.moved_elements.is_empty()=>{
+                    let moved=&proof.execution.moved_elements;
+                    let names=match moved.as_slice(){
+                        [a,b]=>format!("{} and {}",a.name,b.name),
+                        _=>format!("Several elements of {p}"),
+                    };
+                    (format!("{names} were moved out. You can’t use {p} as a whole."),
+                     format!("{names} moved out. No whole use of {p}."))
+                }
                 super::Access::Partial{missing:part,..}=>match readable {
                     Some(other)=>(format!("{} was moved out, so you can’t use {p} as a whole. You can still read {other}.",part.name),
                       format!("{} moved out. {other} still usable.",part.name)),
                     None=>(format!("{} was moved out, so you can’t use {p} as a whole.",part.name),
                       format!("{} moved out. No whole use of {p}.",part.name))
                 },
+                super::Access::SharedLoan|super::Access::ExclusiveLoan if !proof.execution.carriers.is_empty() &&
+                    proof.execution.capture_loan.is_none()=>{
+                    let holders=proof.execution.carriers.iter().map(|(n,_)|n.name.as_str()).collect::<Vec<_>>();
+                    let through=match holders.as_slice(){
+                        [one]=>one.to_string(),
+                        [a,b]=>format!("{a} and {b}"),
+                        [a,b,c]=>format!("{a}, {b} and {c}"),
+                        _=>unreachable!()
+                    };
+                    if matches!(access,super::Access::ExclusiveLoan){
+                        (format!("{p} is mutably borrowed through {through}. You can’t use {p} directly here."),
+                         format!("{p} is mutably borrowed through {through}. No direct use."))
+                    }else{
+                        let right=if *copy{format!("You can read or copy {p}, but can’t assign to it or borrow it mutably.")}
+                            else{format!("You can read {p}, but can’t move it, assign to it or borrow it mutably.")};
+                        (format!("{p} is borrowed immutably through {through}. {right}"),
+                         format!("{p} is read-only while borrowed through {through}."))
+                    }
+                }
+                super::Access::SharedLoan if borrower.is_some() && *copy=>{
+                    let who=&borrower.as_ref().unwrap().name;
+                    (format!("{p} is borrowed immutably through {who}. You can read or copy {p}, but can’t assign to it or borrow it mutably."),
+                     format!("{p} is read-only through the immutable borrow in {who}."))
+                }
                 super::Access::SharedLoan if borrower.is_some() && !*copy=>{
                     let who=&borrower.as_ref().unwrap().name;
-                    (format!("{p} stays borrowed while {who} is in use. You can read {p}, but can’t move it, assign to it or borrow it mutably."),
-                     format!("{p} is borrowed by {who}. Read-only here."))
+                    (format!("{p} is borrowed immutably through {who}. You can read {p}, but can’t move it, assign to it or borrow it mutably."),
+                     format!("{p} is borrowed through {who}. Read-only here."))
                 }
                 super::Access::SharedLoan if *copy=>(
                     format!("{p} is {IMMUTABLY} borrowed. You can read or copy {p}, but you can’t assign to it or borrow it mutably."),
@@ -2383,6 +2522,16 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::SharedLoan=>(
                     format!("{p} is borrowed {IMMUTABLY}. You can read {p}, but you can’t move it, assign to it or borrow it mutably."),
                     format!("{p} is read-only during the {IMMUTABLE} borrow.")),
+                super::Access::ExclusiveLoan if proof.execution.capture_loan.is_some()=>{
+                    let target=proof.execution.exclusive.as_ref().unwrap();
+                    if matches!(proof.execution.capture_loan,Some((_,LoanKind::Unique))){
+                        (format!("The closure has unique access through {}.",target.name),
+                         format!("Unique closure access through {}.",target.name))
+                    }else{
+                        (format!("The closure borrows {} mutably.",target.name),
+                         format!("Closure borrows {} mutably.",target.name))
+                    }
+                }
                 super::Access::ExclusiveLoan if borrower.is_some() || proof.execution.exclusive.as_ref().is_some_and(|q|q!=place)=>{
                     let target=proof.execution.exclusive.as_ref().unwrap_or(place);
                     let suffix=if place.id.contains(&target.id) && target.id!=place.id{" as a whole"}else{" directly"};
@@ -2406,6 +2555,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         FieldsMoved{place,..}=>(
             format!("All fields moved. Neither {} nor any of its fields can be used as a value.",place.name),
             format!("All fields moved out of {}. No value left to read.",place.name)),
+        Join{place,..} if proof.execution.join_store=>(
+            format!("At the join, only some paths bring an initialized {} to this assignment.",place.name),
+            format!("At the join, {} may be uninitialized before assignment.",place.name)),
         Join{place,moved:Some(parent),..} if parent.id!=place.id=>(
             format!("At the join, {} may have been moved out. You can’t read {} through it.",parent.name,place.name),
             format!("At the join, a possible move of {} prevents reading {}.",parent.name,place.name)),
@@ -2435,7 +2587,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
     }
 }
 
-fn handoff(d: &Delivery) -> (String, String) {
+fn handoff(d: &Delivery, operator_place: Option<&String>) -> (String, String) {
     if let (Some(Parcel::InterruptedVector{index,..}),ItemOrigin::Binding{place,mode})=(&d.parcel,&d.origin) {
         let action=if *mode==Pass::Move{"moves"}else{"copies"};
         return (
@@ -2554,7 +2706,7 @@ fn handoff(d: &Delivery) -> (String, String) {
             };
             format!("{a_k} reference to {}", source.name,a_k=with_article(k))
         }
-        ItemOrigin::Projection { part, .. } => part.name.clone(),
+        ItemOrigin::Projection { part, .. } => operator_place.unwrap_or(&part.name).clone(),
         ItemOrigin::Call { callee, .. } => format!("the result of {callee}"),
         ItemOrigin::Constant => "a constant".to_owned(),
     };
