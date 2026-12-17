@@ -1916,6 +1916,14 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         .find(|(k,(_,b))|b.borrowed_place().local==l && samples.iter().all(|&at|
                             Self::exclusive(c,*k,at,exact) && self.in_scope(*k,at,false))){
                         p.execution.exclusive=c.named(bd.borrowed_place());
+                        let kind=match bd.kind(){
+                            BorrowKind::Mut{kind:MutBorrowKind::ClosureCapture}=>LoanKind::Unique,
+                            _=>LoanKind::Mutable,
+                        };
+                        if p.execution.exclusive.as_ref().is_some_and(|target|
+                            c.capture_slot(issue,&target.id,kind).is_some()) {
+                            p.execution.capture_loan=Some((k,kind));
+                        }
                         p.evidence.push_str(&format!("; exclusive bw{k} from {issue:?}, {:?}",bd.activation_location()));
                         if let Some(h)=bd.assigned_place().as_local().filter(|h|
                             c.definitions.get(h).is_some_and(|q|q.as_slice()==[issue]) && !c.exposed.contains(h) &&
@@ -2337,7 +2345,17 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 let holder=bd.assigned_place().as_local().filter(|h|
                     c.definitions.get(h).is_some_and(|d|d.as_slice()==[issue]) && !c.exposed.contains(h)
                     && run.iter().all(|&at|c.continuous(k,at))).and_then(|h|c.named(Place::from(h)));
-                let fact=Fact::Access{place,access:Access::Constraint{target,mutable,line,loan:k,guarded,through,entire},
+                // A union of post-merge cuts may include a different
+                // origin on each incoming edge. A branch stroke must be
+                // supported on its own predecessor, before the merge.
+                let mut entries=Vec::new();
+                Self::loan_entries(&domain.witness,&mut entries);
+                let dom=c.mir.basic_blocks.dominators();
+                if !entries.is_empty() && !entries.iter().any(|&x|x==issue || reach.contains(&x)){continue}
+                let specific=entries.iter().all(|&x|issue.dominates(x,dom)) &&
+                    (!entries.is_empty() || run.iter().all(|&x|issue.dominates(x,dom)));
+                let holder=holder.filter(|_|specific);
+                let fact=Fact::Access{place,access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
                     span,copy,owned_type:None,holder,readable_fields:vec![],gap:None,iterator:false,cleanup_holder:None};
                 proofs.push(Proven{execution:Default::default(),last_read:None,contrast:None,both:None,approach:None,
                     node:r.node,domain,departure:None,route:vec![],arm:None,cue:None,expansion:None,capture:None,

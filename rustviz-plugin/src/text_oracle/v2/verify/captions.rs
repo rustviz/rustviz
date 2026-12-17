@@ -58,6 +58,9 @@ impl Label{
                     let role=if *arg{" parameter"}else{""};
                     if let Some((prev,raw,line))=shadow{
                         format!("{name} shadows {}. It’s a new {mode}{role} variable named {raw}, declared on line {line}.",prev.name)
+                    }else if !*m && place.ty==Category::MutRef{
+                        return (format!("{name}, a mutable reference{role}. You can’t reassign {name}."),
+                            format!("{name}, a mutable reference{role}. No reassignment."))
                     }else{format!("{name}, {mode}{role}")}
                 }else{format!("{name}, field")}
             }

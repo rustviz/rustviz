@@ -20,7 +20,11 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     // so replay can still require the exact same transfer.
     if matches!(proof.fact(),Fact::CopyBehavior{..}|Fact::ReferenceType{..}){return None}
     if matches!(proof.execution.phrase,Some(Phrase::CommonScope|Phrase::CommonEmpty)){return None}
-    let path=path_prefix(proof);
+    let path=match proof.execution.binding_case{
+        Some(true)=>Some("On paths that completed the binding, ".to_owned()),
+        Some(false)=>Some("On paths that skipped the binding, ".to_owned()),
+        None=>path_prefix(proof),
+    };
     if let Some(frame)=&proof.execution.poll{
         let when=format!("While polling {frame}, ");
         return Some(match path{
@@ -2179,6 +2183,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 [rest @ ..,last]=>Some(format!("{}, and {last}",rest.join(", ")))
             };
             match access {
+                super::Access::BeforeBinding{..}=>(
+                    format!("The new {p} isn’t in scope until this let ends."),
+                    format!("{p} isn’t in scope yet.")),
                 super::Access::Crossing{target,line,mutable,through,reserved,carried,imaginary,conditional,..}=>{
                     let name=&target.name;
                     let kind=if *mutable{"mutable"}else{IMMUTABLE};
@@ -2190,7 +2197,7 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                         let action=if *mutable{"access"}else{"change"};
                         (format!("While L{line}’s {kind} reborrow through {p} lasts, you can’t {action} *{p} through {p}."),
                          format!("During L{line}’s reborrow, you can’t {action} *{p} through {p}."))
-                    }else if *conditional{
+                    }else if *conditional&& !*imaginary{
                         (format!("L{line}’s {what} of {name} can reach here. While it lasts, you can’t {action}."),
                          format!("L{line}’s {what} of {name} may still count. During it, you can’t {action}."))
                     }else if *imaginary{
@@ -2259,6 +2266,31 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::LoopBack{..}=>(
                     format!("Every path that repeats the loop leaves {p} initialized for the next iteration."),
                     format!("{p} is initialized going into the next iteration.")),
+                super::Access::Constraint{target,mutable,..} if proof.execution.test_borrow=>{
+                    let kind=if *mutable{"mutable"}else{IMMUTABLE};
+                    (format!("The {kind} borrow of {} reaches this test, before the paths split.",target.name),
+                     format!("{}’s {kind} borrow reaches the test.",target.name))
+                }
+                super::Access::Constraint{target,mutable:false,through:false,..}
+                    if target.id!=place.id && place.id.contains(&target.id)=>{
+                    let field=&target.name;
+                    let whole=if *copy{"replace"}else{"move"};
+                    let via=borrower.as_ref().map_or(String::new(),|h|format!(" through {}",h.name));
+                    (format!("While {field} is borrowed immutably{via}, you can’t {whole} {p} as a whole, change {field} or borrow {field} mutably."),
+                     format!("During {field}’s immutable borrow, you can’t {whole} all of {p}, change {field} or borrow {field} mutably."))
+                }
+                super::Access::Constraint{specific:false,target,mutable,through,..}=>{
+                    let how=if *mutable{"mutable"}else{"immutable"};
+                    let effect=if *through {
+                        let verb=if *mutable{"use"}else{"change"};
+                        format!("{verb} {} through {p}",target.name)
+                    }else if *mutable{format!("use {p} as a whole")}
+                    else if target.id!=place.id && place.id.contains(&target.id){format!("replace {p} as a whole or change {}",target.name)}
+                    else if *copy{format!("change {p} or borrow it mutably")}
+                    else{format!("move {p}, change it or borrow it mutably")};
+                    (format!("While the {how} borrow of {} lasts, you can’t {effect}.",target.name),
+                     format!("During {}’s {how} borrow, you can’t {effect}.",target.name))
+                }
                 super::Access::Constraint{target,mutable,line,through:true,..}=>{
                     let who=borrower.as_ref().map_or(String::new(),|n|format!(" in {}",n.name));
                     if *mutable{
@@ -2344,6 +2376,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::UntilDead=>(
                     format!("{p} may have been moved out. You can’t read this binding again before it goes out of scope."),
                     format!("Possible move of {p}. No further read of this binding.")),
+                super::Access::ReferenceSlot if place.ty==Category::SharedRef=>(
+                    format!("{p} holds an immutable reference."),format!("Immutable reference in {p}.")),
                 super::Access::ReferenceSlot=>{
                     let kind=if place.ty==Category::MutRef{"a mutable"}else{"an immutable"};
                     (format!("{p} holds {kind} reference here."),format!("{p} holds {kind} reference."))
@@ -2383,6 +2417,16 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 super::Access::SharedLoan=>(
                     format!("{p} is borrowed {IMMUTABLY}. You can read {p}, but you can’t move it, assign to it or borrow it mutably."),
                     format!("{p} is read-only during the {IMMUTABLE} borrow.")),
+                super::Access::ExclusiveLoan if proof.execution.capture_loan.is_some()=>{
+                    let target=proof.execution.exclusive.as_ref().unwrap();
+                    if matches!(proof.execution.capture_loan,Some((_,LoanKind::Unique))){
+                        (format!("The closure has unique access through {}.",target.name),
+                         format!("Unique closure access through {}.",target.name))
+                    }else{
+                        (format!("The closure borrows {} mutably.",target.name),
+                         format!("Closure borrows {} mutably.",target.name))
+                    }
+                }
                 super::Access::ExclusiveLoan if borrower.is_some() || proof.execution.exclusive.as_ref().is_some_and(|q|q!=place)=>{
                     let target=proof.execution.exclusive.as_ref().unwrap_or(place);
                     let suffix=if place.id.contains(&target.id) && target.id!=place.id{" as a whole"}else{" directly"};
@@ -2406,6 +2450,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         FieldsMoved{place,..}=>(
             format!("All fields moved. Neither {} nor any of its fields can be used as a value.",place.name),
             format!("All fields moved out of {}. No value left to read.",place.name)),
+        Join{place,..} if proof.execution.join_store=>(
+            format!("At the join, only some paths bring an initialized {} to this assignment.",place.name),
+            format!("At the join, {} may be uninitialized before assignment.",place.name)),
         Join{place,moved:Some(parent),..} if parent.id!=place.id=>(
             format!("At the join, {} may have been moved out. You can’t read {} through it.",parent.name,place.name),
             format!("At the join, a possible move of {} prevents reading {}.",parent.name,place.name)),
