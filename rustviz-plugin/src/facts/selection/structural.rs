@@ -12,7 +12,7 @@ pub(super) fn cyclic(b: &Body<'_>, bb: BasicBlock) -> bool {
         if seen.len() > 256 {
             return true;
         }
-        for s in b[cur].terminator().successors() {
+        for s in crate::facts::graph::borrow_edges(b[cur].terminator()) {
             if s == bb {
                 return true;
             }
@@ -128,7 +128,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         }
         for (&l, defs) in &self.result.reborrows {
             if let [.., (a, x), (c, y)] = defs.as_slice() {
-                let preds = b.basic_blocks.predecessors();
+                let preds = crate::facts::graph::Inputs(b);
                 if x == y
                     && preds[a.block].len() == 1
                     && preds[a.block] == preds[c.block]
@@ -175,8 +175,8 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         if to.as_local() != Some(old) || src.as_local().is_none() {
             return None;
         }
-        let preds = b.basic_blocks.predecessors();
-        let [l, r] = preds[bb].as_slice() else { return None };
+        let preds = crate::facts::graph::Inputs(b);
+        let [l, r] = &preds[bb] else { return None };
         let field = |mut block: BasicBlock| {
             for _ in 0..3 {
                 match &b[block].terminator().kind {
@@ -206,7 +206,7 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
                         _ => return None,
                     }
                 }
-                let [prev] = preds[block].as_slice() else { return None };
+                let [prev] = &preds[block] else { return None };
                 block = *prev;
             }
             None
@@ -264,8 +264,8 @@ impl<'a, 'tcx> Walk<'a, 'tcx> {
         let TerminatorKind::SwitchInt { discr, targets } = &b[test].terminator().kind else { return None };
         let next = targets.target_for_value(1);
         let (option_arg, _, _) = method(next, "is_some")?;
-        let preds = b.basic_blocks.predecessors();
-        if preds[test].as_slice() != [bb] || preds[next].as_slice() != [test] || next == targets.target_for_value(0) {
+        let preds = crate::facts::graph::Inputs(b);
+        if &preds[test] != [bb] || &preds[next] != [test] || next == targets.target_for_value(0) {
             return None;
         }
         let assigns = |block: BasicBlock| {

@@ -449,7 +449,7 @@ fn evaluate_boundary_dot<'a>(
             // that leaves the branch, a `return`, a `break`, brings
             // nothing to it, nor one whose own path ends the place
             // inside the branch, at a drop or scope end on its leg.)
-            let nothing_there = pb.join_cell.as_ref().is_none_or(|c| c.init == "unassigned");
+            let nothing_there = pb.join_cell.as_ref().is_none_or(|c| c.init == crate::facts::table::Init::Unassigned);
             let ends_in_arm = place.boundaries.iter().any(|o| o.leg == lane && pb.fork.is_some_and(|f| o.row >= f) && o.row <= j
                 && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop | Fx::StorageDead | Fx::ScopeEnd)));
             nothing_there && (a.leaves_branch() || a.exit.as_ref().is_none_or(|e| !e.has_value()) && ends_in_arm) ||
@@ -591,7 +591,7 @@ fn evaluate_boundary_dot<'a>(
     // (`exit_continues`, geo7core).
     let continues_on_drawing = place.legs.iter().any(|(leg, ivs)| ivs.iter().any(|iv|
         iv.to > b.row && has_value(&iv.state) && cc.lane_at(leg, iv.from) == lane));
-    if b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == "own" && !p.partial) {
+    if b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == crate::facts::table::Init::Own && !p.partial) {
         for end in place.locals.iter().flat_map(|&local| body.scope_ends.for_place(local, rap.name())) {
             if end.row == b.row && end.effect.runs() && runs_exit_end(body, place, b, end) {
                 exit_drops.entry((lane.clone(), b.row)).or_default().push(end.clone());
@@ -2291,7 +2291,7 @@ fn prepare_lane_spans(
     // a line ends where its value ends). Its scope end is still a
     // dot.)
     if matches!(rap, ResourceAccessPoint::Struct(s) if !s.is_box) {
-        let emptied = |sp: &crate::facts::draw_model::LaneSpan| !sp.jump && sp.state.init == "partly"
+        let emptied = |sp: &crate::facts::draw_model::LaneSpan| !sp.jump && sp.state.init == crate::facts::table::Init::Partly
             && stroke_cell(body, &vd.state_table, place, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
                 .is_some_and(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
                     && obs.cell.ok().is_some_and(|cell| titles::trunk_ends_at_fields(&vd.state_table, body.function, &cell.place, &|p| obs.related(p))));
@@ -2529,6 +2529,25 @@ fn emit_lane_span_segments(
             continue;
         }
         let mut cuts: Vec<usize> = vec![from, to];
+        if crate::text_oracle::v2::enabled(){
+            // An unchanged state on the chosen leg can cross lines
+            // occupied by a sibling. A hover target must not straddle
+            // the fork, merge or a loop back edge. Use the same arm
+            // extents as the layout and the branch keys from HIR.
+            let mut add=|cut:usize|{
+                if from<cut && cut<to && y_of(cut).is_some(){cuts.push(cut)}
+            };
+            for branch in plan.values(){
+                for cut in branch.fork.into_iter().chain(branch.join){add(cut);}
+                for (lo,hi) in branch.arms.iter().filter_map(|arm|arm.rows){
+                    add(lo);add(hi);
+                }
+            }
+            for &(first,last) in body.loop_heads.values(){add(first);add(last)}
+            // loop_heads has the desugared iterator heads. Also cut
+            // at ordinary loop and while latches in source row space.
+            for &row in &body.model.loop_rows{add(row)}
+        }
         // (A lender-write dot changes nothing of the place: its
         // stroke runs on through it, one stroke with one account.)
         let neutral = |m: usize| !seams.contains(&m) && neutral_marks.contains(&(lane.clone(), m))
@@ -2610,7 +2629,7 @@ fn emit_lane_span_segments(
                 // titled in the state the loans live on that path leave it
                 // in: a loan rustc ends on the way into the arm restricts
                 // nothing there.)
-                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
+                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == crate::facts::table::Init::Maybe || state.partial);
                 let slant_state = if plain && label.is_some() { slant_permission(body, &vd.state_table, place, lane, p..q, state) } else { state.clone() };
                 // (No entry observation, a let chain's arm: as its slant, lv2.)
                 let down = arm_stroke_permission(body, &vd.state_table, place, lane, p..q, state).unwrap_or_else(|| slant_state.clone());
@@ -2635,7 +2654,7 @@ fn emit_lane_span_segments(
                 // before the arm's own first mark, so use `arm_stroke_permission`
                 // just as a `from_fork` entry stretch does.)
                 let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= p && p < sb.row));
-                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial);
+                let plain = !(staged || rap.is_ref() || rap.is_closure() || state.init == crate::facts::table::Init::Maybe || state.partial);
                 if plain && label.is_some() {
                     if let Some(down) = arm_stroke_permission(body, &vd.state_table, place, lane, p..q, state) {
                         if down != *state { entry_state = Some(down); }
@@ -2695,7 +2714,7 @@ fn emit_lane_span_segments(
                         // the arm's value, as its stroke says it.)
                         let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
                         let unnamed = out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell);
-                        if staged || rap.is_ref() || rap.is_closure() || out.init == "maybe" || out.partial && !unnamed { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()) } else {
+                        if staged || rap.is_ref() || rap.is_closure() || out.init == crate::facts::table::Init::Maybe || out.partial && !unnamed { crate::svg_generator::svg_frontend::statement::then_sentence(&path, &seg_title()) } else {
                             // (intK: after an entry join some way into which
                             // leaves the place whole, a part may have been moved.)
                             let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, lane, p, &lane_of_cell) {
@@ -3030,7 +3049,7 @@ fn draw_column_entry_and_exit_slants(
                 Some(d) => Permission { shared: d.shared, mutable: d.mutable, reserved: d.reserved, ..entry.clone() },
                 None => entry.clone(),
             }
-        } else if label.is_some() && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, "moved" | "unassigned")) {
+        } else if label.is_some() && !staged && !rap.is_ref() && arm_entry.is_none_or(|state| !matches!(state.init, crate::facts::table::Init::Moved | crate::facts::table::Init::Unassigned)) {
             slant_permission(body, &vd.state_table, place, lane, *row..*row, &entry)
         } else { entry.clone() };
         let lv1 = slant_state != entry;
@@ -3046,7 +3065,7 @@ fn draw_column_entry_and_exit_slants(
                 None => staged,
             }
         } else { label.as_deref().map_or_else(
-            || arm_entry.filter(|state| !rap.is_ref() && matches!(state.init, "moved" | "unassigned")).map_or_else(
+            || arm_entry.filter(|state| !rap.is_ref() && matches!(state.init, crate::facts::table::Init::Moved | crate::facts::table::Init::Unassigned)).map_or_else(
                 || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row),
                 |state| fallback_permission_title(rap, state),
             ),
@@ -4064,7 +4083,6 @@ fn fold_floating_dots_and_emit_pending_dots(
             metas,
             drop,
             notes: Vec::new(),
-            never_initialized: false,
             dead: body.dead_regions.iter().any(|region| (region.rows.0..=region.rows.1).contains(&row)),
             stated_ends,
             exit_conditions,
@@ -4912,17 +4930,6 @@ fn collect_body_region_and_margin_entries(
         clause.drops.push(cd.effect.clone());
         margin.entry(cd.row).or_default().push(("(closure)".to_owned(), vec![clause], identity));
     }
-    // A binding whose every write lies past a call that never returns
-    // (`never_initialized`) has no line: its row's marks say why.
-    // (Only a binding the drawing names: not `?`'s `val`.)
-    let registered = BodyColumns::from_registration(vd);
-    for (row, name) in body.model.never_initialized.iter().filter(|(place, _)| registered.column_for_place(body.function.body, place).is_some())
-        .flat_map(|(_, (name, rows))| rows.iter().map(move |row| (row, name))) {
-        let text = format!("A preceding closure call never returns, so {} is never initialized and holds no value", styled_name_html(name));
-        let mut identity = MarkIdentity::default();
-        identity.origin("never_initialized");
-        margin.entry(*row).or_default().push((name.clone(), vec![MarginClause::new(MarginKind::Unreachable, text)], identity));
-    }
     // D53: a loan's end no mark stands for (no dot's or arrow's effect
     // identity carries it) is stated where D46's homes put a statement
     // on its row, of the column it is about first.
@@ -5148,7 +5155,6 @@ fn place_body_margin_entries<'a>(
                 let mut clause = clause.clone();
                 absorb_tokens(&mut clause.meta.tokens, &stated_tokens);
                 // (Likewise a transport past a call that never returns.)
-                let dead_row = dead_row || transfer.is_some_and(|t| body.model.never_returning.cuts_transfer(&body.model.transfers[t]));
                 if clause.meta.unwind_note && !unwind_notes() { continue; }
                 // (lfS, R8, D58.4: a temporary's drop on the normal route
                 // that says "On this path, …": its path named by the branch
@@ -5420,7 +5426,6 @@ fn find_clause_home(
             dot.exit_conditions = BTreeMap::new();
             dot.drops = Vec::new();
             dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
-            dot.never_initialized = false;
             let var = dot.var.clone();
             pending_dots.push(dot);
             break 'place Some(at_home("dot", &var));
@@ -5501,7 +5506,6 @@ fn find_clause_home(
                 dot.exit_conditions = BTreeMap::new();
                 dot.drops = Vec::new();
                 dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
-                dot.never_initialized = false;
                 pending_dots.push(dot);
                 break 'place Some(at_home("dot", &column));
             }
@@ -5666,7 +5670,6 @@ fn find_clause_home(
             dot.exit_conditions = BTreeMap::new();
             dot.drops = Vec::new();
             dot.identity = identity.clone(); dot.contract_mark = rctx.contract.enabled().then(|| contract::MarkHandle::Note { body: ix.as_u32() });
-            dot.never_initialized = false;
             pending_dots.push(dot);
             break 'place Some(at_home("dot", &column));
         }
@@ -6345,7 +6348,7 @@ fn finalize_dots_and_render_arrows(
         }
         for &i in &group { pending_dots[i].lines = lines.clone(); pending_dots[i].events = events.clone(); }
     }
-    // Attach `ApproxNote`s (unreached value/exit notes, source-row notes)
+    // Attach `ApproxNote`s (source-row notes)
     // via `titles::apply_approx_notes`, then emit SVGs.
     titles::apply_approx_notes(&mut pending_dots, &vd.approx_notes, svg_rows);
     // An operation's note goes on its column's dot that states an effect
@@ -6416,21 +6419,19 @@ fn finalize_dots_and_render_arrows(
         bodies.iter().map(|b| (b.function.body.index, b.model.effect_ids.iter().map(|(id, _)| (id.clone(),
             (b.model.exec_key(id.occurrence.at), matches!(id.role, Fx::BorrowEnd | Fx::HoldEnd)))).collect())).collect()
     } else { BTreeMap::new() };
-    let mut drawn_bodies=BTreeSet::new();
     for dot in pending_dots {
-        if crate::text_oracle::v2::enabled() && !dot.dead{drawn_bodies.insert(dot.body);}
         // (D41.1, lfH, Book c13_10: a dot whose every note is about a
         // macro's own panicking leg, narration that is off by default, adds
         // no mark: an unwind note is tooltip text, never a dot of its own.
         // `v1@L4`'s loan end on `assert_eq!`'s failure leg.)
-        if !unwind_notes() && !dot.never_initialized && !dot.lines.is_empty()
+        if !unwind_notes() && !dot.lines.is_empty()
             && !dot.metas.is_empty() && dot.metas.iter().all(|m| m.panic_leg) && dot.notes.is_empty()
         {
             continue;
         }
         let mut dot = dot;
         let mut note_tokens: Vec<String> = Vec::new();
-        if let (true, Some(body), Some(keys)) = (rctx.contract.enabled() && !dot.never_initialized, bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
+        if let (true, Some(body), Some(keys)) = (rctx.contract.enabled(), bodies.iter().find(|b| b.function.body.index == dot.body), effect_keys.get(&dot.body)) {
             // (A parameter's entry dot: its arrival from the caller, which
             // has no fact effect, `param:<name>`.)
             let arrival = dot.identity.origins.contains(&"argument").then(|| format!("param:{}", crate::expr_visitor_utils::display_text(&dot.var)));
@@ -6462,12 +6463,7 @@ fn finalize_dots_and_render_arrows(
             }
             note_tokens = dot.identity.effects.iter().map(crate::facts::draw_model::sites::effect_stmt).collect();
         }
-        let (title, stmt_lines) = if dot.never_initialized {
-            let name = styled_name_html(&dot.var);
-            let raw = format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop");
-            let raw = if dot.dead { titles::unreachable_title(true, &raw) } else { raw };
-            (crate::svg_generator::svg_frontend::statement::serialize_plain(&raw), Vec::new())
-        } else {
+        let (title, stmt_lines) = {
             let mut raw: Vec<(String, Option<LineKey>, LineMeta)> = dot.lines.into_iter().enumerate()
                 .map(|(i, l)| (l, dot.keys.get(i).copied().flatten(), dot.metas.get(i).cloned().unwrap_or_default()))
                 .collect();
@@ -6577,32 +6573,9 @@ fn finalize_dots_and_render_arrows(
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
             r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text="{title}"{rv} data-underline="none">{label}</text>"#));
     }
-    // A function with no displayed bindings may still pass a
-    // call result to another operation. Give that producer its own
-    // call mark. The location is the compiler call, not a match
-    // against neighbouring source text or a name on another row.
+    // Additional V2 marks use the same row centres as the column dots.
     if v2 {
         rctx.v2_rows=rs.display.iter().map(|(source,svg)|(source.0,(svg_rows.panel_line(*svg).0,get_y_axis_pos(svg.0)+5))).collect();
-        let mut slots=BTreeMap::new();
-        let start=right+14;
-        for body in bodies{
-            if drawn_bodies.contains(&body.function.body.index){continue}
-            let id=body.function.body.index.as_u32();
-            let mut seen=BTreeSet::new();
-            for t in &body.model.transfers{
-                let Some(call)=t.producer.filter(|_|t.how=="argument" && t.proof.producer.is_none()) else{continue};
-                if !seen.insert(call) || !body.model.calls.get(&call).is_some_and(|c|!c.is_macro){continue}
-                let Some(&SvgRow(row))=rs.display.get(&ModelRow(t.row)) else{continue};
-                let x=slots.entry(row).or_insert(start);
-                let y=get_y_axis_pos(row)+5;
-                let rv=Rv::new(rv_attrs::FN).event("result").var(&body.model.calls[&call].name).row(row).identity(&call_key(id,call)).attrs();
-                ensure_owner_entry(output,-1);
-                output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
-                    r#"<text x="{x}" y="{y}" class="functionLogo tooltip-trigger fn-trigger" data-tooltip-text=""{rv} data-underline="none">f</text>"#));
-                *x+=28;
-                right=right.max(*x);
-            }
-        }
     }
     (bottom.max(painted.ceil() as i64), right)
 }

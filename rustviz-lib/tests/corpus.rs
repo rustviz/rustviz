@@ -52677,16 +52677,7 @@ fn vec_element_transfers_follow_mir() {
         let tips = timeline_tooltips(&svg);
         for (src, dst) in transfers {
             let arrow = format!("Move from {src} to {dst}");
-            if *src == "call_s" {
-                // D39: retired; the move into cv is in code that never runs
-                // (after a closure call that never returns), so it is no
-                // runtime transfer (D46.2) and single draws no arrow for it;
-                // call_s's L8 dot says the call never returns and its
-                // timeline ends there (lf2/K67; the unwind drop is D41's).
-                assert!(!tips.iter().any(|t| t.contains(&arrow)), "{case}: {arrow}");
-                assert!(tooltip_lines(&svg).iter().any(|lines| lines.iter().any(|t| t.contains("This closure call never returns"))
-                    && lines.iter().any(|t| t.contains("call_s's timeline ends here"))));
-            } else if case.contains("1744_") {
+            if case.contains("1744_") {
                 // Single doesn't separate the inner vector: the arrow goes to v, s2's dot says it is
                 // moved into the `vec!` array, and v's dot receives that value as element 0.
                 assert!(tips.iter().any(|t| *t == arrow), "{case}: {arrow}");
@@ -52744,15 +52735,13 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
         // D39: retired; contract fact CENSUS.STORE is stated in other words; contract fact MOVE.R1 is stated in other words (single renderer)
         &[retired("the transfer never runs"), retired("If the closure call panics and unwinding reaches call_s, call_s's resource is dropped.")],
         &["If the closure call unwinds,"]);
-    // (cx-rv3-lf2, D39 migrate: single mode ends call_s's line at the call
-    // that never returns, K67; the normal exit's "never runs" is stated
-    // there, for all the code after the call, not on a dot at the closing
-    // brace past the line's end.)
-    check_review_tip(&svg, "call_s@L8:dot:", &["the code after the call never runs"], &["goes out of scope", "If it panics"]);
-    assert!(rv_elements_by_id(&svg, "call_s@L12").is_empty(), "a mark past the call that never returns");
+    // Borrow checking also follows the normal successor, which
+    // consumes call_s. Keep the two effects on different paths.
+    check_review_tip(&svg, "call_s@L8:dot:", &["Move from call_s to vec!"], &["never runs", "If it panics"]);
+    check_review_tip(&svg, "call_s@L12:dot:", &["its value was moved to cv at L8"], &[]);
     // (cx-rv3-mf8, D41: single mode's unwind sentence is an option.)
     let with = mf8_with_unwind_notes("rv3_issues/1779_vec_macro_loop_and_closure_elements");
-    check_review_tip(&with, "call_s@L8:dot:", &["the code after the call never runs", "If it panics, call_s's resource is dropped as the panic unwinds"], &[]);
+    check_review_tip(&with, "call_s@L8:dot:", &["Move from call_s to vec!", "If this operation unwinds and cleanup completes, the value held in call_s is dropped here"], &["never runs"]);
 }
 
 #[test]
@@ -52774,8 +52763,11 @@ fn vec_closure_cleanup_1779_abort_does_not_unwind() {
     let body = fact_body(rv.facts().unwrap(), "abort_element");
     // The aborting Fn::call is bb5[7] in borrowck MIR. The earlier
     // formatting/allocation calls can unwind before that call is reached.
-    assert!(row_facts(body, 20).iter().filter(|e| e["occurrence"]["exit"] == serde_json::json!([5, 7]))
-        .all(|e| e["drop_route"] != "unwind"));
+    // Rustc gives the closure call a cleanup edge despite abort
+    // in the callee. Require that static edge, and keep the prohibition
+    // below on claiming an actual runtime cleanup.
+    assert!(row_facts(body, 20).iter().any(|e| e["occurrence"]["exit"] == serde_json::json!([5, 7])
+        && e["path"] == "after_abort" && e["drop_route"] == "unwind"));
     check_review_tip(&rv.timeline_panel_string(), "after_abort@L20:dot:move",
         // D39: retired; contract fact MOVE.R1 is stated in other words (single renderer)
         &[retired("the transfer never runs")], &["after_abort's resource is dropped", "unwinding reaches after_abort"]);
@@ -52791,7 +52783,9 @@ fn vec_closure_cleanup_1779_only_the_selected_branch_runs() {
         assert!(row_facts(body, line).iter().any(|e|
             e["ev"] == "Drop" && e["path"] == "after_branch" && e["drop_route"] == "unwind" && e["how"] == "drops"));
     }
-    assert!(row_facts(body, 34).iter().all(|e| e["drop_route"] != "unwind"));
+    // c() also has an unwind successor after either call returns.
+    assert!(row_facts(body, 34).iter().any(|e| e["ev"] == "Drop" && e["path"] == "after_branch"
+        && e["drop_route"] == "unwind" && e["how"] == "drops"));
 }
 
 #[test]
@@ -52942,18 +52936,13 @@ fn review_vec_staging_and_reachability() {
     assert!(tooltip_of_id(&svg, "s@L32:dot:move").unwrap().contains("Move from s to vec!"));
     assert!(tooltip_of_id(&svg, "s@L37:dot:move").unwrap().contains("s's resource is moved to vec!"));
     let staged = tooltip_of_id(&svg, "x@L42:dot:duplicate").unwrap();
-    // (D39/D57: migrated from the old wording, "the transfer never runs" and
-    // "x's value is copied" twice: the first copy runs, the second is
-    // checked only, D46.2.)
+    // Both copies occur on the normal route in the caller.
     assert!(staged.contains("At L42:C18: Copy from x to vec!")
-        && staged.contains("At L42:C55: x would be copied to vec! here, but this code never runs"), "{staged}");
-    assert!(!staged.starts_with("Rust checks"), "only the second copy is unreachable");
+        && staged.contains("At L42:C55: Copy from x to vec!"), "{staged}");
+    assert!(!staged.contains("never runs"));
     let svg = run_with_local_backend("rv3_issues/1779_vec_macro_loop_and_closure_elements").timeline_panel_string();
-    // (D39: migrated. cv never gets a value, so rv3 draws no column for it
-    // (its only marks would be in code that never runs); both facts are on
-    // call_s's mark at the closure call, where the run stops.)
-    let call = tooltip_of_id(&svg, "call_s@L8:dot:").unwrap();
-    assert!(call.contains("cv is never initialized") && call.contains("the code after the call never runs"), "{call}");
+    check_review_tip(&svg, "cv@L8:dot:", &["cv acquires ownership", "from call_s to element 2 of cv"], &["never initialized"]);
+    check_review_tip(&svg, "cv@L11:dot:", &["borrowed by len"], &[]);
     let svg = run_with_local_backend("known_bugs/1682_mixed_vec_elements").timeline_panel_string();
     let first = tooltip_of_id(&svg, "first@L41:dot:").unwrap();
     // (D39/D57: migrated to lfL K5's words; "becomes a vector element"
@@ -71188,14 +71177,16 @@ fn gd2_distinct_calls_on_a_row_keep_their_arrows() {
     assert_eq!(arrows.len(), 3, "{arrows:?}");
 }
 
-/// gd2: `vec![x, (|| -> i32 { panic!("stop") })(), x]` never gets past the
-/// closure call (its MIR has no return), so nothing is stored in v and
-/// `consume(v)` never runs: no transfer arrow for either.
+/// A closure body containing panic! still has a String or i32
+/// return type here. Rustc checks the caller's normal successor.
 #[test]
-fn gd2_never_returning_closure_call_ends_the_runtime_path() {
+fn gd2_closure_with_a_return_edge_preserves_checked_transfers() {
     let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
-    assert!(rv_elements(&svg, "x>v@L42:arrow:").is_empty());
-    assert!(rv_elements(&svg, "v>consume@L43:arrow:").is_empty());
+    assert_eq!(rv_elements(&svg, "x>v@L42:arrow:").len(), 2);
+    for line in [38, 43] {
+        assert_eq!(rv_elements(&svg, &format!("v>consume@L{line}:arrow:")).len(), 1);
+        check_review_tip(&svg, &format!("v@L{line}:dot:move"), &["is moved to consume"], &[]);
+    }
 }
 
 /// gd2 (D23, Book c13_01): calling a closure borrows it for the call; the
@@ -72912,32 +72903,28 @@ fn cn2w3_a_stroke_after_a_join_says_why_the_place_may_be_empty() {
         &["The borrow checker can't prove that w holds a value here", "hasn't been assigned on every path"]);
 }
 
-/// cx-rv3-lf2 (K67): a call of a local closure whose MIR has no return
-/// (its body panics, loops or exits) ends every lane at the call row. MIR
-/// still gives the call a return edge, and the borrow checker checks the
-/// code after it (E0382 there), but none of it runs: no `drop(s)`, no `?`
-/// early return, no `v` (rustc probes in cx-rv3-lf2.artifacts/probes/rustc:
-/// a Drop-printing run prints only the panic and the unwind's `drop s`).
-/// intR2 drew strokes, joins, scope ends and a `?` exit past the calls.
-/// The drop on unwind stays under `RV_UNWIND_NOTES` (D41).
+/// K67. Runtime probes see a panic before the join. The caller's MIR
+/// still checks the join, return, moves and borrows on normal edges.
+/// Inserting a read of v after drop(v) is E0382.
 #[test]
-fn lf2_lanes_end_at_a_closure_call_that_never_returns() {
+fn lf2_static_lanes_continue_on_checked_closure_return_edges() {
     let svg = run_with_local_backend("lf2_closure_never_returns").timeline_panel_string();
-    let ends = ["never returns: no path through the closure's body returns, so the code after the call never runs"];
-    check_review_tip(&svg, "s@L11:dot:", &ends, &["goes out of scope", "is dropped", "unwinds", "If it panics"]);
-    for gone in ["s@L11-", "s@L14", "s@L16", "flag@L11-", "a@L12", "b@L12", "v@L12", "owner@L20-", "owner@L21", "owner@L23", "stop@L20-", "stop@L23", "x@L26-", "x@L28"] {
-        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: drawn past a call that never returns");
+    for (id,text) in [
+        ("a@L9:dot:", "This borrow ends when a returns"),
+        ("b@L11:dot:", "This borrow ends when b returns"),
+        ("v@L12:dot:", "v acquires ownership"),
+        ("s@L14:dot:", "moved into drop"),
+        ("stop@L20:dot:", "borrowed by the call stop()"),
+        ("owner@L21:dot:", "moved into drop"),
+        ("x@L26:dot:", "Move from x to vec!"),
+        ("v@L26:dot:", "v acquires ownership"),
+    ] {
+        check_review_tip(&svg,id,&[text],&["never initialized", "never returns", "never runs"]);
     }
-    check_review_tip(&svg, "a@L9:dot:", &["would receive the value returned by a here, but the call never returns"],
-        &["no longer immutably borrowed", "This borrow ends when a returns"]);
-    check_review_tip(&svg, "owner@L20:dot:", &["The call stop() never returns"], &["early-return path", "is dropped", "val"]);
-    check_review_tip(&svg, "x@L26:dot:", &["x would be moved to vec! here, but this code never runs", "v is never initialized"], &["Move from x"]);
     let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
-    for gone in ["flag@L32-", "after_branch@L32-", "a@L33", "b@L33", "c@L32-", "c@L34", "_v@L"] {
-        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: drawn past a call that never returns");
-    }
-    check_review_tip(&svg, "c@L32:dot:", &["The call b() never returns"], &["goes out of scope"]);
-    check_review_tip(&svg, "last@L15:dot:", &["last would be moved to vec! here, but this code never runs"], &["If it panics"]);
+    check_review_tip(&svg, "c@L34:dot:", &["c() receives a shared reference to c"], &["never returns"]);
+    check_review_tip(&svg, "last@L15:dot:", &["Move from last to vec!"], &["If it panics"]);
+    check_review_tip(&svg, "_v@L35:dot:", &["_v acquires ownership"], &[]);
 }
 
 /// cx-rv3-lf2: a closure's type is named by where the student wrote it,
@@ -80892,9 +80879,8 @@ fn sp1_closure_captures_are_the_closures() {
 
 // sp1 F6 (C1143, C2185, C1126): a statement whose subject has no column of
 // its own goes on its own call's mark, by MIR, never on the row's first
-// column. `b()` never returns (`_5 = <{closure} as Fn<()>>::call(move _9,
-// ..)` at L11): what v would receive goes on b's own column (the closure
-// called, `callable_place`), not on flag's dot.
+// column. b's normal result goes on the transfer from b to v. Its
+// call borrows b, while flag only selects the arm.
 // q is `// rustviz: skip` (`_27 = &mut _2`, `String::push(move _27, ..)`):
 // the end of its borrow goes on push's mark, not on n's stroke. b takes a
 // field of the `if`'s temporary (`_6 = copy (_7.0)`, `drop(_7)`): the
@@ -80902,8 +80888,9 @@ fn sp1_closure_captures_are_the_closures() {
 #[test]
 fn sp1_columnless_statements_are_on_their_own_mark() {
     let svg = run_with_local_backend("lf2_closure_never_returns").timeline_panel_string();
-    forbid_on(&svg, "flag@L11", &["The value being prepared for v would receive the value returned by b"]);
-    check_review_tip(&svg, "b@L11:dot", &["The value being prepared for v would receive the value returned by b here, but the call never returns"], &[]);
+    forbid_on(&svg, "flag@L11", &["returned by b", "borrowed by the call b()"]);
+    check_review_tip(&svg, "b@L11:dot", &["borrowed by the call b()"], &["never returns"]);
+    check_review_tip(&svg, "b>v@L11:arrow:", &["resource returned by b"], &[]);
     let svg = run_with_local_backend("skipped_var_uncoloured_1313").timeline_panel_string();
     forbid_on(&svg, "n@", &["the mutable borrow of q that push took ends"]);
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("The mutable borrow of q that push took ends when push returns")),

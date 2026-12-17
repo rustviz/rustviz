@@ -509,7 +509,7 @@ fn previously_exposed(
         if sites.iter().any(|loc| loc.block == point.block && loc.statement_index < point.statement_index) {
             return true;
         }
-        work.extend(body.basic_blocks.predecessors()[point.block].iter().copied()
+        work.extend(crate::facts::graph::incoming(body, point.block).iter().copied()
             .filter(|bb| runs.contains(bb) && real_successor_blocks(body, *bb).contains(&point.block))
             .map(|bb| body.terminator_loc(bb)));
     }
@@ -578,7 +578,7 @@ pub(super) fn reaching_issue<'tcx>(
                 _ => return None,
             }
         }
-        let mut predecessors = body.basic_blocks.predecessors()[at.block].iter().copied()
+        let mut predecessors = crate::facts::graph::incoming(body, at.block).iter().copied()
             .filter(|&bb| runs.contains(&bb) && real_successor_blocks(body, bb).contains(&at.block));
         let prev = predecessors.next()?;
         if predecessors.next().is_some() { return None; }

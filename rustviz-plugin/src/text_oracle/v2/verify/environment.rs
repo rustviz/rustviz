@@ -19,10 +19,7 @@ fn captured_name<'tcx>(tcx: TyCtxt<'tcx>, cap: &ty::CapturedPlace<'tcx>) -> Opti
                     }
                     _ => return None,
                 };
-                if name.starts_with('*') {
-                    name = format!("({name})")
-                }
-                name = format!("{name}.{field}")
+                name = format!("{}.{field}", name.trim_start_matches('*'))
             }
             _ => return None,
         }
@@ -87,6 +84,51 @@ impl<'tcx> Compiler<'_, 'tcx> {
         ))
     }
 
+    // One definition, one path to its first use, one occurrence of the
+    // complete value in a source-level function argument. No ABI tuple.
+    pub(super) fn passed_value(&self, at: Location, p: Place<'tcx>) -> Option<Passed> {
+        let end = self.consumer(at, p)?;
+        let TerminatorKind::Call { args, func, .. } = self.term(end)? else { return None };
+        if self.mir.source_info(end).span.from_expansion() { return None; }
+        let i = args.iter().position(|a| matches!(a.node,Operand::Move(q) if q==p))?;
+        let Destination::Call{at,argument,callee,..}=self.call_input(end,func,i)? else {return None};
+        Some(Passed{at,argument,callee})
+    }
+
+    // Name an owning anonymous argument at the call that receives it.
+    // The inner call creating a field and the outer result have different
+    // witnesses. Neither alone describes this argument.
+    pub(super) fn constructed_inputs(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){
+        for &build in &self.reachable {
+            let Some((slot,Rvalue::Aggregate(k,fields)))=self.assignment(build) else{continue};
+            let AggregateKind::Adt(def,tag,_,_,None)=**k else{continue};
+            let adt=self.tcx.adt_def(def);
+            let v=adt.variant(tag);
+            let t=self.tcx.erase_and_anonymize_regions(slot.ty(self.mir,self.tcx).ty);
+            if adt.is_union() || v.fields.len()!=fields.len() || self.mir[build.block].is_cleanup ||
+                self.mir.source_info(build).span.from_expansion() ||
+                !(t.needs_drop(self.tcx,self.mir.typing_env(self.tcx)) ||
+                  v.fields.iter().any(|f|matches!(*t.kind(),ty::Adt(_,args) if f.ty(self.tcx,args).is_ref()))) {continue}
+            let Some(passed)=self.passed_value(build,*slot) else{continue};
+            let Some(at)=self.consumer(build,*slot) else{continue};
+            let span=self.mir.source_info(at).span;
+            if span.is_dummy() || !self.reachable.contains(&at) {continue}
+            let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
+                "fn","argument",passed.callee.clone()) else{continue};
+            let mut domain=w.base.clone();
+            domain.mark=MarkRef::Operand(at);
+            domain.witness=MarkWitness::Point(Cut::At(at));
+            let arm=self.branch(at);
+            let fact=Fact::Constructed{passed,slot:PlaceId::new(self.tcx,*slot),adt:self.tcx.item_name(def).to_string(),
+                tag:tag.index(),variant:v.name.to_string(),fields:fields.len(),tuple:v.ctor.is_some()};
+            let evidence=format!("{build:?} {} → {at:?} {}",self.raw.mir.steps[&loc(build)].stmt,
+                self.raw.mir.steps[&loc(at)].stmt);
+            out.push(Proven{execution:Default::default(),node,domain,fact,evidence,order:(0,0,0),
+                arm,cue:arm.and_then(|(x,y)|self.cue(x,y)),route:vec![build,at],context:vec![Cut::At(at)],
+                both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None});
+        }
+    }
+
     fn captured_ref(&self, at: Location, loan: &Loan) -> Option<(BorrowUse, Location)> {
         let (temp, Rvalue::Ref(_, _, src)) = self.assignment(at)? else {
             return None;
@@ -142,6 +184,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 aggregate,
                 field,
                 kind,
+                passed: self.passed_value(aggregate,*dest),
                 closure,
             },
             aggregate,
@@ -179,6 +222,43 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     self.raw.mir.steps[&loc(aggregate)].stmt
                 ));
                 *usage = Some(how);
+            }
+        }
+    }
+    // A by-value invocation may destroy the closure argument. The
+    // hidden ABI parameter is not a source name, but its owned fields
+    // are captures. Replay the drop of each field with destructor glue.
+    pub(super) fn capture_drops(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){
+        if !self.raw.mir.closure_body{return}
+        let env=Local::from_usize(1);
+        let ty::Closure(id,args)=*self.mir.local_decls[env].ty.kind() else{return};
+        if id!=self.mir.source.def_id(){return}
+        let owner=self.tcx.local_parent(id.expect_local());
+        let upper=&crate::portable::get_body_with_borrowck_facts(self.tcx,owner).body;
+        let mut replay=None;
+        for &at in &self.reachable{
+            let Some(TerminatorKind::Drop{place,replace:false,..})=self.term(at) else{continue};
+            if place.as_local()!=Some(env) || self.mir[at.block].is_cleanup{continue}
+            let span=self.mir.source_info(at).span.source_callsite();
+            if span.is_dummy(){continue}
+            let Some(rt)=replay.get_or_insert_with(||runtime::Replay::new(self)).as_ref() else{return};
+            for (field,ty) in args.as_closure().upvar_tys().iter().enumerate(){
+                if !ty.needs_drop(self.tcx,self.mir.typing_env(self.tcx)){continue}
+                let q=place.project_deeper(&[ProjectionElem::Field(rustc_abi::FieldIdx::from_usize(field),ty)],self.tcx);
+                let Some((_,name,_,ty::UpvarCapture::ByValue,_))=self.environment(q) else{continue};
+                let Some(capture)=upper.local_decls.indices().find_map(|col|self.capture_column(owner,col,q,field)) else{continue};
+                let target=PlaceId::new(self.tcx,q);
+                if out.iter().any(|p|p.delivery()==Some(at) && matches!(p.fact(),Fact::Drop{place,..} if place.id==target)){continue}
+                let Some((fact,evidence))=rt.drop_at(self,at,&target,false,None) else{continue};
+                let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
+                    "dot","capture_drop",name) else{continue};
+                let mut domain=w.base.clone();
+                domain.mark=MarkRef::Operand(at);
+                domain.witness=MarkWitness::Point(Cut::At(at));
+                let arm=self.branch(at);
+                out.push(Proven{execution:Default::default(),node,domain,fact,evidence,order:(4,1,field),
+                    arm,cue:arm.and_then(|(x,y)|self.cue(x,y)),route:vec![at],context:vec![Cut::At(at)],
+                    both:None,expansion:None,capture:Some(capture),departure:None,last_read:None,approach:None,contrast:None});
             }
         }
     }
@@ -238,6 +318,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 closure: Some((field, name)),
             };
             out.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 fact,
@@ -248,6 +329,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route: vec![at],
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

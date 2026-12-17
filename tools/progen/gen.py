@@ -19,6 +19,8 @@ import re
 # ─── Helper items (included when the body names them) ─────────────────
 
 HELPERS = [
+    ("Message", "enum Message { Text(String), Pair(String, String) }"),
+    ("Tree", "enum Tree { Leaf(String), Link(Box<Tree>) }"),
     ("Holder", "struct Holder<'a> {\n    r: &'a String,\n    n: i32,\n}"),
     ("Pair", "struct Pair {\n    a: String,\n    b: String,\n}"),
     ("get_a", "impl Pair {\n    fn get_a(&self) -> &String {\n        &self.a\n    }\n}"),
@@ -622,6 +624,7 @@ class Gen:
             (self.t_drop, 1), (self.t_shadow, 1), (self.t_let_underscore, 1), (self.t_swap, 1),
         ]
         if nested:
+            ts += [(self.t_variant_owner, 3), (self.t_recursive_owner, 3), (self.t_container_loan, 3)]
             ts += [(self.t_if, 4), (self.t_match, 4), (self.t_if_let, 3), (self.t_let_else, 2),
                    (self.t_let_chain, 2), (self.t_labeled_block, 1), (self.t_loop, 3), (self.t_block, 1),
                    (self.t_let_branchy, 3), (self.t_let_deferred, 1)]
@@ -634,6 +637,76 @@ class Gen:
         if self.depth > 0:
             ts.append((self.t_return, 1))
         return ts
+
+    def t_variant_owner(self):
+        """Move, borrow or retain a payload under an outer control path.
+        A block owns the generated slots so loop iterations start fresh.
+        The tag test can read an existing value from the surrounding program.
+        """
+        rng = self.rng
+        slot = self.fresh("packet")
+        part = self.fresh("item")
+        flag = self.cond()
+        guard = "" if rng.random() < .5 else " if !%s.is_empty()" % part
+        ref = rng.choice(["ref ", ""])
+        use = 'println!("{}", %s)' % part if ref else "drop(%s)" % part
+        boxed = rng.choice([True, False])
+        initial = "if %s { Message::Text(make()) } else { Message::Pair(make(), make()) }" % flag
+        tags = ["user_enum", "move_some_arms"]
+        if boxed:
+            tags.append("boxed_enum")
+            initial = "Box::new(%s)" % initial
+        return Stmt(tags, [
+            (0, "{"),
+            (1, "let %s = %s;" % (slot, initial)),
+            (1, "match %s%s {" % ("*" if boxed else "", slot)),
+            (2, "Message::Text(%s)%s => drop(%s)," % (part, guard, part)),
+            (2, "Message::Pair(%s%s, _) => %s," % (ref, part, use)),
+            (2, "_ => (),"),
+            (1, "}"),
+            (0, "}"),
+        ])
+
+    def t_recursive_owner(self):
+        """Move through Box, including a case where the other arm keeps it."""
+        slot = self.fresh("tree")
+        inner = self.fresh("branch")
+        flag = self.cond()
+        child = "Tree::Leaf(make())"
+        for _ in range(self.rng.randint(1, 3)):
+            child = "Tree::Link(Box::new(%s))" % child
+        keep = self.rng.choice([True, False])
+        return Stmt(["recursive_enum", "boxed_enum", "move_some_arms"], [
+            (0, "{"),
+            (1, "let %s = if %s { %s } else { Tree::Leaf(make()) };" % (slot, flag, child)),
+            (1, "match %s {" % slot),
+            (2, "Tree::Link(%s) => drop(*%s)," % (inner, inner)),
+            (2, 'Tree::Leaf(ref s) => println!("{}", s),' if keep else "Tree::Leaf(s) => drop(s),"),
+            (1, "}"),
+            (0, "}"),
+        ])
+
+    def t_container_loan(self):
+        """A stale container can still be dropped after referent mutation.
+        Mix a direct reference, an enum field and an aggregate element.
+        """
+        a, b, refs = (self.fresh(n) for n in ("left", "right", "links"))
+        expr, read = self.rng.choice([
+            ("vec![&{a}, &{b}]", "{r}[0]"),
+            ("[&{a}, &{b}]", "{r}[1]"),
+            ("(Some(&{a}), &{b})", "{r}.0.unwrap()"),
+            ("Some(vec![&{a}, &{b}])", "{r}.as_ref().unwrap()[0]"),
+        ])
+        return Stmt("container_loan", [
+            (0, "{"),
+            (1, "let %s = make();" % a),
+            (1, "let mut %s = make();" % b),
+            (1, "let %s = %s;" % (refs, expr.format(a=a, b=b))),
+            (1, 'println!("{}", %s);' % read.format(r=refs)),
+            (1, "%s.push('!');" % b),
+            (1, 'println!("{}", %s);' % a),
+            (0, "}"),
+        ])
 
     def t_let_owned(self, ty=None):
         rng = self.rng

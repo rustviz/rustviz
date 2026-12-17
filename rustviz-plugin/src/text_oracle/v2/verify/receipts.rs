@@ -659,6 +659,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 .collect::<Vec<_>>()
                 .join(" → ");
             out.push(Proven {
+                execution:Default::default(),
                 node,
                 domain,
                 fact,
@@ -669,6 +670,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 route,
                 context: vec![Cut::At(at)],
                 both: None,
+                expansion: None,
                 capture: None,
                 departure: None,
                 last_read: None,

@@ -7,6 +7,7 @@ use std::fmt::Write;
 #[derive(Default)]
 pub(super) struct Audit {
     pub records: Vec<Value>,
+    pub internal: Vec<Value>,
     pub gaps: Vec<Value>,
     pub unproved: Vec<Value>,
     pub errors: Vec<String>,
@@ -20,8 +21,8 @@ struct Print {
 }
 
 impl Print {
-    fn append(&mut self, proof: &verify::Proven, id: usize) -> ([usize; 2], [usize; 2]) {
-        let (e, b) = templates::render(proof);
+    fn append(&mut self, proof: &verify::Proven, id: usize, under_arm:bool) -> ([usize; 2], [usize; 2]) {
+        let (e, b) = templates::sentence(proof,under_arm);
         if !self.ids.is_empty() {
             self.ids.push(' ');
             self.explain.push(' ');
@@ -60,6 +61,8 @@ pub(super) fn emit<'tcx>(
     facts: &CrateFacts,
     log: &mut Audit,
     rows: &marks::Rows,
+    columns: &marks::Columns,
+    tokens: &marks::FunctionTokens,
 ) -> Result<String, &'static str> {
     let first = log.records.len();
     let doc = Document::parse(xml).map_err(|_| "invalid layout XML")?;
@@ -121,7 +124,7 @@ pub(super) fn emit<'tcx>(
             }
             let len = plan.requests.len();
             plan.tagged(i, *n);
-            plan.ask(i, *n);
+            plan.ask(i,*n);
             if plan.requests.len() > len {
                 planned.insert(i);
             }
@@ -129,7 +132,19 @@ pub(super) fn emit<'tcx>(
     }
     let mut proofs = vec![];
     let mut extra = marks::Extra::new(rows, nodes.len(), panel);
-    for p in plans.into_values() {
+    if extra.timeline{
+        for (index,n) in nodes.iter().enumerate(){
+            if n.attribute("data-rv-kind")!=Some("dot") ||
+                !n.attribute("data-rv-event").is_some_and(|e|e.split('+').any(|x|x.ends_with("go_out_of_scope"))){continue}
+            let Some((body,places))=n.attribute("data-hash").and_then(|x|x.parse().ok()).and_then(|h|columns.get(&h)) else{continue};
+            let Some(line)=n.attribute("data-rv-line").and_then(|x|x.parse().ok()) else{continue};
+            for p in places{
+                extra.exits.insert((*body,p.clone(),line),index);
+            }
+        }
+    }
+    for mut p in plans.into_values() {
+        p.producers(&mut extra);
         let answers = verify::prove(
             tcx,
             p.facts.def_id.expect_local(),
@@ -163,7 +178,9 @@ pub(super) fn emit<'tcx>(
             .collect::<Vec<_>>();
         for f in &facts.bodies {
             let id = f.def_id.expect_local();
-            if visible.contains(&id) {
+            // Keep the proof on the constructor receipt as well as the
+            // parameter's own mark. Even an unpolled future owns its input.
+            if visible.contains(&id) && !tcx.is_coroutine(id.to_def_id()) {
                 continue;
             }
             let Some(w) = plan::detached(f, &visible) else {
@@ -184,6 +201,19 @@ pub(super) fn emit<'tcx>(
             ));
         }
     }
+    // Keep independently verified operand routes for testing C1.
+    // An assertion's generated failure reporter never becomes a caption
+    // or a credit for its successful comparison.
+    proofs.retain(|p|{
+        let report = matches!(p.fact(),Fact::MacroInput{purpose:MacroUse::Failure,..}) ||
+            matches!(p.fact(),Fact::Handoff{delivery} if matches!(delivery.parcel,Some(Parcel::Assertion{failure:true,..})));
+        if report && std::env::var_os("RV3_TOOLTIP_LOG").is_some(){
+            log.internal.push(json!({"fact":p.fact(),"body":p.domain().body.def_index(),"cue":p.cue(),
+                "route":p.route().iter().map(|l|format!("{l:?}")).collect::<Vec<_>>(),
+                "witness":format!("{:?}",p.domain().witness)}));
+        }
+        !report
+    });
     // An arrow takes priority for a transfer. The source dot can
     // still state a separately proved change, e.g. loss of access.
     // A whole and projected dot may carry the same exact end.
@@ -211,6 +241,15 @@ pub(super) fn emit<'tcx>(
     });
     // Prioritize the *mark*, never an individual record ahead of
     // other changes at the same point (including a last read).
+    // The incoming read already carries the approach through a guard.
+    // Its AfterNormal consequence is the same operation and place.
+    let exact_moves:BTreeSet<_>=proofs.iter().filter(|p|
+        matches!(p.fact(),Fact::PartTaken{..}) &&
+        matches!(p.domain().witness,MarkWitness::Point(Cut::At(_))))
+        .map(|p|(p.node(),p.key())).collect();
+    proofs.retain(|p|!matches!(p.fact(),Fact::PartTaken{..}) ||
+        !matches!(p.domain().witness,MarkWitness::Point(Cut::AfterNormal(_))) ||
+        !exact_moves.contains(&(p.node(),p.key())));
     let loop_marks: BTreeSet<_> = proofs
         .iter()
         .filter(|p| {
@@ -227,6 +266,9 @@ pub(super) fn emit<'tcx>(
     proofs.sort_by_key(|p| {
         (
             p.capture().is_some(),
+            // State ownership at future creation before discussing
+            // operations conditional on later polls.
+            p.execution.poll.is_some(),
             // Keep the loop-setup proof when the same occurrence
             // was also proved as a generic into_iter call. It carries
             // the exact argument slot through deduplication.
@@ -236,18 +278,6 @@ pub(super) fn emit<'tcx>(
             p.order(),
         )
     });
-    if extra.timeline && proofs.iter().any(|p| p.capture().is_some()) {
-        let ids = bodies
-            .iter()
-            .map(|b| {
-                (
-                    b.function.body.index.as_u32(),
-                    b.function.body.expect_local(),
-                )
-            })
-            .collect();
-        verify::inline::separate_frames(tcx, &ids, &mut proofs, &mut extra);
-    }
     let direct: BTreeSet<_> = proofs
         .iter()
         .filter(|p| matches!(p.fact(), Fact::End { link: None, .. }))
@@ -272,8 +302,8 @@ pub(super) fn emit<'tcx>(
         }
         reserved.insert(p.key())
     });
-    let expanded = if !extra.empty() {
-        Some(extra.layout(xml, &doc, &mut proofs)?)
+    let expanded = if extra.timeline {
+        Some(extra.layout(xml, &doc, &mut proofs, columns, tcx, facts,tokens)?)
     } else {
         None
     };
@@ -289,32 +319,124 @@ pub(super) fn emit<'tcx>(
     } else {
         nodes
     };
+    proofs.retain(|p| {
+        if p.node()!=usize::MAX{return true}
+        log.gaps.push(json!({"panel":panel,"reason":"no related visible surface","body":p.domain().body.def_index(),
+            "evidence":p.key(),"fact":p.fact(),"route":format!("{:?}",p.route()),"words":templates::render(p).0}));
+        false
+    });
+    if panel=="timeline"{
+        let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
+        verify::common_scope_ends(tcx,&ids,&mut proofs);
+        verify::consequences::order_dots(&mut proofs);
+    }
+    // The move consequence already names the source and effect.
+    // Merge an otherwise identical source-only move on this same
+    // dot. Never absorb an arrow, another visit or a named recipient.
+    let consumed:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Consumed{source,..}=p.fact() else{return None};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return None};
+        Some((p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    }).collect();
+    proofs.retain(|p|{
+        let Fact::Move{source,to:Destination::Unspecified,..}=p.fact() else{return true};
+        let MarkWitness::Point(Cut::At(a))=p.domain().witness else{return true};
+        !consumed.contains(&(p.domain().body.def_index(),p.node(),a,source.id.clone()))
+    });
+    // Layout may merge a newly proved parameter move with an existing
+    // later event. Order the merged poll marks by MIR reverse postorder
+    // within the frame, preserving ties and the earlier receipt.
+    if proofs.iter().any(|p|p.execution.poll.is_some()){
+        proofs.sort_by_key(|p|p.execution.poll.as_ref().map(|_|(p.domain().body.def_index(),p.node(),p.execution.order)));
+    }
+    // Each or-pattern handoff already states what arrived in the
+    // binding. Match the exact definition, alternative and physical dot.
+    let alternative_receipts:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Handoff{delivery}=p.fact() else{return None};
+        let Recipient::Binding{dest,..}=&delivery.destination else{return None};
+        let MarkWitness::Point(Cut::At(at))=p.domain().witness else{return None};
+        (delivery.or_pattern.is_some() && !delivery.source_side &&
+            delivery.read==at && p.execution.poll.is_none() &&
+            templates::render(p).0.split_whitespace().count()<=25 &&
+            templates::render(p).1.split_whitespace().count()<=25)
+            .then_some((p.node(),p.domain().body.def_index(),at,dest.id.clone()))
+    }).collect();
+    proofs.retain(|p|{
+        let Fact::Store{dest,..}=p.fact() else{return true};
+        let MarkWitness::Point(Cut::At(at))=p.domain().witness else{return true};
+        !alternative_receipts.contains(&(p.node(),p.domain().body.def_index(),at,dest.id.clone()))
+    });
+    verify::lifetimes::expand(&mut proofs);
     let mut claimed = BTreeSet::new();
     let mut occupied = BTreeMap::new();
     let mut expected = BTreeMap::<usize, Print>::new();
+    // A coroutine body may explain a future only after a separate
+    // direct call receipt proves its exact creation and destination.
+    let creations:BTreeSet<_>=proofs.iter().filter_map(|p|{
+        let Fact::Result{dest,via:ResultPath::Whole,..}=p.fact() else{return None};
+        let [at]=p.route() else{return None};
+        Some((p.domain().body.def_index(),(at.block.as_u32(),at.statement_index as u32),dest.id.clone()))
+    }).collect();
     for p in proofs {
+        let surface_body=if let Fact::Drop{decision:DropDecision::Inside{future:Some((caller,create,dest,_)),..},..}=p.fact(){
+            let on_destination=nodes[p.node()].attribute("data-hash").and_then(|s|s.parse().ok())
+                .and_then(|h|columns.get(&h)).is_some_and(|(body,places)|body==caller && places.contains(dest));
+            if !on_destination || !creations.contains(&(*caller,*create,dest.clone())){continue}
+            *caller
+        }else if let Some(c)=p.capture(){
+            // Nested bodies may speak on the same parent column. The
+            // capture proof identifies the *physical* owner, not the
+            // body of the invocation whose operation we describe.
+            if !c.through.is_empty() && !nodes[p.node()].attribute("data-hash")
+                .and_then(|s|s.parse().ok()).and_then(|h|columns.get(&h))
+                .is_some_and(|(body,places)|*body==c.outer && places.contains(&c.column)){continue}
+            c.outer
+        }else{p.domain().body.def_index()};
         // Parent capture and later execution are independent. Never
         // interleave their MIR orders on a single surface.
         if occupied
             .get(&p.node())
-            .is_some_and(|b| *b != p.domain().body.def_index())
+            .is_some_and(|b| *b != surface_body)
             || !claimed.insert(p.key())
         {
             continue;
         }
-        let n = nodes[p.node()];
         let (e, b) = templates::render(&p);
         if e.split_whitespace().count() > 25 || b.split_whitespace().count() > 25 {
             log.gaps
                 .push(json!({"panel":panel,"node":p.node(),"reason":"word limit"}));
             continue;
         }
-        occupied.insert(p.node(), p.domain().body.def_index());
-        let id = log.records.len();
-        let (range, brief) = expected.entry(p.node()).or_default().append(&p, id);
-
-        log.records.push(record(&p, id, n, panel, range, brief));
+        occupied.entry(p.node()).or_insert(surface_body);
         log.printed.push(p);
+    }
+    join_future_receipts(&mut log.printed,first);
+    templates::combine(&mut log.printed[first..]);
+    if panel=="timeline"{
+        let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
+        verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
+    }
+    if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
+    // One arm heading can scope an entire mark. Never infer shared
+    // scope from identical prose, or across an intervening other
+    // path. Compare MIR body, directed edge and the whole certificate.
+    let mut heads=BTreeMap::new();
+    let mut mixed=BTreeSet::new();
+    for (id,p) in log.printed.iter().enumerate().skip(first) {
+        let head=*heads.entry(p.node()).or_insert(id);
+        let a=&log.printed[head];
+        if p.arm().is_none() || a.arm()!=p.arm() || p.cue()!=a.cue()
+            || p.domain().body.def_index()!=a.domain().body.def_index()
+            || p.cue().is_none()
+            || templates::prefix(a)!=templates::prefix(p) || templates::prefix(p).is_none() {
+            mixed.insert(p.node());
+        }
+    }
+    for (id,p) in log.printed.iter().enumerate().skip(first) {
+        let head=heads[&p.node()];
+        let anchor=(id!=head && !mixed.contains(&p.node())).then_some(head);
+        let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
+        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor));
     }
     let mut out = String::with_capacity(xml.len());
     let mut pos = 0;
@@ -349,8 +471,17 @@ pub(super) fn emit<'tcx>(
     let mut granted = vec![];
     let mut offsets = BTreeMap::<_, (usize, usize)>::new();
     for (i, p) in log.printed.iter().enumerate().skip(first) {
-        let (e, b) = templates::render(p);
         let (a, c) = offsets.entry(p.node()).or_default();
+        let anchor=if *a!=0 && p.arm().is_some() && templates::prefix(p).is_some()
+            && p.cue().is_some() {
+            let same=|r:&verify::Proven|r.node()==p.node();
+            let mut all=log.printed[first..].iter().filter(|r|same(r));
+            if all.all(|r|r.domain().body.def_index()==p.domain().body.def_index()
+                && r.arm()==p.arm() && r.cue()==p.cue() && templates::prefix(r)==templates::prefix(p)){
+                log.printed[first..i].iter().position(same).map(|n|first+n)
+            }else{None}
+        }else{None};
+        let (e,b)=templates::sentence(p,anchor.is_some());
         granted.push(record(
             p,
             i,
@@ -358,6 +489,7 @@ pub(super) fn emit<'tcx>(
             panel,
             [*a, *a + e.len()],
             [*c, *c + b.len()],
+            anchor,
         ));
         *a += e.len() + 1;
         *c += b.len() + 1;
@@ -373,17 +505,98 @@ fn record(
     panel: &str,
     range: [usize; 2],
     brief: [usize; 2],
+    anchor:Option<usize>,
 ) -> Value {
     let d = p.domain();
     let label = templates::prefix(p);
-    let (explain, short) = templates::render(p);
-    json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
+    let (explain, short) = templates::sentence(p,anchor.is_some());
+    let start=if anchor.is_some(){0}else{range[0]};
+    let mut row=json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
             "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
             "route":p.route().iter().map(|at|format!("{at:?}")).collect::<Vec<_>>(),
             "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
-            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"cue":p.cue(),"label":label,"qualifier":label.as_ref().map(|s|[range[0],range[0]+s.len()]),
-            "brief_qualifier":label.as_ref().map(|s|[brief[0],brief[0]+s.len()]),"fact":p.fact(),"range":range,"brief_range":brief})
+            "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"expansion":p.expansion,"cue":p.cue(),"label":label,"scope_anchor":anchor,"qualifier":label.as_ref().map(|s|[start,start+s.len()]),
+            "drop_regions":p.execution.drop_regions,"moved_string":p.execution.moved_string,
+            "mutable_owner":p.execution.mutable_owner,
+            "exclusive":p.execution.exclusive,
+            "assignment_order":p.execution.assignment_order,
+            "completion":p.execution.completion.as_ref().map(|q|json!({
+                "fact":q.fact(),"witness":format!("{:?}",q.domain().witness),"body":q.domain().body.def_index(),
+                "evidence":q.evidence()})),
+            "phrase":p.execution.phrase,"brief_qualifier":label.as_ref().map(|s|if anchor.is_some(){[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
+    if !p.execution.drop_suffix.is_empty(){row["drop_suffix"]=json!(p.execution.drop_suffix)}
+    if p.execution.empty_drop{row["empty_drop"]=json!(true)}
+    if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
+    if let Some(input)=&p.execution.supplied {row["supplied"]=json!(input)}
+    if let Some(ty)=p.execution.packed_type {row["packed_type"]=json!(ty)}
+    if let Some(link)=&p.execution.interval{row["interval"]=json!(link)}
+    if let Some(next)=&p.execution.next_call{row["next_call"]=json!(next)}
+    if let Some(input)=&p.execution.static_ref{row["static_ref"]=json!(input)}
+    if let Some(next)=&p.execution.next_move{row["next_move"]=json!(next)}
+    if let Some(call)=&p.execution.consumed_call{row["consumed_call"]=json!(call)}
+    if let Some(loan)=p.execution.shared_target{row["shared_target"]=json!(loan)}
+    if let Some(t)=&p.execution.result_type{row["result_type"]=json!(t)}
+    if p.execution.return_copy {row["return_copy"]=json!(true)}
+    if let Some(owner)=&p.execution.indexed_owner {row["indexed_owner"]=json!(owner)}
+    if let Some(input)=&p.execution.input {row["input"]=json!(input)}
+    if let Some(adj)=&p.execution.adjustment {row["adjustment"]=json!(adj)}
+    if p.execution.element {row["element"]=json!(true)}
+    row
+}
+
+// Typed SVG producers quote attributes with either delimiter. Work on
+// the serialized input because the failing stage may be the XML parser.
+pub(super) fn without_tooltips(xml: &str) -> String {
+    let mut clean = xml.to_owned();
+    for attr in [TEXT, BRIEF, IDS] {
+        for quote in ['"', '\''] {
+            let key = format!(" {attr}={quote}");
+            while let Some(start) = clean.find(&key) {
+                let from = start + key.len();
+                let Some(length) = clean[from..].find(quote) else {break};
+                clean.replace_range(start..from+length+1, "");
+            }
+        }
+    }
+    clean
+}
+
+
+// While polling, the drop belongs to the parameter. At construction
+// the future itself receives that argument. A separate drop record
+// there would count the same destruction twice. Join the condition to
+// the caller's receipt only after both physical marks have survived.
+fn join_future_receipts(printed:&mut Vec<verify::Proven>,first:usize){
+    let mut joins=BTreeMap::new();
+    let lines=&printed[first..];
+    for (i,p) in lines.iter().enumerate(){
+        let Fact::Drop{place,decision:DropDecision::Inside{
+            future:Some((caller,creation,dest,_)),..},..}=p.fact() else{continue};
+        if !lines.iter().any(|q|p.domain().body.def_index()==q.domain().body.def_index() &&
+            q.domain().witness==p.domain().witness && q.execution.poll.is_some() &&
+            matches!(q.fact(),Fact::Drop{place:actual,
+                decision:DropDecision::Runtime{how:Lowering::Whole,cleanup:None,..}|DropDecision::Direct,..}
+                 if actual==place)){continue}
+        let Some((j,_))=lines.iter().enumerate().find(|(_,q)|q.domain().body.def_index()==*caller
+            && q.node()==p.node() && matches!(q.domain().witness,MarkWitness::Point(Cut::AfterNormal(at))
+                if (at.block.as_u32(),at.statement_index as u32)==*creation)
+            && matches!(q.fact(),Fact::Store{dest:x,origin:None,..} if &x.id==dest)
+            && templates::prefix(q).is_none()) else{continue};
+        joins.entry(j).or_insert(i);
+    }
+    if joins.is_empty(){return}
+    let mut lines=printed.drain(first..).map(Some).collect::<Vec<_>>();
+    for (receipt,condition) in joins{
+        let q=lines[condition].take().unwrap();
+        let p=lines[receipt].as_mut().unwrap();
+        p.execution.completion=Some(Box::new(q));
+        let (a,b)=templates::render(p);
+        if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{
+            lines[condition]=p.execution.completion.take().map(|q|*q)
+        }
+    }
+    printed.extend(lines.into_iter().flatten());
 }

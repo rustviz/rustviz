@@ -85,7 +85,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let &[prev] = self.prev.get(&build)?.as_slice() else {
                 return None;
             };
-            if prev == pass || !self.only_return(prev, build) {
+            if prev == pass || !self.normal_step(prev, build) {
                 return None;
             }
             build = prev;

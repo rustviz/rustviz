@@ -39,9 +39,9 @@ pub(super) fn address_reach<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<(
             let (Rvalue::Ref(_, BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(_, place)) = write.1 else { continue };
             if place.is_indirect() { continue; }
             let mut reach = BTreeSet::new();
-            let mut work: Vec<_> = data.terminator().successors().collect();
+            let mut work: Vec<_> = crate::facts::graph::borrow_edges(data.terminator()).collect();
             while let Some(next) = work.pop() {
-                if reach.insert(next) { work.extend(body.basic_blocks[next].terminator().successors()); }
+                if reach.insert(next) { work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[next].terminator())); }
             }
             out.push((tcx.erase_and_anonymize_regions(place), Location { block, statement_index }, reach));
         }

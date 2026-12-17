@@ -1012,7 +1012,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
         // A mutable binding may already contain a different reference.
         if body.local_decls[param].mutability.is_mut() { return None; }
         let mpi = move_data.rev_lookup.find_local(param)?;
-        (flow.state(&[loc], false, mpi).word() == "own")
+        (flow.state(&[loc], false, mpi).history() == Init::Own)
             .then(|| EndPlace::new(tcx, Place::from(param), cx.names.locals[&param].clone()))
     });
     let mut places = BTreeSet::new();
@@ -1167,7 +1167,7 @@ pub(super) fn compute_end_provenance<'a, 'bwf, 'tcx>(
         // still exists and its assignment came from this same iterator.
         if only.is_none() && places.iter().any(|p| p.name == "<iterator>") {
             for (mpi, p, _n) in columns {
-                if !li.via_call.contains(&PlaceId::new(tcx, *p)) || flow.state(&[loc], false, *mpi).word() != "own" { continue; }
+                if !li.via_call.contains(&PlaceId::new(tcx, *p)) || flow.state(&[loc], false, *mpi).history() != Init::Own { continue; }
                 let mut chain = source_slots.trace(loc, *p, issued, &named, &carries).steps;
                 if chain.iter().skip(1).any(|s| s.place.name == "<iterator>" && places.contains(&s.place)) {
                     chain.reverse();
@@ -1430,7 +1430,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
                         // An untracked projection has no tracked descendants.
                         // A sibling move can leave its ancestor partly moved.
                         state.may_init && !state.may_uninit && !state.payload_maybe && !state.payload_moved
-                            && (!exact || state.word() == "own")
+                            && (!exact || state.history() == Init::Own)
                     });
                 }
             }
@@ -1463,7 +1463,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
                         retained.iter().any(|slot| slot.matches(tcx, *p))
                             || origins.definite_loan() == Some(*loan) || (|| {
                             let (next, slot) = origins.definite_call()?;
-                            let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
+                            let [block] = crate::facts::graph::incoming(body, next.block) else { return None };
                             let call = call_relationships.call(body.terminator_loc(*block))?;
                             let lender = call.return_lender.as_ref()?;
                             let t = table?;
@@ -1488,7 +1488,7 @@ pub(super) fn attach_drop_and_region_holders<'a, 'bwf, 'tcx>(
             if let Some(mpi) = move_data.rev_lookup.find_local(local).filter(|_| body.local_decls[local].mutability.is_mut())
             {
                 inscope.seek_before_primary_effect(successor);
-                ev.lender_writable = flow.state(&[successor], false, mpi).word() == "own"
+                ev.lender_writable = flow.state(&[successor], false, mpi).history() == Init::Own
                     && !inscope.get().iter().any(|id| bwf.borrow_set.location_map().get_index(id.index())
                         .is_some_and(|(_, other)| other.borrowed_place().local == local));
             }

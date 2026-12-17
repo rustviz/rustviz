@@ -107,6 +107,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         iterator: false,
                     };
                     extra.push(Proven {
+                        execution:Default::default(),
                         node: p.node,
                         order: (p.order.0, p.order.1, p.order.2.saturating_add(i + 1)),
                         domain: p.domain.clone(),
@@ -120,6 +121,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         contrast: None,
                         departure: p.departure,
                         approach: p.approach,
+                        expansion: None,
                         capture: None,
                         both: None,
                     });

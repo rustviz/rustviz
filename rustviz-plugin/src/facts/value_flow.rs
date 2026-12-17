@@ -120,6 +120,10 @@ impl Operands {
 
 #[derive(Default)]
 pub(crate) struct ValueFlow {
+    /// All stores, before a display or source-name filter. A call
+    /// initializes its destination only on its normal return edge.
+    pub(crate) storage_ends: BTreeMap<Location,Local>,
+    pub(crate) writes: BTreeMap<Location,(PlaceId,Option<Location>)>,
     /// Stores through references, identified by MIR occurrence and typed place.
     pub reference_writes: Vec<ReferenceWrite>,
     /// A whole destination supplied by one Copy operand (not an aggregate operand).
@@ -1030,7 +1034,9 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                         // type: `push((if c { r } else { &b }, &c))` puts &b
                         // in field 0, `extend([(&a, &mut b)])` &mut b in
                         // field 1 of element 0.)
-                        let path = if rest.is_empty() { Some(Vec::new()) } else if through_call { None } else {
+                        let path = if rest.is_empty() { Some(Vec::new()) } else if through_call && !matches!(self.body[at.block].terminator().kind,
+                            TerminatorKind::Call{ref func,..} if func.const_fn_def().and_then(|(id,_)| self.tcx.trait_of_assoc(id))
+                                .is_some_and(|tr| [self.tcx.lang_items().fn_trait(),self.tcx.lang_items().fn_mut_trait(),self.tcx.lang_items().fn_once_trait()].contains(&Some(tr)))) { None } else {
                             aggregate_path(self.body, usage.from.project_deeper(rest, self.tcx))
                         };
                         (Target::End(Destination::Argument(*at, *i, field, path)), None)
@@ -1090,6 +1096,26 @@ pub(super) fn collect<'tcx>(
     rows: &BTreeMap<Location, usize>,
 ) -> ValueFlow {
     let mut out = ValueFlow::default();
+    if crate::text_oracle::v2::enabled() {
+        let bindings=body.var_debug_info.iter().filter_map(|info|{
+            let rustc_middle::mir::VarDebugInfoContents::Place(p)=info.value else{return None};
+            p.as_local()
+        }).collect::<BTreeSet<_>>();
+        for (bb,data) in body.basic_blocks.iter_enumerated(){
+            for (statement_index,step) in data.statements.iter().enumerate(){
+                if let StatementKind::StorageDead(l)=step.kind{
+                    if !bindings.contains(&l){continue}
+                    out.storage_ends.insert(Location{block:bb,statement_index},l);
+                }
+                if let StatementKind::Assign(store)=&step.kind {
+                    out.writes.insert(Location{block:bb,statement_index},(PlaceId::new(tcx,store.0),None));
+                }
+            }
+            if let TerminatorKind::Call{destination,target:Some(next),..}=data.terminator().kind{
+                out.writes.insert(body.terminator_loc(bb),(PlaceId::new(tcx,destination),Some(next.start_location())));
+            }
+        }
+    }
     let ctx = ValueFlowCtx::scan_definitions(tcx, body, names, blocks, rows, &mut out);
     let staged = ctx.collect_staged_uses(blocks, &mut out);
     ctx.trace_destinations(staged, &mut out);

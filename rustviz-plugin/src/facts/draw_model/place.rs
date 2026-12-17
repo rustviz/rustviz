@@ -1,6 +1,7 @@
 //! Named stages for `BodyModel::place`: constructs a single `PlaceModel`
 //! (observations, boundaries, branch plan, lane plan, and cell table) from
 //! MIR samples, state-table cells, and body-wide route metadata.
+use crate::facts::availability::EmptyCause;
 use super::*;
 
 /// Shared read-only inputs and precomputed row-mapping tables for building
@@ -261,7 +262,7 @@ struct PlaceState {
     after_loop_sites: BTreeSet<SiteId>,
     site_loans: BTreeMap<SiteId, BTreeSet<(usize, bool)>>,
     merge_sites: BTreeSet<SiteId>,
-    merge_causes: BTreeMap<SiteId, &'static str>,
+    merge_causes: BTreeMap<SiteId, EmptyCause>,
     dead_sites: BTreeSet<SiteId>,
     seam_tags: Vec<(Leg, usize, &'static str)>,
     loop_heads_at: Vec<(Leg, usize, LoopSpan)>,
@@ -375,7 +376,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         if acts_here || after.as_ref().is_some_and(Permission::has_value) { reinit_legs.remove(&label); }
         let was_active = reinit_legs.contains(&label);
         if reinit_fields.contains(&(index, name.to_owned())) { reinit_legs.insert(label.clone()); }
-        let stale = |state: &mut Permission| if matches!(state.init, "moved" | "maybe" | "partly") { state.init = "own"; state.partial = false; };
+        let stale = |state: &mut Permission| if matches!(state.init, Init::Moved | Init::Maybe | Init::Partly) { state.init = Init::Own; state.partial = false; };
         let mut before = before;
         if was_active { if let Some(b) = before.as_mut() { stale(b); } }
         if reinit_legs.contains(&label) { if let Some(a) = after.as_mut() { stale(a); } }
@@ -772,8 +773,7 @@ fn apply_extras_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut
             // (rgap2, D29: so does a `-> !` call's path the place departs
             // by, `Routes::never_departures`: its mark says what happens
             // to the place there, not that its scope ends.)
-            let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
-                    || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
+            let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (!leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
                 .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
             boundaries.push(ModelBoundary { unbound, row: *row, leg: label.clone(), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                 sites: vec![site], ..Default::default() });
@@ -827,7 +827,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
         let join_row = match (table.join_row(function.body, *branch), end_row) {
             (Some(row), Some(end)) => Some(row.min(end)),
             (row, end) => row.or(end),
-        }.filter(|_| !routes.cut_joins.contains(&branch_key(*branch))).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
+        }.map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
         // A resumed/undivided arm can suppress the geometric join
         // seam, but not the compiler join's explanation on its stroke.
         if let Some(join) = join_row {
@@ -898,7 +898,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
         // (Likewise one moved before the branch, `drop(z); match y { _ if
         // { z = …; … } => …, _ => … }`.)
         let declared = tracked && arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
-            .is_some_and(|cell| matches!(Drawn::of(cell.cell).init, "unassigned" | "moved")))
+            .is_some_and(|cell| matches!(Drawn::of(cell.cell).init, Init::Unassigned | Init::Moved)))
             && exits.iter().flatten().any(Permission::has_value) && exits.iter().flatten().any(|e| !e.has_value());
         // D16: two or more arms that each change the place on their way
         // to the join (each reaches it in a state other than the one it
@@ -909,7 +909,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
         // is divided by the plan's `deferred` rule, with no fork mark.)
         let changing = column.synthetic.is_none() && arms.iter().filter(|arm| {
             let cell = |joining| table.row_plan_arm(function, column, **arm, joining).map(|c| Drawn::of(c.cell).permission());
-            matches!((cell(false), cell(true)), (Some(entry), Some(exit)) if entry.init != "unassigned"
+            matches!((cell(false), cell(true)), (Some(entry), Some(exit)) if entry.init != Init::Unassigned
                 && (entry.init, entry.partial) != (exit.init, exit.partial))
         }).count() >= 2;
         let on_entry = declared || changing || arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
@@ -938,7 +938,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
                     || routes.never_departures.contains(&(at, l)) && !routes.never_on_shared_row.contains(&at)
                         && table.row_plan_cell(function, column, *point).is_some_and(|c| Drawn::of(c.cell).has_value()))));
             if departs { departures.insert((branch_key(arm.branch), arm.index)); }
-            departs.then(|| (Permission { init: "dropped", partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
+            departs.then(|| (Permission { init: Init::Departed, partial: false, shared: false, mutable: false, reference_live: None, reserved: false }, Vec::new()))
         })).collect();
         // (A `while` test that drops this temporary on both of its edges
         // doesn't divide it: neither edge carries it on,
@@ -1039,9 +1039,9 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         loop_exits.push((leg_label(&leg), *row, merged, at, site));
         if merge_row.is_some() {
             merge_sites.insert(site);
-            let moved = incoming_cells.iter().any(|c| c.init == "moved");
-            let unassigned = incoming_cells.iter().any(|c| c.init == "unassigned");
-            if moved != unassigned { merge_causes.insert(site, if moved { "moved" } else { "unassigned" }); }
+            let moved = incoming_cells.iter().any(|c| c.init == Init::Moved);
+            let unassigned = incoming_cells.iter().any(|c| c.init == Init::Unassigned);
+            if let Some(why) = EmptyCause::single(moved, unassigned) { merge_causes.insert(site, why); }
         }
         // (Inserted after the merged state, so before it: an exit lands
         // ahead of the target row's points after the join.)
@@ -1133,9 +1133,9 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         // may have been moved out, and the rest is still usable.)
         if entered.is_empty() || round.is_empty() { continue; }
         let Some(merged) = merge_permissions(&entered.iter().chain(&round).cloned().collect::<Vec<_>>()) else { continue };
-        let part_round = merged.partial && merged.has_value() && entered.iter().all(|p| p.init == "own" && !p.partial)
+        let part_round = merged.partial && merged.has_value() && entered.iter().all(|p| p.init == Init::Own && !p.partial)
             && round.iter().any(|p| p.partial);
-        if !part_round && (merged.init != "maybe" || merged.partial) || entered.iter().any(|p| p.init == "maybe") { continue; }
+        if !part_round && (merged.init != Init::Maybe || merged.partial) || entered.iter().any(|p| p.init == Init::Maybe) { continue; }
         let route = arena.route(leg_arm_list(&label).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &label);
         let site = arena.site(place_ix, SiteOrigin::Point { point: SegmentPoint::Before(head), why: "loop_head" }, route, lp.head, None, None, Vec::new());
         let points = per_leg.entry(label.clone()).or_default();
@@ -1263,7 +1263,7 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
         if returning && !breaks_out && rejoins { continue; }
         // A temporary already destroyed on this leg has no scope
         // left to end at a subsequent return.
-        if last.state.as_ref().is_some_and(|s| s.init == "unassigned")
+        if last.state.as_ref().is_some_and(|s| s.init == Init::Unassigned)
             && boundaries.iter().any(|b| b.leg == *label && b.row != row && b.effects.contains(&EffectKind::TempDrop)) {
             continue;
         }
@@ -1535,11 +1535,15 @@ fn build_cells_and_plan_branches(
             // (geo7d, tag M: for a branch in the body, only a merge that
             // may leave the place without its value; where every `break`
             // brings it, the after-loop line already says so.)
-            if !at_head && merged.init != "maybe" { continue; }
+            if !at_head && merged.init != Init::Maybe { continue; }
             // (Why it may have none, where the paths without it agree: a
             // `break` past a move, `state_maybe`'s cause.)
-            let causes: BTreeSet<&'static str> = incoming.iter().filter(|p| !p.has_value()).map(|p| p.init).collect();
-            let cause = (!at_head).then(|| causes.iter().copied().next().filter(|c| causes.len() == 1 && matches!(*c, "moved" | "unassigned"))).flatten();
+            let causes: BTreeSet<Init> = incoming.iter().filter(|p| !p.has_value()).map(|p| p.init).collect();
+            let cause = if at_head || causes.len() != 1 {
+                None
+            } else {
+                EmptyCause::single(causes.contains(&Init::Moved), causes.contains(&Init::Unassigned))
+            };
             if let Some(pb) = plan_branches.get_mut(&key) {
                 pb.join = Some(lp.end);
                 for (index, rejoins, latch) in arms_upd {
@@ -1600,7 +1604,7 @@ fn build_cells_and_plan_branches(
         for lp in routes.loops.iter().filter(|lp| lp.empty && !lp.ends && !lp.returns && lp.goes_round) {
             let Some((leg, last)) = lane_points.iter().filter_map(|(leg, ps)| Some((leg.clone(), ps.last()?.clone()))).max_by_key(|(_, o)| o.row) else { continue };
             if last.row >= lp.head || (last.row + 1..lp.head).any(|r| table.run_line(function, r)) { continue; }
-            if !last.state.as_ref().is_some_and(|st| st.init == "own") { continue; }
+            if !last.state.as_ref().is_some_and(|st| st.init == Init::Own) { continue; }
             let ends_here = boundaries.iter().any(|b| b.row == last.row && b.effects.iter()
                 .any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop | EffectKind::Move | EffectKind::TempDrop)));
             if ends_here { continue; }
@@ -1664,7 +1668,7 @@ fn build_cells_and_plan_branches(
                     let Some(merged) = merge_permissions(&entering.iter().map(|p| Permission { reference_live: None, ..p.clone() }).collect::<Vec<_>>()) else { continue };
                     // (Only where a line goes on from it: a merged state
                     // with no value has nothing to draw on the arm.)
-                    if !merged.has_value() || merged.init == "maybe" && !points.iter().any(|o| o.row >= first && o.state.as_ref().is_some_and(live_value)) { continue; }
+                    if !merged.has_value() || merged.init == Init::Maybe && !points.iter().any(|o| o.row >= first && o.state.as_ref().is_some_and(live_value)) { continue; }
                     // (After the row's own points, unless an effect of the
                     // arm's is on it: the join comes before that.)
                     let effect_there = boundaries.iter().any(|b| b.leg == *leg && b.row == first && !b.effects.is_empty());
@@ -1679,8 +1683,8 @@ fn build_cells_and_plan_branches(
                     // the arm before it run on another arm's rows, a guard
                     // that fails, and are drawn there.)
                     points.retain(|o| !fork.is_some_and(|f| f < o.row && o.row < first));
-                    let (moved, unassigned) = (entering.iter().any(|p| p.init == "moved"), entering.iter().any(|p| p.init == "unassigned"));
-                    let merge_cause = (moved != unassigned).then_some(if moved { "moved" } else { "unassigned" });
+                    let (moved, unassigned) = (entering.iter().any(|p| p.init == Init::Moved), entering.iter().any(|p| p.init == Init::Unassigned));
+                    let merge_cause = EmptyCause::single(moved, unassigned);
                     boundaries.push(ModelBoundary { row: first, leg: leg.clone(), structure: "join", changed: true, merge: true, entry: true, imaginary,
                         entering: if imaginary { Vec::new() } else { entry_points.clone() }, merge_cause, sites: vec![site], ..Default::default() });
                 }
@@ -1767,7 +1771,7 @@ fn plan_and_adjust_lanes(
         // (Each leg's points so emptied; a path still holds the value
         // where it has a value that isn't one of them.)
         let hits: BTreeMap<Leg, BTreeSet<usize>> = lane_points.iter().map(|(leg, ps)| (leg.clone(), ps.iter().enumerate()
-            .filter(|(_, o)| o.state.as_ref().is_some_and(|s| s.init == "partly" && !s.shared && !s.mutable) && o.at.is_some_and(empty_at))
+            .filter(|(_, o)| o.state.as_ref().is_some_and(|s| s.init == Init::Partly && !s.shared && !s.mutable) && o.at.is_some_and(empty_at))
             .map(|(i, _)| i).collect())).collect();
         let holds = |leg: &Leg, from: usize, by_row: bool| lane_points[leg].iter().enumerate()
             .any(|(i, o)| (if by_row { o.row > from } else { i > from }) && !hits[leg].contains(&i)
@@ -1785,7 +1789,7 @@ fn plan_and_adjust_lanes(
         for leg in emptied_legs {
             let points = lane_points.get_mut(&leg).expect("leg");
             for &i in &hits[&leg] {
-                if let Some(s) = points[i].state.as_mut() { s.init = "moved"; }
+                if let Some(s) = points[i].state.as_mut() { s.init = Init::Moved; }
             }
         }
     }
@@ -1898,7 +1902,7 @@ fn synthesize_lane_boundaries(
             // (Not where every exit keeps the whole value: the loop's
             // exit mark, `loop_exit`, states that.)
             let next = l.spans.iter().find(|n| !n.jump && n.from == sp.to);
-            let kept = next.is_some_and(|n| n.state.init == "own" && !n.state.partial);
+            let kept = next.is_some_and(|n| n.state.init == Init::Own && !n.state.partial);
             if sp.sites.rules == ["loop_exit"] && kept && !boundaries.iter().any(|b| on_lane(b, sp.to) && (b.changed || b.structure == "loop_exit")) {
                 if let (Some(n), Some(lp)) = (next, routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from)) {
                     let site = arena.derived(place_ix, "loop_exit", sp.sites.to, route, sp.to);
@@ -1955,7 +1959,7 @@ fn synthesize_lane_boundaries(
             let related = |l: &Leg| { let theirs = leg_arm_list(l); theirs.iter().all(|a| mine.contains(a)) || mine.iter().all(|a| theirs.contains(a)) };
             let ran = |lp: &LoopSpan| lane_points.iter().filter(|(l, _)| related(l)).flat_map(|(_, ps)| ps).any(|o| lp.head <= o.row && o.row < lp.end);
             let exit = routes.loops.iter().filter(|lp| lp.ends && (lp.end == sp.from && starts || broken(lp)) && ran(lp)).last();
-            if let Some(lp) = exit.filter(|_| sp.state.init == "own" && !sp.state.partial) {
+            if let Some(lp) = exit.filter(|_| sp.state.init == Init::Own && !sp.state.partial) {
                 let at = if broken(&lp) { lp.end } else { sp.from };
                 let marked = boundaries.iter().any(|b| b.row == at && (b.selection.is_dot() || !b.effects.is_empty() || b.changed)
                     && lane_of(&plan_branches, &b.leg, b.row, true) == *lane || b.row == at && b.structure == "loop_exit");
@@ -1981,7 +1985,7 @@ fn synthesize_lane_boundaries(
             let exit_row = routes.loops.iter().any(|lp| lp.ends && lp.end == sp.from)
                 && (i > 0 && l.spans[i - 1].to == sp.from && !l.spans[i - 1].jump
                     || sp.sites.from.is_some_and(|s| after_loop_sites.contains(&s)));
-            if sp.arrival != Arrival::Seam && !exit_row || !matches!(sp.state.init, "maybe" | "partly") && !sp.state.partial { continue; }
+            if sp.arrival != Arrival::Seam && !exit_row || !matches!(sp.state.init, Init::Maybe | Init::Partly) && !sp.state.partial { continue; }
             // (D15: where a jump over rows that never run comes back, the
             // path that runs meets the checked one: the join's mark
             // states the merge.)
@@ -2058,7 +2062,7 @@ fn synthesize_lane_boundaries(
             let Some(span) = lanes.get(&lane).and_then(|l| l.spans.iter().find(|sp| sp.from <= row && sp.to > row)) else { continue };
             // (A move explains only a place that may have been moved there:
             // the paths that failed the test before it left it whole.)
-            let moved_to = if span.state.init == "maybe" { moved_to.clone() } else { Vec::new() };
+            let moved_to = if span.state.init == Init::Maybe { moved_to.clone() } else { Vec::new() };
             if uses.is_empty() && moved_to.is_empty() && repoint.is_none() { continue; }
             let why = CondWhy { path: Some(path), guard_row, uses: uses.clone(), moved_to, repoint: repoint.clone() };
             // (The place's mark already on the row and lane says it.)
@@ -2092,7 +2096,7 @@ fn synthesize_lane_boundaries(
             // it, so a mark of the row, the place's lend to the call, says
             // nothing of the end. Its mark says why the line ends.)
             let stated = boundaries.iter().any(|b| b.row == *row && b.never_returns.is_some() && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
-            if stated || marked && !routes.never_returning_calls.contains(at) { continue; }
+            if stated || marked { continue; }
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.derived(place_ix, "never_returns", span.sites.to.or(span.sites.from), route, *row);
             boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()),
@@ -2154,7 +2158,7 @@ fn synthesize_lane_boundaries(
             if debug().lane {
                 eprintln!("RV3_LOOP_END {name} lane {lane:?} end {} span {}..{} {} marked {marked} ended {ended} ends {}", lp.end, span.from, span.to, span.state.init, lp.ends);
             }
-            if marked || ended || span.state.init != "own" { continue; }
+            if marked || ended || span.state.init != Init::Own { continue; }
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
             if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
@@ -2274,7 +2278,7 @@ fn trim_loop_exit_lanes_and_finalize(
                     // may still hold the value the loop never replaced: it
                     // goes on from the lane's last mark in the loop, where
                     // its last stroke there ends.)
-                    Some(lp) if sp.state.init == "maybe" && sp.from == lp.end && sp.to > lp.end
+                    Some(lp) if sp.state.init == Init::Maybe && sp.from == lp.end && sp.to > lp.end
                         && out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max()
                             .is_some_and(|f| marked(lane, f)) => {
                         let from = out.iter().filter(|o| !o.jump && o.from < o.to && lp.head < o.to && o.to < sp.from).map(|o| o.to).max().unwrap_or(sp.from);
