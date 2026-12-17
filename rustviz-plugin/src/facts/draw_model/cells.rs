@@ -26,6 +26,7 @@
 //! departure (`EXIT_FORK`, none yet: geo7a's D48 forks will be) is no
 //! division.
 
+use crate::facts::availability::Init;
 use super::exits::{ExitId, ExitPoint};
 use super::{arm_drawn_at, arm_lane, BranchId, ExitKind, Leg, Permission, PlaceBranch};
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,7 +218,7 @@ pub(crate) fn exit_wording(cells: &PlaceCells, branches: &BTreeMap<BranchId, Pla
     // closing brace.)
     let other = |path: &PathKey| !(path.exit.is_none() && path.arms() == own) && in_group(path, mark.row);
     let own_exit = |path: &PathKey, row: usize| path.exit.is_some() && path.exit == mark.exit
-        && !cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.ends() || c.before.as_ref().is_some_and(|p| p.init == "maybe"));
+        && !cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.ends() || c.before.as_ref().is_some_and(|p| p.init == Init::Maybe));
     let elsewhere = cells.live_past(mark.row, |path, row| other(path) && !own_exit(path, row))
         || cells.cells.keys().any(|(path, row)| *row == mark.row && other(path) && cells.goes_round(path, mark.row));
     // (A mark on its own division group's lane, the group being its leg, is
@@ -560,7 +561,7 @@ pub(crate) fn consistency(cells: &PlaceCells, branches: &BTreeMap<BranchId, Plac
     // no stroke to it: the scope-end run `scope_end_runs` doesn't draw, a
     // `break`'s path from an arm to the loop's end.)
     let maybe_end = |path: &PathKey, row: usize| (row == cx.end_row
-        && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(|p| p.init == "maybe"))).then_some("M");
+        && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(|p| p.init == Init::Maybe))).then_some("M");
     let cause = |path: &PathKey, row: usize| match base_cause(path, row) { "-" => edge_cause(path, row).or_else(|| maybe_end(path, row)).unwrap_or("-"), c => c };
     let mut out: BTreeSet<Disagreement> = BTreeSet::new();
     let mut accepted: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -607,7 +608,7 @@ pub(crate) fn consistency(cells: &PlaceCells, branches: &BTreeMap<BranchId, Plac
             else if begins && strokes(&lane).iter().map(|s| s.from).min().is_some_and(|f| f > *row) { Some("written_before_let_completes") }
             else if begins && !next.is_some_and(|c| c.before.as_ref().is_some_and(super::live_value)) { Some("one_row_value") }
             else if reference && (*row == cx.end_row || dead_earlier || cell.ends() || is_dead_ref(&cell.after)) { Some("ref_live_by_region") }
-            else if *row == cx.end_row && !cell.before.as_ref().is_some_and(Permission::has_value) && cell.after.as_ref().is_some_and(|p| p.init == "maybe") { Some("shared_exit_cleanup") }
+            else if *row == cx.end_row && !cell.before.as_ref().is_some_and(Permission::has_value) && cell.after.as_ref().is_some_and(|p| p.init == Init::Maybe) { Some("shared_exit_cleanup") }
             else { None };
         let renderer_left_out = undrawn("outside_marks") || undrawn("after_scope_end_dot");
         match rule {

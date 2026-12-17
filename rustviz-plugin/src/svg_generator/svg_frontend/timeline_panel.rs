@@ -55,7 +55,6 @@ struct PendingDot {
     event: bool,
     /// A function-call icon (`f`) is drawn here.
     call: bool,
-    never_initialized: bool,
     /// The column's name, the row the dot is on and the events drawn on
     /// it, for its `data-rv-*` attributes (`rv_attrs`).
     var: String,
@@ -77,9 +76,6 @@ impl ApproxDot for PendingDot {
         if !self.notes.contains(&note) {
             self.notes.push(note);
         }
-    }
-    fn mark_never_initialized(&mut self) {
-        self.never_initialized = true;
     }
 }
 
@@ -182,7 +178,7 @@ impl DotLayer {
             dots.push(PendingDot {
                 hash, x, y, owner_key, is_member,
                 lines: Vec::new(),
-                drop: false, event: false, call: false, never_initialized: false,
+                drop: false, event: false, call: false,
                 var: column.name.clone(), row, events: Vec::new(), operation_ids: Vec::new(), projected_access: false, notes: Vec::new(),
             });
             dots.len() - 1
@@ -293,16 +289,7 @@ struct WithRv<'a, T: Serialize> {
 
 /// The tooltip of a pending call icon (already serialized).
 fn pending_dot_title(dot: &PendingDot) -> (String, Vec<super::statement::Seg>) {
-    use super::statement::{serialize_plain, serialize_tooltip_tagged, Statement};
-    if dot.never_initialized {
-        let name = styled_name_html(&dot.var);
-        let msg = if dot.call {
-            format!("The call shown here never runs because {name} is never initialized")
-        } else {
-            format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
-        };
-        return (serialize_plain(&msg), Vec::new());
-    }
+    use super::statement::{serialize_tooltip_tagged, Statement};
     // (geo6 (d): the single renderer's call icon states each clause
     // once. One transfer drawn by two model arrows, `self` and
     // `self.items` both lent to `pick` in `pick(&self.items, ..)`,
@@ -649,8 +636,7 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
     let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width, ctx);
     if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
     // (No header over a column with nothing drawn, `single::hidden_columns`.)
-    let hidden = single::hidden_columns(visualization_data, &ctx.bodies);
-    let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
+    let mut labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().map(|(h, c)| (*h, c.clone())).collect();
     // (lfM, D62: a never-runs note whose function draws only these columns.)
     // (S5: each note's statement segment, for the header's `data-rv-stmt`.)
     let mut header_segs: BTreeMap<u64, Vec<super::statement::Seg>> = BTreeMap::new();
@@ -880,6 +866,34 @@ fn compute_column_layout<'a>(
         }
     }
 
+    // Reference projections share the normal header cartouche.
+    // They stay out of the ownership hierarchy: in particular the
+    // parent reference does not drop its referent.
+    let via=|h:&u64|match &visualization_data.timelines[h].resource_access_point {
+        ResourceAccessPoint::Owner(owner)=>owner.borrowed_via,
+        _=>None,
+    };
+    let mut borrowed_parents=BTreeSet::new();
+    if crate::body_columns::event_fields(){
+        for hashes in by_fn.values_mut(){
+            let mut children=BTreeMap::<u64,Vec<u64>>::new();
+            for &h in hashes.iter(){
+                if let Some(parent)=via(&h).filter(|p|hashes.contains(p)){
+                    children.entry(parent).or_default().push(h);
+                    borrowed_parents.insert(parent);
+                }
+            }
+            if !children.is_empty(){
+                let mut ordered=Vec::with_capacity(hashes.len());
+                for &h in hashes.iter(){
+                    if via(&h).is_some_and(|p|borrowed_parents.contains(&p)){continue}
+                    ordered.push(h);
+                    if let Some(fields)=children.get(&h){ordered.extend(fields)}
+                }
+                *hashes=ordered;
+            }
+        }
+    }
     for (_fn_line, hashes) in by_fn.iter() {
         let mut x: i64 = 0; // reset per fn
         let mut owner: i64 = -1;
@@ -912,6 +926,7 @@ fn compute_column_layout<'a>(
             };
             let mut ref_bool = false;
 
+            let borrowed_via=via(hash);
             // render reference label
             let label_len = if timeline.resource_access_point.is_ref() {
                 let temp_name = shown.clone() + "|*" + &shown;
@@ -933,9 +948,9 @@ fn compute_column_layout<'a>(
             // happen; columns that already fit keep their position.
             let label_half = label_half_width(label_len);
             let rap = &timeline.resource_access_point;
-            let starts_struct = rap.is_struct_group() && !rap.is_member();
-            let extends_open_struct =
-                owner != -1 && rap.is_member() && rap.get_owner() as i64 == owner;
+            let starts_struct = rap.is_struct_group() && !rap.is_member() || borrowed_parents.contains(hash);
+            let extends_open_struct = owner != -1 && (rap.is_member() &&
+                rap.get_owner() as i64 == owner || borrowed_via==Some(owner as u64));
             if let Some((prev_x, prev_half)) = prev_label {
                 // A struct box ends after the previous column or starts
                 // at this one: leave room for the box padding too.
@@ -3533,8 +3548,12 @@ fn render_arrow (
     match arrow {
         GivenArrow::InitParam { param, id } => render_init_param_arrow(line_number, param, id, output, visualization_data, resource_owners_layout, dots, ctx),
         GivenArrow::Move { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
+        | GivenArrow::MutableBorrow { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
+        | GivenArrow::StaticBorrow { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. }
         | GivenArrow::Copy { from: ResourceTy::Value(ResourceAccessPoint::Function(f)), to: ResourceTy::Caller, .. } => render_function_result_arrow(line_number, arrow, f, output, visualization_data, registry, dots, ctx),
         GivenArrow::Move { from, to: ResourceTy::Caller, id, .. }
+        | GivenArrow::MutableBorrow { from, to: ResourceTy::Caller, id, .. }
+        | GivenArrow::StaticBorrow { from, to: ResourceTy::Caller, id, .. }
         | GivenArrow::Copy { from, to: ResourceTy::Caller, id, .. } => render_return_to_caller_arrow(line_number, arrow, from, id, output, visualization_data, resource_owners_layout, dots, ctx),
         _ => render_generic_arrow(line_number, arrow, output, visualization_data, resource_owners_layout, dots, registry, ctx),
     }
@@ -6015,6 +6034,7 @@ fn render_struct_box(
     // override below to track their fn's label row.
     const DEFAULT_BOX_Y: i64 = FIRST_ROW_Y - 40;
     for (owner, owner_x, last_x, owner_half, last_half) in structs_info.structs.iter() {
+        if owner_x==last_x && crate::body_columns::event_fields(){continue}
         let owner_hash = *owner as u64;
         let y = match fn_start_lines.get(&owner_hash) {
             // Labels sit on the row directly above the fn signature
@@ -6038,7 +6058,7 @@ fn render_struct_box(
             h: 30,
             title: String::new(),
         };
-        output.get_mut(owner).unwrap().1.arrows.push_str(&registry.render("box_template", &box_data).unwrap());
+        ensure_owner_entry(output,*owner).1.arrows.push_str(&registry.render("box_template", &box_data).unwrap());
     }
 }
 

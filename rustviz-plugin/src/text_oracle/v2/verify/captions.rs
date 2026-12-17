@@ -1,0 +1,665 @@
+//! Proofs for hoverable structure. Source positions locate a frame,
+//! never establish its parameter types, uses or enclosing operation.
+use super::*;
+use crate::row_space::RowOf;
+use rustc_hir::{def::DefKind,ExprKind,PatKind};
+use roxmltree::Node;
+
+#[derive(Debug,PartialEq,Eq,Serialize)]
+pub(in super::super) enum Label{
+    Related{original:usize,reason:&'static str,explain:String,brief:String},
+    Stop{line:usize},
+    Iterator{hash:u64,slot:PlaceId},
+    Temporary{hash:u64,slot:PlaceId,ty:Option<String>},
+    Holding{place:Named,ty:String,arm:Option<String>,start:usize,stop:usize},
+    Preparing{place:Named,root:Named,first:usize,last:usize},
+    Arm{hash:u64,branch:u32,index:usize,subject:PlaceId,name:String,arm:String,gray:bool},
+    Column{hash:u64,place:Named,mutable:Option<bool>,arg:bool,bracket:bool,source:Option<Named>,permission:Option<Vec<String>>,shadow:Option<(Named,String,usize)>},
+    Function{hash:u64,name:String,line:usize},
+    Frame{line:usize,argument_of:Option<String>},
+    ClosureInput{line:usize,source:PlaceId,slot:usize,category:Category,unused:bool,unit:bool,released:Option<u32>},
+}
+impl Label{
+    pub(in super::super) fn words(&self)->(String,String){
+        let text=match self{
+            Self::Related{explain,brief,..}=>return (explain.clone(),brief.clone()),
+            Self::Stop{..}=>"This call panics. It never returns a value.".into(),
+            Self::Iterator{..}=>"The temporary iterator used by the loop.".into(),
+            Self::Temporary{ty,..}=>if let Some(t)=ty{format!("A temporary value of type {t}.")}else{"A temporary value with no variable name.".into()},
+            Self::Holding{place,ty,arm,..}=>{
+                let start=arm.as_ref().map_or(String::new(),|s|format!("In {s}, "));
+                let here=if arm.is_none(){" here"}else{""};
+                let action=match place.ty{
+                    Category::SharedRef=>"holds an immutable reference".into(),
+                    Category::MutRef=>"holds a mutable reference".into(),
+                    Category::Value if ty=="Option" || ty=="String" || ty=="Box" || ty=="Vec"=>format!("owns its {ty}"),
+                    Category::Value=>format!("holds a value of type {ty}"),
+                };
+                format!("{start}{} {action}{here}.",place.name)
+            }
+            Self::Preparing{place,root,..}=>{
+                if root==place{format!("{} has no value yet. Rust is still evaluating its initializer.",place.name)}
+                else{format!("{} gets its value when Rust finishes constructing {}.",place.name,root.name)}
+            }
+            Self::Function{name,..}=>name.clone(),
+            Self::Arm{gray:true,arm,..}=>format!("The gray stretch skips code outside {arm}."),
+            Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
+            Self::Column{place,mutable,arg,bracket,source,shadow,permission,..}=>{
+                let name=&place.name;
+                if *bracket{
+                    let kind=if place.ty==Category::MutRef{"a mutable"}else{"an immutable"};
+                    let target=source.as_ref().map_or(String::new(),|p|format!(" to {}",p.name));
+                    if let (Some(_),Some(origin))=(permission,source){
+                        let how=if place.ty==Category::MutRef{"read and change"}else{"read"};
+                        format!("{name} is {kind} reference{target}. You can {how} {} through {name}.",origin.name)
+                    }else{format!("{name} is {kind} reference{target}.")}
+                }else if let Some(m)=mutable{
+                    let mode=if *m{"mutable"}else{"immutable"};
+                    let role=if *arg{" parameter"}else{""};
+                    if let Some((prev,raw,line))=shadow{
+                        format!("{name} shadows {}. It’s a new {mode}{role} variable named {raw}, declared on line {line}.",prev.name)
+                    }else{format!("{name}, {mode}{role}")}
+                }else{format!("{name}, field")}
+            }
+            Self::Frame{line,argument_of}=>match argument_of{
+                Some(name)=>format!("Body of the closure passed to {name}."),
+                None=>format!("Body of the closure on line {line}."),
+            },
+            Self::ClosureInput{slot,unit:true,..}=>format!("The closure receives () as argument {slot}."),
+            Self::ClosureInput{slot,category,unused,released,..}=>{
+                let value=match category{
+                    Category::SharedRef=>"an immutable reference",
+                    Category::MutRef=>"a mutable reference",
+                    Category::Value=>"a value",
+                };
+                let end=if *unused{" The closure never uses this reference."}else if released.is_some(){" Rust drops the argument as the closure exits."}else{""};
+                format!("The closure receives {value} as argument {slot}. The _ pattern binds no name.{end}")
+            }
+        };
+        (text.clone(),text)
+    }
+}
+
+pub(super) fn caption(base:&Domain,node:usize,label:Label,at:Location)->Proven{
+    let mut domain=base.clone();
+    domain.mark=MarkRef::Operand(at);
+    domain.witness=MarkWitness::Point(Cut::Before(at));
+    Proven{
+        execution:Default::default(),node,domain,context:vec![Cut::Before(at)],route:vec![],
+        evidence:format!("rustc {:?} at {at:?}",label),fact:Fact::Caption{label},arm:None,cue:None,
+        order:(0,0,0),both:None,expansion:None,capture:None,departure:None,
+        last_read:None,approach:None,contrast:None,
+    }
+}
+
+impl Compiler<'_, '_>{
+    pub(super) fn frame_captions(&mut self,w:&Unplaced,nodes:&[Node<'_, '_>],rows:&marks::Rows,out:&mut Vec<Proven>){
+        let def=self.mir.source.def_id();
+        if self.tcx.def_kind(def)!=DefKind::Closure || self.tcx.is_coroutine(def){return}
+        let id=def.expect_local();
+        let hir=self.tcx.hir_body_owned_by(id);
+        let closure=self.tcx.local_def_id_to_hir_id(id);
+        let span=self.tcx.def_span(id);
+        if span.from_expansion(){return}
+        let row=self.tcx.row_of(span).0;
+        let Some(&(line,_))=rows.get(&row) else{return};
+        let body=match hir.value.kind{
+            ExprKind::Block(b,_)=>b.stmts.first().map(|s|s.span).or(b.expr.map(|e|e.span)),
+            _=>Some(hir.value.span),
+        };
+        let first=if hir.params.is_empty(){body.map_or(row,|s|row.max(self.tcx.row_of(s.source_callsite()).0))}else{row};
+        let last=self.tcx.end_row_of(hir.value.span.source_callsite()).0.max(first);
+        let Some((_,&(top,_)))=rows.range(first..=last).next() else{return};
+        let mut found=nodes.iter().enumerate().filter(|(_,n)|{
+            if n.attribute("data-rv-kind")!=Some("closure_frame"){return false}
+            let Some(begin)=n.attribute("data-rv-line").and_then(|x|x.parse::<usize>().ok()) else{return false};
+            let end=n.attribute("data-rv-line-end").and_then(|x|x.parse().ok()).unwrap_or(begin);
+            (begin..=end).contains(&top)
+        });
+        let Some((node,_))=found.next() else{return};
+        if found.next().is_some(){return}
+        let at=START_BLOCK.start_location();
+        let argument_of=self.tcx.hir_parent_iter(closure).next().and_then(|(_,n)|{
+            let rustc_hir::Node::Expr(e)=n else{return None};
+            match e.kind{
+                ExprKind::MethodCall(seg,_,args,_) if args.iter().any(|a|a.hir_id==closure)=>Some(seg.ident.to_string()),
+                ExprKind::Call(f,args) if args.iter().any(|a|a.hir_id==closure)=>{
+                    let ExprKind::Path(rustc_hir::QPath::Resolved(_,path))=f.kind else{return None};
+                    Some(path.segments.last()?.ident.to_string())
+                }
+                _=>None,
+            }
+        });
+        out.push(caption(&w.base,node,Label::Frame{line,argument_of},at));
+        if self.mir.arg_count!=hir.params.len()+1{return}
+        for (index,p) in hir.params.iter().enumerate(){
+            let unit=matches!(p.pat.kind,PatKind::Tuple([],rest) if rest.as_opt_usize().is_none());
+            if (!unit && !matches!(p.pat.kind,PatKind::Wild)) || p.pat.span.from_expansion(){continue}
+            let l=Local::from_usize(index+2);
+            let decl=&self.mir.local_decls[l];
+            if decl.source_info.span.source_callsite()!=p.pat.span.source_callsite(){continue}
+            let category=self.category(decl.ty);
+            self.live.seek_after_primary_effect(at);
+            let unused=decl.ty.is_ref() && !self.live.get().contains(l) &&
+                !self.uses.touches.contains_key(&l);
+            // A wildcard doesn't move the argument. Check both MIR
+            // stages before describing destruction of its original value.
+            let released=(!unit && category==Category::Value &&
+                self.uses.touches.get(&l).is_some_and(|uses|uses.len()==1 &&
+                    uses.contains(&self.mir.terminator_loc(START_BLOCK))))
+                .then(||self.wild_drop(l)).flatten();
+            out.push(caption(&w.base,node,Label::ClosureInput{line,source:PlaceId::local(l),
+                slot:index+1,category,unused,unit,released},at));
+        }
+    }
+}
+
+impl Compiler<'_, '_>{
+    fn wild_drop(&self,l:Local)->Option<u32>{
+        let at=self.mir.terminator_loc(START_BLOCK);
+        let TerminatorKind::Drop{place,target,replace:false,..}=self.term(at)? else{return None};
+        if place.as_local()!=Some(l) || !self.mir[*target].statements.is_empty() ||
+            !matches!(self.mir[*target].terminator().kind,TerminatorKind::Return){return None}
+        runtime::Replay::new(self)?.replacement_block(at,*place)
+    }
+
+    pub(super) fn check_caption(&self,label:&Label,at:Location,node:Option<Node<'_, '_>>,extra:&marks::Extra<'_>)->bool{
+        let Some(n)=node else{return false};
+        match label{
+            Label::Stop{line}=>return self.stop_label(n,extra)==Some((*line,at)),
+            Label::Iterator{hash,slot}|Label::Temporary{hash,slot,..}=>return at==START_BLOCK.start_location() && n.attribute("data-rv-kind")==Some("header")
+                && n.attribute("data-hash").and_then(|x|x.parse().ok())==Some(*hash) &&
+                extra.columns.get(hash).is_some_and(|(b,ps)|*b==self.mir.source.def_id().index.as_u32() && ps.contains(slot))
+                && self.column_label(n,*hash,slot,false).as_ref()==Some(label),
+            Label::Preparing{root,..}=>return at==START_BLOCK.start_location() &&
+                self.preparing(n,root.id.local,extra).as_ref()==Some(label),
+            Label::Arm{hash,..}=>return at==START_BLOCK.start_location() &&
+                self.arm_caption(n,*hash,extra).as_ref()==Some(label),
+            Label::Column{place,hash,bracket,..}=>{
+                return at==START_BLOCK.start_location() &&
+                    n.attribute("data-rv-kind")==Some(if *bracket{"bracket"}else{"header"}) &&
+                    n.attribute("data-hash").and_then(|x|x.parse().ok())==Some(*hash) &&
+                    extra.columns.get(hash).is_some_and(|(id,places)|
+                        *id==self.mir.source.def_id().index.as_u32() && places.contains(&place.id)) &&
+                    self.column_label(n,*hash,&place.id,*bracket).as_ref()==Some(label)
+            },
+            Label::Function{hash,line,name}=>{
+                return n.attribute("data-rv-kind")==Some("fn") && n.attribute("data-hash").and_then(|x|x.parse().ok())==Some(*hash)
+                    && n.attribute("data-rv-line").and_then(|x|x.parse().ok())==Some(*line)
+                    && self.function_label(at,n,*hash,*line,extra).as_ref()==Some(label) && !name.is_empty()
+            }
+            _=>{}
+        }
+        let def=self.mir.source.def_id();
+        if at!=START_BLOCK.start_location() || n.attribute("data-rv-kind")!=Some("closure_frame") ||
+            !self.mir.args_iter().next().is_some_and(|l|matches!(self.mir.local_decls[l].ty.peel_refs().kind(),
+                ty::Closure(d,_) if *d==def)){return false}
+        match label{
+            Label::Stop{..}|Label::Iterator{..}|Label::Temporary{..}|Label::Holding{..}|Label::Preparing{..}|Label::Related{..}|Label::Function{..}|Label::Column{..}|Label::Arm{..}=>false,
+            Label::Frame{..}=>self.tcx.def_kind(def)==DefKind::Closure,
+            Label::ClosureInput{source,slot,category,unused,unit,released,..}=>{
+                let l=source.local;
+                let h=self.tcx.hir_body_owned_by(def.expect_local());
+                *slot>0 && l.index()==slot+1 && source.projection.is_empty()
+                && self.mir.args_iter().nth(*slot)==Some(l)
+                && h.params.get(slot-1).is_some_and(|p| if *unit{
+                    self.mir.local_decls[l].ty.is_unit() && matches!(p.pat.kind,PatKind::Tuple([],rest) if rest.as_opt_usize().is_none())
+                }else{matches!(p.pat.kind,PatKind::Wild)})
+                && self.category(self.mir.local_decls[l].ty)==*category
+                && released.is_none_or(|bb|!*unit && *category==Category::Value &&
+                    self.bwf.location_table.as_ref().zip(self.bwf.input_facts.as_ref()).is_some_and(|(t,f)|
+                        !f.var_used_at.iter().any(|&(arg,_)|arg==l) &&
+                        !f.var_defined_at.iter().any(|&(arg,_)|arg==l) &&
+                        f.var_dropped_at.iter().any(|&(arg,k)|arg==l && t.to_location(k)==self.mir.terminator_loc(START_BLOCK))) &&
+                    self.wild_drop(l)==Some(bb))
+                && (!unused || (*category!=Category::Value && self.bwf.input_facts.as_ref().is_some_and(|facts|
+                    !facts.var_used_at.iter().any(|&(arg,_)|arg==l))))
+            }
+        }
+    }
+}
+
+impl Compiler<'_, '_>{
+    // The leg handle identifies a HIR decision and an arm ordinal.
+    // Resolve both against rustc before describing the drawing. The
+    // lane's colour never certifies ownership, liveness or a permission.
+    fn arm_caption(&self,n:Node<'_, '_>,hash:u64,extra:&marks::Extra<'_>)->Option<Label>{
+        if n.attribute("data-rv-kind")!=Some("branch_line") ||
+            n.attribute("data-hash")?.parse::<u64>().ok()?!=hash{return None}
+        let (body,places)=extra.columns.get(&hash)?;
+        let def=self.mir.source.def_id();
+        if *body!=def.index.as_u32(){return None}
+        let token=n.attribute("data-rv-mark")?;
+        let get=|key:&str|token.split(';').find_map(|s|s.strip_prefix(key));
+        if get("b=")?.parse::<u32>().ok()?!=*body || get("h=")?.parse::<u64>().ok()?!=hash{return None}
+        let leg=get("g=")?.rsplit('/').next()?;
+        let (branch,index)=leg.split_once('.')?;
+        let branch=branch.parse::<u32>().ok()?;
+        let index=index.parse::<usize>().ok()?;
+        let owner=self.tcx.local_def_id_to_hir_id(def.expect_local()).owner;
+        let nodes=&self.tcx.hir_owner_nodes(owner).nodes;
+        if branch as usize>=nodes.len(){return None}
+        let node=nodes.get(rustc_hir::ItemLocalId::from_u32(branch))?.node;
+        let gray=n.attribute("data-rv-state")?.ends_with("_gray");
+        if gray!= (get("i=").is_some() || n.attribute("data-rv-rule")==Some("inactive_arm")){return None}
+        let arm=match node{
+            rustc_hir::Node::Expr(e)=>match e.kind{
+                ExprKind::Match(_,arms,rustc_hir::MatchSource::Normal)=>{
+                    let a=arms.get(index)?;
+                    let pat=self.tcx.sess.source_map().span_to_snippet(a.pat.span).ok()?;
+                    if a.guard.is_none() && !a.pat.span.from_expansion() && pat.len()<=30 &&
+                        !pat.contains(['<','>', '&', '\n','"']) && arms.iter().filter(|q|
+                            self.tcx.sess.source_map().span_to_snippet(q.pat.span).ok().as_ref()==Some(&pat)).count()==1 {
+                        format!("the {pat} arm")
+                    }else{format!("match arm {}",index+1)}
+                },
+                ExprKind::If(_,_,_) if index==0=>"the if branch".into(),
+                ExprKind::If(_,_,Some(_)) if index==1=>"the else branch".into(),
+                ExprKind::If(_,_,None) if index==1=>"the path that skips the if body".into(),
+                ExprKind::Loop(_,_,rustc_hir::LoopSource::While,_) if index==0=>"the loop body".into(),
+                ExprKind::Loop(_,_,rustc_hir::LoopSource::While,_) if index==1=>"the loop exit".into(),
+                ExprKind::Binary(op,..) if matches!(op.node,rustc_hir::BinOpKind::And|rustc_hir::BinOpKind::Or) && index<=1=>
+                    if index==0{"the path that evaluates the right operand".into()}else{"the short-circuit path".into()},
+                _=>return None,
+            },
+            rustc_hir::Node::LetStmt(s) if s.els.is_some() && index<2=>
+                if index==0{"the else branch".into()}else{"the successful match".into()},
+            _=>return None,
+        };
+        for id in places{
+            let Some(Label::Column{place,..})=self.column_label(n,hash,id,false) else{continue};
+            return Some(Label::Arm{hash,branch,index,subject:id.clone(),name:place.name,arm,gray})
+        }
+        None
+    }
+
+    pub(super) fn column_label(&self,n:Node<'_, '_>,hash:u64,id:&PlaceId,bracket:bool)->Option<Label>{
+        let q=state::State::product_place(self,id)?;
+        let printed=n.attribute("data-rv-var")?;
+        if printed=="(temporary)" && n.attribute("data-rv-kind")==Some("header") &&
+            id.projection.is_empty() && self.iterators.contains(&id.local){
+            return Some(Label::Iterator{hash,slot:id.clone()})
+        }
+        if printed.starts_with("(temporary") && n.attribute("data-rv-kind")==Some("header") &&
+            self.mir.local_kind(id.local)==rustc_middle::mir::LocalKind::Temp && !self.mir.local_decls[id.local].is_user_variable() &&
+            !self.names.contains_key(&id.local) && self.definitions.contains_key(&id.local){
+            let ty=if matches!(q.ty(self.mir,self.tcx).ty.kind(),ty::Bool|ty::Char|ty::Int(_)|ty::Uint(_)|ty::Float(_)){self.value_label(q)}else{None};
+            return Some(Label::Temporary{hash,slot:id.clone(),ty})
+        }
+        let place=self.named(q)?;
+        let body=self.mir.source.def_id().index.as_u32();
+        let suffix=format!("@b{body}_p");
+        let display=printed.rsplit_once(&suffix).filter(|(_,d)|d.parse::<u32>().is_ok())
+            .map_or(printed,|(name,_)|name);
+        let physical=printed.split_once("@b").and_then(|(x,v)|{
+            let (b,s)=v.split_once("_p")?;
+            let (l,field)=s.split_once('.')?;
+            (b.parse::<u32>().ok()?==body && l.parse::<u32>().is_ok()).then(||format!("{x}.{field}"))
+        });
+        if physical.as_deref().unwrap_or(display)!=place.name || (n.attribute("data-rv-kind")==Some("header") && n.text()!=Some(place.name.as_str())){return None}
+        let decl=&self.mir.local_decls[id.local];
+        let arg=self.mir.args_iter().any(|a|a==id.local);
+        let mutable=if id.projection.is_empty(){
+            if self.mir.is_custom_mir(){
+                let h=self.tcx.hir_body_owned_by(self.mir.source.def_id().expect_local());
+                let PatKind::Binding(m,_,ident,None)=h.params.get(id.local.index().checked_sub(1)?)?.pat.kind else{return None};
+                if ident.span!=decl.source_info.span || ident.name.as_str()!=place.name{return None}
+                Some(m.1.is_mut())
+            }else if decl.is_user_variable() && !decl.is_ref_for_guard(){Some(decl.mutability.is_mut())}
+            else{return None}
+        }else{None};
+        if bracket && place.ty==Category::Value{return None}
+        let source=(||{
+            if !bracket || arg || mutable!=Some(false) || !id.projection.is_empty(){return None}
+            let &[at]=self.definitions.get(&id.local)?.as_slice() else{return None};
+            let (dest,Rvalue::Ref(_,_,src))=self.assignment(at)? else{return None};
+            if dest.as_local()!=Some(id.local) || !src.projection.is_empty(){return None}
+            self.named(*src)
+        })();
+        let shadow=if !bracket && id.projection.is_empty(){self.header_shadow(id.local)}else{None};
+        Some(Label::Column{hash,place,mutable,arg,bracket,source,permission:None,shadow})
+    }
+
+    fn header_shadow(&self,l:Local)->Option<(Named,String,usize)>{
+        use rustc_middle::mir::VarDebugInfoContents::Place;
+        let var=self.mir.var_debug_info.iter().find(|v|matches!(v.value,Place(p) if p.as_local()==Some(l)))?;
+        let span=self.mir.local_decls[l].source_info.span;
+        if span.from_expansion(){return None}
+        let line=self.tcx.row_of(span).0;
+        let mut scope=self.mir.source_scopes[var.source_info.scope].parent_scope;
+        while let Some(s)=scope{
+            for old in &self.mir.var_debug_info{
+                if old.name!=var.name || old.source_info.scope!=s{continue}
+                let Place(p)=old.value else{continue};
+                if p.as_local().is_none_or(|q|q==l) || old.source_info.span.from_expansion(){continue}
+                let prev=self.named(p)?;
+                if self.names.get(&l)==Some(&prev.name){return None}
+                return Some((prev,var.name.to_string(),line))
+            }
+            scope=self.mir.source_scopes[s].parent_scope;
+        }
+        None
+    }
+
+    fn function_label(&self,at:Location,n:Node<'_, '_>,hash:u64,line:usize,extra:&marks::Extra<'_>)->Option<Label>{
+        let span=self.mir.source_info(at).span;
+        let row=self.tcx.row_of(span.source_callsite()).0;
+        if extra.rows.get(&row)?.0!=line{return None}
+        let endpoints=[n.attribute("data-rv-var"),n.attribute("data-rv-to")];
+        let names=extra.tokens.0.get(&line);
+        let linked=|name:&str|names.is_some_and(|xs|xs.iter().any(|(s,h)|*h==hash as usize && s==name));
+        let label=|name:String|Some(Label::Function{hash,name,line});
+        if let Some(exp)=span.macro_backtrace().last(){
+            if let rustc_span::hygiene::ExpnKind::Macro(_,name)=exp.kind{
+                let token=format!("{name}!");
+                if endpoints.contains(&Some(&token)) && extra.tokens.0.values().flatten()
+                    .any(|(s,h)|*h==hash as usize && s==&token){return label(token)}
+            }
+        }
+        let matching=|op:&str|endpoints.contains(&Some(op)) && linked(op);
+        if let Some((_,Rvalue::BinaryOp(op,_)))=self.assignment(at){
+            let token=match op{
+                BinOp::Add|BinOp::AddWithOverflow=>"+",BinOp::Sub|BinOp::SubWithOverflow=>"-",
+                BinOp::Mul|BinOp::MulWithOverflow=>"*",BinOp::Div=>"/",BinOp::Rem=>"%",
+                BinOp::Eq=>"==",BinOp::Ne=>"!=",BinOp::Lt=>"<",BinOp::Le=>"<=",BinOp::Gt=>">",BinOp::Ge=>">=",
+                _=>return None,
+            };
+            if matching(token){return label(token.to_owned())}
+        }
+        let TerminatorKind::Call{func,..}=self.term(at)? else{return None};
+        let callee=self.callee(at,func)?;
+        if endpoints.contains(&Some(callee.as_str())) &&
+            (self.invocation_kind(at,func).is_some() || self.mir.is_custom_mir()){return label(callee)}
+        if let Some((def,_))=func.const_fn_def(){
+            if let Some(trait_id)=self.tcx.trait_of_assoc(def){
+                for (item,name) in [(rustc_hir::LangItem::Add,"+"),(rustc_hir::LangItem::Index,"index"),
+                                    (rustc_hir::LangItem::IndexMut,"index_mut")]{
+                    if endpoints.contains(&Some(name)) && self.tcx.is_lang_item(trait_id,item){return label(name.to_owned())}
+                }
+            }
+        }
+        let (name,_)=names?.iter().find(|(name,h)|*h==hash as usize && !name.is_empty() &&
+            endpoints.contains(&Some(name.as_str())) && (name==&callee || name.rsplit("::").next()==Some(callee.as_str())))?;
+        label(name.clone())
+    }
+
+    // The prep stroke sits inside a let initializer, before the new
+    // binding enters scope. Use the HIR extent, not the painted state.
+    fn preparing(&self,n:Node<'_, '_>,l:Local,extra:&marks::Extra<'_>)->Option<Label>{
+        let decl=&self.mir.local_decls[l];
+        if !decl.is_user_variable() || self.mir.args_iter().any(|arg|arg==l){return None}
+        let id=decl.source_info.scope.lint_root(&self.mir.source_scopes)?;
+        let rustc_hir::Node::Pat(p)=self.tcx.hir_node(id) else{return None};
+        let PatKind::Binding(_,key,ident,None)=p.kind else{return None};
+        if key!=id || p.span.from_expansion() || !decl.source_info.span.contains(ident.span) || self.raw.mir.names.get(&l.as_u32())?.as_str()!=ident.name.as_str(){return None}
+        let (_,rustc_hir::Node::LetStmt(s))=self.tcx.hir_parent_iter(id).next()? else{return None};
+        if s.pat.hir_id!=id || s.els.is_some() || s.span.from_expansion(){return None}
+        let init=s.init?.span.source_callsite();
+        let first=extra.rows.get(&self.tcx.row_of(s.span).0)?.0;
+        let last=extra.rows.get(&self.tcx.end_row_of(init).0)?.0;
+        let top=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let end=n.attribute("data-rv-line-end").and_then(|x|x.parse::<usize>().ok()).unwrap_or(top);
+        if top<first || top>=last || end>last || !self.definitions.contains_key(&l){return None}
+        let root=self.named(Place::from(l))?;
+        let name=n.attribute("data-rv-label").or_else(||n.attribute("data-rv-var"))?;
+        let body=self.mir.source.def_id().index.as_u32();
+        let mut found=extra.columns.iter().filter(|(_, (b,_))|*b==body).flat_map(|(_,(_,xs))|xs.iter())
+            .filter(|q|q.local==l).filter_map(|q|self.named(state::State::product_place(self,q)?))
+            .filter(|q|q.name==name);
+        let place=found.next()?;
+        if found.next().is_some() || (!place.id.projection.is_empty() && !matches!(s.init?.kind,ExprKind::Struct(..)|ExprKind::Tup(..))){return None}
+        Some(Label::Preparing{place,root,first,last})
+    }
+
+    fn stop_label(&self,n:Node<'_, '_>,extra:&marks::Extra<'_>)->Option<(usize,Location)>{
+        if n.attribute("data-rv-kind")!=Some("stop_bar"){return None}
+        let body=self.mir.source.def_id().index.as_u32();
+        if !n.attribute("data-rv-mark")?.split(';').any(|s|s==format!("b={body}")){return None}
+        let line=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+        let mut calls=self.uses.calls.iter().copied().filter(|&at|{
+            if !self.reachable.contains(&at) || self.mir[at.block].is_cleanup || !classify::panic_action(self.tcx,self.mir,at){return false}
+            let span=self.mir.source_info(at).span.source_callsite();
+            extra.rows.get(&self.tcx.row_of(span).0).is_some_and(|&(l,_)|l==line)
+        });
+        let at=calls.next()?;
+        calls.next().is_none().then_some((line,at))
+    }
+
+    pub(super) fn surface_captions(&self,w:&Unplaced,nodes:&[Node<'_, '_>],extra:&marks::Extra<'_>,out:&mut Vec<Proven>){
+        let body=self.mir.source.def_id().index.as_u32();
+        let placed=out.iter().map(|p|p.node).collect::<BTreeSet<_>>();
+        let mut calls=BTreeMap::<usize,Vec<Location>>::new();
+        for &at in &self.reachable{
+            if !self.uses.calls.contains(&at) && !matches!(self.assignment(at),Some((_,Rvalue::BinaryOp(..))))
+                && !self.mir.source_info(at).span.from_expansion(){continue}
+            if self.mir[at.block].is_cleanup{continue}
+            let row=self.tcx.row_of(self.mir.source_info(at).span.source_callsite()).0;
+            if let Some(&(line,_))=extra.rows.get(&row){calls.entry(line).or_default().push(at)}
+        }
+        for (i,&n) in nodes.iter().enumerate(){
+            if !placed.contains(&i){
+                if let Some((line,at))=self.stop_label(n,extra){
+                    out.push(caption(&w.base,i,Label::Stop{line},at));
+                    continue
+                }
+            }
+            if !placed.contains(&i) && (n.attribute("data-rv-prep")==Some("true") ||
+                n.attribute("data-rv-event")==Some("field_prepared") &&
+                n.attribute("data-rv-mark").is_some_and(|m|m.split(';').any(|s|s==format!("b={body}")))){
+                let label=self.names.keys().filter_map(|&l|self.preparing(n,l,extra)).collect::<Vec<_>>();
+                if label.len()==1{out.push(caption(&w.base,i,label.into_iter().next().unwrap(),START_BLOCK.start_location()))}
+                continue
+            }
+            let Some(hash)=n.attribute("data-hash").and_then(|s|s.parse::<u64>().ok()) else{continue};
+            match n.attribute("data-rv-kind"){
+                Some(kind @ ("header"|"bracket"))=>{
+                    let Some((id,places))=extra.columns.get(&hash) else{continue};
+                    if *id!=body{continue}
+                    for place in places{
+                        if let Some(label)=self.column_label(n,hash,place,kind=="bracket"){
+                            out.push(caption(&w.base,i,label,START_BLOCK.start_location()));
+                            break
+                        }
+                    }
+                }
+                Some("branch_line") if !placed.contains(&i)=>{
+                    if let Some(label)=self.arm_caption(n,hash,extra){
+                        out.push(caption(&w.base,i,label,START_BLOCK.start_location()))
+                    }
+                }
+                Some("fn") if !placed.contains(&i)=>{
+                    let Some(line)=n.attribute("data-rv-line").and_then(|x|x.parse::<usize>().ok()) else{continue};
+                    for &at in calls.get(&line).into_iter().flatten(){
+                        if let Some(label)=self.function_label(at,n,hash,line,extra){
+                            out.push(caption(&w.base,i,label,at));
+                            break
+                        }
+                    }
+                }
+                _=>{}
+            }
+        }
+    }
+}
+
+// A second hit target never earns another event. Keep its source
+// certificate by id, including the original path and occurrence, and
+// independently bind the new surface to that occurrence.
+pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,proofs:&mut Vec<Proven>,first:usize){
+    // Hollow strokes have two painted sides and one central hit area.
+    // Their owner, source interval and both endpoint sets must agree
+    // before sharing a permission. A bevel can straddle two intervals.
+    let mut strokes=BTreeMap::new();
+    for (i,p) in proofs.iter().enumerate().skip(first){
+        if !matches!(p.fact,Fact::Access{..}|Fact::Caption{label:Label::Holding{..}}){continue}
+        let n=nodes[p.node];
+        if n.attribute("data-rv-kind")==Some("branch_line") && n.attribute("data-rv-part").is_none(){
+            if let Some(id)=n.attribute("data-rv-id"){strokes.insert(id,i);}
+        }
+    }
+    for j in first..proofs.len(){
+        let (node,body)=(proofs[j].node,proofs[j].domain.body.clone());
+        if !matches!(proofs[j].fact,Fact::Caption{label:Label::Arm{gray:false,..}}){continue}
+        let n=nodes[node];
+        let Some((id,"line"|"side1"|"side2"))=n.attribute("data-rv-id").and_then(|s|s.rsplit_once('/')) else{continue};
+        let Some(&i)=strokes.get(id) else{continue};
+        let p=&proofs[i];
+        let center=nodes[p.node];
+        if p.domain.body!=body || p.execution.phrase.is_some() ||
+            ["data-hash","data-rv-var","data-rv-line","data-rv-line-end","data-rv-leg",
+                "data-rv-from-site","data-rv-to-site","data-rv-mark"].iter().any(|&k|n.attribute(k)!=center.attribute(k)){continue}
+        if let Fact::Caption{label:Label::Holding{place,ty,arm,start,stop}}=&p.fact{
+            let label=Label::Holding{place:place.clone(),ty:ty.clone(),arm:arm.clone(),start:*start,stop:*stop};
+            proofs[j]=caption(&p.domain,node,label,p.context[0].at());
+            continue
+        }
+        let (explain,brief)=templates::render(p);
+        let reason="same stroke, leg, interval and endpoint sets";
+        let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief}};
+        proofs[j]=Proven{execution:Default::default(),node,domain:p.domain.clone(),context:p.context.clone(),
+            route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),arm:None,cue:None,order:p.order,
+            both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None};
+    }
+    let mut by_line=BTreeMap::<&str,Vec<usize>>::new();
+    let mut placed=BTreeSet::new();
+    let mut taken=Vec::new();
+    for (i,p) in proofs.iter().enumerate().skip(first){
+        placed.insert(p.node);
+        if matches!(p.fact(),Fact::Caption{..}) || (!matches!(p.execution.phrase,None|Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..})) &&
+            !matches!(p.fact,Fact::Activate{..}|Fact::End{..})) || p.capture().is_some(){continue}
+        if matches!(p.fact,Fact::PartTaken{..}){taken.push(i)}
+        if let Some(line)=nodes[p.node].attribute("data-rv-line"){by_line.entry(line).or_default().push(i)}
+    }
+    // Do not make a second hit target at a shared pixel. Distinct
+    // functions can start and finish on the very same source row.
+    let center=|n:Node<'_, '_>|n.descendants().find_map(|x|Some((x.attribute("cx")?.to_owned(),x.attribute("cy")?.to_owned())));
+    let mut occupied=placed.iter().filter_map(|&i|center(nodes[i])).collect::<BTreeSet<_>>();
+    for (node,&n) in nodes.iter().enumerate(){
+        if placed.contains(&node) || !n.has_attribute("data-tooltip-text"){continue}
+        let Some(kind @ ("arrow"|"call"|"dot"))=n.attribute("data-rv-kind") else{continue};
+        let coord=if kind=="dot"{center(n)}else{None};
+        if coord.as_ref().is_some_and(|k|occupied.contains(k)){continue}
+        let Some(event)=n.attribute("data-rv-event") else{continue};
+        let Some(line)=n.attribute("data-rv-line") else{continue};
+        let ids=by_line.get(line).map_or(&[][..],Vec::as_slice);
+        let member=|s:&str|event.split('+').any(|e|e==s);
+        let mut messages=BTreeSet::new();
+        let join=kind=="dot" && member("branch_join");
+        for &i in ids.iter().chain(taken.iter().filter(|_|join)){
+            let p=&proofs[i];
+            let body=p.domain.body.def_index();
+            let Some(handle)=n.attribute("data-rv-mark") else{continue};
+            if !handle.split(';').any(|s|s.strip_prefix("b=").and_then(|x|x.parse::<u32>().ok())==Some(body)){continue}
+            let arg=|key:&str|handle.split(';').find_map(|e|e.strip_prefix(key));
+            let column=n.attribute("data-hash").and_then(|s|s.parse().ok()).and_then(|h|columns.get(&h))
+                .filter(|(b,_)|*b==body).map(|(_,ps)|ps);
+            let on=|id:&PlaceId|column.is_some_and(|ps|ps.contains(id));
+            let same=|q:&PlaceId|column.is_some_and(|ps|ps.iter().any(|x|q.contains(x)));
+            let effect=|key:&str|n.attribute("data-rv-effect").is_some_and(|s|s.split_whitespace().any(|t|t==key));
+            let location=|at:Location|arg("at=").is_some_and(|s|s.split("%2C").any(|x|
+                x==format!("{}.{}",at.block.as_u32(),at.statement_index)));
+            let reason=match (&p.fact,&p.domain.witness) {
+                (Fact::End{loan,..},MarkWitness::Edge(at,to)) if kind=="dot" && member("lent_with_parent") &&
+                    same(&loan.source.id) && loan.index.is_some_and(|idx|effect(&format!("BorrowEnd@{at:?}~{to:?}/loan{idx}")))=>
+                        "end edge on a field borrowed with its owner",
+                (Fact::Store{dest,..},MarkWitness::Point(cut)) if kind=="dot" && member("acquire") &&
+                    same(&dest.id) && location(cut.at()) && n.attribute("data-rv-effect").is_some_and(|effects|
+                        nodes[p.node].attribute("data-rv-effect").is_some_and(|source|effects.split_whitespace()
+                            .any(|e|e.starts_with("Init@") && source.split_whitespace().any(|x|e==x))))=>"same initialization of whole product",
+                (Fact::Activate{loan,site,method},_) if kind=="call" && event=="pass_by_mutable_reference"=>{
+                    let Some(idx)=loan.index else{continue};
+                    let name=match (site,method){
+                        (ActivationSite::Call|ActivationSite::Direct,Some(m))=>&m.method,
+                        (ActivationSite::SliceInput(p),_)=>&p.callee,
+                        _=>continue,
+                    };
+                    if !effect(&format!("Borrow@{}/loan{idx}",loan.issue)) || arg("t=")!=Some(name.as_str()) ||
+                        !column.is_some_and(|ps|ps.iter().any(|q|q.contains(&loan.source.id))) {continue}
+                    "activated receiver at this call"
+                }
+                (Fact::Signature{input:Some(src),dest,receiver:true,..},_) if
+                    kind=="arrow" && event=="static_borrow" && dest.ty==Category::SharedRef &&
+                    arg("f=").and_then(|s|s.split('@').next())==Some(src.name.strip_prefix('*').unwrap_or(&src.name)) &&
+                    arg("t=").and_then(|s|s.split('@').next())==Some(&dest.name)=>"signature connects this receiver and result",
+                (Fact::HeldThrough{loan,second,holder,..},_) if kind=="arrow" && event=="static_borrow"
+                    && arg("t=")==Some(holder.name.as_str()) && std::iter::once(loan).chain(second.iter()).any(|l|
+                        l.kind==LoanKind::Shared && arg("f=")==Some(l.source.name.as_str()) &&
+                        l.index.is_some_and(|i|n.attribute("data-rv-loan").and_then(|x|x.parse().ok())==Some(i)))=>"loan through result",
+                (Fact::End{loan,..},witness) if kind=="arrow" &&
+                    matches!(event,"static_die"|"mutable_die")=>{
+                    let Some(idx)=loan.index else{continue};
+                    let edge=|w:&MarkWitness|matches!(w,MarkWitness::Edge(at,to)
+                        if effect(&format!("BorrowEnd@{at:?}~{to:?}/loan{idx}")));
+                    let end=edge(witness) || matches!(witness,MarkWitness::Union(ws) if ws.iter().any(edge));
+                    // An indirect return (e.g. longest) does not identify
+                    // a unique borrower. Name only the proven lender here.
+                    if (event=="mutable_die")!=(loan.kind==LoanKind::Mutable) || !end ||
+                        arg("t=").and_then(|x|x.split('@').next())!=Some(loan.source.name.as_str()) ||
+                        loan.receiver.as_ref().is_some_and(|x|arg("f=").and_then(|s|s.split('@').next())!=Some(x.name.as_str())){continue}
+                    "same lender, loan and end edge"
+                }
+                (Fact::Borrow{loan,..}|Fact::Reserve{loan,..},_)=>{
+                    let Some(idx)=loan.index else{continue};
+                    if !effect(&format!("Borrow@{}/loan{idx}",loan.issue)) &&
+                        !(kind=="arrow" && arg("b=")==Some(&body.to_string()) &&
+                          n.attribute("data-rv-loan").and_then(|x|x.parse().ok())==Some(idx) &&
+                          matches!(p.fact,Fact::Borrow{to:Some(Destination::Call{..}),..})){continue}
+                    let mutable=loan.kind==LoanKind::Mutable;
+                    match kind{
+                        "arrow" if event==if mutable{"mutable_borrow"}else{"static_borrow"} &&
+                            arg("f=").and_then(|x|x.split('@').next())==Some(loan.source.name.as_str()) &&
+                            loan.receiver.as_ref().is_none_or(|h|arg("t=").and_then(|x|x.split('@').next())==Some(h.name.as_str()))=>"same loan and lender",
+                        "call" if column.is_some_and(|ps|ps.iter().any(|q|q.contains(&loan.source.id))) && event==if mutable{"pass_by_mutable_reference"}else{"pass_by_static_reference"} &&
+                            arg("t=").is_some_and(|name|!name.is_empty() && match p.fact(){
+                                Fact::Borrow{usage:Some(BorrowUse::Assertion{mac,..}),..}=>name==format!("{mac}!"),
+                                Fact::Borrow{usage:Some(BorrowUse::Environment{passed:Some(pass),..}),..}=>name==format!("closure%20{}",pass.callee),
+                                Fact::Borrow{..} if matches!(&p.execution.phrase,Some(templates::Phrase::Input(a)) if a.callee==name)=>true,
+                                Fact::Borrow{formatting:Some(m),..}=>name==format!("{}!",m.mac),
+                                Fact::Borrow{usage:Some(BorrowUse::MacroTuple{mac,..}),..}=>name==format!("{mac}!"),
+                                Fact::Borrow{to:Some(Destination::Call{callee,..}),..}=>name==callee,
+                                _=>false,
+                            })=>"same call operand and loan",
+                        "dot" if on(&loan.source.id) && member(if mutable{"mutable_lend"}else{"static_lend"})=>"same lender and issue",
+                        "dot" if member("lent_with_parent") && same(&loan.source.id)=>"field borrowed with owner",
+                        _=>continue,
+                    }
+                }
+                (Fact::PartTaken{place,..},MarkWitness::Point(cut)) if join && on(&place.id)=>{
+                    // The same move is recorded on the join. Independently
+                    // require the denial to persist on its outgoing stroke.
+                    let key=format!("Move@{:?}/",cut.at());
+                    if !n.attribute("data-rv-effect").is_some_and(|s|s.split_whitespace().any(|x|x.starts_with(&key))) ||
+                        !ids.iter().any(|&j|{
+                            let q=&proofs[j];
+                            let after=nodes[q.node];
+                            q.domain.body==p.domain.body && after.attribute("data-rv-kind")==Some("line") &&
+                                after.attribute("data-rv-from-site").is_some_and(|site|n.attribute("data-rv-site")
+                                    .is_some_and(|s|s.split_whitespace().any(|t|t==site))) &&
+                                matches!(&q.fact,Fact::Access{access:Access::PartMoved{..}|Access::Partial{..},place:x,..} if x==place)
+                        }){continue}
+                    "move into a join with a still partially moved owner"
+                }
+                (Fact::Copy{source,..},MarkWitness::Point(cut)) if kind=="arrow" && event=="copy" &&
+                    arg("f=")==Some(source.name.as_str()) && arg("t=")==Some("index") &&
+                    source.id.projection.is_empty() && effect(&format!("Copy@{:?}/{:?}",cut.at(),source.id.local))=>
+                        "index reads this exact operand",
+                (Fact::Parameter{part:None,dest,..},_) if kind=="dot" && member("init_ref_param") && on(&dest.id)=>"parameter entry",
+                (Fact::Drop{place,..}|Fact::StorageEnd{place,..}|Fact::CheckedUse{place,..},MarkWitness::Point(cut))
+                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>"same scope end on a component",
+                (Fact::Copy{source,..}|Fact::Move{source,..},MarkWitness::Point(cut)) if kind=="dot" &&
+                    on(&source.id) && location(cut.at()) && (matches!(p.fact,Fact::Copy{..}) && member("duplicate") ||
+                    matches!(p.fact,Fact::Move{..}) && member("move"))=>"same source and instruction",
+                _=>continue,
+            };
+            let (explain,brief)=templates::hover(p);
+            if [&explain,&brief].iter().any(|s|s.split_whitespace().count()>25){continue}
+            if !messages.insert((explain.clone(),brief.clone())){continue}
+            if let Some(k)=&coord{occupied.insert(k.clone());}
+            let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief}};
+            proofs.push(Proven{execution:Default::default(),node,domain:p.domain.clone(),
+                context:p.context.clone(),route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),
+                arm:None,cue:None,order:p.order,both:None,expansion:None,capture:None,
+                departure:None,last_read:None,approach:None,contrast:None});
+        }
+    }
+}

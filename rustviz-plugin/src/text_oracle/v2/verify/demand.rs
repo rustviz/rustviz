@@ -9,12 +9,15 @@ use rustc_borrowck::consumers::BorrowIndex;
 
 #[derive(Default)]
 pub(super) struct InputDemand {
-    before: BTreeSet<(Location, Local)>,
-    during: BTreeSet<(Location, Local)>,
+    // Origins carrying the probe, before a use. Its identity is
+    // independent of the incoming parameter tokens.
+    pub(super) through:BTreeSet<(Location,u32)>,
+    pub(super) before: BTreeSet<(Location, Local)>,
+    pub(super) during: BTreeSet<(Location, Local)>,
 }
 
 impl Compiler<'_, '_> {
-    fn local_demands(&self, probe: Option<Location>) -> Option<InputDemand> {
+    pub(super) fn local_demands(&self, probe: Option<Location>) -> Option<InputDemand> {
         let table = self.bwf.location_table.as_ref()?;
         let mut facts = self.bwf.input_facts.as_ref()?.clone();
         // Synthetic tokens, never borrow indices in a printed proof.
@@ -81,6 +84,13 @@ impl Compiler<'_, '_> {
             };
             let at = table.to_location(point);
             let found = if table.start_index(at) == point {
+                if probe.is_some(){
+                    for (origin,tokens) in sets {
+                        if tokens.iter().any(|t|t.index()==0){
+                            result.through.insert((at,origin.as_u32()));
+                        }
+                    }
+                }
                 &mut result.before
             } else {
                 &mut result.during
@@ -118,12 +128,17 @@ impl Compiler<'_, '_> {
         if !(before || during) || scope.before.contains(&(b, l)) {
             return None;
         }
+        // A drop of demand for the input does not imply that its
+        // parameter still holds that input. Check the slot separately.
+        let branch=matches!(self.term(a),Some(TerminatorKind::SwitchInt{..})) &&
+            !self.invalid_choice(b) && self.next.get(&a).cloned().is_some_and(|legs|
+                legs.iter().any(|&other|other!=b && !self.invalid_choice(other) && !self.dead_on_entry(other,l)));
         let evidence=format!("parameter {l:?}, local origin demand {a:?} start={before}, mid={during}, {b:?} start=false, dead on entry");
         Some((
             Fact::CallerBoundary {
                 holder,
                 slot,
-                boundary: Boundary::Demand { before, during },
+                boundary: Boundary::Demand { before, during, branch },
             },
             evidence,
         ))

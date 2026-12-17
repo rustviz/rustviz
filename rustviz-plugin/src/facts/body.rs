@@ -6,6 +6,8 @@
 
 use crate::row_space::RowOf;
 use super::direct_holders::{self, DirectHolders, Installation};
+mod elaboration;
+use elaboration::{elaborate,Elaboration};
 mod events;
 mod holder_ends;
 mod holders;
@@ -18,8 +20,9 @@ mod temporaries;
 pub(crate) use temporaries::{component_dests, ComponentDest};
 
 use super::places::{borrows_part_of, column_projection, place_under, replacement_store, same_place, Capture, Names};
-use super::rows::{is_unreachable, real_successor_blocks, RowModel, Rows};
+use super::rows::{real_successor_blocks, RowModel, Rows};
 use super::schema::*;
+use super::availability::{Availability,Init};
 use polonius_engine::{Algorithm, FactTypes, Output};
 use rustc_borrowck::consumers::{
     places_conflict, BodyWithBorrowckFacts, BorrowIndex, Borrows, PlaceConflictBias, RustcFacts, TwoPhaseActivation,
@@ -205,7 +208,7 @@ fn conditional_result_stores<'tcx>(
             }
         }
         bb = match body[bb].terminator().kind {
-            TerminatorKind::Goto { target } if body.basic_blocks.predecessors()[target].as_slice() == [bb] =>
+            TerminatorKind::Goto { target } if crate::facts::graph::incoming(body, target) == [bb] =>
                 target,
             TerminatorKind::Drop { place, target, .. } if place.as_local().is_some_and(|local| consumed.contains(&local)) =>
                 target,
@@ -343,7 +346,7 @@ fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: 
         let preds = if loc.statement_index > 0 {
             vec![Location { statement_index: loc.statement_index - 1, ..loc }]
         } else {
-            body.basic_blocks.predecessors()[loc.block].iter()
+            crate::facts::graph::incoming(body, loc.block).iter()
                 .filter(|bb| runs.contains(bb) && !body.basic_blocks[**bb].is_cleanup)
                 .map(|&bb| body.terminator_loc(bb)).collect()
         };
@@ -444,7 +447,7 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
             ExprKind::Ret(Some(v)) if matches!(v.kind, ExprKind::Loop(..)) => (body.span, true),
             _ => continue,
         };
-        let only_entry = body.basic_blocks.predecessors()[exit.edge.successor].iter()
+        let only_entry = crate::facts::graph::incoming(body, exit.edge.successor).iter()
             .all(|p| *p == exit.edge.switch.block || !runs.contains(p));
         let mut sites = Vec::new();
         let mut bb = exit.edge.successor;
@@ -502,95 +505,10 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
     out
 }
 
-/// Tag each original Drop before rustc elaborates its ladder. Original
-/// SourceInfo can be shared; child scopes preserve its lint root and
-/// distinguish those drops across CFG simplification. Only switches on
-/// elaboration-created Booleans count as flag tests. Keep these tests
-/// on the drop-elaborated CFG, separate from source-level conditions.
-fn tested_drop_flags<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> BTreeMap<Location, Vec<Place<'tcx>>> {
-    let mut body = original.clone();
-    let mut owners = BTreeMap::new();
-    for (bb, block) in body.basic_blocks.as_mut_preserves_cfg().iter_enumerated_mut() {
-        let end = block.terminator_mut();
-        if !matches!(end.kind, TerminatorKind::Drop { .. }) { continue; }
-        let parent = end.source_info.scope;
-        let mut scope = body.source_scopes[parent].clone();
-        scope.parent_scope = Some(parent);
-        let scope = body.source_scopes.push(scope);
-        end.source_info.scope = scope;
-        owners.insert(scope.index(), original.terminator_loc(bb));
-    }
-    rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
-    // Open Box drops lower their dereference through a fresh pointer
-    // temporary. Resolve it back to the Box projection that supplied it.
-    let mut pointers = BTreeMap::new();
-    for block in body.basic_blocks.iter() {
-        for stmt in &block.statements {
-            let StatementKind::Assign(a) = &stmt.kind else { continue };
-            let Rvalue::Cast(rustc_middle::mir::CastKind::Transmute, Operand::Copy(src), _) = a.1 else { continue };
-            let [prefix @ .., ProjectionElem::Field(..), ProjectionElem::Field(..)] = &src.projection[..] else { continue };
-            if a.0.local.index() >= original.local_decls.len() && a.0.projection.is_empty() {
-                let owner = Place::from(src.local).project_deeper(prefix, tcx);
-                if owner.ty(&body.local_decls, tcx).ty.is_box() { pointers.insert(a.0.local, owner); }
-            }
-        }
-    }
-    let mut tested = BTreeMap::<_, Vec<_>>::new();
-    for block in body.basic_blocks.iter() {
-        let end = block.terminator();
-        let TerminatorKind::SwitchInt { discr: Operand::Copy(flag), ref targets } = end.kind else { continue };
-        if !flag.projection.is_empty() || flag.local.index() < original.local_decls.len()
-            || !body.local_decls[flag.local].ty.is_bool() { continue; }
-        let Some(&loc) = owners.get(&end.source_info.scope.index()) else { continue };
-        if original[loc.block].is_cleanup != block.is_cleanup { continue; }
-        let places = tested.entry(loc).or_default();
-        // Only operations on the initialized edge before it rejoins the
-        // absent edge are guarded. Later drops of siblings share the tag.
-        let mut seen = BTreeSet::new();
-        let mut work = vec![targets.target_for_value(0)];
-        while let Some(bb) = work.pop() {
-            let term = body[bb].terminator();
-            if seen.insert(bb) && term.source_info.scope == end.source_info.scope {
-                work.extend(term.successors().filter(|b| body[*b].is_cleanup == block.is_cleanup));
-            }
-        }
-        work.push(targets.target_for_value(1));
-        while let Some(bb) = work.pop() {
-            if !seen.insert(bb) { continue; }
-            let data = &body[bb];
-            let term = data.terminator();
-            if term.source_info.scope != end.source_info.scope || data.is_cleanup != block.is_cleanup { continue; }
-            let mut record = |mut p: Place<'tcx>| {
-                // For a nested Box the owner may itself be reached through
-                // a pointer temporary created by the same lowering pass.
-                for _ in 0..pointers.len() {
-                    let Some(owner) = pointers.get(&p.local) else { break; };
-                    if p.projection.first() != Some(&ProjectionElem::Deref) { break; }
-                    p = owner.project_deeper(p.projection, tcx);
-                }
-                if !places.contains(&p) { places.push(p); }
-            };
-            if let TerminatorKind::Drop { place, .. } = term.kind { record(place); }
-            for stmt in &data.statements {
-                if let StatementKind::Assign(a) = &stmt.kind {
-                    match a.1 {
-                        Rvalue::Ref(_, _, p) if p.ty(&body.local_decls, tcx).ty.is_box() => record(p),
-                        Rvalue::Discriminant(p) => record(p),
-                        _ => {}
-                    }
-                }
-            }
-            work.extend(term.successors().filter(|b| body[*b].is_cleanup == block.is_cleanup));
-        }
-    }
-    tested
-}
-
 /// Enumerate rustc's per-index move paths, including expanded subslices.
 /// A missing index path inherits its parent's initialization.
 fn scope_array<'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Location],
-                     after: bool, root: MovePathIndex, name: &str,
-                     moved_at: &BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>) -> Option<ScopeArray> {
+                     after: bool, root: MovePathIndex, name: &str) -> Option<ScopeArray> {
     let mut parts = ScopeArray::default();
     let mut work = vec![(Some(root), name.to_owned())];
     while let Some((path, label)) = work.pop() {
@@ -605,7 +523,7 @@ fn scope_array<'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Lo
             let parents = ancestors(rt.md, path);
             parts.may_be_refilled |= rt.md.inits.iter().any(|init| {
                 let rustc_mir_dataflow::move_paths::InitLocation::Statement(at) = init.location else { return false };
-                parents.contains(&init.path) && may_after(moved_at, &|s, l| moved_transfer(rt.md, rt.body, s, l), at, false).contains(&path)
+                parents.contains(&init.path) && rt.causes(at, false).moved.contains(&path)
             });
             parts.conditional.push(label);
         } else if state.sub_maybe.is_empty() && state.sub_moved.is_empty() {
@@ -642,13 +560,13 @@ fn scope_array<'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Lo
             if let TyKind::Adt(adt, args) = ty.kind() {
                 let children = descendants(rt.md, path);
                 let transferred = |at| {
-                    let moved = may_after(moved_at, &|s, l| moved_transfer(rt.md, rt.body, s, l), at, after);
+                    let moved = rt.causes(at, after).moved;
                     children.iter().skip(1).any(|ch| moved.contains(ch))
                 };
                 let previously_moved = |child| rt.md.inits.iter().any(|init| {
                     let rustc_mir_dataflow::move_paths::InitLocation::Statement(at) = init.location else { return false };
                     ancestors(rt.md, child).contains(&init.path) &&
-                        may_after(moved_at, &|s, l| moved_transfer(rt.md, rt.body, s, l), at, false).contains(&child)
+                        rt.causes(at, false).moved.contains(&child)
                 });
                 if sites.iter().all(|at| children.iter().skip(1).any(|ch| !previously_moved(*ch) && rt.md.moves.iter().any(|mv|
                     mv.path == *ch && (mv.source != *at || after) && mv.source.dominates(*at, rt.body.basic_blocks.dominators()))))
@@ -876,7 +794,8 @@ fn divergence_of<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, depth: usize) ->
 /// call that can't unwind, `spin()`'s `loop {}`, never runs them) that
 /// hold something to drop there: each with whether it surely holds its
 /// whole value (no move of it or its parts reaches the call).
-pub(crate) fn scope_at_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Vec<(Place<'tcx>, bool)> {
+fn scope_at_call<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 'tcx>, at: Location) -> Vec<(PlaceId, bool)> {
+    let body = flow.body;
     let TerminatorKind::Call { unwind: UnwindAction::Cleanup(start), .. } = &body[at.block].terminator().kind else { return Vec::new() };
     let env = body.typing_env(tcx);
     let drops: Vec<Place<'tcx>> = cleanup_drops(body, *start).into_iter().map(|(_, place)| place)
@@ -884,76 +803,16 @@ pub(crate) fn scope_at_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Loca
             && body.var_debug_info.iter().any(|v| matches!(v.value, rustc_middle::mir::VarDebugInfoContents::Place(p) if p.as_local() == Some(place.local)))
             || body.local_kind(place.local) == rustc_middle::mir::LocalKind::Arg && place.projection.is_empty())
         .filter(|place| place.ty(body, tcx).ty.needs_drop(tcx, env)).collect();
-    if drops.is_empty() { return Vec::new(); }
-    let md = MoveData::gather_moves(body, tcx, |_| true);
-    let mut init = MaybeInitializedPlaces::new(tcx, body, &md).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
-    let mut uninit = MaybeUninitializedPlaces::new(tcx, body, &md).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
-    init.seek_before_primary_effect(at);
-    uninit.seek_before_primary_effect(at);
     drops.into_iter().filter_map(|place| {
-        let LookupResult::Exact(path) = md.rev_lookup.find(place.as_ref()) else { return None };
-        // (Any part of it, maybe initialized: something is left to drop.)
-        let mut parts = vec![path];
-        let mut any = false;
-        let mut whole = true;
-        while let Some(p) = parts.pop() {
-            any |= init.get().contains(p);
-            whole &= !uninit.get().contains(p);
-            let mut child = md.move_paths[p].first_child;
-            while let Some(c) = child { parts.push(c); child = md.move_paths[c].next_sibling; }
-        }
-        any.then_some((place, whole))
+        let LookupResult::Exact(path) = flow.md.rev_lookup.find(place.as_ref()) else { return None };
+        // A diverging call has consumed its arguments. Its MIR
+        // has no normal return edge and cannot initialize a result.
+        let state = flow.state(&[at], true, path);
+        (state.may_init || state.part_may_init).then_some((
+            PlaceId::new(tcx, place),
+            state.availability() == Availability::Whole,
+        ))
     }).collect()
-}
-
-pub(crate) fn closure_has_no_return<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
-    called_closure(tcx, func).is_some_and(|body| !closure_can_return(tcx, body))
-}
-
-fn closure_can_return<'tcx>(tcx: TyCtxt<'tcx>, closure: &Body<'tcx>) -> bool {
-    let rows = Rows { tcx, body: closure };
-    let mut work = vec![rustc_middle::mir::START_BLOCK];
-    let mut seen = BTreeSet::new();
-    while let Some(bb) = work.pop() {
-        if !seen.insert(bb) { continue; }
-        let data = &closure.basic_blocks[bb];
-        if matches!(data.terminator().kind, TerminatorKind::Return) { return true; }
-        let end = Location { block: bb, statement_index: data.statements.len() };
-        work.extend(rows.real_succs(end).into_iter().map(|next| next.block));
-    }
-    false
-}
-
-/// Work out which normal blocks become unreachable when local closures
-/// with no MIR return stop execution on each path. Retain the initiating
-/// call when all paths into a skipped block go through the same cut.
-fn skipped_closure_returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeMap<BasicBlock, Option<Location>> {
-    let mut reachable = BTreeSet::new();
-    let mut cuts = Vec::new();
-    let mut work = vec![rustc_middle::mir::START_BLOCK];
-    while let Some(bb) = work.pop() {
-        if !reachable.insert(bb) { continue; }
-        if let TerminatorKind::Call { func, target: Some(target), .. } = &body.basic_blocks[bb].terminator().kind {
-            if closure_has_no_return(tcx, func) {
-                cuts.push((*target, Some(body.terminator_loc(bb))));
-                continue;
-            }
-        }
-        work.extend(real_successor_blocks(body, bb));
-    }
-
-    let mut skipped: BTreeMap<BasicBlock, Option<Location>> = BTreeMap::new();
-    while let Some((bb, from)) = cuts.pop() {
-        if reachable.contains(&bb) || is_unreachable(body, bb) { continue; }
-        let from = match skipped.get(&bb) {
-            Some(&prev) if prev == from || prev.is_none() => continue,
-            Some(_) => None,
-            None => from,
-        };
-        skipped.insert(bb, from);
-        cuts.extend(real_successor_blocks(body, bb).into_iter().map(|target| (target, from)));
-    }
-    skipped
 }
 
 /// A reference argument can be a reborrow of the immediately preceding
@@ -970,7 +829,7 @@ pub(crate) fn reference_argument_source<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tc
     if calls.next().is_some() { return None; }
     let mut local = args.get(index)?.node.place()?.as_local()?;
     if !body.local_decls[local].ty.is_ref() { return None; }
-    let [pred] = body.basic_blocks.predecessors()[bb].as_slice() else { return None };
+    let [pred] = crate::facts::graph::incoming(body, bb) else { return None };
     let TerminatorKind::Call { func, destination, target: Some(target), .. } =
         &body.basic_blocks[*pred].terminator().kind else { return None };
 
@@ -1027,7 +886,7 @@ fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Locati
     // An opaque returning call can unwind. When looking for an unwind
     // route through a diverging body, follow local helpers as well: a
     // call to an empty helper before process::exit cannot start cleanup.
-    if target.is_some() && closure.is_none_or(|b| closure_can_return(tcx, b))
+    if target.is_some()
         && (visiting.is_empty() || closure.is_none() && !id.is_local()) { return true; }
     use rustc_hir::LangItem::{Panic, PanicFmt, PanicDisplay, BeginPanic};
     if [Panic, PanicFmt, PanicDisplay, BeginPanic].iter().any(|i| tcx.is_lang_item(id, *i)) { return true; }
@@ -1041,6 +900,10 @@ fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Locati
     visiting.push(id);
     let mut work = vec![rustc_middle::mir::START_BLOCK];
     let mut seen = BTreeSet::new();
+    // Only allocate a cursor if a reachable destructor needs it.
+    // Share it across all such sites while visiting this callee.
+    let moves = std::cell::OnceCell::new();
+    let mut states = None;
     let mut propagates = false;
     while let Some(bb) = work.pop() {
         if !seen.insert(bb) { continue; }
@@ -1057,12 +920,11 @@ fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Locati
             TerminatorKind::Drop { place, .. } => {
                 let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, inner.source.def_id());
                 if !place.ty(inner, tcx).ty.needs_drop(tcx, env) { false } else {
-                    let md = MoveData::gather_moves(inner, tcx, |_| true);
-                    let mut init = MaybeInitializedPlaces::new(tcx, inner, &md)
-                        .iterate_to_fixpoint(tcx, inner, None).into_results_cursor(inner);
-                    init.seek_before_primary_effect(inner.terminator_loc(bb));
+                    let md = moves.get_or_init(|| MoveData::gather_moves(inner, tcx, |_| true));
+                    let flow = states.get_or_insert_with(|| Flow::checked(tcx, inner, md));
                     match md.rev_lookup.find(place.as_ref()) {
-                        LookupResult::Exact(p) | LookupResult::Parent(Some(p)) => init.get().contains(p),
+                        LookupResult::Exact(p) | LookupResult::Parent(Some(p)) =>
+                            flow.state(&[inner.terminator_loc(bb)], false, p).may_init,
                         LookupResult::Parent(None) => true,
                     }
                 }
@@ -1316,7 +1178,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     _ => {}
                 }
             } else {
-                for &pred in self.body.basic_blocks.predecessors()[at.block].iter().rev() {
+                for &pred in crate::facts::graph::incoming(self.body, at.block).iter().rev() {
                     let data = &self.body.basic_blocks[pred];
                     let loc = Location { block: pred, statement_index: data.statements.len() };
                     if !runs.contains(&pred) || data.is_cleanup || !self.r.real_succs(loc).iter().any(|s| s.block == at.block) { continue; }
@@ -1820,7 +1682,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
             if at.block == target.block {
                 return at.statement_index <= stop;
             }
-            if matches!(&data.terminator().kind, TerminatorKind::Call { destination, func, .. } if overwrites(*destination) || closure_has_no_return(self.tcx, func)) {
+            if matches!(&data.terminator().kind, TerminatorKind::Call { destination, .. } if overwrites(*destination)) {
                 return false;
             }
             start = 0;
@@ -1879,7 +1741,7 @@ pub(super) fn assigned_none<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Loca
     if at.statement_index != 0 || !tmp.as_local().is_some_and(|l| body.local_kind(l) == rustc_middle::mir::LocalKind::Temp) {
         return false;
     }
-    let preds = &body.basic_blocks.predecessors()[at.block];
+    let preds = crate::facts::graph::incoming(body, at.block);
     !preds.is_empty() && preds.iter().all(|&bb| {
         matches!(body[bb].terminator().kind, TerminatorKind::Drop { place, target, .. } if place == lhs && target == at.block)
             && body[bb].statements.last().is_some_and(|stmt| matches!(&stmt.kind, StatementKind::Assign(a) if a.0 == *tmp && none(&a.1)))
@@ -1893,7 +1755,7 @@ fn before_reassign_drop<'tcx>(body: &Body<'tcx>, loc: Location, place: Place<'tc
     if loc.statement_index != 0 {
         return vec![loc];
     }
-    let preds = &body.basic_blocks.predecessors()[loc.block];
+    let preds = crate::facts::graph::incoming(body, loc.block);
     let drops: Vec<Location> = preds
         .iter()
         .filter(|p| matches!(&body.basic_blocks[**p].terminator().kind, TerminatorKind::Drop { place: dp, .. } if same_place(*dp, place)))
@@ -1917,44 +1779,6 @@ struct Untracked<'tcx> {
     /// Where the reference is put.
     assigned: Place<'tcx>,
     param: Option<Local>,
-}
-
-struct Flow<'a, 'mir, 'tcx> {
-    /// Sampling an unwind edge includes operand moves and excludes the call result.
-    unwind_from: Option<Location>,
-    body: &'mir Body<'tcx>,
-    md: &'a MoveData<'tcx>,
-    init: ResultsCursor<'mir, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>,
-    uninit: ResultsCursor<'mir, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>,
-    ever: ResultsCursor<'mir, 'tcx, EverInitializedPlaces<'a, 'tcx>>,
-}
-
-/// Raw init state of one move path over a set of locations.
-struct InitState {
-    may_init: bool,
-    part_may_init: bool,
-    may_uninit: bool,
-    ever_init: bool,
-    /// Descendant paths that are maybe-uninit / definitely uninit.
-    sub_maybe: Vec<MovePathIndex>,
-    sub_moved: Vec<MovePathIndex>,
-    /// The path is a Box whose payload (`*b`) was moved out (`let x =
-    /// *b;`): `b` is partly moved (its allocation is still owned and
-    /// freed at its scope end; nothing in it can be used).
-    payload_moved: bool,
-    payload_maybe: bool,
-}
-
-impl InitState {
-    fn word(&self) -> &'static str {
-        match (self.may_init, self.may_uninit) {
-            (true, false) if !self.sub_maybe.is_empty() || !self.sub_moved.is_empty() => "partly",
-            (true, false) => "own",
-            (true, true) => "maybe",
-            (false, _) if self.ever_init => "moved",
-            (false, _) => "unassigned",
-        }
-    }
 }
 
 /// The locals the MIR mentions at `loc` and before it in its block on
@@ -1994,151 +1818,10 @@ fn used_on_row(body: &Body<'_>, rows: &RowModel, loc: Location) -> Vec<Local> {
     out
 }
 
-/// Which move paths a move-out may have emptied (and nothing re-assigned
-/// since), at each block's entry: tells a `maybe` that may have been
-/// moved from one that may never have been assigned.
-fn maybe_moved_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
-    may_entry(body, BTreeSet::new(), &|set, loc| moved_transfer(md, body, set, loc))
-}
-
-/// Which move paths may never have been given a value (since their
-/// variable's storage started), at each block's entry: a place that is
-/// uninitialized on every path and in none of these was moved out on
-/// every path.
-fn maybe_unassigned_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
-    let start: BTreeSet<MovePathIndex> = md
-        .move_paths
-        .iter_enumerated()
-        .filter(|(_, mp)| mp.place.local.index() > body.arg_count)
-        .map(|(m, _)| m)
-        .collect();
-    may_entry(body, start, &|set, loc| unassigned_transfer(md, body, set, loc))
-}
-
-/// A forward "may" dataflow (union at joins) over the non-cleanup blocks,
-/// as the set at each block's entry.
-fn may_entry(
-    body: &Body<'_>,
-    start: BTreeSet<MovePathIndex>,
-    transfer: &dyn Fn(&mut BTreeSet<MovePathIndex>, Location),
-) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
-    let mut entry: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> = BTreeMap::new();
-    entry.insert(rustc_middle::mir::START_BLOCK, start);
-    let rpo: Vec<_> = body.basic_blocks.reverse_postorder().to_vec();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &bb in &rpo {
-            let data = &body.basic_blocks[bb];
-            if data.is_cleanup {
-                continue;
-            }
-            let mut set = entry.get(&bb).cloned().unwrap_or_default();
-            for i in 0..=data.statements.len() {
-                transfer(&mut set, Location { block: bb, statement_index: i });
-            }
-            for succ in data.terminator().successors() {
-                let e = entry.entry(succ).or_default();
-                let before = e.len();
-                e.extend(set.iter().copied());
-                changed |= e.len() != before;
-            }
-        }
-    }
-    entry
-}
-
-/// txfix4 follow-up: which move paths were moved out on every path (and
-/// not given a value since), at each block's entry: a forward "must"
-/// dataflow (intersection at joins) of `moved_transfer` over the
-/// non-cleanup blocks. Only moves count, never an inactive variant's
-/// payload. A block no non-cleanup block reaches has no entry.
-fn must_moved_entry(body: &Body<'_>, md: &MoveData<'_>) -> BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> {
-    let mut entry: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>> = BTreeMap::new();
-    entry.insert(rustc_middle::mir::START_BLOCK, BTreeSet::new());
-    let rpo: Vec<_> = body.basic_blocks.reverse_postorder().to_vec();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &bb in &rpo {
-            let data = &body.basic_blocks[bb];
-            if data.is_cleanup { continue; }
-            let Some(mut set) = entry.get(&bb).cloned() else { continue };
-            for i in 0..=data.statements.len() {
-                moved_transfer(md, body, &mut set, Location { block: bb, statement_index: i });
-            }
-            for succ in data.terminator().successors() {
-                match entry.get_mut(&succ) {
-                    Some(e) => {
-                        let before = e.len();
-                        e.retain(|m| set.contains(m));
-                        changed |= e.len() != before;
-                    }
-                    None => {
-                        entry.insert(succ, set.clone());
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-    entry
-}
-
-/// The set of a [`may_entry`] dataflow after `loc`.
-fn may_after(
-    entry: &BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<MovePathIndex>>,
-    transfer: &dyn Fn(&mut BTreeSet<MovePathIndex>, Location),
-    loc: Location,
-    after: bool,
-) -> BTreeSet<MovePathIndex> {
-    let mut set = entry.get(&loc.block).cloned().unwrap_or_default();
-    for i in 0..loc.statement_index + usize::from(after) {
-        transfer(&mut set, Location { block: loc.block, statement_index: i });
-    }
-    set
-}
-
-/// A variable's new storage has no assignment yet. When its storage
-/// ends, that path no longer describes an in-scope unassigned variable.
-fn unassigned_transfer(md: &MoveData<'_>, body: &Body<'_>, set: &mut BTreeSet<MovePathIndex>, loc: Location) {
-    match body.basic_blocks[loc.block].statements.get(loc.statement_index).map(|s| &s.kind) {
-        Some(StatementKind::StorageLive(l)) => {
-            if let LookupResult::Exact(root) = md.rev_lookup.find(Place::from(*l).as_ref()) {
-                set.extend(descendants(md, root));
-            }
-        }
-        Some(StatementKind::StorageDead(l)) => set.retain(|m| md.move_paths[*m].place.local != *l),
-        _ => {}
-    }
-    for ii in md.init_loc_map[loc].iter() {
-        for d in descendants(md, md.inits[*ii].path) {
-            set.remove(&d);
-        }
-    }
-}
-
-fn moved_transfer(md: &MoveData<'_>, body: &Body<'_>, set: &mut BTreeSet<MovePathIndex>, loc: Location) {
-    // A variable's storage starting or ending forgets its moves: a `let`
-    // in a loop body starts each iteration unassigned, not "moved" by the
-    // previous iteration's scope end.
-    if let Some(StatementKind::StorageLive(l) | StatementKind::StorageDead(l)) =
-        body.basic_blocks[loc.block].statements.get(loc.statement_index).map(|s| &s.kind)
-    {
-        set.retain(|m| md.move_paths[*m].place.local != *l);
-        // MoveData also marks StorageDead as a deinitialization. This
-        // transfer tracks moves of values within the local's lifetime.
-        return;
-    }
-    for mo in md.loc_map[loc].iter() {
-        set.extend(descendants(md, md.moves[*mo].path));
-    }
-    for ii in md.init_loc_map[loc].iter() {
-        for d in descendants(md, md.inits[*ii].path) {
-            set.remove(&d);
-        }
-    }
-}
+mod history;
+mod initialization;
+pub(crate) use initialization::drop_input;
+use initialization::{Flow, InitState};
 
 /// What a `Drop` of a place does, from its init state where it runs:
 /// a Box whose payload was moved out still frees its allocation.
@@ -2175,85 +1858,6 @@ fn ancestors(md: &MoveData<'_>, mpi: MovePathIndex) -> Vec<MovePathIndex> {
     out
 }
 
-impl Flow<'_, '_, '_> {
-    fn state(&mut self, locs: &[Location], after: bool, mpi: MovePathIndex) -> InitState {
-        let anc = ancestors(self.md, mpi);
-        let desc = descendants(self.md, mpi);
-        let mut s = InitState {
-            may_init: false,
-            part_may_init: false,
-            may_uninit: false,
-            ever_init: false,
-            sub_maybe: Vec::new(),
-            sub_moved: Vec::new(),
-            payload_moved: false,
-            payload_maybe: false,
-        };
-        let mut sub_init: BTreeSet<MovePathIndex> = BTreeSet::new();
-        let mut sub_uninit: BTreeSet<MovePathIndex> = BTreeSet::new();
-        for &l in locs {
-            if after {
-                self.init.seek_after_primary_effect(l);
-                self.uninit.seek_after_primary_effect(l);
-                self.ever.seek_after_primary_effect(l);
-            } else {
-                self.init.seek_before_primary_effect(l);
-                self.uninit.seek_before_primary_effect(l);
-                self.ever.seek_before_primary_effect(l);
-            }
-            // A call's destination is initialized on its return edge, which
-            // "after the call" in the cursor doesn't include.
-            let returned: Option<MovePathIndex> = match &self.body.basic_blocks[l.block].terminator().kind {
-                TerminatorKind::Call { destination, target: Some(_), .. } if after && self.unwind_from.is_none() && l.statement_index == self.body.basic_blocks[l.block].statements.len() => {
-                    match self.md.rev_lookup.find(destination.as_ref()) {
-                        LookupResult::Exact(d) => Some(d),
-                        LookupResult::Parent(_) => None,
-                    }
-                }
-                _ => None,
-            };
-            let set_by_call = |m: MovePathIndex| returned.is_some_and(|d| ancestors(self.md, m).contains(&d));
-            if set_by_call(mpi) {
-                s.may_init = true;
-            } else {
-                s.may_init |= self.init.get().contains(mpi);
-                s.may_uninit |= self.uninit.get().contains(mpi);
-            }
-            for d in desc.iter().skip(1) {
-                if set_by_call(*d) {
-                    sub_init.insert(*d);
-                    continue;
-                }
-                if self.uninit.get().contains(*d) {
-                    sub_uninit.insert(*d);
-                }
-                if self.init.get().contains(*d) {
-                    sub_init.insert(*d);
-                }
-            }
-            for i in self.ever.get().iter() {
-                let p = self.md.inits[i].path;
-                if anc.contains(&p) || desc.contains(&p) {
-                    s.ever_init = true;
-                }
-            }
-        }
-        s.part_may_init = !sub_init.is_empty();
-        for d in sub_uninit {
-            let payload = self.md.move_paths[d].parent == Some(mpi)
-                && self.md.move_paths[d].place.projection.last() == Some(&ProjectionElem::Deref);
-            if sub_init.contains(&d) {
-                s.payload_maybe |= payload;
-                s.sub_maybe.push(d)
-            } else {
-                s.payload_moved |= payload;
-                s.sub_moved.push(d)
-            }
-        }
-        s
-    }
-}
-
 /// Appends an event `ev` onto `evs` for source `row`.
 fn push(evs: &mut BTreeMap<usize, Vec<Ev>>, (row, ev): (usize, Ev)) {
     evs.entry(row).or_default().push(ev);
@@ -2288,47 +1892,31 @@ pub fn body_facts<'tcx>(
     let borrow_spelling = super::borrow_spelling::BorrowSpelling::collect(tcx, def_id.expect_local());
     let cx_runs = crate::facts::draw_model::running_blocks(tcx, body);
     let cx = Cx { tcx, body, names, rows, r, vec_results, borrow_spelling, runs: cx_runs };
-    let skipped_closure_returns = skipped_closure_returns(tcx, body);
     let mut notes: Vec<String> = Vec::new();
 
     // Stage 1: variables, runtime/drop MIR bodies, dataflow cursors, flags, columns.
     let vars = setup::collect_variables(tcx, body, typing_env, &cx);
     let move_data = MoveData::gather_moves(body, tcx, |_| true);
-    let moved_entry = maybe_moved_entry(body, &move_data);
-    let unassigned_entry = maybe_unassigned_entry(body, &move_data);
+
     let rb = setup::build_runtime_bodies(body);
-    let drop_md = MoveData::gather_moves(&rb.drop_body, tcx, |_| true);
     let rt_md = MoveData::gather_moves(&rb.rt_body, tcx, |_| true);
-    let rt_moved_entry = maybe_moved_entry(&rb.rt_body, &rt_md);
-    let rt_must_moved_entry = must_moved_entry(&rb.rt_body, &rt_md);
-    let rt_unassigned_entry = maybe_unassigned_entry(&rb.rt_body, &rt_md);
+
     let mut cursors = setup::FlowCursors {
-        flow: Flow {
-            unwind_from: None,
-            body,
-            md: &move_data,
-            init: MaybeInitializedPlaces::new(tcx, body, &move_data).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
-            uninit: MaybeUninitializedPlaces::new(tcx, body, &move_data).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
-            ever: EverInitializedPlaces::new(body, &move_data).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
-        },
-        drop_init: MaybeInitializedPlaces::new(tcx, &rb.drop_body, &drop_md)
-            .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
-        drop_uninit: MaybeUninitializedPlaces::new(tcx, &rb.drop_body, &drop_md)
-            .iterate_to_fixpoint(tcx, &rb.drop_body, None).into_results_cursor(&rb.drop_body),
-        rt: Flow {
-            unwind_from: None,
-            body: &rb.rt_body,
-            md: &rt_md,
-            init: MaybeInitializedPlaces::new(tcx, &rb.rt_body, &rt_md).exclude_inactive_in_otherwise().iterate_to_fixpoint(tcx, &rb.rt_body, None).into_results_cursor(&rb.rt_body),
-            uninit: MaybeUninitializedPlaces::new(tcx, &rb.rt_body, &rt_md).mark_inactive_variants_as_uninit().include_inactive_in_otherwise().iterate_to_fixpoint(tcx, &rb.rt_body, None).into_results_cursor(&rb.rt_body),
-            ever: EverInitializedPlaces::new(&rb.rt_body, &rt_md).iterate_to_fixpoint(tcx, &rb.rt_body, None).into_results_cursor(&rb.rt_body),
-        },
+        flow: Flow::checked(tcx, body, &move_data),
+        rt: Flow::runtime(tcx, &rb.rt_body, &rt_md),
         storage: MaybeStorageLive::new(std::borrow::Cow::Owned(always_storage_live_locals(body)))
             .iterate_to_fixpoint(tcx, body, None)
             .into_results_cursor(body),
         inscope: Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set)
             .iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
     };
+    let diverging_scope = body.basic_blocks.iter_enumerated()
+        .filter(|(_,data)| !data.is_cleanup && matches!(data.terminator().kind,
+            TerminatorKind::Call{target:None,unwind:UnwindAction::Cleanup(_),..}))
+        .map(|(bb,_)| {
+            let at = body.terminator_loc(bb);
+            (at, scope_at_call(tcx, &mut cursors.flow, at))
+        }).collect();
     let flags = setup::collect_call_and_lender_flags(tcx, bwf, body, &rb, &switches, &mut cursors.inscope);
     let cols = setup::collect_columns_and_short_circuits(tcx, body, def_id, typing_env, &cx, &move_data, &rb.runs, &mut switches);
 
@@ -2338,6 +1926,8 @@ pub fn body_facts<'tcx>(
         projected_columns,
         for_loops,
         call_relationships,
+        checked_ends,
+        activation_sites,
         loans,
         closure_captures,
         closure_capture_list,
@@ -2365,14 +1955,13 @@ pub fn body_facts<'tcx>(
     ) = {
         let env = setup::BodyEnv {
             tcx, bwf, body, def_id, typing_env, cx: &cx, bindings, switches: &switches,
-            constant_refs: &constant_refs, skipped_closure_returns: &skipped_closure_returns,
-            rt_body: &rb.rt_body, drop_body: &rb.drop_body,
+            constant_refs: &constant_refs,
+            rt_body: &rb.rt_body,
             runs: &rb.runs, checked: &rb.checked,
             executes: &rb.executes,
-            move_data: &move_data, drop_md: &drop_md, rt_md: &rt_md,
-            moved_entry: &moved_entry, unassigned_entry: &unassigned_entry,
-            rt_moved_entry: &rt_moved_entry, rt_must_moved_entry: &rt_must_moved_entry,
-            rt_unassigned_entry: &rt_unassigned_entry,
+            move_data: &move_data, rt_md: &rt_md,
+
+
         };
 
         // Stage 2: Polonius analysis (tracked & untracked) and holder sets.
@@ -2419,7 +2008,7 @@ pub fn body_facts<'tcx>(
             let mut rows_dead = legs_and_rows::build_out_rows_and_dead_regions(&mut eval, &mut arms, evs, &mut scope_partials, &mut forward_edges, &mut scoped_entries, &mut notes);
             let loops = legs_and_rows::analyze_loop_boundaries(&mut eval, &mut arms, &mut rows_dead);
             let (residual_sites, joins) = legs_and_rows::collect_conditional_joins(&mut eval, &mut arms, &mut rows_dead.out_rows);
-            let (segment_points, boundary_points) = legs_and_rows::collect_segment_and_boundary_points(&mut eval, &mut arms, &rows_dead, &joins);
+            let (segment_points, boundary_points) = legs_and_rows::collect_segment_and_boundary_points(&mut eval, &mut arms, &rows_dead, &joins, &loops);
             (arms, rows_dead, loops, residual_sites, joins, segment_points, boundary_points)
         };
         let extras = legs_and_rows::finalize_body_facts(
@@ -2433,6 +2022,8 @@ pub fn body_facts<'tcx>(
             projected_columns,
             pol_data.for_loops,
             pol_data.call_relationships,
+            loans_data.checked_ends,
+            loans_data.activation,
             loans_data.loans,
             loans_data.closure_captures,
             loans_data.closure_capture_list,
@@ -2461,6 +2052,7 @@ pub fn body_facts<'tcx>(
     };
     let _ = &residual_sites;
     BodyFacts {
+        diverging_scope,
         cfgs: if cfg!(test) { super::claims::freeze(tcx, body) } else { Default::default() },
         claim_guards: arms.guard_edges.iter().map(|&(e,b,_)| (e,super::draw_model::branch_key(b))).collect(),
         nll_rows,
@@ -2489,14 +2081,16 @@ pub fn body_facts<'tcx>(
         returned_operand_loans,
         never_return_drops,
         effect_sites: rows_dead.effect_sites,
+        reference_limits:super::liveness::reference_limits(tcx,bwf),
+        checked_ends,
+        activation_sites,
+        checked_drops:events_data.checked_drops,
         drop_flags: events_data.drop_flags,
         drop_part_flags: events_data.drop_part_flags,
         emptied_box_drops: events_data.emptied_box_drops,
         temp_drop_inputs: events_data.temp_drop_inputs,
         constant_ref_holders: extras.constant_ref_holders,
-        constructed_vecs: rows_dead.constructed_vecs,
         take_calls: take_calls.into_iter().map(|loc| body.source_info(loc).span.with_parent(None)).collect(),
-        skipped_closure_returns,
         binding_sources: events_data.binding_sources,
         joins,
         loops,
@@ -2575,7 +2169,7 @@ fn operand_construction<'tcx>(
                 _ => {}
             }
         }
-        let mut predecessors = body.basic_blocks.predecessors()[at.block].iter().copied()
+        let mut predecessors = crate::facts::graph::incoming(body, at.block).iter().copied()
             .filter(|&bb| runs.contains(&bb) && super::rows::real_successor_blocks(body, bb).contains(&at.block));
         let prev = predecessors.next()?;
         if predecessors.next().is_some() { return None; }
@@ -2952,13 +2546,13 @@ mod owner_segment_tests {
                 let moved = body("partial_move_edge");
                 let arm_join = moved.arm_boundaries.values().find(|arms| {
                     arms.get(&0).and_then(|arm| arm.join.as_ref())
-                        .is_some_and(|join| join.state.get("pair.a") == Some(&"moved"))
+                        .is_some_and(|join| join.state.get("pair.a") == Some(&Init::Moved))
                     && arms.get(&1).is_some_and(|arm| arm.join.is_some())
                 }).expect("the outer conditional has joins for both arms");
                 let moved_arm = arm_join[&0].join.as_ref().unwrap();
                 assert_eq!(moved_arm.parts["pair"].moved, ["pair.a"]);
-                assert_eq!(arm_join[&1].join.as_ref().unwrap().state["pair.a"], "own");
-                assert!(moved.joins.values().any(|join| join.state.state.get("pair.a") == Some(&"maybe")));
+                assert_eq!(arm_join[&1].join.as_ref().unwrap().state["pair.a"], Init::Own);
+                assert!(moved.joins.values().any(|join| join.state.state.get("pair.a") == Some(&Init::Maybe)));
                 rustc_driver::Compilation::Stop
             }
         }

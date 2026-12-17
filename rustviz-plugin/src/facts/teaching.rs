@@ -167,7 +167,7 @@ fn definition_from<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>
                 _ => {}
             }
         }
-        let preds = body.basic_blocks.predecessors()[at.block].clone();
+        let preds = crate::facts::graph::incoming(body, at.block).to_vec();
         if let [first, rest @ ..] = preds.as_slice() {
             if !rest.is_empty() {
                 let mut found = None;
@@ -361,7 +361,7 @@ pub(crate) fn collect<'tcx>(
             while let Some(b) = stack.pop() {
                 if b == call.location.block || body[b].is_cleanup || !seen.insert(b) { continue; }
                 if matches!(body[b].terminator().kind, TerminatorKind::Return) { return true; }
-                stack.extend(body[b].terminator().successors());
+                stack.extend(crate::facts::graph::borrow_edges(body[b].terminator()));
             }
             false
         });

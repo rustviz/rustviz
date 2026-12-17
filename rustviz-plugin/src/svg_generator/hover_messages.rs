@@ -1,3 +1,4 @@
+use crate::facts::availability::EmptyCause;
 use crate::svg_generator::data::{InteriorAccess, LoopExits, ResourceAccessPoint, IF_LET_ARM};
 
 
@@ -2277,7 +2278,13 @@ pub(crate) fn state_arm_join(label: &str, kind: ArmKind) -> String {
 
 
 pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String {
-    let Some(mixed) = cell.mixed_init else { return state_maybe(name, cell.cause) };
+    let Some(mixed) = cell.mixed_init else {
+        if !cell.may && cell.init==crate::facts::table::Init::Maybe {
+            let n=styled_name_html(name);
+            return format!("{n} has no value here. It wasn't assigned on every path, so you can't use it here");
+        }
+        return state_maybe(name, cell.cause)
+    };
     let moved = match (mixed.imaginary_move, mixed.whole_move) {
         (true, true) => "also considers a path that never runs, on which it has no value",
         (true, false) => "also considers a path that never runs, on which part of it has no value",
@@ -2285,7 +2292,10 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
         (_, false) => "also considers paths on which part of it may have been moved out",
     };
     let me = styled_name_html(name);
-    if !mixed.may_hold_value {
+    // "Has no value" concerns paths that execute. Borrow checking can
+    // retain a value on a false edge even if every real path skipped
+    // initialization or consumed the value.
+    if !mixed.may_hold_value_at_runtime.unwrap_or(mixed.may_hold_value) {
         let movement = match (mixed.imaginary_move, mixed.whole_move) {
             (true, true) => "a path that never runs, on which it has no value",
             (true, false) => "a path that never runs, on which part of it has no value",
@@ -2294,7 +2304,7 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
         };
         return format!("{me} has no value here. The borrow checker considers both skipped assignments and {movement}, so {me} can't be used here");
     }
-    let runtime = if mixed.imaginary_move && mixed.may_hold_value_at_runtime {
+    let runtime = if mixed.imaginary_move && mixed.may_hold_value_at_runtime == Some(true) {
         " It can still hold a value at runtime."
     } else {
         ""
@@ -2433,16 +2443,16 @@ pub(crate) fn event_dot_partial_scope_drop_clauses(
     clauses
 }
 
-pub fn state_maybe(name: &str, cause: Option<&str>) -> String {
+pub fn state_maybe(name: &str, cause: Option<EmptyCause>) -> String {
     let me = styled_name_html(name);
     match cause {
         // (r57k4 C5: the path only the borrow checker counts is where the
         // place has no value: a move made only there, or an assignment it
         // skips (`for _ in 0..3 { s = … }` after `s` was moved). The move
         // itself can be on every path.)
-        Some("imaginary") => format!("{me} still holds its value at runtime. The borrow checker also considers a path that never runs, on which {me} has no value, so {me} can't be used here"),
-        Some("moved") => format!("{me} may have been moved out, so it can't be used here"),
-        Some("unassigned") => format!("{me} may have no value here because it hasn't been assigned on every path"),
+        Some(EmptyCause::Imaginary) => format!("{me} still holds its value at runtime. The borrow checker also considers a path that never runs, on which {me} has no value, so {me} can't be used here"),
+        Some(EmptyCause::Moved) => format!("{me} may have been moved out, so it can't be used here"),
+        Some(EmptyCause::Unassigned) => format!("{me} may have no value here because it hasn't been assigned on every path"),
         _ => format!("The borrow checker can't prove that {me} holds a value here"),
     }
 }
@@ -2702,7 +2712,7 @@ pub fn state_parts_imaginary(name: &String, parts: &crate::facts::schema::Parts,
     };
     for field in imaginary {
         title.push_str(". ");
-        title.push_str(&state_maybe(field, Some("imaginary")));
+        title.push_str(&state_maybe(field, Some(EmptyCause::Imaginary)));
     }
     title
 }
@@ -3476,7 +3486,7 @@ pub fn event_dot_branch_merge_move_on_paths(
         _ if mutable => " (until it's assigned again)".to_owned(),
         _ => String::new(),
     };
-    if cell.is_some_and(|c| c.cause == Some("imaginary")) {
+    if cell.is_some_and(|c| c.cause == Some(EmptyCause::Imaginary)) {
         return format!("{my_name_fmt} keeps its value at runtime. The borrow checker also considers a path that never runs, on which {my_name_fmt} has no value, so {my_name_fmt} can't be used here{again}.");
     }
     let partial = cell.is_some_and(|c| c.init == crate::facts::table::Init::Partly || c.unnamed_maybe);

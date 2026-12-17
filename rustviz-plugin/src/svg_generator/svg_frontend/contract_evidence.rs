@@ -34,8 +34,6 @@ pub(super) struct Evidence {
     pub try_branch_calls: BTreeSet<Location>,
     pub protocol_consumers: BTreeMap<(usize, Location), BTreeSet<String>>,
     pub unrun_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
-    /// The blocks past a call that never returns (`blocks_after_never_returning_calls`).
-    pub diverged_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
     pub synthetic_places: BTreeMap<String, PlaceId>,
     pub return_shared: bool,
     pub still_live_ends: BTreeSet<(Occurrence, usize)>,
@@ -379,7 +377,7 @@ pub(super) fn dot(state: &ContractState, ctx: &Ctx<'_>, mark: &mut Mark, _leg: &
     }
     // A drop at a terminal join has no subsequent usability requirement.
     if members.iter().any(|b| b.effects.contains(&Fx::TempDrop))
-        || members.iter().any(|b| !b.drops.is_empty()) && after.is_none_or(|c| !matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly)) {
+        || members.iter().any(|b| !b.drops.is_empty()) && after.is_none_or(|c| !c.init.definitely_present()) {
         mark.required.retain(|q| q.rule != "JOIN.R1");
     }
     if before.or(after).is_some_and(|c| c.value_type.is_some_and(|t| t.referent_resource == Some(false))) {
@@ -490,9 +488,8 @@ impl Evidence {
         let body = &bwf.body;
         let running = crate::facts::draw_model::running_blocks(tcx, body);
         let mut out = Self {
-            diverged_blocks: crate::facts::draw_model::blocks_after_never_returning_calls(tcx, body),
             unrun_blocks: body.basic_blocks.indices().filter(|bb| !running.contains(bb)
-                || facts.skipped_closure_returns.contains_key(bb)).collect(),
+               ).collect(),
             events: facts.rows.iter().flat_map(|r| r.facts.iter()
                 .filter(|e| e.drop_route != crate::facts::schema::DropRoute::Unwind)
                 .map(move |e| (r.line, e.clone()))).collect(),
@@ -643,10 +640,7 @@ impl Evidence {
                 let mut work = vec![start];
                 while let Some(bb) = work.pop() {
                     if bb == switch || !seen.insert(bb) { continue; }
-                    match &body[bb].terminator().kind {
-                        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
-                        term => work.extend(term.successors().filter(|bb| !body[*bb].is_cleanup)),
-                    }
+                    work.extend(crate::facts::graph::View::RuntimeNormal.successors(body, bb));
                 }
                 seen
             };

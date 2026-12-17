@@ -7,6 +7,7 @@
 //! constructor copies, carried struct fields, macro/callee names, and body
 //! notes) is computed here without running `ExprVisitor`.
 
+use crate::facts::availability::EmptyCause;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowIndex, Borrows};
@@ -1641,7 +1642,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 others.peek().is_some()
                     && others.all(|edge| {
                         edge.state.locals.get(name) == Some(&Some(local))
-                            && edge.state.state.get(name) == Some(&"moved")
+                            && edge.state.state.get(name) == Some(&crate::facts::table::Init::Moved)
                     })
             }
             _ => false,
@@ -2623,7 +2624,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 };
                 let first = loop_state.entry.state.get(name).copied();
                 let maybe_entry =
-                    first == Some("maybe") || loop_state.entry.unnamed_maybe.contains(name);
+                    first == Some(crate::facts::table::Init::Maybe) || loop_state.entry.unnamed_maybe.contains(name);
                 let back = loop_state
                     .next_iteration
                     .as_ref()
@@ -2631,8 +2632,8 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                     .copied();
                 let state = after.state.get(name).copied();
                 match state {
-                    Some("own")
-                        if (change.moved && matches!(back, Some("maybe" | "moved"))
+                    Some(crate::facts::table::Init::Own)
+                        if (change.moved && matches!(back, Some(crate::facts::table::Init::Maybe | crate::facts::table::Init::Moved))
                             || change.moved_away)
                             && only_breaks =>
                     {
@@ -2646,20 +2647,20 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                             })],
                         );
                     }
-                    Some("maybe" | "partly")
+                    Some(crate::facts::table::Init::Maybe | crate::facts::table::Init::Partly)
                         if !loop_state.entry.mixed_init.contains_key(name)
                             && (change.wrote
-                                && after.cause.get(name) == Some(&"unassigned")
-                                && first != Some("own")
+                                && after.cause.get(name) == Some(&EmptyCause::Unassigned)
+                                && first != Some(crate::facts::table::Init::Own)
                                 || (change.wrote || change.wrote_away)
                                     && !change.moved
-                                    && (maybe_entry || first == Some("moved"))
-                                    && (state == Some("maybe")
+                                    && (maybe_entry || first == Some(crate::facts::table::Init::Moved))
+                                    && (state == Some(crate::facts::table::Init::Maybe)
                                         || after.unnamed_maybe.contains(name))) =>
                     {
                         let prior_assignment =
-                            loop_state.entry.cause.get(name) == Some(&"unassigned");
-                        let has_maybe_entry_wording = (loop_state.entry.cause.get(name) == Some(&"moved")
+                            loop_state.entry.cause.get(name) == Some(&EmptyCause::Unassigned);
+                        let has_maybe_entry_wording = (loop_state.entry.cause.get(name) == Some(&EmptyCause::Moved)
                                 || loop_state.entry.unnamed_maybe.contains(name))
                             && (change.wrote || change.wrote_away || change.moved);
                         let nested = has_maybe_entry_wording
@@ -3001,8 +3002,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                         statement_index: l.statement_index + 1,
                     }]
                 } else {
-                    data.terminator()
-                        .successors()
+                    crate::facts::graph::borrow_edges(data.terminator())
                         .map(|block| Location {
                             block,
                             statement_index: 0,
@@ -3038,7 +3038,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 }
                 v.found
             };
-            let preds = body.basic_blocks.predecessors();
+            let preds = crate::facts::graph::Inputs(body);
             let pred = |l: Location| -> Vec<Location> {
                 if l.statement_index > 0 {
                     vec![Location {
@@ -3493,7 +3493,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
             .iter()
             .rev()
             .find(|r| r.line < cond_line && r.after.state.contains_key(col))
-            .is_some_and(|r| r.after.state.get(col).copied() == Some("own"))
+            .is_some_and(|r| r.after.state.get(col).copied() == Some(crate::facts::table::Init::Own))
     }
 
     /// Finds whether `loan_id` is transferred into a reference variable in

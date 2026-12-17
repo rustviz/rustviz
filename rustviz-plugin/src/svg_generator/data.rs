@@ -77,6 +77,9 @@ impl Hash for Owner {
 
 #[derive(Clone, Debug, Default)]
 pub struct Owner {
+    /// Field column tied to the reference through which
+    /// it is accessed. It never inherits owner state or drop events.
+    pub borrowed_via: Option<u64>,
     pub local: Option<rustc_middle::mir::Local>,
     pub name: String,
     pub hash: u64,
@@ -1505,9 +1508,6 @@ pub enum ApproxNote {
     SourceRow { hash: u64, line: usize, event: NoteEvent, text: String },
     /// A compiler-backed operation matched by its MIR location (`at`).
     Operation { hash: u64, at: Option<rustc_middle::mir::Location>, text: String },
-    /// rustc checks this transfer after a closure call whose body cannot return.
-    UnreachedTransfer { scope_ends: Vec<(u64, usize)> },
-    UnreachedValue { hash: u64 },
     /// Retained only for unit tests (`note_review_nested_for_uses_its_own_iterator_binding`).
     #[cfg(test)]
     Loop {
@@ -1534,10 +1534,7 @@ impl ApproxNote {
     /// the figure removed before it).
     pub fn map_lines(&mut self, f: impl Fn(usize) -> usize) {
         match self {
-            ApproxNote::Operation { .. } | ApproxNote::UnreachedValue { .. } => {}
-            ApproxNote::UnreachedTransfer { scope_ends } => {
-                for (_, end) in scope_ends { *end = f(*end); }
-            }
+            ApproxNote::Operation { .. } => {}
             ApproxNote::SourceRow { line, .. } => *line = f(*line),
             #[cfg(test)]
             ApproxNote::Loop { head, pass, nested, .. } => {

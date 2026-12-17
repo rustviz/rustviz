@@ -437,6 +437,23 @@ pub(super) fn extract<'tcx>(
     for (l, d) in body.local_decls.iter_enumerated() {
         // The binding's mutability is distinct from the type of the
         // referent. Exclude compiler scratch slots and guard mirrors.
+        if crate::text_oracle::v2::enabled() && body.is_custom_mir() && body.spread_arg.is_none() &&
+            l.index()>0 && l.index()<=body.arg_count && !body.var_debug_info.iter().any(|v|
+                matches!(v.value,VarDebugInfoContents::Place(q) if q.local==l)) &&
+            tcx.hir_body_owned_by(body.source.def_id().expect_local()).params.len()==body.arg_count{
+            let params=tcx.hir_body_owned_by(body.source.def_id().expect_local()).params;
+            if let rustc_hir::PatKind::Binding(mode,_,ident,None)=params[l.index()-1].pat.kind {
+                // Custom MIR declares the slots mutable internally.
+                // The parameter binding mode is the one written in HIR.
+                if matches!(mode.0,rustc_hir::ByRef::No) && !ident.span.from_expansion() &&
+                    ident.span==d.source_info.span{
+                    writeln!(p.0,"N {} {} 1",l.index(),ident.name).unwrap();
+                    if !d.is_user_variable(){
+                        binding_types(&mut p.0,tcx,body.typing_env(tcx),l,tcx.erase_and_anonymize_regions(d.ty),mode.1.is_mut());
+                    }
+                }
+            }
+        }
         if d.is_user_variable() && !d.is_ref_for_guard() {
             let env = body.typing_env(tcx);
             let ty = tcx.erase_and_anonymize_regions(d.ty);

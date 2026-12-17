@@ -89,7 +89,7 @@ fn matches_effect(
     } = p.fact()
     {
         let entry = match decision {
-            DropDecision::Unwind { cleanup }
+            DropDecision::Unwind { cleanup,.. }
             | DropDecision::Runtime {
                 cleanup: Some(cleanup),
                 ..
@@ -104,7 +104,7 @@ fn matches_effect(
         ..
     }
     | Fact::CallerBoundary {
-        boundary: Boundary::UnusedReturn { exit },
+        boundary: Boundary::UnusedReturn { exit } | Boundary::CleanupRead { exit, .. },
         ..
     } = p.fact()
     {
@@ -171,6 +171,11 @@ fn matches_effect(
         }
     }
     match (e["role"].as_str(), p.fact()) {
+        (Some("Drop"), Fact::CheckedUse{place,cleanup:None,..}) =>
+            occ["successor"].is_null() && occ["exit"].is_null() && slot["Place"]==json!(place.id) &&
+            c["disposition"]=="checked_drop_use",
+        (Some("Drop"), Fact::NoPayload { subject, checked: true, .. }) =>
+            occ["successor"].is_null() && occ["exit"].is_null() && slot["Place"] == json!(subject),
         (
             Some("Init"),
             Fact::Parameter {
@@ -191,6 +196,10 @@ fn matches_effect(
                 source, operand, ..
             },
         ) => slot["Place"] == json!(source.id) || slot["Operand"] == json!(operand),
+        (Some("Move"),Fact::Consumed{source,..}) => {
+            slot["Place"]==json!(source.id) && matches!(*witness,MarkWitness::Point(Cut::At(_)))
+                && occ["successor"].is_null() && occ["exit"].is_null()
+        }
         (Some("BorrowEnd"), Fact::CallerBoundary { slot: k, .. }) => {
             slot["Loan"]["origin"] == "caller"
                 && slot["Loan"]["loan"] == json!(k)
@@ -199,6 +208,14 @@ fn matches_effect(
                     MarkWitness::Point(Cut::At(_) | Cut::Before(_)) => occ["successor"].is_null(),
                     _ => false,
                 }
+        }
+        (Some("Borrow"), Fact::Handoff { delivery:d }) => {
+            let Some(Parcel::YieldLoan{index:Some(index),..})=d.parcel else{return false};
+            let ItemOrigin::Projection{part,producer,..}=&d.origin else{return false};
+            at==d.read && p.route()==[*producer,at] && d.input.as_ref()==Some(&part.id)
+                && slot["Loan"]["origin"]=="borrowck" && slot["Loan"]["loan"]==json!(index)
+                && issues.get(&(p.domain().body.def_index(),index as u64))==Some(&format!("{at:?}"))
+                && occ["successor"].is_null()
         }
         (Some("Borrow"), Fact::Reserve { loan, .. } | Fact::Borrow { loan, .. })
         | (Some("BorrowEnd"), Fact::End { loan, .. } | Fact::Duration { loan, .. }) => {
@@ -279,6 +296,9 @@ pub(super) fn delivered(
     // A call returning into a temporary which then becomes a
     // component of an alternative return has *two* relevant cuts.
     // Bind the producer and its sole consumer, including the arm.
+    if let Fact::Consumed{expansion_input:Some(delivery),macro_name:Some(mac),..}=p.fact(){
+        return t.destination==format!("{mac}!") && check_delivery(t,p,delivery)
+    }
     if let Fact::Handoff { delivery } = p.fact() {
         return check_delivery(t, p, delivery);
     }
@@ -999,6 +1019,16 @@ pub(super) fn required(
     }
     let mut used = BTreeSet::new();
     let mut out = vec![];
+    for &(body, at, local) in &classes.consumed {
+        let proof=log.printed.iter().enumerate().position(|(i,p)| {
+            p.domain().body.def_index()==body && p.domain().witness==MarkWitness::Point(Cut::At(at)) &&
+            matches!(p.fact(),Fact::Consumed{source,..} if source.id==PlaceId::local(local)) &&
+            log.records[i]["role"]=="dot"
+        });
+        out.push(json!({"rule":"CENSUS.CONSUMED","role":"Consumed","stmt":format!("{body}#consumed:{at:?}:{local:?}"),
+            "disposition":"required:consumed","c5":classes.consumed_skip(body,at,local),"proof":proof,"effect":{"role":"Consumed","slot":{"Place":PlaceId::local(local)},
+            "occurrence":{"at":[at.block.as_u32(),at.statement_index]}}}));
+    }
     let mut index = BTreeMap::<_, Vec<_>>::new();
     let mut result_arrows = BTreeMap::new();
     let ids: BTreeMap<_, _> = bodies
@@ -1082,7 +1112,7 @@ pub(super) fn required(
     for c in rows {
         match c["rule"].as_str() {
             Some("CENSUS.TRANSFER" | "CENSUS.RESULT") => {}
-            Some("CENSUS.DROP") if !c["required"].is_null() => {}
+            Some("CENSUS.DROP") if !c["required"].is_null() || c["disposition"]=="checked_drop_use" => {}
             _ => continue,
         }
         let at = &c["effect"]["occurrence"]["at"];
@@ -1127,6 +1157,10 @@ pub(super) fn required(
             .flatten()
             .find_map(|(i,j,w)| {
                 let p=&log.printed[*i];
+                // A note about eventual destruction on a constructor
+                // receipt is useful, but it cannot discharge the actual
+                // poll body's drop. The binding now has a visible column.
+                if matches!(p.fact(),Fact::Drop{decision:DropDecision::Inside{future:Some(_),..},..}){return None}
                 if let Fact::Relay{mode:RelayMode::Compared{consumer,selected,..}|
                     RelayMode::Tested{consumer,selected,..}|RelayMode::Invoked{consumer,selected,..},..}=p.fact(){
                     // Multiple consumers can share the same Init token.
@@ -1166,7 +1200,8 @@ pub(super) fn required(
         }
         let member = id.map(|(_, j)| j);
         let id = id.map(|(i, _)| i);
-        out.push(json!({"restored_read":recovery,"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":role,"effect":c["effect"],"c1":classes.c1(c),
+        out.push(json!({"resolved_site":classes.origin(c).map(|(body,at)|(body,at.block.as_u32(),at.statement_index)),
+            "restored_read":recovery,"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":role,"effect":c["effect"],"c1":classes.c1(c),"c5":classes.c5(c),"c6":classes.c6(c),"c8":classes.c8(c,&issues),
             "source_only":id.is_some_and(|i|matches!(log.printed[i].fact(),Fact::Move{to:Destination::Unspecified,..}|Fact::Copy{to:Destination::Unspecified,..})),
             "roles":c["roles"],"disposition":c["disposition"],"proof":id}));
     }
@@ -1236,9 +1271,41 @@ pub(super) fn required(
             used.insert(id);
         }
         out.push(
-            json!({"rule":"CENSUS.STORE","role":"Transport","stmt":stmt,"mode":t.map(|(_,v)|v.how),"transport":t.map(|(_,v)|v),
+            json!({"rule":"CENSUS.STORE","role":"Transport","stmt":stmt,"mode":t.map(|(_,v)|v.how),"transport":t.map(|(_,v)|v),"c1":t.and_then(|(b,v)|classes.report_leg(b,v)),"c5":t.and_then(|(b,v)|classes.hidden_transfer(b,v)),
             "proof":proof.map(|p|p.0),"operand_member":proof.and_then(|p|p.1),"disposition":row["disposition"]}),
         );
+    }
+    // Placement in the original timeline is not a verdict. Resolve
+    // *every* collected effect, including those with no arrow or V1
+    // text target. A proof has priority. Retain the independent rule
+    // for the visibility audit, which may reject a proposed mark.
+    for row in &mut out {
+        let placement = row["disposition"].take();
+        let rule = if !row["c6"].is_null() {
+            Some("C6")
+        } else if !row["c1"].is_null() {
+            Some("C1")
+        } else if placement == "exempt:not_runtime" {
+            Some("C4")
+        } else if placement == "exempt:operator" && row["role"] == "Copy" {
+            Some("C2")
+        } else if placement == "exempt:constant" && row["c8"]["unindexed_shared"] != true {
+            Some("C3")
+        } else if !row["c5"].is_null() {
+            Some("C5")
+        } else if !row["c8"].is_null() {
+            Some("C8")
+        } else {
+            None
+        };
+        row["checked_drop_use"] = json!(placement == "checked_drop_use");
+        row["placement"] = placement;
+        row["carve_out"] = json!(rule);
+        row["disposition"] = json!(if row["proof"].is_number() {
+            "stated"
+        } else {
+            rule.unwrap_or("missing")
+        });
     }
     Value::Array(out)
 }

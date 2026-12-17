@@ -201,6 +201,36 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // the same loan exits, and the reference just stored in this
     // binding is dead immediately after its assignment. Do not infer
     // non-use from a leading underscore or an absent drawn read.
+    // A co-holder has to carry this particular loan. Merely being
+    // unused at the point where some loan dies proves no connection.
+    // Replay the loan from its exact rustc issuing point and match an
+    // origin that would be made live by using the proposed holder.
+    fn stores_loan(&self, issue: Location, loan: &Loan, local: Local, store: Location) -> Option<()> {
+        use polonius_engine::{Algorithm, Output};
+        use rustc_borrowck::consumers::BorrowIndex;
+        let table = self.bwf.location_table.as_ref()?;
+        let mut facts = self.bwf.input_facts.as_ref()?.clone();
+        let token = if let Some(id) = loan.index {
+            let token = BorrowIndex::from_usize(id);
+            facts.loan_issued_at.iter().find(|&&(r,k,pt)|
+                k == token && r.as_u32() == loan.region && table.to_location(pt)==issue)?;
+            token
+        } else {
+            let (_,Rvalue::Ref(r,_,_))=self.assignment(issue)? else {return None};
+            let ty::ReVar(vid)=r.kind() else {return None};
+            let token=BorrowIndex::from_usize(self.bwf.borrow_set.location_map().len() + facts.placeholder.len());
+            facts.loan_issued_at.push((vid.into(),token,table.mid_index(issue)));
+            token
+        };
+        let check=table.start_index(store.successor_within_block());
+        facts.var_used_at.push((local,check));
+        let output=Output::compute(&facts,Algorithm::Naive,true);
+        let contains=output.origin_contains_loan_at.get(&check)?;
+        facts.use_of_var_derefs_origin.iter().find(|&&(l,r)|
+            l==local && contains.get(&r).is_some_and(|set|set.contains(&token)))?;
+        Some(())
+    }
+
     fn unused_holder(
         &mut self,
         site: LoanSite,
@@ -212,7 +242,6 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if !id.projection.is_empty()
             || self.exposed.contains(&local)
             || to != at.successor_within_block()
-            || !self.mir.local_decls[local].ty.is_ref()
             || !self.real_edge(at, to)
         {
             return None;
@@ -232,6 +261,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 self.assignment(a)
                     .is_some_and(|(dst, _)| dst.as_local() == Some(local))
             })?;
+        let captured = match &self.assignment(store)?.1 {
+            Rvalue::Aggregate(k,ops) if matches!(**k,AggregateKind::Closure(..)) && !ops.is_empty() => true,
+            _ if self.mir.local_decls[local].ty.is_ref() => false,
+            _ => return None,
+        };
+        self.stores_loan(issue,&loan,local,store)?;
         let after = store.successor_within_block();
         // FakeRead(ForLet) checks the binding without consuming the
         // reference. There must be no real use up to the cut and no
@@ -262,6 +297,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         let place = holder.name.clone();
         let link = Some(EndLink::Unused {
+            captured,
             holder,
             store: format!("{store:?}"),
         });
@@ -325,7 +361,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         _ => (),
                     }
                     let Some((fact, subject, ev)) =
-                        self.unwind_boundary(event, a, b).or_else(|| {
+                        self.unwind_boundary(event, a, b).or_else(||{
+                            let Candidate::Loan(site)=&event.kind else {return None};
+                            let (_,l)=self.issued(*site)?;
+                            let (f,e)=state.split_end(self,&l.source.id,*site,a,b)
+                                .or_else(|| state.merged_exit(self,&l.source.id,*site,a,b))?;
+                            Some((f,l.source,e))
+                        }).or_else(|| {
                             let Candidate::Caller(slot, p) = &event.kind else {
                                 return None;
                             };
@@ -346,6 +388,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     };
                     let arm = self.branch(a);
                     out.push(Proven {
+                        execution:Default::default(),
                         node,
                         domain,
                         fact,
@@ -356,6 +399,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         cue: arm.and_then(|(x, y)| self.cue(x, y)),
                         evidence: format!("{}; {ev}", event.token),
                         both: None,
+                        expansion: None,
                         capture: None,
                         departure: None,
                         last_read: None,
@@ -409,6 +453,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             ev,
                         )
                     }
+                    (Candidate::Caller(slot, p), Some(z)) => {
+                        if !matches!(self.term(at), Some(TerminatorKind::Drop{target,..}) if target.start_location()==z) {continue}
+                        let Some((Fact::CallerBoundary{holder,boundary:Boundary::Slot{before,during,unwind:false},..},ev))
+                            =self.slot_boundary(p,*slot,at,z,false) else {continue};
+                        let subject=holder.name.clone();
+                        let boundary=Boundary::CleanupRead{exit:loc(exit),before,during};
+                        (Fact::CallerBoundary{holder,slot:*slot,boundary},"hold_end",subject,ev)
+                    }
                     (Candidate::Caller(slot, p), None) => {
                         let Some((
                             Fact::CallerBoundary {
@@ -442,6 +494,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let arm = self.branch(exit);
                 let evidence = format!("{}; {route:?}; {ev}", event.token);
                 out.push(Proven {
+                    execution:Default::default(),
                     node,
                     domain,
                     fact,
@@ -452,6 +505,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     cue: arm.and_then(|(x, y)| self.cue(x, y)),
                     evidence,
                     both: None,
+                    expansion: None,
                     capture: None,
                     departure: Some(exit),
                     last_read: None,
@@ -505,6 +559,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                 holder.local
                             );
                             out.push(Proven {
+                                execution:Default::default(),
                                 node,
                                 domain: domain.clone(),
                                 fact,
@@ -515,6 +570,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                 cue: arm.and_then(|(x, y)| self.cue(x, y)),
                                 evidence,
                                 both: None,
+                                expansion: None,
                                 capture: None,
                                 departure: None,
                                 last_read: None,
@@ -600,6 +656,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     };
                     let arm = self.branch(at);
                     out.push(Proven {
+                        execution:Default::default(),
                         node,
                         domain,
                         context: vec![cut],
@@ -614,6 +671,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         order: (0, 2, 0),
                         evidence: self.raw.mir.steps[&loc(at)].stmt.clone(),
                         both: None,
+                        expansion: None,
                         capture: None,
                         departure: None,
                         last_read: None,
@@ -709,6 +767,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     _ => vec![at],
                 };
                 pending.push(Proven {
+                    execution:Default::default(),
                     node: r.node,
                     domain: r.domain.clone(),
                     fact,
@@ -722,6 +781,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     contrast: None,
                     both: None,
                     approach: None,
+                    expansion: None,
                     capture: None,
                     last_read: None,
                 });
@@ -976,6 +1036,7 @@ impl Compiler<'_, '_> {
             components: vec![],
         };
         Some(Loan {
+            reborrow_through:None,
             needs_mut: None,
             source,
             index,
@@ -1058,9 +1119,28 @@ impl Compiler<'_, '_> {
 impl<'tcx> Compiler<'_, 'tcx> {
     // A product or literal in fresh scratch storage is itself the
     // source. Naming the place does not assert which variant is live.
+    // Identity-only fallback for a projected operand. A caller that
+    // needs the origin or a later holder must independently establish
+    // its reaching definition. The type and exact projection suffice
+    // to describe a move from the actual anonymous slot.
+    pub(super) fn anonymous_component(&self, p: Place<'tcx>) -> Option<Named> {
+        if p.local.index()<=self.mir.arg_count || p.is_indirect() || p.projection.is_empty()
+            || self.mir.local_decls[p.local].is_user_variable()
+            || self.raw.mir.names.contains_key(&p.local.as_u32()) {return None}
+        let desc=match self.mir.local_decls[p.local].ty.kind() {
+            ty::Adt(adt,_) if !adt.is_union()=>format!("a temporary {}",self.tcx.item_name(adt.did())),
+            ty::Tuple(_)=>"a temporary tuple".to_owned(),
+            ty::Array(..)=>"a temporary array".to_owned(),
+            _=>return None,
+        };
+        self.name_projection(p,0,desc)
+    }
+
     pub(super) fn anonymous_storage(&self, at: Location, p: Place<'tcx>) -> Option<Named> {
         let root = Place::from(p.local);
-        let def = self.prior(root, at)?;
+        // A sibling may already have been removed. Require the
+        // reaching whole-product definition for this exact component.
+        let def = self.prior(p, at)?;
         let (d, r) = self.assignment(def)?;
         if *d != root {
             return None;
@@ -1084,7 +1164,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
     pub(super) fn borrow_subject(&self, at: Location, p: Place<'tcx>) -> Option<Named> {
         let l = p.local;
         if !p.is_indirect() {
-            return self.anonymous_storage(at, p);
+            return self.anonymous_storage(at, p).or_else(||self.anonymous_component(p));
         }
         let decl = &self.mir.local_decls[l];
         if decl.ty.is_raw_ptr() && p.projection[..] == [ProjectionElem::Deref] {
@@ -1239,6 +1319,18 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        if let Some((def,input))=self.adjacent_ref(l,at) {
+            if let Some((_,Rvalue::Ref(_,BorrowKind::Shared,_)))=self.assignment(def){
+                if let Some(origin)=self.named(input){
+                    if p.projection[..]==[ProjectionElem::Deref]{
+                        return self.name_projection(p,1,origin.name)
+                    }
+                    if p.as_local().is_some(){
+                        return self.name_projection(p,0,format!("the temporary reference to {}",origin.name))
+                    }
+                }
+            }
+        }
         let desc = match decl.ty.kind() {
             ty::Ref(_, _, m) => {
                 if p.projection.first() == Some(&ProjectionElem::Deref) {
@@ -1247,7 +1339,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 if m.is_mut() {
                     "a temporary mutable reference"
                 } else {
-                    "a temporary shared reference"
+                    immutable!("a temporary "," reference")
                 }
             }
             ty::Array(..) => "a temporary array",
@@ -1304,6 +1396,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         let source = self.physical_subject(at, *p)?;
         Some(Loan {
+            reborrow_through:None,
             needs_mut: None,
             via: None,
             source,

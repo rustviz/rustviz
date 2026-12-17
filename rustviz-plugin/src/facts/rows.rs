@@ -668,7 +668,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         rpo: &BTreeMap<BasicBlock, usize>,
     ) -> ForwardRows {
         let body = self.body;
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let mut row: BTreeMap<Location, usize> = BTreeMap::new();
         let mut floor_exempt: BTreeSet<Location> = BTreeSet::new();
         let mut capture_at: BTreeSet<Location> = BTreeSet::new();
@@ -733,7 +733,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         row: &mut BTreeMap<Location, usize>,
     ) -> BTreeMap<Location, usize> {
         let body = self.body;
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let real_preds = |bb: BasicBlock| -> Vec<BasicBlock> {
             preds[bb]
                 .iter()
@@ -860,7 +860,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         row: &mut BTreeMap<Location, usize>,
     ) -> ExitOrigins {
         let body = self.body;
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         const NORMAL: usize = usize::MAX;
         // Added to the row of a `break` / `continue` (it stays in the
         // function), to tell it from a `return` / `?`.
@@ -1108,7 +1108,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             }
             let TerminatorKind::SwitchInt { .. } = data.terminator().kind else { continue };
             let mut targets: Vec<BasicBlock> = Vec::new();
-            for s in data.terminator().successors() {
+            for s in crate::facts::graph::borrow_edges(data.terminator()) {
                 if !body.basic_blocks[s].is_cleanup && !is_unreachable(body, s) && !targets.contains(&s) {
                     targets.push(s);
                 }
@@ -1221,7 +1221,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         floor_exempt: &mut BTreeSet<Location>,
     ) {
         let body = self.body;
-        let preds = body.basic_blocks.predecessors();
+        let preds = crate::facts::graph::Inputs(body);
         let doms = body.basic_blocks.dominators();
         for (bb, data) in body.basic_blocks.iter_enumerated() {
             if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK || !doms.is_reachable(bb) { continue; }
@@ -1283,46 +1283,16 @@ struct ExitOrigins {
 }
 
 pub(super) fn real_predecessors(body: &Body<'_>, target: BasicBlock) -> BTreeSet<BasicBlock> {
-    body.basic_blocks.predecessors()[target].iter().copied()
+    crate::facts::graph::incoming(body, target).iter().copied()
         .filter(|&bb| real_successor_blocks(body, bb).contains(&target)).collect()
 }
 
 /// The non-cleanup successors the terminator can take at runtime.
 pub(crate) fn real_successor_blocks(body: &Body<'_>, bb: BasicBlock) -> Vec<BasicBlock> {
-    let term = body.basic_blocks[bb].terminator();
-    let targets = match term.kind {
-        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![real_target],
-        _ => term.successors().collect(),
-    };
-    targets.into_iter()
-        .filter(|s| !body.basic_blocks[*s].is_cleanup && !is_unreachable(body, *s))
-        .collect()
+    super::graph::executable(body, bb)
 }
 
-/// A block from which every path ends in MIR's `unreachable` (the
-/// fall-through of a slice pattern's length test, a match's impossible
-/// `otherwise`), with nothing on the way but bookkeeping: no path runs it.
-pub fn is_unreachable(body: &Body<'_>, bb: BasicBlock) -> bool {
-    fn dead(body: &Body<'_>, bb: BasicBlock, depth: usize) -> bool {
-        let data = &body.basic_blocks[bb];
-        let quiet = data.statements.iter().all(|s| {
-            matches!(
-                s.kind,
-                StatementKind::StorageDead(_) | StatementKind::StorageLive(_) | StatementKind::Nop | StatementKind::FakeRead(..) | StatementKind::PlaceMention(..)
-            )
-        });
-        if !quiet || depth > 8 {
-            return false;
-        }
-        match &data.terminator().kind {
-            TerminatorKind::Unreachable => true,
-            TerminatorKind::Goto { target } => dead(body, *target, depth + 1),
-            TerminatorKind::FalseEdge { real_target, .. } => dead(body, *real_target, depth + 1),
-            _ => false,
-        }
-    }
-    dead(body, bb, 0)
-}
+pub use super::graph::is_unreachable;
 
 impl RowModel {
     /// The innermost arm (index into the row's arms) a location is in.

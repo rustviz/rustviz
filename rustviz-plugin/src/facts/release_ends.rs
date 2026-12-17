@@ -339,7 +339,7 @@ pub(crate) fn arm_entry_switch_edge(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &Bo
     if at != body.terminator_loc(at.block) { return None; }
     let TerminatorKind::FalseEdge { real_target, .. } = body[at.block].terminator().kind else { return None };
     if to != Some(real_target.start_location()) || !body[at.block].statements.is_empty() { return None; }
-    let [pred] = body.basic_blocks.predecessors()[at.block].as_slice() else { return None };
+    let [pred] = crate::facts::graph::incoming(body, at.block) else { return None };
     if !matches!(body[*pred].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
     let (switch, entry) = (body.terminator_loc(*pred), at.block.start_location());
     let arm = facts.entered(switch, Some(entry))?;
@@ -886,7 +886,7 @@ fn earlier_end(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &BTreeSet<r
             return true;
         }
         if first != 0 { continue; }
-        for &pred in &body.basic_blocks.predecessors()[end.block] {
+        for &pred in crate::facts::graph::incoming(body, end.block) {
             if !runs.contains(&pred) || body[pred].is_cleanup { continue; }
             if matches!(body[pred].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
                 | TerminatorKind::FalseUnwind { real_target, .. } if real_target != end.block) { continue; }
@@ -918,7 +918,7 @@ fn released_after_issue(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &B
                 expired = true;
             }
         }
-        for succ in body[bb].terminator().successors() {
+        for succ in crate::facts::graph::borrow_edges(body[bb].terminator()) {
             if !runs.contains(&succ) || body[succ].is_cleanup { continue; }
             if matches!(body[bb].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
                 | TerminatorKind::FalseUnwind { real_target, .. } if real_target != succ) { continue; }
@@ -933,7 +933,7 @@ fn released_after_issue(body: &Body<'_>, info: &LoanInfo, at: Location, runs: &B
 /// an intervening write or a different loop iteration.
 fn opposite_retest(body: &Body<'_>, issue: Location, edge: Occurrence) -> Option<bool> {
     let to = edge.successor?.block;
-    let [pred] = body.basic_blocks.predecessors()[issue.block].as_slice() else { return None };
+    let [pred] = crate::facts::graph::incoming(body, issue.block) else { return None };
     if !matches!(body[issue.block].terminator().kind, TerminatorKind::Goto { target } if target == edge.at.block) { return None; }
     let test = |bb: rustc_middle::mir::BasicBlock, target| {
         let block = &body.basic_blocks[bb];
@@ -949,11 +949,11 @@ fn opposite_retest(body: &Body<'_>, issue: Location, edge: Occurrence) -> Option
     if test(edge.at.block, to)? != (l, !selected) { return None; }
     if [issue.block, edge.at.block].iter().flat_map(|&bb| &body[bb].statements)
         .any(|s| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == l || a.0.is_indirect())) { return None; }
-    let mut todo: Vec<_> = body[edge.at.block].terminator().successors().collect();
+    let mut todo: Vec<_> = crate::facts::graph::borrow_edges(body[edge.at.block].terminator()).collect();
     let mut seen = BTreeSet::new();
     while let Some(bb) = todo.pop() {
         if bb == edge.at.block { return None; }
-        if seen.insert(bb) { todo.extend(body[bb].terminator().successors()); }
+        if seen.insert(bb) { todo.extend(crate::facts::graph::borrow_edges(body[bb].terminator())); }
     }
     Some(true)
 }
@@ -984,13 +984,13 @@ pub(crate) fn reserved_only(body: &Body<'_>, info: &crate::facts::schema::LoanIn
         return false;
     }
     let mut seen = BTreeSet::new();
-    let mut work: Vec<_> = body.basic_blocks[act.block].terminator().successors().collect();
+    let mut work: Vec<_> = crate::facts::graph::borrow_edges(body.basic_blocks[act.block].terminator()).collect();
     while let Some(bb) = work.pop() {
         if !seen.insert(bb) { continue; }
         let reissued_before = |index: usize| issue.block == bb && issue.statement_index < index;
         if bb == at.block && !reissued_before(at.statement_index) { return false; }
         if issue.block == bb { continue; }
-        work.extend(body.basic_blocks[bb].terminator().successors());
+        work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[bb].terminator()));
     }
     true
 }
@@ -1006,7 +1006,7 @@ pub(crate) fn issued_on_some_paths(body: &Body<'_>, info: &crate::facts::schema:
     runs: &BTreeSet<rustc_middle::mir::BasicBlock>) -> bool {
     let Some(issue) = info.issue else { return false };
     if issue.block == at.block && issue.statement_index < at.statement_index { return false; }
-    let predecessors = body.basic_blocks.predecessors();
+    let predecessors = crate::facts::graph::Inputs(body);
     let mut seen = BTreeSet::new();
     let mut work = vec![at.block];
     while let Some(bb) = work.pop() {
@@ -1098,7 +1098,7 @@ pub(crate) fn end_before_exit<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, exits:
                         continue;
                     }
                     // (A call that never returns ends the path here.)
-                    let next: Vec<_> = terminator.successors().filter(|b| !body.basic_blocks[*b].is_cleanup).collect();
+                    let next: Vec<_> = crate::facts::graph::View::CheckedNormal.successors(body, at.block);
                     if next.is_empty() && !past_own { ok = false; break; }
                     for b in next { work.push((Location { block: b, statement_index: 0 }, past_own)); }
                 }
@@ -1172,7 +1172,7 @@ fn last_read<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, slot: &EndPlace, at: Lo
         if at.statement_index > 0 {
             work.push(Location { statement_index: at.statement_index - 1, ..at });
         } else {
-            let predecessors: Vec<_> = body.basic_blocks.predecessors()[at.block].iter().copied()
+            let predecessors: Vec<_> = crate::facts::graph::incoming(body, at.block).iter().copied()
                 .filter(|b| runs.contains(b)).filter(|b| match body[*b].terminator().kind {
                     TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == at.block,
                     _ => true,
@@ -1386,7 +1386,7 @@ fn evaluate_end_holder<'tcx>(
                 Drawn::of(obs.cell).holds.contains(&loan));
     let before = if installed { SegmentPoint::After(at) } else { ctx.before };
     let input = table.row_plan_cell(ctx.function, col, before);
-    let has_value = input.is_some_and(|o| matches!(Drawn::of(o.cell).init, "own" | "partly"));
+    let has_value = input.is_some_and(|o| matches!(Drawn::of(o.cell).init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly));
     let last = last_read(tcx, body, &place, at, ctx.runs, info.issue, false);
     // At a fork, before-location liveness includes sibling successors.
     // Only a read in this instruction or liveness on this selected edge
@@ -1401,7 +1401,7 @@ fn evaluate_end_holder<'tcx>(
     let dropped_here = at == body.terminator_loc(at.block)
         && matches!(body[at.block].terminator().kind, TerminatorKind::Drop { place: p, .. } if p.local.index() == place.local
             && place.projection.starts_with(&PlaceId::new(tcx, p).projection))
-        && input.is_some_and(|o| Drawn::of(o.cell).init == "own");
+        && input.is_some_and(|o| Drawn::of(o.cell).init == crate::facts::table::Init::Own);
     // The holder's proven last read can lie on the end's own mark: a
     // read on this row whose value the row's call or format arguments
     // keep borrowed until the end (`println!("{}", r)`). The holder
@@ -2104,10 +2104,10 @@ pub(in crate::facts) fn stored_once(body: &Body<'_>, local: rustc_middle::mir::L
     }
     let [site] = sites[..] else { return false };
     let mut seen = BTreeSet::new();
-    let mut work: Vec<_> = body.basic_blocks[site].terminator().successors().collect();
+    let mut work: Vec<_> = crate::facts::graph::borrow_edges(body.basic_blocks[site].terminator()).collect();
     while let Some(b) = work.pop() {
         if b == site { return false; }
-        if seen.insert(b) { work.extend(body.basic_blocks[b].terminator().successors()); }
+        if seen.insert(b) { work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
     }
     // (Nor one written through a reference: a `&mut` borrow of it.)
     !body.basic_blocks.iter().flat_map(|d| &d.statements).any(|st| matches!(&st.kind,

@@ -4,9 +4,9 @@
 //! happens and which place it uses. HIR supplies the user-facing spelling
 //! and the bridge between that compiler occurrence and its drawn event.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::expr_visitor_utils::{span_to_line, vec_macro_elems};
+use crate::expr_visitor_utils::span_to_line;
 use crate::facts::BodyFacts;
 use crate::svg_generator::data::{ApproxNote, NoteEvent};
 use crate::svg_generator::hover_messages;
@@ -127,9 +127,7 @@ pub fn collect<'tcx>(
       ctx.closure_let_note(l);
       ctx.branch_extended_temp_note(l);
     }
-    ctx.unreached_vec_let_note(l);
   }
-  ctx.unreached_vec_transfer_notes(&sites.exprs);
   (ctx.notes, ctx.async_explained)
 }
 
@@ -643,91 +641,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
     });
   }
 
-  /// `let v = vec![..., (|| panic!())(), ...];`: `v` is never initialized
-  /// because every `Init` lies in `skipped_closure_returns`.
-  fn unreached_vec_let_note(&mut self, l: &'tcx LetStmt<'tcx>) {
-    if self.facts.skipped_closure_returns.is_empty() {
-      return;
-    }
-    let Some(init) = l.init else { return };
-    if vec_macro_elems(self.tcx, init).is_none()
-      || !self.facts.constructed_vecs.contains_key(&init.span.ctxt().outer_expn())
-    {
-      return;
-    }
-    let PatKind::Binding(..) = l.pat.kind else { return };
-    let Some((hash, _)) = self.column_of_binding(l.pat.hir_id) else { return };
-    let Some(&local) = self.facts.bindings.declarations.get(&l.pat.hir_id) else { return };
-    if !self.facts.vars.iter().any(|v| v.local == local.index() && v.local > self.mir_body.arg_count && v.capture.is_none()) {
-      return;
-    }
-    let mut inits = self.facts.rows.iter().flat_map(|r| &r.facts)
-      .filter(|e| e.changed_local() == Some(local) && matches!(&e.fact, crate::facts::Fact::Init { .. }))
-      .peekable();
-    if inits.peek().is_some() && inits.all(|e| self.facts.skipped_closure_returns.contains_key(&e.location.block)) {
-      self.notes.push(ApproxNote::UnreachedValue { hash });
-    }
-  }
 
-  /// Elements moved/copied into a `vec![...]` after a non-returning closure
-  /// call: mark the skipped normal scope-end drops of the involved columns.
-  fn unreached_vec_transfer_notes(&mut self, exprs: &[&'tcx Expr<'tcx>]) {
-    if self.facts.skipped_closure_returns.is_empty() {
-      return;
-    }
-    let mut vec_spans: Vec<Span> = Vec::new();
-    for &e in exprs {
-      if crate::facts::is_vec_expansion(self.tcx, e.span.ctxt().outer_expn()) {
-        if let Some(elems) = vec_macro_elems(self.tcx, e) {
-          for el in elems {
-            vec_spans.push(el.span.source_callsite());
-          }
-        }
-      }
-    }
-    if vec_spans.is_empty() {
-      return;
-    }
-    let mut endpoint_names: BTreeSet<String> = BTreeSet::new();
-    for r in &self.facts.rows {
-      for ev in &r.facts {
-        if !self.facts.skipped_closure_returns.contains_key(&ev.location.block) {
-          continue;
-        }
-        let span = self.mir_body.source_info(ev.location).span.source_callsite();
-        if !vec_spans.iter().any(|s| s.contains(span) || span.contains(*s)) {
-          continue;
-        }
-        match &ev.fact {
-          crate::facts::Fact::Move { path, to, .. } | crate::facts::Fact::Copy { path, to, .. } => {
-            endpoint_names.insert(path.clone());
-            endpoint_names.insert(to.clone());
-          }
-          _ => {}
-        }
-      }
-    }
-    if endpoint_names.is_empty() {
-      return;
-    }
-    let mut scope_ends = Vec::new();
-    for r in &self.facts.rows {
-      for ev in &r.facts {
-        let crate::facts::Fact::Drop { path, at_reassign: false, early_exit: None, .. } = &ev.fact else { continue };
-        if ev.drop_route == crate::facts::DropRoute::Unwind {
-          continue;
-        }
-        if endpoint_names.contains(path) && self.facts.skipped_closure_returns.contains_key(&ev.location.block) {
-          if let Some(&hash) = self.cols.by_name.get(path) {
-            scope_ends.push((hash, r.line));
-          }
-        }
-      }
-    }
-    if !scope_ends.is_empty() {
-      self.notes.push(ApproxNote::UnreachedTransfer { scope_ends });
-    }
-  }
 }
 
 #[cfg(test)]

@@ -66,7 +66,7 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
     let places = |paths: Vec<MovePathIndex>| paths.into_iter()
         .map(|p| PlaceId::new(tcx, flow.md.move_paths[p].place)).collect();
     Some(SyntheticCell {
-        init: super::super::table::Init::parse(state.word())?,
+        init: state.history(),
         reference_type,
         absent: places(state.sub_moved),
         maybe_absent: places(state.sub_maybe),
@@ -123,7 +123,7 @@ pub(super) fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Loca
             }
             break;
         }
-        let mut incoming = body.basic_blocks.predecessors()[at.block].iter().copied()
+        let mut incoming = crate::facts::graph::incoming(body, at.block).iter().copied()
             .filter(|p| reaches(*p, at.block));
         let Some(first) = incoming.next() else { break };
         if let Some(second) = incoming.next() {
@@ -247,6 +247,36 @@ pub(super) fn collect<'tcx>(
                 if parent.span.ctxt().outer_expn() == expansion)));
         outer.then(|| destination.as_local()).flatten()
     }).collect();
+    // An unnamed macro result that crosses the expansion boundary
+    // into a written borrow can own a resource even if the HIR call
+    // constructing it is hidden. Check the precise place, expansion
+    // and normal destruction in the student's own code. No column
+    // is created for the macro's internal operands.
+    let mut borrowed_outputs=BTreeSet::new();
+    if crate::text_oracle::v2::enabled(){
+        let visible_drops=body.basic_blocks.iter().filter_map(|bb|{
+            let t=bb.terminator();
+            let TerminatorKind::Drop{place,replace:false,..}=t.kind else{return None};
+            (!bb.is_cleanup && !t.source_info.span.from_expansion()).then(||place.as_local()).flatten()
+        }).collect::<BTreeSet<_>>();
+        for bb in body.basic_blocks.iter().filter(|bb|!bb.is_cleanup){
+            for stmt in &bb.statements{
+                let rustc_middle::mir::StatementKind::Assign(a)=&stmt.kind else{continue};
+                let rustc_middle::mir::Rvalue::Ref(_,_,source)=a.1 else{continue};
+                let Some(local)=source.as_local() else{continue};
+                if !visible_drops.contains(&local){continue}
+                let decl=&body.local_decls[local];
+                let owner=decl.source_info.span;
+                let at=stmt.source_info.span;
+                if !at.from_expansion() && !at.is_dummy() && owner.from_expansion() &&
+                    owner.ctxt().outer_expn().expn_data().macro_def_id.is_some() &&
+                    at.contains(owner.source_callsite()) &&
+                    tcx.erase_and_anonymize_regions(decl.ty).needs_drop(tcx,env){
+                    borrowed_outputs.insert(local);
+                }
+            }
+        }
+    }
     // More than one staging local can have precisely the same span and
     // type. Such locals still have effects, but neither identifies a column.
     let mut declarations = std::collections::HashMap::<_, Vec<Local>>::new();
@@ -254,7 +284,7 @@ pub(super) fn collect<'tcx>(
         let span = decl.source_info.span;
         let vec_result = cx.vec_results.get(&span.ctxt().outer_expn()).is_some_and(|(_, place)| place.as_local() == Some(local));
         if local.index() > body.arg_count && !cx.is_user(Place::from(local))
-            && (for_iter(local) || for_results.contains(&local) || (!span.from_expansion() || vec_result || format_outputs.contains(&local)) && !decl.is_user_variable())
+            && (for_iter(local) || for_results.contains(&local) || (!span.from_expansion() || vec_result || format_outputs.contains(&local) || borrowed_outputs.contains(&local)) && !decl.is_user_variable())
             && !tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(decl.ty))
         {
             let ty = tcx.erase_and_anonymize_regions(decl.ty);
@@ -288,8 +318,10 @@ pub(super) fn collect<'tcx>(
         let mut held_by = holders.remove(&local).unwrap_or_default();
         held_by.sort();
         held_by.dedup();
+        let macro_output = format_outputs.contains(&local) || borrowed_outputs.contains(&local)
+            || cx.vec_results.get(&span.ctxt().outer_expn()).is_some_and(|(_, place)| place.as_local() == Some(local));
         temps.insert(local, TempInfo {
-            local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
+            macro_output, local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
             root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: shorten_expression(&what), ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()), created_line, held_by,
@@ -453,7 +485,7 @@ pub(super) fn collect<'tcx>(
 }
 
 /// A downcast move selects its active variant. Untracked siblings inherit the parent's init bit.
-fn has_glue<'tcx>(
+pub(super) fn has_glue<'tcx>(
     tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>, sites: &[Location], after: bool,
     place: Place<'tcx>, moved: Option<Place<'tcx>>,
 ) -> bool {
@@ -541,7 +573,7 @@ pub(super) fn drop_event<'tcx>(
     loc: Location, place: Place<'tcx>, sites: &[Location], after: bool,
     exit: Option<(Span, Location, Option<Location>)>, route: DropRoute, flag: bool,
     scope_end: bool,
-    moved_entry: &BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
+
 ) -> Option<(usize, Ev)> {
     let LookupResult::Exact(path) = rt.md.rev_lookup.find(place.as_ref()) else { return None };
     let mut remainder = remainder(cx.tcx, rt, sites, after, path, None);
@@ -553,7 +585,7 @@ pub(super) fn drop_event<'tcx>(
     if (place.ty(cx.body, cx.tcx).ty.ty_adt_def().is_some_and(|d| d.is_enum()) || has_downcast)
         && (!remainder.absent.is_empty() || !remainder.maybe_absent.is_empty()) {
         let moved: BTreeSet<_> = sites.iter().flat_map(|&at|
-            may_after(moved_entry, &|st, l| moved_transfer(rt.md, rt.body, st, l), at, after)
+            rt.causes(at, after).moved
         ).map(|p| PlaceId::new(cx.tcx, rt.md.move_paths[p].place)).collect();
         remainder.absent.retain(|p| moved.contains(p));
         remainder.maybe_absent.retain(|p| moved.contains(p));
