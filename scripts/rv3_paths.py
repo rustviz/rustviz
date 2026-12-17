@@ -1,0 +1,248 @@
+"""Execution conditions for captions, reconstructed from normal MIR edges.
+
+No text or lane label establishes that a branch ran. Walk backward from
+the event and stop at the tested edge on each path. If entry can bypass
+it, or two targets can reach this cut, do not infer a particular outcome.
+"""
+from bisect import bisect_right
+from collections import defaultdict
+import re
+from rv3_inventory import loc
+
+
+def backward(b, stop, switch):
+    key = (stop, switch)
+    if key not in b.forced:
+        reached = set()
+        seen = set()
+        work = [stop]
+        while work:
+            point = work.pop()
+            if point in seen:
+                continue
+            seen.add(point)
+            if not point:
+                reached.clear()
+                break
+            for (pred, _) in b.pred.get((point, 0), ()):
+                if pred == switch:
+                    reached.add(point)
+                else:
+                    work.append(pred)
+        b.forced[key] = next(iter(reached)) if len(reached) == 1 else None
+    return b.forced[key]
+
+
+def outcomes(b, stop):
+    if stop in b.conditions:
+        return b.conditions[stop]
+    found = []
+    for k, data in enumerate(b.blocks):
+        if not data.get("switch") or not data["real"] or data["cleanup"] or not data.get("tested"):
+            continue
+        to = backward(b, stop, k)
+        if to is None:
+            continue
+        disp = dict(data["switch"])
+        src = data["tested"]
+        tests = [j for j in b.defs[src["local"]] if b.events[j]["place"] == src]
+        tested = b.events[tests[0]] if len(tests) == 1 else {}
+        if tested.get("op") == "Discriminant" and tested.get("variants"):
+            # Include the otherwise case. Several enum discriminants
+            # may choose the same target, e.g. in a wildcard arm.
+            candidates = [v for v in tested["variants"] if disp.get(v["tag"], data["otherwise"]) == to]
+            if len(candidates) == 1:
+                found.append(("variant", candidates[0]["name"], k, to, tests[0]))
+        elif not src["projection"] and b.v[src["local"]]["ty"] == "bool":
+            truth = [i for i in (0, 1) if disp.get(str(i), data["otherwise"]) == to]
+            if len(truth) == 1:
+                found.append(("bool", bool(truth[0]), k, to, None))
+        else:
+            found.append(("test", None, k, to, None))
+    b.conditions[stop] = found
+    return found
+
+
+def cycle(b, block):
+    if block in b.cyclic:
+        return b.cyclic[block]
+    todo = [block]
+    seen = set()
+    while todo:
+        x = todo.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        for y, _ in b.blocks[x]["targets"]:
+            if b.blocks[y]["cleanup"] or y in b.blocks[x].get("invalid", ()):
+                continue
+            if y == block:
+                b.cyclic[block] = True
+                return True
+            todo.append(y)
+    b.cyclic[block] = False
+    return False
+
+
+def spelling(b, k):
+    """Use the actual test span, not a neighboring line or identifier."""
+    s = b.sites[loc(b.blocks[k]["end"])]
+    x, y = s["span"]
+    if s["macros"] or not 0 <= x < y <= len(b.d.source):
+        return
+    return " ".join(b.d.source[x:y].decode().split())
+
+
+def lowered(b, case, name):
+    *_, j = case
+    return j is not None and "Desugaring(" + name + ")" in b.site(j)["lowering"]
+
+
+def fits(b, cue, case):
+    kind, val, k, to, j = case
+    if kind == "variant":
+        if lowered(b, case, "QuestionMark"):
+            return cue in (("? succeeds", "the earlier ? succeeds") if val == "Continue"
+                           else ("? fails", "? takes the early exit"))
+        if lowered(b, case, "ForLoop"):
+            return cue in (("an item arrives", "the iterator yields an item") if val == "Some" else
+                           ("the loop runs out of items", "the iterator ends", "no item arrives"))
+        if cue in ("matching " + val, "Rust matches " + val):
+            return True
+        src = b.events[j]["input"]
+        return not src["projection"] and b.root(src["local"]) and cue == b.root(src["local"]) + " is " + val
+    if kind == "test":
+        switch = b.blocks[k]
+        labels = {str(v) for v, bb in switch["switch"] if to == bb}
+        if to != switch["otherwise"] and len(labels) == 1:
+            value = next(iter(labels))
+            src = switch["tested"]
+            return (cue == value + " matches" or
+                    not src["projection"] and b.root(src["local"]) and
+                    cue == b.root(src["local"]) + " == " + value)
+    if kind != "bool":
+        return False
+    expr = spelling(b, k)
+    if not expr:
+        return False
+    if val and cue == expr:
+        return True
+    if cue in (expr + " is " + str(val).lower(), "(" + expr + ") is " + str(val).lower()):
+        return True
+    tested = b.blocks[k]["tested"]
+    ops = [b.events[q] for q in b.defs[tested["local"]] if b.events[q]["place"] == tested]
+    if len(ops) != 1:
+        return False
+    if ops[0]["op"] == "Operator" and ops[0].get("operator") in ("Eq", "Ne", "Lt", "Le", "Gt", "Ge"):
+        if cue == "the comparison is " + str(val).lower():
+            return True
+        # An inverse is safe only for equality on the same operands.
+        if not val and ops[0].get("operator") in ("Eq", "Ne"):
+            x, y = (" == ", " != ") if ops[0]["operator"] == "Eq" else (" != ", " == ")
+            if expr.count(x) == 1 and expr.replace(x, y) == cue:
+                return True
+    return False
+
+
+def joint(b, cases, terms, used=()):
+    if not terms:
+        return True
+    for case in cases:
+        if case in used or not fits(b, terms[0], case):
+            continue
+        # For an ordered chain, the previous selection must have
+        # reached the next test. Two lookalike tests cannot be one.
+        if used and backward(b, case[2], used[-1][2]) != used[-1][3]:
+            continue
+        if joint(b, cases, terms[1:], (*used, case)):
+            return True
+    return False
+
+
+def check_path(b, event, m, prefix, departure=None):
+    """Read a path prefix against a concrete occurrence."""
+    e = b.events[event]
+    bb = e["at"][0]
+    if not prefix:
+        return True
+    if departure:
+        bb = departure.write[0]
+    leaving = re.fullmatch(
+        r"(On (?:the |early )?return at |When \? returns early on )"
+        r"(L\d+(?:, L\d+)*(?:,? (?:or|and) L\d+)?), (.*)", prefix)
+    if leaving:
+        if (not departure or leaving[1].startswith("When ?") and not departure.residual
+                or departure.line not in {b.d.physical.get(int(n), int(n))
+                                          for n in re.findall(r"L(\d+)", leaving[2])}):
+            return False
+        if not leaving[3]:
+            return True
+        prefix = leaving[3][0].upper() + leaving[3][1:]
+    cases = outcomes(b, bb)
+    if prefix == "On this path, ":
+        return bool(cases)
+    loops = [v for v in cases if lowered(b, v, "ForLoop")]
+    if prefix == "On each pass, ":
+        return cycle(b, bb) or any(v[1] == "Some" for v in loops)
+    if prefix == "After the loop, ":
+        return any(v[1] == "None" for v in loops) or (
+            not cycle(b, bb) and any(cycle(b, k) for _, _, k, *_ in cases))
+    exiting = re.fullmatch(r"After the loop ends on (\w+), ", prefix)
+    if exiting:
+        for kind, val, k, to, _ in cases:
+            if kind != "variant" or val != exiting[1] or cycle(b, to) or not cycle(b, k):
+                continue
+            x, y = b.sites[loc(b.blocks[k]["end"])]["span"]
+            if any(a <= x < y <= z and m.line == last
+                   for a, z, _, _, _, _, _, last in b.d.hir["while_pattern"]):
+                return True
+        return False
+    if prefix == "After two ? operations succeed, ":
+        return joint(b, cases, ["? succeeds", "? succeeds"])
+    if prefix == "When one ? succeeds and the next fails, ":
+        return joint(b, cases, ["? succeeds", "? fails"])
+    if prefix in ("In the else branch, ", "In the else arm, ", "In the then arm, ", "In the if arm, "):
+        return any(kind == "bool" and val == ("else" not in prefix) for kind, val, *_ in cases)
+    tag = re.fullmatch(r"In the (\w+) arm, ", prefix)
+    if tag:
+        return joint(b, cases, [tag[1] + " matches" if tag[1].isdecimal() else "matching " + tag[1]])
+    tag = re.fullmatch(r"For values other than (\d+), ", prefix)
+    if tag:
+        return any(kind == "test" and b.blocks[k]["otherwise"] == to
+                   and [v for v, z in b.blocks[k]["switch"] if z != to] == [tag[1]]
+                   for kind, _, k, to, _ in cases)
+    tag = re.fullmatch(r"When both tests match (\w+), ", prefix)
+    if tag:
+        return joint(b, cases, ["matching " + tag[1]] * 2)
+    tag = re.fullmatch(r"When matching (\w+) then (\w+), ", prefix)
+    if tag:
+        return joint(b, cases, ["matching " + tag[1], "matching " + tag[2]])
+    pair = {
+        "After both iterators run out, ": ["the iterator ends", "the iterator ends"],
+        "When both loops get items, ": ["an item arrives", "an item arrives"],
+        "When one iterator ends and another yields an item, ": ["the iterator ends", "an item arrives"],
+        "When one iterator yields an item and another ends, ": ["an item arrives", "the iterator ends"],
+    }.get(prefix)
+    if pair:
+        return joint(b, loops, pair)
+    each = re.fullmatch(r"On each pass where (.*), ", prefix)
+    if each:
+        return (cycle(b, bb) or any(v[1] == "Some" for v in loops)) and joint(
+            b, cases, each[1].split(" and "))
+    branch = re.fullmatch(r"When (.+), ", prefix)
+    if branch:
+        terms = branch[1].split(" and ")
+        if terms[0] == "iteration ends":
+            terms[0] = "the iterator ends"
+        return joint(b, cases, terms)
+    return False
+
+
+def written_row(b, n):
+    site = b.site(n)
+    if site["lowering"] and not site["macros"]:
+        a, z = site["span"]
+        x, y = site["callsite"]
+        if x <= a < z <= y:
+            return bisect_right(b.d.offs, a)
+    return site["line"]

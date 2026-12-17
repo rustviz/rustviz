@@ -176,14 +176,29 @@ impl<'tcx> Replay<'tcx> {
 
     // A normal store can follow a terminator that was eliminated.
     // Accept only one unconditional destructor for this exact place.
-    pub(super) fn replacement_block(&self, at:Location, place:Place<'tcx>) -> Option<u32> {
+    fn single_drop(&self, at:Location) -> Option<(BasicBlock,Place<'tcx>)> {
         let blocks=self.groups.get(&at)?;
         if blocks.len()!=1{return None}
         let bb=*blocks.first()?;
         let data=&self.body[bb];
         if data.is_cleanup{return None}
         let TerminatorKind::Drop{place:q,..}=data.terminator().kind else{return None};
+        Some((bb,q))
+    }
+
+
+    pub(super) fn replacement_block(&self, at:Location, place:Place<'tcx>) -> Option<u32> {
+        let (bb,q)=self.single_drop(at)?;
         (q==place).then_some(bb.as_u32())
+    }
+
+    pub(super) fn replaced_referent(&self, c:&Compiler<'_, 'tcx>, at:Location, place:Place<'tcx>) -> Option<u32> {
+        let (bb,q)=self.single_drop(at)?;
+        // DerefSeparator may first copy a pointer out of a mutable
+        // reference. Demand a fresh local and invert only copies
+        // inside the tagged block, retaining the same dropped type.
+        let actual=self.recover(c,self.groups.get(&at)?,bb,q)?;
+        (actual==place).then_some(bb.as_u32())
     }
 
     fn allocation(&self, c: &Compiler<'_, 'tcx>, bb: BasicBlock) -> Option<Place<'tcx>> {
