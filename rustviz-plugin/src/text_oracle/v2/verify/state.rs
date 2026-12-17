@@ -1699,6 +1699,110 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
     }
 
+    // rustc builds a distinct MovePath for each destructured array
+    // index. A named singleton selected during sampling does not imply
+    // that all other elements remain present. Require a MoveOut on every
+    // incoming history and absence on every cut for each name we list.
+    fn moved_elements(&mut self,c:&Compiler<'_, 'tcx>,p:&mut Proven){
+        use crate::facts::EndProjection::ConstantIndex;
+        let Fact::Access{place,access:Access::Partial{missing,..},..}=p.fact() else{return};
+        let Some((ConstantIndex{..},parent))=missing.id.projection.split_last() else{return};
+        let Some(exact)=Self::product_place(c,&place.id) else{return};
+        let Some(paths)=self.field_paths(exact) else{return};
+        let Some((run,_))=Self::sampling_points(c,&p.domain.witness) else{return};
+        if run.is_empty(){return}
+        let mut names=Vec::new();
+        for k in paths {
+            let raw=self.md.move_paths[k].place;
+            let id=PlaceId::new(c.tcx,raw);
+            if !matches!(id.projection.split_last(),Some((ConstantIndex{..},rest)) if rest==parent){continue}
+            if run.iter().all(|&at|{
+                self.seek(at,false);
+                self.uninit.get().contains(k) && !self.init.get().contains(k) && self.definitely_moved(c,k,at)
+            }){
+                if let Some(n)=c.named(raw){names.push(n)}
+            }
+        }
+        names.sort_by(|a,b|a.id.cmp(&b.id));
+        names.dedup_by(|a,b|a.id==b.id);
+        if names.len()>1 && names.contains(missing){
+            p.evidence.push_str(&format!("; definite index moves at every sample: {names:?}"));
+            p.execution.moved_elements=names;
+        }
+    }
+
+    // A branch can lead to a move without forcing it. In that case
+    // do not claim a right throughout the entire parent stroke. Prove
+    // it at the source transition itself, including all incoming visits.
+    fn field_at_gap(&mut self,c:&Compiler<'_, 'tcx>,p:&mut Proven,lo:usize,hi:usize,
+        rows:&marks::Rows,cuts:&BTreeMap<usize,BTreeSet<Location>>){
+        use crate::row_space::RowOf;
+        let Fact::Access{place,readable_fields,..}=p.fact() else{return};
+        if !place.id.projection.is_empty() || hi<=lo {return}
+        let Some((run,_))=Self::sampling_points(c,&p.domain.witness) else{return};
+        let local=place.id.local;
+        let count=match c.mir.local_decls[local].ty.kind(){
+            ty::Adt(d,_) if d.is_struct() && d.did().is_local()=>d.non_enum_variant().fields.len(),
+            ty::Tuple(fields)=>fields.len(),
+            _=>return,
+        };
+        let line=|at:Location|{
+            let s=c.mir.source_info(at).span;
+            if s.is_dummy() || s.from_expansion(){return None}
+            rows.get(&c.tcx.row_of(s).0).map(|r|r.0)
+        };
+        let mut entry=BTreeSet::new();
+        let mut stores=BTreeMap::new();
+        for &at in &run{
+            if line(at)==Some(lo+1) && c.prev.get(&at).is_some_and(|preds|
+                preds.iter().any(|&q|c.real_edge(q,at) && line(q).is_some_and(|x|x<=lo))){
+                entry.insert(at);
+            }
+            if line(at)==Some(lo){
+                if let Some((dest,_))=c.assignment(at){
+                    if dest.local==local && matches!(dest.projection[..],[ProjectionElem::Field(..)]){
+                        let next=at.successor_within_block();
+                        if run.contains(&next) && c.normal_step(at,next){
+                            stores.entry(PlaceId::new(c.tcx,*dest)).or_insert_with(BTreeSet::new).insert(next);
+                        }
+                    }
+                }
+            }
+        }
+        let ordinary=cuts.get(&lo);
+        let mut additions=Vec::new();
+        let mut after=false;
+        let mut evidence=String::new();
+        for i in 0..count{
+            let Some(field)=Self::product_fields(c,Place::from(local),&[crate::facts::EndProjection::Field(i)]) else{continue};
+            let Some(name)=c.named(field) else{continue};
+            if readable_fields.contains(&name){continue}
+            let sites=if let Some(s)=stores.get(&name.id){
+                if !additions.is_empty() && !after {continue}
+                s
+            }else{
+                if entry.is_empty() || after {continue}
+                // The straight, single-cut case has a stronger proof
+                // above. Do not substitute the arm proof for that case.
+                if hi==lo+1 && ordinary==Some(&entry) &&
+                    !run.iter().any(|&q|c.next[&q].iter().filter(|&&z|c.real_edge(q,z)).count()>1){continue}
+                &entry
+            };
+            if sites.iter().all(|&at|{
+                self.seek(at,false);
+                self.field_readable(c,field).is_some()
+            }){
+                after=stores.contains_key(&name.id);
+                evidence.push_str(&format!("; {} at {:?} (post-store: {after})",name.name,sites));
+                additions.push(name);
+            }
+        }
+        if !additions.is_empty(){
+            p.evidence.push_str(&evidence);
+            p.execution.field_gap=Some((if after{lo}else{lo+1},after,additions));
+        }
+    }
+
     fn readable_before_move(&mut self,c:&Compiler<'_, 'tcx>,p:&mut Proven,lo:usize,hi:usize,
         rows:&marks::Rows,cuts:&BTreeMap<usize,BTreeSet<Location>>){
         use crate::row_space::RowOf;
@@ -1711,19 +1815,33 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             _=>return,
         };
         let Some((run,_))=Self::sampling_points(c,&p.domain.witness) else{return};
+        // A rendered segment can end before the underlying MIR trace
+        // ends. Intersect the entire visible range with the trace. Never
+        // project a later move backwards over an earlier readable field.
+        let mut sites=BTreeSet::new();
+        for line in lo..hi {
+            let Some(cut)=cuts.get(&line) else{return};
+            sites.extend(cut.iter().copied());
+        }
+        if sites.is_empty(){return}
         for &at in &run{
             let span=c.mir.source_info(at).span;
-            if span.from_expansion() || span.is_dummy() || rows.get(&c.tcx.row_of(span).0).map(|r|r.0)!=Some(hi){continue}
+            if span.from_expansion() || span.is_dummy(){continue}
+            let Some(&(move_line,_))=rows.get(&c.tcx.row_of(span).0) else{continue};
+            if move_line<hi{continue}
             for &m in &self.md.loc_map[at]{
-                let field=self.md.move_paths[self.md.moves[m].path].place;
-                if field.local!=place.id.local || !matches!(field.projection[..],[ProjectionElem::Field(..)]){continue}
+                let moved=self.md.move_paths[self.md.moves[m].path].place;
+                if moved.local!=place.id.local {continue}
+                // Moving *p.q or p.xs[0] later also requires checking
+                // whether its whole ancestor p.q or p.xs is readable now.
+                let Some(ProjectionElem::Field(i,_))=moved.projection.first() else{continue};
+                let Some(field)=Self::product_fields(c,Place::from(moved.local),&[crate::facts::EndProjection::Field(i.index())]) else{continue};
                 let Some(name)=c.named(field) else{continue};
                 if readable_fields.contains(&name) || c.run(start,at).is_none(){continue}
-                let Some(sites)=cuts.get(&lo) else{continue};
                 let prefix=run.iter().copied().filter(|&x|c.run(start,x).is_some() && c.run(x,at).is_some()).collect::<BTreeSet<_>>();
                 if sites.is_empty() || !sites.is_subset(&prefix) ||
                     !prefix.iter().all(|&x|{self.seek(x,false);self.field_readable(c,field).is_some()}){continue}
-                p.evidence.push_str(&format!("; {} readable at {sites:?} before MoveOut {m:?} on L{hi}",name.name));
+                p.evidence.push_str(&format!("; {} readable at {sites:?} before MoveOut {m:?} on L{move_line}",name.name));
                 readable_fields.push(name);
             }
         }
@@ -1789,8 +1907,22 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             // MoveOut. At the gap immediately before that operation,
             // retain every field then readable. Require each intervening
             // point on the unique prefix and every alternate row cut.
-            if hi==lo+1 && matches!(access,Access::Partial{..}|Access::PartMoved{..}){
+            if hi>lo && matches!(access,Access::Partial{..}|Access::PartMoved{..}){
+                self.moved_elements(c,p);
                 self.readable_before_move(c,p,lo,hi,rows,&cuts);
+                self.field_at_gap(c,p,lo,hi,rows,&cuts);
+                // A filtered trace can follow the successful let-else
+                // edge while the visible row executes in the else block.
+                // Check every field promise at the source gaps as well.
+                if let Fact::Access{readable_fields,..}=&mut p.fact {
+                    readable_fields.retain(|name|{
+                        let Some(field)=Self::product_place(c,&name.id) else{return false};
+                        cuts.range(lo..hi).all(|(_,points)|points.iter().all(|&at|{
+                            self.seek(at,false);
+                            self.field_readable(c,field).is_some()
+                        }))
+                    });
+                }
                 return true
             }
             if !(matches!(access,Access::ReferenceSlot) && place.ty==Category::MutRef) && !matches!(access,Access::Read|Access::SharedLoan|Access::SharedDuring|Access::ExclusiveLoan|Access::Reborrowed{..}) {return true}
@@ -1916,6 +2048,14 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                         .find(|(k,(_,b))|b.borrowed_place().local==l && samples.iter().all(|&at|
                             Self::exclusive(c,*k,at,exact) && self.in_scope(*k,at,false))){
                         p.execution.exclusive=c.named(bd.borrowed_place());
+                        let kind=match bd.kind(){
+                            BorrowKind::Mut{kind:MutBorrowKind::ClosureCapture}=>LoanKind::Unique,
+                            _=>LoanKind::Mutable,
+                        };
+                        if p.execution.exclusive.as_ref().is_some_and(|target|
+                            c.capture_slot(issue,&target.id,kind).is_some()) {
+                            p.execution.capture_loan=Some((k,kind));
+                        }
                         p.evidence.push_str(&format!("; exclusive bw{k} from {issue:?}, {:?}",bd.activation_location()));
                         if let Some(h)=bd.assigned_place().as_local().filter(|h|
                             c.definitions.get(h).is_some_and(|q|q.as_slice()==[issue]) && !c.exposed.contains(h) &&
@@ -2337,7 +2477,17 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 let holder=bd.assigned_place().as_local().filter(|h|
                     c.definitions.get(h).is_some_and(|d|d.as_slice()==[issue]) && !c.exposed.contains(h)
                     && run.iter().all(|&at|c.continuous(k,at))).and_then(|h|c.named(Place::from(h)));
-                let fact=Fact::Access{place,access:Access::Constraint{target,mutable,line,loan:k,guarded,through,entire},
+                // A union of post-merge cuts may include a different
+                // origin on each incoming edge. A branch stroke must be
+                // supported on its own predecessor, before the merge.
+                let mut entries=Vec::new();
+                Self::loan_entries(&domain.witness,&mut entries);
+                let dom=c.mir.basic_blocks.dominators();
+                if !entries.is_empty() && !entries.iter().any(|&x|x==issue || reach.contains(&x)){continue}
+                let specific=entries.iter().all(|&x|issue.dominates(x,dom)) &&
+                    (!entries.is_empty() || run.iter().all(|&x|issue.dominates(x,dom)));
+                let holder=holder.filter(|_|specific);
+                let fact=Fact::Access{place,access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
                     span,copy,owned_type:None,holder,readable_fields:vec![],gap:None,iterator:false,cleanup_holder:None};
                 proofs.push(Proven{execution:Default::default(),last_read:None,contrast:None,both:None,approach:None,
                     node:r.node,domain,departure:None,route:vec![],arm:None,cue:None,expansion:None,capture:None,

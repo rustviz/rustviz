@@ -118,10 +118,69 @@ function sizeToFit(object) {
 }
 
 
+// A call glyph can cover most of its dot in Chromium, even with
+// pointer-events="visibleStroke". The two parts are one hover target.
+// Keep the serialized proof ranges local to their original marks. Only
+// compose the displayed strings in the viewer, for both reading styles.
+function bindSharedDotTooltips(svg) {
+    if (!svg.querySelector('[data-rv-proofs]') || svg.hasAttribute('data-rv-hovers-bound')) return;
+    const groups = new Map();
+    for (const mark of svg.querySelectorAll('[data-rv-kind="dot"], [data-rv-kind="call"]')) {
+        const call = mark.getAttribute('data-rv-kind') === 'call';
+        const shape = call ? 'use' : 'circle';
+        const el = mark.matches(shape) ? mark : mark.querySelector(shape);
+        if (!el) continue;
+        const x = (call ? el.x : el.cx).baseVal.value;
+        const y = (call ? el.y : el.cy).baseVal.value;
+        const matrix = el.getScreenCTM();
+        if (!matrix) continue;
+        const pt = new DOMPoint(x, y).matrixTransform(matrix);
+        const key = pt.x.toFixed(3) + ',' + pt.y.toFixed(3);
+        if (!groups.has(key)) groups.set(key, {calls: [], dots: [], centre: pt});
+        const group = groups.get(key);
+        (call ? group.calls : group.dots).push(mark);
+    }
+    // A raised glyph can also cover a dot on the preceding
+    // row. Keep their facts separate. Give the visible dot the
+    // foreground at the intersection, leaving both centres in place.
+    for (const {calls, dots} of groups.values()) {
+        if (dots.length) continue;
+        for (const call of calls) {
+            if (!call.matches('use')) continue;
+            const box = call.getBoundingClientRect();
+            const origin = new DOMPoint(call.x.baseVal.value, call.y.baseVal.value)
+                .matrixTransform(call.getScreenCTM());
+            for (const {dots: neighbours, centre} of groups.values()) {
+                for (const dot of neighbours) {
+                    if (dot.parentNode !== call.parentNode || !dot.hasAttribute('data-rv-proofs')) continue;
+                    if (box.top <= centre.y && centre.y < origin.y &&
+                        box.left <= centre.x && centre.x <= box.right) dot.before(call);
+                }
+            }
+        }
+    }
+    for (const {calls, dots} of groups.values()) {
+        if (!dots.length || calls.length + dots.length < 2) continue;
+        const marks = calls.concat(dots);
+        for (const attr of ['data-tooltip-text', 'data-tooltip-brief']) {
+            const parts = marks.map(m => m.getAttribute(attr)).filter(Boolean);
+            const unique = [...new Set(parts)].filter(t => !parts.some(u => u !== t && u.includes(t)));
+            if (!unique.length) continue;
+            const joined = unique.join(' ');
+            for (const m of marks) {
+                m.setAttribute(attr, joined);
+                m.classList.add('tooltip-trigger');
+            }
+        }
+    }
+    svg.setAttribute('data-rv-hovers-bound', 'true');
+}
+
 function displayTooltip(tooltip, classname) {
     let tl_obj = document.getElementsByClassName(classname)[1];
     let tl_svg = panelRoot(tl_obj);
     if (!tl_svg) return;
+    bindSharedDotTooltips(tl_svg);
     let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
 
     var time_start = null;

@@ -16,6 +16,7 @@ use rustc_mir_dataflow::{
 
 mod aggregate;
 mod arms;
+mod attachment;
 mod arguments;
 mod binding;
 mod referent;
@@ -47,6 +48,7 @@ mod path;
 mod receipts;
 mod runtime;
 mod selection;
+pub(super) use selection::Written;
 mod signature;
 mod staging;
 mod state;
@@ -91,7 +93,10 @@ pub(super) struct CallInput{
 pub(super) struct Execution {
     // Keep the full arm proof when a continuing line needs no heading.
     pub continuation:bool,
+    pub join_store:bool,
+    pub binding_case:Option<bool>,
     pub else_branch:bool,
+    pub written:Option<Written>,
     pub adjustment:Option<Adjustment>,
     pub element:bool,
     pub return_copy:bool,
@@ -136,6 +141,10 @@ pub(super) struct Execution {
     chain:Vec<(Location,Location,usize)>,
     pub mutable_owner:bool,
     pub exclusive:Option<Named>,
+    pub capture_loan:Option<(usize,LoanKind)>,
+    pub test_borrow:bool,
+    pub moved_elements:Vec<Named>,
+    pub field_gap:Option<(usize,bool,Vec<Named>)>,
     pub initializer:Option<String>,
     pub poll:Option<String>,
     pub creation:bool,
@@ -352,6 +361,26 @@ pub(super) fn common_empty_drops(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::
 // Every normal StorageDead of this local must be accounted for.
 pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::def_id::LocalDefId>,
     proofs:&mut Vec<Proven>){
+    // Layout has now folded the separately proved endpoints onto their
+    // physical dots. Keep exact arm labels where possible. When several
+    // routes share a tail, name the proven binding history of that tail.
+    let mut histories=BTreeMap::new();
+    for p in proofs.iter(){
+        if let Fact::StorageEnd{place,initialized:Some(set),parameter:false}=p.fact(){
+            let labels=histories.entry((p.domain.body.def_index(),p.node,place.id.clone()))
+                .or_insert_with(||[BTreeSet::new(),BTreeSet::new()]);
+            labels[usize::from(*set)].insert(templates::prefix(p));
+        }
+    }
+    for p in proofs.iter_mut(){
+        if let Fact::StorageEnd{place,initialized:Some(set),parameter:false}=p.fact(){
+            let other=&histories[&(p.domain.body.def_index(),p.node,place.id.clone())][usize::from(!*set)];
+            let label=templates::prefix(p);
+            if !other.is_empty() && (label.is_none() || other.contains(&label)) {
+                p.execution.binding_case=Some(*set);
+            }
+        }
+    }
     let mut groups=BTreeMap::<_,Vec<_>>::new();
     for (i,p) in proofs.iter().enumerate(){
         let Fact::StorageEnd{parameter:false,initialized:Some(true),place}=&p.fact else{continue};
@@ -1538,6 +1567,7 @@ pub(super) fn prove<'tcx>(
             }
         }
         p.execution.adjustment=c.adjustment(p);
+        p.execution.written=c.written_operation(p);
         p.execution.element=c.element_of_collection(p).is_some();
         p.execution.return_copy=c.named_immutable_return(p).is_some();
         p.execution.indexed_owner=c.indexed_owner(p);
@@ -1585,6 +1615,7 @@ pub(super) fn prove<'tcx>(
     if extra.timeline && wanted.detached.is_none(){
         state.held_lines(&c,wanted,nodes,extra,&mut out);
     }
+    if extra.timeline {c.source_intervals(&mut out,nodes,extra.rows);}
     c.next_moves(&mut out,extra.rows,nodes);
     state.shadows(&c,&mut out);
     c.order_replacements(&mut out);

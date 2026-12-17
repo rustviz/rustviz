@@ -875,3 +875,63 @@ impl Compiler<'_, '_>{
         Some(self.named(*src)?.name)
     }
 }
+
+// Keep the trait call and both operands in the proof. Choose a source
+// spelling only for implicit operators. Explicit .index() and .deref()
+// calls, including methods with coincidentally identical names, stay calls.
+#[derive(Serialize)]
+pub(in super::super) enum Written {
+    Index(String),
+    Method { method: String, receiver: String },
+    Coercion,
+}
+
+impl Compiler<'_, '_> {
+    pub(super) fn written_operation(&self, p: &Proven) -> Option<Written> {
+        let (at, base) = match &p.fact {
+            Fact::Borrow { loan, to: Some(Destination::Call { at, argument: 1, .. }), .. } => {
+                let site = *p.route().last()?;
+                if *at != format!("{site:?}") {return None}
+                (site, Some(&loan.source.name))
+            }
+            Fact::Relay { mode, .. } => {
+                let MarkWitness::Edge(site, _) = p.domain.witness else { return None };
+                (site, match mode { RelayMode::Reborrow { source, .. } => Some(&source.name), _ => None })
+            }
+            _ => return None
+        };
+        let TerminatorKind::Call {
+            call_source: CallSource::OverloadedOperator, func, destination, target: Some(next), ..
+        } = self.term(at)? else { return None };
+        let tr = self.tcx.trait_of_assoc(func.const_fn_def()?.0)?;
+        let lang = self.tcx.lang_items();
+        let span = self.mir.source_info(at).span;
+        if span.from_expansion() || span.is_dummy() { return None }
+        let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        if [lang.index_trait(),lang.index_mut_trait()].contains(&Some(tr)) {
+            let base=base?.trim_start_matches('*');
+            if base.is_empty() || !base.chars().all(|c|c.is_alphanumeric() || "._".contains(c))
+                || !text.starts_with('[') || !text.ends_with(']') || text.len()>28
+                || !text.chars().all(|c|c.is_alphanumeric() || "._[]".contains(c)){return None}
+            return Some(Written::Index(format!("{base}{text}")))
+        }
+        if ![lang.deref_trait(), lang.deref_mut_trait()].contains(&Some(tr)) { return None }
+        // Confirm that this exact deref output supplies the written
+        // method receiver, without an intervening definition or a join.
+        let send=self.mir.terminator_loc(*next);
+        let TerminatorKind::Call{func,args,..}=self.term(send)? else{return None};
+        let method=self.tcx.item_name(func.const_fn_def()?.0).to_string();
+        let (read,_,true)=self.projected_use(*destination,at)? else{return None};
+        let (given,_)=self.assignment(read)?;
+        if !args.iter().any(|a|a.node.place()==Some(*given)) || self.consumer(read,*given)!=Some(send){return None}
+        if !self.mir.source_info(send).span.source_equal(span) {
+            if text.starts_with('&') && !text.contains('(') {return Some(Written::Coercion)}
+            return None
+        }
+        if args.first()?.node.place()!=Some(*given) {return None}
+        let (receiver,_)=text.rsplit_once(&format!(".{method}("))?;
+        if !text.ends_with(')') || receiver.is_empty() || receiver.len()>40 ||
+           !receiver.chars().all(|c|c.is_alphanumeric() || "_().".contains(c)){return None}
+        Some(Written::Method{method,receiver:receiver.to_owned()})
+    }
+}
