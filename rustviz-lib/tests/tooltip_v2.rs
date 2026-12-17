@@ -2782,13 +2782,26 @@ fn fixed_point_samples_recurrent_read_and_exclusive_loan() {
     // in_branch: _2 = &'?4 mut _1 at bb1[2]. Region 4 includes
     // bb2..=bb6 (back edge bb6 -> bb2) and bb7[0..=15].
     let (_, rows) = render(dir.path(), "loop_break_ref_lender");
+    let inside = rows.iter().find(|r| r["mark"]=="b@L19-20:line:partial_privilege").unwrap();
+    assert_eq!(inside["fact"]["access"], "SharedLoan");
+    assert!(inside["fact"]["holder"].is_null());
+    for style in ["explain", "brief"] {
+        assert!(!inside[style].as_str().unwrap().contains("rb"));
+    }
     let c = rows
         .iter()
         .find(|r| r["fact"]["place"]["name"] == "c" && r["fact"]["span"]["cyclic"] == true)
         .unwrap();
     assert_eq!(c["window"], "Throughout");
     assert_eq!(c["fact"]["access"], "ExclusiveLoan");
-    assert_eq!(c["brief"], "No direct access to c.");
+    assert_eq!(c["brief"], "c is mutably borrowed through rc. No direct use.");
+    assert!(c["mark"].as_str().unwrap().contains("@L26-28:"));
+    // The same MIR corridor also supplies the leg after the break
+    // operand. Its text must not ascribe the loan to the old holder.
+    let after=rows.iter().find(|x|x["fact"]["place"]["name"]=="c" &&
+        x["mark"].as_str().unwrap().contains("@L30-31:")).unwrap();
+    assert_eq!(after["brief"], "No direct access to c.");
+    assert!(!after["explain"].as_str().unwrap().contains("through rc"));
     assert!(c["witness"]
         .as_str()
         .unwrap()
@@ -3264,7 +3277,7 @@ fn two_slices_name_their_distinct_recipients_at_index() {
         assert_eq!(index["selection"]["store"], store);
         assert_eq!(
             r["explain"],
-            format!("For {name}, index receives an immutable reference to s.")
+            format!("s[{}] borrows s immutably for {name}.",if name=="hello" {"0..5"}else{"6..11"})
         );
     }
 }
@@ -3289,7 +3302,7 @@ fn a_slice_passed_through_two_reborrows_reaches_first_word() {
     assert_eq!(r["fact"]["mode"]["Reborrow"]["kind"], "Shared");
     assert_eq!(
         r["brief"],
-        "Immutable reborrow of index’s result for my_string for s in first_word."
+        "Immutable reborrow of my_string[..] for s in first_word."
     );
 }
 
@@ -5040,8 +5053,8 @@ fn shared_permission_prohibits_mutation_moves_and_replacement() {
         "c8_03_vec_get_match",
         &[(
             "v@L3-4:line:",
-            "v is borrowed immutably. You can read v, but you can’t move it, assign to it or borrow it mutably.",
-            "v is read-only during the immutable borrow.",
+            "v is borrowed immutably through third. You can read v, but can’t move it, assign to it or borrow it mutably.",
+            "v is read-only while borrowed through third.",
         )],
         &["prevents replacing it here"],
     );
@@ -5344,13 +5357,13 @@ fn nested_guard_reborrows_keep_mutability_and_receiver() {
         &[
             (
                 "c@L5:call",
-                "push reborrows deref_mut’s result mutably.",
-                "Mutable reborrow of deref_mut’s result for push.",
+                "push reborrows *c.borrow_mut() mutably.",
+                "Mutable reborrow of *c.borrow_mut() for push.",
             ),
             (
                 "c@L6:call",
-                "len reborrows deref’s result immutably.",
-                "Immutable reborrow of deref’s result for len.",
+                "len reborrows *c.borrow() immutably.",
+                "Immutable reborrow of *c.borrow() for len.",
             ),
         ],
         &["mutable reborrow of deref’s result"],
@@ -6873,6 +6886,16 @@ fn a_span_can_outlast_the_readable_sibling() {
                 .starts_with("t@b6_p1@L9-10:line")
         })
         .unwrap();
+    // An inserted &t.0 is accepted after L9 and L10, rejected
+    // (E0382) after L11. A right on either earlier gap must stop
+    // before the conditional move, even on a shared parent stroke.
+    assert_eq!(r["brief"], "Part of t may have moved. No whole use of t. Before L10, t.0 still usable.");
+    let at=|line:&str|rows.iter().find(|q|q["mark"].as_str().unwrap().starts_with(line)).unwrap();
+    assert_eq!(at("t@b6_p1@L10-11:line")["brief"],
+        "Part of t may have moved. No whole use of t. Before L11, t.0 still usable.");
+    let r=at("t@b6_p1@L11-12:line");
+    assert!(r["field_gap"].is_null());
+    assert_eq!(r["fact"]["readable_fields"].as_array().unwrap().len(),0);
     assert_eq!(r["brief"], "Possible partial move. No whole use of t.");
 }
 
@@ -7293,7 +7316,14 @@ fn main(){f(None)}
             if rejects {
                 assert!(id.ends_with("revoked_privilege"),"{label} {id}");
                 assert!(n.attribute(replay::TEXT).is_some_and(|t| t.contains("mutably borrowed") && !t.contains("You can read")), "{label} {id}");
-                assert!(n.attribute(replay::BRIEF).is_some_and(|t| t.contains("No direct access")), "{label} {id}");
+                if label=="fake" {
+                    // r moved into tuple t. The checked successor still
+                    // requires the reference in t, not the moved local.
+                    assert_eq!(n.attribute(replay::BRIEF),Some("s is mutably borrowed through t. No direct use."));
+                    assert!(n.attribute(replay::TEXT).unwrap().contains("through t."));
+                }else{
+                    assert!(n.attribute(replay::BRIEF).is_some_and(|t| t.contains("No direct access")), "{label} {id}");
+                }
             }
             denies |= id.ends_with("revoked_privilege");
         }
@@ -7837,7 +7867,7 @@ fn moving_an_enum_field_is_definite_only_inside_the_arm(){
     let other=assert_stroke_duplicate(&rows,other,"/side1");
     assert_eq!(other["fact"]["gap"]["movable"],true);
     assert_eq!(other["fact"]["gap"]["writable"],false);
-    assert_eq!(other["explain"],"name owns its Option here.");
+    assert_eq!(other["explain"],"name owns its Option.");
 }
 
 #[test]
@@ -7979,7 +8009,7 @@ fn a_break_operand_needs_a_cut_inside_the_stroke(){
     assert_eq!(p["fact"]["access"],"Read");
     assert!(p["fact"]["gap"].is_null());
     // Readability alone must no longer be printed as a list.
-    assert_eq!(p["explain"],"s owns its String here.");
+    assert_eq!(p["explain"],"s owns its String.");
     assert!(!p["explain"].as_str().unwrap().contains("move"));
 }
 
@@ -7990,7 +8020,7 @@ fn a_temporary_formatting_borrow_is_over_in_the_following_gap(){
     let p=rows.iter().find(|p|p["mark"]=="s2@L4-5:line:full_privilege").unwrap();
     assert_eq!(p["fact"]["gap"]["movable"],true);
     assert_eq!(p["fact"]["gap"]["writable"],false);
-    assert_eq!(p["explain"],"s2 owns its String here.");
+    assert_eq!(p["explain"],"s2 owns its String.");
     let (_,rows)=render(d.path(),"c13_08_iter_mut");
     let p=rows.iter().find(|p|p["mark"]=="v@L6-7:line:full_privilege").unwrap();
     assert_eq!(p["fact"]["gap"]["movable"],true);
@@ -8121,7 +8151,7 @@ fn permissions_before_and_after_a_two_phase_receiver_activates(){
         assert_eq!(full["fact"]["gap"]["writable"],true);
         if owner=="map" {
             assert_eq!(full["fact"]["gap"]["movable"],false);
-            assert_eq!(full["explain"],"map owns its HashMap here.");
+            assert_eq!(full["explain"],"map owns its HashMap.");
         }else{
             assert!(full["explain"].as_str().unwrap().contains("copy, borrow or change"));
         }
@@ -8395,7 +8425,7 @@ fn occupancy_does_not_advertise_a_permission() {
     let (_,rows)=render(d.path(),"c5_06_method_mut_self");
     for (mark,text) in [
         ("self@L6-7","self holds a mutable reference here."),
-        ("c@L12-13","c owns its Counter here."),
+        ("c@L12-13","c owns its Counter."),
         ("c.n@L13-14","c.n holds a u32 here."),
     ] {
         let row=rows.iter().find(|r| r["mark"].as_str().is_some_and(|s|s.starts_with(mark))
@@ -8971,7 +9001,7 @@ fn labelled_arrival_occurs_after_the_body() {
     let ps=audit["records"].as_array().unwrap();
     let first=ps.iter().find(|q|q["fact"]["kind"]=="Access" &&
         q["mark"].as_str().unwrap().starts_with("s@L2-")).unwrap();
-    assert_eq!(first["explain"],"s owns its String here.");
+    assert_eq!(first["explain"],"s owns its String.");
     assert!(!ps.iter().any(|q|q["mark"].as_str().unwrap().starts_with("s@L2-") &&
         q["explain"].as_str().unwrap().contains("moved")));
 }
@@ -9060,5 +9090,242 @@ fn both_moves_during_a_conditional_swap_have_consequences() {
         assert!(text.contains(&format!("can’t use {name} until reassignment")));
         assert!(text.split_whitespace().count()<=25);
         assert!(moved["brief"].as_str().unwrap().contains("Unusable until reassigned"));
+    }
+}
+
+fn attachment_example(name: &str) -> Value {
+    let d=tempfile::tempdir().unwrap();
+    let path=Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/attachment-tests").join(format!("{name}.rs"));
+    render_source(d.path(),name,&fs::read_to_string(path).unwrap(),true).1
+}
+
+#[test]
+fn names_become_available_after_the_entire_initializer(){
+    for (case,name,last) in [("a02_if_value_move","n",8),("a03_match_value_move","r",9),("a06_label_block_value","r",8)]{
+        let result=attachment_example(case);
+        let mut inside=false;
+        let mut after=false;
+        for r in result["records"].as_array().unwrap().iter().filter(|x|
+            x["fact"]["kind"]=="Access" && x["fact"]["place"]["name"]==name){
+            let line=r["mark"].as_str().unwrap().split("@L").nth(1).unwrap().split('-').next().unwrap().parse::<usize>().unwrap();
+            if line<last {
+                assert_eq!(r["fact"]["access"]["BeforeBinding"]["last"],last,"{r}");
+                assert!(r["explain"].as_str().unwrap().contains("isn’t in scope"));
+                assert!(r["brief"].as_str().unwrap().contains("isn’t in scope"));
+                inside=true;
+            }else{
+                after|=r["explain"].as_str().unwrap().contains(if name=="r"{"owns"}else{"holds"});
+            }
+        }
+        assert!(inside && after,"{case}");
+    }
+}
+
+#[test]
+fn early_break_does_not_join_the_fallthrough(){
+    let a=attachment_example("r1_f1");
+    let rows=a["records"].as_array().unwrap();
+    let here=|p:&&Value|p["mark"].as_str().unwrap().starts_with("s@L4:dot:");
+    assert!(rows.iter().filter(here).any(|p|p["explain"].as_str().unwrap().contains("ends")));
+    assert!(!rows.iter().filter(here).any(|p|p["fact"]["kind"]=="Join"));
+    assert!(rows.iter().any(|p|p["mark"].as_str().unwrap().starts_with("s@L6-")
+        && p["explain"].as_str().unwrap().contains("moved")));
+}
+
+#[test]
+fn parameter_header_distinguishes_mutable_reference_from_binding(){
+    let a=attachment_example("x03_free_fn_mut_ref_field_compound");
+    let header=a["records"].as_array().unwrap().iter().find(|r|
+        r["mark"].as_str().unwrap().starts_with("hdr:c@") && r["fact"]["label"]["Column"]["arg"]==true).unwrap();
+    assert_eq!(header["fact"]["label"]["Column"]["mutable"],false);
+    assert_eq!(header["explain"],"c, a mutable reference parameter. You can’t reassign c.");
+    assert_eq!(header["brief"],"c, a mutable reference parameter. No reassignment.");
+}
+
+#[test]
+fn folded_exits_keep_their_own_binding_history(){
+    for name in ["r2_f2","a08_question_mid"]{
+        let a=attachment_example(name);
+        let mut labels=std::collections::BTreeSet::new();
+        for q in a["records"].as_array().unwrap().iter().filter(|q|q["fact"]["kind"]=="StorageEnd"
+            && q["fact"]["place"]["name"]=="n"){
+            let label=q["label"].as_str().unwrap();
+            assert!(!label.is_empty());
+            assert!(labels.insert(label));
+            for key in ["explain","brief"] {
+                assert!(q[key].as_str().unwrap().starts_with(label));
+            }
+            if q["fact"]["initialized"]==false {assert!(label.contains("skipped"));}
+        }
+        assert_eq!(labels.len(),2);
+    }
+}
+
+#[test]
+fn returning_inside_a_loop_is_not_a_break(){
+    let a=attachment_example("r3_f3");
+    let q=a["records"].as_array().unwrap().iter().find(|q|q["mark"].as_str().unwrap().starts_with("i@L6:dot:")
+        && q["fact"]["kind"]=="StorageEnd").unwrap();
+    for key in ["explain","brief"]{assert!(q[key].as_str().unwrap().starts_with("When i == 2, "));}
+}
+
+#[test]
+fn each_branch_names_only_its_own_borrow(){
+    let a=attachment_example("r4_f4");
+    let mut seen=std::collections::BTreeSet::new();
+    for q in a["records"].as_array().unwrap().iter().filter(|q|
+        q["fact"]["access"]["Constraint"].is_object() && q["fact"]["place"]["name"]=="v"){
+        let mark=q["mark"].as_str().unwrap();
+        for key in ["explain","brief"]{
+            let t=q[key].as_str().unwrap();
+            for (start,line) in [("v@L4-5:","from L4"),("v@L5-6:","from L5")]{
+                if mark.starts_with(start){assert!(t.contains(line),"{t}");seen.insert(start);}
+            }
+            if mark.starts_with("v@L6-7:"){assert!(!t.contains("from L"));seen.insert("joined");}
+        }
+    }
+    assert_eq!(seen.len(),3);
+}
+
+#[test]
+fn a_field_loan_distinguishes_siblings_from_the_whole(){
+    let a=attachment_example("r5_m1");
+    for root in ["o","o.inn"]{
+        let q=a["records"].as_array().unwrap().iter().find(|q|
+            q["fact"]["place"]["name"]==root && q["fact"]["access"]["Constraint"]["target"]["name"]=="o.inn.a").unwrap();
+        for style in ["explain","brief"]{
+            let t=q[style].as_str().unwrap();
+            assert!(t.contains("change o.inn.a") && t.contains("borrow o.inn.a mutably") && !t.contains("change it"),"{t}");
+        }
+    }
+}
+
+#[test]
+fn only_the_capture_is_accessible_inside_the_closure(){
+    let a=attachment_example("c13_11_sort_by_key_fnmut");
+    let mut seen=(0,0);
+    for q in a["records"].as_array().unwrap().iter().filter(|q|q["fact"]["access"]=="ExclusiveLoan"){
+        match q["fact"]["place"]["name"].as_str().unwrap(){
+            "num_sort_operations"=>{
+                seen.0+=1;
+                assert_eq!(q["capture_loan"][1],"Mutable");
+                assert_eq!(q["explain"],"The closure borrows num_sort_operations mutably.");
+                assert_eq!(q["brief"],"Closure borrows num_sort_operations mutably.");
+            }
+            "list"=>{
+                seen.1+=1;
+                assert!(q["capture_loan"].is_null());
+                assert!(q["brief"].as_str().unwrap().contains("No direct access"));
+            }
+            _=>()
+        }
+    }
+    assert_eq!(seen,(2,1));
+}
+
+#[test]
+fn a_later_move_does_not_hide_a_readable_sibling(){
+    let a=attachment_example("r6_m3");
+    let rows=a["records"].as_array().unwrap();
+    let before=rows.iter().find(|r|r["mark"].as_str().unwrap().starts_with("p@L4-5:line:")).unwrap();
+    let fields=before["fact"]["readable_fields"].as_array().unwrap();
+    assert_eq!(fields.iter().map(|f|f["name"].as_str().unwrap()).collect::<Vec<_>>(),["p.y","p.z"]);
+    for style in ["explain","brief"]{
+        assert!(before[style].as_str().unwrap().contains("p.y and p.z"));
+    }
+    let after=rows.iter().find(|r|r["mark"].as_str().unwrap().starts_with("p@L6-")).unwrap();
+    assert!(!after["explain"].as_str().unwrap().contains("read p.y"));
+}
+
+#[test]
+fn both_element_moves_are_named_on_the_array(){
+    let a=attachment_example("m5");
+    let r=a["records"].as_array().unwrap().iter().find(|r|
+        r["mark"].as_str().unwrap().starts_with("arr@L3-5:line:")).unwrap();
+    let indices=r["moved_elements"].as_array().unwrap();
+    assert_eq!(indices.len(),2);
+    for (i,n) in indices.iter().enumerate(){
+        assert_eq!(n["id"]["projection"][0]["constant_index"]["offset"],i);
+    }
+    for style in ["explain","brief"]{
+        let t=r[style].as_str().unwrap();
+        assert!(t.contains("arr[0] and arr[1]") && t.contains("whole"),"{t}");
+    }
+}
+
+#[test]
+fn both_possible_inputs_stay_borrowed_through_the_result() {
+    // A runtime choice of input is not a static choice. Dropping
+    // either String before the println gives E0505. Without the
+    // print, either drop is accepted.
+    for (file, owners) in [
+        ("c10_06_longest", &["string1"][..]),
+        ("c10_07_longest_inner_scope", &["string1", "string2"][..]),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let (_, rows) = render(d.path(), file);
+        for owner in owners {
+            let r = rows.iter().find(|x| {
+                x["fact"]["access"]=="SharedLoan" && x["fact"]["place"]["name"]==*owner
+            }).unwrap();
+            assert_eq!(r["carriers"][0][0]["name"], "result");
+            assert!(r["carriers"][0][1].is_number());
+            assert!(r["explain"].as_str().unwrap().contains(
+                &format!("{owner} is borrowed immutably through result.")));
+            assert!(r["brief"].as_str().unwrap().contains("through result"));
+        }
+    }
+}
+
+#[test]
+fn simultaneous_holders_have_different_loan_indices() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, rows) = render(d.path(), "c4_08_string_slices");
+    let r = rows.iter().find(|x| x["mark"].as_str().unwrap().starts_with("s@L4-5:line:")).unwrap();
+    let carriers = r["carriers"].as_array().unwrap();
+    assert_eq!(carriers.len(), 2);
+    assert_ne!(carriers[0][1], carriers[1][1]);
+    for style in ["explain", "brief"] {
+        assert!(r[style].as_str().unwrap().contains("through hello and world"));
+    }
+}
+
+#[test]
+fn indexing_uses_the_written_expression_and_preserves_extra_dereferences() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, rows) = render(d.path(), "c4_09_first_word_str");
+    let caption = rows.iter().find(|r| r["mark"] == "i>index@L5:fn:copy").unwrap();
+    for style in ["explain", "brief"] {
+        assert_eq!(caption[style], "s[0..i]");
+    }
+    let (_, rows) = render(d.path(), "borrow_elem_vec_of_refs_894");
+    let copy = rows.iter().find(|r| r["mark"] == "i>index@L12:arrow:copy").unwrap();
+    assert_eq!(copy["written"]["Index"], "names[i]");
+    assert_eq!(copy["explain"], "names[i] uses a copy of i.");
+    assert_eq!(copy["brief"], "Copy of i for names[i].");
+    let (_, rows) = render(d.path(), "approx_element_ref_689");
+    let portions: Vec<_> = rows.iter().filter(|r|
+        r["mark"]=="n@L10:dot:acquire" && r["operator_place"]=="*slots[0]").collect();
+    assert_eq!(portions.len(), 3);
+    for r in portions {
+        for style in ["explain", "brief"] {
+            assert!(r[style].as_str().unwrap().contains("*slots[0]"));
+        }
+    }
+}
+
+#[test]
+fn projected_fields_wait_for_the_root_binding() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, rows) = render(d.path(), "p4_note_review");
+    let fields: Vec<_> = rows.iter().filter(|r|
+        r["mark"].as_str().unwrap().starts_with("r@b28_p0.0@L86-87:branch_line:")).collect();
+    assert_eq!(fields.len(), 2);
+    for r in fields {
+        let pending = &r["fact"]["access"]["BeforeBinding"];
+        assert_eq!(pending["binding"], "r");
+        assert_eq!(pending["last"], 87);
+        assert_eq!(r["explain"], "The new r isn’t in scope until its let ends.");
+        assert_eq!(r["brief"], "r isn’t in scope yet.");
     }
 }

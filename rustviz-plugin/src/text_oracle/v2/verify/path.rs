@@ -8,7 +8,7 @@ use rustc_hir::{
 use rustc_span::Span;
 
 #[derive(Default)]
-struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>);
+struct Wildcards(Vec<(Span, Span)>, Vec<Span>, Vec<Written>,Vec<(Span,Span)>,Vec<(rustc_hir::HirId,Span)>);
 struct Written {
     whole:Span,
     pattern:Span,
@@ -21,6 +21,11 @@ impl<'v> Visitor<'v> for Wildcards {
             if !e.span.from_expansion() && !other.span.from_expansion() &&
                 !test.span.from_expansion() && matches!(other.kind,ExprKind::Block(..)){
                 self.3.push((test.span,other.span));
+            }
+        }
+        if let ExprKind::Break(dest,_)=e.kind {
+            if let Ok(target)=dest.target_id {
+                self.4.push((target,e.span.source_callsite()));
             }
         }
         // For while and for the loop test itself supplies useful
@@ -161,7 +166,7 @@ impl Compiler<'_, '_> {
     // from operations inside the break expression.
     fn loop_suffix(
         &self,
-        loops: &[Span],
+        wild: &Wildcards,
         split: Location,
         leg: Location,
         at: Location,
@@ -171,7 +176,7 @@ impl Compiler<'_, '_> {
         if test.is_dummy() || point.is_dummy() || test.from_expansion() {
             return None;
         }
-        let mut scopes = loops.iter().filter(|s| s.contains(test));
+        let mut scopes = wild.1.iter().filter(|s| s.contains(test));
         let scope = scopes.next()?;
         if scopes.next().is_some() || scope.hi() > point.lo() {
             return None;
@@ -204,6 +209,22 @@ impl Compiler<'_, '_> {
             }
             cursor = next;
         }
+        // Return cleanup can have the enclosing function's closing
+        // brace as its span. Require an actual break of this very loop
+        // on the chosen leg that dominates the outside point. The
+        // first normal successor may still close an inner scope.
+        let dom=self.mir.basic_blocks.dominators();
+        if !wild.4.iter().any(|&(id,br)| {
+            let rustc_hir::Node::Expr(target)=self.tcx.hir_node(id) else{return false};
+            if target.span!=*scope{return false}
+            self.reachable.iter().any(|&site| {
+                let span=self.mir.source_info(site).span.source_callsite();
+                !span.is_dummy() && br.contains(span) && leg.dominates(site,dom)
+                    && site.dominates(at,dom) && !self.mir[site.block].is_cleanup &&
+                    self.next[&site].iter().any(|&z|self.real_edge(site,z) && !self.mir[z.block].is_cleanup &&
+                        z.dominates(at,dom))
+            })
+        }){return None}
         Some(Cue::LoopExit {
             repeat: format!("{repeat:?}"),
             operation: format!("{at:?}"),
@@ -264,7 +285,7 @@ impl Compiler<'_, '_> {
                 && matches!(last, Cue::Comparison { .. } | Cue::Boolean { .. })
                 && p.contrast.is_none()
             {
-                if let Some(suffix) = self.loop_suffix(&wild.1, split, leg, at) {
+                if let Some(suffix) = self.loop_suffix(&wild, split, leg, at) {
                     p.cue = Some(suffix);
                     continue;
                 }

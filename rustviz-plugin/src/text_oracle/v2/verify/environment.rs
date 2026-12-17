@@ -130,12 +130,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
     }
 
     fn captured_ref(&self, at: Location, loan: &Loan) -> Option<(BorrowUse, Location)> {
+        if loan.receiver.is_some() { return None }
+        self.capture_slot(at,&loan.source.id,loan.kind)
+    }
+
+    pub(super) fn capture_slot(&self, at: Location, source:&PlaceId, mode_expected:LoanKind) -> Option<(BorrowUse,Location)> {
         let (temp, Rvalue::Ref(_, _, src)) = self.assignment(at)? else {
             return None;
         };
-        if loan.source.id != PlaceId::new(self.tcx, *src)
+        if *source != PlaceId::new(self.tcx, *src)
             || temp.as_local().is_none()
-            || loan.receiver.is_some()
         {
             return None;
         }
@@ -159,7 +163,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         };
         if !matches!(
-            (mode, loan.kind),
+            (mode, mode_expected),
             (ty::BorrowKind::Immutable, LoanKind::Shared)
                 | (ty::BorrowKind::Mutable, LoanKind::Mutable)
                 | (ty::BorrowKind::UniqueImmutable, LoanKind::Unique)
