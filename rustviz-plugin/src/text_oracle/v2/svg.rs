@@ -423,7 +423,10 @@ pub(super) fn emit<'tcx>(
         verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
     }
     if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
-    if panel=="timeline"{verify::captions::related(&nodes,columns,&mut log.printed,first)}
+    if panel=="timeline"{
+        verify::captions::related(&nodes,columns,&mut log.printed,first);
+        verify::captions::group_pairs(&mut log.printed,first);
+    }
     // One arm heading can scope an entire mark. Never infer shared
     // scope from identical prose, or across an intervening other
     // path. Compare MIR body, directed edge and the whole certificate.
@@ -538,6 +541,10 @@ fn record(
         (p.execution.phrase.is_some() && matches!(p.fact(),Fact::Activate{..}|Fact::End{..})) || anchor.is_some(){
         row["standalone"]=json!(templates::hover(p));
     }
+    if let Some(end)=p.execution.scope_end {row["scope_end"]=json!(format!("{end:?}"))}
+    if let Some(hash)=n.attribute("data-hash").and_then(|s| s.parse::<u64>().ok()){
+        row["column_hash"]=json!(hash)
+    }
     if !p.execution.drop_suffix.is_empty(){row["drop_suffix"]=json!(p.execution.drop_suffix)}
     if p.execution.empty_drop{row["empty_drop"]=json!(true)}
     if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
@@ -548,6 +555,9 @@ fn record(
     if let Some(input)=&p.execution.static_ref{row["static_ref"]=json!(input)}
     if let Some(next)=&p.execution.next_move{row["next_move"]=json!(next)}
     if let Some(call)=&p.execution.consumed_call{row["consumed_call"]=json!(call)}
+    if p.execution.addition{row["addition"]=json!(true)}
+    if let Some(place)=&p.execution.consumed_place{row["consumed_place"]=json!(place)}
+    if let Some(owner)=&p.execution.result_owner{row["result_owner"]=json!(owner)}
     if let Some(loan)=p.execution.shared_target{row["shared_target"]=json!(loan)}
     if !p.execution.parts.is_empty(){row["parts"]=json!(p.execution.parts)}
     if let Some(e)=&p.execution.dispatch{row["dispatch"]=json!(e)}
@@ -559,6 +569,13 @@ fn record(
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
+    if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
+    if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if !p.execution.early_exits.is_empty(){
+        row["early_exits"]=json!(p.execution.early_exits.iter().map(|&(l,q,a)|(l,q,format!("{a:?}"))).collect::<Vec<_>>());
+        row["on_exit_row"]=json!(p.execution.on_exit_row);
+    }
+    if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
     if !p.execution.moved_elements.is_empty(){row["moved_elements"]=json!(p.execution.moved_elements)}
     if p.execution.test_borrow{row["test_borrow"]=json!(true)}
     if p.execution.destructuring{row["destructuring"]=json!(true)}
