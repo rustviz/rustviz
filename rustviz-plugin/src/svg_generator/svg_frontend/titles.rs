@@ -31,7 +31,6 @@ pub(crate) trait ColumnIndex {
 
 /// Model inputs for stroke and cell titles.
 pub(crate) struct SideFacts<'a> {
-    pub unreached_value: bool,
     pub in_arm: bool,
     pub installing: bool,
     pub pending: Option<&'a dyn Fn(&crate::facts::PlaceId) -> bool>,
@@ -66,11 +65,9 @@ pub(crate) struct SideFacts<'a> {
 impl<'a> SideFacts<'a> {
     /// Side facts for the single-source renderer: no walk side tables.
     pub(crate) fn for_model(
-        unreached_value: bool,
         fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     ) -> Self {
         Self {
-            unreached_value,
             in_arm: false,
             installing: false,
             pending: None,
@@ -389,14 +386,6 @@ pub(crate) fn owner_value_title(
     side: &SideFacts<'_>,
 ) -> String {
     let name = rap.name();
-    // Its initializer never completes (a closure call in it never returns):
-    // the column's stroke holds no value, as its dots already say.
-    if side.unreached_value {
-        return format!(
-            "A preceding closure call never returns, so {} is never initialized and holds no value",
-            styled_name_html(name)
-        );
-    }
     // `typed_rap` supplies the MIR value type before titles are rendered.
     let holds_value = || rap.holds_value();
     if cell.holder_type != Some(HolderType::Primitive)
@@ -1811,7 +1800,6 @@ pub(crate) fn partly_moved_cell_title<'a>(
 pub(crate) enum DotNote {
     Loop(String),
     Other(String),
-    UnreachedScopeExit,
     /// A `let … else` binding's store, which runs only on the path where
     /// the pattern matched (N2). With the line of its pattern, as the code
     /// panel numbers it, where that isn't the row it is drawn on (c6_08:
@@ -1826,9 +1814,6 @@ impl DotNote {
             DotNote::Other(t) => t.clone(),
             // (D41: in the single renderer, the unwind sentence is an
             // option, `RV_UNWIND_NOTES=1`.)
-            DotNote::UnreachedScopeExit if !super::timeline_panel::single::unwind_notes() =>
-                "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs.".to_owned(),
-            DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
             DotNote::LetElseSuccess(None) => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
             DotNote::LetElseSuccess(Some(line)) => format!("{}The pattern is matched at L{line}; this is drawn here, where the `let … else` statement ends.", LET_ELSE_SUCCESS_TOOLTIP),
         }
@@ -1838,7 +1823,7 @@ impl DotNote {
 /// A dot's tooltip with its approximation notes, each on a line of its
 /// own after the events' text (which stays as it was).
 pub(crate) fn with_approx_notes(title: String, notes: &[DotNote]) -> String {
-    let qualifies = |note: &DotNote| matches!(note, DotNote::UnreachedScopeExit | DotNote::LetElseSuccess(_));
+    let qualifies = |note: &DotNote| matches!(note, DotNote::LetElseSuccess(_));
     let mut lines: Vec<_> = notes.iter().filter(|n| qualifies(n)).map(DotNote::text).collect();
     if !title.is_empty() {
         lines.push(title);
@@ -1855,7 +1840,6 @@ pub(crate) trait ApproxDot {
     fn events(&self) -> &[&'static str];
     fn projected_access(&self) -> bool;
     fn push_note(&mut self, note: DotNote);
-    fn mark_never_initialized(&mut self);
 }
 
 /// Puts each approximation note on the event dots it belongs to
@@ -1873,32 +1857,12 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
         let line = rows.model_row(crate::row_space::SvgRow(dot.row())).0;
         by_col.entry(dot.hash()).or_default().push((line, i));
     }
-    let first_in = |col: &[(usize, usize)], lo: usize, hi: usize| -> Vec<usize> {
-        let Some(first) = col.iter().map(|(l, _)| *l).filter(|l| (lo..=hi).contains(l)).min() else {
-            return Vec::new();
-        };
-        col.iter().filter(|(l, _)| *l == first).map(|(_, i)| *i).collect()
-    };
     let add = |dots: &mut [D], at: Vec<usize>, note: DotNote| {
         for i in at {
             dots[i].push_note(note.clone());
         }
     };
     for note in notes {
-        if let ApproxNote::UnreachedValue { hash } = note {
-            for dot in dots.iter_mut() {
-                if dot.hash() == *hash {
-                    dot.mark_never_initialized();
-                }
-            }
-        }
-        if let ApproxNote::UnreachedTransfer { scope_ends } = note {
-            for (hash, end) in scope_ends {
-                if let Some(col) = by_col.get(hash) {
-                    add(dots, first_in(col, *end, *end), DotNote::UnreachedScopeExit);
-                }
-            }
-        }
         if let ApproxNote::SourceRow { hash, line, event, text } = note {
             let mut anchors = by_col.get(hash).into_iter().flatten().filter(|(row, i)| {
                 row == line

@@ -28,11 +28,14 @@ impl Component {
                 index,
                 field,
                 variant_name,
+                option_string,
                 arity,
             } => {
                 id.projection
                     .extend([E::Downcast(*variant), E::Field(*index)]);
-                *name = if *arity == 1 {
+                *name = if *option_string && !name.ends_with(']') {
+                    format!("the String in {name}")
+                }else if *arity == 1 {
                     format!("the {variant_name} payload of {name}")
                 } else {
                     format!("field {field} of the {variant_name} variant in {name}")
@@ -73,7 +76,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 length: n,
             },
             AggregateKind::Tuple => Component::Tuple(i),
-            AggregateKind::Adt(id, v, .., None) => {
+            AggregateKind::Adt(id, v, args, .., None) => {
                 let adt = self.tcx.adt_def(*id);
                 let variant = adt.variant(*v);
                 if variant.fields.len() != n || adt.is_union() {
@@ -90,6 +93,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         index: i,
                         field,
                         variant_name: variant.name.to_string(),
+                        option_string:n==1 && self.tcx.lang_items().option_type()==Some(*id) &&
+                            args.type_at(0).ty_adt_def().is_some_and(|d|
+                                self.tcx.is_lang_item(d.did(),rustc_hir::LangItem::String)),
                         arity: n,
                     }
                 } else {
@@ -485,7 +491,15 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     _ => return None,
                 };
                 std::str::from_utf8(bytes).ok()?;
-                Some(StoreOrigin::StaticStr)
+                use rustc_lexer::{FrontmatterAllowed,LiteralKind,TokenKind,tokenize};
+                let literal=!c.span.is_dummy() && !c.span.from_expansion() &&
+                    self.tcx.sess.source_map().span_to_snippet(c.span).is_ok_and(|text|{
+                        let mut tokens=tokenize(&text,FrontmatterAllowed::No);
+                        matches!(tokens.next().map(|t|t.kind),
+                            Some(TokenKind::Literal{kind:LiteralKind::Str{terminated:true}|LiteralKind::RawStr{n_hashes:Some(_)}, suffix_start}) if suffix_start as usize==text.len())
+                            && tokens.next().is_none()
+                    });
+                Some(if literal {StoreOrigin::StaticStr}else{StoreOrigin::ConstantStr})
             }
             Operand::Constant(c) if self.primitive_constant(op) => {
                 let Const::Unevaluated(u, _) = c.const_ else {
@@ -530,5 +544,44 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             _ => None,
         }
+    }
+}
+
+impl<'tcx> Compiler<'_, 'tcx>{
+    pub(super) fn value_label(&self,p:Place<'tcx>)->Option<String>{
+        let t=p.ty(self.mir,self.tcx).ty;
+        Some(match t.kind(){
+            ty::Bool|ty::Char|ty::Int(_)|ty::Uint(_)|ty::Float(_)=>t.to_string(),
+            ty::Adt(def,_)=>self.tcx.item_name(def.did()).to_string(),
+            ty::Closure(..)=>"closure".into(),
+            ty::Array(..)=>"array".into(),
+            ty::Tuple(fields) if fields.is_empty()=>"unit value".into(),
+            ty::Tuple(_)=>"tuple".into(),
+            ty::RawPtr(..)=>"raw pointer".into(),
+            ty::FnPtr(..)=>"function pointer".into(),
+            ty::FnDef(def,_)=>format!("function item {}",self.tcx.item_name(*def)),
+            ty::Coroutine(def,_) if matches!(self.tcx.coroutine_kind(*def),
+                Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_)))=>"future".into(),
+            ty::Alias(ty::AliasTy{kind:ty::Opaque{def_id},args,..})=>{
+                let lang=self.tcx.lang_items();
+                // Only the declared trait and exact self type matter.
+                // Reject a bound if either would require normalization.
+                let bounds=self.tcx.item_bounds(*def_id).instantiate(self.tcx,args).skip_normalization();
+                let mut out=None;
+                for bound in bounds.iter(){
+                    let Some(tr)=bound.as_trait_clause() else{continue};
+                    let tr=tr.skip_binder();
+                    if tr.self_ty()!=t || tr.polarity!=ty::PredicatePolarity::Positive{continue}
+                    let id=Some(tr.def_id());
+                    if id==lang.future_trait(){out=Some("future");break}
+                    if [lang.fn_trait(),lang.fn_mut_trait(),lang.fn_once_trait()].contains(&id){
+                        out=Some("callable value");
+                    }
+                }
+                out?.into()
+            },
+            ty::Param(p)=>format!("value of type {}",p.name),
+            _=>return None,
+        })
     }
 }

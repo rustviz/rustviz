@@ -7,7 +7,7 @@ use super::*;
 impl<'tcx> Compiler<'_, 'tcx> {
     // Must pass the setup assignment on every path from entry.
     // Iterate over predecessors to a fixed point, including back edges.
-    fn setup_dominates(&self, setup: Location, next: Location) -> bool {
+    pub(super) fn setup_dominates(&self, setup: Location, next: Location) -> bool {
         let mut seen = BTreeSet::new();
         let mut todo = vec![next];
         let mut reached = false;
@@ -90,7 +90,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             into,
         })
     }
-    fn loop_setup(
+    pub(super) fn loop_setup(
         &self,
         at: Location,
         tmp: Place<'tcx>,
@@ -262,5 +262,60 @@ impl<'tcx> Compiler<'_, 'tcx> {
             setup,
         };
         Some((fact, vec![next, split, leg, store], (split, leg), cue))
+    }
+}
+
+
+// An arbitrary IntoIterator can produce references to unrelated
+// objects. "The next element" needs the library's concrete collection
+// and its standard iteration path, including any slice adjustment.
+impl Compiler<'_, '_>{
+    pub(super) fn element_of_collection(&self,p:&Proven)->Option<()>{
+        use rustc_hir::LangItem;
+        let Fact::Yielded{source,kind_of_input,dest,adapter,setup,..}=&p.fact else{return None};
+        let (&start,rest)=setup.split_first()?;
+        let (first,Rvalue::Ref(_,kind,root))=self.assignment(start)? else{return None};
+        if self.named(*root).as_ref()!=Some(source) ||
+            !matches!((kind,kind_of_input,dest.ty),
+                (BorrowKind::Mut{..},LoanKind::Mutable,Category::MutRef)|
+                (BorrowKind::Shared,LoanKind::Shared,Category::SharedRef)){return None}
+        let mutable=*kind_of_input==LoanKind::Mutable;
+        let element=match root.ty(self.mir,self.tcx).ty.kind(){
+            ty::Adt(d,a) if self.tcx.is_diagnostic_item(rustc_span::sym::Vec,d.did())=>a.type_at(0),
+            ty::Slice(t)|ty::Array(t,_)=>*t,
+            _=>return None
+        };
+        if !matches!(self.mir.local_decls[dest.id.local].ty.kind(),ty::Ref(_,t,m) if
+            m.is_mut()==mutable && *t==element){return None}
+        let [middle @ ..,into,_]=rest else{return None};
+        let supplied=match middle{
+            [] if adapter.is_none()=>*first,
+            [prefix @ ..,maker]=>{
+                let input=match prefix{
+                    []=>*first,
+                    [deref,read]=>{
+                        let TerminatorKind::Call{func,destination,args,..}=self.term(*deref)? else{return None};
+                        if !self.tcx.is_lang_item(self.tcx.trait_of_assoc(func.const_fn_def()?.0)?,if mutable{LangItem::DerefMut}else{LangItem::Deref})
+                            || args.first()?.node.place()!=Some(*first){return None}
+                        let (place,Rvalue::Ref(_,_,q))=self.assignment(*read)? else{return None};
+                        if destination.as_local()!=Some(q.local) || q.projection[..]!=[ProjectionElem::Deref]{return None}
+                        *place
+                    }
+                    _=>return None
+                };
+                let TerminatorKind::Call{func,args,destination,..}=self.term(*maker)? else{return None};
+                let id=func.const_fn_def()?.0;
+                let expected=if mutable{"iter_mut"}else{"iter"};
+                if self.tcx.trait_of_assoc(id).is_some() || id.krate!=self.tcx.lang_items().sized_trait()?.krate
+                    || self.tcx.opt_item_name(id)?.as_str()!=expected || adapter.as_deref()!=Some(expected)
+                    || args.first()?.node.place()!=Some(input) ||
+                    !matches!(input.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,t,m) if
+                        m.is_mut()==mutable && matches!(t.kind(),ty::Slice(x) if *x==element)){return None}
+                *destination
+            }
+            _=>return None
+        };
+        self.for_input(*into,supplied)?;
+        Some(())
     }
 }

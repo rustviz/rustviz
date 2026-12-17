@@ -3001,8 +3001,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                         statement_index: l.statement_index + 1,
                     }]
                 } else {
-                    data.terminator()
-                        .successors()
+                    crate::facts::graph::borrow_edges(data.terminator())
                         .map(|block| Location {
                             block,
                             statement_index: 0,
@@ -3038,7 +3037,7 @@ impl<'a, 'tcx> Collector<'a, 'tcx> {
                 }
                 v.found
             };
-            let preds = body.basic_blocks.predecessors();
+            let preds = crate::facts::graph::Inputs(body);
             let pred = |l: Location| -> Vec<Location> {
                 if l.statement_index > 0 {
                     vec![Location {

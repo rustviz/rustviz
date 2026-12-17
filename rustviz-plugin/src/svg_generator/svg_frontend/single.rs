@@ -88,6 +88,7 @@ pub(crate) struct SingleBody {
     pub(crate) selection: crate::facts::selection::Selection,
     variants: BTreeSet<rustc_middle::mir::Local>,
     closures: BTreeSet<rustc_middle::mir::Local>,
+    named_shared_returns:BTreeSet<Location>,
     metadata_copies: BTreeMap<Location, (rustc_middle::mir::Local, bool)>,
     // A signature can keep a container borrowed while the receiving
     // reference has an entirely different referent type.
@@ -1642,7 +1643,7 @@ fn sole_return(body: &rustc_middle::mir::Body<'_>, model: &BodyModel) -> bool {
         if own.contains(&block) || !seen.insert(block) { continue; }
         let data = &body.basic_blocks[block];
         if matches!(data.terminator().kind, TerminatorKind::Return) { return false; }
-        work.extend(data.terminator().successors());
+        work.extend(crate::facts::graph::borrow_edges(data.terminator()));
     }
     true
 }
@@ -1663,14 +1664,14 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
         let mut work = vec![START_BLOCK];
         while let Some(block) = work.pop() {
             if all.contains(&block) || !pre.insert(block) { continue; }
-            work.extend(body.basic_blocks[block].terminator().successors());
+            work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[block].terminator()));
         }
         for (arm, entry) in &arms {
             let mut reaches: BTreeSet<BasicBlock> = pre.iter().copied()
-                .filter(|&b| body.basic_blocks[b].terminator().successors().any(|n| entry.contains(&n))).collect();
+                .filter(|&b| crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()).any(|n| entry.contains(&n))).collect();
             loop {
                 let more: Vec<_> = pre.iter().copied().filter(|b| !reaches.contains(b)
-                    && body.basic_blocks[*b].terminator().successors().any(|n| reaches.contains(&n))).collect();
+                    && crate::facts::graph::borrow_edges(body.basic_blocks[*b].terminator()).any(|n| reaches.contains(&n))).collect();
                 if more.is_empty() { break; }
                 reaches.extend(more);
             }
@@ -1749,7 +1750,7 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     // block is reached only from its switch (or from itself, a loop). (A
     // `falseEdge`'s imaginary target is a borrowck-only edge: the Break
     // arm's guard-shaped edge back to the Continue block never runs.)
-    continues.retain(|(c, sw, _, _)| body.basic_blocks.predecessors()[*c].iter().all(|p| p == sw || dom.dominates(*c, *p)
+    continues.retain(|(c, sw, _, _)| crate::facts::graph::incoming(body, *c).iter().all(|p| p == sw || dom.dominates(*c, *p)
         || matches!(body[*p].terminator().kind, TerminatorKind::FalseEdge { imaginary_target, .. } if imaginary_target == *c)));
     for bb in body.basic_blocks.indices() {
         for index in 0..=body[bb].statements.len() {
@@ -1870,13 +1871,8 @@ fn unbound_loan_ends<'tcx>(
                 TerminatorKind::Call { target, .. } => *target,
                 _ => None,
             };
-            let succs: Vec<BasicBlock> = match &term.kind {
-                TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-                TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-                _ => term.successors().collect(),
-            };
-            for succ in succs {
-                if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+            let view = if target_in_cleanup { crate::facts::graph::View::RuntimeWithUnwind } else { crate::facts::graph::View::RuntimeNormal };
+            for succ in view.successors(body, bb) {
                 let edge_written = written || (call_writes_dest && call_return_bb == Some(succ));
                 if let Some(ts) = target_succ {
                     if term_loc == target_at && ts.block == succ {
@@ -1922,13 +1918,8 @@ fn unbound_loan_ends<'tcx>(
                     reached_written = true;
                     break;
                 }
-                let succs: Vec<BasicBlock> = match &term.kind {
-                    TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-                    TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-                    _ => term.successors().collect(),
-                };
-                for succ in succs {
-                    if !target_in_cleanup && body.basic_blocks[succ].is_cleanup { continue; }
+                let view = if target_in_cleanup { crate::facts::graph::View::RuntimeWithUnwind } else { crate::facts::graph::View::RuntimeNormal };
+                for succ in view.successors(body, bb) {
                     if fseen.insert(succ) { fqueue.push((succ, 0)); }
                 }
             }
@@ -2011,8 +2002,6 @@ fn guard_arm_info<'tcx>(
     let real_succs = |bb: BasicBlock| -> Vec<BasicBlock> {
         let term = body.basic_blocks[bb].terminator();
         let raw: Vec<BasicBlock> = match &term.kind {
-            TerminatorKind::FalseEdge { real_target, .. } => vec![*real_target],
-            TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
             TerminatorKind::SwitchInt { discr, targets } => {
                 let exhaustive = {
                     let discr_local = discr.place().and_then(|p| p.as_local());
@@ -2035,10 +2024,10 @@ fn guard_arm_info<'tcx>(
                 if exhaustive {
                     targets.iter().map(|(_, t)| t).collect()
                 } else {
-                    term.successors().collect()
+                    crate::facts::graph::View::RuntimeNormal.successors(body, bb)
                 }
             }
-            _ => term.successors().collect(),
+            _ => crate::facts::graph::View::RuntimeNormal.successors(body, bb),
         };
         raw.into_iter().filter(|&succ| {
             !body.basic_blocks[succ].is_cleanup
@@ -2964,6 +2953,9 @@ pub(crate) fn single_body<'tcx>(
         selection: crate::facts::selection::Selection::collect(tcx, body),
         variants: body.local_decls.iter_enumerated().filter_map(|(l,d)| (d.ty.ty_adt_def().is_some_and(|a|a.is_enum()) && d.ty.needs_drop(tcx,body.typing_env(tcx))).then_some(l)).collect(),
         closures: body.local_decls.iter_enumerated().filter_map(|(l,d)| d.ty.is_closure().then_some(l)).collect(),
+        named_shared_returns:if crate::text_oracle::v2::enabled(){
+            crate::facts::semantics::named_shared_returns(tcx,body)
+        }else{BTreeSet::new()},
         metadata_copies,
         shared_ref_slots: {
             use crate::facts::EndProjection;
@@ -3175,7 +3167,7 @@ pub(crate) fn single_body<'tcx>(
         // dot. Only exclusive entry edges can identify it there.
         committed: facts.switches.iter().filter_map(|s| {
             let target = s.edge.successor;
-            let preds = &body.basic_blocks.predecessors()[target];
+            let preds = crate::facts::graph::incoming(body, target);
             (preds.len() == 1 && preds[0] == s.edge.switch.block)
                 .then_some((crate::facts::draw_model::branch_key(s.branch?), s.arm?, target))
         }).collect(),
@@ -3473,7 +3465,7 @@ pub(crate) fn single_body<'tcx>(
             loop {
                 let more: Vec<_> = blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && !returns.contains(bb)
                     && (matches!(data.terminator().kind, TerminatorKind::Return)
-                        || data.terminator().successors().any(|s| !blocks[s].is_cleanup && returns.contains(&s)))).map(|(bb, _)| bb).collect();
+                        || crate::facts::graph::borrow_edges(data.terminator()).any(|s| !blocks[s].is_cleanup && returns.contains(&s)))).map(|(bb, _)| bb).collect();
                 if more.is_empty() { break; }
                 returns.extend(more);
             }
@@ -4593,7 +4585,7 @@ fn merge_single_dot_lines(
             "This path never runs. Rust's borrow checker still checks it. The following describes the checked path only."
         }));
     }
-    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::UnreachedScopeExit | titles::DotNote::LetElseSuccess(_));
+    let qualifies = |note: &&titles::DotNote| matches!(note, titles::DotNote::LetElseSuccess(_));
     let push_notes = |stmts: &mut Vec<Statement>, filter: bool| {
         for note in notes.iter().filter(|n| qualifies(n) == filter) {
             // (S5: a note of the dot's own, `DotNote::Other`, states the dot's effects.)
@@ -6200,24 +6192,6 @@ fn transfer_title_meta(
         }
         None => base_text,
     };
-    // (D46.2: past a call that never returns, `NeverReturning`, the
-    // transport never happens; the borrow checker still checks it.)
-    if body.model.never_returning.cuts_transfer(transfer) {
-        let text = match transfer.how {
-            "receipt" | "return" if !body.model.never_returning.after.contains(&transfer.at.block) =>
-                format!("{destination} would receive {source} here, but the call never returns"),
-            how => {
-                let text = match how {
-                    "move" => format!("{source} would be moved to {destination} here"),
-                    "copy" => format!("{source} would be copied to {destination} here"),
-                    "shared" | "mut" => format!("{destination} would receive a {} reference to {source} here", if how == "mut" { "mutable" } else { "shared" }),
-                    _ => format!("If this code ran, {}", lower_first(&base_text)),
-                };
-                format!("{text}, but this code never runs; the borrow checker still checks it as if it could run")
-            }
-        };
-        return (text, LineMeta::default());
-    }
     let mut meta = LineMeta::default();
     if let (Some(reg), Some(from), Some(place)) = (&body.claims, &transfer.proof.source, &transfer.proof.store) {
         if transfer.source_side && !transfer.alternative && matches!(transfer.how, "copy" | "move")
@@ -10582,16 +10556,12 @@ fn stroke_title_inner(
         // writes through it to what it points to, never to the binding.)
         format!("{n} is uniquely borrowed by the closure, which can write through {n} to what it points to ({n} itself can't be changed); other code cannot use {n} while this borrow is live")
     } else if let Some(obs) = obs {
-        let unreached = vd
-            .approx_notes
-            .iter()
-            .any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash()));
         let captures = table.closure_captures(body.function, &body.model.sites.places[place.place_ix.0 as usize].typed).unwrap_or(0);
         let cell_opt = obs.cell.ok();
         let fallback = |st: &State, _with_row: bool| {
             titles::model_owner_fallback_title(rap, st, captures, cell_opt)
         };
-        let mut side = SideFacts::for_model(unreached, &fallback);
+        let mut side = SideFacts::for_model(&fallback);
         side.in_arm = !leg.0.is_empty();
         side.installing = place
             .boundaries
@@ -11054,7 +11024,6 @@ struct SingleDot {
     metas: Vec<LineMeta>,
     drop: bool,
     notes: Vec<titles::DotNote>,
-    never_initialized: bool,
     /// Its row is in a region that never runs (N2): it describes the
     /// checked path only.
     dead: bool,
@@ -11550,9 +11519,6 @@ impl titles::ApproxDot for SingleDot {
         if !self.notes.contains(&note) {
             self.notes.push(note);
         }
-    }
-    fn mark_never_initialized(&mut self) {
-        self.never_initialized = true;
     }
 }
 
@@ -14036,18 +14002,6 @@ pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -
     }).collect()
 }
 
-/// The columns of bindings that never get a value because every write of
-/// them lies past a call that never returns (`never_initialized`): they
-/// have no line and no mark, so no column; their rows' marks say why.
-pub(super) fn hidden_columns(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeSet<u64> {
-    vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
-        let start = vd.fn_source_lines.get(&hash)?;
-        let body = bodies.iter().find(|b| b.function.body == start.body)?;
-        if !vd.column_places.get(&hash)?.iter().any(|p| body.model.never_initialized.contains_key(p)) { return None; }
-        let (place, _) = body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))?;
-        place.observations.values().flatten().all(|o| o.state.as_ref().is_none_or(|p| !p.has_value())).then_some(hash)
-    }).collect()
-}
 
 /// The model's drawn arrows and dot positions from a side-effect-free pre-pass,
 /// used by `timeline_panel::plan_arrow_stack_rows` to compute exact blank-row
@@ -14508,11 +14462,7 @@ fn temp_drop_paths(tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::
         let mut work = from.to_vec();
         while let Some(b) = work.pop() {
             if body[b].is_cleanup || !seen.insert(b) { continue; }
-            match body[b].terminator().kind {
-                rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. }
-                | rustc_middle::mir::TerminatorKind::FalseUnwind { real_target, .. } => work.push(real_target),
-                ref kind => work.extend(kind.successors()),
-            }
+            work.extend(crate::facts::graph::View::RuntimeNormal.successors(body, b));
         }
         seen
     };

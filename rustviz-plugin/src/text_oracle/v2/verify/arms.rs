@@ -167,7 +167,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some(cue)
     }
 
-    fn single_cue(&self, split: Location, leg: Location) -> Option<Cue> {
+    pub(super) fn single_cue(&self, split: Location, leg: Location) -> Option<Cue> {
         let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
             return None;
         };
@@ -179,6 +179,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if self.mir.local_decls[local].ty.is_bool() && target(0) != target(1) {
             if let Some(cue) = self.assertion_success(split, leg) {
                 return Some(cue);
+            }
+            // The failure edge is a separate boundary for outer loans.
+            // Name the actual assertion, never an anonymous comparison.
+            if let Some(Cue::AssertSuccess{mac,..})=self.next[&split].iter().find(|&&x|x!=leg)
+                .and_then(|other|self.assertion_success(split,*other)) {
+                return Some(Cue::AssertFailure{mac:mac.to_owned()})
             }
             // A compiler temporary is not a source condition. A raw
             // true/false label can be actively misleading for an
@@ -210,6 +216,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 }
                 let comparison = |condition| {
                     Some(Cue::Comparison {
+                        written:self.written_comparison(def),
                         definition: format!("{def:?}"),
                         value: target(1),
                         condition,
@@ -338,6 +345,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
             } else {
                 Choice::Residual
             }
+        } else if self.tcx.is_lang_item(v.def_id,rustc_hir::LangItem::PollReady) &&
+            p.as_local().and_then(|l|self.definitions.get(&l)).is_some_and(|defs|
+                matches!(defs.as_slice(),[call] if self.mir.source_info(*call).span.is_desugaring(rustc_span::DesugaringKind::Await)
+                    && matches!(self.term(*call),Some(TerminatorKind::Call{func,destination,..})
+                        if destination==p && func.const_fn_def().is_some_and(|(id,_)|self.tcx.is_lang_item(id,rustc_hir::LangItem::FuturePoll)))
+                    && self.straight(*call,def).is_some())) {
+            Choice::AwaitReady
         } else if p.as_local().and_then(|l|self.definitions.get(&l))
             .is_some_and(|defs|matches!(defs.as_slice(),[call] if self.raw.mir.steps[&loc(*call)].for_next && self.straight(*call,def).is_some())) {
             Choice::Next(v.name.to_string())
@@ -390,5 +404,48 @@ impl Compiler<'_, '_> {
             mac,
             failure: format!("{end:?}"),
         })
+    }
+}
+
+
+// Qualify a use by the source test, not by reevaluating either value
+// at that use. Only the operator on the defining statement counts.
+// This also covers an overloaded comparison lowered to a trait call.
+impl Compiler<'_, '_>{
+    fn written_comparison(&self,def:Location)->Option<String>{
+        use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
+        let span=self.mir.source_info(def).span;
+        if span.is_dummy() || span.from_expansion(){return None}
+        let operator=match self.assignment(def){
+            Some((_,Rvalue::BinaryOp(bin,_)))=>match bin{
+                BinOp::Eq=>"eq",BinOp::Ne=>"ne",BinOp::Lt=>"lt",
+                BinOp::Gt=>"gt",BinOp::Ge=>"ge",BinOp::Le=>"le",_=>return None
+            }.to_owned(),
+            _=>{
+                let TerminatorKind::Call{func,..}=self.term(def)? else{return None};
+                let (callee,_)=func.const_fn_def()?;
+                self.tcx.item_name(callee).to_string()
+            }
+        };
+        struct Binary(rustc_span::Span,String,usize);
+        impl<'v> Visitor<'v> for Binary{
+            fn visit_expr(&mut self,e:&'v Expr<'v>){
+                if let ExprKind::Binary(op,_,_)=e.kind{
+                    if !e.span.from_expansion() && self.0.with_parent(None)==e.span.with_parent(None)
+                        && format!("{:?}",op.node).to_ascii_lowercase()==self.1{
+                        self.2+=1;
+                    }
+                }
+                intravisit::walk_expr(self,e)
+            }
+        }
+        let body=self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
+        let mut check=Binary(span,operator,0);
+        check.visit_body(body);
+        if check.2!=1{return None}
+        let text=self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        if text.len()>52 || text.split_whitespace().count()>6 || !text.chars().all(|c|
+            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c)) || text.contains(".."){return None}
+        Some(text)
     }
 }

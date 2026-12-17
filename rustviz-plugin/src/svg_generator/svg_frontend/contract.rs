@@ -614,14 +614,12 @@ pub(crate) fn take(&mut self) -> Option<serde_json::Value> {
                 // modeled body; cn2 N2.)
                 let optional = !modeled && route == "unwind" && !super::single::unwind_notes();
                 // (D46.2: a drop past a call that never returns never runs.)
-                let not_runtime = ix.evidence.diverged_blocks.contains(&ev.occurrence.at.block);
-                let optional = optional || not_runtime;
                 // (F8, D46.3: a closure body's drop is stated in the enclosing
                 // body, on the closure expression's row, in that body's words:
                 // its own label isn't owed there. S5: found by its token.)
                 let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how.as_str(), route, if modeled { &label } else { "" }, ""]));
                 let targets = Vec::new();
-                let disposition = if no_op { "proven_no_op".to_owned() } else if not_runtime { "exempt:not_runtime".to_owned() }
+                let disposition = if no_op { "proven_no_op".to_owned() }
                     else if optional { "optional:unwind_note_off".to_owned() }
                     else if modeled { "owed:no_drop_record".to_owned() } else { "owed:no_body_model".to_owned() };
                 let (stmt, token) = (crate::facts::draw_model::sites::effect_stmt(&effect), crate::facts::draw_model::sites::effect_token(&effect));
@@ -1362,9 +1360,6 @@ fn row_facts(&self, ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Ve
         ix.facts.get(&row).into_iter().flatten().filter(|(fact, at, ends)| {
             // (Nothing is owed for an effect in code that never runs, after
             // a call that never returns: `running_blocks`.)
-            if ix.evidence.diverged_blocks.contains(&at.at.block) && matches!(fact, Fact::Borrow { .. } | Fact::BorrowEnd { .. }
-                | Fact::HoldEnd { .. } | Fact::Repoint { .. } | Fact::Move { .. } | Fact::Copy { .. } | Fact::Init { .. }
-                | Fact::Drop { .. } | Fact::ScopeEnd { .. }) { return false; }
             let mine = |p: &str| p == name || is_part_of(p, &name);
             // (A field column's value comes, goes and ends with its
             // variable's: `inherited_end`.)
@@ -1796,8 +1791,7 @@ fn dot_release_rules(
                     m.forbidden.push(req("REL.F2", kind, "borrow_ends", &end_args));
                 }
             } else if lender && end.reason == EndReason::LoanEnds
-                // (No release is owed in code that never runs: `running_blocks`.)
-                && !self.with_index(ctx.body.function.body, |ix| ix.evidence.diverged_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) {
+            {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 m.required.push(req("REL.R1", kind, "released", &[]));
                 if folded { continue; }
@@ -2371,8 +2365,8 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             // expression's, which the result and store censuses state.)
             self.push_census(Census {
                 rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: String::new(), lines: panel(row).into_iter().collect(), required: None,
-                from: None, to: endpoint(to), status: Some(format!("{class} exempt:temporary_source")), effect: Some(id.clone()),
-                disposition: Some("exempt:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
+                from: None, to: endpoint(to), status: Some(format!("{class} placement:temporary_source")), effect: Some(id.clone()),
+                disposition: Some("placement:temporary_source".to_owned()), why: None, targets: Vec::new(), target: None, producer: None, home: None, stmt: None, token: None, limitation: None, fold_dest: None, roles: Vec::new(), ..Default::default()
                 });
             continue
         };
@@ -2405,23 +2399,33 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         // back to the item built without it when none was).
         let transports = transport_targets(body, |t| t.proof.effects.contains(id));
         let build = |transport: Option<Vec<FoldTarget>>| -> Census {
+        // A missing V1 transfer arrow says nothing about whether the
+        // effect needs text. Only a Copy operator input qualifies for
+        // C2. In particular conditions are required in V2.
+        let operand_placement = |reason: &str| {
+            if transfer == "copy" && reason == "operator" {
+                "exempt:operator".to_owned()
+            } else {
+                format!("placement:{reason}")
+            }
+        };
         let exemption = body.model.transfer_exemptions.iter().find(|(at, _)| *at == id.occurrence).map(|(_, why)| *why);
         let mut why = None;
         let status = match (&t, &written) {
             _ if !runs => "exempt:not_runtime".to_owned(),
             // (An operator's or a condition's operand copy, by its MIR
             // statement or call source: no teaching fact, answer 3.)
-            _ if exemption.is_some() => format!("exempt:{}", exemption.unwrap_or_default()),
+            _ if let Some(reason) = exemption => operand_placement(reason),
             // (D51: a Copy operand fed to `?`, `Try::branch`'s argument, is
             // an operator's operand too.)
             _ if transfer == "copy" && self.with_index(body.function.body, |ix| ix.evidence.try_branch_calls.contains(&id.occurrence.at)).unwrap_or(false) => "exempt:operator".to_owned(),
             // (The same, where the copy goes into a temporary the operator,
             // the condition or the `?` then reads.)
-            _ if let (true, Some(Consumer::Operand(why))) = (transfer == "copy", consumed) => format!("exempt:{why}"),
+            _ if let (true, Some(Consumer::Operand(why))) = (transfer == "copy", consumed) => operand_placement(why),
             // (A copy nothing reads, the value of `o?;`: it goes to no place.)
-            _ if transfer == "copy" && matches!(consumed, Some(Consumer::Discarded)) => "exempt:discarded".to_owned(),
+            _ if transfer == "copy" && matches!(consumed, Some(Consumer::Discarded)) => "placement:discarded".to_owned(),
             // (fx9: the source is a variable the fixture leaves undrawn.)
-            _ if own.iter().filter_map(|r| r.source_place.as_ref()).any(undrawn) => "exempt:undrawn_source".to_owned(),
+            _ if own.iter().filter_map(|r| r.source_place.as_ref()).any(undrawn) => "placement:undrawn_source".to_owned(),
             _ if matches!(consumed, Some(Consumer::SelfCall)) => "folded:self_call".to_owned(),
             (None, _) => "dest_unnamed".to_owned(),
             (Some(t), _) if *t == f => "folded:self_call".to_owned(),
@@ -2457,7 +2461,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             stored_keepers(body, row, &calls, loan)
         } else { Vec::new() };
         let kept_elsewhere = !keepers.is_empty() && t.as_ref().is_none_or(|t| !keepers.contains(t));
-        let exempt = (status.starts_with("exempt:")
+        let exempt = ((status.starts_with("exempt:") || status.starts_with("placement:"))
             || matches!(status.as_str(), "drawn" | "folded:self_call" | "folded:unit_return"))
             && !(status == "drawn" && kept_elsewhere);
         let (src_role, dst_role) = if loan_kind.is_some() { ("lender", "holder") } else { ("source", "destination") };
@@ -2576,7 +2580,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         let off_target = fold_dest.as_ref().is_some_and(|_| !own.iter().filter_map(|r| body.model.destination_model(r)).any(|p| p.boundaries.iter().any(|b| b.row == row)));
         let disposition = if status == "drawn" { "emitted".to_owned() }
             else if off_target { format!("unresolved:fold_target({status})") }
-            else if status.starts_with("folded:") || status.starts_with("exempt:") { status.clone() }
+            else if status.starts_with("folded:") || (status.starts_with("exempt:") || status.starts_with("placement:")) { status.clone() }
             else { format!("unresolved:{status}") };
         Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
@@ -2643,10 +2647,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
         };
         let t = endpoint(&to);
         let macro_name = |n: &str| n.trim_end_matches("()").ends_with('!') || n.starts_with("$crate");
-        // (D46.2: the result of a call that never returns is never stored.)
-        let never = r.at.as_ref().is_some_and(|at| body.model.never_returning.calls.iter().any(|c| c == at));
         let status = if drawn.contains(&r.arrow) { "drawn".to_owned() }
-            else if never { "exempt:not_runtime".to_owned() }
             else if r.callable.is_some() { "folded:closure-call".to_owned() }
             else if macro_name(&callee) && macro_name(&to) { "folded:macro_internal".to_owned() }
             else if let Some(p) = r.from_protocol.filter(|p| *p != "closure-call") { format!("folded:{p}") }
@@ -2656,7 +2657,7 @@ pub(super) fn transfers(&mut self, body: &SingleBody, table: &StateTable, drawn:
             // a call, receives it.)
             else if r.protocol == Some("pattern") { "folded:pattern".to_owned() }
             else { format!("not_drawn:{}", skipped.get(&r.arrow).copied().unwrap_or("not_converted")) };
-        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
+        let exempt = matches!(status.as_str(), "drawn" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try" | "folded:pattern");
         let mut targets = Vec::new();
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
@@ -2870,10 +2871,10 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // constructor forces a different successor (Some). Keep the
     // effect in the census. It has no runtime release to describe.
     let excluded = !ends.is_empty() && ends.iter().all(|&i| body.model.ends[i].excluded_issue);
-    let status = if !runs || excluded { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "exempt:raw_ptr_coercion" }
-        else if by_value { "exempt:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "exempt:reborrow_kill" } else if arrow { "drawn" }
-        else if panic_leg { "exempt:unwind_note_off" }
-        else if roles.is_empty() { "exempt:temporaries" } else { "folded:statement" };
+    let status = if !runs || excluded { "exempt:not_runtime" } else if constant { "exempt:constant" } else if raw_ptr_coercion { "placement:raw_ptr_coercion" }
+        else if by_value { "placement:by_value_copy" } else if body.model.reborrow_kills.contains(id) { "placement:reborrow_kill" } else if arrow { "drawn" }
+        else if panic_leg { "placement:unwind_note_off" }
+        else if roles.is_empty() { "placement:temporaries" } else { "folded:statement" };
     // (A drawn release arrow names the holder it starts at and the lender
     // it ends at.)
     if arrow {
@@ -2886,7 +2887,7 @@ fn loan_end(&mut self, body: &SingleBody, table: &StateTable, drawn: &BTreeSet<A
     // (D53's listed limitation: a caller's loan's holder end, D14, where
     // no mark on its row says it.)
     let unmarked = caller && status == "folded:statement";
-    if status.starts_with("exempt:") { roles.clear(); }
+    if status.starts_with("exempt:") || status.starts_with("placement:") { roles.clear(); }
     // (A co-holder given the loan's reference on the end's block and never
     // read, `x1` of `[x1, rest @ ..] => {}`: its borrow ends unused, here.)
     let unused: Vec<String> = ends.iter().flat_map(|&i| &body.model.ends[i].holders).filter(|h| h.unused_store)
@@ -2976,8 +2977,7 @@ pub(crate) fn v2_transport(body:&SingleBody,t:&crate::facts::draw_model::transfe
 
 fn transport_runs(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer) -> bool {
     let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
-    (if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) })
-        && !body.model.never_returning.cuts_transfer(transfer)
+    if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) }
 }
 
 /// The flow service's clause a transport owes: its kind, its source as its
@@ -3083,7 +3083,8 @@ pub(super) fn body_census(&mut self, body: &SingleBody, table: &crate::facts::ta
                 && e.occurrence.at == drop.id.occurrence.at && e.occurrence.exit.is_some())
                 .map(crate::facts::draw_model::sites::effect_stmt).collect()
         } else { Vec::new() };
-        let disposition = if no_op { "proven_no_op".to_owned() }
+        let disposition = if no_op && drop.static_use && crate::text_oracle::v2::enabled() { "checked_drop_use".to_owned() }
+            else if no_op { "proven_no_op".to_owned() }
             else if optional { "optional:unwind_note_off".to_owned() }
             else { "owed".to_owned() };
         self.push_census(Census {

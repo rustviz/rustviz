@@ -62,6 +62,198 @@ fn check_line(r: &Value, style: &str, range: &str, offset: usize) -> Result<usiz
     Ok(end)
 }
 
+// Check complete sentences a second time, from their serialized
+// certificates. An action or end on its own is never a valid phrase.
+// Comparing the mark and a printed method name cannot disambiguate
+// repeated calls. Require the precise loan, directed edge and cue.
+fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
+    let mut i=0;
+    while i<lines.len(){
+        let r=lines[i];
+        if !r["consumed_call"].is_null() &&
+            (r["fact"]["kind"]!="Consumed" || !all.iter().any(|q|
+                q["fact"]["kind"]=="Move" && q["fact"]["source"]==r["fact"]["source"] &&
+                q["fact"]["to"]["Call"]["callee"]==r["consumed_call"] && !q["delivery"].is_null() &&
+                ["arm","cue","witness","body"].iter().all(|&k|q[k]==r[k]))){
+            return Err("different call consuming source")
+        }
+        if r["fact"]["kind"]=="Shadow" &&
+            (r["fact"]["prior"]["id"]["local"]==r["fact"]["dest"]["id"]["local"] ||
+            !lines.iter().any(|a|a["fact"]["kind"]=="Store" && a["body"]==r["body"] &&
+                a["witness"]==r["witness"] && a["fact"]["dest"]==r["fact"]["dest"])){
+            return Err("shadow without fresh binding")
+        }
+        if r["fact"]["kind"]=="CopyBehavior"{
+            let f=&r["fact"];
+            let src=if f["origin"]=="Store"{"dest"}else{"source"};
+            if !lines.iter().any(|a|a["fact"]["kind"]==f["origin"] && a["fact"][src]==f["subject"] &&
+                ["body","witness","arm","cue"].iter().all(|&k|a[k]==r[k])) ||
+                f["origin"]!="Store" && (f["origin"]=="Copy")!=(f["copy"]==true){
+                return Err("detached Copy explanation")
+            }
+        }
+        if r["phrase"]=="NonCopyReason"{
+            let q=*lines.get(i+1).ok_or("missing move after Copy reason")?;
+            let f=&r["fact"];
+            if q["phrase"]!="NonCopyMove" || q["fact"]["kind"]!="Consumed" ||
+                f["kind"]!="CopyBehavior" || f["origin"]!="Consumed" || f["copy"]!=false ||
+                q["fact"]["recipient"].is_null() || q["fact"]["replaced"]!=false ||
+                !q["fact"]["macro_name"].is_null() || q["fact"]["source"]!=f["subject"] ||
+                !q["arm"].is_null() || !["body","witness","arm","node"].iter().all(|&k|q[k]==r[k]){
+                return Err("different transfer after Copy reason")
+            }
+            i+=2;
+            continue
+        }
+        if r["phrase"].is_null(){i+=1;continue}
+        if matches!(r["phrase"].as_str(),Some("TryExit"|"TryRead")){
+            let other=if r["phrase"]=="TryExit"{"TryRead"}else{"TryExit"};
+            let b=*lines.iter().find(|q|q["phrase"]==other && q["body"]==r["body"] &&
+                q["fact"]["holder"]==r["fact"]["holder"]).ok_or("missing paired reborrow")?;
+            let (duration,read)=if other=="TryRead"{(r,b)}else{(b,r)};
+            let t=&duration["fact"]["boundary"]["ThroughTry"];
+            let issue=t["reborrow"]["issue"].as_str().ok_or("missing try issue")?;
+            if ![r,b].iter().all(|q|q["arm"].is_null() && q["label"].is_null()) ||
+                read["fact"]["kind"]!="DirectLimit" || read["fact"]["limit"]!="Current" ||
+                read["witness"]!=format!("Point(At({issue}))") ||
+                !duration["witness"].as_str().is_some_and(|s|s.starts_with(&format!("Edge({issue}, "))){
+                return Err("different direct use before ?")
+            }
+            if !t["carrier"].is_null(){
+                let x=&t["carrier"][0];
+                let at=t["continued"].as_str().ok_or("missing continued point")?;
+                if !all.iter().any(|s| s["body"]==r["body"] && s["fact"]["dest"]==*x &&
+                    s["fact"]["stored"]["source"]["Payload"]["split"]==t["split"] &&
+                    s["fact"]["stored"]["source"]["Payload"]["leg"]==t["success"] &&
+                    s["witness"]==format!("Point(At({at}))")) ||
+                    !all.iter().any(|s| s["body"]==r["body"] && s["fact"]["kind"]=="End" &&
+                        s["fact"]["loan"]==t["reborrow"] && s["cue"]["Enum"]["choice"]=="Continue"){
+                    return Err("unmatched success carrier")
+                }
+            }
+            i+=1;continue
+        }
+        if r["phrase"]=="EmptyArgument" {
+            if r["fact"]["kind"]!="NoPayload" || r["moved_string"]!=true ||
+                !r["drop_regions"].as_array().is_some_and(|a|a.is_empty()) ||
+                !lines.iter().any(|s|s["body"]==r["body"] && s["arm"].is_null() &&
+                    s["fact"]["parameter"]==true && s["fact"]["kind"]=="StorageEnd" &&
+                    s["fact"]["place"]==r["fact"]["place"]){
+                return Err("missing parameter exit for moved String")
+            }
+            i+=1;
+            continue
+        }
+        if r["phrase"]=="OptionOwner"{
+            let part=*lines.get(i+1).ok_or("missing payload")?;
+            let dest=&part["fact"]["dest"];
+            let item=&part["fact"]["stored"];
+            let op=&item["source"]["Produced"];
+            if r["fact"]["origin"]["Aggregate"]["form"]["Variant"]["name"]!="Some" ||
+                part["phrase"]!="OptionValue" || part["witness"]!=r["witness"] || part["body"]!=r["body"] ||
+                dest["components"][0]["Variant"]["option_string"]!=true ||
+                part["fact"]["origin"]["Element"]["aggregate"]!=r["fact"]["dest"]["id"] ||
+                item["mode"]!="Move" || !all.iter().any(|q|q["body"]==r["body"] && q["role"]=="arrow" &&
+                    q["fact"]["kind"]=="Result" && q["fact"]["dest"]==*dest && q["fact"]["callee"]==op["callee"] &&
+                    q["route"][0]==op["at"] && q["fact"]["via"]["Staged"]["source"]==item["input"]){
+                return Err("unmatched enum receipt")
+            }
+            i+=2;
+            continue
+        }
+        if r["phrase"]=="SourceLoan" || r["phrase"]["Coerced"].is_object(){
+            let b=*lines.get(i+1).ok_or("missing coercion")?;
+            let u=&r["fact"]["usage"]["Argument"];
+            let route=r["route"].as_array().ok_or("missing loan route")?;
+            let br=b["route"].as_array().ok_or("missing receiver route")?;
+            let mode=&b["fact"]["mode"]["Reborrow"];
+            if r["fact"]["kind"]!="Borrow" || b["fact"]["kind"]!="Relay" || b["body"]!=r["body"] ||
+                r["fact"]["loan"]["kind"]!="Shared" || u["kind"]!="Shared" || mode["kind"]!="Shared" ||
+                !u["passed"].is_object() || u["passed"]!=b["adjustment"]["input"] ||
+                r["fact"]["loan"]["source"]!=mode["source"] || !br.starts_with(route) ||
+                route.last()!=Some(&r["delivery"]) || !r["arm"].is_null() || !b["arm"].is_null(){
+                return Err("different adjustment input")
+            }
+            if r["phrase"]=="SourceLoan"{
+                let c=*lines.get(i+2).ok_or("missing second coercion")?;
+                if c["phrase"]!="FinalCall" || c["body"]!=b["body"] || !c["arm"].is_null() ||
+                    c["fact"]["mode"]["Lent"]["kind"]!="Shared" ||
+                    c["adjustment"]["input"]!=b["fact"]["passed"] || c["route"][0]!=b["delivery"] ||
+                    !c["input"]["name"].is_string() || b["phrase"]["Adapted"]["param"]!=c["input"]["name"]{
+                    return Err("different adjustment output")
+                }
+                i+=3;
+            }else{
+                if b["phrase"]!="AsParameter" || b["adjustment"]["standard"]!=true ||
+                    r["phrase"]["Coerced"]["callee"]!=b["fact"]["receiver"] || !b["input"]["name"].is_string(){
+                    return Err("different parameter")
+                }
+                i+=2;
+            }
+            continue
+        }
+        if r["phrase"]=="LastDirect"{
+            let b=*lines.get(i+1).ok_or("missing skipped arm")?;
+            let c=*lines.get(i+2).ok_or("missing last read")?;
+            let skip=b["witness"].as_str().ok_or("missing switch")?;
+            let read=c["witness"].as_str().and_then(|s|s.strip_prefix("Point(At("))
+                .and_then(|s|s.strip_suffix("))")).ok_or("missing read point")?;
+            let union=r["witness"].as_str().ok_or("missing union")?;
+            if r["fact"]["boundary"]!="Both" || r["fact"]["kind"]!="CallerBoundary" ||
+                b["phrase"]!="BothPaths" || b["fact"]["limit"]!="Branch" ||
+                c["fact"]["limit"]!="Current" || !union.starts_with(&format!("Union([{skip}, Edge({read}, ")) ||
+                [b,c].iter().any(|x| x["fact"]["kind"]!="DirectLimit" || x["fact"]["exposed"]!=false ||
+                    x["body"]!=r["body"] || x["fact"]["holder"]!=r["fact"]["holder"]){
+                return Err("mismatched paths for last use")
+            }
+            if c["phrase"]=="ReturnCopy" && !all.iter().any(|q|
+                q["fact"]["kind"]=="Copy" && q["fact"]["to"]=="Return" &&
+                q["fact"]["source"]==r["fact"]["holder"] &&
+                ["body","witness","arm","cue"].iter().all(|&key|q[key]==c[key])){
+                return Err("missing return transfer")
+            }
+            i+=if c["phrase"]=="ReturnCopy"{3}else{2};
+            continue
+        }
+        let same=|x:&Value| ["body","mark","panel","arm","cue","label","node"].iter().all(|&k|r[k]==x[k])
+            && r["fact"]["loan"]==x["fact"]["loan"] && x["contrast"].is_null() && x["both"].is_null();
+        let a=*lines.get(i+1).ok_or("missing activation")?;
+        if !same(a) || !same(r) || r["fact"]["kind"]!="Reserve" || a["fact"]["kind"]!="Activate"
+            || r["fact"]["loan"]["kind"]!="Mutable" || !r["fact"]["loan"]["issue"].is_string(){
+            return Err("unmatched phases")
+        }
+        let mut count=2;
+        if r["phrase"]=="Slice"{
+            if a["phrase"]!="Coercion" || r["fact"]["slice_coercion"]!=true || a["fact"]["site"]!="Slice"{
+                return Err("wrong coercion")
+            }
+        }else{
+            let method=&a["fact"]["method"];
+            let name=method["method"].as_str().ok_or("missing method")?;
+            let call=if method["constant"].is_null(){name.to_string()}else{format!("{}({})",name,method["constant"])};
+            let step=&a["phrase"]["Action"];
+            if r["phrase"]["Subject"]["call"]!=call || step["direct"]!=(a["fact"]["site"]=="Direct")
+                || !step["ending"].is_boolean(){return Err("wrong activation")}
+            if step["ending"]==true{
+                let e=*lines.get(i+2).ok_or("missing end")?;
+                if !same(e) || e["fact"]["kind"]!="End" || e["phrase"]!="Finish" ||
+                    e["fact"]["returning"]["Named"]!=name || e["witness"]!=a["witness"] ||
+                    ["secondary","link","possible","purpose","guard_end","operand"].iter().any(|&k|!e["fact"][k].is_null()){
+                    return Err("wrong return edge")
+                }
+                count=3;
+            }
+        }
+        for style in ["explain","brief"]{
+            if lines[i..i+count].iter().map(|x|x[style].as_str().map_or(26,|s|s.split_whitespace().count())).sum::<usize>()>25{
+                return Err("combined sentence too long")
+            }
+        }
+        i+=count;
+    }
+    Ok(())
+}
+
 pub(super) fn audit(
     old: &Document<'_>,
     new: &str,
@@ -103,6 +295,18 @@ pub(super) fn audit(
         }
         let mut ids = String::new();
         let (mut explain, mut brief) = (String::new(), String::new());
+        phrases(&lines,approved)?;
+        let head=lines[0];
+        if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
+            let prefix=head["label"].as_str().ok_or("no arm heading")?;
+            if prefix.is_empty() || head["arm"].is_null() || head["cue"].is_null()
+                || !head["explain"].as_str().is_some_and(|s|s.starts_with(prefix))
+                || !head["brief"].as_str().is_some_and(|s|s.starts_with(prefix))
+                || lines.iter().skip(1).any(|r|r["scope_anchor"]!=head["id"]
+                    || ["body","arm","cue","label","qualifier","brief_qualifier"].iter().any(|&k|r[k]!=head[k])) {
+                return Err("unproved common arm");
+            }
+        }
         for r in lines {
             if r["mark"].as_str() != n.attribute("data-rv-id")
                 || r["role"].as_str() != n.attribute("data-rv-kind")

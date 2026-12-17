@@ -929,63 +929,7 @@ pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTre
 
 /// The blocks that run (`running_blocks`), each with the blocks that run
 /// after it: its runtime successors, no cleanup.
-pub(crate) fn running_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
-    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
-{
-    running_successors_with(tcx, body, true)
-}
-
-/// The blocks that run only past a call of a local closure that never
-/// returns: no path reaches them at runtime, though the borrow checker
-/// checks them (unlike an arm a constant switch never takes, which the
-/// drawing shows as checked).
-pub(crate) fn blocks_after_never_returning_calls<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
-    let running = running_successors_with(tcx, body, true);
-    running_successors_with(tcx, body, false).into_keys().filter(|b| !running.contains_key(b)).collect()
-}
-
-/// What the calls of local closures whose MIR never returns (`(|| -> T {
-/// panic!() })()`) cut off: MIR gives each a return edge, which never
-/// runs, so neither does the code only that edge reaches
-/// (`blocks_after_never_returning_calls`), nor the call's write of its
-/// result.
-#[derive(Debug, Default)]
-pub(crate) struct NeverReturning {
-    pub calls: BTreeSet<rustc_middle::mir::Location>,
-    pub after: BTreeSet<rustc_middle::mir::BasicBlock>,
-}
-
-impl NeverReturning {
-    pub(crate) fn of<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Self {
-        let calls = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup).filter_map(|(bb, data)| match &data.terminator().kind {
-            TerminatorKind::Call { func, target: Some(_), .. } if super::body::closure_has_no_return(tcx, func) => Some(body.terminator_loc(bb)),
-            _ => None,
-        }).collect();
-        Self { calls, after: blocks_after_never_returning_calls(tcx, body) }
-    }
-
-    /// Whether an effect at `occurrence` would happen only once such a
-    /// call returned: in the code after it, on its return edge, or (for
-    /// `result`, an `Init`) the call's write of its result.
-    pub(crate) fn cuts(&self, occurrence: Occurrence, result: bool) -> bool {
-        self.after.contains(&occurrence.at.block) || occurrence.successor.is_some_and(|s| self.after.contains(&s.block))
-            || result && self.calls.contains(&occurrence.at)
-    }
-
-    /// Whether a transport happens only past such a call: its code is
-    /// after the call, or it carries the call's result.
-    pub(crate) fn cuts_transfer(&self, transfer: &transfers::Transfer) -> bool {
-        self.after.contains(&transfer.at.block)
-            || transfer.producer.as_ref().is_some_and(|p| self.calls.contains(p))
-    }
-
-    /// Whether code at all of `locations` (some) runs only past such a call.
-    pub(crate) fn cuts_all(&self, locations: &BTreeSet<rustc_middle::mir::Location>) -> bool {
-        !locations.is_empty() && locations.iter().all(|l| self.after.contains(&l.block))
-    }
-}
-
-fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures: bool)
+pub(crate) fn running_successors<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
     use rustc_middle::mir::START_BLOCK;
@@ -993,14 +937,7 @@ fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures:
     while let Some(b) = queue.pop() {
         let data = &body.basic_blocks[b];
         if data.is_cleanup || seen.contains_key(&b) { continue; }
-        let next: Vec<_> = match &data.terminator().kind {
-            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
-            TerminatorKind::Unreachable => Vec::new(),
-            // (A call of a local closure whose MIR never returns, `(|| -> i32
-            // { panic!() })()`: nothing after it runs, `skipped_closure_returns`.)
-            TerminatorKind::Call { func, .. } if closures && super::body::closure_has_no_return(tcx, func) => Vec::new(),
-            other => other.successors().filter(|s| !body.basic_blocks[*s].is_cleanup).collect(),
-        };
+        let next = super::graph::View::RuntimeNormal.successors(body,b);
         queue.extend(next.iter().copied());
         seen.insert(b, next);
     }
@@ -1502,9 +1439,9 @@ fn records_apart(body: &Body<'_>, records: &[ArrowRecord]) -> Vec<BTreeSet<usize
     let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| -> bool {
         reach.entry(from).or_insert_with(|| {
             let mut seen = BTreeSet::new();
-            let mut stack: Vec<rustc_middle::mir::BasicBlock> = body.basic_blocks[from].terminator().successors().collect();
+            let mut stack: Vec<rustc_middle::mir::BasicBlock> = crate::facts::graph::borrow_edges(body.basic_blocks[from].terminator()).collect();
             while let Some(b) = stack.pop() {
-                if seen.insert(b) { stack.extend(body.basic_blocks[b].terminator().successors()); }
+                if seen.insert(b) { stack.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
             }
             seen
         }).contains(&to)
@@ -1724,11 +1661,11 @@ pub(crate) fn release_lender<'tcx>(
 pub(crate) fn assigned_between(body: &Body<'_>, local: Local, from: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> bool {
     let reaches = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| {
         if a.block == b.block && a.statement_index <= b.statement_index { return true; }
-        let (mut seen, mut queue) = (BTreeSet::new(), body.basic_blocks[a.block].terminator().successors().collect::<Vec<_>>());
+        let (mut seen, mut queue) = (BTreeSet::new(), crate::facts::graph::borrow_edges(body.basic_blocks[a.block].terminator()).collect::<Vec<_>>());
         while let Some(x) = queue.pop() {
             if x == b.block { return true; }
             if body.basic_blocks[x].is_cleanup || !seen.insert(x) { continue; }
-            queue.extend(body.basic_blocks[x].terminator().successors());
+            queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[x].terminator()));
         }
         false
     };
@@ -2224,13 +2161,7 @@ pub(crate) struct Routes {
     pub dead_arms: BTreeMap<BranchId, BTreeSet<usize>>,
     /// Each branch's MIR join row (`PlaceBranch::compiler_join`).
     pub compiler_joins: BTreeMap<BranchId, usize>,
-    /// The branches whose MIR join lies past calls that never return
-    /// (`NeverReturning`): every arm ends in one, so nothing joins.
-    pub cut_joins: BTreeSet<BranchId>,
-    /// The calls of local closures that never return (`NeverReturning`).
-    pub never_returning_calls: BTreeSet<rustc_middle::mir::Location>,
-    /// The arms (branch key, index) every edge of which into the branch's
-    /// join lies past such a call: they never reach it.
+    /// The arms that loop without reaching the join.
     pub cut_arms: BTreeSet<(BranchId, usize)>,
     /// Per returning arm (by leg label), the blocks its path runs through
     /// from its last edge to the function's `return` (single successors).
@@ -2315,7 +2246,7 @@ impl Routes {
 pub(crate) fn reachable_blocks(body: &Body<'_>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
     let (mut seen, mut queue) = (BTreeSet::new(), vec![rustc_middle::mir::START_BLOCK]);
     while let Some(b) = queue.pop() {
-        if seen.insert(b) { queue.extend(body.basic_blocks[b].terminator().successors()); }
+        if seen.insert(b) { queue.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
     }
     seen
 }
@@ -2969,7 +2900,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         let mut work = vec![from];
         while let Some(b) = work.pop() {
             if b == bb { return true; }
-            if seen.insert(b) { work.extend(body[b].terminator().successors()); }
+            if seen.insert(b) { work.extend(crate::facts::graph::borrow_edges(body[b].terminator())); }
         }
         false
     };
@@ -2980,7 +2911,7 @@ pub(crate) fn panic_decided_on_its_row(tcx: TyCtxt<'_>, body: &Body<'_>, bb: rus
         // reach it. `assert!`'s condition keeps its written span, inside
         // the invocation.)
         if matches!(body[up].terminator().kind, TerminatorKind::SwitchInt { .. })
-            && body[up].terminator().successors().any(|s| !reaches(s)) {
+            && crate::facts::graph::borrow_edges(body[up].terminator()).any(|s| !reaches(s)) {
             let decided = outer(body[up].terminator().source_info.span);
             return if fn_span.from_expansion() && site.contains(decided) { Some("panics") }
                 else if line(decided) == line(site) { Some("runs") }
@@ -3493,6 +3424,8 @@ pub(crate) struct EffectOccurrence {
 /// projection and route remain distinct even when several effects share a dot.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DropRecord {
+    #[serde(skip)]
+    pub static_use:bool,
     pub id: EffectId,
     pub row: usize,
     pub route: DropRoute,
@@ -3570,7 +3503,7 @@ fn temp_drop_bypassed(body: &Body<'_>, at: Location, local: Local) -> bool {
         if assigns(b) { continue; }
         match &body[b].terminator().kind {
             TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
-            _ => work.extend(body[b].terminator().successors()),
+            _ => work.extend(crate::facts::graph::borrow_edges(body[b].terminator())),
         }
     }
     false
@@ -3650,7 +3583,9 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let extended = extended && !before_else;
     let bypassed = temporary && ev.drop_route != DropRoute::Unwind && ev.occurrence.exit.is_none()
         && temp_drop_bypassed(body, ev.location, typed.local);
-    Some(DropRecord { id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
+    let static_use=id.occurrence.exit.is_none() && id.occurrence.successor.is_none()
+        && facts.checked_drops.contains(&(id.occurrence.at,place.clone()));
+    Some(DropRecord { static_use,id, row, route: ev.drop_route, place, label, label_phrase, column, drawn_column, how, at_reassign,
         flag, frees_box: ty.is_box() && how != DropHow::NothingToDrop, box_emptied, temporary, generic, extended, scope, lent_with, iterator_rest, before_else, bypassed })
 }
 
@@ -3689,7 +3624,7 @@ fn drop_before_else<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, in
     };
     let next = |l: Location| -> Vec<Location> {
         if l.statement_index < body[l.block].statements.len() { return vec![l.successor_within_block()]; }
-        body[l.block].terminator().successors().filter(|bb| !body[*bb].is_cleanup)
+        crate::facts::graph::View::CheckedNormal.successors(body, l.block).into_iter()
             .map(|bb| Location { block: bb, statement_index: 0 }).collect()
     };
     let mut seen = BTreeSet::new();
@@ -5655,19 +5590,12 @@ pub(crate) struct BodyModel {
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
     pub transfer_inventory: Vec<InventoryTransfer>,
-    /// What the body's calls that never return cut off.
-    #[serde(skip)]
-    pub never_returning: NeverReturning,
     /// lfM (R2): the ends `reborrow_kill` leaves undrawn (a reborrow through
     /// a reference killed at the reference's `StorageDead` while its holder
     /// keeps the loan it was made through): the base loan's own end, at the
     /// holder's last use, states the release.
     #[serde(skip)]
     pub reborrow_kills: BTreeSet<EffectId>,
-    /// The bindings every write of which lies past such a call: they never
-    /// get a value. With the rows of those writes that run (the call's).
-    #[serde(skip)]
-    pub never_initialized: BTreeMap<PlaceId, (String, Vec<usize>)>,
     /// D53: the parts of parameters the body's patterns bind, from the
     /// caller (`transfer_census::param_arrivals`).
     #[serde(skip)]
@@ -5928,7 +5856,7 @@ fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Ve
 fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
     if a.block == b.block { return a.statement_index < b.statement_index; }
     let doms = body.basic_blocks.dominators();
-    let forward = |from: rustc_middle::mir::BasicBlock| body[from].terminator().successors().filter(move |&to| !doms.dominates(to, from));
+    let forward = |from: rustc_middle::mir::BasicBlock| crate::facts::graph::borrow_edges(body[from].terminator()).filter(move |&to| !doms.dominates(to, from));
     let mut seen = BTreeSet::new();
     let mut work: Vec<_> = forward(a.block).collect();
     while let Some(block) = work.pop() {
@@ -5984,7 +5912,7 @@ fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: r
     if from.statement_index < body[from.block].statements.len() { return Some(from.successor_within_block()); }
     match body[from.block].terminator().kind {
         TerminatorKind::Call { target: Some(block), .. } if block == to.block =>
-            (body.basic_blocks.predecessors()[to.block].len() == 1).then_some(to),
+            (crate::facts::graph::incoming(body, to.block).len() == 1).then_some(to),
         TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. } | TerminatorKind::Call { .. } => Some(from),
         _ => Some(to),
     }

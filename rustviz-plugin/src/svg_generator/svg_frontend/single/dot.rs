@@ -427,7 +427,7 @@ impl<'a> Ctx<'a> {
         // a one-row arm, `let Some(n) = o else { fail() };`: the line can't
         // divide there, so its mark says which path ends at the call.)
         let never_path = closure_end && exit_continues
-            && b.never_returns.is_some_and(|(at, _)| !self.body.model.never_returning.calls.contains(&at));
+            && b.never_returns.is_some();
         let closure_mark = closure_end && (!exit_continues || never_path);
         let di = DotInput {
             b, starts, before, continues, continues_on_drawing, exit_continues, reassigned, leaves_undivided,
@@ -588,9 +588,6 @@ impl<'a> Ctx<'a> {
                 if let Some(t) = self.temporary() {
                     let mut text = format!("The timeline for {n} ends here because this call never returns.");
                     if t.extended { text.push_str(" A let binding kept this temporary alive past the end of its statement."); }
-                    // (A closure call's cleanup is an unwind note, D41, and
-                    // without it nothing is said of a drop.)
-                    let closure = b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
                     let panics = b.never_returns.is_some_and(|(_, panics)| panics);
                     let cleanup: Vec<_> = b.never_returns
                         .map(|(at, _)| self.body.model.drop_records.iter().filter(|d| d.temporary
@@ -598,7 +595,7 @@ impl<'a> Ctx<'a> {
                         && d.place.local.index() == t.local && d.id.occurrence.exit == Some(at)).collect()).unwrap_or_default();
                     // (D41: a call's cleanup is an unwind note unless the call
                     // starts a panic, `panic!`; a closure's always is.)
-                    let stated = !cleanup.is_empty() && (unwind_notes() || panics && !closure);
+                    let stated = !cleanup.is_empty() && (unwind_notes() || panics);
                     // (The cleanup's own margin note states each drop record.)
                     if stated {
                         text.push_str(if panics { " As the panic unwinds, the temporary is dropped during cleanup." }
@@ -606,9 +603,9 @@ impl<'a> Ctx<'a> {
                     } else if let (false, Some(kind)) = (cleanup.is_empty(), b.never_returns.and_then(|(at, _)| self.body.never_kinds.get(&at))) {
                         // (agg4, NEVER-FN: the called body says how it leaves.)
                         text.push_str(&format!(" The call {}, so the temporary is never dropped.", never_kind_words(*kind)));
-                    } else if !cleanup.is_empty() && !closure {
+                    } else if !cleanup.is_empty() {
                         text.push_str(" If the call never ends, or ends the program without unwinding (as `std::process::exit` does), the temporary is never dropped.");
-                    } else if t.needs_drop && before.is_some_and(has_value) && !closure {
+                    } else if t.needs_drop && before.is_some_and(has_value) {
                         text.push_str(" Whatever it holds is never dropped.");
                     }
                     push_meta(lines, metas, text, LineMeta { unwind_note: stated && !panics, ..Default::default() });
@@ -616,29 +613,22 @@ impl<'a> Ctx<'a> {
                 // (What its cleanup drops of the place: the call's own
                 // unwind drop records, which know a part already moved.)
                 let (at, panics) = b.never_returns.map_or((None, false), |(at, panics)| (Some(at), panics));
-                // (A local closure whose MIR has no return, `NeverReturning`:
-                // MIR goes on past its call, but nothing after it runs. What
-                // its cleanup drops is an unwind note, D41.)
-                let closure = at.is_some_and(|at| self.body.model.never_returning.calls.contains(&at));
                 // (D41: so is a `-> !` call's that may panic, `quit()`; only a
                 // panic it starts, `panic!`, is the path's way on.)
-                let drops = at.filter(|_| (panics && !closure) || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
+                let drops = at.filter(|_| panics || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
                 let stated: Vec<CleanupClause> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
                 let whole = stated.iter().all(|c| c.whole);
                 for d in &drops {
                     self.stated_effects.borrow_mut().push(d.id.clone());
                     self.stated_cleanup.borrow_mut().insert(d.id.clone());
                 }
-                let called = if b.call.as_deref().is_some_and(|c| !c.is_empty()) { format!("The call {}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default()))) }
-                    else { "This closure call".to_owned() };
-                let closure_text = format!("{called} never returns: no path through the closure's body returns, so the code after the call never runs");
                 // (rgap, D69.4: a call that ends the process runs no
                 // destructor; "if it never ends or ends the program" would
                 // hedge what is certain.)
                 let exit_call = at.and_then(|at| process_exit_call(self.body, at));
                 // (rgap, #1884: what the panic's unwinding releases of this
                 // column before its own drop: a holder's destructor runs first.)
-                let releases = at.filter(|_| panics && !closure).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
+                let releases = at.filter(|_| panics).map_or_else(Vec::new, |at| self.unwind_releases_at(at));
                 // (agg4, NEVER-FN: a call whose body loops forever or ends the
                 // process drops nothing: said definitely, by the body's MIR.)
                 let known = at.and_then(|at| self.body.never_kinds.get(&at)).zip(b.call.as_deref().filter(|c| !c.is_empty()));
@@ -655,14 +645,6 @@ impl<'a> Ctx<'a> {
                 } else if let Some((kind, written)) = known {
                     let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
                     never_kind_text(written, *kind, &n, (!self.rap.is_ref() && !self.rap.drops_nothing()).then_some((res, owned)))
-                } else if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
-                    format!("{closure_text}. {n} holds no resource to drop")
-                } else if closure && drops.is_empty() {
-                    format!("{closure_text}, and {n}'s timeline ends here")
-                } else if closure {
-                    never_unwind = true;
-                    let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
-                    format!("{closure_text}. If it panics, {} as the panic unwinds; if it never ends or ends the program, {rest}", CleanupClause::join_bare(&stated))
                 } else if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
@@ -2524,7 +2506,16 @@ impl<'a> Ctx<'a> {
                 let labelled = leg_arms(&di.b.leg).iter().any(|(branch, arm)| self.body.path_labels.get(branch)
                     .and_then(|labels| labels.get(*arm)).is_some_and(|label| matches!(label.as_str(), "If" | "Else")));
                 let condition = if labelled && condition == " in this alternative" { String::new() } else { condition };
-                if let Some((subject, effect)) = ds.lines[first].split_once("; ") {
+                // These clauses already contain XML character references.
+                // Never split at the semicolon in e.g. &lt;/span&gt;.
+                let line = &ds.lines[first];
+                if let Some((i, _)) = line.match_indices("; ").find(|(i, _)| {
+                    let prefix = &line[..*i];
+                    !prefix.rsplit_once('&').is_some_and(|(_, tail)| {
+                        !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'#')
+                    })
+                }) {
+                    let (subject, effect) = (&line[..i], &line[i+2..]);
                     ds.lines[first] = if self.rap.conditional_payload() && !condition.is_empty() {
                         format!("{subject}{condition}. {effect}")
                     } else {
@@ -7259,12 +7250,16 @@ impl<'a> Ctx<'a> {
             // Every payload the place still had was moved out on each path
             // that reaches here (the scope end's refined effect is empty).
             } else if let Some(split) = row_end.as_ref().filter(|e| e.effect == crate::facts::ScopeDrop::Empty && e.has_value && needs_drop)
-                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource) {
-                let mut clauses = vec![
-                    Clause::new(base.clone()),
-                    Clause::tagged("No payload remains to drop", ClauseTag::NoPayloadRemains),
-                    Clause::new("Rust drops its remaining parts, which hold nothing that needs dropping."),
-                ];
+                .and(local).and_then(|l| self.table.partial_drop(self.body.function, self.column_key().places, b.row, l, None)).filter(|p| p.drops_resource || p.empty_product) {
+                // A data-less variant can reach this same scope end. In
+                // that case explain the missing payload. Otherwise a
+                // remaining Copy field still exists, but has no destructor.
+                let effect = if split.variant_drops.iter().any(|v| matches!(v.payload, crate::facts::VariantPayload::Empty)) {
+                    Clause::tagged("No payload remains to drop.", ClauseTag::NoPayloadRemains)
+                } else {
+                    Clause::tagged("No resource is dropped.", ClauseTag::NoResourceDropped)
+                };
+                let mut clauses = vec![Clause::new(base.clone()), effect];
                 if split.variant_drops.iter().any(|v| v.variant == "None" && matches!(v.payload, crate::facts::VariantPayload::Empty)) {
                     clauses.push(Clause::new("None carries no payload."));
                 }
@@ -8125,13 +8120,7 @@ impl<'a> Ctx<'a> {
                 let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
                 // (Not a value this row moves away, into the call itself.)
                 let held = (!self.rap.is_ref() && !self.rap.drops_nothing() && before.is_some_and(has_value) && !moved_here).then_some((noun(self.rap), owned));
-                // (A local closure whose MIR never returns, `NeverReturning`.)
-                let closure = self.body.model.never_returning.calls.contains(&at);
-                let text = if closure {
-                    let closure_text = format!("The call {} never returns: no path through the closure's body returns, so the code after the call never runs",
-                        styled_name_html(&format!("{call}()")));
-                    if held.is_none() { format!("{closure_text}. {n} holds no resource to drop") } else { closure_text }
-                } else if let Some(kind) = self.body.never_kinds.get(&at) {
+                let text = if let Some(kind) = self.body.never_kinds.get(&at) {
                     never_kind_text(call, *kind, &n, held)
                 } else if let Some((res, owned)) = held {
                     // (No cleanup drop of the place recorded for this call,

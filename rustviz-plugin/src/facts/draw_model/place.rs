@@ -772,8 +772,7 @@ fn apply_extras_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut
             // (rgap2, D29: so does a `-> !` call's path the place departs
             // by, `Routes::never_departures`: its mark says what happens
             // to the place there, not that its scope ends.)
-            let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (routes.never_returning_calls.contains(&at)
-                    || !leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
+            let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && (!leg.is_empty() && Drawn::of(cell.cell).has_value() && locals.iter().any(|&l| routes.never_departures.contains(&(at, l))))))
                 .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
             boundaries.push(ModelBoundary { unbound, row: *row, leg: label.clone(), structure: "fn_exit", point: Some(*point), route, call, never_returns,
                 sites: vec![site], ..Default::default() });
@@ -827,7 +826,7 @@ fn collect_branch_joins_and_forks(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: 
         let join_row = match (table.join_row(function.body, *branch), end_row) {
             (Some(row), Some(end)) => Some(row.min(end)),
             (row, end) => row.or(end),
-        }.filter(|_| !routes.cut_joins.contains(&branch_key(*branch))).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
+        }.map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
         // A resumed/undivided arm can suppress the geometric join
         // seam, but not the compiler join's explanation on its stroke.
         if let Some(join) = join_row {
@@ -2092,7 +2091,7 @@ fn synthesize_lane_boundaries(
             // it, so a mark of the row, the place's lend to the call, says
             // nothing of the end. Its mark says why the line ends.)
             let stated = boundaries.iter().any(|b| b.row == *row && b.never_returns.is_some() && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
-            if stated || marked && !routes.never_returning_calls.contains(at) { continue; }
+            if stated || marked { continue; }
             let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
             let site = arena.derived(place_ix, "never_returns", span.sites.to.or(span.sites.from), route, *row);
             boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()),

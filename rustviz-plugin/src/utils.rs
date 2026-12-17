@@ -39,6 +39,26 @@ fn line_skip_marker(line: &str) -> Option<(usize, SkipKind)> {
     None
 }
 
+/// Respect markers in actual Rust line comments only. Tokenize the
+/// whole file so multiline strings and nested block comments cannot
+/// hide an unrelated declaration on the same displayed line.
+pub(crate) fn source_markers(src:&str)->BTreeMap<usize,(usize,SkipKind)> {
+    use rustc_lexer::{tokenize,FrontmatterAllowed,TokenKind};
+    let mut markers=BTreeMap::new();
+    if !src.contains("rustviz"){return markers}
+    let (mut offset,mut line,mut start)=(0usize,1usize,0usize);
+    for t in tokenize(src,FrontmatterAllowed::No){
+        let end=offset+t.len as usize;
+        let text=&src[offset..end];
+        if matches!(t.kind,TokenKind::LineComment{doc_style:None}){
+            if let Some((0,k))=line_skip_marker(text){markers.insert(line,(offset-start,k));}
+        }
+        for (i,_) in text.match_indices('\n'){line+=1;start=offset+i+1;}
+        offset=end;
+    }
+    markers
+}
+
 // toplevel annotation helpers
 
 /// The byte range, within the text of its line, that `span` covers:
@@ -209,8 +229,10 @@ impl RV1Helper {
         // (`span_line_bytes` maps its columns through this text), and the
         // code panel shouldn't show one either.
         let contents = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
+        let markers=crate::text_oracle::v2::enabled().then(||source_markers(contents));
         for (i, line) in contents.lines().enumerate() {
-          if let Some((idx, kind)) = line_skip_marker(line) {
+          let marker=markers.as_ref().map_or_else(||line_skip_marker(line),|m|m.get(&(i+1)).copied());
+          if let Some((idx, kind)) = marker {
             let line_num = i + 1;
             skip_lines.insert(line_num);
             if matches!(kind, SkipKind::Hide) {

@@ -23,6 +23,7 @@ pub(super) struct EventsData<'tcx> {
     pub(super) terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     pub(super) terminal_points: BTreeMap<Span, BTreeSet<Location>>,
     pub(super) writes: BTreeMap<Span, Vec<AssignmentWrite>>,
+    pub(super) checked_drops: BTreeSet<(Location, PlaceId)>,
     pub(super) drop_flags: BTreeSet<Location>,
     pub(super) drop_part_flags: BTreeSet<(Location, String)>,
     pub(super) emptied_box_drops: BTreeSet<(Occurrence, String)>,
@@ -57,6 +58,7 @@ struct EventsAccum {
     terminal_calls: BTreeMap<Local, Vec<(Span, usize)>>,
     terminal_points: BTreeMap<Span, BTreeSet<Location>>,
     writes: BTreeMap<Span, Vec<AssignmentWrite>>,
+    checked_drops: BTreeSet<(Location, PlaceId)>,
     drop_flags: BTreeSet<Location>,
     drop_part_flags: BTreeSet<(Location, String)>,
     emptied_box_drops: BTreeSet<(Occurrence, String)>,
@@ -350,7 +352,7 @@ fn record_scope<'a, 'bwf, 'tcx>(
     let ty_info = |ty: Ty<'tcx>| env.ty_info(ty);
     let original_location = |loc: Location| env.original_location(loc);
     let rest_how = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.rest_how(rt, at, after, top);
-    let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex, drop_only: bool| drop_ctx.remaining(rt, at, after, top, drop_only);
+    let remaining = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| drop_ctx.remaining(rt, at, after, top);
     let box_has_allocation = |ty: Ty<'tcx>| drop_ctx.box_has_allocation(ty);
     let scope_tests_flag = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, loc: Location, place: Place<'tcx>| drop_ctx.scope_tests_flag(rt, at, after, loc, place);
     let partial_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, drop_at: Option<Location>, top: MovePathIndex, early_exit: bool| drop_ctx.partial_drops(rt, at, after, drop_at, top, early_exit);
@@ -410,7 +412,7 @@ fn record_scope<'a, 'bwf, 'tcx>(
             definitely_initialized: state.word() == "own",
             optional_unwind: rt.unwind_from.is_some_and(|at| matches!(&body[at.block].terminator().kind,
                 TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
-                    || target.is_some() && !closure_has_no_return(tcx, func))),
+                    || target.is_some())),
             partial: parts.iter().position(|(p, _)| *p == PlaceId::new(tcx, *place)).map(|i| parts.swap_remove(i).1),
             array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false,
             fieldless_on_exit: site.is_some() && state.may_init && rt.unwind_from.is_none()
@@ -434,7 +436,7 @@ fn record_scope<'a, 'bwf, 'tcx>(
             // per-part wording below, "No value inside p.a remains to
             // drop here. p.b is dropped"; an enum is made whole there.)
             end.effect = if exact {
-                ScopeDrop::from_how(remaining(rt, sites, after, path, true))
+                ScopeDrop::from_how(remaining(rt, sites, after, path))
             } else {
                 match (state.may_init, state.may_uninit) {
                     (true, true) => ScopeDrop::Conditional,
@@ -477,6 +479,19 @@ fn record_scope<'a, 'bwf, 'tcx>(
                         end.effect = ScopeDrop::Whole;
                     }
                 }
+            }
+            // An opened enum still has a discriminant even when its
+            // last payload has gone. Only the projected operations
+            // in the exact drop ladder can retain a scope destructor.
+            if matches!(body[loc.block].terminator().kind,TerminatorKind::Drop{..}) &&
+                body.terminator_loc(loc.block)==loc && drop_ctx.elaboration().affects(tcx,loc,*place,rt,sites,after)==Some(false) {
+                end.effect=ScopeDrop::Empty;
+            }
+            // A shared, guarded drop instruction need not execute for
+            // each input. Preserve its guard on the shared scope mark.
+            if exact && state.may_init && state.may_uninit && end.effect==ScopeDrop::Empty &&
+                site.is_none() && drop_ctx.elaboration().runs(loc,*place)==Some(true) {
+                end.effect=ScopeDrop::Conditional;
             }
             end.flag = scope_tests_flag(rt, sites, after, loc, *place);
             if state.may_uninit {
@@ -736,6 +751,7 @@ fn prepare_event_scan<'bwf, 'tcx>(
         terminal_calls,
         terminal_points,
         writes,
+        checked_drops:BTreeSet::new(),
         drop_flags: BTreeSet::new(),
         drop_part_flags: BTreeSet::new(),
         emptied_box_drops: BTreeSet::new(),
@@ -1106,7 +1122,6 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     let tcx = env.tcx;
     let body = env.body;
     let cx = env.cx;
-    let skipped_closure_returns = env.skipped_closure_returns;
     let move_data = env.move_data;
     let rt_md = env.rt_md;
     let rt_moved_entry = env.rt_moved_entry;
@@ -1144,8 +1159,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
     // call's return destination is initialized. A Drop which owns
     // nothing cannot panic. Aborting never enters these blocks.
     let temp_cleanup = match &data.terminator().kind {
-        TerminatorKind::Call { unwind: UnwindAction::Cleanup(bb), .. } if !skipped_closure_returns.contains_key(&loc.block)
-            && scope_call_can_unwind(tcx, body, loc, &mut Vec::new()) => Some(*bb),
+        TerminatorKind::Call { unwind: UnwindAction::Cleanup(bb), .. } if scope_call_can_unwind(tcx, body, loc, &mut Vec::new()) => Some(*bb),
         TerminatorKind::Assert { unwind: UnwindAction::Cleanup(bb), .. } => Some(*bb),
         TerminatorKind::Drop { unwind: UnwindAction::Cleanup(bb), place, .. }
             if ty_info(place.ty(body, tcx).ty).1 && match rt_md.rev_lookup.find(place.as_ref()) {
@@ -1160,10 +1174,11 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
         for (at, place) in cleanup_drops(body, start) {
             if cx.is_user(place) && ty_info(place.ty(body, tcx).ty).1 {
                 let sites = runtime_sites(loc);
-                let how = match rt_md.rev_lookup.find(place.as_ref()) {
+                let retained = drop_ctx.elaboration().affects(tcx,at,place,&mut rt,&sites,true)!=Some(false);
+                let how = if !retained { DropHow::NothingToDrop } else { match rt_md.rev_lookup.find(place.as_ref()) {
                     LookupResult::Exact(path) => rest_how(&mut rt, &sites, true, path),
                     LookupResult::Parent(_) => DropHow::Drops,
-                };
+                }};
                 let mut event = cx.place_ev(loc, place, Fact::Drop {
                     path: cx.name(place).unwrap_or_default(), how, at_reassign: false,
                     early_exit: None, also_on_exits: Vec::new(),
@@ -1262,7 +1277,7 @@ fn scan_row_terminator_events<'a, 'bwf, 'tcx>(
             }
             if !matches!(unwind, UnwindAction::Continue | UnwindAction::Cleanup(_))
                 || !tcx.sess.panic_strategy().unwinds()
-                || !executes_at(loc.block) || skipped_closure_returns.contains_key(&loc.block) { return; }
+                || !executes_at(loc.block) { return; }
             if scope_call_can_unwind(tcx, body, loc, &mut Vec::new()) {
                 rt.unwind_from = Some(loc);
                 let site = Some(body.source_info(loc).span.source_callsite());
@@ -1329,7 +1344,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     let executes = env.executes;
     let rt_body = env.rt_body;
     let rt_md = env.rt_md;
-    let drop_md = env.drop_md;
     let rt_moved_entry = env.rt_moved_entry;
     let data = &body.basic_blocks[loc.block];
     let runtime_locations = |loc: Location| env.runtime_locations(loc);
@@ -1349,8 +1363,6 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     let synthetic_places = &lookups.synthetic_places;
     let synthetic_locals = &lookups.synthetic_locals;
     let mut rt = &mut cursors.rt;
-    let drop_init = &mut cursors.drop_init;
-    let drop_uninit = &mut cursors.drop_uninit;
     let evs = &mut loans_data.evs;
     let EventsAccum {
         scope_partials,
@@ -1407,33 +1419,81 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
     if cx.is_user(*place) {
         let path = cx.name(*place).unwrap_or_default();
         let mut flagged_parts = Vec::new();
-        if let LookupResult::Exact(mpi) = drop_md.rev_lookup.find(place.as_ref()) {
-            drop_init.seek_before_primary_effect(loc);
-            drop_uninit.seek_before_primary_effect(loc);
-            if drop_init.get().contains(mpi) && drop_uninit.get().contains(mpi) {
-                drop_flags.insert(loc);
-            }
-            // Drop elaboration opens a partly moved aggregate into
-            // per-field drops. Each part that needs drop and may be
-            // initialized or moved out has its own flag, and the
-            // whole place's drop has one when any part does (a
-            // sibling part has none).
-            for m in descendants(&drop_md, mpi).into_iter().filter(|m| *m != mpi) {
-                let part = drop_md.move_paths[m].place;
-                if drop_init.get().contains(m) && drop_uninit.get().contains(m)
-                    && part.ty(&body.local_decls, tcx).ty.needs_drop(tcx, typing_env) {
-                    drop_part_flags.insert((loc, path.clone()));
-                    if let Some(name) = cx.name(part) {
-                        drop_part_flags.insert((loc, name.clone()));
-                        flagged_parts.push((part, name));
+        // Keep borrowck's obligation separate from destructor dispatch.
+        // A moved variant can still participate in checking the drop
+        // of the enclosing enum even when no runtime operation remains.
+        if !at_reassign && !data.is_cleanup && place.projection.is_empty()
+            && env.bwf.location_table.as_ref().zip(env.bwf.input_facts.as_ref()).is_some_and(|(table,f)|
+                f.var_dropped_at.iter().any(|&(l,k)|l==place.local && table.to_location(k)==loc))
+        {
+            if let LookupResult::Exact(top)=env.move_data.rev_lookup.find(place.as_ref()) {
+                let root=cursors.flow.state(&[loc],false,top);
+                if root.may_init && (!root.sub_maybe.is_empty() || !root.sub_moved.is_empty()) {
+                    let no_glue=drop_ctx.elaboration().affects(tcx,loc,*place,&mut rt,&runtime,false)==Some(false);
+                    let guarded_empty=no_glue && drop_ctx.elaboration().site(loc);
+                    for m in descendants(env.move_data,top).into_iter().chain([top]) {
+                        let q=env.move_data.move_paths[m].place;
+                        if !q.ty(body,tcx).ty.needs_drop(tcx,typing_env){continue}
+                        let boxed=matches!(q.projection[..],[ProjectionElem::Deref]|[ProjectionElem::Deref,ProjectionElem::Downcast(..)]);
+                        let variant=matches!(q.projection[..],[ProjectionElem::Downcast(..)]|[ProjectionElem::Deref,ProjectionElem::Downcast(..)]);
+                        let skipped_field=guarded_empty && matches!(q.projection[..],[ProjectionElem::Downcast(..),ProjectionElem::Field(..)]);
+                        if !(no_glue && (q==*place || variant && !guarded_empty) || boxed || skipped_field) {continue}
+                        let sub=cursors.flow.state(&[loc],false,m);
+                        if q!=*place && !(sub.may_init && sub.may_uninit) {continue}
+                        if !env.move_data.moves.iter().any(|mo| {
+                            let taken=env.move_data.move_paths[mo.path].place;
+                            taken!=*place && place_under(taken,q) && env.runs.contains(&mo.source.block)
+                        }) {continue}
+                        if accum.checked_drops.insert((loc,PlaceId::new(tcx,q))) && q!=*place {
+                            if let Some(name)=cx.name(q){flagged_parts.push((q,name));}
+                        }
                     }
                 }
             }
         }
-        let how = match rt_md.rev_lookup.find(place.as_ref()) {
+        // A maybe-initialized move path does not imply a flag test:
+        // rustc can test a discriminant, open a product, or eliminate
+        // the drop altogether. Read the actual tests and the operations
+        // exclusively reachable through their initialized successors.
+        if let Some(guarded)=drop_ctx.guarded_places(loc) {
+            for &part in guarded {
+                if same_place(*place,part) {
+                    drop_flags.insert(loc);
+                } else if place_under(part,*place) {
+                    drop_part_flags.insert((loc,path.clone()));
+                    // A guarded leaf also makes its product's
+                    // drop conditional when the product itself may
+                    // have moved. Retain the enclosing obligations,
+                    // even if rustc opens them without testing another
+                    // flag. Don't say the parent has a flag of its own.
+                    // The leaf can exist only in drop elaboration.
+                    // Walk its typed prefixes to find an exact MovePath
+                    // in borrow checking, even in that case.
+                    for n in place.projection.len()+1..part.projection.len() {
+                        let q=Place::from(part.local).project_deeper(&part.projection[..n],tcx);
+                        if !q.projection.iter().all(|e|matches!(e,ProjectionElem::Field(..))){break}
+                        if let LookupResult::Exact(path)=env.move_data.rev_lookup.find(q.as_ref()) {
+                            let state=cursors.flow.state(&[loc],false,path);
+                            if state.may_init && state.may_uninit && q.ty(body,tcx).ty.needs_drop(tcx,typing_env) {
+                                if let Some(name)=cx.name(q){
+                                    drop_part_flags.insert((loc,name.clone()));
+                                    flagged_parts.push((q,name));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(name)=cx.name(part) {
+                        drop_part_flags.insert((loc,name.clone()));
+                        flagged_parts.push((part,name));
+                    }
+                }
+            }
+        }
+        let retained = drop_ctx.elaboration().affects(tcx,loc,*place,&mut rt,&runtime,false)!=Some(false);
+        let how = if !retained { DropHow::NothingToDrop } else { match rt_md.rev_lookup.find(place.as_ref()) {
             LookupResult::Exact(mpi) => rest_how(&mut rt, &runtime, false, mpi),
             LookupResult::Parent(_) => DropHow::Drops,
-        };
+        }};
         // lfJ (K15): an Option overwritten where every path into
         // the store gives it None or a moved-out value
         // (`runtime::previous_option`, as the replacement's
@@ -1442,6 +1502,10 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
         // not because a part is still held.
         let previous_none = at_reassign && how != DropHow::NothingToDrop && !runtime.is_empty() && runtime.iter()
             .all(|&site| crate::facts::runtime::previous_option(tcx, &rt_body, site, *place, &executes, &rt_md).is_some());
+        let projected_none=at_reassign && place.is_indirect() && !runtime.is_empty() &&
+            runtime.iter().all(|&at|drop_ctx.elaboration().empty_option(tcx,&rt,at,*place));
+        if projected_none && retained{accum.checked_drops.insert((loc,PlaceId::new(tcx,*place)));}
+        let previous_none=previous_none || projected_none;
         let how = if previous_none { DropHow::NothingToDrop } else { how };
         let also_on_exits: Vec<usize> = shared.iter().map(|(r, _)| *r).collect();
         // A Box's contents are dropped before its allocation is
@@ -1455,7 +1519,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
             for (r, at) in shared {
                 let edge = runtime_locations(*at).collect::<Vec<_>>();
                 if edge.is_empty() { continue; }
-                let how_there = rest_how(&mut rt, &edge, true, mpi);
+                let how_there = if drop_ctx.elaboration().affects(tcx,loc,*place,&mut rt,&edge,true)!=Some(false) {rest_how(&mut rt, &edge, true, mpi)}else{DropHow::NothingToDrop};
                 let (row, site) = try_span(*at).map_or_else(
                     || (*r, cx.r.exit_span(*at)),
                     |site| (cx.r.line_lo(site), site),
@@ -1474,6 +1538,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
                     items.insert(0, (path.clone(), how_there, *place));
                 }
                 for (n, h, dropped) in items {
+                    let h=if drop_ctx.elaboration().affects(tcx,loc,dropped,&mut rt,&edge,true)==Some(false){DropHow::NothingToDrop}else{h};
                     let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
                     ev.0 = *r;
                     ev.1.col = cx.rows.col.get(at).copied().unwrap_or(0);
@@ -1527,7 +1592,7 @@ fn scan_row_drop_terminator<'a, 'bwf, 'tcx>(
             for (n, h, also, dropped) in items {
                 // (lfJ: nor do its parts, where the previous value
                 // is None or moved out on every path.)
-                let h = if previous_none { DropHow::NothingToDrop } else { h };
+                let h = if previous_none || drop_ctx.elaboration().affects(tcx,loc,dropped,&mut rt,&runtime,false)==Some(false) { DropHow::NothingToDrop } else { h };
                 let emptied = emptied_box(&mut rt, &runtime, false, dropped, h);
                 let mut ev = cx.place_ev(loc, dropped, Fact::Drop { path: n.clone(), how: h, at_reassign, early_exit, also_on_exits: also });
                 ev.1.drop_route = route;
@@ -1623,6 +1688,7 @@ pub(super) fn collect_row_events<'a, 'bwf, 'tcx>(
         terminal_calls: accum.terminal_calls,
         terminal_points: accum.terminal_points,
         writes: accum.writes,
+        checked_drops:accum.checked_drops,
         drop_flags: accum.drop_flags,
         drop_part_flags: accum.drop_part_flags,
         emptied_box_drops: accum.emptied_box_drops,

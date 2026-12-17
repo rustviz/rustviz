@@ -81,7 +81,11 @@ impl<'tcx> Names<'tcx> {
             // Only bindings the user wrote: not `val` of a `?`, `iter` of
             // a `for`, `args` of `format_args!` (MIR's own).
             if span.from_expansion() && span.desugaring_kind().is_none()
-                || span.desugaring_kind().is_some_and(|k| !matches!(k, rustc_span::DesugaringKind::ForLoop))
+                || span.desugaring_kind().is_some_and(|k| !matches!(k, rustc_span::DesugaringKind::ForLoop) &&
+                    !(crate::text_oracle::v2::enabled() && k==rustc_span::DesugaringKind::Async &&
+                    body.args_iter().any(|a|a==place.local) && tcx.coroutine_kind(owner).is_none() &&
+                    matches!(tcx.def_kind(owner),rustc_hir::def::DefKind::Fn|rustc_hir::def::DefKind::AssocFn) &&
+                    tcx.asyncness(owner).is_async()))
             {
                 continue;
             }
@@ -93,6 +97,13 @@ impl<'tcx> Names<'tcx> {
                 && decl_span.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop)
             {
                 continue;
+            }
+            // The async resume argument appears in debug info even
+            // though only the compiler can supply it. Keep captures.
+            if crate::text_oracle::v2::enabled() && place.local.index()==2 &&
+                body.args_iter().any(|l|l==place.local) &&
+                matches!(tcx.coroutine_kind(owner),Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_))){
+                continue
             }
             let Some((id, label)) = names.local(tcx, body, place.local) else { continue };
             bindings.declarations.insert(id, place.local);

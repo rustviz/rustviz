@@ -13,6 +13,18 @@ impl Compiler<'_, '_> {
                 .all(|&p| p == from || !self.real_edge(p, to))
     }
 
+    // A coroutine can be cancelled during an async drop. Rustc keeps
+    // that cleanup as a third successor (neither unwind nor normal
+    // return). A *normal* visit continues only via Drop::target. Keep
+    // cancellation in the reachability and loan graphs.
+    pub(super) fn normal_step(&self, from: Location, to: Location) -> bool {
+        match self.term(from) {
+            Some(TerminatorKind::Drop { target, drop: Some(cancel), .. }) =>
+                target != cancel && target.start_location() == to && self.real_edge(from, to),
+            _ => self.only_return(from, to),
+        }
+    }
+
     // Both directions are unique. FalseEdge's imaginary successor can
     // neither select a different visit nor cause an operation to execute.
     pub(super) fn run(&self, a: Location, z: Location) -> Option<usize> {
@@ -27,7 +39,7 @@ impl Compiler<'_, '_> {
                 .iter()
                 .copied()
                 .find(|&b| self.real_edge(at, b))?;
-            if !self.only_return(at, next) || !self.single_entry(at, next) {
+            if !self.normal_step(at, next) || !self.single_entry(at, next) {
                 return None;
             }
             at = next;
@@ -68,6 +80,8 @@ impl Compiler<'_, '_> {
         self.reachable.contains(&at)
             && match cut {
                 Cut::OnEdge(a, b) => self.real_edge(a, b) && self.only_return(a, b),
+                Cut::AfterNormal(x) if matches!(self.term(x), Some(TerminatorKind::Drop { .. })) =>
+                    self.next[&x].iter().any(|&z| self.normal_step(x, z)),
                 Cut::AfterNormal(x) => {
                     self.next[&x]
                         .iter()
@@ -716,12 +730,14 @@ impl Compiler<'_, '_> {
                 let mut domain = l.domain.clone();
                 domain.witness = MarkWitness::Union(vec![domain.witness, r.domain.witness.clone()]);
                 out.push(Proven {
+                    execution:Default::default(),
                     node: l.node,
                     domain,
                     order: (stage, 0, 0),
                     route: vec![],
                     arm: None,
                     departure: None,
+                    expansion: None,
                     capture: None,
                     cue: None,
                     last_read: None,

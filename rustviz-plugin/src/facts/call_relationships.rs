@@ -172,6 +172,8 @@ pub(crate) struct CallRelationship {
     pub location: Location,
     pub row: usize,
     pub kind: CallKind,
+    /// A normal successor exists in the caller's MIR. An empty
+    /// return-origin set for a local callee cannot erase this edge.
     pub can_return: bool,
     callee: Option<String>,
     pub return_sources: Option<BTreeSet<ReturnSource>>,
@@ -388,7 +390,7 @@ pub(super) fn collect<'tcx>(
             location,
             row: row(location),
             kind,
-            can_return: target.is_some() && (local.is_none() || return_sources.is_some()),
+            can_return: target.is_some(),
             callee: callee.map(|id| tcx.def_path_str(id)),
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },
@@ -541,7 +543,7 @@ fn writable_arguments<'tcx>(
             }
             continue;
         }
-        work.extend(body.basic_blocks.predecessors()[at.block].iter().copied()
+        work.extend(crate::facts::graph::incoming(body, at.block).iter().copied()
             .filter(|pred| blocks.contains(pred) && real_successor_blocks(body, *pred).contains(&at.block))
             .map(|pred| (body.terminator_loc(pred), place)));
     }
@@ -721,7 +723,7 @@ fn return_sources<'tcx>(
                 .unwrap_or(ReturnSource::Unknown);
             sources.insert(source);
         }
-        for &pred in &body.basic_blocks.predecessors()[at.block] {
+        for &pred in crate::facts::graph::incoming(body, at.block) {
             if !blocks.contains(&pred) || !real_successor_blocks(body, pred).contains(&at.block) {
                 continue;
             }

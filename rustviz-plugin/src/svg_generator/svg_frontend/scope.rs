@@ -155,7 +155,6 @@ fn into_built<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Optio
 
 impl DropFacts {
     pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, model: &crate::facts::draw_model::BodyModel) -> Self {
-        let never_returning = &model.never_returning;
         let mut moves: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in &facts.rows {
             for ev in &row.facts {
@@ -265,7 +264,7 @@ impl DropFacts {
                             stack.push(real_target);
                         }
                         _ => {
-                            for succ in data.terminator().successors() {
+                            for succ in crate::facts::graph::borrow_edges(data.terminator()) {
                                 if !body.basic_blocks[succ].is_cleanup {
                                     stack.push(succ);
                                 }
@@ -402,8 +401,7 @@ impl DropFacts {
                 Some((ev.occurrence, (row.0, col)))
             }).collect(),
             scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
-                // (Not one only a call that never returns leads to.)
-                .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some() && !never_returning.cuts_all(&end.effect_locations))
+                .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some())
                 .map(move |end| (c.local, c.name.clone(), c.place.clone(), end.clone()))).collect(),
         }
     }

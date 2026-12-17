@@ -827,7 +827,7 @@ fn fam2_wording_at_mir_operands() {
         // catch_unwind takes AssertUnwindSafe. The closure still captures &mut slot.
         ("unwind_paths_1884",211,"The closure captures slot by mutable reference","closure passed to"),
         // [move _9] after _9 = move (*_2), then consume(move _6).
-        ("move_evaluation_review",99,"(*b) is moved out to build an argument","(*b) is moved to consume"),
+        ("move_evaluation_review",109,"(*b) is moved out to build an argument","(*b) is moved to consume"),
         // The call takes a struct or vector. Only the nested value is a reference.
         ("nested_fields_params_patterns",144,"reference derived from s goes into the argument","s is passed to g by"),
         ("nrfix2_operator_calls",249,"reference derived from one goes into the argument","one is passed to nested_index by"),
@@ -870,7 +870,7 @@ fn fam2_wording_at_mir_operands() {
         ("edition2024/progen_1906_restored_closure",112,"a move back into it","A move takes the closure out"),
         ("rv3_closure_review",228,"An early exit skips the call","unless it is reinitialized"),
         ("issue_1909_review_closure",53,"You can't use the moved closure again","unless it is reinitialized"),
-        ("move_evaluation_review",85,"You can't use the moved closure again","unless it is reinitialized"),
+        ("move_evaluation_review",95,"You can't use the moved closure again","unless it is reinitialized"),
         ("rv3_issues/1704_fnonce_field_and_arg_reassign",9,"in the argument makes f usable again","so the binding can be used again"),
     ] {
         let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests").join(format!("{program}.rs"));
@@ -880,6 +880,17 @@ fn fam2_wording_at_mir_operands() {
         for r in rv["facts"]["text_claims"]["records"].as_array().unwrap().iter()
             .filter(|r| r["panel"]=="timeline" && r["ordinal"]==ordinal) {
             let text=r["text"].as_str().unwrap();
+            // The normal continuations after the two earlier Fn
+            // invocations add ten marks. Verify the same MIR subjects
+            // independently of the changed positional indices.
+            if program == "move_evaluation_review" {
+                let target = match ordinal {
+                    95 => "f@b17_p0>f@L50:arrow:move",
+                    109 => "b@L8:dot:move",
+                    _ => unreachable!(),
+                };
+                assert_eq!(r["target"], target);
+            }
             forbidden|=text.contains(must_not_contain);
             found|=text.contains(must_contain) && r["range"].is_array() && r["claims"].as_array().unwrap().iter()
                 .any(|c|c["template"].as_str().unwrap().starts_with("flow."));

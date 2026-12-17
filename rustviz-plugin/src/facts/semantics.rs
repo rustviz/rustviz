@@ -225,3 +225,33 @@ pub(crate) fn closure_param_payload<'tcx>(
         .collect();
     match holders.as_slice() { [one] => Some(one.clone()), _ => None }
 }
+
+
+// An immutable reference returned by name is Copy. Borrowck can
+// express the lifetime adjustment as _0 = &(*_n). Preserve the
+// actual borrow events but distinguish the source transfer from
+// taking a new reference to a field, index or mutable referent.
+pub(crate) fn named_shared_returns<'tcx>(tcx:rustc_middle::ty::TyCtxt<'tcx>,body:&rustc_middle::mir::Body<'tcx>)
+    ->std::collections::BTreeSet<rustc_middle::mir::Location>{
+    use rustc_middle::{mir::*,ty};
+    let mut set=std::collections::BTreeSet::new();
+    if !matches!(body.return_ty().kind(),ty::Ref(_,_,m) if !m.is_mut()){return set}
+    for (block,data) in body.basic_blocks.iter_enumerated(){
+        for (statement_index,s) in data.statements.iter().enumerate(){
+            let StatementKind::Assign(pair)=&s.kind else{continue};
+            let (dst,Rvalue::Ref(_,BorrowKind::Shared,src))=&**pair else{continue};
+            if dst.as_local()!=Some(RETURN_PLACE) || src.projection[..]!=[ProjectionElem::Deref] ||
+                s.source_info.span.from_expansion() || s.source_info.span.is_dummy(){continue}
+            let ty=body.local_decls[src.local].ty;
+            if !matches!(ty.kind(),ty::Ref(_,_,m) if !m.is_mut()) ||
+                tcx.erase_and_anonymize_regions(ty)!=tcx.erase_and_anonymize_regions(body.return_ty()){continue}
+            if let Ok(name)=tcx.sess.source_map().span_to_snippet(s.source_info.span){
+                if body.var_debug_info.iter().any(|d|matches!(d.value,VarDebugInfoContents::Place(q)
+                    if q.as_local()==Some(src.local)) && d.name.as_str()==name.strip_prefix("r#").unwrap_or(&name)){
+                    set.insert(Location{block,statement_index});
+                }
+            }
+        }
+    }
+    set
+}

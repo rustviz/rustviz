@@ -158,12 +158,7 @@ fn compute_reach(
 /// A block's forward successors on the paths that run or are checked: a
 /// `FalseEdge`'s or `FalseUnwind`'s real target, no cleanup block.
 pub(crate) fn real_successors(body: &Body<'_>, block: BasicBlock) -> Vec<BasicBlock> {
-    let term = body.basic_blocks[block].terminator();
-    let targets: Vec<BasicBlock> = match term.kind {
-        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![real_target],
-        _ => term.successors().collect(),
-    };
-    targets.into_iter().filter(|s| !body.basic_blocks[*s].is_cleanup).collect()
+    crate::facts::graph::View::RuntimeNormal.successors(body, block)
 }
 
 /// A location's successors on the paths that run or are checked

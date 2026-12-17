@@ -15,6 +15,7 @@
 // Need to include rustc crates like this
 // Haven't figured out how to ignore the red lines in rust-analyzer
 extern crate rustc_ast;
+extern crate rustc_lexer;
 extern crate rustc_driver;
 extern crate rustc_data_structures;
 extern crate rustc_hir;
@@ -36,6 +37,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod facts;
+mod fact_map;
+mod rustc_events;
 pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
 pub(crate) mod approx_notes;
