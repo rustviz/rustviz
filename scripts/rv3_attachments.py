@@ -1,0 +1,686 @@
+"""Independent post-render checks. Read final SVG, compiler MIR export and a separate
+rustc HIR walk. Each issue is one attached proof in both styles, never a
+second count for a polygon drawn over the same stroke. Keep actual probe
+diagnostics (including name errors), distinct from a missing insertion site.
+
+Run: python3 scripts/rv3_attachments.py CACHE [CACHE ...] --work DIR
+ --combos DIR --generated DIR --examples DIR --output results.jsonl
+CACHE contains *.rs.z and *.rs.rustc files produced with RV3_RUSTC_EVENTS.
+Use the same pinned compiler for building the HIR helper and compiling edits.
+"""
+
+import difflib, multiprocessing, argparse, collections, functools, hashlib, html, json, os, re, subprocess, sys, zlib
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+
+def compiler(source, edition="2024"):
+    return [
+        "rustc",
+        "--edition",
+        edition,
+        "--crate-name",
+        "rv",
+        "--crate-type",
+        "lib",
+        "-Awarnings",
+        "--emit=metadata",
+        "--error-format=json",
+        "-o",
+        str(args.work / (str(os.getpid()) + ".rmeta")),
+        "-",
+    ]
+
+
+def loc(pair):
+    return "bb%d[%d]" % tuple(pair)
+
+
+def controls(body, checked=False):
+    """Normal CFG with no unwind, FalseUnwind or imaginary match targets."""
+    blocks = {
+        b["end"][0]: b
+        for b in body["blocks"]
+        if not b["cleanup"] and (b["checked"] if checked else b["real"])
+    }
+    graph = {
+        i: [j for j, _ in b["checked_targets" if checked else "targets"] if j in blocks]
+        for i, b in blocks.items()
+    }
+
+    @functools.lru_cache(None)
+    def reach(start, omit=-1):
+        seen, todo = set(), [start]
+        while todo:
+            n = todo.pop()
+            if n == omit or n in seen or n not in graph:
+                continue
+            seen.add(n)
+            todo.extend(graph[n])
+        return seen
+
+    return graph, reach
+
+
+def program(item):
+    path, name = item
+    source = args.tests / name
+    if name.startswith("combos/"):
+        source = args.combos / path.name[:-2]
+    if name.startswith("generated/"):
+        source = args.generated / path.name[:-2]
+        if not source.exists():
+            source = args.examples / path.name[:-2]
+    raw = source.read_bytes()
+    d = json.loads(zlib.decompress(path.read_bytes()))
+    bodies = {
+        r["body"]: r
+        for r in map(
+            json.loads,
+            zlib.decompress(path.with_suffix(".rustc").read_bytes()).splitlines(),
+        )
+    }
+    rows = collections.defaultdict(list)
+    hir = args.work / "hirlog" / name
+    # Only the loop records changed in the second protocol.
+    hir_version = driver_version if b"loop" in raw else b""
+    if (
+        not hir.exists()
+        or not (hir.parent / (hir.name + ".sha")).exists()
+        or (hir.parent / (hir.name + ".sha")).read_text()
+        != hashlib.sha256(raw + hir_version).hexdigest()
+    ):
+        hir.parent.mkdir(parents=True, exist_ok=True)
+        p = subprocess.run(
+            [args.work / "hir", "--sysroot", sysroot, *compiler(source)[1:-1], source],
+            capture_output=True,
+            check=True,
+        )
+        hir.write_bytes(p.stdout)
+        (hir.parent / (hir.name + ".sha")).write_text(
+            hashlib.sha256(raw + hir_version).hexdigest()
+        )
+    for entry in hir.read_text().splitlines():
+        k, *v = entry.split()
+        rows[k].append([*map(int, v[:4]), *v[4:]])
+    svg = ET.fromstring(d["timeline_panel"])
+    nodes = {
+        int(i): n
+        for n in svg.iter()
+        for i in re.findall(r"(\d+):\d+-\d+:", n.get("data-rv-proofs", ""))
+    }
+    records = d["audit"]["records"]
+    groups = collections.defaultdict(list)
+    for x in records:
+        if x["id"] in nodes:
+            groups[x["node"]].append(x)
+    out = []
+    stats = collections.Counter()
+    controls_by_id = {}
+    # Hidden source and repeated diagram rows are resolved from the
+    # serialized source panel. Never use a timeline's model row as a
+    # source offset when a hidden line intervenes.
+    real_line = {}
+    panel = [
+        n
+        for n in ET.fromstring(d["code_panel"]).iter()
+        if n.get("data-rv-kind") == "code_line"
+    ]
+    source_lines = raw.decode().splitlines()
+    if len(panel) != len(source_lines):
+        normalize = lambda t: "".join(t.split("// rustviz:")[0].split())
+        shown = [
+            normalize(re.sub(r"^\s*\d+\s*", "", "".join(n.itertext()))) for n in panel
+        ]
+        original = [normalize(t) for t in source_lines]
+        for i, j, count in difflib.SequenceMatcher(
+            None, shown, original, autojunk=False
+        ).get_matching_blocks():
+            for offset in range(count):
+                real_line[int(panel[i + offset].get("data-rv-line"))] = j + offset + 1
+
+    @functools.lru_cache(None)
+    def probe(op, place, line):
+        """A real statement boundary or a wrapped tail expression with unchanged value."""
+        if not re.fullmatch(r"(?:r#)?\w+(?:\.\w+)*", place):
+            return "no-gap"
+        expr = {
+            "read": "let _ = &(" + place + ");",
+            "mut": "let _ = &mut (" + place + ");",
+            "move": "let _rv_moved = " + place + ";",
+            "assign": place + " = { fn fresh<T>() -> T { loop {} } fresh() };",
+        }[op]
+        inserts = [
+            (hi, hi)
+            for lo, hi, l, h, *_ in rows["stmt"]
+            if h == line and raw[hi - 1 : hi] in (b";", b"}")
+        ]
+        inserts += [
+            (lo + 1, lo + 1)
+            for lo, hi, l, h, *_ in rows["block"]
+            if l == line < h and raw[lo : lo + 1] == b"{"
+        ]
+        inserts += [
+            (lo, hi)
+            for key in ("tail", "arm")
+            for lo, hi, l, h, *_ in rows[key]
+            if l == line
+        ]
+        # Prefer the gap after the physical row. A nested assignment
+        # inside an if can make an earlier edit spuriously succeed.
+        physical = sum(map(len, raw.splitlines(keepends=True)[:line]))
+        candidates = (
+            [(physical, physical)]
+            if any(a <= line < b for _, _, a, b in rows["block"])
+            else []
+        )
+        for lo, hi in candidates + sorted(set(inserts), key=lambda pair: -pair[0]):
+            code = ("\n" + expr + "\n").encode()
+            if hi > lo:
+                # Evaluate an arm or tail before testing. Inserting a
+                # probe before a moved operand tests a different gap.
+                code = (
+                    b"match ("
+                    + raw[lo:hi]
+                    + b") { _rv_arm_value => {"
+                    + code
+                    + b"_rv_arm_value} }"
+                )
+            edit = raw[:lo] + code + raw[hi:]
+            digest = hashlib.sha256(b"1" + edit).hexdigest()
+            result = args.work / "probes" / digest
+            if not result.exists():
+                p = subprocess.run(compiler(source), input=edit, capture_output=True)
+                diagnostics = [
+                    json.loads(z) for z in p.stderr.splitlines() if z.startswith(b"{")
+                ]
+                codes = [
+                    (z.get("code") or {}).get("code", "syntax")
+                    for z in diagnostics
+                    if z.get("level") == "error" and z.get("spans")
+                ]
+                answer = (
+                    "ok"
+                    if p.returncode == 0
+                    else ",".join(sorted(set(codes))) or "syntax"
+                )
+                tmp = result.with_suffix("." + str(os.getpid()))
+                tmp.write_text(answer)
+                tmp.replace(result)
+            answer = result.read_text()
+            if answer == "ok" and any(l <= line <= h for _, _, l, h in rows["return"]):
+                # rustc does not run borrow checking on dead statements.
+                # Confirm dead probe code with its own unreachable lint.
+                q = subprocess.run(
+                    [*compiler(source)[:-1], "-Dunreachable-code", "-"],
+                    input=edit,
+                    capture_output=True,
+                )
+                if b'"code":"unreachable_code"' in q.stderr:
+                    stats["dead probe"] += 1
+                    return "unreachable"
+            if "E0425" in answer or "syntax" not in answer and "E0308" not in answer:
+                stats["edits"] += 1
+                stats[op] += 1
+                return answer
+        stats["no legal edit"] += 1
+        return "no-gap"
+
+    for id_, n in nodes.items():
+        x = records[id_]
+        mark = n.get("data-rv-id", "")
+        if x["mark"] != mark:
+            raise ValueError((name, mark, x["mark"]))
+        fact = x["fact"]
+        kind = fact["kind"]
+        if kind not in ("Access", "StorageEnd", "Caption", "Join") and not x.get(
+            "label"
+        ):
+            continue
+        if kind == "Caption" and "Column" not in fact["label"]:
+            continue
+        r = bodies.get(x["body"])
+        if r is None:
+            continue
+        text = x["explain"]
+        for style, key in [("text", "explain"), ("brief", "brief")]:
+            visible = n.get("data-tooltip-" + style, "")
+            if x[key] not in html.unescape(visible) and x[key] not in visible:
+                raise ValueError((name, mark, x[key], visible))
+        stats["statements"] += 1
+        line = int(n.get("data-rv-line", 0))
+        end = int(n.get("data-rv-line-end", line))
+
+        line = real_line.get(line, line)
+        end = real_line.get(end, end)
+
+        def flag(code, reason):
+            stats[code] += 1
+            out.append(
+                dict(
+                    file=name,
+                    body=x["body"],
+                    mark=mark,
+                    proof=id_,
+                    issue=code,
+                    reason=reason,
+                    text=text,
+                    brief=x["brief"],
+                )
+            )
+
+        def graph():
+            if r["body"] not in controls_by_id:
+                controls_by_id[r["body"]] = controls(r)
+            return controls_by_id[r["body"]]
+
+        if "After the loop," in text or "After the loop," in x["brief"]:
+            cue = (x.get("cue") or {}).get("LoopExit")
+            if cue:
+                # Locate the repeated leg, then a break targeting *that*
+                # loop. A return from within it never suffices.
+                repeat = cue["repeat"]
+                test = r["sites"][repeat]["callsite"]
+                target = min(
+                    (
+                        (b - a, a, b)
+                        for a, b, l, h in rows["loop"]
+                        if a <= test[0] <= test[1] <= b
+                    ),
+                    default=None,
+                )
+                if target is not None:
+                    _, lo, hi = target
+                    exits = [
+                        (a, b)
+                        for a, b, _, _, u, v, *_ in rows["exits"]
+                        if (int(u), int(v)) == (lo, hi)
+                    ]
+                    g, reach = graph()
+                    end = int(re.search(r"bb(\d+)", cue["operation"])[1])
+                    if exits and not any(
+                        end in reach(int(site.split("[")[0][2:]))
+                        and any(
+                            a <= pos["callsite"][0] <= pos["callsite"][1] <= b
+                            for a, b in exits
+                        )
+                        for site, pos in r["sites"].items()
+                    ):
+                        flag("F3", ["break cannot reach endpoint", repeat, end])
+                        continue
+                    if not exits:
+                        flag("F3", ["no break for this loop", repeat])
+                        continue
+                    stats["break checks"] += 1
+            for _, _, l, h in rows["loop"]:
+                if l <= line < h and any(
+                    l <= u <= line <= v <= h for _, _, u, v in rows["return"]
+                ):
+                    flag("F3", "return inside loop on lines %s–%s" % (l, h))
+                    break
+        if kind == "StorageEnd" and fact.get("initialized") is not None:
+            others = [
+                y
+                for y in groups[x["node"]]
+                if y["fact"]["kind"] == kind
+                and y["fact"]["place"] == fact["place"]
+                and y["fact"].get("initialized") == (not fact["initialized"])
+            ]
+            if others:
+                # Product of the normal CFG and one bit, "was this slot
+                # assigned since the last StorageDead?". Compare *all*
+                # visits to the displayed endpoint, not its chosen route.
+                v = fact["place"]["id"]["local"]
+                exit_at = re.search(r"bb(\d+)\[(\d+)\]", x["witness"])
+                endpoint = tuple(map(int, exit_at.groups()))
+                g, _ = graph()
+                effects = collections.defaultdict(list)
+                for e in r["events"]:
+                    if e.get("place") != {"local": v, "projection": []}:
+                        continue
+                    if e["k"] in ("Assignment", "CallResult", "ScopeEnd"):
+                        block, idx = e["at"]
+                        effects[block].append((idx, e["k"] != "ScopeEnd"))
+                work = [(0, r["vars"][v]["arg"])]
+                seen = set()
+                end_states = set()
+                while work:
+                    b, assigned = work.pop()
+                    if (b, assigned) in seen:
+                        continue
+                    seen.add((b, assigned))
+                    for i, value in sorted(effects[b]):
+                        if (b, i) == endpoint:
+                            end_states.add(assigned)
+                        assigned = value
+                    work.extend((t, assigned) for t in g.get(b, []))
+                if end_states != {fact["initialized"]}:
+                    flag("F2", ["different binding history", sorted(end_states)])
+                    continue
+                stats["history checks"] += 1
+            if others and (
+                not x["label"] or any(y["label"] == x["label"] for y in others)
+            ):
+                flag("F2", [x["witness"], [(y["witness"], y["label"]) for y in others]])
+        if kind not in ("Caption", "Access", "Join"):
+            continue
+        p = fact["label"]["Column"]["place"] if kind == "Caption" else fact["place"]
+        if not p or not p.get("id"):
+            continue
+        local = p["id"]["local"]
+        if local >= len(r["vars"]):
+            continue
+        var = r["vars"][local]
+        root = next(
+            (z for z in var.get("names", []) if not z["place"]["projection"]), None
+        )
+        if not root:
+            continue
+        start, stop = root["source"]["callsite"]
+        ident = root["name"]
+        binding = next(
+            (v for v in rows["binding"] if v[4] == ident and start <= v[0] < stop), None
+        )
+        place = p["name"]
+        if kind == "Caption":
+            if (
+                binding
+                and binding[5] == "mutref"
+                and place == ident
+                and re.search(r", immutable\b", text)
+            ):
+                flag("M4", binding[:6])
+            continue
+        if kind == "Join":
+            # A normal fallthrough gap can exclude the early break that
+            # reaches the distant merge. Probe the actual gap, not the join.
+            if fact.get("moved"):
+                val = probe("read", place, line)
+                # A claim expressly limited to the incoming state before a
+                # store makes no denial after it. Independently require the
+                # actual covering write on the sole normal continuation.
+                before = False
+                if "to this assignment" in text and "before assignment" in x["brief"]:
+                    g, _ = graph()
+                    cursor = int(re.search(r"bb(\d+)", x["witness"])[1])
+                    visited = set()
+                    while cursor not in visited:
+                        visited.add(cursor)
+                        writes = [
+                            ev
+                            for ev in r["events"]
+                            if ev["at"][0] == cursor
+                            and ev["k"] == "Assignment"
+                            and ev["place"]["local"] == local
+                        ]
+                        if writes:
+                            ev = min(writes, key=lambda z: z["at"])
+                            dest = ev["place"]["projection"]
+                            before = dest == p["id"]["projection"][: len(dest)]
+                            break
+                        if len(g.get(cursor, [])) != 1:
+                            break
+                        cursor = g[cursor][0]
+                    if not before:
+                        flag("F1", ["no matching store", x["witness"]])
+                if (val == "ok" and not before) or "E0425" in val:
+                    flag("F1", [val, x["witness"]])
+            continue
+        a = fact["access"]
+        tag = a if isinstance(a, str) else next(iter(a))
+        if tag in (
+            "Initialized",
+            "Read",
+            "Readable",
+            "HoldsRef",
+            "Owns",
+            "Available",
+        ) or re.search(r"\b(?:owns|holds) (?:a|an|its|the) ", text):
+            for l0, h0, l, h, lo, hi, *_ in rows["let"]:
+                if (
+                    l <= line < h
+                    and int(lo) <= start < int(hi)
+                    and not root["source"]["macros"]
+                ):
+                    flag("K1", [ident, l, h, probe("read", ident, line)])
+                    break
+        if (
+            tag == "ExclusiveLoan"
+            and any(l <= line < h for _, _, l, h in rows["closure"])
+            and "direct" in text
+        ):
+            answer = probe("read", place, line)
+            if answer == "ok":
+                flag("M2", answer)
+            if "E0425" in answer:
+                flag("K1", [ident, line, end, answer])
+        if tag == "ExclusiveLoan" and x.get("capture_loan"):
+            k, mode = x["capture_loan"]
+            ref = next(z for z in r["loans"] if z["loan"] == k)
+            site = r["sites"][loc(ref["at"])]["callsite"]
+            # The temporary assigned the borrow must be an operand of
+            # the very aggregate that overlaps the row.
+            aggregate_sites = {
+                tuple(e["at"])
+                for e in r["events"]
+                if e["k"] == "Assignment"
+                and (e.get("aggregate") or {}).get("kind") == "closure"
+                and r["sites"][loc(e["at"])]["callsite"] == site
+            }
+            moved = any(
+                e["k"] == "Move"
+                and e.get("place") == ref["store"]
+                and tuple(e["at"]) in aggregate_sites
+                for e in r["events"]
+            )
+            if (
+                not moved
+                or ref["place"] != x["exclusive"]["id"]
+                or not any(
+                    [a, b] == site and l <= line < h for a, b, l, h in rows["closure"]
+                )
+                or ("ClosureCapture" in ref["kind"]) != (mode == "Unique")
+            ):
+                flag("M2", ["capture not proved", site, mode, moved])
+            stats["capture checks"] += 1
+        if x.get("next_move"):
+            move = x["next_move"]
+            place_id = p["id"]
+            at = move[-1]
+            if not isinstance(at, str):
+                at = None
+            if at in r["sites"]:
+                g, reach = graph()
+                pred = int(re.search(r"bb(\d+)", x["witness"])[1])
+                if (
+                    int(at.split("[")[0][2:]) not in reach(pred)
+                    or r["sites"][at]["line"] != move[0]
+                    or not any(
+                        e["k"] == "Move"
+                        and loc(e["at"]) == at
+                        and e.get("place") == place_id
+                        for e in r["events"]
+                    )
+                ):
+                    flag("F4", ["upcoming move", at, move[0]])
+                stats["move line checks"] += 1
+        if tag in (
+            "Constraint",
+            "Contact",
+            "Crossing",
+            "CheckedLoan",
+            "AtBranch",
+            "Pending",
+        ):
+            loan = a[tag]
+            ref = next((z for z in r["loans"] if z["loan"] == loan["loan"]), None)
+            if not ref:
+                flag("F4", ["absent loan", loan["loan"]])
+                continue
+            if x.get("test_borrow"):
+                pt = re.fullmatch(r"Point\(Before\(bb(\d+)\[(\d+)\]\)\)", x["witness"])
+                pos = list(map(int, pt.groups())) if pt else []
+                if (
+                    not any(b["end"] == pos and b.get("switch") for b in r["blocks"])
+                    or r["sites"][loc(pos)]["line"] != line
+                ):
+                    flag("M1", ["wrong test", pos])
+                stats["test points"] += 1
+            if re.search(r"\bL\d+", text + x["brief"]):
+                issue = ref["at"][0]
+                hit = r["sites"][loc(ref["at"])]["line"]
+                points = re.findall(r"bb(\d+)\[", x["witness"].split("to:")[0])
+                if points:
+                    # Pattern-only loans can travel on FalseEdge. Require
+                    # the checked edge *and* an explicit static qualifier.
+                    if (
+                        loan.get("pattern") or loan.get("imaginary")
+                    ) and "Rust" in text:
+                        g, reach = controls(r, checked=True)
+                    else:
+                        g, reach = graph()
+                    arrival = int(points[0])
+                    stats["loan line checks"] += 1
+                    if (
+                        hit != loan["line"]
+                        or arrival in reach(0, issue)
+                        and issue not in reach(arrival)
+                        and arrival not in reach(issue)
+                    ):
+                        flag("F4", [hit, issue, arrival])
+        if tag == "Constraint":
+            if (
+                binding
+                and binding[6:]
+                and (
+                    ("change it" in text or "change it" in x["brief"])
+                    or (
+                        loan["target"]["name"].startswith(place + ".")
+                        and not loan["mutable"]
+                        and not loan["through"]
+                    )
+                )
+            ):
+                fields = [
+                    ident + "." + z
+                    for z in binding[6:]
+                    if (ident + "." + z).startswith(place + ".")
+                ]
+                results = {
+                    f: {op: probe(op, f, line) for op in ("move", "assign", "mut")}
+                    for f in [place, *fields]
+                }
+                target = loan["target"]["name"]
+                if target.startswith(place + ".") and all(
+                    "change " + target in t
+                    and "borrow " + target + " mutably" in t
+                    and ("all of " + place in t or place + " as a whole" in t)
+                    for t in (text, x["brief"])
+                ):
+                    # Only the specified field is denied. Sibling probes
+                    # are expected to succeed where the fields are disjoint.
+                    stats["field checks"] += 1
+                    if "ok" in [
+                        results.get(target, {}).get(k) for k in ("assign", "mut")
+                    ]:
+                        flag("M1", ["writable target", target, results])
+                elif target.startswith(place + ".") or any(
+                    "ok" in q.values()
+                    for f, q in results.items()
+                    if f != place and "ok" in [q["assign"], q["mut"]]
+                ):
+                    flag("M1", results)
+        if tag in ("Partial", "PartMoved"):
+            if (
+                binding
+                and place == ident
+                and ("still read " in text or "still usable" in x["brief"])
+            ):
+                fields = [ident + "." + f for f in binding[6:] if "." not in f]
+                answers = {f: probe("read", f, line) for f in fields}
+                missing = [f for f in fields if answers[f] == "ok" and f not in text]
+                if missing:
+                    flag("M3", missing)
+            indices = collections.defaultdict(set)
+            for e in r["events"]:
+                if (
+                    e["k"] != "Move"
+                    or e.get("copy_type")
+                    or e["place"]["local"] != local
+                ):
+                    continue
+                for sub in e["place"]["projection"]:
+                    if "constant_index" in sub:
+                        site = r["sites"][loc(e["at"])]["line"]
+                        if site <= line:
+                            indices[site].add(sub["constant_index"]["offset"])
+            if re.search(r"\[\d+\] (?:was )?moved out", text) and any(
+                len(v) > 1 for v in indices.values()
+            ):
+                flag("M5", {k: sorted(v) for k, v in indices.items()})
+    return name, out, stats
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("cache", type=Path, nargs="+")
+    p.add_argument("--tests", type=Path, default=Path("rustviz-plugin/tests"))
+    for opt in ("combos", "generated", "examples", "work", "output"):
+        p.add_argument("--" + opt, type=Path, required=True)
+    p.add_argument("--jobs", type=int, default=12)
+    args = p.parse_args()
+    driver_version = hashlib.sha256(
+        Path(__file__).with_name("rv3_attachment_hir.rs").read_bytes()
+    ).digest()
+    sysroot = subprocess.check_output(
+        ["rustc", "--print", "sysroot"], text=True
+    ).strip()
+    (args.work / "probes").mkdir(parents=True, exist_ok=True)
+    lib = sysroot + "/lib"
+    subprocess.run(
+        [
+            "rustc",
+            "--edition",
+            "2024",
+            Path(__file__).with_name("rv3_attachment_hir.rs"),
+            "-L",
+            lib,
+            "-C",
+            "link-args=-Wl,-rpath," + lib,
+            "-o",
+            args.work / "hir",
+        ],
+        check=True,
+    )
+    stats = collections.defaultdict(collections.Counter)
+    jobs = [
+        (f, str(f.relative_to(folder))[:-2])
+        for folder in args.cache
+        for f in sorted(folder.glob("**/*.rs.z"))
+    ]
+    with ProcessPoolExecutor(
+        args.jobs, mp_context=multiprocessing.get_context("fork")
+    ) as pool, args.output.open("w") as out:
+        for name, issues, s in pool.map(program, jobs, chunksize=4):
+            group = (
+                "book"
+                if name.startswith("book/")
+                else (
+                    "combos"
+                    if name.startswith("combos/")
+                    else (
+                        "generated"
+                        if name.startswith("generated/seed")
+                        else "examples" if name.startswith("generated/") else "other"
+                    )
+                )
+            )
+            stats[group].update(s)
+            stats[group].update(programs=1, affected=bool(issues))
+            for item in issues:
+                print(json.dumps(item, ensure_ascii=False), file=out, flush=True)
+    for suite, total in stats.items():
+        print(suite, dict(sorted(total.items())))
+    if any(z["affected"] for z in stats.values()):
+        sys.exit(1)

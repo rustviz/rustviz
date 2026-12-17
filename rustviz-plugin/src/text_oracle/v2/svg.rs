@@ -557,6 +557,10 @@ fn record(
     if let Some(e)=&p.execution.cleanup_end{row["cleanup_end"]=json!(e)}
     if let Some(e)=&p.execution.input_drop{row["input_drop"]=json!(e)}
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
+    if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
+    if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
+    if !p.execution.moved_elements.is_empty(){row["moved_elements"]=json!(p.execution.moved_elements)}
+    if p.execution.test_borrow{row["test_borrow"]=json!(true)}
     if p.execution.destructuring{row["destructuring"]=json!(true)}
     if let Some(r)=&p.execution.refill{row["refill"]=json!(r)}
     if let Some(t)=&p.execution.result_type{row["result_type"]=json!(t)}
