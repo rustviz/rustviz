@@ -354,7 +354,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                     format!("the target of the reference moved from {}", place.name)
                                 }
                                 Pass::Copy => format!(
-                                    "the target of the reference copied from {}",
+                                    "what the copy of {} points to",
                                     place.name
                                 ),
                                 _ => format!("the target of the reference from {}", place.name),
