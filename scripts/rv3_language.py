@@ -1,0 +1,1251 @@
+"""Reader for the student-facing English in a drawing.
+
+Recognize the complete predicate, including its complements. The lexicon
+is independent of the V2 fact and template catalogues. A word or an
+identifier alone isn't an assertion. The short names on call glyphs and
+headers have their own productions. Return the path clause separately
+from the action so it can be checked at the participant and row.
+"""
+from functools import lru_cache
+import re
+
+
+from rv3_words import atoms, clauses, path, pattern
+
+
+# Use full matches. Lowercasing only the first English word keeps types
+# and student identifiers intact in the matched string.
+grammar={}
+
+
+def rules(kind,*forms):
+    for form in forms:
+        grammar.setdefault(kind,[]).append(re.compile(pattern(form),re.I))
+
+
+rules("track",
+    r"The gray stretch skips code outside @arm",
+    r"This line tracks @item in @arm",
+    r"This line shows @item until @item goes out of scope",
+    r"The function has finished using @item directly",
+    r"Body of the closure (?:passed to @fn|on line \d+)",
+    r"The _ pattern binds no name",
+    r"A temporary value with no variable name",
+    r"@item, (?:an? )?(?:@perm(?: reference)?(?: parameter)?|field|parameter|reference)",
+    r"@item, @perm static",
+    r"No reassignment",
+)
+rules("state",
+    r"@item (?:initially )?holds (?:the result of @fn|a (?:u(?:8|16|32|64|128|size)|value of type @type)|@ref to a (?:string literal|slice)|an array with \d+ elements?)",
+    r"@item (?:still |now )?owns (?:its|an?) @noun(?: here)?@timing",
+    r"@item (?:still |now )?holds (?:its|an?) @noun(?: here)?@timing",
+    r"@item (?:still owns its @type|still holds a value) before the paths rejoin",
+    r"@item has no value yet",
+    r"Rust is still evaluating its initializer",
+    r"(?:The new )?@item isn’t in scope (?:yet|until its let ends)",
+    r"@item gets its value when Rust finishes constructing @item",
+    r"@item is @ref(?: to @obj)?",
+)
+rules("scope",
+    r"(?:Parameter )?@item (?:goes out of scope|leaves scope)(?: (?:when the function returns|on return(?: at @line)?|with @item))?",
+    r"(?:Execution leaves this scope|Scope ends|(?:Execution )?returns? at @line) without initializing @item",
+    r"(?:The scope for @item ends(?: here)?|End of scope for @item)",
+)
+rules("drop",
+    r"For @id, Rust (?:skips this temporary|drops (?:(?:the @ord field of|field @id of|field number \d+ in) )?this temporary)",
+    r"(?:Its )?(?:resource|value) (?:is )?dropped",
+    r"(?:The value in )?@obj (?:is )?dropped(?: here)?",
+    r"Rust drops @list(?: here)?",
+    r"Rust drops @obj(?: here)?",
+    r"(?:There is )?[Nn]othing (?:is )?left to drop",
+    r"(?:No|The) resource (?:is )?dropped",
+    r"Rust checks a drop flag and drops @obj only if it still holds a value",
+    r"@obj dropped if initialized",
+    r"Rust drops the old value in @obj before replacing it",
+    r"Old value in @obj dropped",
+)
+rules("trait",
+    r"@obj has a (?:non-)?Copy type",
+    r"(?:This (?:@type(?: value)?|tuple|array)|@item) isn’t Copy",
+    r"(?:This value’s type|The type of @item|@type) implements Copy(?:, so the copy leaves @item initialized)?",
+    r"(?:Its type is Copy|The original stays initialized)",
+)
+rules("move",
+    r"Both fields of @item’s Some part move out, so you can’t use @item as a whole",
+    r"(?:Move|Copy) from @obj(?: to @obj)?",
+    r"@obj (?:was |may have been |may have )?moved(?: out)?(?: on an earlier path)?(?:, so you can’t (?:read it here|use @obj as a whole))?",
+    r"@list (?:were |may have been )?moved out",
+    r"(?:Part of @obj may have (?:been )?moved(?: out)?|Possible partial move|Possible move of @obj)",
+    r"(?:This )?moves (?:the value in )?@obj(?: to @obj)?",
+    r"Moving @obj out means you can’t use @obj as a whole",
+    r"@obj (?:now )?(?:owns|holds) (?:an? |the )?@noun moved from @obj@timing",
+    r"The value for @item comes from moving @obj",
+    r"@item moves (?:to|into) @call",
+    r"@item(?:’s (?:resource|value))? has moved to @obj, so you can’t use @item after this(?: unless you assign it a new value)?",
+)
+rules("copy",
+    r"This copies (?:the value in )?@obj",
+    r"@item (?:gets|receives|(?:now )?holds) (?:a copy (?:of|from)|(?:an? |the )?@noun copied from) @obj@timing",
+    r"@item (?:gets|receives) a copy",
+    r"@item is copied to @obj",
+)
+rules("receive",
+    r"@item (?:receives|gets) (?:an? @noun|the value)(?: from the caller| to @obj)?@timing",
+    r"@item (?:gets|receives) (?:the (?:value|result) returned by @call|@call’s result)@timing",
+    r"The call to @call supplies this function’s return value",
+    r"@call’s result is returned",
+    r"@call receives @tag",
+    r"The closure receives a value as argument \d+",
+)
+rules("permission",
+    r"(?:(?:You )?can |)(?:read, (?:copy, )?borrow(?:, change)? or (?:move|change)|(?:read|borrow|move|change)) (?:@obj|it)(?: here)?",
+    r"You can still read @list",
+    r"@list still usable",
+    r"(?:No whole use of @obj|No read here|Unusable|No direct (?:access|use)(?: to @obj)?)",
+    r"You can’t (?:read|use|move|reassign|change|assign to|access) @obj(?: here| as a whole| directly(?: here)?)?",
+    r"You can read @obj, but can’t (?:move it, )?(?:assign to it|change it) or borrow it mutably",
+    r"(?:While|During) (?:the |an? )?@kind of @obj(?: from @line)?(?: lasts)?, you can’t (?:move @obj, )?(?:change it|assign to it) or borrow it mutably",
+    r"@obj is read-only (?:while borrowed through @list|during the immutable borrow)",
+)
+rules("borrow",
+    r"Rust borrows @obj immutably until it forms the (?:first|second) raw pointer for @call",
+    r"@obj borrowed immutably until the (?:first|second) raw pointer for @call is ready",
+    r"@obj is (?:(?:@how borrowed)|borrowed @how)(?: through @list)?",
+    r"@obj borrowed(?: for @call)? \(@perm\)",
+    r"@call (?:re)?borrows @obj @how(?: (?:as @item|for formatting))?(?: \(requires mut on @item\))?(?: until the call returns)?",
+    r"@kind of @obj(?: for @call)?",
+    r"(?:The |An? )?@kind of @obj starts here",
+    r"The immutable reference @item keeps (?:the mutable borrow of @obj active|@obj mutably borrowed)",
+    r"@item (?:receives|gets) @ref to @obj",
+)
+rules("end",
+    r"The immutable borrow of @obj(?: created for @obj)? ends as Rust (?:forms|uses @obj to form) the (?:first|second) raw pointer for @call",
+    r"The immutable borrow of @obj(?: created for @obj)? ends at the (?:first|second) raw pointer(?: from @obj)? for @call",
+    r"The immutable borrow of @obj from @line ends (?:when @call returns|on return from @call)",
+    r"(?:The )?@kind of @obj ends (?:when @call returns|on return (?:in|from) @call|after this step|here)",
+    r"(?:The )?@kind of @obj ends",
+    r"This (?:re)?borrow ends here(?: if \? fails)?",
+)
+rules("use",
+    r"The last direct use of (?:the (?:current )?reference in )?@obj forms the (?:first|second) raw pointer for @call",
+    r"Last direct use of (?:the (?:current )?reference in )?@obj for the (?:first|second) raw pointer for @call",
+    r"(?:This is the )?last direct use of (?:the (?:current )?reference in )?@obj",
+    r"This is @obj’s last direct use",
+)
+rules("diverge",r"This call panics",r"It never returns a value")
+
+rules("receive",
+    r"@item (?:now )?(?:owns|holds) (?:an? (?:new )?(?:@type|tuple|struct|array)|the @tag variant)(?: with \d+ (?:fields?|elements?)| \(\d+ (?:fields?|elements?)\))@timing",
+    r"@item (?:now )?owns the (?:new )?@type and its \d+ elements?",
+    r"@item owns a new @type",
+    r"(?:This )?call to @call produces a temporary @noun",
+    r"@call returns a temporary @noun",
+    r"@obj (?:receives|gets) @value@timing",
+    r"Store @value in @obj",
+    r"This provides @value for @obj",
+    r"@value supplies @obj",
+    r"@item shadows @item",
+    r"It’s a new @perm variable named @item, declared on line \d+",
+)
+rules("move",
+    r"(?:The value returned by|The result of) @call moves (?:to|into) @obj",
+    r"@obj gets (?:an? )?@noun from @call \(moved\)",
+    r"@obj(?:’s (?:resource|value))? (?:has )?moved(?: (?:into|to) @obj)?",
+    r"@obj (?:is )?moved from @obj",
+    r"@obj (?:moves|goes) (?:to|into) @obj",
+    r"(?:Move|Copy) (?:from )?@obj (?:to|into) @obj",
+    r"This moves (?:the value (?:in|from) )?@obj into (?:a temporary|@obj)",
+    r"The move carries @obj into @obj",r"@obj carried into @obj by move",
+)
+rules("copy",r"This test copies @obj",r"It doesn’t move it")
+rules("permission",
+    r"Unusable until reassigned",
+    r"Only some incoming paths leave it initialized, so you can’t read it",
+    r"@obj isn’t initialized on every path because of a possible move",
+    r"You can’t use @obj until you assign it a new value",
+    r"You can read @obj, but you can’t (?:move it, )?assign to it or borrow it mutably",
+    r"You can(?:’t)? (?:read and change|read|access|change|use) @obj through @obj",
+    r"During @obj’s @kind(?: from @line)?, you can’t @deny",
+    r"While the @kind of @obj(?: in @obj)?(?: from @line)? lasts, you can’t @deny",
+    r"While @obj is borrowed @how through @obj, you can’t @deny",
+    r"(?:Before|After the assignment on) @line, (?:you can still read @list|@list still usable)",
+)
+rules("borrow",
+    r"(?:The )?@kind of @obj starts here \(requires mut on @item\)",
+    r"@obj borrowed(?: for @obj)? \(@perm, requires mut on @item\)",
+    r"@kind of @obj (?:through|for) @obj(?: \(requires mut on @item\))?(?: until return)?",
+    r"@obj receives @ref to @obj \(requires mut on @item\)",
+    r"@obj receives an? @kind of @obj",
+    r"(?:The @kind of @obj|@obj’s @kind) reaches (?:this|the) test(?:, before the paths split)?",
+    r"The call takes @ref to the closure in @item",
+)
+rules("end",
+    r"(?:The )?@kind (?:of|through) @obj(?: created for @item)? ends(?: when @call returns| on return from @call| here)?",
+)
+rules("use",
+    r"(?:There are n|N)o (?:further|more) direct uses? of (?:this|the current) reference in @item",
+    r"This is the last direct use of the caller’s reference in @item",
+    r"(?:This (?:re)?borrow is the )?last direct use of (?:parameter )?@obj(?: for this (?:re)?borrow| on both paths)?",
+    r"This function finishes using @item directly by the end of either branch",
+    r"The function never uses the reference it puts in @item",
+    r"The returned reference in @item goes unused",
+)
+rules("drop",
+    r"Rust drops @obj only if it still holds a value",
+    r"Rust drops @obj here if @item is @id",
+    r"Rust runs the Box destructor for @obj here",
+    r"Rust frees the Box allocation for @obj without dropping its contents",
+    r"Box destructor for @obj runs",
+    r"Only the Box allocation for @obj is freed",
+)
+
+rules("track",
+    r"The loop (?:gets its items from this iterator|receives its iterator)",
+    r"@item is (?:a field of the value behind|reached through) the @perm reference @item",
+    r"@item(?:,| is) (?:an? )?@perm (?:variable|reference)(?: named @id)?",
+    r"@item(?:,| is) (?:an? )?reference parameter",
+    r"This temporary (?:has|holds) an? @type",
+)
+rules("state",
+    r"@item (?:now )?owns (?:@tag\(@type\)|the Vec that vec! creates|the vec! result)@timing",
+    r"@obj owns its @type (?:here, until it moves|until the move) (?:to|into) @obj on @line",
+    r"@item (?:now )?holds (?:an? )?(?:immutable reference to a )?string literal@timing",
+    r"@item (?:now )?(?:holds|owns) (?:an? )?@type with \d+ (?:elements|fields)",
+)
+rules("scope",
+    r"The scope for @obj ends",
+    r"@obj (?:goes out of scope|leaves scope) on return at @line(?: or @line)+",
+)
+rules("copy",
+    r"The assignment to @obj uses that value",
+    r"This assignment writes a new value to @obj",
+    r"@obj is a copy of @obj",
+)
+rules("move",
+    r"(?:All|Both) (?:fields|elements) moved(?: out of @obj)?",
+    r"@obj (?:were )?moved out",
+    r"Moving @obj carries the value from @obj into @obj",
+    r"The value from @obj goes to @obj with @obj",
+    r"Neither @item nor any of its fields can be used as a value",
+    r"@obj moves into a temporary for @obj",
+    r"@type isn’t Copy, so @obj(?:’s value)? moves to @obj",
+    r"@obj receives @fn’s return value, with @obj moved into @fn",
+    r"@obj gets @fn’s result \(move @obj to @fn\)",
+    r"@obj now owns the replacement @type moved from @obj@req",
+    r"@obj gets the replacement @type from @fn \(moved(?:, requires mut on @item)?\)",
+    r"@obj’s resource moved to @obj",
+    r"@obj’s (?:resource|value) has moved to @obj, so you can’t use it after this(?: unless you assign it a new value)?",
+)
+rules("receive",
+    r"(?:The )?@fn result for @obj (?:goes|moves) to @call",
+    r"Transfer of @fn’s result for @obj to @call",
+    r"@obj gets @fn’s result",
+    r"@obj gets an? (?:@perm )?reborrow of @obj",
+    r"@obj receives an? constant",
+    r"A constant goes into @obj",
+    r"@obj takes a copy of @obj",
+    r"@obj receives the value returned by @call",
+    r"@fn borrows @obj @how, as a slice@req",
+    r"\? returns @tag(?: to the caller)?",
+)
+rules("borrow",
+    r"@obj is @how borrowed here",
+    r"@obj (?:re)?borrowed",
+    r"@call (?:re)?borrows @obj @how for @obj",
+    r"@call compares @obj by immutable reference on the (?:left|right)",
+    r"The guard’s @kind of @obj for @item prevents reassignment",
+    r"The guard borrows @obj @how for @item, preventing reassignment",
+    r"@obj borrowed for @obj \(@perm\)",
+    r"(?:An? )?@kind from @line",
+    r"@obj (?:stays|is) borrowed through @item’s last direct use",
+    r"Rust keeps @obj borrowed through the last direct use of @item",
+    r"(?:The )?@kind of @obj continues through @item",
+)
+rules("reserve",
+    r"The call needs a mutable reference to @obj@req",
+    r"The call needs mutable access to @obj@req",
+    r"The slice needs (?:a mutable borrow of|mutable access to) @obj@req",
+)
+rules("end",
+    r"The checker stops tracking a possible @kind of @obj(?: created for @item)? here",
+    r"A possible @kind of @obj(?: created for @item)? ends",
+    r"(?:The )?@kind of @obj(?: (?:created|used) for @item)? ends(?: here| on return in @call| when @call returns)?(?: on both paths)?",
+    r"The @kind of @obj ends for @id and continues for @id",
+    r"The @kind of @obj ends when the comparison @item [=<>!]+ @item finishes",
+)
+rules("permission",
+    r"Only some incoming paths leave @obj fully initialized, so you can’t use it as a whole",
+    r"@obj isn’t initialized on every path",
+    r"(?:No value left to read|No whole use|Read-only here|Direct access blocked|Allocation still owned)",
+    r"@obj may have no value(?: here)?",
+    r"You can’t use @obj after this",
+    r"You can’t read @obj, but it still owns its allocation",
+    r"During @line’s @kind of @obj, you can’t @deny",
+    r"While the @kind lasts, you can’t (?:access|change) the borrowed value through @item",
+)
+rules("use",
+    r"No further direct use of (?:the reference parameter )?@item(?: (?:is needed|once this reborrow ends))?",
+    r"Indirect uses count separately",
+    r"By the end of this reborrow, the function has finished using parameter @item directly",
+)
+rules("lifetime",
+    r"In @fn’s signature, (?:the receiver|@id) \(from @obj\) shares a lifetime with the return type",
+    r"@fn ties (?:the receiver|@id) \(from @obj\) to its result by lifetime",
+)
+rules("drop",
+    r"(?:This write runs n|N)o destructor for @obj",r"No destructor runs for @obj here",r"No drop of @obj",
+    r"Rust drops (?:the remaining )?initialized parts of @obj separately",
+    r"Initialized parts of @obj dropped",
+    r"Rust checks the variant of @obj to decide what to drop",
+    r"The variant of @obj determines what is dropped",
+    r"No @type left to drop",
+    r"Rust checks a drop flag before dropping @obj",
+    r"@obj dropped if its flag is set",
+    r"Any @type it held was moved out, so nothing is dropped",
+)
+
+rules("permission",
+    r"At the @fn call, the @kind of @obj blocks direct access until it ends",
+    r"No access through @obj",
+    r"You can’t read it until it has a value",
+    r"You can’t (?:move it, )?change it or borrow it mutably until that borrow ends",
+)
+rules("borrow",
+    r"@kind of @obj at the @fn call",
+    r"This call borrows @obj @how@req",
+    r"Rust uses a temporary @perm reference to access @obj",
+    r"Temporary @perm reference for @obj",
+)
+rules("track", r"Gray lines skip code outside @arm")
+rules("capture",r"(?:The closure in )?@obj captures @ref to @obj")
+rules("state",
+    r"@obj (?:now holds|gets) a copy from the iterator’s next item",
+    r"@obj now holds @ref received from @fn’s result",
+    r"@obj gets @ref from @fn \(received\)",
+    r"@obj (?:now )?holds a struct of type @type (?:with \d+ fields?|\(\d+ fields?\))",
+    r"The loop holds (?:this iterator between iterations|its iterator here)",
+)
+rules("move",
+    r"Move @obj for @obj",
+    r"Move from @fn’s result for @item to @fn",
+    r"The (?:replacement @type|value) returned by @fn moves to @obj",
+    r"Move from @fn’s result to @obj as a replacement",
+    r"Contents were moved out of @obj",
+    r"It doesn’t move @obj",
+)
+rules("use",
+    r"Borrowing the reference slot is the last direct use of parameter @obj",
+    r"(?:This function returns without using the caller’s reference in @obj|Leave @obj unused)",
+    r"This test reads @obj by copying it",
+)
+rules("store",r"@obj is written here")
+rules("return",
+    r"(?:The return value gets|This function returns) @ref by reborrowing (?:&(?:mut )?)?@obj",
+    r"The function returns a @perm reborrow of (?:&(?:mut )?)?@obj",
+)
+rules("drop",
+    r"Rust forbids calling Drop::drop directly",
+    r"Rust drops @obj (?:only )?if its drop flag is set",
+    r"Rust drops @obj here if @item is @tag",
+)
+
+rules("state",
+    r"The hidden @obj still holds a value",
+    r"@item (?:now )?owns the replacement @noun@req",
+    r"(?:@item|This iterator) (?:now )?owns (?:its|an?) (?:new )?@noun(?: again after the move)?@req",
+    r"@item (?:now )?holds the @noun that @fn creates@timing",
+    r"@item owns the @fn result@timing",r"This temporary holds @fn’s result",
+    r"@obj (?:now holds|gets) the @perm reference (?:moved|copied) from the iterator’s next item",
+)
+rules("borrow",
+    r"Either @fn or @fn borrows @obj @how",
+    r"@kind of @obj for @fn or @fn",
+    r"@obj is borrowed \(@perm\)",
+    r"@obj (?:re)?borrowed in @item",
+    r"@line’s @kind of @obj (?:can reach here|may still count)",
+    r"(?:This stores @ref to @obj in @obj|Borrow of @obj for @obj)",
+    r"(?:The )?@call (?:re)?borrows (?:&(?:mut )?)?@obj @how for @item",
+)
+rules("end",
+    r"(?:The )?@kind of @obj(?: for (?:@item|formatting))? ends (?:when the (?:method|call in @fn) returns|on method return|on return in @fn)",
+    r"The @kind of @obj ends with (?:the reference stored in )?@item unused",
+    r"The @kind of @obj ends when the comparison is (?:true|false) and continues when the comparison is (?:true|false)",
+    r"The @kind of @obj \((?:the value in )?@obj\) ends(?: here)?",
+    r"The @kind (?:of|through) @obj ends (?:when the comparison @item [!=<>]+ @item finishes|after the comparison @item [!=<>]+ @item)",
+)
+rules("shadow",r"This let creates @item, a new binding that shadows @item",r"@item is a new binding")
+rules("track",r"The temporary iterator used by the loop",r"@item stays on the diagram past the last direct use of @item")
+rules("use",
+    r"This function needs no more direct uses of the reference originally passed as @item",
+    r"No more direct uses of the incoming reference in @item",
+    r"The function won’t use @item directly after either branch",
+)
+rules("drop",
+    r"Rust checks which parts of @obj still need dropping",
+    r"Only initialized parts of @obj are dropped",
+)
+rules("move",
+    r"Contents may have been moved out of @obj",
+    r"Move from @obj to the (?:for loop|(?:closure|FnOnce) call)",
+    r"Move from the iterator item to @obj",
+    r"Old location empty",
+    r"Moving the whole value carries the result of @call into @obj",
+    r"The result of @call goes to @obj with the whole value",
+    r"The result of @fn moves to (?:argument \d+ of @fn|the for loop)",
+    r"Move from @fn’s result to argument \d+ of @fn",
+    r"The value extracted by \? moves to @obj, leaving its old location empty",
+    r"@obj receives ownership of the payload from @call’s result",
+    r"@fn takes ownership of @fn’s result for @obj",
+)
+rules("permission",
+    r"You can read or copy @obj, but (?:you )?can’t assign to it or borrow it mutably",
+    r"(?:While it lasts, |During it, |Until then )?[Yy]ou can’t (?:move it, )?change it or borrow it mutably(?: during @line’s @kind)?",
+    r"While the @kind (?:in @item |from @line |in @item from @line )lasts, you can’t @deny",
+    r"While the @kind in @item(?: from @line)? lasts, you can’t access the borrowed value through @obj",
+    r"No (?:access|writes) through @obj while it lasts",
+    r"You can’t use @obj (?:directly during the borrow|until this assignment gives it a new value|as a whole here)",
+    r"No direct access during the borrow",r"Unusable until this assignment restores it",
+    r"You can read through @obj, but (?:you )?can’t (?:change @obj through it|write through it)",
+    r"No use of @obj as a whole",r"A possible move of @obj prevents reading @obj",
+)
+rules("lifetime",
+    r"The reborrow’s lifetime continues",
+    r"In @fn’s signature, @item shares a lifetime with the return type",
+    r"@fn ties @item to its result by lifetime",
+)
+rules("receive",
+    r"@obj receives the @perm reference returned by @fn@timing",
+    r"@fn supplies the @type for @obj",
+    r"@item receives @fn’s return value, with @obj moved into @obj",
+    r"@item gets @fn’s result \(move @obj to @obj\)",
+    r"(?:This converts|Convert) the result of @fn to @type for @item",
+    r"@obj receives field @id of the result of @fn",
+    r"(?:Store field @id of|This assignment moves field @id of) the result of @fn (?:in|to) @item",
+    r"This supplies the value moved from @obj for @obj before the let finishes",
+    r"The value moved from @obj prepared for @obj",
+)
+rules("capture",
+    r"The closure borrows @obj @how and is passed to @call@req",
+    r"@call receives a closure that borrows @obj @how@req",
+)
+rules("return",
+    r"The function returns an? @perm reborrow",
+    r"This function takes @ref to @obj and returns an? @perm reborrow",
+)
+rules("copy",
+    r"The \? operator receives a copy of @obj", r"Pass a copy of @obj to the \? operator",
+    r"@item gets a copy of @item",
+)
+rules("write",r"This writes a new value to @obj through @obj",r"@obj is updated through @obj")
+
+rules("borrow",
+    r'The (?:comparison with "[^"\n]*", if reached,|test against "[^"\n]*") reborrows @call’s result',
+    r"(?:@obj (?:now holds|gets)|This gives @obj) @ref (?:into|to) @obj@timing",
+    r"@obj (?:now holds|gets) an? @perm reborrow through @item",
+    r"@obj is borrowed through @item",
+    r"The call takes @ref to the closure in @item@req",
+    r"@item borrowed for the call \(@perm, requires mut on @item\)",
+    r"Rust accounts for @line’s @kind of @obj",
+    r"(?:Rust reborrows @obj @how for|@kind of @obj for) the conversion",
+    r"The (?:left|right) operand reborrows it",
+    r"This stores @ref to @obj from index \d+ onward in @obj",
+    r"Borrow of @obj from index \d+ onward for @obj",
+)
+rules("return",
+    r"\? returns an error to the caller",
+    r"@obj gets @ref by reborrowing @fn’s result",
+    r"Rust calls @fn on @obj and gets @ref to @type",
+    r"@fn on @obj returns @ref to @type",
+    r"The caller receives ownership of @obj on return",r"Give the caller ownership of @obj",
+)
+rules("move",
+    r"The @noun returned by @fn moves to @obj, reinitializing it",
+    r"@obj is initialized again with a move from @obj",
+    r"@obj (?:now holds|gets) (?:a |the )?@noun moved from (?:the iterator’s next item|@obj)",
+    r"@obj owns a @type from @call again after the move@req",
+    r"@obj gets a new @type from @call@req",
+    r"The value extracted by \? moves, leaving its old location empty",
+    r"Moving the whole value carries @value into @obj",
+    r"@value goes to @obj with the whole value",
+    r"Any @type in @item was moved out",
+)
+rules("receive",
+    r"This provides the success value from \? for @obj",
+    r"The success value from \? supplies @obj",
+    r"@obj (?:now )?(?:holds|owns) the @tag variant with \d+ fields? from constants",
+    r"(?:The \? operator receives @value|Pass @value to the \? operator)",
+    r"@item (?:now )?(?:owns|holds) an? @noun with @item (?:set by|from) the @fn expression",
+    r"(?:The result of @call goes|Transfer of @call’s result) to the \? operator",
+    r"@obj receives the value from @obj",r"Store the value from @obj in @obj",
+)
+rules("end",
+    r"The @kind of @obj used for @obj ends (?:when @call returns|on return from @call)",
+    r"The @kind of @obj from @line ends on this branch",
+    r"@line’s @kind of @obj ends here",
+    r"The @kind through @item ends (?:on return in @fn|when the call in @fn returns)",
+)
+rules("copy",r"Copy from the iterator item to @obj")
+rules("use",
+    r"The function returns without using the (?:incoming )?reference in @item",
+    r"(?:This function needs no further direct use|No more direct uses) of @item or @item",
+)
+rules("drop",
+    r"Rust drops the old element of @item before storing the new one",
+    r"Drop the old element of @item before replacing it",
+    r"Rust drops the initialized fields of @obj separately",r"Initialized fields of @obj dropped",
+    r"@obj’s resource is dropped when the function returns",r"@obj dropped on return",
+    r"For @tag, Rust drops the payload only if its flag is set",
+    r"@obj (?:is )?dropped during (?:unwind )?cleanup",
+    r"There’s nothing left in @obj to drop",
+    r"@obj has no @noun left to drop",
+)
+rules("diverge",r"The other branch diverges(?: and cannot reach this borrow)?")
+rules("permission",
+    r"While @obj is borrowed @how, you can’t @deny",
+    r"You can’t read it until it’s definitely initialized again",r"No read until it has a value again",
+)
+rules("lifetime",
+    r"In @fn’s signature, both parameters \(from @list\) share a lifetime with the return type",
+    r"@fn ties both inputs \(from @list\) to its result by lifetime",
+)
+
+rules("move",
+    r"The @fn result for @obj (?:moves|goes|is copied) to @target",
+    r"(?:Move from|Copy from|Transfer of) @fn’s result for @obj to @target",
+    r"(?:The result of @fn moves|Move from @fn’s result) to the \? operator",
+    r"Moving the whole value carries @piece into @obj",
+    r"@piece goes to @obj with the whole value",
+    r"Move from @obj to the closure passed to @fn",
+    r"Rust moves @obj",
+)
+rules("receive",
+    r"@fn receives @tag \{ … \}",
+    r"@fn receives @tag(?: \{ … \})? as argument \d+",
+    r"This prepares the result of @fn in a temporary",
+    r"The result of @fn prepared in a temporary for @obj",
+    r"The caller passes an? @noun as parameter \d+",
+    r"Parameter \d+ receives an? @noun",
+    r"@obj receives @fn’s @perm reference, with @obj (?:moved into|passed to|copied into) @target",
+    r"@obj gets @fn’s result \((?:pass|copy) @obj to @target\)",
+    r"This temporary receives the value returned by @fn for @fn to borrow @how",
+    r"@type implements Copy, so the copy leaves @obj initialized",
+)
+rules("permission",
+    r"During @line’s @kind(?: through @obj)?, you can’t (?:change|access) the same value through the original (?:reference|@item)",
+    r"Until then you can’t use it directly",
+    r"You can’t reassign @obj during the guard",
+    r"@line needs (?:to borrow @obj mutably|mutable access to @obj)",
+    r"You can’t (?:move it, )?change it or borrow it mutably here",
+    r"As this branch starts, @line’s @kind of @obj means you can’t (?:move it, )?change it or borrow it mutably",
+    r"You can read parameter \d+ through @obj",
+)
+rules("borrow",
+    r"@kind of @obj for @call@req until return",
+    r"Rust takes @ref to @obj for this loop’s iterator",
+    r"Iteration borrows @obj \(@perm\)",
+    r"The @fn call takes @ref to @obj", r"@obj borrowed for the @fn call \(@perm\)",
+    r"Rust takes @ref to @obj and passes an? @kind to @target",
+    r"@obj borrowed \(@perm\), then reborrowed for @target \(@perm\)",
+    r"The reference in @obj points to the result of @fn in a temporary",
+    r"@item refers to the result of @fn in a temporary",
+    r"@target receives an? @kind of @fn’s result for @obj",
+    r"@kind of @fn’s result for @obj for @target",
+    r"@obj (?:gets|holds) @ref to (?:the value in @item’s @tag variant|the next element of @obj)",
+    r"@obj starts this branch borrowed",
+    r"@fn borrows @obj @how and copies (?:its value for )?the @side operand",
+    r"@fn uses @ref to @fn’s result for formatting",
+    r"Format through @ref to @fn’s result in @fn",
+    r"The guard borrows @obj immutably",r"The guard’s immutable borrow prevents reassigning @obj",
+    r"@fn borrows @fn’s temporary result @how",
+    r"Rust borrows (?:this|the) guard @how",
+    r"@fn borrows this temporary immutably until the call returns",
+    r"@fn borrows it immutably for the call",
+    r"@fn borrows this temporary mutably until the call returns",
+    r"next borrows (?:the @item|@fn’s) iterator mutably until it returns",
+    r"The borrow starts with @fn and ends when @fn returns",
+    r"It lasts for the @fn call",
+    r"@fn borrows @fn’s result immutably for the call",
+    r"@fn receives @ref to this temporary",
+    r"@fn borrows it mutably for the call",
+    r"@fn borrows it @how until assert_(?:eq|ne)! succeeds",
+    r"This borrow ends when assert_(?:eq|ne)! succeeds",
+    r"@obj is @ref to parameter \d+",
+)
+rules("end",
+    r"(?:That|This) (?:re)?borrow ends when @call returns",
+    r"The @kind of @obj used for @target ends on return in @fn",
+    r"The @kind (?:created|made) for @item ends (?:when @call returns|on return (?:in|from) @call)",
+    r"The @kind of @obj for @item ends(?: here)?",
+    r"Rust stops tracking this loan through @obj when it goes out of scope",
+    r"Loan tracking through @obj ends",
+    r"The inferred lifetime of @line’s @kind through @obj ends here",
+    r"The @kind of @obj and its @kind end(?: here)?",
+    r"The @kind of @obj ends (?:when Rust drops the @type guard|at the @type drop)",
+)
+rules("lifetime",
+    r"In @fn’s signature, the receiver shares a lifetime with the return type",
+    r"@fn ties the receiver to its result by lifetime",
+)
+rules("write",r"This assignment writes a new @perm reference to @obj")
+rules("drop",
+    r"The @tag variant of @obj has nothing left to drop",r"Nothing to drop in @obj’s @tag variant",
+    r"Rust checks @obj’s variant",
+    r"Rust drops the temporary @type guard here",r"The @type guard is dropped",
+    r"Rust skips @obj and drops the remaining initialized fields",r"Initialized fields dropped, skipping @obj",
+    r"(?:The )?remaining fields of @obj (?:are )?dropped",
+    r"The value in parameter \d+ is dropped here",
+    r"Inside @call, Rust drops parameter \d+ here",
+)
+rules("use",
+    r"This function returns without using the caller’s reference in parameter \d+",
+    r"Leave parameter \d+ unused",
+)
+rules("state",
+    r"Every path that repeats the loop leaves @obj initialized for the next iteration",
+    r"@obj is initialized going into the next iteration",
+)
+rules("return",
+    r"The caller receives a copy of @obj on return",r"Give the caller a copy of @obj",
+    r"The caller gets the @id, computed with a copy of @obj",
+    r"The return value is the @id using a copy of @obj",
+)
+
+rules("borrow",
+    r"Rust keeps @list borrowed through the last direct use of @item",
+    r"@list stay borrowed through @item’s last direct use",
+    r"This provides @ref to @obj for the @fn message",r"@ref to @obj supplies the @fn message",
+    r"(?:Rust borrows|Borrow) @obj @how for a reborrow into the @fn message",
+    r"@fn borrows @obj @how and reborrows it for the @side operand of the comparison",
+    r"The @side input to the @fn comparison receives an? @perm reborrow of @obj",
+    r"The @side input gets an? @perm reborrow of @obj",
+    r"Rust reborrows @obj through the temporary @perm reference",
+    r"The temporary reborrows @obj @how",
+    r"Rust (?:re)?borrows @obj @how to dereference it",
+    r"@fn (?:re)?borrows @fn’s result for @obj @how",
+    r"Rust checks @line’s @kind of @obj even here",
+    r"Rust still counts @line’s @kind of @obj",
+    r"@fn (?:re)?borrows (?:\*?@item\(\)|the value behind @obj) @how(?: until the call returns)?",
+    r"@kind of (?:\*?@item\(\)|the value behind @obj) for @fn(?: until return)?",
+    r"(?:Rust moves the success value of \? and reborrows|Move the success value of \? and reborrow) through it @how for @target",
+    r"(?:This function returns|Return) @ref into @obj",
+)
+rules("end",
+    r"The lifetime Rust inferred for the @kind through @item on @line ends here",
+    r"That borrow ends after the write",
+    r"Reassigning @item ends tracking of this loan through the old reference",
+    r"Tracking through the old @item ends",
+    r"The @kind of @obj and its @kind end (?:when @call returns|on return from @call)",
+    r"Its lifetime continues",
+    r"The @kind of @obj ends when @test and continues when @test",
+    r"The @kind created for @item ends here",
+)
+rules("receive",
+    r"The caller passes an? @noun as argument \d+",
+    r"@item receives @fn’s return value, with another @fn result moved into @fn",
+    r"@item gets @fn’s result \(move another @fn result to @fn\)",
+    r"@obj receives the success value from \?",r"Store the success value from \? in @obj",
+    r"@item receives the value returned by @call, called with a closure that captures nothing",
+    r"@item gets the result of calling @call with a noncapturing closure",
+)
+rules("move",
+    r"This restores @obj with the value moved out of it",
+    r"The original value moves back into @obj",
+    r"The (?:new|inner) @type moves into @tag, which (?:is passed to|moves into the outer) @fn",
+    r"(?:This moves @obj|@obj moved) out for reuse in the assignment",
+    r"This moves @obj to @obj",
+    r"Moving the whole value puts the original value back in @obj",
+    r"The original value returns to @obj with the whole value",
+    r"Its value goes to @obj",
+)
+rules("state",r"@obj (?:now holds the assigned value|gets its value)",r"@obj now points to @obj")
+rules("copy",
+    r"This copies @obj to the return value",
+    r"@item gets a copy of the pair’s @ord field",r"Copy the pair’s @ord field into @item",
+    r"This prepares a copy of @obj for @obj before binding",r"@obj gets a copy of @obj at binding",
+)
+rules("drop",
+    r"Parameter \d+ dropped",r"There’s no @tag field \d+ left to drop in @obj",
+    r"@obj is @tag here, so there’s no payload to drop",
+)
+rules("write",
+    r"This assignment changes @obj and requires mut on @item",
+    r"Update @obj@req",r"Writing through @obj makes @obj point to @obj",
+    r"(?:This assignment changes|Write to) an element of @obj",
+)
+rules("use",
+    r"The function needs no further direct use of the reference originally passed as @item",
+    r"Last direct use of the incoming reference in @item",
+    r"@item\(\) can read @obj because @fn borrows @obj mutably only when called",
+    r"@item\(\) reads @obj before @fn borrows it mutably",
+)
+rules("return",
+    r"This function returns the @type that @fn builds",r"The formatted @type is returned",
+    r"This returns the @id, computed using a copy of @obj",
+    r"The function returns the @id using a copy of @obj",
+)
+rules("permission",
+    r"You can’t change it then",r"You can’t (?:change|use|access) @obj through @obj while that borrow lasts",
+    r"While it lasts, you can’t use it directly",
+    r"You can’t (?:move it, )?change it or borrow it mutably during it",
+    r"While it counts, you can’t (?:move it, )?change it or borrow it mutably",
+    r"You can’t use it directly during @line’s @kind",
+    r"While @line’s @kind of @obj lasts, you can’t (?:(?:move it, )?(?:assign to it|change it) or borrow it mutably|use it directly)",
+    r"During @obj’s @kind, you can’t @deny",
+)
+
+rules("state",
+    r"@obj (?:now )?holds an? (?:@noun|unit value|value of type impl Fn\(\) -> @type)(?: here)?@timing",
+    r"@obj is @how borrowed (?:as this branch starts|on entry to this branch)",
+    r"(?:The reference in @obj points|@obj refers) to the value moved from @obj in a temporary",
+    r"@obj (?:now )?holds an array with \d+ elements from constants@timing",
+    r"Only some paths bring an initialized @obj to this assignment",
+    r"@obj may be uninitialized before assignment",
+    r"Parameter \d+ is @ref",
+)
+rules("move",
+    r"Move the success value of \? and reborrow it @how for @fn",
+    r"Move @obj for a possible assignment to @obj",
+    r"Any @type was moved out",
+    r"Move from @obj to the closure passed to @fn, which requires a 'static closure",
+    r"Moving the whole value carries @obj into @obj",
+    r"@obj goes to @obj with the whole value",
+    r"Rust checks the move of @obj on @line even though it never runs",
+    r"The move on @line never runs, but still blocks reading @obj after the join",
+)
+rules("permission",
+    r"As this branch starts, @line’s @kind of @obj means you can’t @deny",
+    r"You can’t (?:use @obj until reassignment|read @obj after the join)",
+    r"The closure has unique access through @obj", r"Unique closure access through @obj",
+    r"During part of @obj’s @kind from @line, you can’t @deny",
+    r"You can’t move @obj or assign to it inside the guard",
+    r"The guard’s @kind prevents moving or reassigning @obj",
+)
+rules("reserve",
+    r"@call can read @obj because @fn borrows @obj mutably only when called@req",
+    r"@call reads @obj before @fn borrows it mutably@req",
+    r"Mutable borrow of @obj for @call@req",
+    r"The mutable borrow of @obj takes effect as the reference enters the new value",
+    r"Mutable borrow of @obj during construction",
+    r"The new value needs a mutable (?:reference to|borrow of) @obj@req",
+    r"Rust borrows @obj mutably as the reference enters the new value@req",
+)
+rules("receive",
+    r"@obj receives @obj@timing",
+    r"@obj receives @ref as argument \d+",
+    r"@obj receives @ref to field \d+ behind argument \d+",
+    r"@obj receives @fn’s return value, with @fn’s result (?:moved|copied) into @obj@timing",
+    r"@obj gets @fn’s result \((?:move|copy) @fn’s result to @obj\)@timing",
+    r"This prepares (?:@ref to @obj|@value) (?:for @obj(?: if the assignment is reached)?|in a temporary)",
+    r"(?:@ref to @obj|@value) prepared for (?:a possible assignment to )?@obj",
+    r"This passes the prepared success value to @obj",r"The success value goes to @obj",
+    r"This provides @obj for the return value",r"@obj supplies the return value",
+)
+rules("borrow",
+    r"Rust takes @ref to @obj and makes an? @perm reborrow for the conversion",
+    r"The guard borrows the value matched by @obj @how",
+    r"This prepares @obj to reborrow for @obj", r"Reborrow through @obj for @obj",
+    r"@fn reborrows @obj @how",r"@perm reborrow of @obj for @fn",
+    r"Rust takes @ref to @obj for this loop’s iterator@req",
+    r"Iteration borrows @obj \(@perm(?:, requires mut on @item)?\)",
+    r"@fn’s @side operand borrows @obj @how for comparison",
+    r"The closure takes a unique borrow of @obj", r"The closure borrows @obj uniquely",
+    r"(?:Rust borrows|Borrow) @obj @how for a reborrow into @obj",
+    r"@obj borrowed for @obj \(@perm\)",
+)
+rules("use",
+    r"The closure never uses this reference",
+    r"No more direct uses of the incoming @obj",
+    r"Past this pattern, there are no further direct uses of the current reference in @obj",
+    r"No further direct use of the current @obj past this pattern",
+)
+rules("end",
+    r"Where present, the @kind of @obj ends here",
+    r"The @kind of @obj ends where present",
+    r"The @kind through @obj ends(?: here)? on both paths",
+    r"This reborrow through @obj ends(?: here, with no further direct use of the incoming reference in @obj)?",
+    r"The @kind of @obj and its @kind end on return in @fn",
+)
+rules("drop",
+    r"Rust checks a drop flag to drop only the initialized parts of @obj",
+    r"Only initialized parts of @obj dropped",
+    r"Rust drops the captured @obj as part of the closure",
+    r"The captured @obj dropped with the closure",
+)
+rules("copy",
+    r"Copy the success value for @fn",
+    r"@item uses a copy of @item",r"Copy of @item for @item",
+)
+rules("write",
+    r"The FnMut closure writes to @obj through its captured mutable reference",
+    r"@obj is written through the FnMut closure’s mutable capture",
+    r"This writes through @obj, a mutable reference yielded by the loop over @obj",
+    r"The loop over @obj writes through @obj",
+    r"This writes through the mutable RefCell borrow obtained via @obj",
+    r"The write uses the RefMut obtained via @obj",
+)
+
+rules("reserve",
+    r"@item\(\) can read @obj because @fn borrows @obj mutably only when called@req",
+    r"@item\(\) reads @obj before @fn borrows it mutably@req",
+    r"@fn needs to borrow @obj mutably",
+    r"@fn on @line needs to borrow @obj mutably",
+    r"@fn uses the (?:mutable reference prepared earlier|earlier mutable reference) from @obj",
+    r"The mutable borrow of @obj takes effect as Rust forms a slice reference for @call",
+    r"Mutable borrow of @obj for the slice passed to @call",
+)
+rules("receive",
+    r"Store @obj in @obj@timing",
+    r"Pass @obj to (?:the iterable|@obj)",
+    r"This provides @obj for @obj@timing",r"@obj supplies @obj@timing",
+    r"The value for @obj comes from moving @obj",
+    r"@obj holds a struct of type @type (?:with \d+ fields?|\(\d+ fields?\))@timing",
+    r"@obj now holds a @noun received from @fn’s result",
+    r"@obj gets a @noun from @fn \(received\)",
+)
+rules("end",
+    r"The (?:unique|@perm) (?:re)?borrow of @obj(?: \((?:the value in )?@obj\))?(?: for @obj)? ends(?: when @call returns| on return(?: from @call)?| here)?(?: if present)?",
+    r"It ends when @call returns",
+    r"The borrow checker stops tracking a possible @perm borrow of @obj from another path",
+    r"Tracking ends for the other path’s possible @perm borrow of @obj",
+)
+rules("borrow",
+    r"@item @how borrows the value in @item’s @tag variant",
+    r"(?:This makes @item point to|Point @item at) @obj in the temporary",
+    r"(?:This prepares a copy of @obj to reborrow|Reborrow through a copy of @obj) for @obj",
+    r"(?:@perm )?(?:re)?borrow of @obj for @obj",
+    r"The @side side of @fn (?:uses an? @perm reborrow of|reborrows) @obj",
+    r"@fn needs to borrow @obj mutably",
+    r"Pass an? @perm reference to @obj to the receiver in @fn",
+)
+rules("copy",r"A copy of @obj prepared in a temporary for @obj",
+    r"This copies @obj to @obj",r"Copy from @obj to the closure call")
+rules("last",
+    r"The copy passed to @fn is the last direct use of @obj",
+    r"Last direct use of (?:@obj(?: for @fn)?|the incoming reference)",
+    r"This function stops using parameter @item directly by the end of this borrow",
+    r"No more direct uses of @item after this borrow",r"No such use when @test",
+)
+rules("scope",r"Argument \d+ (?:leaves scope|goes out of scope)")
+rules("drop",r"Rust drops @obj here because @obj is @tag",r"Parameter \d+ dropped inside @fn",
+    r"Rust skips @obj because it holds no value",
+    r"Rust checks a drop flag before running the Box destructor for @obj",
+    r"The Box in @obj is dropped if its flag is set",
+)
+rules("move",r"Move (?:the @ord field|element \d+) of argument \d+ into @item",
+    r"It moves into @obj",
+    r"Each @type moves into the array",
+    r"The array moves to into_iter",
+    r"This assignment moves @obj to @obj", r"@obj moved, no read here",
+    r"This @type value isn’t Copy, so @item(?:’s value)? moves to @obj",
+)
+rules("write",r"(?:This writes|Write) through (?:the )?(?:@perm reference|raw pointer) @obj",
+    r"This assignment writes a new value to @obj",r"@obj is written here")
+rules("return",
+    r"(?:This function returns|The caller receives) an? @perm reborrow through @obj",
+    r"The caller gets the @id inside @tag, computed with a copy of @obj",
+    r"The return value is the @id inside @tag using a copy of @obj",
+    r"The new @type is returned", r"\? (?:produces the return value and exits|returns) early",
+)
+rules("permission",r"During it, you can’t use it directly",
+    r"While the @perm borrow of part of @obj in @item lasts, you can’t use @obj as a whole")
+rules("cast",r"(?:This converts|Convert) @obj to a boxed trait object for @obj")
+
+rules("return",
+    r"(?:The function|This) returns an? @perm reference to (?:the static )?@obj",
+)
+rules("move",
+    r"@obj move[sd] into [+\-*/%&|^<>]+",
+    r"@obj (?:can|may) move on @line",r"@line’s move of @obj never runs but still counts",
+    r"Partial move",r"Move from @obj(?: to @obj)?",
+    r"@item’s reference moves",r"Move @item’s reference for @obj",
+    r"(?:The move carries the value|The value) from @obj (?:moves )?into @obj before binding",
+    r"@item moves into @item as @tag\(@item\) when @test, and as @tag\(@item\) otherwise",
+    r"You can’t use @item after either move",
+)
+rules("receive",
+    r"@obj gets ownership of @obj@timing",
+    r"@obj gets (?:@ref|the value from @obj)@timing",
+    r"@obj gets a constant at binding",r"This prepares a constant for @obj before binding",
+    r"(?:This stores|Store) @ref to @obj in @obj",
+    r"@item now points to the same value",
+    r"@item receives @ref to @obj",
+    r"@obj gets @ref by reborrowing the result of indexing @obj",
+)
+rules("last",
+    r"The arm taken when @test uses @obj directly, while the other arm skips that use",
+    r"Direct use of @obj when @test",
+)
+rules("write", r"The write uses @item from @fn on @obj")
+rules("permission",
+    r"During @line’s @perm borrow, you can’t (?:change|use|borrow) the same value through the original @obj",
+    r"You can’t use @obj as a whole until @obj is definitely initialized again",
+    r"Reading all of @obj requires reinitializing @obj",
+    r"You can’t use @obj directly until that borrow ends",
+    r"You can read and change @obj through @obj here",r"Read or change @obj through @obj",
+    r"You can’t assign to @obj inside the guard",r"No assignment to @obj",
+    r"During @line’s @perm borrow of @obj from the previous iteration, you can’t move it, change it or borrow it mutably",
+)
+rules("shadow",r"A new binding can have a different type")
+rules("copy",
+    r"@obj (?:now holds|gets) a copy of the value selected by indexing @obj",
+    r"@obj gets a copy (?:from|by) indexing @obj",
+    r"Copy field \d+ behind argument \d+ into @obj",
+    r"(?:Copy from|This copies the value in) @obj(?: to @obj)?",
+    r"@obj now holds a copy of the @perm reference in @obj",r"@obj gets a copy of @obj",
+    r"This supplies a copy of @obj for @obj before the let finishes",
+)
+rules("borrow",
+    r"@item reborrows @obj @how",
+    r"Rust accounts for @line’s @perm borrow of @obj from the previous iteration",
+    r"This prepares @ref to @obj for the invocation",
+    r"@ref to @obj prepared for the invocation",
+    r"@obj reborrows the result of indexing @obj",
+    r"The value moved from @obj supplies a reborrow for @obj",
+    r"Reborrow the value moved from @obj for @obj",
+)
+rules("end",
+    r"The borrow checker stops tracking the @perm borrow of @obj from the unreachable alternative",
+    r"Tracking ends for the unreachable alternative’s @perm borrow of @obj",
+)
+rules("drop",r"Rust drops elements \d+\.\.\d+ of @obj")
+rules("capture",
+    r"Creating the closure borrows @obj for its environment \(@perm borrow\)",
+    r"The closure borrows @obj with a unique immutable borrow and is passed to @fn",
+    r"@fn receives a closure that borrows @obj with a unique immutable borrow",
+)
+
+rules("drop",
+    r"Cleanup runs no destructor for @obj here", r"No drop of @obj here if this panic unwinds",
+    r"Rust skips @obj here because it holds no value",r"Nothing to drop in @obj here",
+    r"Rust skips the @tag drop because @obj is @tag",
+    r"For @tag, the drop flag determines whether the contents are dropped",
+)
+rules("last",
+    r"Cleanup needs no further direct use of @obj",
+    r"No such use otherwise",
+    r"This is the last direct use of @obj, and the function no longer needs @obj directly",
+    r"Last direct use of @obj, no further use of @obj itself",
+)
+rules("borrow",
+    r"@obj borrowed for @item \(@perm\)",
+    r"Rust calls @fn on @obj and gets @ref to @type",
+    r"@fn on @obj returns @ref to @type",
+    r"For @item, @fn receives @ref to @obj",
+    r"@obj is borrowed for @item via @fn \(@perm\)",
+    r"The next @fn call reborrows @obj for @item @how",
+    r"@perm reborrow of @obj for @item for the next @fn call",
+)
+rules("end",
+    r"The @perm (?:re)?borrow (?:of|through) @obj created for @item ends(?: on return in @fn| when @call returns| on return from @call| here)?",
+    r"Both @perm reborrows of @obj \(@item\) (?:used to prepare|for) argument \d+ of @call end(?: here)?",
+    r"(?:The reborrow ends here if \? fails|Reborrow ends on \? failure) and continues on success",
+    r"Local use of (?:this|the) @perm borrow of @obj ends(?: here)?",
+    r"The lifetime of the @perm reborrow created for @item ends here on every path reaching this point",
+    r"The @perm reborrow for @item ends on every path here",
+    r"The @perm (?:re)?borrow of @obj for @obj ends on return in @fn",
+    r"The @perm borrow made for @obj ends",r"The @perm reborrow of @obj through the temporary ends here",
+    r"The temporary’s @perm reborrow of @obj ends",
+)
+rules("receive",
+    r"@obj (?:receives @fn’s return value, with separate @fn results moved into parameters|gets @fn’s result \(move separate @fn results to parameters) \d+ and \d+\)?",
+    r"@obj receives ownership of @obj",
+    r"@obj now owns a @type moved from @obj",
+    r"The reference in @item points to @obj in a temporary",r"@item refers to @obj in a temporary",
+)
+rules("track", r"(?:Its body runs only|It runs) when polled")
+rules("state",r"Parameter \d+ holds a value(?: here)?",r"Rust checks @obj")
+rules("permission",r"Every arm reaching this borrow initializes @item",
+    r"The diverging arm never gets here",r"All arriving arms initialize @item",r"One arm diverges",
+    r"While @line’s @perm reborrow through @obj lasts, you can’t access @obj through @obj",
+    r"While the @perm borrow of part of @obj lasts, you can’t use @obj as a whole",
+)
+rules("capture",r"@item captured by @perm reference for the closure \(Fn(?:Mut|Once)?\)")
+rules("move",r"This moves @obj into a temporary for @obj", r"Move from @obj to @obj")
+rules("copy",r"Copy from @obj to the closure passed to @fn(?:, which requires a 'static closure)?")
+rules("write",r"(?:This writes|Write) to @obj through the mutable reference @obj")
+rules("cast",r"(?:This converts|Convert) a copy of @obj to @type for @obj")
+
+rules("end",
+    r"As @item goes out of scope, Rust stops tracking the possible @perm (?:re)?borrow of @obj",
+    r"Tracking of the possible @perm (?:re)?borrow of @obj ends",
+    r"On paths that reborrowed @obj through the temporary, that @perm reborrow ends here",
+    r"The temporary’s @perm reborrow of @obj ends where present",
+    r"Reassigning @obj ends tracking of this @perm reborrow",
+    r"Tracking ends for the @perm reborrow through @obj",
+    r"The @perm borrow of @obj and its @perm reborrow for @obj end on return in @fn",
+    r"The @perm borrow of @obj ends (?:after that drop|when @test and continues when @test)",
+)
+rules("receive",
+    r"@item receives (?:the future returned by @fn|@fn’s future)",
+    r"@item (?:now holds|gets) @fn as a function",
+    r"@obj (?:holds|gets) an? @perm reborrow through @obj@timing",
+    r"@obj (?:receives the @perm reference yielded by the iterator|gets the @perm reference from iterating) over @obj(?: for @obj)?",
+    r"@obj holds @ref into @obj@timing",
+    r"@obj receives @fn’s return value, with @fn’s result passed to @fn",
+    r"@obj (?:now holds|gets) @ref to @obj@timing",
+    r"Argument \d+ comes from the caller",
+    r"The closure receives \(\) as argument \d+",
+)
+rules("write",r"This writes through @obj, which @fn returned after @fn borrowed @obj")
+rules("move",r"@obj and @obj (?:were )?moved out",
+    r"(?:This moves @obj|@obj moves) into a temporary for the invocation",
+    r"The result of @call moves into @tag, which is passed to @fn")
+rules("copy",
+    r"@item gets a copy of the value the pair’s @ord field points to",
+    r"Copy the value the pair’s @ord field points to into @item",
+    r"(?:This supplies|Compare using) a copy of @obj for @obj",
+    r"(?:This copies|Copy) the success value for @obj",
+    r"Copy field @item of argument \d+ into @item",
+)
+rules("return",
+    r"The return value is the result of @call cast to @type",r"@fn’s result is returned as @type",
+    r"(?:This function returns @ref by reborrowing|The return value reborrows) the result of dereferencing @obj",
+    r"(?:The caller receives ownership|The function returns the ownership) of @obj in @obj",
+    r"This passes the prepared success value to @obj",
+)
+rules("drop",
+    r"Whether Rust drops @obj here depends on its variant", r"Dropping @obj depends on the variant",
+    r"There’s no @tag field @id left to drop in @obj",
+)
+rules("permission",
+    r"No read of @obj after the join",
+    r"Until it ends, you can’t use @obj as a whole",
+    r"During it, you can’t move it, assign to it or borrow it mutably",
+    r"You can’t move it, assign to it or borrow it mutably during it",
+)
+rules("borrow",
+    r"@obj borrows @obj \(@perm\)",
+    r"Rust calls @fn on @obj and gets @ref", r"@fn on @obj returns @ref",
+    r"The @tag value for @fn’s @side operand borrows @obj @how for comparison",
+    r"@line borrows part of @obj in @obj @how",
+    r"Rust checks @line’s (?:@perm borrow of @obj despite the unreachable arm|unreachable @perm borrow of @obj)",
+)
+rules("last",
+    r"This function needs no further direct read of the current reference in @item",
+    r"No more direct reads of the current reference in @item",
+    r"This is the last direct use of @item, even though _ leaves the value in place",
+    r"The _ pattern still needs @item here for the last time",
+    r"By the time @fn returns, this function has finished using @obj directly",
+    r"No more direct uses of @obj after @fn",
+)
+rules("cast",
+    r"(?:This converts|Convert) @ref to @obj to a shared trait object reference for @obj",
+)
+
+rules("move",
+    r"Move elements \d+\.\.\d+ of argument \d+ into @obj",r"@fn moves @obj",
+    r"Transfer of @fn’s result into @obj")
+rules("drop",
+    r"Rust drops the argument as the closure exits",
+    r"Rust drops the temporary used as the @side operand of @fn",
+    r"The temporary used as the @side operand of @fn is dropped",
+    r"Rust drops @obj as part of @obj",r"@obj dropped with @obj",
+)
+rules("capture",
+    r"The closure in @item captured a reference but remains unused",r"Closure @item is unused",
+    r"Creating the closure(?: in @item)? borrows @obj for its environment \(@perm borrow(?:, requires mut on @obj)?\)",
+    r"@obj captured by @perm reference for the closure(?: in @item)? \(Fn(?:Mut|Once)?(?:, requires mut on @obj)?\)",
+)
+rules("borrow",
+    r"@fn uses @ref to @obj for formatting",r"Format through @ref to @obj in @fn",
+    r"The call borrows @obj @how to supply a reference for @obj",
+    r"Rust reborrows @obj mutably for @obj",
+    r"Mutable reborrow of @obj for @obj",
+    r"The next @fn call reborrows @obj @how",r"@perm reborrow of @obj for the next @fn call",
+    r"@fn uses the mutable reference(?: prepared earlier)? from @obj for argument \d+",
+    r"At this test, @obj gets a reborrow through @obj when @test, while the other arm skips that use",
+    r"@obj reborrows through @obj when @test",
+    r"(?:Rust borrows|Borrow) @obj @how for a reborrow into @obj",
+    r"The closure call uses an? @perm reborrow of @obj",
+    r"The closure reborrows @obj \(@perm\)",
+)
+rules("end",
+    r"The @perm borrow of @obj and its reborrow (?:used to prepare|for) @obj end(?: here)?",
+    r"(?:It|Reborrow ends on \? failure or) continues through @obj until @line",
+    r"The @perm (?:re)?borrow of @obj created for @item ends (?:when the comparison @test finishes|after the comparison @test|on return)",
+    r"The @perm reborrow through @obj used for @obj ends (?:when @call returns|on return (?:from|in) @call)",
+    r"The local need for the incoming reference ends here",r"Use of the incoming reference ends",
+)
+rules("return",
+    r"The result of @fn becomes the future’s output",r"The future returns @fn’s result",
+)
+rules("state",
+    r"@obj (?:now )?owns the replacement @type",r"@item (?:now )?holds a callable value",
+    r"@item now holds an array with \d+ elements? from constants",
+    r"@obj holds a Copy struct of type @type (?:with \d+ fields?|\(\d+ fields?\))@timing",
+    r"Parameter @item already holds its replacement",r"@obj has been reassigned",
+    r"@obj owns a new @type@timing",
+)
+rules("receive",
+    r"This gives @obj the value of @obj",r"@obj uses the value of @obj",
+    r"@obj gets the value behind @obj@timing",r"@obj receives @ref to @obj@timing@req",
+    r"@obj receives @fn’s return value, with another @fn result moved into @obj",
+    r"@obj gets @fn’s result \(move another @fn result to @obj\)",
+)
+rules("copy",r"This copies the yielded @perm reference into @obj",r"@obj gets a copy of the yielded reference")
+rules("permission",r"During @line’s mutable borrow of @obj from the previous iteration, you can’t use it directly")
+rules("last",r"By the end of either branch, this function has finished using parameter @obj directly",
+    r"Direct uses of @obj stop on both branches")
+
+rules("cast",
+    r"(?:This converts|Convert) the result of @fn to @type for @obj",
+    r"(?:This converts|Convert) @ref to @obj to (?:an? @perm|a shared) (?:trait object reference|slice) for @obj",
+)
+rules("last",
+    r"This function needs no further direct use of the incoming reference or the current value of @obj",
+    r"No further direct use of the incoming reference or the current @obj",
+    r"After this drop, this function needs no further direct read of @obj",
+    r"No further direct read of @obj after this drop",
+    r"Matching the pattern is the last direct use of this reference in @item",
+    r"Last direct use of @item in the pattern",
+    r"Cleanup needs no direct read of parameter @item",r"No direct read of @item remains",
+)
+rules("state",
+    r"@obj now holds a Copy struct of type @type with \d+ fields?",
+    r"@obj (?:now )?holds @fn’s future",r"@obj (?:now )?owns a @type, @obj",
+)
+rules("return",
+    r"(?:This|The function) returns a slice made from @ref to @obj",
+    r"This returns the @id in @obj, computed using a copy of @obj",
+    r"The function returns the @id in @obj using a copy of @obj",
+)
+rules("move",
+    r"The result of @fn moves into @obj in @fn",r"Move from @fn’s result into @obj in @fn",
+    r"This @noun isn’t Copy, so @item(?:’s value)? moves to @item",
+)
+rules("receive",
+    r"@item receives @fn’s (?:return value|@perm reference), with (?:another @fn result|@fn’s result) (?:passed to|moved into) @obj",
+    r"@item gets @fn’s result \(pass another @fn result to @obj\)",
+    r"@obj gets (?:@ref by reborrowing|a reborrow of) @obj@timing",
+    r"@obj receives the value returned by @fn, called with a closure that captures nothing@timing",
+    r"@obj gets the result of calling @fn with a noncapturing closure@timing",
+    r"@obj gets @fn’s result@timing",r"@obj gets an? @noun from @call \((?:moved|received)\)@timing",
+    r"This prepares @obj for @obj before binding",
+    r"This supplies @obj for @obj before the let finishes",
+    r"@obj gets @obj at binding(?: \(@line\))?",
+    r"The success value from \? prepared for @obj",
+    r"This prepares the success value from \? in a temporary",
+    r"The success value from \? prepared in a temporary for @obj",
+    r"@obj now holds a value received from the closure’s result",
+    r"@obj receives @ref to @ref to @obj", r"Store @ref to @ref to @obj in @obj",
+)
+rules("borrow",
+    r"Rust borrows @obj @how for the conversion",
+    r"@obj (?:gets @ref by reborrowing|reborrows) the result of dereferencing @obj",
+    r"This passes @ref to @obj to @fn for @obj",
+    r"@fn uses @ref to @obj to prepare @obj",r"@ref to @obj goes to @fn for @obj",
+    r"Rust uses a temporary @perm reference to access @obj",
+    r"Temporary @perm reference for @obj",
+)
+rules("end",
+    r"Reassigning @obj ends tracking of a possible @perm reborrow through it",
+    r"Tracking ends for a possible @perm reborrow through @obj",
+    r"The @perm reborrow of @obj \(@item\) used to prepare @obj ends here",
+)
+rules("drop",r"It drops (?:the value passed as @obj|@obj on completion)",
+    r"Rust drops the value moved from @obj during cleanup",r"Value moved from @obj dropped during cleanup")
+rules("scope",
+    r"On paths without initialization, (?:execution leaves this scope|scope ends) without initializing @obj")
+rules("permission",
+    r"Rust keeps @obj borrowed in case @obj drops during unwinding",
+    r"You can read @obj, but can’t move, assign to or mutably borrow it",
+    r"@obj stays borrowed for a possible drop of @obj on unwind",r"Read-only access",
+)
+rules("lifetime",
+    r"In @fn’s signature, parameter \d+ shares a lifetime with the return type",
+    r"@fn ties parameter \d+ to its result by lifetime",
+)
+
+rules("borrow",
+    r"Rust counts the @perm borrow of @obj in @line’s pattern",
+    r"Rust checks @line’s @perm pattern borrow of @obj",
+)
+rules("permission",
+    r"Until it ends you can’t (?:use it directly|move it, change it or borrow it mutably)",
+    r"You can’t use it directly during it",
+    r"@item is read-only through the immutable borrow in @obj",
+    r"You can’t read this binding again before it goes out of scope",r"No further read of this binding",
+)
+rules("write",
+    r"This sets @obj to (?:@ref to|a copy of) @obj",
+    r"@obj (?:holds the assigned value|gets its value)@timing",
+)
+rules("receive",
+    r"@obj holds a value received from @fn’s result@timing",
+    r"@obj gets the closure’s result",
+    r"@obj receives the output of \.await",r"Store the output of \.await in @obj",
+    r"@obj receives the value returned by a call in @fn",r"@obj gets a call in @fn’s result",
+)
+rules("lifetime",
+    r"In @fn’s signature, parameter \d+ \(from @obj\) shares a lifetime with the return type",
+    r"@fn ties parameter \d+ \(from @obj\) to its result by lifetime",
+)
+rules("copy",
+    r"This makes a copy of @obj for the caller",
+    r"Copying the immutable reference into @obj leaves the static @fn intact",
+    r"Nothing moves out of static @fn",
+    r"The type of the success value from \? implements Copy, so the copy leaves the success value from \? initialized",
+)
+rules("return",
+    r"(?:This|The function) returns a copy of @obj(?: in @obj)?",
+    r"The caller receives a copy of @obj in @obj",
+)
+rules("cast",r"(?:This converts|Convert) the value moved from @obj to a boxed trait object for @obj")
+rules("move",
+    r"(?:This moves|Move) the success value for @obj",
+    r"The \.await expression takes ownership of @obj",r"Move @obj into \.await",
+)
+rules("drop",
+    r"For the @tag variant, Rust frees the Box allocation for @obj without dropping its contents",
+    r"For the @tag variant, only the Box allocation for @obj is freed",
+)
+
+rules("permission",
+    r"You can’t change @obj using @obj",
+    r"During @line’s (?:planned )?@perm borrow, you can’t (?:access|change) the same value through the original reference in @obj",
+)
+rules("return",r"The function returns (?:ownership|the value) of @obj in @obj")
+
+rules("drop",
+    r"(?:Using the mutable RefCell borrow via @obj, )?Rust drops the old value in @lhs before storing @incoming",
+    r"Old value in @lhs dropped",
+)
+rules("write",
+    r"The write uses the RefMut from @obj",
+    r"The assignment stores @incoming",
+)
+
+rules("borrow",
+    r"Rust borrows the callable returned by @fn immutably until the call returns",
+    r"Immutable borrow of @fn’s result until the call returns",
+)
+rules("scope",r"The temporary (?:goes out of|leaves) scope")
+rules("move",r"@item (?:moves|moved) to the callable returned by @fn")
+rules("return",r"This function returns the call’s result",r"The call’s result is returned")
+rules("receive",r"@item (?:gets|receives) the call’s result")
+
+glyph=re.compile(pattern(r"(?:@fn|\?|[+\-*/%=!&|<>]+|@item)"))
+
+
+@lru_cache(maxsize=131072)
+def recognize(role,s):
+    if role=="fn" and glyph.fullmatch(s):
+        return "callee","",s
+    body=s.removesuffix(".")
+    prefix=""
+    while (m:=path.match(body)):
+        prefix+=m[0]
+        body=body[m.end():]
+    if not s.endswith(".") and role!="header":
+        if role=="fn" and prefix and glyph.fullmatch(body):
+            return "callee",prefix,body
+        return None,prefix,body
+    for kind,productions in grammar.items():
+        if any(rule.fullmatch(body) for rule in productions):
+            return kind,prefix,body
+    return None,prefix,body
+
+
+def parse(s,m,drawing):
+    kind,prefix,body=recognize(m.role,s)
+    return kind

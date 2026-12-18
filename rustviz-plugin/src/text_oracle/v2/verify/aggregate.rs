@@ -112,6 +112,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     pub(super) fn receiving_place(&self, p: Place<'tcx>) -> Option<Named> {
         if p.as_local() == Some(RETURN_PLACE) {
+            if let Some((item, ..)) = self.static_destination() {
+                return Some(item);
+            }
             return Some(Named {
                 id: PlaceId::local(RETURN_PLACE),
                 name: "the return value".into(),

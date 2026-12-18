@@ -34,6 +34,21 @@ impl Compiler<'_, '_> {
                 (call,*argument,callee)
             }
             Fact::Relay {receiver,argument,..} => (p.delivery()?,*argument,receiver),
+            Fact::Result{via:ResultPath::Scratch,..}=>{
+                let components_in_call::Transfer::Result{route,argument,receiver,..} =
+                    p.execution.component_move.as_ref()? else{return None};
+                (*route.last()?,*argument,receiver)
+            }
+            // The call that *used* the reference can be earlier than
+            // the call whose return ends its region. Resolve the slot
+            // at its own call, even when both borrow the same local.
+            Fact::End { operand: Some(EndOperand::Reborrow(input)), .. } =>
+                (*input.route.last()?, input.argument, &input.callee),
+            Fact::End { operand: Some(EndOperand::Parameter(i)),
+                        returning: Some(CallEnd::Named(callee)), .. } => {
+                let MarkWitness::Edge(call, _) = p.domain.witness else { return None };
+                (call, *i, callee)
+            }
             Fact::Signature {call,callee,argument,..} => (*call,*argument,callee),
             Fact::Result {callee,via:ResultPath::WithInputs{first,second:None,..},..} =>
                 (match p.domain.witness{MarkWitness::Edge(a,_) if p.route()==[a]=>a,_=>return None},first.argument,callee),
@@ -75,7 +90,52 @@ impl Compiler<'_, '_> {
             (true,2)=>Some("the value".into()),
             _=>name
         };
-        Some(CallInput{name,receiver,distinct})
+        let qualified=if receiver && matches!(p.fact,Fact::Borrow{usage:Some(BorrowUse::Argument{..}),..}) {
+            self.written_qualifier(call,def)
+        }else{None};
+        Some(CallInput{name,receiver,distinct,qualified})
+    }
+
+    // A trait method's DefId alone loses the type written at a
+    // fully qualified call. Require both the exact Call span and
+    // typeck resolution of the source path to this same definition.
+    pub(super) fn written_qualifier(&self, at:Location, def:rustc_hir::def_id::DefId) -> Option<String> {
+        let name=self.written_path(at,def)?;
+        let (qualifier,method)=name.split_once("::")?;
+        if method!=self.tcx.opt_item_name(def)?.as_str() || qualifier.is_empty()
+            || name.len()>48 || !qualifier.chars().all(|c|c=='_' || c.is_alphanumeric()){return None}
+        Some(name)
+    }
+
+    pub(super) fn written_path(&self, at:Location, def:rustc_hir::def_id::DefId) -> Option<String> {
+        use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
+        let span=self.mir.source_info(at).span;
+        if span.is_dummy() || span.from_expansion(){return None}
+        struct Calls<'h>(rustc_span::Span,Vec<&'h Expr<'h>>);
+        impl<'h> Visitor<'h> for Calls<'h>{
+            fn visit_expr(&mut self,e:&'h Expr<'h>){
+                if let ExprKind::Call(fun,_)=e.kind{
+                    if e.span.source_equal(self.0) && !e.span.from_expansion() && !fun.span.from_expansion(){
+                        self.1.push(fun);
+                    }
+                }
+                intravisit::walk_expr(self,e);
+            }
+        }
+        let owner=self.mir.source.def_id().as_local()?;
+        let mut calls=Calls(span,Vec::new());
+        calls.visit_body(self.tcx.hir_maybe_body_owned_by(owner)?);
+        let [fun]=calls.1.as_slice() else{return None};
+        let ExprKind::Path(ref path)=fun.kind else{return None};
+        let resolved=self.tcx.typeck(owner).qpath_res(path,fun.hir_id);
+        if resolved.opt_def_id()!=Some(def){return None}
+        let name=self.tcx.sess.source_map().span_to_snippet(fun.span).ok()?;
+        let method=name.rsplit("::").next()?;
+        if method!=self.tcx.opt_item_name(def)?.as_str() || name.len()>48 ||
+            name.split("::").any(|q|q.is_empty() || !q.chars().all(|c|c=='_' || c.is_alphanumeric())){
+            return None
+        }
+        Some(name)
     }
 }
 
@@ -114,5 +174,39 @@ impl Compiler<'_, '_> {
         });
         let input=candidates.next()?;
         candidates.next().is_none().then_some(input)
+    }
+}
+
+impl Compiler<'_, '_>{
+    // A guard's view is a reference even when its pattern eventually
+    // copies a value. Link it to the *same* HIR binding through rustc's
+    // RefForGuard local, and check the eventual MIR Copy on success.
+    pub(super) fn guard_copies(&self,out:&mut [Proven]){
+        let copies=out.iter().filter_map(|p|{
+            let Fact::Copy{source,to:Destination::Place(dest),..}=p.fact() else{return None};
+            let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
+            let (q,Rvalue::Use(Operand::Copy(input)))=self.assignment(at)? else{return None};
+            (PlaceId::new(self.tcx,*input)==source.id && PlaceId::new(self.tcx,*q)==dest.id)
+                .then_some((source.id.clone(),dest.clone(),at))
+        }).collect::<Vec<_>>();
+        if copies.is_empty(){return}
+        for p in out{
+            let Fact::Borrow{loan,usage:Some(BorrowUse::Guard{binding,slot}),..}=&p.fact else{continue};
+            if !slot.projection.is_empty() || !loan.source.id.projection.is_empty(){continue}
+            let LocalInfo::User(BindingForm::RefForGuard(local))=self.mir.local_decls[slot.local].local_info() else{continue};
+            let MarkWitness::Point(Cut::At(start))=p.domain.witness else{continue};
+            let Some((dest,Rvalue::Ref(_,BorrowKind::Shared,origin)))=self.assignment(start) else{continue};
+            if dest.as_local()!=Some(slot.local) || PlaceId::new(self.tcx,*origin)!=loan.source.id{continue}
+            let mut matches=copies.iter().filter(|(src,to,at)|*src==loan.source.id &&
+                to.id==PlaceId::local(*local) && to.name==*binding &&
+                start.dominates(*at,self.mir.basic_blocks.dominators()) && self.reachable.contains(at) &&
+                self.branch(*at).is_some_and(|(test,leg)|start.block==test.block &&
+                    matches!(self.term(test),Some(TerminatorKind::SwitchInt{targets,..}) if
+                        targets.target_for_value(1)==leg.block && targets.target_for_value(0)!=leg.block)));
+            if let (Some((_,_,at)),None)=(matches.next(),matches.next()){
+                p.execution.guard_copy=Some(*at);
+                p.evidence.push_str(&format!("; guard slot {slot:?} aliases {local:?}, Copy from {origin:?} at {at:?}"));
+            }
+        }
     }
 }

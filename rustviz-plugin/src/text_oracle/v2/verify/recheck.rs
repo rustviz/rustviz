@@ -48,6 +48,33 @@ impl Compiler<'_, '_> {
         true
     }
 
+    // Cross-check the implicit MIR comparison against the written
+    // pattern. The fixed slots on either side of '..' give the minimum
+    // length. Without a rest pattern the same count is exact.
+    fn pattern_length(&self, at: Location, size: &SliceLength) -> Option<()> {
+        use rustc_hir::{Pat, PatKind, intravisit::{self, Visitor}};
+        struct Slices(rustc_span::Span, Vec<(usize, bool)>);
+        impl<'v> Visitor<'v> for Slices {
+            fn visit_pat(&mut self, p: &'v Pat<'v>) {
+                if let PatKind::Slice(left, rest, right) = p.kind {
+                    if !p.span.from_expansion() && self.0.source_equal(p.span) {
+                        self.1.push((left.len() + right.len(), rest.is_some()));
+                    }
+                }
+                intravisit::walk_pat(self, p);
+            }
+        }
+        let span = self.mir.source_info(at).span;
+        if span.is_dummy() || span.from_expansion() ||
+            self.tcx.sess.source_map().lookup_char_pos(span.lo()).line != size.line {
+            return None;
+        }
+        let body = self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
+        let mut check = Slices(span, Vec::new());
+        check.visit_body(body);
+        (check.1.as_slice() == [(size.count, size.minimum)]).then_some(())
+    }
+
     // Re-read SwitchInt, independently of the classifier's symbol
     // table. For primitive integers there are just three orderings.
     // Compare the truth set of the proposed relation with the actual
@@ -61,6 +88,13 @@ impl Compiler<'_, '_> {
         let TerminatorKind::SwitchInt{discr,targets,..}=&self.mir[test.block].terminator().kind else{return None};
         if targets.target_for_value(value as u128)!=to.block ||
             targets.target_for_value(!value as u128)==to.block{return None}
+        if let Cue::Comparison { slice: Some(size), definition, .. } = cue {
+            let &[point] = self.definitions.get(&discr.place()?.as_local()?)?.as_slice() else {
+                return None;
+            };
+            if &format!("{point:?}") != definition { return None }
+            return self.pattern_length(point, size);
+        }
         let Cue::Comparison{definition,condition:Some((named,sign,constant)),..}=cue else{return Some(())};
         let point=Location{block:test.block,statement_index:test.statement_index.checked_sub(1)?};
         if &format!("{point:?}")!=definition{return None}
