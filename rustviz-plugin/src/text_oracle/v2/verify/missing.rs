@@ -1040,9 +1040,17 @@ impl Compiler<'_, '_> {
             if span.is_dummy(){continue}
             let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
                 "dot","last_use",holder.name.clone()) else{continue};
+            // This direct-use request can be the only one on a one-line
+            // if-let. Keep the precise defining assignment when the
+            // single-definition proof for a pattern reference succeeds.
+            let exact=if kind==ReferenceLimitKind::Current &&
+                matches!(self.definitions.get(&l).map(Vec::as_slice), Some([d])
+                    if self.payload_borrow(&holder,*d).is_some()){
+                self.last_use(at,&holder.id)
+            }else{None};
             out.push(Proven{execution:Default::default(),node,domain,context:vec![cut],route:vec![at],
                 arm,cue:arm.and_then(|(x,y)|self.cue(x,y)),evidence,
-                order:(0,1,l.index()),fact:Fact::DirectLimit{limit:kind,holder,exposed:self.exposed.contains(&l)},
+                order:(0,1,l.index()),fact:exact.unwrap_or(Fact::DirectLimit{limit:kind,holder,exposed:self.exposed.contains(&l)}),
                 both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None});
         }
     }

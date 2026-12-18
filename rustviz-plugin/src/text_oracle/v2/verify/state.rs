@@ -1,4 +1,6 @@
 use super::*;
+mod arrivals;
+mod components;
 mod crossing;
 mod occupancy;
 use rustc_mir_dataflow::impls::{always_storage_live_locals, MaybeStorageDead};
@@ -11,6 +13,9 @@ pub(super) struct State<'a, 'tcx> {
     // path cuts. Cache only the graph traversal, scoped to this MIR
     // body. No initialization, alias or permission result is shared.
     last_visit: Option<(MarkWitness, Option<Samples>)>,
+    // Index the input relation once per body. Missing input is
+    // different from an available relation with no uses of l.
+    use_origins: Option<Vec<Vec<u32>>>,
     md: &'a MoveData<'tcx>,
     init: ResultsCursor<'a, 'tcx, MaybeInitializedPlaces<'a, 'tcx>>,
     uninit: ResultsCursor<'a, 'tcx, MaybeUninitializedPlaces<'a, 'tcx>>,
@@ -27,6 +32,13 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         Self {
             md,
             last_visit: None,
+            use_origins: bwf.input_facts.as_ref().map(|input| {
+                let mut uses = vec![Vec::new(); b.local_decls.len()];
+                for &(l, r) in &input.use_of_var_derefs_origin {
+                    uses[l.index()].push(r.as_u32());
+                }
+                uses
+            }),
             init: MaybeInitializedPlaces::new(tcx, b, md)
                 .iterate_to_fixpoint(tcx, b, None)
                 .into_results_cursor(b),
@@ -727,23 +739,30 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
     }
     fn field_readable(&self, c: &Compiler<'_, 'tcx>, p: Place<'tcx>) -> Option<()> {
-        let [ProjectionElem::Field(field, _)] = &p.projection[..] else {
-            return None;
-        };
-        let ty = c.mir.local_decls[p.local].ty;
-        match ty.kind() {
-            ty::Adt(adt, _)
-                if adt.is_struct()
-                    && !adt.repr().packed()
-                    && adt.non_enum_variant().fields[*field]
-                        .vis
-                        .is_accessible_from(c.mir.source.def_id(), c.tcx) => {}
-            ty::Tuple(..) => {}
-            _ => return None,
-        }
-        // An initialized product can contain an expired reference.
-        if ty.walk().any(|a| a.as_region().is_some()) {
-            return None;
+        if p.projection.is_empty(){ return None }
+        for (parent,step) in p.iter_projections() {
+            if step==ProjectionElem::Deref && parent.ty(c.mir,c.tcx).ty.is_box() &&
+                parent.projection.len()+1<p.projection.len(){
+                let LookupResult::Exact(i)=self.md.rev_lookup.find(parent) else{return None};
+                if !self.init.get().contains(i) || self.uninit.get().contains(i){return None}
+                continue
+            }
+            let ProjectionElem::Field(field, _) = step else {return None};
+            let ty=parent.ty(c.mir,c.tcx).ty;
+            match ty.kind() {
+                ty::Adt(adt, _)
+                    if adt.is_struct()
+                        && !adt.repr().packed()
+                        && adt.non_enum_variant().fields[field]
+                            .vis
+                            .is_accessible_from(c.mir.source.def_id(), c.tcx) => {}
+                ty::Tuple(..) => {}
+                _ => return None,
+            }
+            // An initialized product can contain an expired reference.
+            if ty.walk().any(|a| a.as_region().is_some()) {
+                return None;
+            }
         }
         let paths = self.field_paths(p)?;
         if paths
@@ -758,8 +777,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             if q.local != p.local || matches!(data.kind(), BorrowKind::Shared) {
                 continue;
             }
-            if !matches!(q.projection.first(),Some(ProjectionElem::Field(other,_)) if other!=field)
-            {
+            // Only the first different field of the same product
+            // establishes disjointness. A dereference or index at that
+            // position cannot be used to justify a later mismatch.
+            let difference=p.projection.iter().zip(q.projection.iter())
+                .find(|(a,b)|a!=b);
+            if !matches!(difference,Some((ProjectionElem::Field(a,_),ProjectionElem::Field(b,_))) if a!=b) {
                 return None;
             }
         }
@@ -796,6 +819,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // enum holds a different variant. Require a reaching MoveOut of
     // this path without intervening initialization or storage death.
     fn moved_before(&self, c: &Compiler<'_, 'tcx>, path: MovePathIndex, at: Location) -> bool {
+        self.reaching_move(c,path,at,false)
+    }
+    fn reaching_move(&self, c: &Compiler<'_, 'tcx>, path: MovePathIndex, at: Location, real:bool) -> bool {
         let place = self.md.move_paths[path].place;
         let mut seen = BTreeSet::new();
         let mut todo = vec![at];
@@ -804,6 +830,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 continue;
             }
             for &p in c.prev.get(&end).into_iter().flatten() {
+                if real && !c.real_edge(p,end) {continue}
                 if self.md.init_loc_map[p].iter().any(|&i| {
                     let q = self.md.move_paths[self.md.inits[i].path].place;
                     q.local == place.local && place.projection.starts_with(q.projection)
@@ -873,6 +900,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         self.moved_on_entries(c,path,at,false)
     }
     fn moved_on_entries(&self,c:&Compiler<'_, 'tcx>,path:MovePathIndex,at:Location,allow_none:bool)->bool{
+        self.last_move(c,path,at,allow_none,allow_none)
+    }
+    fn last_move(&self,c:&Compiler<'_, 'tcx>,path:MovePathIndex,at:Location,real:bool,allow_none:bool)->bool{
         let place=self.md.move_paths[path].place;
         let mut seen=BTreeSet::new();
         let mut todo=vec![at];
@@ -888,7 +918,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 // The runtime claim uses real entries. The separate
                 // dropck proof and move-path state still include the
                 // compiler's imaginary edges.
-                if allow_none && !c.real_edge(p,q){continue}
+                if real && !c.real_edge(p,q){continue}
                 if allow_none && matches!(c.single_cue(p,q),
                     Some(Cue::Enum{choice:Choice::Variant(v),source,..})
                         if v=="None" && source==PlaceId::local(place.local)){
@@ -1083,10 +1113,48 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // allowed to ignore one. If the solved regions already include this
     // point, adding those constraints requires no region to grow.
     fn use_regions_live(&self, c: &Compiler<'_, 'tcx>, l: Local, at: Location) -> bool {
-        let Some(input) = c.bwf.input_facts.as_ref() else { return false };
-        input.use_of_var_derefs_origin.iter().filter(|(x,_)|*x==l).all(|(_,r)| {
-            c.raw.regions.get(&r.as_u32()).is_some_and(|set| set.contains(&loc(at)))
+        let Some(uses) = &self.use_origins else { return false };
+        uses[l.index()].iter().all(|r| {
+            c.raw.regions.get(r).is_some_and(|set| set.contains(&loc(at)))
         })
+    }
+
+    // Only adjacent extractions from a single pattern. A programmer
+    // can take these same fields on different lines, or leave other
+    // fields of a larger tuple in place. Neither is a two-field move.
+    fn some_pair(c: &Compiler<'_, 'tcx>, at: Location, q: Place<'tcx>) -> Option<[u32; 5]> {
+        let [ProjectionElem::Downcast(_, v), ProjectionElem::Field(payload, pair),
+            ProjectionElem::Field(k, _)] = &q.projection[..] else { return None };
+        let ty::Adt(adt, _) = c.mir.local_decls[q.local].ty.kind() else { return None };
+        if !c.tcx.is_lang_item(adt.variant(*v).def_id, rustc_hir::LangItem::OptionSome)
+            || payload.index() != 0 || !matches!(pair.kind(), ty::Tuple(fields) if fields.len() == 2)
+        {
+            return None;
+        }
+        let bb = &c.mir[at.block].statements;
+        let action = |n: usize| !matches!(bb[n].kind, StatementKind::StorageLive(_) | StatementKind::Nop);
+        let (first, last) = match k.index() {
+            0 => (at.statement_index, (at.statement_index + 1..bb.len()).find(|&x| action(x))?),
+            1 => ((0..at.statement_index).rev().find(|&x| action(x))?, at.statement_index),
+            _ => return None,
+        };
+        let pattern = |n, slot| {
+            let (dest, Rvalue::Use(Operand::Move(from))) =
+                c.assignment(Location { block: at.block, statement_index: n })? else { return None };
+            if from.local != q.local || from.projection.len() != 3 ||
+                from.projection[..2] != q.projection[..2] ||
+                !matches!(from.projection[2], ProjectionElem::Field(i, _) if i.index() == slot) {
+                return None;
+            }
+            let user = &c.mir.local_decls[dest.as_local()?];
+            let LocalInfo::User(BindingForm::Var(var)) = user.local_info() else { return None };
+            let s = var.pat_span;
+            (!s.is_dummy() && !s.from_expansion()).then_some(s)
+        };
+        let a = pattern(first, 0)?;
+        (a == pattern(last, 1)?).then_some([
+            a.lo().0, a.hi().0, at.block.as_u32(), first as u32, last as u32,
+        ])
     }
 
     // A whole-product column may end at the last component move.
@@ -1095,7 +1163,24 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // original binding and the moved operand each need a name.
     pub(super) fn taken_part(&mut self,c:&Compiler<'_, 'tcx>,root:&PlaceId,part:&PlaceId,
         at:Location)->Option<(Fact,String)>{
-        if !root.projection.is_empty() || !root.contains(part) || part.projection.is_empty(){return None}
+        if !root.projection.is_empty() || !root.contains(part){return None}
+        // The renderer has only the owning temporary column here.
+        // Its id cannot identify a projected operand. Require exactly
+        // one Move in the assignment and the same MoveOut below.
+        let temporary = if part == root {
+            let (_, Rvalue::Use(Operand::Move(q))) = c.assignment(at)? else {return None};
+            if q.local!=root.local || q.projection.is_empty(){return None}
+            let def=c.prior(*q,at)?;
+            let mut owner=c.literal_product(def,Place::from(q.local))
+                .or_else(||c.temporary_result(def,q.local).map(|r|r.0))?;
+            if owner.ty!=Category::Value{return None}
+            owner.name="this temporary".into();
+            // Preserve the producing call on a move dot. The adjacent
+            // state stroke describes the temporary itself.
+            let moved=c.temporary_subject(at,*q).or_else(||c.temporary_member(*q,&owner))?;
+            Some((owner,moved))
+        } else {None};
+        let part=temporary.as_ref().map_or(part,|(_,q)|&q.id);
         let path=self.md.loc_map[at].iter().find_map(|&m|{
             let path=self.md.moves[m].path;
             (PlaceId::new(c.tcx,self.md.move_paths[path].place)==*part).then_some(path)
@@ -1105,15 +1190,18 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             return None
         }
         if c.tcx.type_is_copy_modulo_regions(c.mir.typing_env(c.tcx),c.tcx.erase_and_anonymize_regions(q.ty(c.mir,c.tcx).ty)){return None}
-        let place=c.named(Place::from(root.local))?;
-        let part=c.named(q)?;
+        let anonymous=temporary.is_some();
+        let (place,part)=match temporary {
+            Some(pair)=>pair,
+            None=>(c.named(Place::from(root.local))?,c.named(q)?),
+        };
         let &[after]=c.next.get(&at)?.as_slice() else{return None};
         if !c.real_edge(at,after) || c.prev.get(&after)?.as_slice()!=[at]{return None}
         self.seek(after,false);
         self.dead.seek_before_primary_effect(after);
         if self.dead.get().contains(root.local) || self.init.get().contains(path) ||
             !self.uninit.get().contains(path){return None}
-        Some((Fact::PartTaken{place,part},
+        Some((Fact::PartTaken{place,part,temporary:anonymous,some_pair:Self::some_pair(c,at,q)},
           format!("MoveOut {q:?} at {at:?}; {path:?} definitely uninitialized at {after:?} while storage is live")))
     }
 
@@ -1520,11 +1608,28 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             let whole=c.mir.source_info(next).span;
             if whole.from_expansion() || prior.is_dummy() || !whole.contains(prior)
                 || prior.hi()>=whole.hi(){continue}
-            let tail=whole.with_lo(prior.hi());
-            if rows.get(&c.tcx.end_row_of(prior).0).map(|x|x.0)==Some(row) &&
-                rows.get(&c.tcx.end_row_of(whole).0).map(|x|x.0)==Some(row+1) &&
-                c.tcx.sess.source_map().span_to_snippet(tail)
-                    .is_ok_and(|s|s.trim()=="}" || s.trim().strip_prefix(';').is_some_and(|t|t.trim()=="}")){
+            if rows.get(&c.tcx.end_row_of(prior).0).map(|x|x.0)!=Some(row) ||
+                rows.get(&c.tcx.end_row_of(whole).0).map(|x|x.0)!=Some(row+1) {
+                continue
+            }
+            // The preceding operation can be a StorageDead on the
+            // *name* of a let binding, far from its semicolon. Require
+            // the exact HIR block and its last statement when the MIR
+            // assigns the implicit unit result of this block.
+            let implicit_unit=||{
+                let Some((dest,Rvalue::Use(Operand::Constant(_))))=c.assignment(next) else{return false};
+                if !dest.ty(c.mir,c.tcx).ty.is_unit(){return false}
+                let owner=c.tcx.local_def_id_to_hir_id(c.mir.source.def_id().expect_local()).owner;
+                c.tcx.hir_owner_nodes(owner).nodes.iter().any(|h|{
+                    let rustc_hir::Node::Block(block)=h.node else{return false};
+                    block.span==whole && block.expr.is_none() && block.stmts.last().is_some_and(|s|
+                        !s.span.from_expansion() && s.span.contains(prior) &&
+                        rows.get(&c.tcx.end_row_of(s.span).0).map(|x|x.0)==Some(row))
+                })
+            };
+            if c.tcx.sess.source_map().span_to_snippet(whole.with_lo(prior.hi()))
+                .is_ok_and(|s|s.trim()=="}" || s.trim().strip_prefix(';').is_some_and(|t|t.trim()=="}"))
+                || implicit_unit() {
                 cuts.insert(next);
             }
         }
@@ -1699,6 +1804,86 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
     }
 
+    // A sample gives one unavailable child. Once a second field moves,
+    // it may be that second child which the next sample visits first.
+    // Intersect the actual MovePaths instead of comparing the two
+    // representatives. Include the source cuts outside a filtered run.
+    fn common_moved_field(
+        &mut self, c:&Compiler<'_, 'tcx>, p:&mut Proven, lo:usize, hi:usize,
+        rows:&marks::Rows,cuts:&BTreeMap<usize,BTreeSet<Location>>,
+    ) {
+        use crate::row_space::RowOf;
+        let Fact::Access{place,access:Access::PartMoved{missing,readable},..}=&p.fact else{return};
+        let Some(exact)=Self::product_place(c,&place.id) else{return};
+        let Some(paths)=self.field_paths(exact) else{return};
+        let Some((mut run,_))=Self::sampling_points(c,&p.domain.witness) else{return};
+        if run.is_empty(){return}
+        // The closing brace is also used by MIR for the implicit else
+        // and for drops following an earlier return. An edge that skips
+        // this entire source interval is not an extra visit. Never
+        // discard a point of the actual selected MIR run.
+        for (&row,points) in cuts.range(lo..hi){
+            for &at in points {
+                if run.contains(&at){continue}
+                let later=|x|rows.get(&c.tcx.row_of(c.mir.source_info(x).span.source_callsite()).0)
+                    .is_some_and(|&(start,_)|start>=hi);
+                let skips=row+1==hi && later(at) && c.prev.get(&at).is_some_and(|ps|
+                    ps.iter().all(|&q|!c.real_edge(q,at) ||
+                        rows.get(&c.tcx.end_row_of(c.mir.source_info(q).span.source_callsite()).0)
+                            .is_some_and(|&(end,_)|end<lo)));
+                // A source extent alone cannot exclude a route.
+                // Also require MIR disjointness in both directions.
+                let connected=|forward:bool|{
+                    let mut work=vec![at];
+                    let mut seen=BTreeSet::new();
+                    while let Some(q)=work.pop(){
+                        if run.contains(&q){return true}
+                        if !seen.insert(q){continue}
+                        if forward{
+                            work.extend(c.next.get(&q).into_iter().flatten().copied()
+                                .filter(|&z|c.real_edge(q,z) && !c.mir[z.block].is_cleanup))
+                        }else{
+                            work.extend(c.prev.get(&q).into_iter().flatten().copied()
+                                .filter(|&z|c.real_edge(z,q) && !c.mir[z.block].is_cleanup))
+                        }
+                    }
+                    false
+                };
+                if !skips || connected(true) || connected(false){run.insert(at);}
+            }
+        }
+        // Keep borrowck's own partial-move classification if a
+        // false edge contributes or the rendered interval is a strict
+        // subset of the trace. The runtime detail is separate.
+        let mut candidates=paths[1..].to_vec();
+        candidates.sort_by_key(|&k|missing.as_ref().is_none_or(|x|
+            PlaceId::new(c.tcx,self.md.move_paths[k].place)!=x.id));
+        for k in candidates{
+            let field=self.md.move_paths[k].place;
+            if !field.projection.starts_with(exact.projection) ||
+                field.projection.len()==exact.projection.len() ||
+                !Self::component_path(c,field,false){continue}
+            let Some(part)=c.named(field) else{continue};
+            let on_trace=run.iter().all(|&at|self.moved_in_execution(c,k,at));
+            if !on_trace && !self.moved_on_stroke(c,k,&run,lo,hi,rows,cuts){continue}
+            if let Fact::Access{readable_fields,..}=&p.fact{
+                if readable_fields.iter().any(|r|r.id.contains(&part.id)||part.id.contains(&r.id)){continue}
+            }
+            if on_trace && run.iter().all(|&at|{
+                self.seek(at,false);
+                !self.init.get().contains(k) && self.definitely_moved(c,k,at)
+            }){
+                p.evidence.push_str(&format!("; {field:?} moved on all entries to {} cuts",run.len()));
+                let new=Access::Partial{missing:part,readable:readable.clone()};
+                if let Fact::Access{access,..}=&mut p.fact{*access=new}
+            }else{
+                p.evidence.push_str(&format!("; {field:?} moved on all real entries on L{lo}-{hi}, entire trace: {on_trace}"));
+                p.execution.real_partial=Some(part);
+            }
+            return
+        }
+    }
+
     // rustc builds a distinct MovePath for each destructured array
     // index. A named singleton selected during sampling does not imply
     // that all other elements remain present. Require a MoveOut on every
@@ -1797,6 +1982,16 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 additions.push(name);
             }
         }
+        if !after && !entry.is_empty() {
+            let mut ready=vec![];
+            self.readable_components(c,Place::from(local),&entry,&mut ready);
+            for named in ready{
+                if readable_fields.iter().chain(&additions).any(|x|x.id.contains(&named.id) || named.id.contains(&x.id)){continue}
+                if named.id.projection.len()<2 {continue}
+                evidence.push_str(&format!("; {} at nested entry {entry:?}",named.name));
+                additions.push(named);
+            }
+        }
         if !additions.is_empty(){
             p.evidence.push_str(&evidence);
             p.execution.field_gap=Some((if after{lo}else{lo+1},after,additions));
@@ -1807,7 +2002,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         rows:&marks::Rows,cuts:&BTreeMap<usize,BTreeSet<Location>>){
         use crate::row_space::RowOf;
         let Fact::Access{place,readable_fields,..}=&mut p.fact else{return};
-        if !place.id.projection.is_empty(){return}
+        let Some(root)=Self::product_place(c,&place.id) else{return};
         let MarkWitness::DrawnSpan{from,..}=&p.domain.witness else{return};
         let start=match *from{
             Cut::Before(at)|Cut::OnEdge(_,at)=>at,
@@ -1831,18 +2026,21 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             if move_line<hi{continue}
             for &m in &self.md.loc_map[at]{
                 let moved=self.md.move_paths[self.md.moves[m].path].place;
-                if moved.local!=place.id.local {continue}
-                // Moving *p.q or p.xs[0] later also requires checking
-                // whether its whole ancestor p.q or p.xs is readable now.
-                let Some(ProjectionElem::Field(i,_))=moved.projection.first() else{continue};
-                let Some(field)=Self::product_fields(c,Place::from(moved.local),&[crate::facts::EndProjection::Field(i.index())]) else{continue};
-                let Some(name)=c.named(field) else{continue};
-                if readable_fields.contains(&name) || c.run(start,at).is_none(){continue}
+                if moved.local!=root.local || !moved.projection.starts_with(root.projection) ||
+                   moved.projection.len()<=root.projection.len() || c.run(start,at).is_none(){continue}
                 let prefix=run.iter().copied().filter(|&x|c.run(start,x).is_some() && c.run(x,at).is_some()).collect::<BTreeSet<_>>();
-                if sites.is_empty() || !sites.is_subset(&prefix) ||
-                    !prefix.iter().all(|&x|{self.seek(x,false);self.field_readable(c,field).is_some()}){continue}
-                p.evidence.push_str(&format!("; {} readable at {sites:?} before MoveOut {m:?} on L{move_line}",name.name));
-                readable_fields.push(name);
+                if !sites.is_subset(&prefix) {continue}
+                // A move of o.i.y can end an interval on which o.i
+                // is already unavailable but o.i.y is still readable.
+                let mut available=vec![];
+                self.readable_components(c,root,&prefix,&mut available);
+                let taken=PlaceId::new(c.tcx,moved);
+                for name in available{
+                    if !name.id.contains(&taken) || readable_fields.iter().any(|x|x.id.contains(&name.id)){continue}
+                    p.evidence.push_str(&format!("; {} readable at {sites:?} before MoveOut {m:?} on L{move_line}",name.name));
+                    readable_fields.retain(|x|!name.id.contains(&x.id));
+                    readable_fields.push(name);
+                }
             }
         }
         readable_fields.sort_by(|a,b|a.id.cmp(&b.id));
@@ -1857,6 +2055,9 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         let mut solved=None;
         let mut carrier_absent=BTreeMap::new();
         proofs.retain_mut(|p|{
+            if let Some(&node)=nodes.get(p.node) {
+                if self.resolve_arrival(c,p,node,rows).is_some(){return true}
+            }
             let Fact::Access{place,access,holder:borrower,owned_type,copy,gap,..}=&mut p.fact else{return true};
             let Some(node)=nodes.get(p.node) else{return false};
             let line=|key|node.attribute(key)?.parse::<usize>().ok();
@@ -1901,17 +2102,40 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     *a<=lo && lo<=*b && *b<hi && c.beyond_loop(*head,from.at()) &&
                         to.iter().all(|cut|c.beyond_loop(*head,cut.at()))
                 }) {
-                    p.cue=Some(Cue::LoopExit{repeat:format!("{head:?}"),operation:format!("{from:?}")});
+                    // The first non-repeating edge can be well inside
+                    // the last pass. Require a sample actually reached
+                    // through a break of this loop, on the same stroke.
+                    let Some(at)=Self::sampling_points(c,&p.domain.witness)
+                        .and_then(|(run,_)|c.after_break(*head,&run)) else{
+                        gaps.push(json!({"reason":"no proved sample after this loop","node":p.node,"head":format!("{head:?}")}));
+                        return false
+                    };
+                    p.cue=Some(Cue::LoopExit{repeat:format!("{head:?}"),operation:format!("{at:?}")});
                 }
             }
             // The same physical stroke can outlast a field's independent
             // MoveOut. At the gap immediately before that operation,
             // retain every field then readable. Require each intervening
             // point on the unique prefix and every alternate row cut.
+            if let Access::Refilled{partial:true,part:Some(name)}=access{
+                let Some(k)=self.field_paths(Place::from(name.id.local)).and_then(|paths|
+                    paths.into_iter().find(|&k|PlaceId::new(c.tcx,self.md.move_paths[k].place)==name.id &&
+                        Self::component_path(c,self.md.move_paths[k].place,false))) else{return true};
+                let field=self.md.move_paths[k].place;
+                if let Some((run,_))=Self::sampling_points(c,&p.domain.witness){
+                    if self.moved_on_stroke(c,k,&run,lo,hi,rows,&cuts){
+                        p.execution.real_partial=Some(name.clone());
+                        p.evidence.push_str(&format!("; {field:?} moved before every L{lo}-{hi} gap ahead of refill"));
+                    }
+                }
+                return true
+            }
             if hi>lo && matches!(access,Access::Partial{..}|Access::PartMoved{..}){
+                self.common_moved_field(c,p,lo,hi,rows,&cuts);
+                let trunk=node.attribute("data-rv-kind")==Some("line") && node.attribute("data-rv-leg").is_none_or(str::is_empty);
+                if trunk { self.possible_child(c,p,lo,hi,&cuts); }
                 self.moved_elements(c,p);
                 self.readable_before_move(c,p,lo,hi,rows,&cuts);
-                self.field_at_gap(c,p,lo,hi,rows,&cuts);
                 // A filtered trace can follow the successful let-else
                 // edge while the visible row executes in the else block.
                 // Check every field promise at the source gaps as well.
@@ -1923,6 +2147,21 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                             self.field_readable(c,field).is_some()
                         }))
                     });
+                }
+                self.field_at_gap(c,p,lo,hi,rows,&cuts);
+                self.field_group(c,p,lo,hi,rows,&cuts);
+                if trunk {
+                    if let Some((mut run,_))=Self::sampling_points(c,&p.domain.witness){
+                        // A stroke may have an earlier MIR start
+                        // before the conditional. Require every
+                        // visit to all gaps and intervening cuts.
+                        if let Some(gaps)=Self::gap_trace(c,&run,lo,hi,rows,&cuts) {
+                            self.mixed_fields(c,p,&gaps);
+                        }else{
+                            for (_,points) in cuts.range(lo..hi){run.extend(points)}
+                            self.mixed_fields(c,p,&run);
+                        }
+                    }
                 }
                 return true
             }
@@ -2091,7 +2330,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             // the first reference was unnamed. Require the loan in the
             // live origin of the named value on every visible source cut.
             // Do not infer which input a call actually returned.
-            if matches!(access,Access::SharedLoan|Access::ExclusiveLoan) && borrower.is_none() &&
+            if (matches!(access,Access::SharedLoan) && borrower.is_none() || matches!(access,Access::ExclusiveLoan)) &&
                 exact.projection.is_empty() && place.ty==Category::Value && hi>lo &&
                 (lo..hi).all(|line|cuts.get(&line).is_some_and(|v|!v.is_empty())) {
                 use polonius_engine::{Output,Algorithm};
@@ -2134,7 +2373,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     // environment. A FnMut call can borrow that entire
                     // environment, but cannot change which local was
                     // captured by its creation expression.
-                    if choices.is_empty(){
+                    if choices.is_empty() && borrower.is_none(){
                         for (k,(&issue,bd)) in c.bwf.borrow_set.location_map().iter().enumerate(){
                             if bd.borrowed_place()!=exact {continue}
                             let kind=match (shared,bd.kind()){
@@ -2160,7 +2399,11 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                     }
                     // One or more named static dependencies. For a copied
                     // reference do not imply the first one is the only one.
-                    if !choices.is_empty() && choices.len()<=3 {
+                    // The surviving holder across a long MIR interval
+                    // need not be the only live one at this source gap
+                    // (e.g. the two results of split_at_mut).
+                    if !choices.is_empty() && choices.len()<=3 &&
+                        borrower.as_ref().is_none_or(|h|choices.len()>1 && choices.contains_key(&h.id.local)) {
                         for (_, (name,k,origin,def)) in choices{
                             p.evidence.push_str(&format!("; bw{k} in live origin {origin:?} of {} from {def:?} at every visible cut {extra_sites:?}",name.name));
                             p.execution.carriers.push((name,k));
@@ -2364,10 +2607,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 if c.names.contains_key(&exact.local) || !subject.projection.is_empty() ||
                     exact.local==RETURN_PLACE || c.mir.local_decls.get(exact.local).is_none(){return None}
                 let name=if c.mir.args_iter().any(|i|i==exact.local){
-                    format!("Parameter {}",exact.local.index())
+                    // These are descriptions, also used in the middle
+                    // of a sentence. The template handles the opening.
+                    format!("parameter {}",exact.local.index())
                 }else if c.mir.local_decls[exact.local].is_user_variable(){
                     return None
-                }else{"This temporary".to_owned()};
+                }else{"this temporary".to_owned()};
                 Some(Named{id:subject.clone(),name,ty:c.category(exact.ty(c.mir,c.tcx).ty),components:vec![]})
             }) else{continue};
             let mut domain=r.domain.clone();
@@ -2733,6 +2978,19 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         let mut absent=BTreeMap::new();
         out.retain(|p|{
             let Fact::Access{access,place,gap,..}=&p.fact else{return true};
+            if let Access::ArmValue{..}=access {
+                let MarkWitness::Union(edges)=&p.domain.witness else{return false};
+                let Some(exact)=Self::product_place(c,&place.id) else{return false};
+                let Some(paths)=self.field_paths(exact) else{return false};
+                let Some(MarkWitness::Edge(_,common))=edges.first() else{return false};
+                return edges.iter().all(|w|{
+                    let MarkWitness::Edge(at,to)=*w else{return false};
+                    if to!=*common || !c.real_edge(at,to) ||
+                        !matches!(c.term(at),Some(TerminatorKind::Goto{target}) if *target==to.block){return false}
+                    self.seek(at,true);
+                    paths.iter().all(|&k|self.init.get().contains(k) && !self.uninit.get().contains(k))
+                })
+            }
             if let Access::LoopBack{head}=access{
                 let MarkWitness::Union(edges)=&p.domain.witness else{return false};
                 let Some(exact)=Self::product_place(c,&place.id) else{return false};
@@ -3180,17 +3438,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         }
         let mut readable_fields=Vec::new();
         if matches!(access,Access::Partial{..}|Access::PartMoved{..}) {
-            let count=match exact.ty(c.mir,c.tcx).ty.kind() {
-                ty::Adt(adt,_) if adt.is_struct() && adt.did().is_local()=>adt.non_enum_variant().fields.len(),
-                ty::Tuple(fields)=>fields.len(),
-                _=>0
-            };
-            for i in 0..count {
-                let Some(field)=Self::product_fields(c,exact,&[crate::facts::EndProjection::Field(i)]) else{continue};
-                if run.iter().all(|&at|{self.seek(at,false);self.field_readable(c,field).is_some()}) {
-                    if let Some(name)=c.named(field){readable_fields.push(name)}
-                }
-            }
+            self.readable_components(c,exact,&run,&mut readable_fields);
         }
         Some((
             Fact::Access {
@@ -3891,6 +4139,9 @@ impl<'tcx> State<'_, 'tcx> {
         }
         let choices = c.next.get(&split)?;
         if choices.len() != seen.len() + 1 || !seen.iter().all(|&leg| c.real_edge(split, leg)) {
+            return None;
+        }
+        if seen.iter().any(|&leg| c.passing_assertion(split, leg).is_some()) {
             return None;
         }
         let mut other = *choices.iter().find(|x| !seen.contains(*x))?;
