@@ -2568,7 +2568,7 @@ fn emit_lane_span_segments(
             let gives_value = at.get(&(lane.clone(), p)).is_some_and(|e|
                 e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
             let entering = span.arrival == Arrival::Fork && p == span.from;
-            let state = &span.state;
+            let state = span.piece_state(q);
             let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(p), y_of(q)) else { continue };
             // An arm's ends at its fork and join are slanted back to
             // the lane it leaves.
