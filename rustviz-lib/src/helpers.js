@@ -163,8 +163,77 @@ function bindSharedDotTooltips(svg) {
         if (!dots.length || calls.length + dots.length < 2) continue;
         const marks = calls.concat(dots);
         for (const attr of ['data-tooltip-text', 'data-tooltip-brief']) {
-            const parts = marks.map(m => m.getAttribute(attr)).filter(Boolean);
-            const unique = [...new Set(parts)].filter(t => !parts.some(u => u !== t && u.includes(t)));
+            // A short call sentence can be the beginning of the
+            // dot's complete loan interval. Compare whole clauses
+            // including the path. Keep unrelated clauses and repeated
+            // operands within one mark intact.
+            const sentences = t => t.split(/(?<=\.)\s+|\n+/).filter(Boolean);
+            const parts = group => [...new Set(group.map(m => m.getAttribute(attr)).filter(Boolean))];
+            const dotText = parts(dots);
+            const spoken = dotText.flatMap(sentences);
+            // A Brief call may omit the mut requirement, the end of
+            // the interval, or both. Require identical path, exact
+            // argument, issuing operation and source sites. A claim
+            // about the end additionally needs that loan's end.
+            const tokens = (m, key) => (m.getAttribute(key) || '').split(' ').filter(Boolean);
+            const withinInterval = s => {
+                const pattern = s.match(/^(.*?)(e?print(?:ln)?!) borrows (\S+) immutably( for formatting)?\.$/);
+                if (!pattern && (attr !== 'data-tooltip-brief' || !s.endsWith('.') ||
+                    !/\b[Mm]utable borrow of /.test(s))) return false;
+                const stem = s.slice(0, -1);
+                const copies = calls.filter(m => m.getAttribute(attr) === s);
+                return copies.length > 0 && copies.every(call => {
+                    const sites = tokens(call, 'data-rv-from-site');
+                    const loans = tokens(call, 'data-rv-effect').filter(t => /^Borrow@bb\d+\[\d+\]\/loan\d+$/.test(t));
+                    const source = call.getAttribute('data-rv-var');
+                    if (!sites.length || loans.length !== 1 || !source ||
+                        !call.hasAttribute('data-rv-proofs')) return false;
+                    const loan = loans[0].split('/')[1];
+                    const label = call.getAttribute('data-rv-label') || source;
+                    const root = label.split('.')[0];
+                    const requirement = stem + ' (requires mut on ' + root + ')';
+                    return dots.some(dot => {
+                        if (!dot.hasAttribute('data-rv-proofs') ||
+                            source !== dot.getAttribute('data-rv-var') ||
+                            label !== (dot.getAttribute('data-rv-label') || source)) return false;
+                        const evidence = tokens(dot, 'data-rv-site');
+                        const effects = tokens(dot, 'data-rv-effect');
+                        if (!sites.every(site => evidence.includes(site)) ||
+                            !effects.includes(loans[0])) return false;
+                        const words = sentences(dot.getAttribute(attr) || '');
+                        // A pattern reference can be used for formatting
+                        // on its definition row. Its path heading scopes
+                        // both sentences on the dot but only one on the
+                        // call. Require the same issue and the whole pair.
+                        if (pattern) {
+                            const [, prefix, macro, holder, purpose] = pattern;
+                            const full = attr === 'data-tooltip-text';
+                            return holder === label && !!purpose === full &&
+                                words[0]?.startsWith(prefix + holder + ' holds an immutable reference to ') &&
+                                words[1] === s.slice(prefix.length) &&
+                                words[2] === (full ? 'This is the last' : 'Last') + ' direct use of ' + holder + '.' &&
+                                words[3] === 'Both borrows end when ' + macro + ' returns.' &&
+                                effects.some(t => t.startsWith('BorrowEnd@') && t.endsWith('/' + loan));
+                        }
+                        const subject = stem.match(/\b[Mm]utable borrow of (.+?) for /);
+                        const argument = subject && subject[1] === label &&
+                            !stem.includes(' (requires mut on ');
+                        if (argument && words.includes(requirement + '.')) return true;
+                        return (words.includes(stem + ' until return.') ||
+                                (argument && words.includes(requirement + ' until return.'))) &&
+                            effects.some(t => t.startsWith('BorrowEnd@') && t.endsWith('/' + loan));
+                    });
+                });
+            };
+            const repeated = s => spoken.some(t => {
+                if (s === t) return true;
+                if (!s.endsWith('.') || !s.includes(' borrows ')) return false;
+                const stem = s.slice(0, -1);
+                return t.startsWith(stem + ' (requires mut on ') || t.startsWith(stem + ' until the call returns.');
+            });
+            const extra = parts(calls).filter(t => !withinInterval(t))
+                .map(t => sentences(t).filter(s => !repeated(s)).join(' ')).filter(Boolean);
+            const unique = [...new Set([...dotText, ...extra])];
             if (!unique.length) continue;
             const joined = unique.join(' ');
             for (const m of marks) {
