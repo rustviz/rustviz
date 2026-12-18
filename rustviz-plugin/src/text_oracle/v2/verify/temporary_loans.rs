@@ -1,10 +1,32 @@
-//! Precise limits on a guard borrow or pattern reborrow. The guard's
-//! destructor can follow the end of the borrow of the guard itself.
+//! Precise limits on a temporary borrow or pattern reborrow. A
+//! destructor can follow the end of the borrow of the value itself.
 use super::*;
+use crate::row_space::RowOf;
 use rustc_borrowck::consumers::{calculate_borrows_out_of_scope_at_location, BorrowIndex};
+mod argument;
 
 #[derive(Debug, Serialize)]
 pub(in super::super) enum Limit {
+    Argument {
+        #[serde(serialize_with = "location")]
+        producer: Location,
+        #[serde(serialize_with = "location")]
+        reborrow: Location,
+        region: u32,
+        index: Option<usize>,
+        #[serde(serialize_with = "location")]
+        call: Location,
+        callee: String,
+        assertion: Option<&'static str>,
+    },
+    Receiver {
+        #[serde(serialize_with = "location")]
+        producer: Location,
+        receiver: PlaceId,
+        method: String,
+        // A call chain without a separate column for the iterator.
+        iterator: Option<String>,
+    },
     Payload {
         root: Named,
         variant: String,
@@ -35,6 +57,257 @@ pub(in super::super) struct Interval {
 }
 
 impl Compiler<'_, '_> {
+    fn temporary_issue(&self, local: Local) -> Option<(usize, Location)> {
+        let mut candidates = self
+            .bwf
+            .borrow_set
+            .location_map()
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, bd))| bd.borrowed_place().as_local() == Some(local));
+        let (k, (&issue, _)) = candidates.next()?;
+        (candidates.next().is_none() && self.raw.issued.contains(&(k as u32, loc(issue))))
+            .then_some((k, issue))
+    }
+
+    // The value received on the arrow is itself the method receiver.
+    // A call can return a reference into its receiver, so seeing the
+    // argument consumed is insufficient to bound the borrow.
+    fn receiver_limit(&self, p: &Proven, receipts: &BTreeSet<Location>) -> Option<Interval> {
+        let MarkWitness::Edge(at, normal) = p.domain.witness else {
+            return None;
+        };
+        let (producer, local) = match p.fact() {
+            Fact::Result {
+                dest,
+                via: ResultPath::Temporary,
+                ..
+            } => (at, dest.id.local),
+            Fact::Relay {
+                mode: RelayMode::Direct(_),
+                argument: 1,
+                ..
+            } => {
+                let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
+                    return None;
+                };
+                if !self
+                    .tcx
+                    .is_lang_item(func.const_fn_def()?.0, rustc_hir::LangItem::IteratorNext)
+                {
+                    return None;
+                }
+                let slot = args.first()?.node.place()?;
+                let (_, Rvalue::Ref(_, _, q)) = self.assignment(self.prior(slot, at)?)? else {
+                    return None;
+                };
+                let local = q.as_local()?;
+                let &[maker] = self.definitions.get(&local)?.as_slice() else {
+                    return None;
+                };
+                if receipts.contains(&maker) {
+                    return None;
+                }
+                (maker, local)
+            }
+            _ => return None,
+        };
+        let (dest, name, start) = self.temporary_result(producer, local)?;
+        if dest.ty != Category::Value {
+            return None;
+        }
+        let (k, issue) = self.temporary_issue(dest.id.local)?;
+        let bd = self.bwf.borrow_set.location_map().get(&issue)?;
+        self.straight(start, issue)?;
+        let from = self.consumer(issue, bd.assigned_place())?;
+        let receiver = self.activation_method(issue, from)?;
+        let TerminatorKind::Call {
+            args,
+            target: Some(bb),
+            call_source: CallSource::Normal,
+            ..
+        } = self.term(from)?
+        else {
+            return None;
+        };
+        let span = self.mir.source_info(producer).span;
+        let outer = self.mir.source_info(from).span;
+        if span != self.mir.source_info(issue).span
+            || args.first()?.span != span
+            || !outer.contains(span)
+            || outer.lo() != span.lo()
+            || self.tcx.row_of(span) != self.tcx.row_of(outer.shrink_to_hi())
+        {
+            return None;
+        }
+        let kind = match (bd.kind(), bd.activation_location()) {
+            (BorrowKind::Shared, TwoPhaseActivation::NotTwoPhase) => LoanKind::Shared,
+            (
+                BorrowKind::Mut {
+                    kind: MutBorrowKind::TwoPhaseBorrow,
+                },
+                TwoPhaseActivation::ActivatedAt(at),
+            ) if at == from => LoanKind::Mutable,
+            _ => return None,
+        };
+        let loan = Loan {
+            source: dest.clone(),
+            region: bd.region().as_u32(),
+            kind,
+            issue: format!("{issue:?}"),
+            index: Some(k),
+            receiver: None,
+            reborrow_through: None,
+            needs_mut: None,
+            via: None,
+        };
+        let to = bb.start_location();
+        if !self.ends(issue, &loan, from, to) {
+            return None;
+        }
+        let iterator = match p.fact() {
+            Fact::Result {
+                dest: shown,
+                callee,
+                ..
+            } if *shown == dest && *callee == name && normal == start => None,
+            Fact::Relay { callee, .. }
+                if kind == LoanKind::Mutable
+                    && from == at
+                    && to == normal
+                    && *callee == receiver.method =>
+            {
+                Some(name)
+            }
+            _ => return None,
+        };
+        let limit = Limit::Receiver {
+            producer,
+            receiver: receiver.receiver,
+            method: receiver.method,
+            iterator,
+        };
+        Some(Interval {
+            issue,
+            loan,
+            from,
+            to,
+            limit,
+        })
+    }
+
+    // Re-read the actual assignment, the receiver operand and DefId.
+    // Check that the reservation activates on this exact call and that
+    // both named transitions describe the normal successor.
+    fn check_receiver_limit(&self, p: &Proven, h: &Interval) -> Option<()> {
+        let Limit::Receiver {
+            producer,
+            receiver,
+            method,
+            iterator,
+        } = &h.limit
+        else {
+            return None;
+        };
+        let at = *producer;
+        let TerminatorKind::Call {
+            destination,
+            target: Some(next),
+            func: maker,
+            ..
+        } = self.term(at)?
+        else {
+            return None;
+        };
+        let (slot, Rvalue::Ref(r, bk, source)) = self.assignment(h.issue)? else {
+            return None;
+        };
+        let ty::ReVar(vid) = r.kind() else {
+            return None;
+        };
+        let b = self.bwf.borrow_set.location_map().get(&h.issue)?;
+        let TerminatorKind::Call {
+            func,
+            args,
+            target: Some(bb),
+            call_source: CallSource::Normal,
+            ..
+        } = self.term(h.from)?
+        else {
+            return None;
+        };
+        let (id, _) = func.const_fn_def()?;
+        let start = next.start_location();
+        let dest = &h.loan.source;
+        let callee = match (p.fact(), iterator) {
+            (
+                Fact::Result {
+                    dest: shown,
+                    via: ResultPath::Temporary,
+                    callee,
+                },
+                None,
+            ) if dest == shown && p.domain.witness == MarkWitness::Edge(at, start) => callee,
+            (
+                Fact::Relay {
+                    mode: RelayMode::Direct(_),
+                    callee,
+                    argument: 1,
+                    ..
+                },
+                Some(name),
+            ) if callee == method
+                && p.domain.witness == MarkWitness::Edge(h.from, h.to)
+                && h.loan.kind == LoanKind::Mutable
+                && self.tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext) =>
+            {
+                name
+            }
+            _ => return None,
+        };
+        let span = self.mir.source_info(at).span;
+        let outer = self.mir.source_info(h.from).span;
+        let active = match h.loan.kind {
+            LoanKind::Unique => false,
+            LoanKind::Shared => {
+                *bk == BorrowKind::Shared
+                    && b.activation_location() == TwoPhaseActivation::NotTwoPhase
+            }
+            LoanKind::Mutable => {
+                matches!(
+                    bk,
+                    BorrowKind::Mut {
+                        kind: MutBorrowKind::TwoPhaseBorrow
+                    }
+                ) && b.activation_location() == TwoPhaseActivation::ActivatedAt(h.from)
+            }
+        };
+        (self.real_edge(at, start)
+            && self.callee(at, maker)?.as_str() == callee
+            && dest.ty == Category::Value
+            && destination == source
+            && source.as_local() == Some(dest.id.local)
+            && self.straight(start, h.issue).is_some()
+            && vid.as_u32() == h.loan.region
+            && b.assigned_place() == *slot
+            && *bk == b.kind()
+            && active
+            && PlaceId::new(self.tcx, *slot) == *receiver
+            && self.consumer(h.issue, *slot) == Some(h.from)
+            && self.tcx.opt_associated_item(id)?.is_method()
+            && self.tcx.opt_item_name(id)?.as_str() == method
+            && !span.from_expansion()
+            && !outer.from_expansion()
+            && self.mir.source_info(h.issue).span == span
+            && args.first()?.span == span
+            && outer.contains(span)
+            && outer.lo() == span.lo()
+            && self.tcx.row_of(span) == self.tcx.row_of(outer.shrink_to_hi())
+            && matches!(args.first()?.node,Operand::Move(q) if q==*slot)
+            && bb.start_location() == h.to)
+            .then_some(())
+    }
+
     // A temporary Ref or RefMut can itself be borrowed. Its
     // destruction releases the dynamic borrow at a different point.
     fn guard_limit(&self, p: &Proven) -> Option<Interval> {
@@ -50,18 +323,9 @@ impl Compiler<'_, '_> {
             return None;
         };
         let items = self.tcx.lang_items();
-        let mut candidates = self
-            .bwf
-            .borrow_set
-            .location_map()
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, bd))| bd.borrowed_place().as_local() == Some(dest.id.local));
-        let (k, (&issue, bd)) = candidates.next()?;
-        if candidates.next().is_some()
-            || self.named(bd.borrowed_place()).is_some()
-            || !self.raw.issued.contains(&(k as u32, loc(issue)))
-        {
+        let (k, issue) = self.temporary_issue(dest.id.local)?;
+        let bd = self.bwf.borrow_set.location_map().get(&issue)?;
+        if self.named(bd.borrowed_place()).is_some() {
             return None;
         }
         self.straight(start, issue)?;
@@ -297,6 +561,19 @@ impl state::State<'_, '_> {
         gaps: &mut Vec<Value>,
     ) {
         let exits = std::cell::OnceCell::new();
+        let receipts = out
+            .iter()
+            .filter_map(|p| match (&p.fact, &p.domain.witness) {
+                (
+                    Fact::Result {
+                        via: ResultPath::Temporary,
+                        ..
+                    },
+                    MarkWitness::Edge(at, _),
+                ) => Some(*at),
+                _ => None,
+            })
+            .collect();
         for proof in out {
             if proof.execution.phrase.is_some() {
                 continue;
@@ -304,6 +581,8 @@ impl state::State<'_, '_> {
             let Some(interval) = c
                 .guard_limit(proof)
                 .or_else(|| c.payload_limit(proof))
+                .or_else(|| c.receiver_limit(proof, &receipts))
+                .or_else(|| c.argument_limit(proof))
             else {
                 continue;
             };
@@ -356,7 +635,7 @@ impl state::State<'_, '_> {
                 .get(&issue)
                 .is_some_and(|b| {
                     b.region().as_u32() == loan.region
-                        && matches!(
+                        && (matches!(
                             (b.kind(), loan.kind),
                             (BorrowKind::Shared, LoanKind::Shared)
                                 | (
@@ -365,7 +644,16 @@ impl state::State<'_, '_> {
                                     },
                                     LoanKind::Mutable
                                 )
-                        )
+                        ) || (matches!(interval.limit, Limit::Receiver { .. })
+                            && matches!(
+                                (b.kind(), loan.kind),
+                                (
+                                    BorrowKind::Mut {
+                                        kind: MutBorrowKind::TwoPhaseBorrow
+                                    },
+                                    LoanKind::Mutable
+                                )
+                            )))
                         && loan.issue == format!("{issue:?}")
                         && PlaceId::new(c.tcx, b.borrowed_place()) == loan.source.id
                 })
@@ -378,6 +666,17 @@ impl state::State<'_, '_> {
                     .is_some_and(|v| v.contains(&BorrowIndex::from_usize(k)))
                 && match &interval.limit {
                     Limit::Payload { .. } => false,
+                    Limit::Receiver { .. } => c.check_receiver_limit(proof, &interval).is_some(),
+                    Limit::Argument { index, .. } => {
+                        c.check_argument_limit(proof, &interval).is_some()
+                            && index.is_none_or(|n| {
+                                self.in_scope(n, from, false)
+                                    && !self.in_scope(n, to, false)
+                                    && retired
+                                        .get(&to)
+                                        .is_some_and(|v| v.contains(&BorrowIndex::from_usize(n)))
+                            })
+                    }
                     Limit::Guard {
                         deref,
                         through,
@@ -410,7 +709,17 @@ impl state::State<'_, '_> {
                 gaps.push(json!({"reason":"temporary interval mismatch","node":proof.node,"interval":interval}));
                 continue;
             }
+            let receiver = matches!(
+                interval.limit,
+                Limit::Receiver { .. } | Limit::Argument { .. }
+            );
             proof.execution.interval = Some(interval);
+            if receiver {
+                let (a, b) = templates::render(proof);
+                if a.split_whitespace().count() > 25 || b.split_whitespace().count() > 25 {
+                    proof.execution.interval = None;
+                }
+            }
         }
     }
 }
