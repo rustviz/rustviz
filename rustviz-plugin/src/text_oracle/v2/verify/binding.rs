@@ -7,7 +7,7 @@ use super::*;
 use rustc_middle::mir::visit::{PlaceContext, Visitor};
 pub(super) struct Uses<'tcx> {
     pub(super) touches:BTreeMap<Local,BTreeSet<Location>>,
-    drops:BTreeMap<Local,BTreeSet<Location>>,
+    pub(super) drops:BTreeMap<Local,BTreeSet<Location>>,
     pub(super) calls:BTreeSet<Location>,
     returns:BTreeSet<Location>,
     joins:BTreeSet<Location>,
@@ -317,12 +317,16 @@ impl Compiler<'_, '_> {
             if let Fact::Borrow{usage:Some(u@BorrowUse::MacroTuple{..}),..}=&p.fact{
                 if self.packed_borrow(at).as_ref()!=Some(u){return false}
             }
+            if let Some(receipt)=&p.execution.called {
+                if self.called_result(p).as_ref()!=Some(receipt){return false}
+            }
             if let Some(input)=&p.execution.supplied {
                 if !input.build.dominates(at,self.mir.basic_blocks.dominators()) ||
                     input.argument==0 || !arg(at,input.argument-1,&input.slot) ||
                     self.empty_input(p).as_ref()!=Some(input){return false}
             }
             let valid=match &p.fact{
+                Fact::StaticInit{dest,hash,mutable,value}=>self.check_static_initializer(p, dest, *hash, *mutable, value, extra),
                 Fact::Caption{label}=>self.check_caption(label,at,nodes.get(p.node).copied(),extra),
                 Fact::Constructed{passed,slot,adt,tag,variant,fields,tuple}=>{
                     matches!(p.route.as_slice(),[build,call] if *call==at && succ.is_none() &&
@@ -696,7 +700,7 @@ impl Compiler<'_, '_> {
                     }
                     ok && frontier.is_empty()
                 },
-                Fact::PartTaken{place,part}=>place.id.contains(&part.id) && part.id!=place.id &&
+                Fact::PartTaken{place,part,..}=>place.id.contains(&part.id) && part.id!=place.id &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(q,m)|*m && q.as_ref()==Some(&part.id))),
                 Fact::FieldsMoved{place,paths}=>!paths.is_empty() && paths.iter().all(|q|place.id.contains(q)) &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(slot,moved)|*moved && slot.as_ref().is_some_and(|q|place.id.contains(q)))),
