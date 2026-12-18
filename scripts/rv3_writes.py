@@ -1,0 +1,148 @@
+"""Stores, including writes through a pointer, updates, and replaced fields."""
+from rv3_observe import only, quote
+from rv3_contact import access_name, qualifier, column, on_site
+from rv3_borrows import mut_required
+from rv3_transfers import using, noncopy
+from rv3_calls import call
+
+
+def written(b,i):
+    a,z = b.site(i)["span"]
+    return only(op for op in b.d.hir["operation"]
+                if op[4]==b.owner and op[-1] in ("update","assign")
+                and (a,z) in (op[:2],op[6:8]))
+
+
+def checked(b,i):
+    """Recover the actual result moved out of a built-in checked operation.
+
+    A hidden status bit or the fact a number was read isn't evidence
+    that the first component made it to the destination.
+    """
+    j = using(b,i)
+    if j is None:
+        return
+    use = b.events[j]
+    l = use["place"]["local"]
+    if (not b.scratch(l) or use["place"]["projection"]!=[dict(field=0)]
+            or use["k"]!="Move" or not use["copy_type"] or use["type"]!=b.events[i]["type"]):
+        return
+    k = only(b.defs[l])
+    if k is None:
+        return
+    out = b.events[k]
+    bb = b.blocks[out["at"][0]]
+    mode = bb.get("overflow")
+    if (out["op"]!="Operator" or not mode or mode["normal"]!=use["at"]
+            or bb["end"]!=[out["at"][0],out["at"][1]+1] or use["at"][1]!=0
+            or b.pred[tuple(use["at"])]!={tuple(bb["end"])}
+            or out["operator"]!=mode["op"]+"WithOverflow" or out["place"]["projection"]
+            or b.site(k)["span"]!=b.site(i)["span"]
+            or only(b.peers(bb["end"],"Move",dict(local=l,projection=[dict(field=1)]))) is None):
+        return
+    return j
+
+
+def new_string(b,i,edit):
+    """Follow the staged RHS and the exact drop/write pair."""
+    write = b.events[i]
+    place = write["place"]
+    l = place["local"]
+    use = using(b,i)
+    if use is None or not noncopy(b.events[use]) or write["type"]!="std::string::String":
+        return
+    j = b.definition(use)
+    if j is None or b.events[j]["k"]!="CallResult" or b.site(j)["span"]!=list(edit[10:12]):
+        return
+    c = call(b,j)
+    if not c or c.target()!="String::from" or c.block["callee"]!="std::convert::From::from":
+        return
+    before = only(b.peers(b.events[j]["successor"],"DropSite",place))
+    if before is None:
+        return
+    prev = b.events[before]
+    if not prev["tracked"] or not prev["replace"] or prev["normal"]!=write["at"]:
+        return
+    for t in b.participants[l]:
+        if t.m.role!="dot" or not on_site(b,i,t.m) or not mut_required(b,t.m,place):
+            continue
+        name = access_name(b,i,t.m)
+        if not name or t.m.column!=name:
+            continue
+        root = name.partition(".")[0]
+        if place in prev["absent"] and not prev["initialized"] and b.rows[before]["rule"]=="C7":
+            moves = [k for k in b.users[l] if b.events[k]["place"]==place and noncopy(b.events[k])
+                     and b.reaches(k,before) and b.pred[tuple(write["at"])]=={tuple(prev["at"])}]
+            if not moves:
+                continue
+            reason = " (requires mut on "+root+")."
+            hit = t.match([quote(name+" owns a String from String::from again after the move"+reason),
+                           quote("This write runs no destructor for "+name+".")],
+                          [quote(name+" gets a new String from String::from"+reason),
+                           quote("No destructor for "+name+".")],context=qualifier(b,i))
+        elif place in prev["initialized"] and place not in prev["absent"] and b.reasons[before]:
+            hit = t.match(quote(name+" now owns the replacement String moved from String::from’s result (requires mut on "+root+")."),
+                          quote(name+" gets the replacement String from String::from (moved, requires mut on "+root+")."),
+                          context=qualifier(b,i))
+        else:
+            continue
+        if hit:
+            b.record([j,use,i],[hit],"staged String explicitly received by updated place")
+            return
+
+
+def through(b,i,edit):
+    e = b.events[i]
+    p = e["place"]
+    l = p["local"]
+    ref = only(b.peers(e["at"],"ReferentWrite",p))
+    result = checked(b,i)
+    if ref is not None:
+        if (p["projection"][:1]!=["deref"] or b.v[l]["immutable_ref"]
+                or not b.v[l]["ref"] or b.events[ref]["successor"]!=e["successor"]):
+            return
+    elif not p["projection"] or "deref" in p["projection"]:
+        return
+    for t in b.participants[l]:
+        if t.m.role!="dot" or not on_site(b,i,t.m):
+            continue
+        name = access_name(b,i,t.m)
+        if not name or name.lstrip("*")!=t.m.column:
+            continue
+        context = qualifier(b,i)
+        if ref is not None:
+            hit = t.match("[Tt]his assignment writes a new value to "+quote(name+"."),
+                          quote(name+" is written here."),context=context)
+        elif mut_required(b,t.m,p):
+            root = name.partition(".")[0]
+            hit = t.match("[Tt]his assignment changes "+quote(name+" and requires mut on "+root+"."),
+                          "[Uu]pdate "+quote(name+" (requires mut on "+root+")."),context=context)
+        else:
+            continue
+        if hit:
+            b.record([i,ref,result],[hit],"store to exact projected place")
+            return
+
+
+def writes(b):
+    for i in b.kind["Assignment"]:
+        w = b.events[i]
+        l = w["place"]["local"]
+        if b.rows[i]["rule"] or not b.root(l):
+            continue
+        edit = written(b,i)
+        if b.reasons[i]:
+            operand = checked(b,i)
+            if operand is not None and not b.reasons[operand]:
+                dest = b.conclusions[b.reasons[i][0]][1]
+                b.record([operand],dest,"value of checked operation stored back into binding",
+                         via=(i,))
+            continue
+        if not edit:
+            continue
+        if any(k!=i and b.events[k]["place"]==w["place"] and written(b,k)==edit for k in b.defs[l]):
+            continue
+        if edit[-1]=="assign":
+            new_string(b,i,edit)
+        if w["place"]["projection"]:
+            through(b,i,edit)

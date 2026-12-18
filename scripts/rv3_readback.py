@@ -1,0 +1,900 @@
+"""Drawing-first audit. Read the viewer's joined strings and rustc directly.
+
+No producer claims, mark classifications, obligation lists, proof tags,
+or event identifiers are inputs. The SVG supplies geometry, the code
+links and visible column/arm identities. Re-resolve those in rustc before
+using them. The HIR and insertion driver are built by rv3_attachments.py.
+Use rv3_hovers.mjs on the same render directories first.
+"""
+import argparse
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+import difflib
+import hashlib
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import xml.etree.ElementTree as ET
+import zlib
+
+from rv3_words import clauses
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def loc(p):
+    return "bb%d[%d]" % tuple(p)
+
+
+def source_of(name):
+    if name.startswith("combos/"):
+        return args.combos / Path(name).name
+    if name.startswith("generated/"):
+        for folder in [args.generated, args.examples]:
+            p = folder / Path(name).name
+            if p.is_file():
+                return p
+        raise FileNotFoundError(name)
+    return args.tests / name
+
+
+def normalized(text):
+    return "".join(text.split("// rustviz:")[0].split())
+
+
+def stripped(name):
+    return name.lstrip("*").split(".")[0].rstrip("₀₁₂₃₄₅₆₇₈₉")
+
+
+@dataclass(frozen=True)
+class Binding:
+    body: int
+    local: int
+    name: str
+    start: int
+    stop: int
+    line: int
+
+
+@dataclass
+class Mark:
+    id: str
+    column: str
+    line: int
+    end: int
+    lane: str
+    words: list
+    hit: list
+    binding: Binding | None
+    role: str
+    handle: str | None = None
+    endpoints: tuple = ()
+    symbols: tuple = ()
+
+
+def rows(code, source):
+    """Follow the code panel's printed tokens back to source byte positions.
+    A row hidden by rustviz directives must not shift all following probes.
+    """
+    original = source.decode().splitlines(keepends=True)
+    offs, pos = [], 0
+    for line in original:
+        offs.append(pos)
+        pos += len(line.encode())
+    panel = [e for e in code.iter() if e.get("data-rv-kind") == "code_line"]
+    text = [re.sub(r"^\s*\d+\s*", "", "".join(e.itertext())) for e in panel]
+    order = {}
+    if len(text) == len(original):
+        order = {i: i for i in range(len(text))}
+    else:
+        for i, j, n in difflib.SequenceMatcher(
+            None, list(map(normalized, text)), list(map(normalized, original)), autojunk=False
+        ).get_matching_blocks():
+            order.update((i + k, j + k) for k in range(n))
+    physical = {}
+    tokens = defaultdict(set)
+    for row, e in enumerate(panel):
+        if row not in order:
+            continue
+        i = order[row]
+        physical[int(e.get("data-rv-line"))] = i + 1
+        # Match tokens in source order including unhighlighted text.
+        source_line = original[i]
+        cursor = 0
+        for t in e:
+            if t.get("class") == "line-number":
+                continue
+            word = "".join(t.itertext()).strip()
+            if not word:
+                continue
+            at = source_line.find(word, cursor)
+            if at < 0:
+                continue
+            cursor = at + len(word)
+            # The viewer links a function glyph via "hash". Function
+            # tokens all have the same neutral data-hash in the code.
+            h = t.get("hash") if t.get("class") == "fn" else t.get("data-hash")
+            if h:
+                a = offs[i] + len(source_line[:at].encode())
+                tokens[h].add((a, a + len(word.encode())))
+    return physical, tokens, offs
+
+
+class Drawing:
+    binding_type = Binding
+    def __init__(self, root, path):
+        self.name = str(path.relative_to(root))[:-2]
+        self.source = source_of(self.name).read_bytes()
+        raw = json.loads(zlib.decompress(path.read_bytes()))
+        svg = raw["timeline_panel"]
+        self.panel = ET.fromstring(svg)
+        code = ET.fromstring(raw["code_panel"])
+        self.physical, tokens, self.offs = rows(code, self.source)
+        self.tokens = tokens
+        hits = args.view / ("hit-" + root.name) / path.relative_to(root)
+        read = json.loads(zlib.decompress(hits.read_bytes()))
+        if read["hash"] != digest(svg.encode()) or read["helperHash"] != viewer:
+            raise ValueError(("stale hover capture", self.name))
+        self.hir = defaultdict(list)
+        text = args.work / "hirlog" / self.name
+        if text.with_name(text.name + ".sha").read_text() != digest(self.source + driver):
+            raise ValueError(("stale HIR", self.name))
+        for entry in text.read_text().splitlines():
+            kind, *vals = entry.split()
+            self.hir[kind].append(tuple(int(v) if v.isascii() and v.isdecimal() else v for v in vals))
+        self.bodies = {r["body"]: r for r in map(json.loads, zlib.decompress(
+            path.with_suffix(".rustc").read_bytes()).splitlines())}
+        self.bindings = defaultdict(list)
+        self.by_definition = {}
+        self.members = defaultdict(dict)
+        for body, r in self.bodies.items():
+            for i, v in enumerate(r["vars"]):
+                for n in v.get("names", []):
+                    if n["place"]["projection"]:
+                        continue
+                    a, b = n["source"]["callsite"]
+                    label = n["name"]
+                    definitions=[(x,z) for x,z,_,_,owner,_,s in self.hir["definition"]
+                                 if owner==body and str(s)==label and a<=x<z<=b]
+                    if len(definitions)==1:
+                        a,b=definitions[0]
+                    binding = Binding(body, i, label, a, b, n["source"]["line"])
+                    self.bindings[label].append(binding)
+                    self.by_definition[body, a, b] = binding
+        for a, b, _, _, body, indices, name in self.hir["member"]:
+            key = self.by_definition.get((body, a, b))
+            if key:
+                self.members[key][tuple(map(int, str(indices).split(".")))] = str(name)
+        self.decls = {}
+        for binds in self.bindings.values():
+            for key in binds:
+                for lo, hi, first, last, a, b, *_ in self.hir["let"]:
+                    if a <= key.start < key.stop <= b:
+                        self.decls[key] = lo, hi, first, last
+        self.legs = {(b, f"{id}.{i}"): (a, z, lo, hi, *extra)
+                     for a, z, lo, hi, b, id, i, *extra in self.hir["leg"]}
+        self.columns = {}
+        self.chosen = {}
+        self.declared = defaultdict(list)
+        self.equivalent = defaultdict(list)
+        for binds in self.bindings.values():
+            for key in binds:
+                self.equivalent[key.body, key.start, key.stop].append(key)
+        for e in self.panel.iter():
+            if e.get("data-rv-kind") == "header":
+                label = "".join(e.itertext()).split("|")[0].strip()
+                h = e.get("data-hash")
+                self.columns[h] = label
+                name = stripped(label)
+                candidates = self.bindings.get(name, [])
+                defs = [b for b in candidates if (b.start,b.stop) in tokens[h]]
+                if not defs and len(candidates)==1:
+                    defs = candidates
+                if not defs and candidates and (hint:=re.fullmatch(
+                        r"hdr:[^@.]+@b(\d+)_p\d+(?:\..*)?",e.get("data-rv-id",""))):
+                    # Token links need not exist on a column repeated
+                    # across bodies. Resolve the qualified header in
+                    # the compiler's debug bindings. A unique owner must
+                    # still agree with the row below.
+                    defs=[b for b in candidates if b.body==int(hint[1])]
+                # Or-pattern guard lowering can repeat one definition
+                # in several MIR locals. A guard reference is a view
+                # of the pattern binding, not a new source variable.
+                for b in defs:
+                    if self.bodies[b.body]["vars"][b.local].get("guard_ref") and any(
+                        u!=b and (u.body,u.start,u.stop)==(b.body,b.start,b.stop)
+                        for u in defs):
+                        continue
+                    if not any((u.body,u.start,u.stop)==(b.body,b.start,b.stop)
+                               for u in self.declared[h]):
+                        self.declared[h].append(b)
+                if len(self.declared[h])==1:
+                    self.chosen[h]=self.declared[h][0]
+        # A projected header can be linked to the declaration of
+        # the field, not the particular value of the enclosing struct.
+        # Follow its exact parent column, then require the printed
+        # root and resolved HIR binding to agree.
+        headers = {j.get("data-rv-id"):j.get("data-hash") for j in self.panel.iter()
+                   if j.get("data-rv-kind")=="header" and j.get("data-rv-id")}
+        endpoints = defaultdict(set)
+        for node in self.panel.iter():
+            if node.get("data-rv-kind") == "header" and node.get("data-rv-var"):
+                endpoints[node.get("data-rv-var")].add(node.get("data-hash"))
+        links = {name:next(iter(keys)) for name, keys in endpoints.items() if len(keys)==1}
+        for header,h in headers.items():
+            root,sep,_=header.partition(".")
+            if sep and h not in self.chosen and (binder:=self.chosen.get(headers.get(root))):
+                if stripped(self.columns[h])==binder.name:
+                    self.chosen[h]=binder
+        self.stats = Counter(figures=1)
+        self.issues = []
+        self.unread = Counter()
+        self.marks = []
+        elems = [e for e in self.panel.iter() if any(e.get(k) is not None for k in
+                 ("data-rv-id", "data-tooltip-text", "data-tooltip-brief"))]
+        self.strokes = []
+        observed = dict(read["list"])
+        for i, e in enumerate(elems):
+            obs = observed.get(i)
+            if obs is None:
+                # Uncaptioned strokes are still visible and carry a
+                # privilege style. Keep these out of the text denominator.
+                if e.get("data-rv-kind") not in ("line", "branch_line"):
+                    continue
+                obs = dict(id=e.get("data-rv-id"), words=["", ""])
+            if obs["id"] != e.get("data-rv-id"):
+                raise ValueError(("different shape", self.name, obs["id"]))
+            keys={x.get("data-hash") for x in e.iter() if x.get("data-hash")}
+            h = e.get("data-hash") or (next(iter(keys)) if len(keys)==1 else None)
+            line = int(e.get("data-rv-line", 0))
+            end = int(e.get("data-rv-line-end", line))
+            column = self.columns.get(h, "")
+            root_name = column.split(".")[0]
+            key = self.chosen.get(h)
+            if not key and line:
+                # A column shared between match arms can carry
+                # different definitions. Match this mark to the exact
+                # HIR declaration token linked to the column.
+                here=[b for b in self.declared[h] if b.line==self.physical.get(line,line)]
+                if len(here)==1:
+                    key,=here
+            if not key and root_name and "." in column:
+                parents = {self.chosen[x] for x, label in self.columns.items()
+                           if label == root_name and x in self.chosen}
+                if len(parents) == 1:
+                    key, = parents
+            lane = e.get("data-rv-leg", "")
+            if not lane and (m := re.search(r"(?:^|;)g=([^;]+)", e.get("data-rv-mark", ""))):
+                lane = m[1]
+            if not key and self.declared[h] and line:
+                row=self.physical.get(line,line)
+                bodies=[(z-a,owner) for a,z,l,u,owner in self.hir["body"] if l<=row<=u]
+                options=[]
+                for candidate in self.declared[h]:
+                    if candidate.line>row:
+                        continue
+                    local=[leg for (owner,_),leg in self.legs.items()
+                           if owner==candidate.body and leg[8]<=candidate.start<candidate.stop<=leg[9]]
+                    if local and not any(leg[10]<=row<=leg[3] and
+                                         leg[-1] not in ("else","skip") for leg in local):
+                        continue
+                    if bodies and candidate.body!=min(bodies)[1]:
+                        continue
+                    options.append(candidate)
+                if len(options)==1:
+                    key,=options
+            mark = Mark(obs["id"], column, self.physical.get(line, line), self.physical.get(end, end),
+                        lane, obs["words"], obs.get("hit"), key, e.get("data-rv-kind", ""), h,
+                        tuple(links.get(e.get(attr, "")) for attr in ("data-rv-var", "data-rv-to")),
+                        (e.get("data-rv-var",""),e.get("data-rv-to","")))
+            if mark.role in ("line", "branch_line"):
+                self.strokes.append((mark, e))
+            if i not in observed:
+                continue
+            self.marks.append(mark)
+            self.stats["joined targets"] += 1
+            self.stats["pointer targets"] += bool(obs.get("hit"))
+            self.stats["bound targets"] += key is not None
+
+    def leg(self, m):
+        if m.lane and m.binding:
+            for s in reversed(m.lane.split("/")):
+                if (scope := self.legs.get((m.binding.body, s))) is not None:
+                    return scope
+
+    def flag(self, m, issue, why, style=None):
+        self.issues.append(dict(file=self.name, mark=m.id, line=m.line, lane=m.lane, column=m.column,
+                                declaration=m.binding and (m.binding.body, m.binding.local, m.binding.start),
+                                issue=issue, why=why, words=m.words, style=style, reached=bool(m.hit)))
+        self.stats["!" + issue] += 1
+
+    def site(self, b, event):
+        return self.bodies[b.body]["sites"][loc(event["at"])]
+
+    def events(self, b, kinds):
+        return (e for e in self.bodies[b.body]["events"] if e["k"] in kinds
+                and e.get("place", {}).get("local") == b.local)
+
+    def inserts(self, m):
+        """The lane's exit is still inside the arm, even if the polyline
+        runs alongside later arms. Preserve a tail's evaluation and result.
+        """
+        leg = self.leg(m)
+        line = m.line
+        if leg:
+            a, b, lo, hi = leg[:4]
+            if line >= hi:
+                if self.source[b - 1:b] == b"}" and (a, b, lo, hi) in self.hir["block"]:
+                    for start, end, *_ in self.hir["tail"]:
+                        if a < start < end <= b - 1 and not self.source[end:b - 1].strip():
+                            yield start, end
+                            return
+                    yield b - 1, b - 1
+                else:
+                    yield a, b
+                return
+            if line < lo:
+                if self.source[a:a + 1] == b"{":
+                    yield a + 1, a + 1
+                return
+        else:
+            a, b = 0, len(self.source)
+        if 0 < line < len(self.offs) and a < self.offs[line] <= b:
+            yield self.offs[line], self.offs[line]
+        for z in sorted({z for x, z, _, h in self.hir["stmt"]
+                         if h == line and a <= x <= z <= b}, reverse=True):
+            yield z, z
+        for x, z, l, h in self.hir["tail"]:
+            if a <= x < z <= b and h == line:
+                yield x, z
+
+    def probe(self, m, b, place, op="read"):
+        # b resolves the actual source name irrespective of diagram subscripts.
+        if not re.fullmatch(r"[*]*(?:r#)?\w+(?:\.\w+)*", place):
+            return "unspellable"
+        expr = {"read": "let _ = &("+place+");", "mut": "let _ = &mut ("+place+");",
+                "move": "let _rv3_move = "+place+";"}[op].encode()
+        for x, z in self.inserts(m):
+            prefix = b"\n" if x == z else b"match (" + self.source[x:z] + b") { _rv3_result => {\n"
+            code = prefix + expr + (b"\n" if x == z else b"\n_rv3_result} }")
+            data = self.source[:x] + code + self.source[z:]
+            name = x + len(prefix) + expr.rindex(place.encode()) + place.index(b.name)
+            key = digest(data + driver + str((b.start,name)).encode())
+            cached = args.work / "edits" / key
+            if not cached.exists():
+                # A successful edit which actually used an older, same-
+                # spelled binding is not evidence. Get Res::Local from
+                # rustc for the occurrence introduced by this edit.
+                out = args.work / f"probe{os.getpid()}.rmeta"
+                result = sp.run([args.work/"hir", "--sysroot", sysroot, "--edition", "2024",
+                                 "--crate-type", "lib", "--crate-name", "rv", "-Awarnings",
+                                 "-Dunreachable-code", "--error-format=json", "--emit=metadata",
+                                 "-o", out, "-"], input=data, capture_output=True)
+                diag = [json.loads(l) for l in result.stderr.splitlines() if l.startswith(b"{")]
+                status = "unknown"
+                if not result.returncode:
+                    status = "wrong-definition"
+                    for use in result.stdout.splitlines():
+                        if use.startswith(b"use "):
+                            fields = use.split()
+                            if int(fields[1]) <= name < int(fields[2]) and int(fields[6]) == b.start:
+                                status = "ok"
+                                break
+                else:
+                    errors = {(d.get("code") or {}).get("code", "syntax") for d in diag
+                              if d.get("level") == "error" and d.get("spans")}
+                    for d in diag:
+                        if d["level"] == "error" and any(
+                            t["byte_start"] <= name < t["byte_end"] for t in d["spans"]
+                        ):
+                            status = (d.get("code") or {}).get("code", "syntax")
+                            if status == "E0382":
+                                break
+                    if status == "unknown":
+                        status = ",".join(sorted(errors)) or "syntax"
+                tmp = cached.with_suffix("."+str(os.getpid()))
+                tmp.write_text(status)
+                tmp.replace(cached)
+            status = cached.read_text()
+            if status in ("ok", "E0381", "E0382", "E0425", "E0502", "E0596", "E0505", "E0506", "E0507"):
+                self.stats["edits "+op] += 1
+                self.stats["arm edits"] += bool(self.leg(m))
+                return status
+        self.stats["no resolved edit"] += 1
+        return "no-gap"
+
+    def check_move(self, m):
+        b = m.binding
+        if not b or not m.line:
+            return
+        col = re.escape(m.column)
+        if m.role in ("branch_line", "line", "dot") and any(re.search(
+            rf"(?:^|, ){col} (?:may have (?:been )?moved|was moved out)|"
+            rf"(?:^|, ){col} (?:has|had) (?:been )?moved", t) for t in m.words
+        ) and ("read" in m.words[0] or "No read" in m.words[1]):
+            self.stats["whole use predictions"] += 1
+            spelling = m.column.replace(m.column.split(".")[0], b.name, 1)
+            result = self.probe(m, b, spelling)
+            if result == "ok":
+                moved = self.probe(m, b, spelling, "move")
+                self.flag(m, "N1", ["read accepted", spelling, "move", moved, self.leg(m)])
+
+    def check_store(self, m):
+        b = m.binding
+        if b not in self.decls or not m.line:
+            return
+        a, z, first, last = self.decls[b]
+        if first <= m.line < last and m.role in ("dot", "line", "branch_line"):
+            self.stats["inside initializer"] += 1
+            label = re.escape(m.column)
+            root = m.column.split(".")[0]
+            for style, text in enumerate(m.words):
+                for sentence in clauses(text):
+                    pred=re.search(rf"(?:^|[.,] ){label} (?:now )?(?:holds|owns|gets|receives|is initialized)\b", sentence)
+                    if not pred:
+                        continue
+                    # A forecast must give the actual end of this HIR
+                    # let, with no present-tense "now". Field captions
+                    # can also give the construction that performs it.
+                    when=re.search(r"\b(?:once the let ends on |at binding \()L(\d+)\)?\.$",sentence)
+                    if when and self.physical.get(int(when[1]),int(when[1]))==last and " now " not in sentence:
+                        self.stats["after let"]+=1
+                        continue
+                    if sentence.endswith(" at binding.") and " now " not in sentence and any(
+                        a<=self.site(b,op)["callsite"][0]<self.site(b,op)["callsite"][1]<=z
+                        and (not self.leg(m) or self.leg(m)[0] <= self.site(b,op)["callsite"][0] < self.leg(m)[1])
+                        for op in self.events(b, ("Assignment","CallResult"))
+                    ):
+                        self.stats["at binding"]+=1
+                        continue
+                    if "." in m.column and sentence.endswith(
+                        f"{m.column} gets its value when Rust finishes constructing {root}."
+                    ) and m.column.partition(".")[2] in self.members[b].values() and any(
+                        a<=self.site(b,op)["callsite"][0]<self.site(b,op)["callsite"][1]<=z and
+                        not op["place"]["projection"] for op in self.events(b,("Assignment","CallResult"))
+                    ):
+                        self.stats["on construction"]+=1
+                        continue
+                    self.flag(m, "N6", [self.source[a:z].decode()[:120], first, last], style)
+
+    def check_holder(self, m):
+        # A reference stored behind an immutable reference does not
+        # let its current carrier exercise the original mutable loan.
+        for style, text in enumerate(m.words):
+            for match in re.finditer(r"\b(?:mutably borrowed|borrowed mutably|mutable borrow of [\w.]+)"
+                                     r" (?:through|via|by) (\w+)", text):
+                b = m.binding
+                if not b:
+                    continue
+                name = stripped(match[1])
+                found = [x for x in self.bindings[name] if x.body == b.body and x.line <= m.line]
+                if len(found) != 1:
+                    self.stats["unresolved holder"] += 1
+                    continue
+                h, = found
+                ty = self.bodies[b.body]["vars"][h.local]
+                self.stats["holder types"] += 1
+                if ty.get("immutable_ref"):
+                    place = "*" * max(1, ty["ty"].count("&")) + name
+                    result = self.probe(m, h, place, "mut")
+                    self.flag(m, "N7", [name, ty["ty"], place, result], style)
+
+    def check_field_subject(self, m):
+        if "." not in m.column or m.role != "dot":
+            return
+        root = m.column.split(".")[0]
+        for style, text in enumerate(m.words):
+            if not re.search(r"\b(?:drops|dropped|scope|moved out)\b", text):
+                continue
+            fields = re.findall(r"(?<!\w)" + re.escape(root) + r"(?:\.\w+)+", text)
+            self.stats["field subjects"] += 1
+            if fields and not any(x == m.column or x.startswith(m.column+".") for x in fields):
+                self.flag(m, "N4", fields, style)
+
+    def early_paths(self):
+        """Follow every return-value assignment forward through rustc's
+        executable edges. No use of producer path cues, proof IDs, or
+        the line attached to StorageDead by the front end.
+        """
+        out = defaultdict(list)
+        for body,r in self.bodies.items():
+            written = {(a,z,lo,hi,k=="question") for k in ("leave","question")
+                       for a,z,lo,hi,owner in self.hir[k] if owner==body}
+            if not written:
+                continue
+            ends=defaultdict(list)
+            returns={}
+            for e in r["events"]:
+                if e["k"]=="ScopeEnd":
+                    ends[tuple(e["at"])].append(e["place"]["local"])
+                if e["k"] in ("Assignment","CallResult") and e["place"]=={"local":0,"projection":[]}:
+                    returns[tuple(e["at"])]=e
+            for pt,e in returns.items():
+                if not r["blocks"][pt[0]]["real"] or r["blocks"][pt[0]]["cleanup"]:
+                    continue
+                site=r["sites"][loc(pt)]
+                x,y=site["callsite"]
+                is_try=r["blocks"][pt[0]].get("lang")=="FromResidual" and e["k"]=="CallResult"
+                spans=[span for span in written if span[0]<=x<=y<=span[1] and span[-1]==is_try]
+                if not spans:
+                    continue
+                a,z,lo,hi,_=min(spans,key=lambda sp:sp[1]-sp[0])
+                seen=set()
+                work=[pt]
+                while work:
+                    p=work.pop()
+                    if p in seen or (p!=pt and p in returns):
+                        continue
+                    seen.add(p)
+                    for local in ends.get(p,[]):
+                        out[body,local].append((hi if is_try else lo,pt,p,is_try,self.source[a:z].decode()[:80]))
+                    i,j=p
+                    block=r["blocks"][i]
+                    for u,v in (block["targets"] if j==block["end"][1] else [(i,j+1)]):
+                        if not r["blocks"][u]["cleanup"]:
+                            work.append((u,v))
+        return out
+
+    def before_binding(self, b, pt):
+        if b not in self.decls:
+            return False
+        a,z,*_=self.decls[b]
+        r=self.bodies[b.body]
+        x,y=r["sites"][loc(pt)]["callsite"]
+        if not a<=x<y<=z:
+            return False
+        starts={tuple(op["at"]) for op in self.events(b, ("Assignment","CallResult"))}
+        stops={tuple(op["at"]) for op in self.events(b, ("ScopeEnd",))}
+        seen=set()
+        work=list(starts)
+        while work:
+            q=work.pop()
+            if q in seen or q in stops:
+                continue
+            seen.add(q)
+            i,j=q
+            block=r["blocks"][i]
+            work.extend(tuple(v) for v in (block["targets"] if j==block["end"][1]
+                else [(i,j+1)]) if not r["blocks"][v[0]]["cleanup"])
+        return pt not in seen
+
+    def check_exits(self):
+        by_origin = self.early_paths()
+        marks=defaultdict(list)
+        for m in self.marks:
+            if m.binding and m.line and m.role=="dot" and "." not in m.column:
+                marks[m.binding].append(m)
+        for b,group in marks.items():
+            origins=by_origin.get((b.body,b.local))
+            if not origins:
+                continue
+            need={site for site,_,_,_,_ in origins}
+            # A question mark or explicit return in this binding's own
+            # initializer can reach StorageDead without reaching the
+            # binding. Confirm the write cannot precede this exit.
+            for site,pt,_,_,_ in origins:
+                if self.before_binding(b,pt):
+                    self.stats["exit before binding"]+=1
+                    need.discard(site)
+            for style in (0,1):
+                found=set()
+                candidates=[]
+                for m in group:
+                    label=re.escape(m.column)
+                    for s in clauses(m.words[style]):
+                        if not re.search(rf"\b(?:{label} (?:goes out of scope|leaves scope)|(?:scope|Scope) for {label}|\bwithout initializing {label}|{label} (?:isn’t initialized on exit|never initialized))\b",s):
+                            continue
+                        self.stats["exit statements"]+=1
+                        candidates.append(m)
+                        if "skipped the binding" in s and any(a<b.start<z and b";" in self.source[a:z]
+                                and b"=" not in self.source[a:z] for a,z,*_ in self.hir["let"]):
+                            self.flag(m,"N5-binding",[s,origins],style)
+                        # Test the lines after decoding source gap numbers.
+                        cited={self.physical.get(int(x),int(x)) for x in re.findall(r"\bL(\d+)\b",s)}
+                        if cited and re.search(r"\breturn(?:s|ing)?|early exit|\? fails",s):
+                            if not cited<={site for site,*_ in origins} or "ends here" in s and m.line not in cited:
+                                self.flag(m,"N5-line",[s,origins],style)
+                            found.update(cited)
+                        if m.line in need:
+                            found.add(m.line)
+                if not candidates:
+                    # No exit statement about this name to evaluate.
+                    # The separate operation inventory checks omissions.
+                    self.stats["end outside exit text"]+=1
+                    continue
+                self.stats["exit groups"]+=1
+                if need-found:
+                    self.flag(candidates[-1],"N5",[sorted(need-found),origins],style)
+
+    def move_data(self, b, projection):
+        # Independent forward propagation of field status through rustc's
+        # executable edges. Track the move location, preserving alternatives
+        # at joins. All stores covering this part kill the previous move.
+        k = (b, str(projection))
+        if k in self.moves:
+            return self.moves[k]
+        r = self.bodies[b.body]
+        effects = defaultdict(list)
+        for e in self.events(b, ("Move", "Assignment", "CallResult", "ScopeEnd", "DropSite")):
+            q = e["place"]["projection"]
+            if q != projection[:len(q)]:
+                continue
+            if e["k"] == "Move" and (e.get("copy_type") or not e.get("move_out")):
+                continue
+            effects[tuple(e["at"])].append(e)
+        seen = defaultdict(set)
+        work = [((0, 0), None)]
+        while work:
+            p, state = work.pop()
+            if state in seen[p]:
+                continue
+            seen[p].add(state)
+            i, j = p
+            block = r["blocks"][i]
+            for u, v in (block["targets"] if j == block["end"][1] else [(i, j+1)]):
+                if r["blocks"][u]["cleanup"]:
+                    continue
+                active = state
+                for e in sorted(effects[p], key=lambda e: e["k"] != "Move"):
+                    active = p if e["k"] == "Move" and e["place"]["projection"] == projection else None
+                work.append(((u, v), active))
+        self.moves[k] = seen
+        return seen
+
+    def check_parts(self, m):
+        b = m.binding
+        if not b or not m.line or not m.column:
+            return
+        text, brief = m.words
+        if not re.search(r"(?:moved out|partial move|may have moved|No whole use|as a whole)", text+" "+brief):
+            return
+        if m.role not in ("branch_line", "line", "dot"):
+            return
+        stop = m.role == "dot"
+        if stop and not re.search(r"Rust drops|out of scope|leaves scope", text+" "+brief):
+            return
+        root = m.column.split(".")[0]
+        if not re.search(re.escape(m.column)+r"(?![\w])", text+" "+brief):
+            return
+        r = self.bodies[b.body]
+        mvs = [e for e in self.events(b, ("Move",)) if e.get("move_out") and not e.get("copy_type")
+               and e["place"]["projection"] and self.site(b,e)["line"] <= m.line]
+        groups = defaultdict(list)
+        for e in mvs:
+            groups[e["at"][0]].append(e)
+        for events in groups.values():
+            by_parent = defaultdict(set)
+            for e in events:
+                path=e["place"]["projection"]
+                if not all(isinstance(x,dict) and ("downcast" in x or "field" in x) for x in path):
+                    continue
+                last=path[-1].get("field")
+                if last is not None:
+                    by_parent[str(path[:-1])].add(last)
+            for parent, indices in by_parent.items():
+                if len(indices) < 2 or "downcast" not in parent:
+                    continue
+                for style, t in enumerate(m.words):
+                    mentioned = {i for i, n in enumerate(("first", "second", "third", "fourth", "fifth"))
+                                 if re.search(r"\b"+n+r"\b",t)}
+                    if mentioned and indices - mentioned:
+                        self.flag(m,"N2",[parent, sorted(indices), [e["at"] for e in events]],style)
+        projection = self.members[b]
+        if not projection:
+            return
+        # Normal entry sites *at* this visible gap, not the precomputed
+        # start of a potentially much longer product interval.
+        points = []
+        arm = self.leg(m)
+        for block in r["blocks"]:
+            if block["cleanup"] or not block["real"]:
+                continue
+            i, count = block["end"]
+            for j in range(count+1):
+                site = r["sites"][loc((i,j))]
+                if site["line"] != m.line:
+                    continue
+                a,z=site["callsite"]
+                if arm and m.line > arm[2] and not (arm[0] <= a <= z <= arm[1]):
+                    continue
+                if stop:
+                    if site.get("ends_slot")==b.local or any(e["at"]==[i,j] for e in self.events(b, ("DropSite",))):
+                        points.append((i,j))
+                    continue
+                for u,v in (block["targets"] if j==count else [(i,j+1)]):
+                    after = r["sites"][loc((u,v))]
+                    if not r["blocks"][u]["cleanup"] and after["line"] > m.line:
+                        if arm and m.line==arm[2] and not (arm[0]<=after["callsite"][0]<=arm[1]):
+                            continue
+                        points.append((u,v))
+        # Adjacent match arms can end in the same merge block.
+        # A non-forked column also crosses the incoming edge to the
+        # next arm, before that arm's first instruction. Inspect it
+        # even if its predecessor is above the start of the stroke.
+        if not stop and not arm and m.line<m.end:
+            for (owner,_),leg in self.legs.items():
+                if (owner!=b.body or leg[-1]!="match" or
+                        not leg[6]<=m.line<leg[10]<=m.end):
+                    continue
+                for block in r["blocks"]:
+                    if block["cleanup"] or not block["real"]:
+                        continue
+                    last=r["sites"][loc(block["end"])]
+                    if last["line"]>=m.line:
+                        continue
+                    for i,j in block["targets"]:
+                        u,v=r["sites"][loc((i,j))]["callsite"]
+                        if not r["blocks"][i]["cleanup"] and (
+                                leg[0]<=u<v<=leg[1] or leg[8]<=u<v<=leg[9]):
+                            points.append((i,j))
+        if not points:
+            return
+        known = {}
+        for e in mvs:
+            path=e["place"]["projection"]
+            if not all(isinstance(q,dict) and "field" in q for q in path):
+                continue
+            fields=tuple(q["field"] for q in path)
+            if fields not in projection:
+                continue
+            name = root+"."+projection[fields]
+            if not name.startswith(m.column+"."):
+                continue
+            states = self.move_data(b,path)
+            # ScopeEnd can follow DropSite of the same local. Check
+            # before the drop, where the field list was decided.
+            values=[states[pt] for pt in points if states[pt]]
+            if stop:
+                values=[v for pt,v in zip(points,values) if v!={None} or not any(
+                    e["at"]==list(pt) for e in self.events(b,("ScopeEnd",)))]
+            if values and all(None not in v for v in values):
+                known[name] = [x for s in values for x in s]
+        if known:
+            self.stats["certain partial"] += 1
+            for style,t in enumerate(m.words):
+                if re.search(r"Part of [\w.]+ may have|Possible partial move", t):
+                    self.flag(m,"N3-certainty",[known,points],style)
+                if (len(known)>1 and any(name in t for name in known)
+                        and not re.search(r"\b(?:All|all|both|remaining|other) (?:its )?fields\b",t)):
+                    missing=[name for name in known if name not in t]
+                    if missing:
+                        self.flag(m,"N2", [missing, known,points],style)
+            if not stop:
+                for fields, member in projection.items():
+                    name=root+"."+member
+                    if not name.startswith(m.column+".") or len(fields)<2:
+                        continue
+                    if any(other!=fields and other[:len(fields)]==fields for other in projection):
+                        continue
+                    if any(name==moved or name.startswith(moved+".") for moved in known):
+                        continue
+                    if all(any(re.search(r"(?<![\w.])"+re.escape(root+"."+projection[fields[:i]])+
+                                            r"(?!\w|\.\w)",t) for i in range(1,len(fields)+1) if fields[:i] in projection)
+                           for t in m.words):
+                        continue
+                    if self.probe(m,b,b.name+"."+member)=="ok":
+                        self.flag(m,"N3-readable",[name,known,points])
+
+    def separate_borrows(self,m,s):
+        b=m.binding
+        if not b:
+            return []
+        branch=self.leg(m)
+        sites=[]
+        head=s.rsplit(", ",1)[-1].split(" borrows ",1)[0]
+        r=self.bodies[b.body]
+        for slot in self.equivalent[b.body,b.start,b.stop]:
+            for e in self.events(slot,("Borrow","Reservation")):
+                if self.site(b,e)["line"]!=m.line or not r["blocks"][e["at"][0]]["real"]:
+                    continue
+                lo,hi=self.site(b,e)["callsite"]
+                if branch and not branch[0]<=lo<hi<=branch[1]:
+                    continue
+                if (" immutably" in s)!=(e["kind"]=="Shared"):
+                    continue
+                if head.endswith("!"):
+                    if not self.source[lo:hi].decode().startswith(head):
+                        continue
+                else:
+                    uses={tuple(op["at"]) for op in r["events"] if op["k"] in ("Copy","Move")
+                          and op["place"]==e["store"] and op["op"]=="Call"}
+                    if not any(tuple(op["at"]) in uses and op["k"]=="CallResult"
+                            and (head=="This call" or (op.get("callee") or "").split("::")[-1]==head)
+                            and self.site(b,op)["line"]==m.line for op in r["events"]):
+                        continue
+                sites.append(tuple(e["at"]))
+        return set(sites)
+
+    def check_dups(self, m):
+        for style, text in enumerate(m.words):
+            sentences = Counter(s.removesuffix(".") for s in clauses(text))
+            for s,n in sentences.items():
+                if " borrows " not in s:
+                    continue
+                for t in sentences:
+                    if t.startswith(s+" "):
+                        self.flag(m, "V1", [s,t],style)
+                if n>1:
+                    sites=self.separate_borrows(m,s)
+                    if len(sites)!=n:
+                        self.flag(m,"V1",[s,n,sorted(sites)],style)
+                    else:
+                        self.stats["repeated borrow operations"]+=n
+
+    def audit(self):
+        from rv3_language import parse
+        self.moves = {}
+        if args.strokes_only:
+            from rv3_strokes import inspect
+            inspect(self,args.work)
+            return self.issues, self.stats, self.unread
+        self.check_exits()
+        for m in self.marks:
+            self.check_move(m)
+            self.check_store(m)
+            self.check_holder(m)
+            self.check_field_subject(m)
+            self.check_parts(m)
+            self.check_dups(m)
+            for style, text in enumerate(m.words):
+                for s in clauses(text):
+                    self.stats["sentences"]+=1
+                    kind = parse(s,m,self)
+                    if not kind:
+                        self.stats["unread"]+=1
+                        self.unread[(m.role,s)]+=1
+                    else:
+                        self.stats["read "+kind]+=1
+        return self.issues, self.stats, self.unread
+
+
+def process(job):
+    drawing = Drawing(*job)
+    group = drawing.name.split("/")[0]
+    if group == "generated" and not Path(drawing.name).name.startswith("seed"):
+        group = "focused"
+    elif group not in ("generated", "book", "combos"):
+        group = "corpus"
+    return (group, *drawing.audit())
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("root", type=Path,nargs="+")
+    p.add_argument("--tests", type=Path, default=Path("rustviz-plugin/tests"))
+    p.add_argument("--viewer", type=Path, default=Path("rustviz-lib/src/helpers.js"))
+    p.add_argument("--filter", default="")
+    p.add_argument("--strokes-only", action="store_true")
+    for name in ("combos","examples","generated","work","view","out"):
+        p.add_argument("--"+name,required=True,type=Path)
+    p.add_argument("--jobs",type=int,default=6)
+    args=p.parse_args()
+    (args.work/"edits").mkdir(parents=True,exist_ok=True)
+    viewer=digest(args.viewer.read_bytes())
+    driver=hashlib.sha256(Path(__file__).with_name("rv3_attachment_hir.rs").read_bytes()).digest()
+    sysroot=sp.check_output(["rustc","--print","sysroot"],text=True).strip()
+    counts=defaultdict(Counter)
+    unread=Counter()
+    jobs=[(root,f) for root in args.root for f in sorted(root.rglob("*.rs.z")) if re.search(args.filter,str(f))]
+    if not jobs:
+        raise ValueError("empty set")
+    with ProcessPoolExecutor(args.jobs,mp_context=multiprocessing.get_context("fork")) as pool, \
+            args.out.with_suffix(".jsonl").open("w") as log:
+        for group,issues,stats,unknown in pool.map(process,jobs,chunksize=3):
+            counts[group].update(stats)
+            counts[group]["figures with findings"]+=bool(issues)
+            unread.update(unknown)
+            for issue in issues:
+                print(json.dumps(issue,ensure_ascii=False),file=log,flush=True)
+    with args.out.with_suffix(".unread").open("w") as out:
+        for (k,s),n in unread.most_common():
+            print(n,k,s,sep="\t",file=out)
+    print(json.dumps(counts,sort_keys=True,indent=2))
+    if unread or any(c["figures with findings"] for c in counts.values()):
+        sys.exit(1)
