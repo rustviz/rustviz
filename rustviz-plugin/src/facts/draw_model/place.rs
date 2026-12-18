@@ -266,6 +266,9 @@ struct PlaceState {
     dead_sites: BTreeSet<SiteId>,
     seam_tags: Vec<(Leg, usize, &'static str)>,
     loop_heads_at: Vec<(Leg, usize, LoopSpan)>,
+    // Exact agreement of all incoming back edges, before joining
+    // the initial entry. The leg and MIR head identify one loop.
+    repeating: BTreeMap<(Leg, rustc_middle::mir::Location), Permission>,
     parents: Vec<(rustc_hir::HirId, Leg)>,
     branches: Vec<(rustc_hir::HirId, Vec<SourceArm>)>,
 }
@@ -1126,6 +1129,12 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         let back = |s: &&&Sample| matches!(s.output, SegmentPoint::Edge { from, .. } if dominates(head.block, from.block));
         let entered = incoming.iter().filter(|s| !back(s)).filter_map(cell_of).collect::<Vec<_>>();
         let round = incoming.iter().filter(back).filter_map(cell_of).collect::<Vec<_>>();
+        if let Some(cell) = round.first().filter(|cell|
+            round.len() == incoming.iter().filter(back).count()
+                && round.iter().all(|s| s == *cell && s.reserved == cell.reserved)
+        ) {
+            st.repeating.insert((label.clone(), head), cell.clone());
+        }
         // (A merge that may leave the place without its value: one
         // moved round, or given round to a place entered without one.
         // geo7d: or a part moved round to a place entered whole, `p.name`
@@ -1794,6 +1803,32 @@ fn plan_and_adjust_lanes(
         }
     }
     let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans);
+    // The final join or break target *inside* a match arm can be
+    // the very same MIR location as the join of the entire match.
+    // The parent lane uses the joined snapshot. An incoming lane
+    // ending there still carries its own exit cell. For example a move
+    // in Some(x) must not empty the None lane at a nested if's join.
+    // Keep the original endpoints. Replacing the observation earlier
+    // would coalesce away the two incoming edges witnessing this state.
+    for (leg, lane) in &mut lanes {
+        let Some(points) = lane_points.get(leg) else { continue };
+        let Some((key, index)) = leg.0.last() else { continue };
+        let Some(branch) = plan_branches.get(key).filter(|b| b.divides()) else { continue };
+        let Some(exit) = branch.arms.iter().find(|a| a.index == *index)
+            .and_then(|a| a.exit.as_ref()).filter(|s| s.init == Init::Own && !s.partial) else { continue };
+        let Some(at) = st.branches.iter().find(|(b, _)| branch_key(*b) == *key)
+            .and_then(|(b, _)| (i.joins_at)(*b)) else { continue };
+        for obs in points.iter().filter(|o| o.at == Some(at)
+            && (join_sites.values().any(|sites| sites.contains(&o.site))
+                || st.seam_tags.iter().any(|(l, r, why)| l == leg && *r == o.row && *why == "break_target"))) {
+            for span in lane.spans.iter_mut().filter(|s| s.leg == *leg && s.sites.from == Some(obs.site)
+                && s.sites.through.is_empty() && !s.jump && matches!(s.sites.rules.as_slice(), ["merge"] | ["exit"])) {
+                if matches!(span.state.init, Init::Maybe | Init::Partly) && obs.state.as_ref() == Some(&span.state) {
+                    span.state = exit.clone();
+                }
+            }
+        }
+    }
     // geo7a2 (D48): no exit fork where the lane its stub would leave
     // has no stroke going on past the exit's row (a `?` in a `while let` body whose
     // path the model draws on the lane the loop's test divides): a stub
@@ -2329,6 +2364,24 @@ fn trim_loop_exit_lanes_and_finalize(
     }
     // cn2 F6: each span row's cell, from its run's first site.
     let mut lanes = lanes;
+    // A final match in a loop can fold two different paths onto
+    // one span. Only a break reaches the next statement. The arms
+    // that repeat instead run up to the brace, without joining the
+    // break there. Keep both anchors of this span and its existing
+    // row cuts. Its two pieces have no ownership event between them.
+    for ((leg, head), round) in st.repeating {
+        let Some(lp) = routes.loops.iter().find(|lp| lp.head_at == Some(head)) else { continue };
+        let Some(lane) = lanes.get_mut(&leg) else { continue };
+        let Some(pass) = lane.spans.iter_mut().find(|sp| {
+            !sp.jump && sp.leg == leg && sp.from < lp.end && lp.end < sp.to
+                && sp.sites.rules == ["latch", "observed"] && sp.state != round
+                && plan_branches.values().any(|b| b.parent == leg && b.divides()
+                    && b.join == Some(sp.from)
+                    && b.arms.iter().any(|a| a.breaks_to == Some(lp.end))
+                    && b.arms.iter().any(|a| a.latch_row == Some(lp.end)))
+        }) else { continue };
+        pass.before_latch = Some(Box::new((lp.end, round)));
+    }
     span_cells(arena, &mut lanes);
     if debug().lane {
         for (lane, pl) in &lanes { for sp in &pl.spans {

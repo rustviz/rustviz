@@ -302,6 +302,26 @@ pub(super) fn delivered(
     if let Fact::Handoff { delivery } = p.fact() {
         return check_delivery(t, p, delivery);
     }
+    // A static initialized directly by a call already has the
+    // complete receipt. Reconstruct the exact handoff, including the
+    // normal edge, so a second sentence need not repeat the first.
+    if let Fact::StaticInit { dest, value:InitialContents::Produced{callee}, .. } = p.fact() {
+        let &[Cut::OnEdge(producer,normal)] = p.context() else { return false };
+        if p.route() != [producer] || dest.id != PlaceId::local(RETURN_PLACE)
+            || p.domain().witness != MarkWitness::Point(Cut::AfterNormal(producer))
+            || !dest.components.is_empty() || t.alternative || t.staged || t.source_side {
+            return false;
+        }
+        return check_delivery(t, p, &Delivery {
+            origin: ItemOrigin::Call{callee:callee.clone(),slot:dest.id.clone(),producer,normal},
+            mode: Pass::ByValue,
+            destination: Recipient::Binding{root:dest.id.clone(),dest:dest.clone()},
+            read:producer, receipt:true, source_side:false,
+            components:vec![], definitions:vec![], selection:vec![],
+            selector:None, reborrow:None, parcel:None, binding_read:None,
+            operand:None, input:None, or_pattern:None, same_arm:false, extracted:false,
+        });
+    }
     // A direct, selected move or copy is already stated on its
     // arrow. Reconstruct the same certificate from that fact instead
     // of adding a second source mark. It cannot cover a receipt.
