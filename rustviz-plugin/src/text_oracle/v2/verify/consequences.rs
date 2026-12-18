@@ -468,7 +468,8 @@ impl Compiler<'_, '_> {
                 let span=self.mir.source_info(start).span;
                 if span.is_dummy() || span.from_expansion(){continue}
                 let Some(&(line,_))=rows.get(&self.tcx.row_of(span).0) else{continue};
-                transfers.insert((source.id.local,start),(line,None,Some((callee.clone(),format!("{at:?}"))),format!("{start:?}")));
+                let name=if p.execution.addition {"+".to_owned()}else{callee.clone()};
+                transfers.insert((source.id.local,start),(line,None,Some((name,format!("{at:?}"))),format!("{start:?}")));
                 continue
             }
             let Fact::Consumed{source,recipient:Some(dst),replaced:false,macro_name:None,..}=&p.fact else{continue};

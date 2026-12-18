@@ -6,6 +6,51 @@ use crate::row_space::RowOf;
 use rustc_mir_dataflow::impls::MaybeStorageLive;
 
 impl<'tcx> State<'_, 'tcx> {
+    // There is no binding to read from. A visible literal, or the
+    // result of a call with a moved field, can nevertheless still
+    // own something. Keep the same all-cuts proof as for a binding.
+    fn temporary_owner(&self, c:&Compiler<'_, 'tcx>, q:Place<'tcx>)->Option<Named>{
+        let local=q.as_local()?;
+        let &[def]=c.definitions.get(&local)?.as_slice() else{return None};
+        let mut place=if let Some(owner)=c.literal_product(def,q) {
+            owner
+        } else {
+            let (owner,_,_)=c.temporary_result(def,local)?;
+            if owner.ty!=Category::Value || c.iterators.contains(&local) ||
+                !q.ty(c.mir,c.tcx).ty.needs_drop(c.tcx,c.mir.typing_env(c.tcx)) ||
+                !self.md.moves.iter().any(|m|{
+                    let part=self.md.move_paths[m.path].place;
+                    part.local==local && !part.projection.is_empty() && !part.is_indirect()
+                }) {return None}
+            owner
+        };
+        place.name="this temporary".into();
+        Some(place)
+    }
+
+    fn partial_temporary(&mut self,c:&Compiler<'_, 'tcx>,owner:&Named,paths:&[MovePathIndex],
+        run:&BTreeSet<Location>)->Option<Access>{
+        // A missing payload can also mean the other variant ran.
+        // Require a move on every predecessor at every visible cut.
+        let mut parts=paths.iter().skip(1).copied().filter(|&i|{
+            let p=self.md.move_paths[i].place;
+            if p.projection.iter().any(|e|!matches!(e,ProjectionElem::Field(..)|ProjectionElem::Downcast(..))) {
+                return false
+            }
+            run.iter().all(|&at|{
+                self.dead.seek_before_primary_effect(at);
+                self.seek(at,false);
+                !self.dead.get().contains(p.local) && self.init.get().contains(paths[0])
+                    && !self.uninit.get().contains(paths[0]) && self.uninit.get().contains(i)
+                    && !self.init.get().contains(i) && self.definitely_moved(c,i,at)
+            })
+        });
+        let path=parts.next()?;
+        if parts.next().is_some(){return None}
+        let missing=c.temporary_member(self.md.move_paths[path].place,owner)?;
+        Some(Access::Partial{missing,readable:None})
+    }
+
     fn not_assigned(&self, c: &Compiler<'_, 'tcx>, l: Local, point: Location) -> bool {
         let mut seen = BTreeSet::new();
         let mut work = vec![point];
@@ -136,7 +181,9 @@ impl<'tcx> State<'_, 'tcx> {
             {
                 continue;
             }
-            let Some(mut place) = c.named(q) else {
+            let binding=c.named(q);
+            let temporary=binding.is_none();
+            let Some(mut place) = binding.or_else(||self.temporary_owner(c,q)) else {
                 continue;
             };
             if c.shadowed.contains(&q.local) {
@@ -234,6 +281,9 @@ impl<'tcx> State<'_, 'tcx> {
                     ty::Adt(d, _) if d.is_union() => continue,
                     _ => Access::Initialized,
                 }
+            } else if temporary {
+                let Some(access)=self.partial_temporary(c,&place,&paths,&run) else{continue};
+                access
             } else if empty && q.as_local().is_some() {
                 if run.iter().all(|&p| self.not_assigned(c, q.local, p)) {
                     Access::NotYet
