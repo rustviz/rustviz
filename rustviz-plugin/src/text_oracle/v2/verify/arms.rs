@@ -217,6 +217,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let comparison = |condition| {
                     Some(Cue::Comparison {
                         written:self.written_comparison(def),
+                        slice: self.slice_length(def),
                         definition: format!("{def:?}"),
                         value: target(1),
                         condition,
@@ -412,7 +413,55 @@ impl Compiler<'_, '_> {
 // at that use. Only the operator on the defining statement counts.
 // This also covers an overloaded comparison lowered to a trait call.
 impl Compiler<'_, '_>{
-    fn written_comparison(&self,def:Location)->Option<String>{
+    // The comparison introduced for a slice pattern is about length.
+    // A successful length test alone does not imply a pattern match
+    // (for example, [Some(x), ..] still has to test the element).
+    fn slice_length(&self, def: Location) -> Option<SliceLength> {
+        let (_, Rvalue::BinaryOp(op @ (BinOp::Eq | BinOp::Ge), pair)) = self.assignment(def)? else {
+            return None;
+        };
+        let span = self.mir.source_info(def).span;
+        if span.is_dummy() || span.from_expansion() {
+            return None;
+        }
+        let read = |p: Place<'_>, use_at: Location| {
+            let local = p.as_local()?;
+            let &[at] = self.definitions.get(&local)?.as_slice() else { return None };
+            if at.block != use_at.block || at.statement_index >= use_at.statement_index
+                || self.exposed.contains(&local) || self.mir.local_decls[local].is_user_variable()
+                || !self.mir.source_info(at).span.source_equal(span) {
+                return None;
+            }
+            Some((at, &self.assignment(at)?.1))
+        };
+        let (mut at, mut lhs) = read(pair.0.place()?, def)?;
+        if let Rvalue::Use(temp) = lhs {
+            (at, lhs) = read(temp.place()?, at)?;
+        }
+        let Rvalue::UnaryOp(UnOp::PtrMetadata, pointer) = lhs else { return None };
+        match pointer {
+            Operand::Copy(p) if matches!(p.ty(self.mir,self.tcx).ty.kind(),
+                ty::Ref(_, t, _) if t.is_slice()) => {}
+            // For &mut [T] rustc reads the length via a fresh raw
+            // pointer. It doesn't copy or move the unique reference.
+            Operand::Move(p) => {
+                let (_, Rvalue::RawPtr(_, q)) = read(*p, at)? else { return None };
+                if !q.ty(self.mir, self.tcx).ty.is_slice() { return None }
+            }
+            _ => return None,
+        }
+        let rhs = if let Some(n) = pair.1.constant() {
+            n
+        } else {
+            let (_, Rvalue::Use(Operand::Constant(n))) = read(pair.1.place()?, def)? else { return None };
+            n
+        };
+        let count = usize::try_from(rhs.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()?;
+        let line = self.tcx.sess.source_map().lookup_char_pos(self.mir.source_info(at).span.lo()).line;
+        Some(SliceLength { line, count, minimum: *op == BinOp::Ge })
+    }
+
+    pub(super) fn written_comparison(&self,def:Location)->Option<String>{
         use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
         let span=self.mir.source_info(def).span;
         if span.is_dummy() || span.from_expansion(){return None}
@@ -427,25 +476,36 @@ impl Compiler<'_, '_>{
                 self.tcx.item_name(callee).to_string()
             }
         };
-        struct Binary(rustc_span::Span,String,usize);
+        struct Binary(rustc_span::Span,String,usize,Option<u8>);
         impl<'v> Visitor<'v> for Binary{
             fn visit_expr(&mut self,e:&'v Expr<'v>){
-                if let ExprKind::Binary(op,_,_)=e.kind{
+                if let ExprKind::Binary(op,_,right)=e.kind{
                     if !e.span.from_expansion() && self.0.with_parent(None)==e.span.with_parent(None)
                         && format!("{:?}",op.node).to_ascii_lowercase()==self.1{
                         self.2+=1;
+                        if let ExprKind::Lit(lit)=right.kind{
+                            if let rustc_ast::LitKind::Byte(b)=lit.node{self.3=Some(b)}
+                        }
                     }
                 }
                 intravisit::walk_expr(self,e)
             }
         }
         let body=self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
-        let mut check=Binary(span,operator,0);
+        let mut check=Binary(span,operator,0,None);
         check.visit_body(body);
         if check.2!=1{return None}
         let text=self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        // Rust writes b' ' as an integer in MIR. Require that
+        // rustc parsed exactly the scalar that the comparison uses.
+        let byte=if let Some(n)=check.3{
+            let (_,Rvalue::BinaryOp(_,pair))=self.assignment(def)? else{return None};
+            let constant=pair.1.constant()?;
+            constant.const_.ty()==self.tcx.types.u8 &&
+                constant.const_.try_to_scalar_int()?.to_bits_unchecked()==u128::from(n)
+        }else{false};
         if text.len()>52 || text.split_whitespace().count()>6 || !text.chars().all(|c|
-            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c)) || text.contains(".."){return None}
+            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c) || byte && c=='\'') || text.contains(".."){return None}
         Some(text)
     }
 }
