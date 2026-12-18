@@ -15,6 +15,7 @@ pub(super) struct Related {
 }
 pub(super) struct Extra<'a> {
     pub exits:BTreeMap<(u32,PlaceId,usize),usize>,
+    pub static_notes:BTreeMap<(u32,u32,usize),usize>,
     pub related:BTreeMap<(usize,String),Related>,
     pub tokens: &'a FunctionTokens,
     pub columns: &'a Columns,
@@ -33,6 +34,10 @@ struct Item {
     event: &'static str,
 }
 impl<'a> Extra<'a> {
+    pub fn source_line(&self, node: usize, body: u32) -> Option<usize> {
+        let item = self.items.get(node.checked_sub(self.first)?)?;
+        (item.body == body).then_some(item.line)
+    }
     pub fn has_call<'tcx>(&self,tcx:TyCtxt<'tcx>,mir:&rustc_middle::mir::Body<'tcx>,proof:&verify::Proven)->bool{
         self.items.get(proof.node().wrapping_sub(self.first))
             .is_some_and(|i|self.tokens.call(tcx,mir,proof,i.at,self.rows,None).is_some())
@@ -42,6 +47,7 @@ impl<'a> Extra<'a> {
             tokens,columns,
             rows,
             exits:BTreeMap::new(),
+            static_notes:BTreeMap::new(),
             related:BTreeMap::new(),
             first,
             timeline: panel == "timeline",
@@ -199,7 +205,27 @@ impl<'a> Extra<'a> {
             let line=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
             Some(((p.domain().body.def_index(),line,p.delivery()?,passed.clone()),p.node()))
         }).collect::<BTreeMap<_,_>>();
-        for p in proofs {
+        for p in proofs.iter_mut() {
+            // A fallible initializer may write the return place
+            // and end the slot on the ? row. Reuse a single existing
+            // dot of this binding there. Never create a mark for
+            // this annotation or choose between lanes by spelling.
+            if let Fact::StorageEnd{place,parameter:false,..}=p.fact(){
+                let body=p.domain().body.def_index();
+                if let Some(&(line,_,_))=p.execution.early_exits.first(){
+                    if p.capture().is_none() && p.execution.early_exits.iter().all(|x|x.0==line){
+                        if let Some(hash)=columns.get(&(body,place.id.clone())).filter(|h|h.len()==1).and_then(|h|h.first()){
+                            if let Some([i])=dots.get(&(body,*hash,line)).map(Vec::as_slice){
+                                if nodes[*i].attribute("data-rv-leg").is_none(){
+                                    p.placed(*i);
+                                    p.execution.on_exit_row=true;
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let old=nodes.get(p.node());
             let Item {body,at,line,y,event}=if let Some(n)=old {
                 if n.attribute("data-rv-kind")!=Some("dot") || p.capture().is_some() ||
@@ -325,6 +351,12 @@ impl<'a> Extra<'a> {
                     continue;
                 }
             }
+            // These writes have no new drawing site. The target (or
+            // source of a static store) needs its own existing dot.
+            if matches!(p.fact(),Fact::IndirectWrite{via:WriteRoute::Assignment,..}){
+                p.placed(usize::MAX);
+                continue
+            }
             let (x, label, hash) = if let Some((hash, (x, label))) =
                 column.and_then(|h| headers.get(&h).map(|v| (h, *v)))
             {
@@ -432,6 +464,26 @@ impl<'a> Extra<'a> {
             });
             p.placed(index);
         }
+        // Resolve a later decision only after all projected columns
+        // are final. A common dot can host either outcome. A dot in a
+        // match arm may host its own guard's end, including on failure,
+        // only when the exact guard borrow has been placed there.
+        for i in 0..proofs.len(){
+            let p=&proofs[i];
+            let Some(row)=p.execution.test_row else{continue};
+            let Some(hash)=nodes.get(p.node()).and_then(|n|n.attribute("data-hash")) else{continue};
+            let Some(indices)=dots.get(&(p.domain().body.def_index(),hash,row)) else{continue};
+            let Fact::End{loan,..}=p.fact() else{continue};
+            let mut eligible=indices.iter().copied().filter(|&k|{
+                let common=nodes[k].attribute("data-rv-leg").is_none() &&
+                    nodes[k].attribute("data-rv-mark").is_some_and(|v|v.split(';').any(|f|f=="g="));
+                common || proofs.iter().any(|start|start.node()==k && start.domain().body==p.domain().body &&
+                    matches!(start.fact(),Fact::Borrow{loan:q,usage:Some(BorrowUse::Guard{..}),..} if q==loan))
+            });
+            if let (Some(target),None)=(eligible.next(),eligible.next()){
+                proofs[i].placed(target);
+            }
+        }
         let mut extended = xml.to_owned();
         let end = xml.rfind("</svg>").ok_or("missing panel end")?;
         extended.insert_str(end, &new);
@@ -486,6 +538,7 @@ fn subjects(f: &Fact) -> Vec<PlaceId> {
             out.push(source.id.clone());
             if let Some(q)=produced.as_ref().and_then(|p|p.through.as_ref()){out.push(q.id.clone())}
         },
+        StaticAccess{place,..} => out.push(place.clone()),
         IndirectWrite { anchor:target, .. } | ReferentWrite { target, .. } => out.push(target.id.clone()),
         Parameter { dest, .. }
         | WriteThrough { dest, .. }
@@ -493,6 +546,7 @@ fn subjects(f: &Fact) -> Vec<PlaceId> {
         | Store { dest, .. }
         | Constant { dest, .. }
         | StaticCopy { dest, .. }
+        | StaticInit { dest, .. }
         | Signature { dest, .. }
         | Yielded { dest, .. } => out.push(dest.id.clone()),
         Relay { passed, .. } => out.push(passed.clone()),

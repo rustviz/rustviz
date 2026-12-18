@@ -1,44 +1,12 @@
 // Run the viewer in a headless Chromium tab. Check the *actual* pointer
 // target. Do not infer coverage from identical data attributes or xy pairs.
 // Usage: node scripts/rv3_dot_centres.mjs helper.js render-dir ... > hits.jsonl
-import {spawn} from 'node:child_process';
-import {readFileSync, mkdtempSync, rmSync, readdirSync} from 'node:fs';
+import {withViewer} from './rv3_chromium.mjs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {inflateSync} from 'node:zlib';
 import {join} from 'node:path';
-import {tmpdir} from 'node:os';
-import {once} from 'node:events';
 
 const [helpers,...dirs]=process.argv.slice(2);
-const profile=mkdtempSync(join(tmpdir(), 'rv3-hits-'));
-const chrome=spawn(process.env.CHROME||'chromium',[
-    '--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
-    '--no-first-run','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'
-],{stdio:['ignore','ignore','inherit','pipe','pipe']});
-let pending=new Map(), id=0, response='';
-chrome.stdio[4].setEncoding('utf8');
-chrome.stdio[4].on('data',chunk=>{
-    const msgs=(response+chunk).split('\0');
-    response=msgs.pop();
-    for(const msg of msgs){
-        const m=JSON.parse(msg);
-        if(pending.has(m.id)){
-            pending.get(m.id)(m);
-            pending.delete(m.id);
-        }
-    }
-});
-chrome.on('exit',code=>{
-    for(const complete of pending.values())complete({error:'browser exited '+code});
-});
-async function call(method,params={},sessionId){
-    const m=await new Promise(resolve=>{
-        pending.set(++id,resolve);
-        chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
-    });
-    if(m.error||m.result?.exceptionDetails)throw Error(JSON.stringify(m));
-    return m.result;
-}
-
 function check(svg){
     document.body.innerHTML='<div class="test"></div><div class="test"></div><div id="tip" style="position:fixed;pointer-events:none"></div>';
     const host=document.querySelectorAll('.test')[1];
@@ -72,14 +40,7 @@ function check(svg){
     return {total:dots.length,misses};
 }
 
-try{
-    const {targetId}=await call('Target.createTarget',{url:'about:blank'});
-    const {sessionId:s}=await call('Target.attachToTarget',{targetId,flatten:true});
-    await call('Emulation.setDeviceMetricsOverride',{width:16000,height:30000,deviceScaleFactor:1,mobile:false},s);
-    async function evaluate(expression){
-        return (await call('Runtime.evaluate',{expression,returnByValue:true},s)).result.value;
-    }
-    await evaluate(readFileSync(helpers,'utf8')+'\n'+check.toString());
+await withViewer(helpers, check, async evaluate => {
     const count={};
     for(const dir of dirs){
         for(const f of readdirSync(dir,{recursive:true}).filter(f=>f.endsWith('.rs.z')).sort()){
@@ -95,9 +56,4 @@ try{
     }
     console.error(JSON.stringify(count));
     if(!Object.keys(count).length||Object.values(count).some(c=>c.missed))process.exitCode=1;
-}finally{
-    const closed=chrome.exitCode==null?once(chrome,'exit'):null;
-    chrome.kill();
-    if(closed)await closed;
-    rmSync(profile,{recursive:true,force:true});
-}
+});

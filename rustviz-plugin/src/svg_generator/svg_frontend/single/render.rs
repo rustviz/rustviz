@@ -2568,7 +2568,7 @@ fn emit_lane_span_segments(
             let gives_value = at.get(&(lane.clone(), p)).is_some_and(|e|
                 e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
             let entering = span.arrival == Arrival::Fork && p == span.from;
-            let state = &span.state;
+            let state = span.piece_state(q);
             let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(p), y_of(q)) else { continue };
             // An arm's ends at its fork and join are slanted back to
             // the lane it leaves.
@@ -6319,6 +6319,7 @@ fn finalize_dots_and_render_arrows(
     // A statement about the binding receiving a static reference
     // belongs on its dot. Other static operations have no local home.
     let mut marks = BTreeMap::<_, Vec<&str>>::new();
+    let mut note_bodies = BTreeMap::<_, BTreeSet<_>>::new();
     for body in bodies {
         for s in &body.static_statements {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(s.row)) else { continue };
@@ -6328,6 +6329,9 @@ fn finalize_dots_and_render_arrows(
             } else {
                 let item = (s.item.krate.as_u32(), s.item.index.as_u32());
                 marks.entry((item, &s.name, row)).or_default().push(&s.text);
+                if crate::text_oracle::v2::enabled() && s.item.is_local() {
+                    note_bodies.entry((item, row)).or_default().insert(body.function.body.index.as_u32());
+                }
             }
         }
     }
@@ -6567,7 +6571,13 @@ fn finalize_dots_and_render_arrows(
         }
         let y = get_y_axis_pos(row) + 5;
         let title = crate::svg_generator::svg_frontend::statement::serialize_plain(&lines.join(". "));
-        let rv = Rv::new("note").var(name).row(row).attrs();
+        let mut rv = Rv::new("note").var(name).row(row).attrs();
+        // The visible label is not an identity. Preserve the declaring
+        // item and each using body through the proof step only.
+        if let Some(bodies) = note_bodies.get(&(item,row)) {
+            let ids = bodies.iter().map(|b|format!("{b}:{}",item.1)).collect::<Vec<_>>();
+            rv.push_str(&rv_attrs::identity_attrs(&[("v2-static",ids.join(" "))]));
+        }
         let label = rv_attrs::escape(name);
         ensure_owner_entry(output, -1);
         output.get_mut(&-1).unwrap().0.dots.push_str(&format!(

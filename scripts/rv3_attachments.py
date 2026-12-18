@@ -13,6 +13,7 @@ import difflib, multiprocessing, argparse, collections, functools, hashlib, html
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from rv3_component_moves import array_match, slot_reading
 
 
 def compiler(source, edition="2024"):
@@ -83,8 +84,7 @@ def program(item):
     }
     rows = collections.defaultdict(list)
     hir = args.work / "hirlog" / name
-    # Only the loop records changed in the second protocol.
-    hir_version = driver_version if b"loop" in raw else b""
+    hir_version = driver_version
     if (
         not hir.exists()
         or not (hir.parent / (hir.name + ".sha")).exists()
@@ -118,6 +118,7 @@ def program(item):
     out = []
     stats = collections.Counter()
     controls_by_id = {}
+    array_exits = {}
     # Hidden source and repeated diagram rows are resolved from the
     # serialized source panel. Never use a timeline's model row as a
     # source offset when a hidden line intervenes.
@@ -209,7 +210,9 @@ def program(item):
                 tmp.write_text(answer)
                 tmp.replace(result)
             answer = result.read_text()
-            if answer == "ok" and any(l <= line <= h for _, _, l, h in rows["return"]):
+            if answer == "ok" and any(
+                l <= line <= h for k in ("return", "break", "continue") for _, _, l, h in rows[k]
+            ):
                 # rustc does not run borrow checking on dead statements.
                 # Confirm dead probe code with its own unreachable lint.
                 q = subprocess.run(
@@ -217,8 +220,19 @@ def program(item):
                     input=edit,
                     capture_output=True,
                 )
-                if b'"code":"unreachable_code"' in q.stderr:
+                start = lo + code.index(expr.encode())
+                if any(
+                    sp["is_primary"] and sp["byte_start"] <= start < sp["byte_end"]
+                    for diag in q.stderr.splitlines() if diag.startswith(b"{")
+                    for j in [json.loads(diag)]
+                    if (j.get("code") or {}).get("code") == "unreachable_code"
+                    for sp in j["spans"]
+                ):
                     stats["dead probe"] += 1
+                    # Also check a reachable fallthrough at an enclosing
+                    # statement. Never transfer a successful dead use to
+                    # a sibling lane, or hide a live one behind a lint
+                    # raised by independent code elsewhere in the body.
                     return "unreachable"
             if "E0425" in answer or "syntax" not in answer and "E0308" not in answer:
                 stats["edits"] += 1
@@ -274,6 +288,34 @@ def program(item):
             if r["body"] not in controls_by_id:
                 controls_by_id[r["body"]] = controls(r)
             return controls_by_id[r["body"]]
+
+        # A while-let is not a match with an arm for the failing
+        # variant. Correlate the HIR pattern span with the switch, then
+        # walk *both* real legs to distinguish exhaustion from repetition.
+        if x.get("arm") and rows["while_pattern"]:
+            test, to = x["arm"].split(" -> ")
+            if any([a, b] == r["sites"][test]["callsite"]
+                   for a, b, *_ in rows["while_pattern"]):
+                block, target = (int(q.split("[")[0][2:]) for q in (test, to))
+                g, reach = graph()
+                bb = r["blocks"][block]
+                if (target in g.get(block, []) and block not in reach(target)
+                        and any(block in reach(z) for z in g[block] if z != target)):
+                    variants = [
+                        v["name"]
+                        for op in r["events"]
+                        if op.get("op") == "Discriminant" and op.get("place") == bb.get("tested")
+                        and op["at"][0] == block
+                        for v in op.get("variants") or []
+                        if dict(bb.get("switch", [])).get(v["tag"], bb["otherwise"]) == target
+                    ]
+                    stats["while exits"] += 1
+                    for t in (text, x["brief"]):
+                        if re.search(r"\b[Ii]n the \w+ arm,", t):
+                            flag("while", [test, to, variants, t])
+                        elif "After the loop ends on " in t and not any(
+                                "ends on " + v + "," in t for v in variants):
+                            flag("while-variant", [test, to, variants, t])
 
         # Carriers can be distinct from a restriction's principal name.
         # Confirm the live loan belongs to the lender in the original
@@ -653,6 +695,13 @@ def program(item):
                         results.get(target, {}).get(k) for k in ("assign", "mut")
                     ]:
                         flag("M1", ["writable target", target, results])
+                    elif "unreachable" in results.get(target, {}).values():
+                        for _, _, start, after, *_ in rows["if"]:
+                            if start <= line < after <= end:
+                                check = {op: probe(op, target, after) for op in ("assign", "mut")}
+                                stats["fallthrough checks"] += 1
+                                if "ok" in check.values():
+                                    flag("M1", ["writable fallthrough", target, after, check])
                 elif target.startswith(place + ".") or any(
                     "ok" in q.values()
                     for f, q in results.items()
@@ -676,6 +725,7 @@ def program(item):
                 if missing or rejected:
                     flag("M3", {"omitted": missing, "rejected": rejected})
             indices = collections.defaultdict(set)
+            in_block = collections.defaultdict(set)
             for e in r["events"]:
                 if (
                     e["k"] != "Move"
@@ -687,11 +737,48 @@ def program(item):
                     if "constant_index" in sub:
                         site = r["sites"][loc(e["at"])]["line"]
                         if site <= line:
-                            indices[site].add(sub["constant_index"]["offset"])
-            if re.search(r"\[\d+\] (?:was )?moved out", text) and any(
-                len(v) > 1 for v in indices.values()
-            ):
-                flag("M5", {k: sorted(v) for k, v in indices.items()})
+                            index = sub["constant_index"]["offset"]
+                            indices[site].add(index)
+                            if e["move_out"]:
+                                in_block[site,e["at"][0]].add(index)
+            multiple = {k: sorted(v) for k, v in indices.items() if len(v) > 1}
+            if multiple:
+                stats["several array moves"] += 1
+                key = (r["body"], local)
+                if key not in array_exits:
+                    array_exits[key] = array_match(r, local, root, rows, graph())
+                proof = array_exits[key]
+                if proof:
+                    # One move can be certain even though other arms
+                    # or reaching predecessors move further components.
+                    names, states = proof
+                    lane = n.get("data-rv-leg")
+                    position = lane, line, end
+                    expected = states.get(position)
+                    kind = "branch_line" if lane else "line"
+                    decoded = [slot_reading(s, ident, names, i)
+                               for i, s in enumerate((text, x["brief"]))]
+                    if (not expected or place != ident or n.get("data-rv-var") != ident
+                            or n.get("data-rv-kind") != kind
+                            or "g=" + (lane or "") not in n.get("data-rv-mark", "").split(";")
+                            or decoded != [expected, expected]):
+                        flag("M5", [position, names, sorted(expected or ()),
+                                    [sorted(v or ()) for v in decoded]])
+                    else:
+                        stats["array match exits"] += 1
+                else:
+                    # Preserve the single-index alarm without positive
+                    # path evidence. Check the other style, coordination,
+                    # repetition and missing indices even without "was".
+                    def omitted(s):
+                        shown = [int(i) for i in re.findall(r"\[(\d+)\]", s)]
+                        return (len(shown) != len(set(shown))
+                                or any(set(v)-set(shown) for v in multiple.values())
+                                or (" and " not in s and any(len(v)>1 for v in in_block.values()))
+                                or not (" and " in s or " or " in s))
+                    if (re.search(r"\[\d+\] (?:was )?moved out", text)
+                            or omitted(text) or omitted(x["brief"])):
+                        flag("M5", multiple)
     return name, out, stats
 
 
