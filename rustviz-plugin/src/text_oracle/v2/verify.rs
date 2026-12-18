@@ -20,6 +20,7 @@ mod attachment;
 mod arguments;
 mod binding;
 mod referent;
+mod replacement;
 mod recheck;
 mod builders;
 mod caller;
@@ -39,6 +40,7 @@ mod extract;
 pub(super) mod inline;
 mod interval;
 mod iteration;
+mod invoked;
 pub(super) mod lifetimes;
 mod macros;
 mod missing;
@@ -87,6 +89,8 @@ pub(super) struct Adjustment {
 }
 #[derive(Serialize)]
 pub(super) struct CallInput{
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified: Option<String>,
     pub name: Option<String>,
     pub receiver: bool,
     pub distinct: bool,
@@ -96,10 +100,18 @@ pub(super) struct Execution {
     // Keep the full arm proof when a continuing line needs no heading.
     pub continuation:bool,
     pub join_store:bool,
+    pub pending_let:Option<usize>,
+    pub scope_end:Option<Location>,
+    // Rendered source row, true for a ? residual, and the MIR
+    // location of the write to the function result on that exit.
+    pub early_exits:Vec<(usize,bool,Location)>,
+    pub on_exit_row:bool,
     pub binding_case:Option<bool>,
     pub else_branch:bool,
     pub written:Option<Written>,
     pub operator_place:Option<String>,
+    pub comparison:Option<String>,
+    pub guard_copy:Option<Location>,
     pub carriers:Vec<(Named,usize)>,
     pub adjustment:Option<Adjustment>,
     pub element:bool,
@@ -108,16 +120,22 @@ pub(super) struct Execution {
     pub reborrow_entry:Option<Location>,
     pub indexed_owner:Option<String>,
     pub consumed_call:Option<String>,
+    pub addition:bool,
+    pub consumed_place:Option<Named>,
+    pub short_reason:bool,
+    pub result_owner:Option<Named>,
     pub next_move:Option<(usize,Named,String)>,
     pub next_call:Option<(usize,String,String,String)>,
     pub static_ref:Option<(String,Vec<String>)>,
     pub exhaustion_only:bool,
     pub while_pass:bool,
+    pub while_exit:bool,
     pub simple_activation: Option<Location>,
     pub argument_read: Option<(String,String,bool,Location,Location)>,
     pub packed_type:Option<&'static str>,
     pub mutable_input:Option<MutableInput>,
     pub supplied:Option<EmptyInput>,
+    pub called:Option<invoked::CalledResult>,
     pub drop_regions:Vec<u32>,
     pub moved_string:bool,
     // A conditional destructor in the shared return block can be
@@ -148,6 +166,7 @@ pub(super) struct Execution {
     pub capture_loan:Option<(usize,LoanKind)>,
     pub test_borrow:bool,
     pub moved_elements:Vec<Named>,
+    pub real_partial:Option<Named>,
     pub field_gap:Option<(usize,bool,Vec<Named>)>,
     pub initializer:Option<String>,
     pub poll:Option<String>,
@@ -335,6 +354,7 @@ pub(super) fn common_empty_drops(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::
         let body=left.domain.body.def_index();
         let eligible=|p:&Proven|{
             if p.execution.phrase.is_some() || p.execution.moved_string || !p.execution.drop_regions.is_empty()
+                || !p.execution.early_exits.is_empty()
                 || p.capture.is_some() || p.expansion.is_some() || p.execution.poll.is_some()
                 || p.departure.is_some() || p.approach.is_some() || p.domain.body.def_index()!=body {return None}
             let Fact::NoPayload{place,subject,known:None,variant:None,checked:true,boxed:false,..}=&p.fact else{return None};
@@ -380,7 +400,7 @@ pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::d
         if let Fact::StorageEnd{place,initialized:Some(set),parameter:false}=p.fact(){
             let other=&histories[&(p.domain.body.def_index(),p.node,place.id.clone())][usize::from(!*set)];
             let label=templates::prefix(p);
-            if !other.is_empty() && (label.is_none() || other.contains(&label)) {
+            if !other.is_empty() && p.execution.early_exits.is_empty() && (label.is_none() || other.contains(&label)) {
                 p.execution.binding_case=Some(*set);
             }
         }
@@ -391,6 +411,7 @@ pub(super) fn common_scope_ends(tcx:TyCtxt<'_>,bodies:&BTreeMap<u32,rustc_hir::d
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{continue};
         if p.capture.is_some() || p.expansion.is_some() || p.execution.poll.is_some() ||
             p.approach.is_some() || p.contrast.is_some() || p.departure.is_some() || p.cue.is_some(){continue}
+        if !p.execution.early_exits.is_empty(){continue}
         groups.entry((p.domain.body.def_index(),p.node,place.id.clone())).or_default().push((i,at));
     }
     let mut remove=BTreeSet::new();
@@ -1524,6 +1545,7 @@ pub(super) fn prove<'tcx>(
         }
         let mut empty=false;
         let definite=state.definite_drop(&c,p,&mut empty);
+        state.skipped_group(&c,p);
         if matches!(p.fact,Fact::Drop{decision:DropDecision::Partial{..}|DropDecision::ConditionalFields{..}|
             DropDecision::Fields{..}|DropDecision::Runtime{how:Lowering::Parts,..},temporary:false,..}) &&
             p.execution.input_drop.is_none(){
@@ -1563,6 +1585,11 @@ pub(super) fn prove<'tcx>(
         p.execution.input=c.call_input_name(p);
         p.execution.mutable_input=c.mutable_input(p);
         p.execution.supplied=c.empty_input(p);
+        p.execution.called=c.called_result(p);
+        if p.execution.called.is_some(){
+            let (a,b)=templates::render(p);
+            if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{p.execution.called=None}
+        }
         if let Fact::Relay{mode:RelayMode::Packed{..},..}=p.fact(){
             if let Some(TerminatorKind::Call{destination,..})=p.route().first().and_then(|at|c.term(*at)){
                 let t=destination.ty(c.mir,c.tcx).ty;
@@ -1573,6 +1600,37 @@ pub(super) fn prove<'tcx>(
         p.execution.adjustment=c.adjustment(p);
         p.execution.written=c.written_operation(p);
         p.execution.operator_place=c.operator_place(p);
+        // An explicit method called add, even Add::add, is not a
+        // written +. Establish both the syntax and the selected trait.
+        if let Fact::Move{to:Destination::Call{at,..},..}=&p.fact{
+            p.execution.addition=p.delivery().is_some_and(|site|
+                at==&format!("{site:?}") && matches!(c.term(site),
+                    Some(TerminatorKind::Call{call_source:CallSource::OverloadedOperator,func,..})
+                    if func.const_fn_def().and_then(|(id,_)|c.tcx.trait_of_assoc(id))
+                        .is_some_and(|tr|c.tcx.is_lang_item(tr,rustc_hir::LangItem::Add))));
+        }
+        if let Fact::Handoff{delivery}=&p.fact{
+            if let Recipient::Binding{root,..}=&delivery.destination{
+                if delivery.source_side && root.projection.is_empty() && !c.shadowed.contains(&root.local) &&
+                    c.mir.local_decls[root.local].ty.ty_adt_def().is_some_and(|d|
+                        c.tcx.is_diagnostic_item(rustc_span::sym::Result,d.did())){
+                    p.execution.result_owner=c.named(Place::from(root.local));
+                }
+            }
+        }
+        if let (Fact::End{returning:Some(CallEnd::Named(callee)),..},MarkWitness::Edge(at,to))=(&p.fact,&p.domain.witness){
+            if let Some(TerminatorKind::Call{call_source:CallSource::OverloadedOperator,func,target:Some(target),..})=c.term(*at){
+                if target.start_location()==*to && c.callee(*at,func).as_ref()==Some(callee) &&
+                    func.const_fn_def().and_then(|(id,_)|c.tcx.trait_of_assoc(id)).is_some_and(|tr|
+                        [c.tcx.lang_items().eq_trait(),c.tcx.lang_items().partial_ord_trait()].contains(&Some(tr))){
+                    p.execution.comparison=c.written_comparison(*at);
+                    let (a,b)=templates::render(p);
+                    if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{
+                        p.execution.comparison=None;
+                    }
+                }
+            }
+        }
         p.execution.element=c.element_of_collection(p).is_some();
         p.execution.return_copy=c.named_immutable_return(p).is_some();
         p.execution.indexed_owner=c.indexed_owner(p);
@@ -1620,7 +1678,8 @@ pub(super) fn prove<'tcx>(
     if extra.timeline && wanted.detached.is_none(){
         state.held_lines(&c,wanted,nodes,extra,&mut out);
     }
-    if extra.timeline {c.source_intervals(&mut out,nodes,extra.rows);}
+    if extra.timeline {c.source_intervals(&mut out,nodes,extra);}
+    c.guard_copies(&mut out);
     c.next_moves(&mut out,extra.rows,nodes);
     state.shadows(&c,&mut out);
     c.order_replacements(&mut out);

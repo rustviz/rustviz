@@ -1,0 +1,165 @@
+"""Structural last check on *every* candidate citation.
+
+The individual readers recover the effect, subject and edge. Independently
+of the wording, require a source position in the current body and a
+physical connection to an operand of this inference. Record any use of a
+different instruction's span or column. An arrow going to the caller has
+no destination column. It can support returning the value in this body,
+never a claim in the caller.
+"""
+from rv3_paths import written_row
+from rv3_observe import only
+
+
+def local(b,n):
+    return b.events[n]["place"]["local"]
+
+
+def is_function(b, indices, m, binding):
+    """The printed name of a function can be a local in another item.
+
+    Do not treat such a function glyph as an arrow *from* that local.
+    Check the actual callee and output place and require the matching
+    source token. Overloaded operators have no written function name.
+    """
+    from rv3_calls import call
+    from rv3_arguments import operator
+    if (m.role!="arrow" or len(m.endpoints)!=2 or m.endpoints[1] not in b.addressed
+            or binding.body==b.body or binding.body not in b.d.bodies):
+        return False
+    op = only(i for i in indices if b.events[i]["k"]=="CallResult")
+    if op is None or b.addressed[m.endpoints[1]].local!=local(b,op):
+        return False
+    c = call(b,op)
+    if not c or c.function!=binding.name:
+        return False
+    if not c.written:
+        return bool(operator(b,c))
+    return any(t.m.role=="fn" and t.m.line==m.line and t.m.endpoints==m.endpoints
+               and t.m.lane==m.lane and c.written[6:8] in b.d.tokens.get(t.m.handle,())
+               for t in b.target)
+
+
+def in_closure(b, reading, spans, expected):
+    """The column belongs to the captured variable. The sentence
+    explicitly designates the *inner* body on a row of that body.
+    The capture reader has already matched the debug place to a field.
+    """
+    if (not expected or b.raw["kind"]!="Closure" or reading.m.binding!=expected
+            or expected.body==b.body or reading.m.role!="dot"):
+        return False
+    for (start,size),seq in zip(spans,reading.words,strict=True):
+        if not all(prefix=="Inside the closure, " for prefix,_ in seq[start:start+size]):
+            return False
+    return True
+
+
+def locations(b,indices,citations,*,via=(),related=(),rows=None,capture=None,unbound=None):
+    """Additional premises never receive their own credit here.
+
+    via is a sequence of related occurrence numbers. related is a list
+    of local indices resolved by HIR binding or an explicit MIR chain.
+    rows supplies additional source rows whose placement was verified
+    separately by the rule, with a reason for each.
+    """
+    inputs = [n for n in via if n is not None]
+    direct = {local(b,n) for n in indices}
+    others = {local(b,n) for n in inputs} | set(related)
+    witnesses = []
+    for num,*spans in citations:
+        reading = b.by_target[num]
+        m = reading.m
+        here = [n for n in indices if written_row(b,n)==m.line]
+        position = "instruction"
+        if not here:
+            here = [n for n in inputs if written_row(b,n)==m.line]
+            position = "related instruction"
+        if not here:
+            position = (rows or {}).get(m.line)
+            if not position:
+                return None
+        if not any(owner==b.body and lo<=m.line<=hi for _,_,lo,hi,owner in b.d.hir["body"]):
+            # In a multiline signature the argument can precede the
+            # first brace by more than one line.
+            if not (m.binding and m.binding.body==b.body and m.binding.line==m.line and
+                    any(b.events[n]["k"]=="Parameter" and m.binding.local==local(b,n)
+                        for n in indices)):
+                return None
+        tags = []
+        if m.role in ("fn","arrow"):
+            for which,h in enumerate(m.endpoints):
+                if h is None:
+                    continue
+                binding = b.addressed.get(h)
+                if not binding:
+                    other = b.d.chosen.get(h)
+                    if not (which==0 and other and is_function(b,indices,m,other)):
+                        return None
+                    continue
+                tags.append(binding)
+        elif m.binding:
+            tags.append(m.binding)
+        slots = sorted({x.local for x in tags})
+        if any(x.body!=b.body for x in tags):
+            if not in_closure(b,reading,spans,capture):
+                return None
+            connection = "captured binding in closure body"
+        elif not tags:
+            if m.role not in ("fn","arrow") or not unbound or m.role!=unbound:
+                return None
+            connection = "function glyph" if m.role=="fn" else "return arrow"
+        elif direct.intersection(slots):
+            connection = "operand"
+        elif others.intersection(slots):
+            connection = "related binding"
+        else:
+            return None
+        witnesses.append(dict(position=position,source=here,connection=connection,
+                              bindings=sorted({(x.body,x.local) for x in tags})))
+    return dict(via=inputs,related=list(related),anchors=witnesses)
+
+
+def separate(b):
+    """Do not reuse identical evidence for separate operations of one kind.
+
+    A reader can prove an entire chain in one conclusion. Two disjoint
+    inferences about the same kind cannot both use the same wording and
+    pointer positions, even when each works in isolation. This includes
+    two arguments from identical calls. A derived conclusion (such as
+    a completed aggregate) can depend on evidence for its inputs. That
+    requires explicit input identities, recorded in its via list.
+    """
+    from collections import defaultdict
+    conflicts = set()
+    for style in (1,2):
+        buckets = defaultdict(list)
+        for k,(ix,refs,_) in enumerate(b.conclusions):
+            words = frozenset((r[0],j) for r in refs for j in range(r[style][0],sum(r[style])))
+            by_kind = defaultdict(set)
+            for i in ix:
+                if not b.rows[i]["rule"]:
+                    by_kind[b.events[i]["k"]].add(i)
+            for kind,rows in by_kind.items():
+                earlier = buckets[words,kind]
+                for other,old in earlier:
+                    if (old==rows or old.issubset(b.placements[k]["via"])
+                            or rows.issubset(b.placements[other]["via"])):
+                        continue
+                    conflicts.update((other,k))
+                earlier.append((k,rows))
+    if not conflicts:
+        return
+    keep = []
+    where = []
+    b.reasons.clear()
+    for k,item in enumerate(b.conclusions):
+        if k in conflicts:
+            b.refused.append([item[0],item[1],"indistinguishable uses of "+item[2]])
+            continue
+        for i in item[0]:
+            if not b.rows[i]["rule"]:
+                b.reasons[i].append(len(keep))
+        keep.append(item)
+        where.append(b.placements[k])
+    b.conclusions = keep
+    b.placements = where
