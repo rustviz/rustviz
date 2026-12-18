@@ -405,8 +405,18 @@ struct RetainedPart{
     action:PartAction,
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
-struct TagDispatch{
-    switch:u32, drop:u32, root:Named, part:Named, selected:String, known:Option<String>,
+#[serde(untagged)]
+enum TagDispatch {
+    Selected {
+        switch: u32, drop: u32, root: Named, part: Named, selected: String, known: Option<String>,
+    },
+    All { switch: u32, arms: Vec<VariantFate> },
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct VariantFate {
+    variant: String,
+    target: u32,
+    drop: Option<(PlaceId, String)>,
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 enum Lowering {
@@ -538,7 +548,48 @@ enum Choice {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct SliceLength {
+    line: usize,
+    count: usize,
+    minimum: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 enum Cue {
+    ExitBranch {
+        branch: u32,
+        written: String,
+        condition: Box<Cue>,
+        chain: Option<Box<Cue>>,
+    },
+    CallTest {
+        expression: u32,
+        #[serde(serialize_with="location")]
+        call: Location,
+        written: String,
+        value: bool,
+    },
+    SourceArm {
+        label:String,
+        branch:u32,
+        arm:usize,
+        #[serde(serialize_with="location")]
+        anchor:Location,
+    },
+    LoopPass {
+        branch:u32,
+        #[serde(serialize_with="location")]
+        header:Location,
+        condition:Box<Cue>,
+    },
+    ForPass {
+        #[serde(serialize_with="location")]
+        test:Location,
+        #[serde(serialize_with="location")]
+        arrival:Location,
+        item:bool,
+        condition:Option<Box<Cue>>,
+    },
     LoopExit {
         repeat: String,
         operation: String,
@@ -589,6 +640,8 @@ enum Cue {
     },
     Comparison {
         written:Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slice: Option<SliceLength>,
         definition: String,
         value: bool,
         condition: Option<(Named, &'static str, String)>,
@@ -637,6 +690,16 @@ enum Category {
     SharedRef,
     MutRef,
     Value,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum InitialContents {
+    Literal,
+    Produced { callee: String },
+    Array { count: u64 },
+    Struct { name: String, fields: usize },
+    Value { label: String },
+    Reference { slice: bool },
 }
 
 fn component_label(field:impl std::fmt::Display, owner:&str)->String{
@@ -1431,6 +1494,12 @@ enum Fact {
         #[serde(serialize_with = "locations")]
         steps: Vec<Location>,
     },
+    StaticInit {
+        dest: Named,
+        hash: u64,
+        mutable: bool,
+        value: InitialContents,
+    },
     StaticCopy {
         initialized: Option<u32>,
         dest: Named,
@@ -1541,6 +1610,8 @@ enum Fact {
         slot: PlaceId,
         anchor: Named,
         via: WriteRoute,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        replaced: Option<Box<ReplacedValue>>,
     },
     ReferentWrite {
         dest: Named,
@@ -1591,6 +1662,10 @@ enum Fact {
     PartTaken {
         place: Named,
         part: Named,
+        /// One source pattern gives both destinations their values.
+        /// Its byte range and the two MIR instructions (block, first, last).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        some_pair: Option<[u32; 5]>,
     },
     FieldsMoved {
         place: Named,
@@ -1624,7 +1699,24 @@ enum Fact {
 enum ReferenceLimitKind { TestedLocal, Unread, UnreadResult, Mention, Branch, Pattern, Current, Updated }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
+struct ReplacedValue {
+    #[serde(serialize_with = "location")]
+    drop: Location,
+    block: u32,
+    lhs: String,
+    value: WrittenValue,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+enum WrittenValue {
+    Moved(Named),
+    Returned(String),
+    Constructed(String),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
 enum WriteRoute {
+    Assignment,
     Indexed(Option<Named>),
     ReplacedElement {
         #[serde(serialize_with = "location")]
@@ -1642,6 +1734,9 @@ enum WriteRoute {
 enum Access {
     BeforeBinding{binding:String,first:usize,last:usize},
     LoopBack{head:usize},
+    ArmValue{arm:String},
+    CheckedMove{line:usize},
+    CheckedWithPart{whole:Named,line:usize,child:Named,taken:usize},
     Pending{method:String,line:usize,loan:usize},
     Crossing{target:Named,mutable:bool,line:usize,loan:usize,through:bool,reserved:bool,carried:bool,imaginary:bool,conditional:bool},
     Contact{target:Named,mutable:bool,line:usize,loan:usize,via:Option<Named>,reserved:bool,pattern:bool},
@@ -1782,4 +1877,20 @@ struct DerefInput {
     producer: String,
     callee: String,
     through: Option<Named>,
+}
+
+impl Fact {
+    /// The binding introduced by a receipt. A source-side account of
+    /// the same transfer can already be true during the initializer.
+    fn receipt(&self) -> Option<&Named> {
+        match self {
+            Self::Store { dest, .. } | Self::Result { dest, .. }
+                | Self::Borrow { loan: Loan { receiver: Some(dest), .. }, .. } => Some(dest),
+            Self::Handoff { delivery } if !delivery.source_side => match &delivery.destination {
+                Recipient::Binding { dest, .. } => Some(dest),
+                Recipient::Argument { .. } => None,
+            },
+            _ => None,
+        }
+    }
 }

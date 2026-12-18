@@ -163,8 +163,50 @@ function bindSharedDotTooltips(svg) {
         if (!dots.length || calls.length + dots.length < 2) continue;
         const marks = calls.concat(dots);
         for (const attr of ['data-tooltip-text', 'data-tooltip-brief']) {
-            const parts = marks.map(m => m.getAttribute(attr)).filter(Boolean);
-            const unique = [...new Set(parts)].filter(t => !parts.some(u => u !== t && u.includes(t)));
+            // A short call sentence can be the beginning of the
+            // dot's complete loan interval. Compare whole clauses
+            // including the path. Keep unrelated clauses and repeated
+            // operands within one mark intact.
+            const sentences = t => t.split(/(?<=\.)\s+|\n+/).filter(Boolean);
+            const parts = group => [...new Set(group.map(m => m.getAttribute(attr)).filter(Boolean))];
+            const dotText = parts(dots);
+            const spoken = dotText.flatMap(sentences);
+            // Brief captions on a call can end just before the
+            // interval's "until return". Require the same source
+            // events and the same issued loan, including its end.
+            const tokens = (m, key) => (m.getAttribute(key) || '').split(' ').filter(Boolean);
+            const withinInterval = s => {
+                if (attr !== 'data-tooltip-brief' || !s.endsWith('.') ||
+                    !/\b[Mm]utable borrow of /.test(s)) return false;
+                const interval = s.slice(0, -1) + ' until return.';
+                const copies = calls.filter(m => m.getAttribute(attr) === s);
+                return copies.length > 0 && copies.every(call => {
+                    const sites = tokens(call, 'data-rv-from-site');
+                    const loans = tokens(call, 'data-rv-effect').filter(t => /^Borrow@bb\d+\[\d+\]\/loan\d+$/.test(t));
+                    if (!sites.length || loans.length !== 1 || !call.getAttribute('data-rv-var') ||
+                        !call.hasAttribute('data-rv-proofs')) return false;
+                    const loan = loans[0].split('/')[1];
+                    return dots.some(dot => {
+                        if (!dot.hasAttribute('data-rv-proofs') ||
+                            call.getAttribute('data-rv-var') !== dot.getAttribute('data-rv-var') ||
+                            !sentences(dot.getAttribute(attr) || '').includes(interval)) return false;
+                        const evidence = tokens(dot, 'data-rv-site');
+                        const effects = tokens(dot, 'data-rv-effect');
+                        return sites.every(site => evidence.includes(site)) &&
+                            effects.includes(loans[0]) &&
+                            effects.some(t => t.startsWith('BorrowEnd@') && t.endsWith('/' + loan));
+                    });
+                });
+            };
+            const repeated = s => spoken.some(t => {
+                if (s === t) return true;
+                if (!s.endsWith('.') || !s.includes(' borrows ')) return false;
+                const stem = s.slice(0, -1);
+                return t.startsWith(stem + ' (requires mut on ') || t.startsWith(stem + ' until the call returns.');
+            });
+            const extra = parts(calls).filter(t => !withinInterval(t))
+                .map(t => sentences(t).filter(s => !repeated(s)).join(' ')).filter(Boolean);
+            const unique = [...new Set([...dotText, ...extra])];
             if (!unique.length) continue;
             const joined = unique.join(' ');
             for (const m of marks) {

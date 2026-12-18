@@ -53,6 +53,14 @@ pub(in super::super) fn explain(printed:&mut Vec<Proven>,first:usize){
     let mut added=Vec::new();
     let mut paired=Vec::new();
     for (_,_,i) in best.into_values(){
+        // A projected destination uses two extra Brief words. Pair
+        // it with the shorter type reason on this very dot.
+        let field=templates::transfer(&printed[i],&printed[first..]).and_then(|q|{
+            let Fact::Move{to:Destination::Place(dest),..}=q.fact() else{return None};
+            (!dest.components.is_empty() && dest.name.split_whitespace().count()==1 &&
+                dest.components.iter().all(|x|matches!(x,Component::Tuple(_)|Component::Field{..})))
+                .then(||dest.clone())
+        });
         let p=&mut printed[i];
         let Some(Classification{subject,ty,copy,origin,evidence,..})=p.execution.copy_trait.take() else{continue};
         let fact=Fact::CopyBehavior{subject,ty,copy,origin:origin.into()};
@@ -60,6 +68,13 @@ pub(in super::super) fn explain(printed:&mut Vec<Proven>,first:usize){
             last_read:None,contrast:None,both:None,approach:None,node:p.node,route:vec![],
             domain:p.domain.clone(),fact,order:p.order,evidence,arm:p.arm,context:p.context.clone(),
             departure:None,cue:p.cue.clone(),expansion:None,capture:None};
+        if !copy && p.execution.assignment_order.is_none() && field.is_some(){
+            p.execution.consumed_place=field;
+            let (a,b)=templates::render(p);
+            if a.split_whitespace().count()<=25 && b.split_whitespace().count()<=25{
+                q.execution.short_reason=true;
+            }else{p.execution.consumed_place=None}
+        }
         // Attach the type explanation to a direct, single move.
         // Preserve both certificates and separate byte ranges.
         if !copy && p.arm.is_none() && p.execution.assignment_order.is_none() &&

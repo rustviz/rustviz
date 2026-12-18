@@ -1122,12 +1122,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
 // one uninterrupted, single-entry path from each producing call's
 // normal edge. Never infer a dependency between input and output.
 impl<'tcx> Compiler<'_, 'tcx> {
-    fn input_result(
+    pub(super) fn direct_result(
         &self,
         at: Location,
         slot: usize,
         op: &Operand<'tcx>,
-    ) -> Option<(rustc_hir::def_id::DefId, String, Pass, ProducedArgument)> {
+    ) -> Option<(&Operand<'tcx>, Pass, ProducedArgument)> {
         let p = op.place()?;
         let &[call] = self.definitions.get(&p.as_local()?)?.as_slice() else {
             return None;
@@ -1141,7 +1141,27 @@ impl<'tcx> Compiler<'_, 'tcx> {
         else {
             return None;
         };
-        if p != *destination || self.invocation(call, func) || self.consumer(call, p) != Some(at) {
+        if p != *destination || self.consumer(call, p) != Some(at) {
+            return None;
+        }
+        let proof = ProducedArgument {
+            call,
+            normal: continuation.start_location(),
+            temporary: PlaceId::new(self.tcx, p),
+            argument: slot + 1,
+        };
+        Some((func, self.passing(op)?, proof))
+    }
+
+    fn input_result(
+        &self,
+        at: Location,
+        slot: usize,
+        op: &Operand<'tcx>,
+    ) -> Option<(rustc_hir::def_id::DefId, String, Pass, ProducedArgument)> {
+        let (func, how, proof) = self.direct_result(at, slot, op)?;
+        let call = proof.call;
+        if self.invocation(call, func) {
             return None;
         }
         let name = if self.mir[call.block]
@@ -1158,13 +1178,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         } else {
             self.callee(call, func)?
         };
-        let proof = ProducedArgument {
-            call,
-            normal: continuation.start_location(),
-            temporary: PlaceId::new(self.tcx, p),
-            argument: slot + 1,
-        };
-        Some((func.const_fn_def()?.0, name, self.passing(op)?, proof))
+        Some((func.const_fn_def()?.0, name, how, proof))
     }
 
     fn inputs(&self, at: Location, spoken: &BTreeSet<Location>) -> Option<ResultPath> {
@@ -1385,10 +1399,43 @@ impl Compiler<'_, '_> {
         spoken
     }
 
+    // Fn traits have a separate receiver and arguments tuple. Tie
+    // the first ABI operand to the exact local named by the HIR call.
+    // This does not authorize interpreting the tuple as a user input.
+    fn written_invocation(&self, at: Location, name: &str) -> Option<()> {
+        use rustc_hir::{def::Res, ExprKind};
+        let fun = self.written_function(at)?;
+        let ExprKind::Path(ref path) = fun.kind else { return None };
+        let owner = self.mir.source.def_id().as_local()?;
+        let Res::Local(binding) = self.tcx.typeck(owner).qpath_res(path, fun.hir_id) else {
+            return None;
+        };
+        let TerminatorKind::Call { args, .. } = self.term(at)? else { return None };
+        let [receiver, _] = args.as_ref() else { return None };
+        let Operand::Move(tmp) = receiver.node else { return None };
+        let &[start] = self.definitions.get(&tmp.as_local()?)?.as_slice() else { return None };
+        let (dest, rv) = self.assignment(start)?;
+        let place = match rv {
+            Rvalue::Use(op) => op.place()?,
+            Rvalue::Ref(_, _, q) => *q,
+            _ => return None,
+        };
+        let local = place.as_local()?;
+        let definition = self.mir.local_decls[local].source_info.span;
+        (definition.contains(self.tcx.hir_span(binding))
+            && *dest == tmp
+            && self.consumer(start, tmp) == Some(at)
+            && self.names.get(&local)?.as_str() == name
+            && self.mir.source_info(start).span.source_equal(fun.span)
+            && receiver.span.source_equal(fun.span)
+            && self.tcx.sess.source_map().span_to_snippet(fun.span).ok()? == name)
+            .then_some(())
+    }
+
     fn protocol(&self, call: Location, callee: &str) -> Option<(Fact, Location, Location)> {
         use rustc_hir::LangItem;
         use rustc_span::DesugaringKind;
-        let TerminatorKind::Call { destination, .. } = self.term(call)? else {
+        let TerminatorKind::Call { func:producer, destination, .. } = self.term(call)? else {
             return None;
         };
         let next = self.consumer(call, *destination)?;
@@ -1396,12 +1443,24 @@ impl Compiler<'_, '_> {
             return None;
         };
         let [arg] = &args[..] else { return None };
-        let (_, _, how, input) = self.input_result(next, 0, &arg.node)?;
+        let (id, _) = func.const_fn_def()?;
+        let span = self.mir[next.block].terminator().source_info.span;
+        let (how, input) = if self.invocation(call, producer) {
+            if !span.is_desugaring(DesugaringKind::QuestionMark)
+                || !arg.span.source_equal(self.mir.source_info(call).span)
+            {
+                return None;
+            }
+            self.written_invocation(call, callee)?;
+            let (_, how, input) = self.direct_result(next, 0, &arg.node)?;
+            (how, input)
+        } else {
+            let (_, _, how, input) = self.input_result(next, 0, &arg.node)?;
+            (how, input)
+        };
         if input.call != call {
             return None;
         }
-        let (id, _) = func.const_fn_def()?;
-        let span = self.mir[next.block].terminator().source_info.span;
         let mode = if span.is_desugaring(DesugaringKind::ForLoop)
             && self.tcx.is_lang_item(id, LangItem::IntoIterIntoIter)
         {
@@ -1441,20 +1500,18 @@ impl Compiler<'_, '_> {
         let Some(TerminatorKind::Call { func, args, .. }) = self.term(at) else {
             return false;
         };
-        if self.invocation(at, func)
-            || self.mir[at.block]
-                .terminator()
-                .source_info
-                .span
-                .from_expansion()
-        {
+        if self.mir.source_info(at).span.from_expansion() {
             return false;
         }
+        let invocation = self.invocation(at, func);
         let Some(receiver) = self.callee(at, func) else {
             return false;
         };
         let before = proofs.len();
-        for (i, arg) in args.iter().enumerate() {
+        // An invocation's result can feed ?, but the two ABI
+        // operands never stand for the written closure arguments.
+        let inputs = if invocation { &[][..] } else { &args[..] };
+        for (i, arg) in inputs.iter().enumerate() {
             let Some((_, callee, how, item)) = self.input_result(at, i, &arg.node) else {
                 continue;
             };
