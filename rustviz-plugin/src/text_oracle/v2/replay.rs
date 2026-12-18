@@ -84,12 +84,62 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 }
             }
         }
-        if !r["consumed_call"].is_null() &&
-            (r["fact"]["kind"]!="Consumed" || !all.iter().any(|q|
-                q["fact"]["kind"]=="Move" && q["fact"]["source"]==r["fact"]["source"] &&
-                q["fact"]["to"]["Call"]["callee"]==r["consumed_call"] && !q["delivery"].is_null() &&
-                ["arm","cue","witness","body"].iter().all(|&k|q[k]==r[k]))){
-            return Err("different call consuming source")
+        if !r["consumed_call"].is_null() || !r["consumed_place"].is_null() {
+            let mut peers = all.iter().filter(|q|
+                q["fact"]["kind"] == "Move" && q["fact"]["source"] == f["source"] &&
+                !q["delivery"].is_null() && ["arm","cue","witness","body","panel"].iter().all(|k| q[k] == r[k]));
+            let q = peers.next().ok_or("missing move route")?;
+            let to = &q["fact"]["to"];
+            let call = &r["consumed_call"];
+            if f["kind"] != "Consumed" || !f["recipient"].is_null() || f["replaced"] != false ||
+                !f["macro_name"].is_null() || peers.next().is_some() ||
+                if call.is_null() {
+                    to["Place"] != r["consumed_place"] || !to["Place"]["components"].as_array().is_some_and(|c|
+                        !c.is_empty() && c.iter().all(|t| t["Tuple"].is_number() || t["Field"].is_object()))
+                } else {
+                    !r["consumed_place"].is_null() || to["Call"]["for_loop"] != false ||
+                    to["Call"]["at"] != q["delivery"] ||
+                    if call == "+" { q["addition"] != true || to["Call"]["callee"] != "add" }
+                    else { to["Call"]["callee"] != *call }
+                } {
+                return Err("different move consuming source")
+            }
+        }
+        if r["phrase"] == "TrueMove" {
+            let &[x, y, a, b] = lines else { return Err("incomplete Result move") };
+            let split = |z: &Value| -> Option<(String, String)> {
+                let (u,v) = z["arm"].as_str()?.split_once(" -> ")?;
+                Some((u.into(), v.into()))
+            };
+            let (test, yes) = split(x).ok_or("missing true edge")?;
+            let (other, no) = split(y).ok_or("missing false edge")?;
+            let owner = &x["result_owner"];
+            let v = |p: &Value| p["fact"]["delivery"]["components"][0]["Variant"]["variant_name"].clone();
+            if test != other || yes == no || owner["id"].is_null() ||
+                x["cue"]["Boolean"]["tested"].is_null() ||
+                x["cue"]["Boolean"]["tested"] != y["cue"]["Boolean"]["tested"] ||
+                !matches!((v(x).as_str(), v(y).as_str()), (Some("Ok"), Some("Err")) | (Some("Err"), Some("Ok"))) ||
+                a["fact"]["source"] != b["fact"]["source"] || y["phrase"] != "FalseMove" ||
+                a["phrase"] != "Unavailable" || b["phrase"] != "EitherMove" ||
+                ![(x,a,true), (y,b,false)].iter().all(|&(p,q,truth)| {
+                    let d = &p["fact"]["delivery"];
+                    let dest = &d["destination"]["Binding"];
+                    let c = &q["fact"];
+                    d["source_side"] == true && d["receipt"] == false && d["mode"] == "Move" &&
+                    d["origin"]["Binding"]["mode"] == "Move" && d["origin"]["Binding"]["place"] == c["source"] &&
+                    d["input"] == c["source"]["id"] && d["read"] == q["delivery"] &&
+                    p["result_owner"] == *owner && dest["root"] == owner["id"] &&
+                    d["components"] == dest["dest"]["components"] && d["components"].as_array().is_some_and(|s| s.len() == 1) &&
+                    d["components"][0]["Variant"]["arity"] == 1 && d["components"][0]["Variant"]["index"] == 0 &&
+                    c["kind"] == "Consumed" && c["mutable"] == false && c["replaced"] == false &&
+                    c["recipient"].is_null() && c["macro_name"].is_null() && p["fact"]["kind"] == "Handoff" &&
+                    p["body"] == x["body"] && p["cue"]["Boolean"]["value"] == truth &&
+                    ["arm","cue","witness","body","node"].iter().all(|k| p[k] == q[k])
+                }) {
+                return Err("unrelated Result arms or consequences")
+            }
+            i += 4;
+            continue
         }
         if r["fact"]["kind"]=="Shadow" &&
             (r["fact"]["prior"]["id"]["local"]==r["fact"]["dest"]["id"]["local"] ||
@@ -121,6 +171,76 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 return Err("different transfer after Copy reason")
             }
             i+=2;
+            continue
+        }
+        if let Some(src)=r["fact"]["label"]["Related"]["original"].as_u64(){
+            let link = &r["fact"]["label"]["Related"];
+            let position = src.checked_sub(all[0]["id"].as_u64().ok_or("missing first id")?)
+                .ok_or("original outside panel")? as usize;
+            let q = all.get(position).filter(|q| q["id"] == src).ok_or("missing original proof")?;
+            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] || !r["phrase"].is_null() ||
+                !["witness","body","route"].iter().all(|k|q[k] == r[k]) ||
+                r["explain"] != link["explain"] || r["brief"] != link["brief"] {
+                return Err("different linked occurrence")
+            }
+            if !link["component"].is_null() {
+                let child = &link["component"][0];
+                let place = &q["fact"]["place"];
+                let name = child["name"].as_str().ok_or("missing field name")?;
+                let root = place["name"].as_str().ok_or("missing owner")?;
+                let path = q["label"].as_str().unwrap_or("");
+                let fields = child["id"]["projection"].as_array().ok_or("missing fields")?;
+                let prefix = place["id"]["projection"].as_array().ok_or("missing parent")?;
+                if link["reason"] != "same scope end on a component" || r["role"] != "dot" ||
+                    !matches!(q["fact"]["kind"].as_str(), Some("StorageEnd" | "Drop" | "CheckedUse")) ||
+                    !q["scope_end"].is_string() || link["component"][1] != q["scope_end"] ||
+                    child["id"]["local"] != place["id"]["local"] || fields.len() <= prefix.len() ||
+                    !fields.starts_with(prefix) || fields.iter().any(|f| !f["field"].is_u64()) ||
+                    !all.iter().any(|t| {
+                        let header = &t["fact"]["label"]["Column"];
+                        t["body"] == q["body"] && header["bracket"] == false &&
+                            header["hash"] == r["column_hash"] && header["place"] == *child
+                    }) || r["explain"] != format!("{path}{name} goes out of scope with {root}.") ||
+                    r["brief"] != format!("{path}{name} leaves scope with {root}.") {
+                    return Err("different component, parent or storage end")
+                }
+                i+=1;
+                continue
+            }
+            if q["phrase"]["Coerced"].is_object() && r["role"]=="dot" {
+                let t = all.get(position+1).ok_or("missing adjusted parameter")?;
+                if t["node"] != q["node"] || t["body"] != q["body"] || t["phrase"]!="AsParameter" ||
+                    !["explain","brief"].iter().all(|k|
+                        Some(r[k].clone()) == q[k].as_str().zip(t[k].as_str())
+                            .map(|(a,b)| Value::String(format!("{a} {b}")))) {
+                    return Err("different adjusted parameter at dot")
+                }
+                i+=1;
+                continue
+            }
+            if q["phrase"] == "BothSome" || q["phrase"] == "NoWhole" {
+                let &[left, right] = lines else { return Err("missing paired move at join") };
+                let original = |z: &Value| all.iter().find(|o|o["id"] == z["fact"]["label"]["Related"]["original"]);
+                let x = original(left).ok_or("missing first move")?;
+                let y = original(right).ok_or("missing second move")?;
+                if x["node"] != y["node"] || x["node"] == r["node"] ||
+                    x["phrase"] != "BothSome" || y["phrase"] != "NoWhole" ||
+                    ["explain", "brief", "witness", "body", "route"].iter().any(|k| q[k] != r[k]) {
+                    return Err("different original paired move")
+                }
+                i += 1;
+                continue
+            }
+            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] ||
+                (if q["standalone"].is_array(){
+                    r["explain"]!=q["standalone"][0] || r["brief"]!=q["standalone"][1]
+                }else{r["explain"]!=q["explain"] || r["brief"]!=q["brief"]}) ||
+                ["witness","body","route"].iter().any(|&key|q[key]!=r[key]) ||
+                (!q["phrase"].is_null() && q["fact"]["kind"]!="Activate" && q["fact"]["kind"]!="End"
+                    && q["phrase"].get("Coerced").is_none() && q["phrase"].get("Input").is_none() && q["phrase"]!="Pointer"){
+                return Err("different original occurrence")
+            }
+            i+=1;
             continue
         }
         if r["phrase"].is_null(){i+=1;continue}
@@ -161,6 +281,20 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 return Err("incompatible outcomes at common scope end")
             }
             i+=2;continue
+        }
+        if r["phrase"]=="EmptyParameter" {
+            let q=*lines.get(i.checked_sub(1).ok_or("missing preceding parameter")?).ok_or("missing parameter end")?;
+            if q["fact"]["kind"]!="StorageEnd" || q["fact"]["parameter"]!=true ||
+                q["body"]!=r["body"] || q["fact"]["place"]!=r["fact"]["place"] ||
+                [q,r].iter().any(|x|!x["label"].is_null() || !x["arm"].is_null()) ||
+                r["fact"]["kind"]!="NoPayload" || r["fact"]["checked"]!=true ||
+                r["fact"]["boxed"]!=false || !r["fact"]["known"].is_null() ||
+                !r["fact"]["variant"].is_null() || r["fact"]["place"]["id"]!=r["fact"]["subject"] ||
+                !r["drop_regions"].as_array().is_some_and(|v|v.is_empty()){
+                return Err("different scope or payload for parameter")
+            }
+            i+=1;
+            continue
         }
         if r["phrase"]=="EmptyArgument" {
             if r["fact"]["kind"]!="NoPayload" || r["moved_string"]!=true ||
@@ -203,17 +337,24 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
-        if let Some(src)=r["fact"]["label"]["Related"]["original"].as_u64(){
-            let q=all.iter().find(|q|q["id"]==src).ok_or("missing original proof")?;
-            if q["fact"]["kind"]=="Caption" || q["node"]==r["node"] ||
-                (if q["standalone"].is_array(){
-                    r["explain"]!=q["standalone"][0] || r["brief"]!=q["standalone"][1]
-                }else{r["explain"]!=q["explain"] || r["brief"]!=q["brief"]}) ||
-                ["witness","body","route"].iter().any(|&key|q[key]!=r[key]) ||
-                (!q["phrase"].is_null() && q["fact"]["kind"]!="Activate" && q["fact"]["kind"]!="End"
-                    && q["phrase"].get("Coerced").is_none() && q["phrase"].get("Input").is_none()){
-                return Err("different original occurrence")
+        if r["phrase"] == "BothSome" || r["phrase"] == "NoWhole" {
+            let &[x, y] = lines else { return Err("incomplete paired move") };
+            let pair = x["fact"]["some_pair"].as_array().ok_or("missing pair pattern")?;
+            if x["phrase"] != "BothSome" || y["phrase"] != "NoWhole" || pair.len() != 5 ||
+                x["arm"].is_null() || x["cue"].is_null() || y["scope_anchor"] != x["id"] ||
+                ["body", "arm", "cue", "route", "label"].iter().any(|k| x[k] != y[k]) ||
+                x["fact"]["place"] != y["fact"]["place"] || x["label"] != "In the Some arm, " ||
+                ![x, y].iter().enumerate().all(|(k, q)| {
+                    let f = &q["fact"];
+                    f["kind"] == "PartTaken" && f["some_pair"] == x["fact"]["some_pair"] &&
+                    f["part"]["id"]["local"] == f["place"]["id"]["local"] &&
+                    f["part"]["id"]["projection"] == serde_json::json!([{"downcast":1},{"field":0},{"field":k}]) &&
+                    q["witness"] == format!("Point(At(bb{}[{}]))", pair[2], pair[k+3])
+                }) {
+                return Err("different pattern, owner, path or field")
             }
+            i += 1;
+            continue
         }
         if r["phrase"]=="FieldOwner"{
             let b=*lines.get(i+1).ok_or("missing receipt")?;
@@ -307,7 +448,22 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             && r["fact"]["loan"]==x["fact"]["loan"] && x["contrast"].is_null() && x["both"].is_null();
         let a=*lines.get(i+1).ok_or("missing activation")?;
         let mut count=2;
-        if r["phrase"]["Input"].is_object(){
+        if r["phrase"]=="Pointer"{
+            let input=&a["pointer_input"];
+            let issue=r["fact"]["loan"]["issue"].as_str().ok_or("missing pointer loan")?;
+            let at=input["address"].as_str().ok_or("missing address")?;
+            let after=input["after"].as_str().ok_or("missing address successor")?;
+            if !same(a) || !same(r) || r["fact"]["kind"]!="Borrow" || a["fact"]["kind"]!="End" ||
+                r["fact"]["loan"]["kind"]!="Shared" || !input["holder"].is_null() ||
+                !matches!(input["argument"].as_u64(),Some(1|2)) || !input["callee"].is_string() ||
+                !input["source"]["local"].is_u64() || !input["passed"]["local"].is_u64() ||
+                !input["call"].is_string() || input["source"]==input["passed"] ||
+                r["witness"]!=format!("Point(At({issue}))") || a["phrase"]!="Address" ||
+                a["witness"]!=format!("Edge({at}, {after})") ||
+                ["returning","secondary","link","possible","purpose","guard_end","operand"].iter().any(|&k|!a["fact"][k].is_null()){
+                return Err("wrong raw argument or borrow interval")
+            }
+        }else if r["phrase"]["Input"].is_object(){
             let input=&r["phrase"]["Input"];
             let issue=r["fact"]["loan"]["issue"].as_str().ok_or("missing input loan")?;
             let call=input["activation"].as_str().ok_or("missing argument call")?;
@@ -324,6 +480,19 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
         }else if !same(a) || !same(r) || r["fact"]["kind"]!="Reserve" || a["fact"]["kind"]!="Activate"
             || r["fact"]["loan"]["kind"]!="Mutable" || !r["fact"]["loan"]["issue"].is_string(){
             return Err("unmatched phases")
+        }else if r["phrase"]=="UnnamedCall" || r["phrase"]=="Build"{
+            let build=r["phrase"]=="Build";
+            let (action,site)=if build{("DuringBuild","Aggregate")}else{("DuringCall","Call")};
+            let aggregate=&r["fact"]["aggregate"];
+            let issue=r["fact"]["loan"]["issue"].as_str().unwrap();
+            if a["phrase"]!=action || a["fact"]["site"]!=site || !a["fact"]["method"].is_null()
+                || r["fact"]["slice_coercion"]!=false || r["witness"]!=format!("Point(At({issue}))")
+                || (if build{
+                    !aggregate[1].is_u64() || !aggregate[0].as_str()
+                        .is_some_and(|at|a["witness"]==format!("Point(At({at}))"))
+                }else{!aggregate.is_null()}){
+                return Err("wrong destination of mutable borrow")
+            }
         }else if r["phrase"]=="Slice" || r["phrase"]["SliceFor"].is_object(){
             if a["phrase"]!="Coercion" || r["fact"]["slice_coercion"]!=true || !{
                 let input=&a["fact"]["site"]["SliceInput"];

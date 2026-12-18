@@ -423,7 +423,10 @@ pub(super) fn emit<'tcx>(
         verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
     }
     if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
-    if panel=="timeline"{verify::captions::related(&nodes,columns,&mut log.printed,first)}
+    if panel=="timeline"{
+        verify::captions::related(&nodes,columns,&mut log.printed,first);
+        verify::captions::group_pairs(&mut log.printed,first);
+    }
     // One arm heading can scope an entire mark. Never infer shared
     // scope from identical prose, or across an intervening other
     // path. Compare MIR body, directed edge and the whole certificate.
@@ -439,11 +442,15 @@ pub(super) fn emit<'tcx>(
             mixed.insert(p.node());
         }
     }
+    // A long path can be the same witness for scores of columns.
+    // Memoize only its exact Debug encoding, by body and full structural
+    // value. Keep independent tables for emission and validation.
+    let mut encoded = BTreeMap::new();
     for (id,p) in log.printed.iter().enumerate().skip(first) {
         let head=heads[&p.node()];
         let anchor=(id!=head && !mixed.contains(&p.node())).then_some(head);
         let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
-        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor));
+        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor,&mut encoded));
     }
     let mut out = String::with_capacity(xml.len());
     let mut pos = 0;
@@ -476,6 +483,7 @@ pub(super) fn emit<'tcx>(
     // Generate the audit grants from the sealed proofs in a second pass.
     // Recompute both ranges independently of the serializer's cursor.
     let mut granted = vec![];
+    let mut checked = BTreeMap::new();
     let mut offsets = BTreeMap::<_, (usize, usize)>::new();
     for (i, p) in log.printed.iter().enumerate().skip(first) {
         let (a, c) = offsets.entry(p.node()).or_default();
@@ -497,6 +505,7 @@ pub(super) fn emit<'tcx>(
             [*a, *a + e.len()],
             [*c, *c + b.len()],
             anchor,
+            &mut checked,
         ));
         *a += e.len() + 1;
         *c += b.len() + 1;
@@ -505,22 +514,25 @@ pub(super) fn emit<'tcx>(
     Ok(out)
 }
 
-fn record(
-    p: &verify::Proven,
+fn record<'a>(
+    p: &'a verify::Proven,
     id: usize,
     n: roxmltree::Node<'_, '_>,
     panel: &str,
     range: [usize; 2],
     brief: [usize; 2],
     anchor:Option<usize>,
+    encoded: &mut BTreeMap<(u32, &'a MarkWitness), String>,
 ) -> Value {
     let d = p.domain();
+    let witness = encoded.entry((d.body.def_index(), &d.witness))
+        .or_insert_with(|| format!("{:?}", d.witness)).as_str();
     let label = templates::prefix(p);
     let (explain, short) = templates::sentence(p,anchor.is_some());
     let start=if anchor.is_some(){0}else{range[0]};
     let mut row=json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
-            "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
+            "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":witness,
             "route":p.route().iter().map(|at|format!("{at:?}")).collect::<Vec<_>>(),
             "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
@@ -534,20 +546,31 @@ fn record(
                 "fact":q.fact(),"witness":format!("{:?}",q.domain().witness),"body":q.domain().body.def_index(),
                 "evidence":q.evidence()})),
             "phrase":p.execution.phrase,"brief_qualifier":label.as_ref().map(|s|if anchor.is_some(){[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
-    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..})) ||
+    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
         (p.execution.phrase.is_some() && matches!(p.fact(),Fact::Activate{..}|Fact::End{..})) || anchor.is_some(){
         row["standalone"]=json!(templates::hover(p));
+    }
+    if let Some(end)=p.execution.scope_end {row["scope_end"]=json!(format!("{end:?}"))}
+    if let Some(hash)=n.attribute("data-hash").and_then(|s| s.parse::<u64>().ok()){
+        row["column_hash"]=json!(hash)
     }
     if !p.execution.drop_suffix.is_empty(){row["drop_suffix"]=json!(p.execution.drop_suffix)}
     if p.execution.empty_drop{row["empty_drop"]=json!(true)}
     if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
+    if let Some(receipt)=&p.execution.called {row["called"]=json!(receipt)}
     if let Some(input)=&p.execution.supplied {row["supplied"]=json!(input)}
     if let Some(ty)=p.execution.packed_type {row["packed_type"]=json!(ty)}
+    if let Some(link)=&p.execution.component_move {row["component_move"]=json!(link)}
+    if let Some(link)=&p.execution.pointer_input {row["pointer_input"]=json!(link)}
+    if let Some(line)=p.execution.earlier_issue {row["earlier_issue"]=json!(line)}
     if let Some(link)=&p.execution.interval{row["interval"]=json!(link)}
     if let Some(next)=&p.execution.next_call{row["next_call"]=json!(next)}
     if let Some(input)=&p.execution.static_ref{row["static_ref"]=json!(input)}
     if let Some(next)=&p.execution.next_move{row["next_move"]=json!(next)}
     if let Some(call)=&p.execution.consumed_call{row["consumed_call"]=json!(call)}
+    if p.execution.addition{row["addition"]=json!(true)}
+    if let Some(place)=&p.execution.consumed_place{row["consumed_place"]=json!(place)}
+    if let Some(owner)=&p.execution.result_owner{row["result_owner"]=json!(owner)}
     if let Some(loan)=p.execution.shared_target{row["shared_target"]=json!(loan)}
     if !p.execution.parts.is_empty(){row["parts"]=json!(p.execution.parts)}
     if let Some(e)=&p.execution.dispatch{row["dispatch"]=json!(e)}
@@ -559,6 +582,13 @@ fn record(
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
+    if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
+    if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if !p.execution.early_exits.is_empty(){
+        row["early_exits"]=json!(p.execution.early_exits.iter().map(|&(l,q,a)|(l,q,format!("{a:?}"))).collect::<Vec<_>>());
+        row["on_exit_row"]=json!(p.execution.on_exit_row);
+    }
+    if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
     if !p.execution.moved_elements.is_empty(){row["moved_elements"]=json!(p.execution.moved_elements)}
     if p.execution.test_borrow{row["test_borrow"]=json!(true)}
     if p.execution.destructuring{row["destructuring"]=json!(true)}
