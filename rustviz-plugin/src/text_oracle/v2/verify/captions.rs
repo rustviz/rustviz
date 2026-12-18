@@ -7,9 +7,12 @@ use roxmltree::Node;
 
 #[derive(Debug,PartialEq,Eq,Serialize)]
 pub(in super::super) enum Label{
-    Related{original:usize,reason:&'static str,explain:String,brief:String},
+    Related{original:usize,reason:&'static str,explain:String,brief:String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        component: Option<(Named, String)>},
     Stop{line:usize},
     Iterator{hash:u64,slot:PlaceId},
+    Static{hash:u64,slot:PlaceId,name:String,mutable:bool},
     Temporary{hash:u64,slot:PlaceId,ty:Option<String>},
     Holding{place:Named,ty:String,arm:Option<String>,start:usize,stop:usize},
     Preparing{place:Named,root:Named,first:usize,last:usize},
@@ -25,6 +28,7 @@ impl Label{
             Self::Related{explain,brief,..}=>return (explain.clone(),brief.clone()),
             Self::Stop{..}=>"This call panics. It never returns a value.".into(),
             Self::Iterator{..}=>"The temporary iterator used by the loop.".into(),
+            Self::Static{name,mutable,..}=>format!("{name}, {} static", if *mutable{"mutable"}else{"immutable"}),
             Self::Temporary{ty,..}=>if let Some(t)=ty{format!("A temporary value of type {t}.")}else{"A temporary value with no variable name.".into()},
             Self::Holding{place,ty,arm,..}=>{
                 let start=arm.as_ref().map_or(String::new(),|s|format!("In {s}, "));
@@ -33,7 +37,7 @@ impl Label{
                     Category::SharedRef=>"holds an immutable reference".into(),
                     Category::MutRef=>"holds a mutable reference".into(),
                     Category::Value if ty=="Option" || ty=="String" || ty=="Box" || ty=="Vec"=>format!("owns its {ty}"),
-                    Category::Value=>format!("holds a value of type {ty}"),
+                    Category::Value=>format!("holds {}",templates::held_value(ty)),
                 };
                 format!("{start}{} {action}{here}.",place.name)
             }
@@ -42,7 +46,7 @@ impl Label{
                 else{format!("{} gets its value when Rust finishes constructing {}.",place.name,root.name)}
             }
             Self::Function{name,..}=>name.clone(),
-            Self::Arm{gray:true,arm,..}=>format!("The gray stretch skips code outside {arm}."),
+            Self::Arm{gray:true,arm,..}=>format!("Gray lines skip code outside {arm}."),
             Self::Arm{arm,name,..}=>format!("This line tracks {name} in {arm}."),
             Self::Column{place,mutable,arg,bracket,source,shadow,permission,..}=>{
                 let name=&place.name;
@@ -170,7 +174,7 @@ impl Compiler<'_, '_>{
         let Some(n)=node else{return false};
         match label{
             Label::Stop{line}=>return self.stop_label(n,extra)==Some((*line,at)),
-            Label::Iterator{hash,slot}|Label::Temporary{hash,slot,..}=>return at==START_BLOCK.start_location() && n.attribute("data-rv-kind")==Some("header")
+            Label::Iterator{hash,slot}|Label::Temporary{hash,slot,..}|Label::Static{hash,slot,..}=>return at==START_BLOCK.start_location() && n.attribute("data-rv-kind")==Some("header")
                 && n.attribute("data-hash").and_then(|x|x.parse().ok())==Some(*hash) &&
                 extra.columns.get(hash).is_some_and(|(b,ps)|*b==self.mir.source.def_id().index.as_u32() && ps.contains(slot))
                 && self.column_label(n,*hash,slot,false).as_ref()==Some(label),
@@ -198,7 +202,7 @@ impl Compiler<'_, '_>{
             !self.mir.args_iter().next().is_some_and(|l|matches!(self.mir.local_decls[l].ty.peel_refs().kind(),
                 ty::Closure(d,_) if *d==def)){return false}
         match label{
-            Label::Stop{..}|Label::Iterator{..}|Label::Temporary{..}|Label::Holding{..}|Label::Preparing{..}|Label::Related{..}|Label::Function{..}|Label::Column{..}|Label::Arm{..}=>false,
+            Label::Stop{..}|Label::Static{..}|Label::Iterator{..}|Label::Temporary{..}|Label::Holding{..}|Label::Preparing{..}|Label::Related{..}|Label::Function{..}|Label::Column{..}|Label::Arm{..}=>false,
             Label::Frame{..}=>self.tcx.def_kind(def)==DefKind::Closure,
             Label::ClosureInput{source,slot,category,unused,unit,released,..}=>{
                 let l=source.local;
@@ -245,17 +249,39 @@ impl Compiler<'_, '_>{
         let node=nodes.get(rustc_hir::ItemLocalId::from_u32(branch))?.node;
         let gray=n.attribute("data-rv-state")?.ends_with("_gray");
         if gray!= (get("i=").is_some() || n.attribute("data-rv-rule")==Some("inactive_arm")){return None}
+        let arm=self.leg_name(node,index)?;
+        for id in places{
+            let Some(Label::Column{place,..})=self.column_label(n,hash,id,false) else{continue};
+            return Some(Label::Arm{hash,branch,index,subject:id.clone(),name:place.name,arm,gray})
+        }
+        None
+    }
+
+    pub(super) fn leg_name(&self,node:rustc_hir::Node<'_>,index:usize)->Option<String>{
         let arm=match node{
             rustc_hir::Node::Expr(e)=>match e.kind{
                 ExprKind::Match(_,arms,rustc_hir::MatchSource::Normal)=>{
                     let a=arms.get(index)?;
-                    let pat=self.tcx.sess.source_map().span_to_snippet(a.pat.span).ok()?;
-                    if a.guard.is_none() && !a.pat.span.from_expansion() && pat.len()<=30 &&
-                        !pat.contains(['<','>', '&', '\n','"']) && arms.iter().filter(|q|
-                            self.tcx.sess.source_map().span_to_snippet(q.pat.span).ok().as_ref()==Some(&pat)).count()==1 {
+                    let label=|q:&rustc_hir::Arm<'_>|->Option<String>{
+                        if q.pat.span.from_expansion(){return None}
+                        let source=self.tcx.sess.source_map();
+                        let mut pat=source.span_to_snippet(q.pat.span).ok()?;
+                        if let Some(guard)=q.guard{
+                            if guard.span.from_expansion() || !e.span.contains(guard.span){return None}
+                            pat.push_str(" if ");
+                            pat.push_str(&source.span_to_snippet(guard.span).ok()?);
+                        }
+                        Some(pat)
+                    };
+                    if let Some(pat)=label(a).filter(|s|s.len()<=30 && s.split_whitespace().count()<=8 &&
+                        !s.contains(['&','\n','"']) && arms.iter().filter(|q|label(q).as_ref()==Some(s)).count()==1){
                         format!("the {pat} arm")
                     }else{format!("match arm {}",index+1)}
                 },
+                ExprKind::If(_,_,_) if index<=1 && e.span.macro_backtrace().any(|frame|
+                    frame.macro_def_id.is_some_and(|id|["assert_macro","assert_eq_macro","assert_ne_macro",
+                    "debug_assert_macro","debug_assert_eq_macro","debug_assert_ne_macro"].iter().any(|name|
+                    self.tcx.is_diagnostic_item(rustc_span::Symbol::intern(name),id))))=>"the assertion".into(),
                 ExprKind::If(_,_,_) if index==0=>"the if branch".into(),
                 ExprKind::If(_,_,Some(_)) if index==1=>"the else branch".into(),
                 ExprKind::If(_,_,None) if index==1=>"the path that skips the if body".into(),
@@ -269,16 +295,21 @@ impl Compiler<'_, '_>{
                 if index==0{"the else branch".into()}else{"the successful match".into()},
             _=>return None,
         };
-        for id in places{
-            let Some(Label::Column{place,..})=self.column_label(n,hash,id,false) else{continue};
-            return Some(Label::Arm{hash,branch,index,subject:id.clone(),name:place.name,arm,gray})
-        }
-        None
+        Some(arm)
     }
 
     pub(super) fn column_label(&self,n:Node<'_, '_>,hash:u64,id:&PlaceId,bracket:bool)->Option<Label>{
         let q=state::State::product_place(self,id)?;
         let printed=n.attribute("data-rv-var")?;
+        if !bracket && q.as_local()==Some(RETURN_PLACE) && n.attribute("data-rv-kind")==Some("header") {
+            let (place,mutable,_)=self.static_destination()?;
+            let suffix=format!("@b{}_p",self.mir.source.def_id().index.as_u32());
+            if n.text()!=Some(&place.name) || !(printed==place.name ||
+                printed.rsplit_once(&suffix).is_some_and(|(s,i)|s==place.name && i.parse::<usize>().is_ok())){
+                return None
+            }
+            return Some(Label::Static{hash,slot:id.clone(),name:place.name,mutable})
+        }
         if printed=="(temporary)" && n.attribute("data-rv-kind")==Some("header") &&
             id.projection.is_empty() && self.iterators.contains(&id.local){
             return Some(Label::Iterator{hash,slot:id.clone()})
@@ -487,6 +518,79 @@ impl Compiler<'_, '_>{
     }
 }
 
+#[derive(Default)]
+struct StrokeIndex<'a> {
+    centers:BTreeMap<&'a str,usize>,
+    sides:BTreeMap<(&'a str,&'a str),Vec<usize>>,
+    alternatives:Vec<usize>,
+}
+
+// Keep ordinary branch labels. Show the intact value across the bend
+// only as the counterpart of a pattern taking one of two components.
+// Compare actual decision edges, including every enclosing arm.
+fn intact_alternative(strokes: &StrokeIndex<'_>, proofs: &[Proven], p: &Proven, id: &PlaceId) -> bool {
+    let MarkWitness::DrawnSpan { arms, .. } = &p.domain.witness else { return false };
+    let Some((here, outer)) = arms.split_last() else { return false };
+    strokes.alternatives.iter().any(|&i| {
+        let q = &proofs[i];
+        if q.domain.body != p.domain.body ||
+            !matches!(&q.fact, Fact::Access { place, .. } if &place.id == id) { return false }
+        let MarkWitness::DrawnSpan { arms, .. } = &q.domain.witness else { return false };
+        let Some((there, other)) = arms.split_last() else { return false };
+        outer == other && here.len() == there.len() && here.iter().any(|t| t.2)
+            && there.iter().any(|t| t.2)
+            && here.iter().zip(there).all(|(&(a,b,yes), &(c,d,no))| a == c && b == d && yes != no)
+    })
+}
+
+// A bevel has no separate leg attribute. Both of the lines it
+// connects must be on the same arm, bound to the same stroke, and
+// independently prove the same claim. Do not extend one
+// segment's permission around a corner to a different interval.
+fn restricted_bevel(
+    nodes:&[Node<'_, '_>], strokes:&StrokeIndex<'_>, proofs:&[Proven],
+    n:Node<'_, '_>, id:&str, side:&str, p:&Proven,
+) -> Option<()> {
+    let Fact::Access{place,access,..}=&p.fact else{return None};
+    let center=nodes[p.node];
+    let leg=center.attribute("data-rv-leg")?;
+    if n.attribute("data-rv-leg").is_some_and(|s|s!=leg) ||
+        !n.attribute("data-rv-mark")?.split(';').any(|k| k.strip_prefix("g=")==Some(leg)){return None}
+    let matches=|s:Node<'_, '_>| s.attribute("data-rv-leg")==Some(leg) &&
+        ["data-rv-kind","data-hash","data-rv-var","data-rv-line","data-rv-line-end",
+         "data-rv-mark","data-rv-from-site","data-rv-to-site","data-rv-state"].iter()
+         .all(|&k|s.attribute(k)==center.attribute(k));
+    let start=(n.attribute("x1")?,n.attribute("y1")?);
+    let stop=(n.attribute("x2")?,n.attribute("y2")?);
+    let mut found=false;
+    let mut next=None;
+    for &index in strokes.sides.get(&(n.attribute("data-rv-mark")?,side))? {
+        let line=nodes[index];
+        if !matches(line){continue}
+        let (owner,part)=line.attribute("data-rv-id")?.rsplit_once('/')?;
+        if part!=side{return None}
+        if owner==id && (line.attribute("x2")?,line.attribute("y2")?)==start {found=true}
+        if owner!=id && (line.attribute("x1")?,line.attribute("y1")?)==stop &&
+            next.replace(*strokes.centers.get(owner)?).is_some(){return None}
+    }
+    let other=&proofs[next?];
+    let Fact::Access{place:q,access:other_access,..}=&other.fact else{return None};
+    match (access,other_access) {
+        (Access::PartMoved{..}|Access::Partial{..},Access::PartMoved{..}|Access::Partial{..})=>(),
+        // For a Box whose contents moved, or a value retained on
+        // the other arm, require identical MIR observations as well
+        // as identical endpoints, facts and rendered sentences.
+        (Access::BoxContents{..},Access::BoxContents{..})
+            if p.fact==other.fact && p.domain.witness==other.domain.witness=>(),
+        (Access::Read,Access::Read)
+            if p.fact==other.fact && p.domain.witness==other.domain.witness &&
+                intact_alternative(strokes,proofs,p,&place.id)=>(),
+        _=>return None,
+    }
+    (found && place.id==q.id && other.domain.body==p.domain.body && matches(nodes[other.node])
+        && other.execution.phrase.is_none() && templates::render(other)==templates::render(p)).then_some(())
+}
+
 // A second hit target never earns another event. Keep its source
 // certificate by id, including the original path and occurrence, and
 // independently bind the new surface to that occurrence.
@@ -494,25 +598,37 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
     // Hollow strokes have two painted sides and one central hit area.
     // Their owner, source interval and both endpoint sets must agree
     // before sharing a permission. A bevel can straddle two intervals.
-    let mut strokes=BTreeMap::new();
+    let mut strokes=StrokeIndex::default();
     for (i,p) in proofs.iter().enumerate().skip(first){
-        if !matches!(p.fact,Fact::Access{..}|Fact::Caption{label:Label::Holding{..}}){continue}
+        if p.execution.one_moved {strokes.alternatives.push(i)}
         let n=nodes[p.node];
+        if let Some(part @ ("side1"|"side2"))=n.attribute("data-rv-part"){
+            if let Some(mark)=n.attribute("data-rv-mark"){
+                strokes.sides.entry((mark,part)).or_default().push(p.node);
+            }
+        }
+        if !matches!(p.fact,Fact::Access{..}|Fact::Caption{label:Label::Holding{..}}){continue}
         if n.attribute("data-rv-kind")==Some("branch_line") && n.attribute("data-rv-part").is_none(){
-            if let Some(id)=n.attribute("data-rv-id"){strokes.insert(id,i);}
+            if let Some(id)=n.attribute("data-rv-id"){strokes.centers.insert(id,i);}
         }
     }
     for j in first..proofs.len(){
         let (node,body)=(proofs[j].node,proofs[j].domain.body.clone());
         if !matches!(proofs[j].fact,Fact::Caption{label:Label::Arm{gray:false,..}}){continue}
         let n=nodes[node];
-        let Some((id,"line"|"side1"|"side2"))=n.attribute("data-rv-id").and_then(|s|s.rsplit_once('/')) else{continue};
-        let Some(&i)=strokes.get(id) else{continue};
+        let Some((id,part))=n.attribute("data-rv-id").and_then(|s|s.rsplit_once('/')) else{continue};
+        let Some(&i)=strokes.centers.get(id) else{continue};
         let p=&proofs[i];
         let center=nodes[p.node];
         if p.domain.body!=body || p.execution.phrase.is_some() ||
-            ["data-hash","data-rv-var","data-rv-line","data-rv-line-end","data-rv-leg",
+            ["data-hash","data-rv-var","data-rv-line","data-rv-line-end",
                 "data-rv-from-site","data-rv-to-site","data-rv-mark"].iter().any(|&k|n.attribute(k)!=center.attribute(k)){continue}
+        match part {
+            "line"|"side1"|"side2" if n.attribute("data-rv-leg")==center.attribute("data-rv-leg")=>(),
+            "bevel1"|"bevel2" if n.attribute("data-rv-part")==Some(part) &&
+                restricted_bevel(nodes,&strokes,proofs,n,id,if part=="bevel1"{"side1"}else{"side2"},p).is_some()=>(),
+            _=>continue,
+        }
         if let Fact::Caption{label:Label::Holding{place,ty,arm,start,stop}}=&p.fact{
             let label=Label::Holding{place:place.clone(),ty:ty.clone(),arm:arm.clone(),start:*start,stop:*stop};
             proofs[j]=caption(&p.domain,node,label,p.context[0].at());
@@ -520,10 +636,16 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
         }
         let (explain,brief)=templates::render(p);
         let reason="same stroke, leg, interval and endpoint sets";
-        let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief}};
+        let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief,component:None}};
         proofs[j]=Proven{execution:Default::default(),node,domain:p.domain.clone(),context:p.context.clone(),
             route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),arm:None,cue:None,order:p.order,
             both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None};
+    }
+    let mut headers=BTreeMap::new();
+    for p in proofs.iter().skip(first){
+        if let Fact::Caption{label:Label::Column{place,hash,bracket:false,..}}=p.fact(){
+            headers.insert((p.domain.body.def_index(),*hash),place.clone());
+        }
     }
     let mut by_line=BTreeMap::<&str,Vec<usize>>::new();
     let mut placed=BTreeSet::new();
@@ -563,6 +685,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
             let effect=|key:&str|n.attribute("data-rv-effect").is_some_and(|s|s.split_whitespace().any(|t|t==key));
             let location=|at:Location|arg("at=").is_some_and(|s|s.split("%2C").any(|x|
                 x==format!("{}.{}",at.block.as_u32(),at.statement_index)));
+            let mut field_end=None;
             let reason=match (&p.fact,&p.domain.witness) {
                 (Fact::End{loan,..},MarkWitness::Edge(at,to)) if kind=="dot" && member("lent_with_parent") &&
                     same(&loan.source.id) && loan.index.is_some_and(|idx|effect(&format!("BorrowEnd@{at:?}~{to:?}/loan{idx}")))=>
@@ -650,21 +773,142 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
                         "index reads this exact operand",
                 (Fact::Parameter{part:None,dest,..},_) if kind=="dot" && member("init_ref_param") && on(&dest.id)=>"parameter entry",
                 (Fact::Drop{place,..}|Fact::StorageEnd{place,..}|Fact::CheckedUse{place,..},MarkWitness::Point(cut))
-                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>"same scope end on a component",
+                    if kind=="dot" && member("owner_go_out_of_scope") && same(&place.id) && location(cut.at())=>{
+                    if !on(&place.id){
+                        // Never replay the parent's list of dropped and
+                        // moved siblings under an unrelated field. Bind
+                        // the component to its checked column header and
+                        // the actual end of the containing local.
+                        let Some(hash)=n.attribute("data-hash").and_then(|s|s.parse().ok()) else{continue};
+                        let Some(child)=headers.get(&(body,hash)) else{continue};
+                        if !place.id.contains(&child.id) || !child.id.projection.iter()
+                            .all(|x|matches!(x,crate::facts::EndProjection::Field(_))){continue}
+                        let Some(end)=p.execution.scope_end else{continue};
+                        field_end=Some((child,place,end));
+                    }
+                    "same scope end on a component"
+                }
                 (Fact::Copy{source,..}|Fact::Move{source,..},MarkWitness::Point(cut)) if kind=="dot" &&
                     on(&source.id) && location(cut.at()) && (matches!(p.fact,Fact::Copy{..}) && member("duplicate") ||
                     matches!(p.fact,Fact::Move{..}) && member("move"))=>"same source and instruction",
                 _=>continue,
             };
-            let (explain,brief)=templates::hover(p);
+            let (explain,brief)=if let Some((child,place,_))=field_end{
+                let path=templates::prefix(p).unwrap_or_default();
+                let name=&child.name;
+                let parent=&place.name;
+                (format!("{path}{name} goes out of scope with {parent}."),
+                 format!("{path}{name} leaves scope with {parent}."))
+            }else if kind=="dot" && matches!(p.execution.phrase,Some(templates::Phrase::Coerced{..})){
+                // This dot and the adjacent call glyph share one
+                // hover. Use the complete, already verified pair
+                // including its argument name, not a second, shorter
+                // statement of just the borrow.
+                let Some(q)=proofs.get(i+1).filter(|q|q.node==p.node &&
+                    q.domain.body==p.domain.body && matches!(q.execution.phrase,Some(templates::Phrase::AsParameter)))
+                    else{continue};
+                let (a,b)=templates::render(p);
+                let (c,d)=templates::render(q);
+                (format!("{a} {c}"),format!("{b} {d}"))
+            }else{templates::hover(p)};
             if [&explain,&brief].iter().any(|s|s.split_whitespace().count()>25){continue}
             if !messages.insert((explain.clone(),brief.clone())){continue}
             if let Some(k)=&coord{occupied.insert(k.clone());}
-            let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief}};
+            let fact=Fact::Caption{label:Label::Related{original:i,reason,explain,brief,
+                component:field_end.map(|(child,_,end)|(child.clone(),format!("{end:?}")))}};
             proofs.push(Proven{execution:Default::default(),node,domain:p.domain.clone(),
-                context:p.context.clone(),route:p.route.clone(),fact,evidence:format!("{reason}, proof {i}"),
+                context:p.context.clone(),route:p.route.clone(),fact,evidence:field_end.map_or_else(||
+                    format!("{reason}, proof {i}"),|(child,_,end)|format!("{reason}, proof {i}, {:?} ends at {end:?}",child.id)),
                 arm:None,cue:None,order:p.order,both:None,expansion:None,capture:None,
                 departure:None,last_read:None,approach:None,contrast:None});
+        }
+    }
+}
+
+// Each occurrence still covers its own bytes. Copy the grouped
+// wording to a related join only if *both* moves were independently
+// attached there. Never leave a dangling clause on either target.
+fn result_branch<'a>(p: &'a Proven, q: &Proven, truth: bool) -> Option<(&'a Named, &'a Named, &'a Named, &'a str)> {
+    let Fact::Handoff { delivery: d } = &p.fact else { return None };
+    let ItemOrigin::Binding { place, mode: Pass::Move } = &d.origin else { return None };
+    let Recipient::Binding { root, dest } = &d.destination else { return None };
+    let [Component::Variant { variant_name, index: 0, arity: 1, .. }] = &d.components[..] else { return None };
+    let Fact::Consumed { source, recipient: None, mutable: false, replaced: false, macro_name: None, .. } = &q.fact
+        else { return None };
+    let owner = p.execution.result_owner.as_ref()?;
+    let Cue::Boolean { tested, value } = p.cue()? else { return None };
+    let head = templates::prefix(p)?;
+    if !d.source_side || d.receipt || d.mode != Pass::Move || d.parcel.is_some() || d.extracted ||
+        d.input.as_ref() != Some(&place.id) || !place.components.is_empty() ||
+        root != &owner.id || dest.components != d.components || dest.id.local != root.local ||
+        p.domain.witness != MarkWitness::Point(Cut::At(d.read)) || source != place ||
+        q.domain.witness != p.domain.witness || q.arm != p.arm || p.cue != q.cue ||
+        *value != truth || templates::prefix(q).as_ref() != Some(&head) ||
+        head != format!("When {} is {truth}, ", tested.name) && (truth || head != "In the else branch, ") ||
+        ![owner, place, tested].iter().all(|n| n.name.split_whitespace().count() == 1) ||
+        q.execution.assignment_order.is_some() { return None }
+    Some((place, owner, tested, variant_name))
+}
+
+fn opposite_moves(p: &Proven, q: &Proven, a: &Proven, b: &Proven) -> bool {
+    let (Some((test, yes)), Some((other, no))) = (p.arm, q.arm) else { return false };
+    if test != other || yes == no || [p, q, a, b].iter().any(|r|
+        r.domain.body != p.domain.body || r.execution.phrase.is_some() ||
+        r.capture.is_some() || r.execution.poll.is_some() || r.contrast.is_some() ||
+        r.both.is_some() || r.execution.completion.is_some()) { return false }
+    let (Some((x, d, t, v)), Some((y, e, u, w))) =
+        (result_branch(p, a, true), result_branch(q, b, false)) else { return false };
+    x == y && d == e && t == u && matches!((v, w), ("Ok", "Err") | ("Err", "Ok"))
+}
+
+pub(in super::super) fn group_pairs(proofs: &mut [Proven], first: usize) {
+    let mut nodes = BTreeMap::<_, Vec<usize>>::new();
+    let mut echoes = BTreeMap::<_, Vec<usize>>::new();
+    for (i, p) in proofs.iter().enumerate().skip(first) {
+        nodes.entry(p.node).or_default().push(i);
+        if let Fact::Caption { label: Label::Related { original, .. } } = p.fact() {
+            echoes.entry(*original).or_default().push(i);
+        }
+    }
+    for members in nodes.values() {
+        // The two variants of one Result consume the very same
+        // binding on complementary edges. Keep the four certificates.
+        if let &[i, j, k, l] = members.as_slice() {
+            if members.iter().all(|m| !echoes.contains_key(m)) &&
+                opposite_moves(&proofs[i], &proofs[j], &proofs[k], &proofs[l]) {
+                use templates::Phrase::*;
+                for (&m, part) in members.iter().zip([TrueMove, FalseMove, Unavailable, EitherMove]) {
+                    proofs[m].execution.phrase = Some(part);
+                }
+            }
+        }
+        let &[i, j] = members.as_slice() else { continue };
+        let (x, y) = (&proofs[i], &proofs[j]);
+        let (Fact::PartTaken { place, some_pair: Some(a), .. },
+             Fact::PartTaken { place: other, some_pair: Some(b), .. }) = (x.fact(), y.fact())
+            else { continue };
+        let (MarkWitness::Point(Cut::At(s)), MarkWitness::Point(Cut::At(t))) =
+            (&x.domain.witness, &y.domain.witness) else { continue };
+        if place != other || x.domain.body != y.domain.body || a != b ||
+            [s.block.as_u32(), s.statement_index as u32, t.statement_index as u32] != a[2..] ||
+            s.block != t.block || x.route != y.route || x.cue != y.cue || x.arm != y.arm ||
+            x.arm.is_none() || x.cue.is_none() || x.execution.phrase.is_some() || y.execution.phrase.is_some() ||
+            templates::prefix(x).as_deref() != Some("In the Some arm, ") ||
+            templates::prefix(x) != templates::prefix(y) { continue }
+        let lhs = echoes.get(&i).map_or(&[][..], Vec::as_slice);
+        let rhs = echoes.get(&j).map_or(&[][..], Vec::as_slice);
+        if lhs.len() != rhs.len() || !lhs.iter().zip(rhs).all(|(&l, &r)|
+            nodes[&proofs[l].node] == [l, r]) { continue }
+        proofs[i].execution.phrase = Some(templates::Phrase::BothSome);
+        proofs[j].execution.phrase = Some(templates::Phrase::NoWhole);
+        for (id, copies) in [(i, lhs), (j, rhs)] {
+            let (long, short) = templates::sentence(&proofs[id], id == j);
+            for &k in copies {
+                if let Fact::Caption { label: Label::Related { explain, brief, .. } } = &mut proofs[k].fact {
+                    *explain = long.clone();
+                    *brief = short.clone();
+                }
+            }
         }
     }
 }
