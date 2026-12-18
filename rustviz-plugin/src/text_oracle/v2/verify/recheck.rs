@@ -6,46 +6,176 @@ use super::*;
 
 type Edge = (Location, Location);
 
+// All real continuations must enter the next test. A cycle
+// avoiding it or a return is a counterexample. Use a forward
+// traversal of MIR blocks, independent of entering_cuts and of
+// the renderer’s selection of predecessors.
+pub(super) fn must_visit(mir: &Body<'_>, start: BasicBlock, test: BasicBlock) -> bool {
+    must_visit_except(mir, start, test, |_, _| false)
+}
+
+fn must_visit_except(mir: &Body<'_>, start: BasicBlock, test: BasicBlock,
+    except: impl Fn(BasicBlock, BasicBlock) -> bool) -> bool {
+    let mut seen = BTreeMap::new();
+    let mut work = vec![(start, false)];
+    while let Some((bb, exit)) = work.pop() {
+        if bb == test {
+            continue;
+        }
+        if exit {
+            seen.insert(bb, true);
+            continue;
+        }
+        match seen.get(&bb) {
+            Some(true) => continue,
+            Some(false) => return false,
+            None => {}
+        }
+        seen.insert(bb, false);
+        work.push((bb, true));
+        let term = mir[bb].terminator();
+        let mut has_next = false;
+        for to in term.successors() {
+            if mir[to].is_cleanup || except(bb,to)
+                || matches!(term.kind,
+                TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..} if real_target!=to)
+            {
+                continue;
+            }
+            has_next = true;
+            work.push((to, false));
+        }
+        if !has_next {
+            return false;
+        }
+    }
+    true
+}
+
 impl Compiler<'_, '_> {
-    // All real continuations must enter the next test. A cycle
-    // avoiding it or a return is a counterexample. Use a forward
-    // traversal of MIR blocks, independent of entering_cuts and of
-    // the renderer’s selection of predecessors.
     pub(super) fn forces_test(&self, start: BasicBlock, test: BasicBlock) -> bool {
-        let mut seen = BTreeMap::new();
-        let mut work = vec![(start, false)];
-        while let Some((bb, exit)) = work.pop() {
-            if bb == test {
-                continue;
+        must_visit(self.mir, start, test)
+    }
+
+    // Recheck the failing edge against independent MIR successors.
+    // For assert! the test can be the original source expression.
+    // For assert_eq!/assert_ne! it must be in the reporter expansion.
+    fn check_report(&self, (test, leg): Edge, mac: &str, failure: Option<&str>) -> Option<()> {
+        let split = self.mir[test.block].terminator();
+        let TerminatorKind::SwitchInt { discr, targets } = &split.kind else { return None };
+        if !discr.ty(self.mir, self.tcx).is_bool() || leg.statement_index != 0 ||
+            targets.all_targets().len() != 2 || self.mir.terminator_loc(test.block) != test {
+            return None;
+        }
+        let mut choices = targets.all_targets().iter().copied().filter(|&to| to != leg.block);
+        let other = choices.next()?;
+        if choices.next().is_some() { return None }
+        let mut block = if failure.is_some() { other } else { leg.block };
+        let passing = if failure.is_some() { leg.block } else { other };
+        let mut seen = BTreeSet::new();
+        while seen.insert(block) && block != passing && !self.mir[block].is_cleanup {
+            let t = self.mir[block].terminator();
+            if let TerminatorKind::Call { target: None, func, .. } = &t.kind {
+                let (id, _) = func.const_fn_def()?;
+                let lang = self.tcx.lang_items();
+                let diagnostic = match mac {
+                    "assert" if [lang.panic_fn(),lang.panic_fmt(),lang.panic_display()].contains(&Some(id)) =>
+                        rustc_span::Symbol::intern("assert_macro"),
+                    "assert_eq" => rustc_span::sym::assert_eq_macro,
+                    "assert_ne" => rustc_span::sym::assert_ne_macro,
+                    _ => return None,
+                };
+                let entry = t.source_info.span.macro_backtrace().find(|m|
+                    m.macro_def_id.is_some_and(|d|self.tcx.is_diagnostic_item(diagnostic,d)))?;
+                let actual = format!("{:?}",self.mir.terminator_loc(block));
+                if failure.is_some_and(|f| f != actual) { return None }
+                let test_span = split.source_info.span;
+                return (if mac == "assert" {
+                    entry.call_site.source_callsite().contains(test_span.source_callsite())
+                } else {
+                    t.source_info.span.ctxt().outer_expn() == test_span.ctxt().outer_expn()
+                }).then_some(());
             }
-            if exit {
-                seen.insert(bb, true);
-                continue;
-            }
-            match seen.get(&bb) {
-                Some(true) => continue,
-                Some(false) => return false,
-                None => {}
-            }
-            seen.insert(bb, false);
-            work.push((bb, true));
-            let term = self.mir[bb].terminator();
-            let mut has_next = false;
-            for to in term.successors() {
-                if self.mir[to].is_cleanup
-                    || matches!(term.kind,
-                    TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..} if real_target!=to)
-                {
-                    continue;
+            let mut real = t.successors().filter(|&to| !self.mir[to].is_cleanup &&
+                !matches!(t.kind,TerminatorKind::FalseEdge{real_target,..}|
+                    TerminatorKind::FalseUnwind{real_target,..} if real_target != to));
+            block = real.next()?;
+            if real.next().is_some() { return None }
+        }
+        None
+    }
+
+    // Earlier checks can be on one side of a completed if-let, or
+    // there may be more of them than fit in a short conjunction.
+    // Never modify the CFG used for ownership. For a *heading* only,
+    // check that every bypass is a certified assertion reporter or
+    // the impossible, empty switch target of an exhaustive match.
+    pub(super) fn assertion_continuations(&self, proofs: &mut [Proven]) {
+        let mut checks = BTreeMap::new();
+        let mut must = BTreeMap::new();
+        let mut failures = None;
+        for p in proofs {
+            if p.cue.is_some() || p.contrast.is_some() || p.both.is_some() { continue }
+            let Some(edge @ (test, leg)) = p.arm else { continue };
+            let Some(cue) = checks.entry(edge).or_insert_with(|| {
+                let cue = self.single_cue(test,leg)?;
+                if !matches!(cue,Cue::AssertSuccess{..}|Cue::AssertFailure{..}) { return None }
+                self.test_label(edge,&cue)?;
+                Some(cue)
+            }) else { continue };
+            if self.selected_operation(p,edge).is_none() { continue }
+            let omitted = failures.get_or_insert_with(|| {
+                let mut edges = BTreeSet::new();
+                for (bb,block) in self.mir.basic_blocks.iter_enumerated() {
+                    let TerminatorKind::SwitchInt{targets,..} = &block.terminator().kind else {continue};
+                    if targets.all_targets().len() != 2 {continue}
+                    let split = self.mir.terminator_loc(bb);
+                    for &to in targets.all_targets() {
+                        let leg = to.start_location();
+                        if matches!(self.single_cue(split,leg),Some(Cue::AssertFailure{ref mac})
+                            if self.check_report((split,leg),mac,None).is_some()) {
+                            edges.insert((bb,to));
+                        }
+                    }
                 }
-                has_next = true;
-                work.push((to, false));
-            }
-            if !has_next {
-                return false;
+                edges
+            });
+            let forced = must.entry(test).or_insert_with(|| must_visit_except(self.mir,
+                START_BLOCK,test.block, |from,to| omitted.contains(&(from,to)) ||
+                matches!(self.mir[from].terminator().kind,TerminatorKind::SwitchInt{..})
+                    && self.invalid_choice(to.start_location())));
+            if *forced {
+                p.cue = Some(cue.clone());
+                p.evidence.push_str(&format!("; all normal paths to {test:?}, assertion exits {omitted:?}"));
             }
         }
-        true
+    }
+
+    // Cross-check the implicit MIR comparison against the written
+    // pattern. The fixed slots on either side of '..' give the minimum
+    // length. Without a rest pattern the same count is exact.
+    fn pattern_length(&self, at: Location, size: &SliceLength) -> Option<()> {
+        use rustc_hir::{Pat, PatKind, intravisit::{self, Visitor}};
+        struct Slices(rustc_span::Span, Vec<(usize, bool)>);
+        impl<'v> Visitor<'v> for Slices {
+            fn visit_pat(&mut self, p: &'v Pat<'v>) {
+                if let PatKind::Slice(left, rest, right) = p.kind {
+                    if !p.span.from_expansion() && self.0.source_equal(p.span) {
+                        self.1.push((left.len() + right.len(), rest.is_some()));
+                    }
+                }
+                intravisit::walk_pat(self, p);
+            }
+        }
+        let span = self.mir.source_info(at).span;
+        if span.is_dummy() || span.from_expansion() ||
+            self.tcx.sess.source_map().lookup_char_pos(span.lo()).line != size.line {
+            return None;
+        }
+        let body = self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
+        let mut check = Slices(span, Vec::new());
+        check.visit_body(body);
+        (check.1.as_slice() == [(size.count, size.minimum)]).then_some(())
     }
 
     // Re-read SwitchInt, independently of the classifier's symbol
@@ -54,13 +184,45 @@ impl Compiler<'_, '_> {
     // edge taken by each of them, including the otherwise successor.
     fn test_label(&self,(test,to):Edge,cue:&Cue)->Option<()>{
         let value=match cue{
-            Cue::Boolean{value,..}|Cue::LiteralTest{value,..}|
+            Cue::AssertSuccess{mac,failure}=>return self.check_report((test,to),mac,Some(failure)),
+            Cue::AssertFailure{mac}=>return self.check_report((test,to),mac,None),
+            Cue::Boolean{value,..}|Cue::LiteralTest{value,..}|Cue::CallTest{value,..}|
             Cue::Comparison{value,..}=>*value,
             _=>return Some(())
         };
         let TerminatorKind::SwitchInt{discr,targets,..}=&self.mir[test.block].terminator().kind else{return None};
         if targets.target_for_value(value as u128)!=to.block ||
             targets.target_for_value(!value as u128)==to.block{return None}
+        if let Cue::CallTest {expression,call,written,..}=cue {
+            return self.check_call_test(test,*call,*expression,written)
+        }
+        if let Cue::Boolean { tested, .. } = cue {
+            if !tested.id.projection.is_empty() {
+                let before = Location { block: test.block, statement_index: test.statement_index.checked_sub(1)? };
+                let (dst, Rvalue::Use(Operand::Copy(src))) = self.assignment(before)? else { return None };
+                let mut path = src.projection.iter();
+                if self.mir.local_decls[src.local].ty.is_ref() && path.next()? != ProjectionElem::Deref {
+                    return None
+                }
+                let ProjectionElem::Field(slot, _) = path.next()? else { return None };
+                let field = self.tcx.closure_captures(self.mir.source.def_id().as_local()?).get(slot.index())?;
+                if matches!(field.info.capture_kind, ty::UpvarCapture::ByRef(_))
+                    && path.next()? != ProjectionElem::Deref { return None }
+                if src.local.index() != 1 || !self.raw.mir.closure_body || path.next().is_some()
+                    || !field.place.projections.is_empty() || !src.ty(self.mir, self.tcx).ty.is_bool()
+                    || discr.place()? != *dst || PlaceId::new(self.tcx, *src) != tested.id
+                    || tested.name != format!("the captured {}", crate::expr_visitor_utils::display_text(
+                        &self.binding_names.binding_name(&self.tcx, field.get_root_variable())))
+                { return None }
+            }
+        }
+        if let Cue::Comparison { slice: Some(size), definition, .. } = cue {
+            let &[point] = self.definitions.get(&discr.place()?.as_local()?)?.as_slice() else {
+                return None;
+            };
+            if &format!("{point:?}") != definition { return None }
+            return self.pattern_length(point, size);
+        }
         let Cue::Comparison{definition,condition:Some((named,sign,constant)),..}=cue else{return Some(())};
         let point=Location{block:test.block,statement_index:test.statement_index.checked_sub(1)?};
         if &format!("{point:?}")!=definition{return None}
@@ -86,8 +248,56 @@ impl Compiler<'_, '_> {
         Some(())
     }
 
+    // Check a local ? arm in the opposite direction. Resolve the
+    // written expression independently, then follow Try::branch's
+    // result through its discriminant and the actual switch targets.
+    fn check_question(&self, edge: Edge, at: Location, cue: &Cue) -> Option<()> {
+        use crate::row_space::RowOf;
+        use rustc_hir as hir;
+        let &Cue::Question { expression: site, call, ref written, line, success, .. } = cue
+            else { return None };
+        let owner = self.tcx.local_def_id_to_hir_id(self.mir.source.def_id().as_local()?).owner;
+        let hir::Node::Expr(expr) =
+            self.tcx.hir_owner_nodes(owner).nodes.get(hir::ItemLocalId::from_u32(site))?.node
+        else { return None };
+        if !matches!(expr.kind, hir::ExprKind::Match(_, _, hir::MatchSource::TryDesugar(_))) {
+            return None;
+        }
+        let span = self.mir.source_info(call).span;
+        let source = expr.span.source_callsite();
+        let text = self.tcx.sess.source_map().span_to_snippet(source).ok()?;
+        if !span.is_desugaring(rustc_span::DesugaringKind::QuestionMark)
+            || !span.source_callsite().source_equal(source)
+            || &text != written
+            || line.is_some_and(|n| self.rows.get(&self.tcx.row_of(source).0).map(|v|v.0)!=Some(n)) {
+            return None;
+        }
+        let TerminatorKind::Call { func, destination, target: Some(normal), .. } =
+            self.term(call)? else { return None };
+        let id = func.const_fn_def()?.0;
+        if !self.tcx.is_lang_item(id, hir::LangItem::TryTraitBranch) { return None }
+        let (split, leg) = edge;
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else { return None };
+        let &[def] = self.definitions.get(&discr.place()?.as_local()?)?.as_slice() else { return None };
+        let (tested, Rvalue::Discriminant(place)) = self.assignment(def)? else { return None };
+        if tested!=&discr.place()? || place!=destination
+            || self.definitions.get(&place.as_local()?)?.as_slice()!=[call]
+            || !self.forces_test(*normal, def.block) || !self.forces_test(def.block, split.block)
+            || !self.forces_test(leg.block, at.block) { return None }
+        let ty::Adt(adt, _) = place.ty(self.mir, self.tcx).ty.kind() else { return None };
+        let mut reached = false;
+        for (variant, value) in adt.discriminants(self.tcx) {
+            let expected = if success { hir::LangItem::ControlFlowContinue } else { hir::LangItem::ControlFlowBreak };
+            let enters = targets.target_for_value(value.val)==leg.block;
+            if enters!=self.tcx.is_lang_item(adt.variant(variant).def_id, expected) { return None }
+            reached |= enters;
+        }
+        reached.then_some(())
+    }
+
     fn condition_chain(
         &self,
+        p:&Proven,
         last: Edge,
         cue: &Cue,
         switches: &BTreeMap<(String, String), Edge>,
@@ -103,8 +313,75 @@ impl Compiler<'_, '_> {
         };
         self.test_label(last,cue)?;
         match cue {
+            Cue::Evaluated { expression, line, chain } => {
+                use crate::row_space::RowOf;
+                use rustc_hir as hir;
+                self.condition_chain(p,last,chain,switches)?;
+                let Cue::All(terms) = chain.as_ref() else { return None };
+                let id = self.mir.source.def_id().as_local()?;
+                let owner = self.tcx.local_def_id_to_hir_id(id).owner;
+                let hir::Node::Expr(right) = self.tcx.hir_owner_nodes(owner).nodes
+                    .get(hir::ItemLocalId::from_u32(*expression))?.node else { return None };
+                let at=self.selected_operation(p,last)?;
+                if !self.forces_test(last.1.block,at.block) || right.span.from_expansion()
+                    || !self.mir.source_info(last.0).span.source_equal(right.span)
+                    || line.is_some() && self.rows.get(&self.tcx.row_of(right.span).0).map(|r|r.0)!=*line {
+                    return None
+                }
+                if let Cue::CallTest {expression:q, value:false,..}=&terms.last()?.2 {
+                    return (expression==q).then_some(())
+                }
+                let Cue::Comparison { definition, written:Some(text), .. } = &terms.last()?.2 else {return None};
+                let hir::Node::Expr(e)=self.tcx.parent_hir_node(right.hir_id) else {return None};
+                let hir::ExprKind::Binary(op,_,right)=e.kind else {return None};
+                let TerminatorKind::SwitchInt{discr,..}=self.term(last.0)? else {return None};
+                let &[def] = self.definitions.get(&discr.place()?.as_local()?)?.as_slice() else {return None};
+                let (dst,Rvalue::BinaryOp(..)) = self.assignment(def)? else {return None};
+                return (matches!(op.node,hir::BinOpKind::And | hir::BinOpKind::Or)
+                    && right.hir_id.local_id.as_u32()==*expression
+                    && !e.span.from_expansion() && !right.span.from_expansion()
+                    && format!("{def:?}")==*definition && self.mir.source_info(def).span.source_equal(right.span)
+                    && self.tcx.sess.source_map().span_to_snippet(right.span).ok()?==*text
+                    && *dst==discr.place()? && self.straight(def,last.0)==Some(1)
+                    && !self.exposed.contains(&dst.local)).then_some(())
+            }
+            Cue::Question { prior, .. } => {
+                if let Some(previous)=prior { self.condition_chain(p,last,previous,switches)?; }
+                return self.check_question(last,self.selected_operation(p,last)?,cue)
+            }
+            Cue::ExitBranch{branch,written,condition,chain}=>{
+                if let Some(prior)=chain { self.condition_chain(p,last,prior,switches)?; }
+                self.test_label(last,condition)?;
+                return self.check_exit_branch(last,*branch,written,self.selected_operation(p,last)?)
+            }
+            Cue::SourceArm{label,branch,arm,anchor}=>{
+                return self.check_source_arm(last,self.selected_operation(p,last)?,*anchor,*branch,*arm,label)
+            }
+            Cue::LoopPass{header,branch,condition}=>{
+                self.test_label(last,condition)?;
+                return self.check_loop_pass(last,*header,*branch,self.selected_operation(p,last)?)
+            }
+            Cue::ForPass{test,arrival,item,condition}=>{
+                if let Some(Cue::All(chain))=condition.as_deref() {
+                    // A second test on this pass may run only when
+                    // the first takes its specified leg. Replay both
+                    // decisions in order from the actual next() result.
+                    let [(a,b,x),(c,d,y)]=chain.as_slice() else{return None};
+                    let first=*switches.get(&(a.clone(),b.clone()))?;
+                    if switches.get(&(c.clone(),d.clone()))!=Some(&last) || first.0==last.0
+                        || !self.forces_test(last.1.block,self.selected_operation(p,last)?.block)
+                        || !matches!(y,Cue::Comparison{written:Some(_),..}|Cue::Boolean{..})
+                    {return None}
+                    self.check_pass(first,last.0,(*test,*arrival),*item,Some(x))?;
+                    self.test_label(first,x)?;
+                    return self.test_label(last,y)
+                }
+                self.check_pass(last,self.selected_operation(p,last)?,(*test,*arrival),*item,condition.as_deref())?;
+                if let Some(c)=condition {self.test_label(last,c)?}
+                return Some(())
+            }
             Cue::WrittenArm{label,operation,path}=>{
-                self.condition_chain(last,path,switches)?;
+                self.condition_chain(p,last,path,switches)?;
                 if !self.forces_test(last.1.block,operation.block){return None}
                 let point=self.mir.source_info(*operation).span;
                 let test=self.mir.source_info(last.0).span;
@@ -173,6 +450,202 @@ impl Compiler<'_, '_> {
         self.forces_test(here, last.0.block).then_some(())
     }
 
+    // Replay forward from Iterator::next on this pass. The first
+    // successful alternative skips the second test. The other edge
+    // must reach that test, and failure of both must bypass this end
+    // altogether until a *new* pass. Check the primitive comparisons
+    // independently, including their inverses.
+    pub(super) fn check_alternatives(
+        &self,
+        p: &Proven,
+        cue: &Cue,
+        first: Edge,
+        second: Option<Edge>,
+    ) -> Option<()> {
+        let Cue::PassExits {
+            test,
+            arrival,
+            arms,
+        } = cue
+        else {
+            return None;
+        };
+        let MarkWitness::Point(Cut::At(end)) = p.domain.witness else {
+            return None;
+        };
+        if p.arm.is_some()
+            || arms.len() != 1 + usize::from(second.is_some())
+            || second.is_some_and(|edge| first.0 == edge.0)
+        {
+            return None;
+        }
+        let other = |(at, to): Edge, label: &Cue| {
+            if !self.real_edge(at, to) || !self.forces_test(to.block, end.block) {
+                return None;
+            }
+            self.test_label((at, to), label)?;
+            let TerminatorKind::SwitchInt { discr, targets } = self.term(at)? else {
+                return None;
+            };
+            if !self.mir.local_decls[discr.place()?.as_local()?]
+                .ty
+                .is_bool()
+            {
+                return None;
+            }
+            let opposite = match label {
+                Cue::Comparison {
+                    condition: Some((name, _, _)),
+                    value,
+                    ..
+                } if name.id.projection.is_empty()
+                    && matches!(
+                        self.mir.local_decls[name.id.local].ty.kind(),
+                        ty::Int(_) | ty::Uint(_)
+                    ) =>
+                {
+                    !value
+                }
+                Cue::Comparison {
+                    condition: None,
+                    written: Some(s),
+                    value,
+                    definition,
+                    ..
+                } => {
+                    let &[point] = self
+                        .definitions
+                        .get(&discr.place()?.as_local()?)?
+                        .as_slice()
+                    else {
+                        return None;
+                    };
+                    if *definition != format!("{point:?}")
+                        || self.written_comparison(point).as_ref() != Some(s)
+                        || !self
+                            .mir
+                            .source_info(point)
+                            .span
+                            .source_equal(self.mir.source_info(at).span)
+                    {
+                        return None;
+                    }
+                    !value
+                }
+                Cue::Boolean { value, .. } => !value,
+                _ => return None,
+            };
+            let next = targets
+                .target_for_value(u128::from(opposite))
+                .start_location();
+            (next != to && self.real_edge(at, next)).then_some(next)
+        };
+        self.check_pass(first, end, (*test, *arrival), true, Some(&arms[0].2))?;
+        let cont = other(first, &arms[0].2)?;
+        let avoids = |from: Location, until: Location, blocked: Location| {
+            let mut visited = BTreeSet::new();
+            let mut todo = vec![from];
+            while let Some(at) = todo.pop() {
+                if at == blocked {
+                    return false;
+                }
+                if at == until || !visited.insert(at) {
+                    continue;
+                }
+                todo.extend(
+                    self.next
+                        .get(&at)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|&to| !self.mir[to.block].is_cleanup && self.real_edge(at, to)),
+                );
+            }
+            true
+        };
+        if !avoids(*arrival, first.0, *test) || !avoids(*arrival, first.0, end) {
+            return None;
+        }
+        let Some(second) = second else {
+            return (avoids(first.1, end, *test) && avoids(cont, *test, end)).then_some(());
+        };
+        let skip = other(second, &arms[1].2)?;
+        if !self.forces_test(cont.block, second.0.block) || !avoids(cont, second.0, *test) {
+            return None;
+        }
+        (avoids(first.1, end, second.0)
+            && avoids(cont, second.0, end)
+            && avoids(second.1, end, *test)
+            && avoids(first.1, end, *test)
+            && avoids(skip, *test, end))
+        .then_some(())
+    }
+
+    // Two failed tests can share the same StorageDead in an
+    // if-let chain. Replay the discriminants and all normal paths
+    // forward. Neither failure is by itself a necessary condition.
+    pub(super) fn check_chain_end(&self,p:&Proven,condition:u32,[a,b,c]:[Edge;3])->Option<()> {
+        use rustc_hir as hir;
+        let Fact::StorageEnd{place,parameter:false,initialized:Some(true)}=p.fact() else{return None};
+        let MarkWitness::Point(Cut::At(end))=p.domain.witness else{return None};
+        let local=place.id.local;
+        let owner=self.tcx.local_def_id_to_hir_id(self.mir.source.def_id().as_local()?).owner;
+        let hir::Node::Expr(e)=self.tcx.hir_owner_nodes(owner).nodes
+            .get(hir::ItemLocalId::from_u32(condition))?.node else{return None};
+        let hir::ExprKind::Binary(and,ab,z)=e.kind else{return None};
+        let hir::ExprKind::Binary(both,x,y)=ab.kind else{return None};
+        let (hir::ExprKind::Let(u),hir::ExprKind::Let(v))=(x.kind,y.kind) else{return None};
+        if !place.id.projection.is_empty() || p.arm.is_some() || e.span.from_expansion()
+            || and.node!=hir::BinOpKind::And || both.node!=and.node
+            || !u.pat.span.contains(self.mir.local_decls[local].source_info.span)
+            || !z.span.source_equal(self.mir.source_info(c.0).span)
+            || !matches!(self.mir[end.block].statements.get(end.statement_index)?.kind,
+                StatementKind::StorageDead(l) if l==local) {return None}
+        // Read the target for std::option::Option::Some, independent
+        // of the producer's spelling of the enum or of its variant.
+        let some=|(split,to):Edge,pat:&hir::Pat<'_>,passed:bool| {
+            let TerminatorKind::SwitchInt{discr,targets}=self.term(split)? else{return None};
+            let slot=discr.place()?.as_local()?;
+            let &[at]=self.definitions.get(&slot)?.as_slice() else{return None};
+            let (dst,Rvalue::Discriminant(value))=self.assignment(at)? else{return None};
+            let ty::Adt(adt,_)=value.ty(self.mir,self.tcx).ty.kind() else{return None};
+            if self.exposed.contains(&slot) || dst.as_local()!=Some(slot)
+                || !pat.span.source_equal(self.mir.source_info(split).span)
+                || !self.real_edge(split,to) || to.statement_index!=0
+                || adt.variants().len()!=2 {return None}
+            self.straight(at,split)?;
+            let target=|name|adt.discriminants(self.tcx)
+                .find(|(index,_)|self.tcx.is_lang_item(adt.variant(*index).def_id,name))
+                .map(|(_,d)|targets.target_for_value(d.val));
+            let yes=target(hir::LangItem::OptionSome)?;
+            let no=target(hir::LangItem::OptionNone)?;
+            (yes!=no && if passed {yes==to.block} else {no==to.block}).then_some(yes)
+        };
+        some(a,u.pat,true)?;
+        let to_test=some(b,v.pat,false)?;
+        let TerminatorKind::SwitchInt{discr,targets}=self.term(c.0)? else{return None};
+        let tested=discr.place()?.as_local()?;
+        let &[op]=self.definitions.get(&tested)?.as_slice() else{return None};
+        let (result,Rvalue::BinaryOp(..))=self.assignment(op)? else{return None};
+        let success=targets.target_for_value(1);
+        let ends=scope_exit::storage_ends(self.mir,local);
+        if ends.len()!=2 || !ends.contains(&end) {return None}
+        let other=ends.iter().find(|&&q|q!=end)?;
+        let &[bind]=self.definitions.get(&local)?.as_slice() else{return None};
+        self.run(bind,b.0)?;
+        (self.mir.local_decls[tested].ty.is_bool() && !self.exposed.contains(&tested)
+            && result.as_local()==Some(tested) && self.straight(op,c.0)==Some(1)
+            && self.mir.source_info(op).span.source_equal(z.span)
+            && targets.target_for_value(0).start_location()==c.1 && success!=c.1.block
+            && self.real_edge(c.0,c.1)
+            && end.block!=other.block && self.mir.source_info(end).span.source_equal(self.mir.source_info(*other).span)
+            && self.forces_test(a.1.block,bind.block)
+            && self.forces_test(b.1.block,end.block)
+            && self.forces_test(to_test,c.0.block)
+            && self.forces_test(c.1.block,end.block)
+            && self.forces_test(success,other.block)).then_some(())
+    }
+
     pub(super) fn check_conditions(&self, out: &mut Vec<Proven>, gaps: &mut Vec<Value>) {
         let mut switches = BTreeMap::new();
         for (bb, block) in self.mir.basic_blocks.iter_enumerated() {
@@ -185,8 +658,28 @@ impl Compiler<'_, '_> {
             }
         }
         out.retain(|p|{
+            if let Some(cue @ Cue::FailedChain{condition,selections})=p.cue.as_ref(){
+                if let [Some(a),Some(b),Some(c)]=selections.each_ref().map(|e|switches.get(e).copied()) {
+                    if self.check_chain_end(p,*condition,[a,b,c]).is_some(){return true}
+                }
+                gaps.push(json!({"reason":"recheck: let chain","body":p.domain.body.def_index(),
+                    "node":p.node,"cue":cue}));
+                return false
+            }
+            if let Some(cue @ Cue::PassExits{arms,..})=p.cue.as_ref() {
+                let edge=|i:usize| {
+                    let (from,to,_)=arms.get(i)?;
+                    switches.get(&(from.clone(),to.clone())).copied()
+                };
+                if edge(0).and_then(|a|self.check_alternatives(p,cue,a,edge(1))).is_some(){
+                    return true
+                }
+                gaps.push(json!({"reason":"recheck: alternative paths","body":p.domain.body.def_index(),
+                    "node":p.node,"cue":cue}));
+                return false
+            }
             let (Some(last),Some(cue))=(p.arm,p.cue.as_ref()) else{return true};
-            if self.condition_chain(last,cue,&switches).is_some(){return true}
+            if self.condition_chain(p,last,cue,&switches).is_some(){return true}
             gaps.push(json!({"reason":"recheck: missing path condition","body":p.domain.body.def_index(),"node":p.node,"arm":format!("{last:?}"),"cue":cue}));
             false
         });

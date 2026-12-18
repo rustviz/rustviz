@@ -13996,6 +13996,14 @@ pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -
 pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeSet<u64> {
     vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, _)| {
         let start = vd.fn_source_lines.get(&hash)?;
+        // A static's declaration gets a single receipt in V2. It has
+        // no local variable lifetime or scope-exit line. References
+        // to that item in other bodies keep their existing layout.
+        if matches!(&vd.timelines[&hash].resource_access_point,
+            ResourceAccessPoint::Owner(o) if o.static_def == Some(start.body))
+            && crate::text_oracle::v2::enabled() {
+            return None;
+        }
         let body = bodies.iter().find(|b| b.function.body == start.body)?;
         body.model.column_place(vd.column_places.get(&hash).map_or(&[], Vec::as_slice), vd.synthetic_places.get(&hash))
             .is_none().then_some(hash)

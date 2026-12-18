@@ -110,7 +110,32 @@ pub(crate) enum Binding {
     },
 }
 
+// A folded dot can need a site from another column. A Registry is
+// local to one immutable body model. Index its fallback sites in arena
+// order, preserving the first match (including structural sites and
+// duplicate ids). End effects match by full EffectId, starts by loan.
+#[derive(Default)]
+struct LoanSites {
+    ends: BTreeMap<draw_model::EffectId, SiteId>,
+    starts: BTreeMap<usize, SiteId>,
+}
+
+impl LoanSites {
+    fn index(model: &BodyModel) -> Self {
+        let mut sites = Self::default();
+        for site in &model.sites.sites {
+            let Some(e) = effect(model, site.id) else { continue };
+            sites.ends.entry(e.clone()).or_insert(site.id);
+            if let (draw_model::EffectKind::Borrow, draw_model::EffectSlot::Loan(id)) = (&e.role, &e.slot) {
+                sites.starts.entry(id.loan).or_insert(site.id);
+            }
+        }
+        sites
+    }
+}
+
 pub(crate) struct Registry {
+    loan_sites: std::cell::OnceCell<LoanSites>,
     access: Accesses,
     args: usize,
     pub(super) transfers: std::rc::Rc<fam2::Operands>,
@@ -121,6 +146,7 @@ pub(crate) struct Registry {
 impl Registry {
     pub(crate) fn new<'tcx>(transfers: std::rc::Rc<fam2::Operands>, body: &mir::Body<'tcx>) -> Option<Self> {
         Some(Self {
+            loan_sites: Default::default(),
             transfers,
             flows: Default::default(),
             access: access::accesses(body),
@@ -219,8 +245,14 @@ impl Registry {
         // A folded dot may be on another column. The exact end effect
         // (or borrow slot) survives in the body even then.
         if marks.is_empty() {
-            if let Some(site) = m.sites.sites.iter().find(|s| matches_effect(s.id)) {
-                marks.push(MarkRef::DotEffect(site.id));
+            let sites = self.loan_sites.get_or_init(|| LoanSites::index(m));
+            let first = match end {
+                Some(end) => end.effect.and_then(|ix| m.effect_ids.get(ix.0 as usize))
+                    .and_then(|(e, _)| sites.ends.get(e)),
+                None => sites.starts.get(&k),
+            };
+            if let Some(&id) = first {
+                marks.push(MarkRef::DotEffect(id));
             }
         }
         self.record(m, Request {
