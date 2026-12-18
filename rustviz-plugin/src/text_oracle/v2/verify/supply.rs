@@ -101,7 +101,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
             definitions,
         })
     }
-    pub(super) fn supply(&self, result: &mut Proven, deferred:&mut Vec<(Location,Stored)>) {
+    pub(super) fn supply(
+        &self,
+        result: &mut Proven,
+        deferred: &mut Vec<(Location, Stored)>,
+        accept: impl FnOnce(&Supply) -> bool,
+    ) {
         let Fact::Store {
             dest,
             origin,
@@ -118,6 +123,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let Some(input) = self.supplied_value(at, dest, origin) else {
             return;
         };
+        if !accept(&input.source) {
+            return;
+        }
         // A dedicated field handoff is more specific. Let it be
         // proved first and avoid saying the same thing twice.
         if matches!(input.source,Supply::Payload{pair:Some(_),..}){
