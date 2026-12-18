@@ -14,6 +14,8 @@ struct Extents {
     labelled: Vec<Span>,
     blocks: Vec<Span>,
     assigns: Vec<(Span, Span)>,
+    exits: Vec<(Span,bool)>,
+    jumps: Vec<hir::HirId>,
 }
 impl<'tcx> Visitor<'tcx> for Extents {
     fn visit_stmt(&mut self, s: &'tcx hir::Stmt<'tcx>) {
@@ -37,6 +39,14 @@ impl<'tcx> Visitor<'tcx> for Extents {
         ) {
             self.labelled.push(e.span.source_callsite());
         }
+        match e.kind{
+            hir::ExprKind::Continue(_) | hir::ExprKind::Break(..) if !e.span.from_expansion() =>
+                self.jumps.push(e.hir_id),
+            hir::ExprKind::Ret(_) if !e.span.from_expansion()=>self.exits.push((e.span,false)),
+            hir::ExprKind::Match(_,_,hir::MatchSource::TryDesugar(_))=>
+                self.exits.push((e.span.source_callsite(),true)),
+            _=>{}
+        }
         if let hir::ExprKind::Assign(lhs, _, _) = e.kind {
             self.assigns
                 .push((lhs.span.source_callsite(), e.span.source_callsite()));
@@ -46,12 +56,367 @@ impl<'tcx> Visitor<'tcx> for Extents {
 }
 
 impl<'tcx> Compiler<'_, 'tcx> {
+    // 'continue' can have no statement or span in MIR. Prove the
+    // selected leg of the written if, its uninterrupted normal path
+    // to StorageDead, and the backedge to this particular HIR loop.
+    fn continue_path(&self, jump: hir::HirId, scope: Span, end: Location) -> Option<Location> {
+        let mut child = jump;
+        let mut branch = None;
+        for (id, parent) in self.tcx.hir_parent_iter(jump) {
+            match parent {
+                hir::Node::Stmt(s)
+                    if matches!(s.kind, hir::StmtKind::Semi(e) |
+                    hir::StmtKind::Expr(e) if e.hir_id == child) => {}
+                hir::Node::Block(b)
+                    if b.expr
+                        .map(|e| e.hir_id)
+                        .or_else(|| b.stmts.last().map(|s| s.hir_id))
+                        == Some(child) => {}
+                hir::Node::Expr(e) => match e.kind {
+                    hir::ExprKind::Block(b, None) if b.hir_id == child => {}
+                    hir::ExprKind::If(test, yes, no) if !e.span.from_expansion() => {
+                        let truth = yes.hir_id == child;
+                        if !truth && !no.is_some_and(|n| n.hir_id == child) {
+                            return None;
+                        }
+                        let condition = match test.kind {
+                            hir::ExprKind::DropTemps(e) => e,
+                            _ => test,
+                        };
+                        if condition.span.from_expansion() {
+                            return None;
+                        }
+                        branch = Some((condition.span, truth));
+                        break;
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            }
+            child = id;
+        }
+        let (condition, truth) = branch?;
+        let (test, leg) = self.branch(end).or_else(|| {
+            let cuts = self.entering_cuts(end.block)?;
+            let &[edge] = cuts.as_slice() else {
+                return None;
+            };
+            self.forces_test(edge.1.block, end.block).then_some(edge)
+        })?;
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(test)? else {
+            return None;
+        };
+        if !self.mir.source_info(test).span.source_equal(condition)
+            || !self.mir.local_decls[discr.place()?.as_local()?]
+                .ty
+                .is_bool()
+            || targets.target_for_value(u128::from(truth)).start_location() != leg
+            || targets.target_for_value(u128::from(!truth)) == leg.block
+            || !self.real_edge(test, leg)
+            || !self.forces_test(leg.block, end.block)
+        {
+            return None;
+        }
+        let dom = self.mir.basic_blocks.dominators();
+        let mut cursor = end;
+        for _ in 0..=self.next.len() {
+            if let Some(s) = self.mir[cursor.block]
+                .statements
+                .get(cursor.statement_index)
+            {
+                if !matches!(s.kind, StatementKind::StorageDead(_) | StatementKind::Nop) {
+                    return None;
+                }
+                cursor = cursor.successor_within_block();
+            } else {
+                let target = match self.term(cursor)? {
+                    TerminatorKind::Goto { target }
+                    | TerminatorKind::Drop {
+                        target,
+                        replace: false,
+                        ..
+                    } => *target,
+                    _ => return None,
+                };
+                let head = target.start_location();
+                if !self.normal_step(cursor, head) {
+                    return None;
+                }
+                if dom.dominates(target, cursor.block) {
+                    let header = self.mir.source_info(head).span.source_callsite();
+                    return (dom.dominates(target, test.block) && scope.source_equal(header))
+                        .then_some(test);
+                }
+                cursor = head;
+            }
+        }
+        None
+    }
+
+    fn jump_site(
+        &self,
+        jump: hir::HirId,
+        local: Local,
+        end: Location,
+    ) -> Option<(Span, &'static str, Location)> {
+        let hir::Node::Expr(e) = self.tcx.hir_node(jump) else {
+            return None;
+        };
+        let (dest, value) = match e.kind {
+            hir::ExprKind::Break(target, v) => (target, Some(v.map_or(e.span, |q| q.span))),
+            hir::ExprKind::Continue(target) => (target, None),
+            _ => return None,
+        };
+        let hir::Node::Expr(target) = self.tcx.hir_node(dest.target_id.ok()?) else {
+            return None;
+        };
+        if !matches!(target.kind, hir::ExprKind::Loop(..)) {
+            return None;
+        }
+        let scope = target.span.source_callsite();
+        let binding = self.mir.local_decls[local].source_info.span;
+        if !scope.contains(binding)
+            || binding.hi() > e.span.lo()
+            || !scope.contains(e.span)
+            || !scope.contains(self.mir.source_info(end).span)
+        {
+            return None;
+        }
+        let origin = if let Some(value) = value {
+            // A dot can identify just StorageDead. Unit-valued
+            // breaks still assign () at the exact expression span.
+            // Never match the assignment to an unrelated operand.
+            if value.from_expansion() || value.is_empty() {
+                return None;
+            }
+            let mut writes = self.reachable.iter().copied().filter(|&q| {
+                !self.mir[q.block].is_cleanup
+                    && self.mir.source_info(q).span.source_equal(value)
+                    && self.assignment(q).is_some()
+            });
+            let start = writes.next()?;
+            if writes.next().is_some() || self.run(start, end).is_none() {
+                return None;
+            }
+            start
+        } else {
+            self.continue_path(jump, scope, end)?
+        };
+        Some((
+            e.span,
+            if value.is_some() { "break" } else { "continue" },
+            origin,
+        ))
+    }
+
+    fn jump_end(
+        &self,
+        p: &mut Proven,
+        extents: &Extents,
+        nodes: &[roxmltree::Node<'_, '_>],
+        extra: &marks::Extra<'_>,
+    ) -> Option<()> {
+        if extents.jumps.is_empty()
+            || p.capture.is_some()
+            || p.expansion.is_some()
+            || p.both.is_some()
+            || p.execution.break_values.is_some()
+        {
+            return None;
+        }
+        let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+            return None;
+        };
+        let (place, end) = match &p.fact {
+            Fact::StorageEnd {
+                place,
+                parameter: false,
+                ..
+            } => (place, at),
+            Fact::Drop {
+                place,
+                scope_resource: Some(_),
+                temporary: false,
+                ..
+            }
+            | Fact::NoPayload { place, .. } => (place, self.scope_after_drop(place.id.local, at)?),
+            _ => return None,
+        };
+        if !place.id.projection.is_empty()
+            || self.mir[end.block].is_cleanup
+            || !matches!(self.mir[end.block].statements.get(end.statement_index)?.kind,
+                StatementKind::StorageDead(l) if l == place.id.local)
+        {
+            return None;
+        }
+        let mut jumps = extents
+            .jumps
+            .iter()
+            .filter_map(|&jump| self.jump_site(jump, place.id.local, end));
+        let (span, kind, origin) = jumps.next()?;
+        if jumps.next().is_some() || p.departure.is_some_and(|q| q != origin) {
+            return None;
+        }
+        let row = extra.rows.get(&self.tcx.row_of(span).0)?.0;
+        let sites = extra
+            .scope_sites
+            .get(&(p.domain.body.def_index(), place.id.clone()));
+        let mut found = BTreeSet::new();
+        for &(i, site) in sites.into_iter().flatten() {
+            if site.exit.is_some_and(|q| q != origin)
+                || site.at != at
+                    && (at != end || self.scope_after_drop(place.id.local, site.at) != Some(end))
+            {
+                continue;
+            }
+            let node = nodes.get(i)?;
+            if node
+                .attribute("data-rv-v2-local")
+                .is_some_and(|s| s.parse::<u32>().ok() != Some(place.id.local.as_u32()))
+            {
+                continue;
+            }
+            if node.attribute("data-rv-leg").is_some_and(|s| !s.is_empty()) {
+                continue;
+            }
+            if node.attribute("data-rv-line")?.parse::<usize>().ok()? == row {
+                found.insert(i);
+            }
+        }
+        if found.len() == 1 {
+            let node = *found.first()?;
+            if let Some(lexical) = nodes.get(p.node)
+                .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
+                .and_then(|n| n.attribute("data-rv-line"))
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|&l| l != row)
+            {
+                p.execution.jump_dot = Some((row, kind, lexical));
+                for ((owner, child), sites) in &extra.scope_sites {
+                    if *owner != p.domain.body.def_index() || child.projection.is_empty()
+                        || !place.id.contains(child)
+                    {
+                        continue;
+                    }
+                    let mut hits = BTreeSet::new();
+                    for &(i, site) in sites {
+                        if site.at != at || site.exit.is_some_and(|q| q != origin) {
+                            continue;
+                        }
+                        let n = nodes.get(i)?;
+                        if n.attribute("data-rv-line")?.parse::<usize>().ok()? == row
+                            && !n.attribute("data-rv-leg").is_some_and(|s| !s.is_empty())
+                        {
+                            hits.insert(i);
+                        }
+                    }
+                    if hits.len() == 1 {
+                        p.execution.jump_fields.push((child.clone(), *hits.first()?));
+                    }
+                }
+            }
+            p.placed(node);
+            p.evidence
+                .push_str(&format!("; jump at {origin:?}, scope dot {node}"));
+        } else {
+            // Never put one local's end on a different column's dot.
+            // A folded terminal can have no mark of its own at all.
+            let line = if let Some(node) = nodes.get(p.node) {
+                if node.attribute("data-rv-kind") != Some("dot") {
+                    return None;
+                }
+                node.attribute("data-rv-line")?.parse::<usize>().ok()?
+            } else {
+                extra.source_line(p.node, p.domain.body.def_index())?
+            };
+            if line != row {
+                p.execution.jump = Some((row, kind));
+                p.evidence
+                    .push_str(&format!("; {kind} at {origin:?}, lexical dot, L{row}"));
+            }
+        }
+        Some(())
+    }
+
+    // Drop of a field need not end the parent binding. Certify an
+    // end only by following the actual normal epilogue to StorageDead
+    // (or the return of a parameter), without a new value in between.
+    pub(super) fn scope_after_drop(&self, local:Local, at:Location)->Option<Location>{
+        let TerminatorKind::Drop{place,target,replace:false,..}=self.term(at)? else{return None};
+        if place.local!=local || self.mir[at.block].is_cleanup{return None}
+        let mut q=target.start_location();
+        let mut seen=BTreeSet::new();
+        while seen.insert(q){
+            if let Some(s)=self.mir[q.block].statements.get(q.statement_index){
+                match &s.kind {
+                    StatementKind::StorageDead(l) if *l==local=>return Some(q),
+                    StatementKind::StorageLive(l) if *l==local=>return None,
+                    StatementKind::Assign(pair) if pair.0.local==local=>return None,
+                    _=>q=q.successor_within_block(),
+                }
+            }else{
+                match self.term(q)?{
+                    TerminatorKind::Return if self.mir.args_iter().any(|l|l==local)=>return Some(q),
+                    TerminatorKind::Drop{target,replace:false,..}|TerminatorKind::Goto{target}=>q=target.start_location(),
+                    _=>return None,
+                }
+            }
+        }
+        None
+    }
+
+    // A brace on StorageDead is a lexical end. For an early exit,
+    // recover the source expression on *each* incoming normal path.
+    // A return can merge several preceding arms or question marks.
+    // A successful assignment to the function result is essential:
+    // an operation inside a return operand may itself have exited.
+    fn retiring_sites(&self,at:Location,extents:&Extents,rows:&marks::Rows)
+        ->Option<Vec<(usize,bool,Location)>>{
+        if extents.exits.is_empty(){return None}
+        let mut seen=BTreeSet::new();
+        let mut origins=BTreeSet::new();
+        let mut work=vec![at];
+        while let Some(q)=work.pop(){
+            if !seen.insert(q){continue}
+            if q==START_BLOCK.start_location(){return None}
+            for &p in self.prev.get(&q)?{
+                if !self.real_edge(p,q) || !self.reachable.contains(&p) || self.mir[p.block].is_cleanup{continue}
+                let span=self.mir.source_info(p).span;
+                let residual=match self.term(p){
+                    Some(TerminatorKind::Call{func,destination,target:Some(bb),..})
+                        if destination.as_local()==Some(RETURN_PLACE) && bb.start_location()==q=>
+                        span.is_desugaring(rustc_span::DesugaringKind::QuestionMark) &&
+                        self.tcx.is_lang_item(func.const_fn_def()?.0,hir::LangItem::TryTraitFromResidual),
+                    Some(TerminatorKind::Goto{..}|TerminatorKind::Drop{replace:false,..}|
+                        TerminatorKind::FalseEdge{..}|TerminatorKind::FalseUnwind{..})=>{
+                        work.push(p);continue
+                    }
+                    Some(_)=>return None,
+                    None=>match &self.mir[p.block].statements[p.statement_index].kind{
+                        StatementKind::StorageDead(_)|StatementKind::Nop=>{work.push(p);continue}
+                        StatementKind::Assign(a) if a.0.as_local()==Some(RETURN_PLACE)=>false,
+                        _=>return None,
+                    }
+                };
+                let callsite=span.source_callsite();
+                if callsite.is_dummy(){return None}
+                let &(source,question)=extents.exits.iter()
+                    .filter(|(s,is_q)|*is_q==residual && s.contains(callsite))
+                    .min_by_key(|(s,_)|s.hi()-s.lo())?;
+                let row=if question{self.tcx.end_row_of(source).0}else{self.tcx.row_of(source).0};
+                origins.insert((rows.get(&row)?.0,question,p));
+            }
+        }
+        (!origins.is_empty()).then(||origins.into_iter().collect())
+    }
+
     pub(super) fn source_intervals(
         &self,
         facts: &mut Vec<Proven>,
         nodes: &[roxmltree::Node<'_, '_>],
-        rows: &marks::Rows,
+        extra: &marks::Extra<'_>,
     ) {
+        let rows=extra.rows;
         let Some(id) = self.mir.source.def_id().as_local() else {
             return;
         };
@@ -81,6 +446,37 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
         }
         facts.retain_mut(|p| {
+            self.jump_end(p, &extents, nodes, extra);
+            // Some results have their own existing occurrence slot,
+            // whose SVG is serialized after this pass. Its reserved
+            // row obeys the same source binding boundary.
+            if let Some(dest) = p.fact.receipt() {
+                let line=nodes.get(p.node).and_then(|n|n.attribute("data-rv-line")?.parse().ok())
+                    .or_else(||extra.source_line(p.node,p.domain.body.def_index()));
+                if let (Some(&(lo,hi)),Some(line))=(pending.get(&dest.id.local),line) {
+                    if (lo..hi).contains(&line) {
+                        p.execution.pending_let=Some(hi);
+                        p.evidence.push_str(&format!("; HIR let L{lo}–{hi}, value before binding at L{line}"));
+                    }
+                }
+            }
+            if let (Fact::StorageEnd{parameter:false,..}|Fact::NoPayload{..}|
+                Fact::Drop{scope_resource:Some(_),..},MarkWitness::Point(Cut::At(at)))=(&p.fact,&p.domain.witness){
+                if let Some(mut sites)=self.retiring_sites(*at,&extents,rows){
+                    // A tail can serve multiple returns. A proof of
+                    // one incoming departure cannot cite another.
+                    if let Fact::Drop{exit:Some((block,index)),..}=&p.fact {
+                        sites.retain(|&(_,_,q)| q.block.as_u32()==*block && q.statement_index as u32==*index);
+                    }
+                    if !sites.is_empty() {
+                        p.evidence.push_str(&format!("; early return writes before {at:?}: {sites:?}"));
+                        let row=nodes.get(p.node).and_then(|n|n.attribute("data-rv-line")?.parse::<usize>().ok())
+                            .or_else(||extra.source_line(p.node,p.domain.body.def_index()));
+                        p.execution.on_exit_row=sites.iter().all(|s|Some(s.0)==row);
+                        p.execution.early_exits=sites;
+                    }
+                }
+            }
             let Some(node) = nodes.get(p.node) else {
                 return true;
             };
@@ -170,6 +566,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         ));
                     }
                 }
+                Fact::Drop{place,..}=>{
+                    if let MarkWitness::Point(Cut::At(at))=p.domain.witness{
+                        p.execution.scope_end=self.scope_after_drop(place.id.local,at);
+                    }
+                }
+                Fact::StorageEnd{..}=>{
+                    if let MarkWitness::Point(Cut::At(at))=p.domain.witness{
+                        p.execution.scope_end=Some(at);
+                    }
+                }
                 Fact::Join { place, .. } => {
                     let MarkWitness::Point(Cut::Before(at)) = p.domain.witness else {
                         return false;
@@ -187,10 +593,40 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             return false;
                         }
                     }
+                    // An inner if in tail position can be lowered
+                    // directly into the *outer* merge. A proof about
+                    // all of its predecessors doesn't apply inside
+                    // an arm which some of them never entered.
+                    let site = self.mir.source_info(at).span.source_callsite();
+                    if row(site).is_some_and(|r|r>line) {
+                        let owner=self.tcx.local_def_id_to_hir_id(id).owner;
+                        let hir=&self.tcx.hir_owner_nodes(owner).nodes;
+                        let legs=node.attribute("data-rv-mark")
+                            .and_then(|m|m.split(';').find_map(|s|s.strip_prefix("g="))).unwrap_or("");
+                        for key in legs.split('/') {
+                            let Some((branch,index))=key.split_once('.') else{continue};
+                            let (Ok(branch),Ok(index))=(branch.parse::<u32>(),index.parse::<usize>()) else{continue};
+                            let Some(h)=hir.get(hir::ItemLocalId::from_u32(branch)) else{continue};
+                            let hir::Node::Expr(e)=h.node else{continue};
+                            let arm=match e.kind{
+                                hir::ExprKind::If(_,yes,_) if index==0=>yes.span,
+                                hir::ExprKind::If(_,_,Some(no)) if index==1=>no.span,
+                                hir::ExprKind::Match(_,arms,hir::MatchSource::Normal) if index<arms.len()=>arms[index].body.span,
+                                _=>continue,
+                            };
+                            if !arm.from_expansion() && arm.contains(site) && last(arm).is_some_and(|hi|hi>line)
+                                && self.prev[&at].iter().any(|&q|{
+                                    let span=self.mir.source_info(q).span.source_callsite();
+                                    self.real_edge(q,at) && !span.is_dummy() &&
+                                        e.span.contains(span) && !arm.overlaps(span)
+                                }) {
+                                return false
+                            }
+                        }
+                    }
                     // The target of an early break is shared with the tail.
                     // Both paths arrive at the *end* of the expression. Its
                     // binding span or the whole expression can own the Goto.
-                    let site = self.mir.source_info(at).span.source_callsite();
                     if extents.labelled.iter().any(|&s| {
                         let (Some(lo), Some(hi)) = (row(s), last(s)) else {
                             return false;

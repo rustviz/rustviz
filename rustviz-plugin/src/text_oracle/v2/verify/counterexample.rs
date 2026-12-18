@@ -117,6 +117,75 @@ impl<'tcx> Compiler<'_, 'tcx> {
         Some(true)
     }
 
+    // Check the original MIR use and follow normal successors with no
+    // intervening access to the value. In particular the *name* of
+    // drop, or the type of the field, does not identify its consumer.
+    fn check_capture(&self, p: &Proven) -> Option<()> {
+        let cap = p.capture.as_ref()?;
+        let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
+        let (read, end, live, moved) = if let Some(read) = p.execution.capture_moved {
+            let Fact::CheckedUse { place, cleanup: None, .. } = &p.fact else { return None };
+            let TerminatorKind::Drop { place: env, target, replace: false, .. } = self.term(at)?
+                else { return None };
+            let local = env.as_local()?;
+            let ty::Closure(id, args) = *self.mir.local_decls[local].ty.kind() else { return None };
+            if id != self.mir.source.def_id() || local.index() != 1 || cap.field != 0
+                || place.id != PlaceId::local(local) || args.as_closure().upvar_tys().len() != 1
+                || !matches!(self.mir[*target].terminator().kind, TerminatorKind::Return)
+                || !matches!(cap.source.id.projection.as_slice(), [crate::facts::EndProjection::Field(0)])
+            { return None }
+            (read, at, local, true)
+        } else {
+            let (Fact::Move { to, source, operand: 0 } | Fact::Copy { to, source, operand: 0 }) = &p.fact
+                else { return None };
+            let Destination::Call { argument, at: site, callee, explicit_drop, for_loop: false } = to
+                else { return None };
+            let &[first, call] = p.route.as_slice() else { return None };
+            let TerminatorKind::Call { func, args, call_source: CallSource::Normal, .. } = self.term(call)?
+                else { return None };
+            let (def, _) = func.const_fn_def()?;
+            let arg = args.get(argument.checked_sub(1)?)?;
+            let Operand::Move(tmp) = arg.node else { return None };
+            let local = tmp.as_local()?;
+            let span = self.mir.source_info(at).span;
+            let call_span = self.mir.source_info(call).span;
+            if at != first || !span.source_equal(arg.span) || !call_span.contains(span)
+                || span.from_expansion() || call_span.from_expansion()
+                || source.id != cap.source.id || site != &format!("{call:?}")
+                || self.mir.local_decls[local].is_user_variable() || local.index() <= self.mir.arg_count
+                || self.tcx.opt_item_name(def)?.as_str() != callee || self.invocation(call, func)
+                || *explicit_drop != (self.tcx.is_diagnostic_item(rustc_span::sym::mem_drop, def)
+                    && *argument == 1 && args.len() == 1 && self.mir.local_decls[local].ty.ty_adt_def()
+                        .is_some_and(|adt| adt.destructor(self.tcx).is_some()))
+                || self.uses.operands.get(&call)?.iter().filter(|(q, _)|
+                    q.as_ref().is_some_and(|id| id.local == local)).count() != 1
+                || self.assignment(at)?.0 != tmp
+            { return None }
+            (at, call, local, matches!(p.fact, Fact::Move { .. }))
+        };
+        let (_, Rvalue::Use(op)) = self.assignment(read)? else { return None };
+        if !read.dominates(end, self.mir.basic_blocks.dominators())
+            || !self.reachable.contains(&read) || self.mir[read.block].is_cleanup
+            || PlaceId::new(self.tcx, op.place()?) != cap.source.id
+            || matches!(op, Operand::Move(_)) != moved
+        { return None }
+        let mut here = read;
+        for _ in 0..self.next.len() {
+            if here == end { return Some(()) }
+            let bb = &self.mir[here.block];
+            here = if here.statement_index < bb.statements.len() {
+                here.successor_within_block()
+            } else {
+                let mut successors=bb.terminator().successors().filter(|&t| !self.mir[t].is_cleanup);
+                let to=successors.next()?;
+                if successors.next().is_some() { return None }
+                to.start_location()
+            };
+            if here != end && self.uses.touches.get(&live)?.contains(&here) { return None }
+        }
+        None
+    }
+
     pub(super) fn check_claims(&self, out: &mut Vec<Proven>, gaps: &mut Vec<Value>) {
         // A missing unwind effect may leave no certificate at all.
         // Audit the complete set of call exits, before filtering claims.
@@ -143,6 +212,10 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 !ty.has_param() && ty.needs_drop(self.tcx,self.mir.typing_env(self.tcx))
             };
             let why=match &p.fact {
+                _ if p.execution.capture_moved.is_some() || p.capture.is_some() && matches!(p.fact,
+                    Fact::Move{to:Destination::Call{..},..} | Fact::Copy{to:Destination::Call{..},..}) => {
+                    self.check_capture(p).is_none().then_some("capture transfer")
+                }
                 Fact::Consumed{source,mutable,resource:r,replaced,..}=>{
                     let l=source.id.local;
                     let MarkWitness::Point(Cut::At(at))=p.domain.witness else{

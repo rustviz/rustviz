@@ -74,6 +74,19 @@ pub fn enabled() -> bool {
     std::env::var_os("RV3_FACTS").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
+/// A written static item owns the result of its own initializer. The
+/// address temporaries in methods that refer to it have other owners.
+pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId) -> Option<rustc_span::Ident> {
+    if !crate::text_oracle::v2::enabled() ||
+        !matches!(tcx.def_kind(d), DefKind::Static { nested: false, .. }) ||
+        tcx.def_span(d).from_expansion() {
+        return None;
+    }
+    let node = tcx.hir_node_by_def_id(d);
+    let name = node.ident()?;
+    (matches!(node, rustc_hir::Node::Item(_)) && !name.span.from_expansion()).then_some(name)
+}
+
 /// The fn, method and closure bodies in the visualized file the fact
 /// layer covers, in source order (a closure after the body it is in).
 /// The drawing (`plugin.rs`) draws the same bodies, minus closures.
@@ -81,6 +94,7 @@ pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rus
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
         .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) ||
+            declared_static(tcx, *d).is_some() ||
             crate::text_oracle::v2::enabled() && matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
                 crate::portable::get_body_with_borrowck_facts(tcx,*d).body.local_decls.iter().any(|decl|
                     decl.is_user_variable() && !decl.source_info.span.from_expansion()))

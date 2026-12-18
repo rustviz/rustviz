@@ -138,6 +138,18 @@ impl Compiler<'_, '_> {
         }) if bb.start_location()==to && self.mir[*bb].is_cleanup)
     }
 
+    // This union covers the comparison's only normal end and the
+    // assertion reporter's unwind. It is not a choice of two source
+    // paths. Keep both region cuts in the proof.
+    pub(super) fn assertion_end(&self, w: &MarkWitness) -> Option<&'static str> {
+        let MarkWitness::Union(exits) = w else { return None };
+        let &[MarkWitness::Edge(test, success), MarkWitness::Edge(call, cleanup)] =
+            exits.as_slice() else { return None };
+        let Cue::AssertSuccess { mac, failure } = self.assertion_success(test, success)?
+            else { return None };
+        (failure == format!("{call:?}") && self.diverging(call, cleanup)).then_some(mac)
+    }
+
     // A single branch-specific cut cannot stand for the whole dot.
     // It can constrain an earlier occurrence if the split itself has
     // an input on the dot, or a complete set of exits is accounted for.
