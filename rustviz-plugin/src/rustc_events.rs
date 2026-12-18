@@ -38,6 +38,40 @@ fn slot(p: Place<'_>) -> Value {
     json!({"local":p.local.index(),"projection":projection})
 }
 
+// The diagnostic ledger sometimes observes field drops only on a
+// projected column (including behind Box). Keep the actual field
+// declarations of the parent types, including the active downcast.
+fn fields<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Vec<Option<String>> {
+    place.iter_projections().filter_map(|(parent, step)| {
+        let ProjectionElem::Field(i, _) = step else { return None };
+        let parent = parent.ty(body, tcx);
+        Some(match parent.ty.kind() {
+            ty::Tuple(_) => Some(i.index().to_string()),
+            ty::Adt(def, _) => {
+                let index = parent.variant_index.map_or(0, |v| v.index());
+                def.variants().iter().nth(index)?.fields.get(i).map(|f| f.name.to_string())
+            }
+            _ => None,
+        })
+    }).collect()
+}
+
+fn constant_usize<'tcx>(tcx: TyCtxt<'tcx>, op: &Operand<'tcx>) -> Option<u64> {
+    let c = op.constant()?;
+    if c.const_.ty() != tcx.types.usize { return None }
+    u64::try_from(c.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()
+}
+
+fn constant_bool(op: &Operand<'_>) -> Option<bool> {
+    let Operand::Constant(c) = op else { return None };
+    if !c.const_.ty().is_bool() { return None }
+    match c.const_.try_to_scalar_int()?.to_bits_unchecked() {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 fn source(tcx: TyCtxt<'_>, mut span: Span) -> Value {
     let mut macros = vec![];
     let mut lowering = vec![];
@@ -510,7 +544,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
             }
         }
         v["copy_type"]=json!(tcx.type_is_copy_modulo_regions(b.typing_env(tcx),tcx.erase_and_anonymize_regions(d.ty)));
-        if let LocalInfo::StaticRef{def_id,..}=d.local_info(){
+        if let LocalInfo::StaticRef{def_id,is_thread_local}=d.local_info(){
+            v["thread_local"]=json!(is_thread_local);
+            v["item_path"]=json!(tcx.def_path_str(*def_id));
             v["item"]=json!(tcx.item_name(*def_id).as_str());
             v["item_body"]=json!(def_id.as_local().map(|d|d.local_def_index.as_u32()));
         }
@@ -566,17 +602,17 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 meta["overflow"]=json!({"normal":pos(target.start_location()),"op":format!("{code:?}")});
             }
         }
-        if let TerminatorKind::Call{func,call_source,..}=&term.kind{
+        if let TerminatorKind::Call{func,call_source,args,..}=&term.kind{
             meta["call_source"]=json!(format!("{call_source:?}"));
+            meta["arguments"]=json!(args.iter().map(|a|source(tcx,a.span)).collect::<Vec<_>>());
             if let Some((f,_))=func.const_fn_def(){
+                meta["callee"]=json!(tcx.def_path_str(f));
                 if tcx.opt_item_name(f).is_some_and(|s|s.as_str()=="insert") &&
                     tcx.trait_of_assoc(f).is_none() && tcx.opt_associated_item(f).is_some_and(|a|a.is_method()) {
-                    if let TerminatorKind::Call{args,..}=&term.kind{
-                        if args.len()==3 && matches!(args[0].node.ty(b,tcx).kind(),ty::Ref(_,t,m) if m.is_mut()
+                    if args.len()==3 && matches!(args[0].node.ty(b,tcx).kind(),ty::Ref(_,t,m) if m.is_mut()
                             && t.ty_adt_def().is_some_and(|a|tcx.is_diagnostic_item(rustc_span::Symbol::intern("HashMap"),a.did())))
                             && ignored_insert(tcx,b,last){
                             meta["ignored_map_insert"]=json!(true);
-                        }
                     }
                 }
                 if tcx.opt_associated_item(f).is_some_and(|a|a.is_method()){
@@ -600,12 +636,49 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 }
             }
         }
-        if matches!(term.kind, TerminatorKind::Call { target: None, .. }) {
+        if let TerminatorKind::Call { target: None, func, .. } = &term.kind {
+            // Record callee identity separately from expansion provenance.
+            // Neither a diverging signature nor a panic! frame is sufficient.
+            if let Some((id, _)) = func.const_fn_def() {
+                let lang = tcx.lang_items();
+                let reason = if lang.panic_fmt() == Some(id) {
+                    Some("PanicFmt")
+                } else if lang.panic_fn() == Some(id) {
+                    Some("Panic")
+                } else if lang.panic_display() == Some(id) {
+                    Some("PanicDisplay")
+                } else if lang.panic_fmt().is_some_and(|p| tcx.parent(id) == tcx.parent(p))
+                    && tcx.opt_item_name(id).is_some_and(|n| n.as_str() == "assert_failed")
+                {
+                    // The assertion reporter is a sibling of the lang item
+                    // in core::panicking, with no lang item of its own.
+                    Some("AssertFailed")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    meta["panic_target"] = json!(reason);
+                }
+            }
             // Only the outermost written macro can establish that the
             // line itself is a panic. Assertions have their own input.
             let mut primary = false;
+            let mut failure_macro = None;
             for frame in term.source_info.span.macro_backtrace() {
                 if let Some(callee) = frame.macro_def_id {
+                    // Record compiler identities, including renamed imports.
+                    // A user macro with the same spelling is not a check.
+                    failure_macro = [
+                        "assert_macro",
+                        "assert_eq_macro",
+                        "assert_ne_macro",
+                        "debug_assert_macro",
+                        "debug_assert_eq_macro",
+                        "debug_assert_ne_macro",
+                        "unreachable_macro",
+                    ]
+                    .into_iter()
+                    .find(|s| tcx.is_diagnostic_item(rustc_span::Symbol::intern(s), callee));
                     primary = [
                         "std_panic_macro",
                         "core_panic_macro",
@@ -617,6 +690,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     .iter()
                     .any(|s| tcx.is_diagnostic_item(rustc_span::Symbol::intern(s), callee));
                 }
+            }
+            if let Some(item) = failure_macro {
+                meta["failure_macro"] = json!(item);
             }
             meta["panic"] = json!(primary);
         }
@@ -645,6 +721,8 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
             meta["otherwise"] = json!(targets.otherwise().index());
             if let Some(p) = discr.place() {
                 meta["tested"] = slot(p)
+            } else if let Some(value) = constant_bool(discr) {
+                meta["bool"] = json!(value)
             }
         }
         blocks.push(meta);
@@ -656,12 +734,16 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
             let mut ops = Operands::default();
             let mut op = String::new();
             let mut operator = None;
+            let mut unsigned = None;
             let mut unsize_slice = false;
             let mut variants = None;
             let mut aggregate = None;
             let mut callable = None;
             let mut actuals = None;
             let mut constant = false;
+            let mut static_address = None;
+            let mut unsize_ref = false;
+            let mut boolean = None;
             let mut referent = None;
             let mut output = None;
             let mut to = None;
@@ -718,22 +800,35 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                             } else if key.is_some() {
                                 indexed_regions.extend(vid);
                             }
-                            events.push(json!({"k":k,"at":pos(at),"region":vid,"loan":key,"place":slot(p),"store":slot(a.0),"kind":format!("{kind:?}")}));
+                            events.push(json!({"k":k,"at":pos(at),"fields":fields(tcx,b,p),"region":vid,"loan":key,"place":slot(p),"store":slot(a.0),"kind":format!("{kind:?}")}));
                             op = "Ref".into();
                         }
-                        Rvalue::BinaryOp(ref code, _) => {
+                        Rvalue::BinaryOp(ref code, ref pair) => {
                             operator=Some(format!("{code:?}"));
+                            unsigned = constant_usize(tcx, &pair.1);
+                            op = "Operator".into();
+                        }
+                        Rvalue::UnaryOp(UnOp::PtrMetadata, _) => {
+                            operator = Some("PtrMetadata".to_owned());
                             op = "Operator".into();
                         }
                         Rvalue::UnaryOp(..) => op = "Operator".into(),
                         Rvalue::Use(ref operand) => {
                             constant = matches!(operand, Operand::Constant(_));
+                            if matches!(b.local_decls[a.0.local].local_info(),LocalInfo::StaticRef{..})
+                                && a.0.as_local().is_some() {
+                                static_address=operand.constant().and_then(|k|k.check_static_ptr(tcx))
+                                    .and_then(|d|d.as_local()).map(|i|i.local_def_index.as_u32());
+                            }
+                            boolean = constant_bool(operand);
+                            unsigned = constant_usize(tcx, operand);
                             op = "Use".into()
                         }
                         Rvalue::Cast(kind,ref input,output) => {
                             op = "Cast".into();
                             if matches!(kind,CastKind::PointerCoercion(ty::adjustment::PointerCoercion::Unsize,_)){
                                 if let (ty::Ref(_,src,m),ty::Ref(_,dst,n))=(input.ty(b,tcx).kind(),output.kind()){
+                                    unsize_ref=m==n;
                                     unsize_slice=m.is_mut() && n.is_mut() && matches!((src.kind(),dst.kind()),
                                         (ty::Array(a,_),ty::Slice(b)) if tcx.erase_and_anonymize_regions(*a)==tcx.erase_and_anonymize_regions(*b));
                                 }
@@ -918,8 +1013,15 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 let autoref=op=="Ref" && receivers.3.iter().any(|&(span,t)|span==b.source_info(at).span &&
                     t==tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty));
                 events.push(json!({"auto_ref":autoref,"unit":unit,"unit_literal":source_unit,"repr":props(place),"checked_c9":c9::check(tcx,b,at,place),"ignored_let":receivers.1.contains(&b.source_info(at).span),"k":if to.is_some(){"CallResult"}else{"Assignment"},"at":pos(at),"place":slot(place),
-                    "successor":to.map(pos),"op":op,"operator":operator,
+                    "successor":to.map(pos),"op":op,"operator":operator,"bool":boolean,"usize":unsigned,
+                    "type":place.ty(b,tcx).ty.to_string(),"fields":fields(tcx,b,place),
                     "unsize_slice":unsize_slice,"variants":variants,"aggregate":aggregate,"callable":callable,"arity":actuals,"constant":constant,"input":referent.map(slot),"callee":call}));
+                if let Some(item)=static_address {
+                    events.last_mut().unwrap()["static_address"]=json!(item);
+                }
+                if unsize_ref {
+                    events.last_mut().unwrap()["unsize_ref"]=json!(true);
+                }
             }
             for (i, operand) in ops.0.iter().enumerate() {
                 let Some(p) = operand.place() else { continue };
@@ -936,6 +1038,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     })
                     .collect();
                 events.push(json!({"k":k,"at":pos(at),"place":slot(p),"ordinal":i,"op":op,"move_out":move_paths,"repr":props(p),"checked_c9":c9::check(tcx,b,at,p),
+                    "type":p.ty(b,tcx).ty.to_string(),"fields":fields(tcx,b,p),
                     "copy_type":tcx.type_is_copy_modulo_regions(b.typing_env(tcx),tcx.erase_and_anonymize_regions(p.ty(b,tcx).ty))}));
             }
             if checked.contains(&bb) {
@@ -1110,6 +1213,26 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
             (!path.is_empty() && tcx.erase_and_anonymize_regions(ty)==tcx.erase_and_anonymize_regions(q.ty(b,tcx).ty))
                 .then(||json!({"path":path,"place":slot(q)}))
         };
+        // A variant dispatch can precede a drop flag test or a
+        // nested dispatch. Preserve every such switch, separately
+        // from the old direct predecessor edge on the drop itself.
+        let tag_switch=|pred:BasicBlock|->Option<Value>{
+            let test=runtime[pred].terminator();
+            let TerminatorKind::SwitchInt{discr,targets}=&test.kind else{return None};
+            let flag=discr.place()?.as_local()?;
+            let stmt=runtime[pred].statements.last()?;
+            let StatementKind::Assign(assign)=&stmt.kind else{return None};
+            let Rvalue::Discriminant(subject)=assign.1 else{return None};
+            if flag.index()<count || assign.0.as_local()!=Some(flag) ||
+                stmt.source_info.scope!=test.source_info.scope{return None}
+            let adt=subject.ty(&runtime,tcx).ty.ty_adt_def()?;
+            if !adt.is_enum() || adt.has_dtor(tcx){return None}
+            let tags=adt.discriminants(tcx).map(|(v,d)|json!({
+                "variant":v.as_u32(),"name":adt.variant(v).name.to_string(),
+                "tag":d.val.to_string(),"target":targets.target_for_value(d.val).index()
+            })).collect::<Vec<_>>();
+            Some(json!({"switch":pred.index(),"flag":flag.index(),"subject":slot(subject),"tags":tags}))
+        };
         for (bb, data) in traversal::preorder(&runtime) {
             let t = data.terminator();
             // A Box has two operations. A Drop of the projected
@@ -1143,7 +1266,15 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 TerminatorKind::Call{..}=>"call",
                 _=>"other",
             };
+            let flag=(|| {
+                let TerminatorKind::SwitchInt{discr,targets}=&t.kind else{return None};
+                let l=discr.place()?.as_local()?;
+                if l.index()<count || !runtime.local_decls[l].ty.is_bool(){return None}
+                Some(json!({"local":l.index(),"on":targets.target_for_value(1).index(),
+                    "off":targets.target_for_value(0).index()}))
+            })();
             runtime_graph.push(json!({"bb":bb.index(),"cleanup":data.is_cleanup,
+                "dispatch":tag_switch(bb),"flag":flag,
                 "at":origins.get(&t.source_info.scope.index()),"op":kind,"box":allocation,"targets":targets}));
             if let TerminatorKind::Drop { place, .. } = &t.kind {
                 let pointer=pointer_path(runtime.terminator_loc(bb),*place,t.source_info.scope);
@@ -1169,20 +1300,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     let &[pred]=runtime.basic_blocks.predecessors()[bb].as_slice() else{return None};
                     let test=runtime[pred].terminator();
                     if test.source_info.scope!=t.source_info.scope{return None}
-                    let TerminatorKind::SwitchInt{discr,targets}=&test.kind else{return None};
-                    let flag=discr.place()?.as_local()?;
-                    let stmt=runtime[pred].statements.last()?;
-                    let StatementKind::Assign(assign)=&stmt.kind else{return None};
-                    let Rvalue::Discriminant(subject)=assign.1 else{return None};
-                    if flag.index()<count || assign.0.as_local()!=Some(flag) ||
-                        stmt.source_info.scope!=test.source_info.scope{return None}
-                    let adt=subject.ty(&runtime,tcx).ty.ty_adt_def()?;
-                    if !adt.is_enum() || adt.has_dtor(tcx){return None}
-                    let tags=adt.discriminants(tcx).map(|(v,d)|json!({
-                        "variant":v.as_u32(),"name":adt.variant(v).name.to_string(),
-                        "tag":d.val.to_string(),"target":targets.target_for_value(d.val).index()
-                    })).collect::<Vec<_>>();
-                    Some(json!({"switch":pred.index(),"flag":flag.index(),"subject":slot(subject),"tags":tags}))
+                    tag_switch(pred)
                 })();
                 let saved=(||{
                     let [ProjectionElem::Deref,ProjectionElem::Downcast(_,state),ProjectionElem::Field(field,ty)]=
@@ -1199,6 +1317,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     Some(json!({"local":l.index(),"field":field.index(),"state":state.index()}))
                 })();
                 lowered.push(json!({"saved":saved,"variant_gate":variant_gate,"guard":guard,"pointer":pointer,"at":origins.get(&t.source_info.scope.index()),"runtime":pos(runtime.terminator_loc(bb)),
+                    "type":place.ty(&runtime,tcx).ty.to_string(),"fields":fields(tcx,&runtime,*place),
                     "cleanup":data.is_cleanup,"place":slot(*place),"glue":tcx.erase_and_anonymize_regions(place.ty(&runtime,tcx).ty).needs_drop(tcx,runtime.typing_env(tcx))}));
             }
         }
@@ -1248,8 +1367,18 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         for loan in indices {expirations.push((pos(at),loan.index()));}
     }
     expirations.sort_unstable();
-    json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"indexed":indexed,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
-        "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered})
+    let mut record = json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"indexed":indexed,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
+        "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered});
+    if let rustc_hir::def::DefKind::Static { mutability, nested, .. } = tcx.def_kind(id) {
+        let node = tcx.hir_node_by_def_id(id.expect_local());
+        if let (rustc_hir::Node::Item(item), Some(ident)) = (node, node.ident()) {
+            record["static_item"] = json!({
+                "name":ident.name.to_string(), "token":source(tcx,ident.span),
+                "item":source(tcx,item.span), "mutable":mutability.is_mut(), "nested":nested
+            });
+        }
+    }
+    record
 }
 
 pub(crate) fn dump(tcx: TyCtxt<'_>, in_file: &dyn Fn(Span) -> bool) {

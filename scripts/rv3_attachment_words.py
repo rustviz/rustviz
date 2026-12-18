@@ -16,13 +16,15 @@ import sys
 import xml.etree.ElementTree as ET
 import zlib
 
+from rv3_words import clauses, interior_subject, replacement_issues
 
-def local_state(r, place):
+
+def local_state(r, place, checked=True):
     """Existential paths at entry to each location. Independently propagate
     the exact requested component, including whole-aggregate writes/moves.
     No checker flow bits or facts/ conclusions enter this calculation."""
     root, path = place["local"], place["projection"]
-    if not all(isinstance(p, dict) and "field" in p for p in path):
+    if not all(isinstance(p, dict) and ("field" in p or "downcast" in p) for p in path):
         return {}
     effects = collections.defaultdict(list)
     for e in r["events"]:
@@ -49,7 +51,7 @@ def local_state(r, place):
         states[point] |= bit
         b, i = point
         bb = r["blocks"][b]
-        for to in (bb["checked_targets"] if i == bb["end"][1] else [(b, i + 1)]):
+        for to in (bb["checked_targets" if checked else "targets"] if i == bb["end"][1] else [(b, i + 1)]):
             to = tuple(to)
             if r["blocks"][to[0]]["cleanup"]:
                 continue
@@ -68,6 +70,141 @@ def starts(witness):
             r"(Before|OnEdge)\((?:bb\d+\[\d+\], )?bb(\d+)\[(\d+)\]", part
         ):
             yield int(b), int(i)
+
+
+def entries(r, witness):
+    """Include the normal successor of the first operation of a stroke."""
+    yield from starts(witness)
+    for b, i in re.findall(r"from: AfterNormal\(bb(\d+)\[(\d+)\]", witness):
+        b, i = int(b), int(i)
+        block = r["blocks"][b]
+        if i != block["end"][1]:
+            yield b, i + 1
+        else:
+            for dest, offset in block["targets"]:
+                if not r["blocks"][dest]["cleanup"]:
+                    yield dest, offset
+
+
+def payload_on_arrival(r, node, record, strings, parent, at):
+    """A whole drop or move on a different path can contribute to a
+    joined Moved denial. Check a *field* sentence at the predecessor
+    instead, only with both exact surface subjects and a raw MoveOut.
+    No whole-move sentence can use this proof.
+    """
+    if node.get("data-rv-kind") != "branch_line" or not node.get("data-rv-leg"):
+        return False
+    edge = re.match(
+        r"DrawnSpan \{ from: OnEdge\(bb(\d+)\[(\d+)\], (bb(\d+)\[(\d+)\])\), to: \[Before\(\3\)\],",
+        record["witness"],
+    )
+    if not edge or parent["projection"]:
+        return False
+    a = int(edge[1]), int(edge[2])
+    z = int(edge[4]), int(edge[5])
+    block = r["blocks"][a[0]]
+    if (not block["real"] or block["cleanup"] or tuple(block["end"]) != a
+            or block["targets"] != [list(z)] or [pt for pt, _ in at] != [z]
+            or any(tuple(op["at"]) == a for op in r["events"])):
+        return False
+    # The single nonempty alternative of Option has a unique field.
+    # Derive its name and type without the emitter's descriptor.
+    local = parent["local"]
+    info = r["vars"][local]
+    arg = re.fullmatch(r"std::option::Option<((?:\w+::)*\w+)>", info["ty"])
+    names = {n["name"] for n in info["names"] if n["place"] == parent}
+    if not arg or len(names) != 1:
+        return False
+    name, = names
+    subject = "The " + arg[1].split("::")[-1] + " in " + name
+    if strings != [f"{subject} was moved out, so you can’t use {name} as a whole.",
+                   f"{subject} moved out. No whole use of {name}."]:
+        return False
+    child = dict(local=local, projection=[{"downcast": 1}, {"field": 0}])
+    if record.get("real_partial", {}).get("id") != child:
+        return False
+    # All real histories at this cut must have lost this field, not
+    # the whole. Whole moves affect the child too, so require both
+    # bits. Do not credit a write back or an expired local.
+    return (local_state(r, child, checked=False).get(a) == 2
+            and local_state(r, parent, checked=False).get(a) == 1
+            and any(e["k"] == "Move" and not e["copy_type"] and e.get("move_out")
+                    and e["place"] == child for e in r["events"]))
+
+
+def partial_certainty(r, parent, witness, states):
+    """Check the individual moved fields, not a representative child.
+
+    An incoming state with an intact field refutes a definite move.
+    In the other direction, demand an actual field MoveOut on every
+    path to every entry and no possible later refill. A path that
+    reaches a new invocation of the same let defeats this last test.
+    """
+    first = list(entries(r, witness))
+    local = parent["local"]
+    for e in r["events"]:
+        if e["k"] != "Move" or not e.get("move_out") or e.get("copy_type"):
+            continue
+        place = e["place"]
+        projection = place["projection"]
+        if (local != place["local"] or not projection
+                or projection[:-1] != parent["projection"]
+                or not all(isinstance(p, dict) and "field" in p for p in projection)):
+            continue
+        key = (r["body"], str(place))
+        if key not in states:
+            states[key] = local_state(r, place)
+        incoming = [states[key].get(pt, 0) for pt in first]
+        if not incoming:
+            continue
+        if any(bits & 1 for bits in incoming):
+            yield place, "intact", first
+        elif all(bits == 2 for bits in incoming):
+            writes = {tuple(q["at"]) for q in r["events"]
+                      if q["k"] in ("Assignment", "CallResult")
+                      and q["place"]["local"] == local
+                      and (q["place"]["projection"] == projection[:len(q["place"]["projection"])]
+                           or projection == q["place"]["projection"][:len(projection)])}
+            seen, todo = set(), first.copy()
+            while todo:
+                b, i = todo.pop()
+                if (b, i) in seen:
+                    continue
+                seen.add((b, i))
+                if (b, i) in writes:
+                    break
+                block = r["blocks"][b]
+                if i == block["end"][1]:
+                    todo.extend((to, j) for to, j in block["checked_targets"]
+                                if not r["blocks"][to]["cleanup"])
+                else:
+                    todo.append((b, i + 1))
+            else:
+                # Check the far end as well. The entry on one route
+                # after a tail move is not necessarily the full set of
+                # paths at the merge. Demand a concrete normal history
+                # carrying the intact field into that very end point.
+                exits = []
+                for tail in re.findall(r"to: (.*?), avoid:", witness):
+                    for kind, b, i in re.findall(
+                        r"(Before|AfterNormal|OnEdge)\((?:bb\d+\[\d+\], )?bb(\d+)\[(\d+)\]", tail
+                    ):
+                        b, i = int(b), int(i)
+                        if kind != "AfterNormal":
+                            exits.append((b, i))
+                        elif i < r["blocks"][b]["end"][1]:
+                            exits.append((b, i + 1))
+                        else:
+                            exits.extend((z, j) for z, j in r["blocks"][b]["targets"]
+                                         if not r["blocks"][z]["cleanup"])
+                real = (*key, "executable")
+                if real not in states:
+                    states[real] = local_state(r, place, checked=False)
+                mixed = [pt for pt in exits if states[real].get(pt, 0) == 3]
+                if mixed:
+                    yield place, "mixed-end", (first, mixed)
+                else:
+                    yield place, "moved", first
 
 
 def inside(region, b, i):
@@ -119,6 +256,8 @@ def read(arg):
                     physical[int(panel[a + i].get("data-rv-line"))] = b + i + 1
     states = {}
     seen = set()
+    conflicts = {}
+    reported = set()
     for node in ET.fromstring(raw["timeline_panel"]).iter():
         for spec in node.get("data-rv-proofs", "").split():
             ix, start, stop, bs, be = map(int, re.split("[:-]", spec))
@@ -162,6 +301,9 @@ def read(arg):
                     flag("range", [attr, lo, hi, value])
                 else:
                     strings.append(matches[0].encode()[lo:hi].decode())
+                    for sentence in clauses(strings[-1]):
+                        if bad:=interior_subject(sentence):
+                            flag("sentence case", [attr,bad[0],sentence])
             if len(strings) != 2:
                 continue
             fact = x["fact"]
@@ -169,6 +311,31 @@ def read(arg):
             r = bodies.get(x["body"])
             if not r:
                 continue
+            # The contradicting sentences often have different proof
+            # records. Read the whole attribute and consult the static
+            # MIR at the drop witness before flagging an ordering
+            # error. A scope drop immediately after a write is legal.
+            if k in ("Store", "WriteThrough", "Drop"):
+                if node not in conflicts:
+                    conflicts[node] = [(attr,reason,name) for attr in ("text","brief")
+                                       for reason,name in replacement_issues(
+                                           html.unescape(node.get("data-tooltip-"+attr,"")))]
+                for attr,reason,name in conflicts[node]:
+                    key = (node,attr,reason,name)
+                    if key in reported:
+                        continue
+                    if reason != "conflicting destructor":
+                        if k != "Drop" or fact["place"]["name"] != name:
+                            continue
+                        if not any(e["k"]=="DropSite" and e["replace"] and
+                                   x["witness"]=="Point(At(bb%d[%d]))"%tuple(e["at"]) and
+                                   e["place"]==fact["place"]["id"] and
+                                   any(w["k"]=="Assignment" and w["place"]==e["place"]
+                                       and w["at"]==e["normal"] for w in r["events"])
+                                   for e in r["events"]):
+                            continue
+                    reported.add(key)
+                    flag(reason,[attr,name])
             if (
                 k == "Access"
                 and isinstance(fact["access"], dict)
@@ -178,7 +345,7 @@ def read(arg):
                 key = (r["body"], str(place["id"]))
                 if key not in states:
                     states[key] = local_state(r, place["id"])
-                at = [(pt, states[key].get(pt, 0)) for pt in starts(x["witness"])]
+                at = [(pt, states[key].get(pt, 0)) for pt in entries(r, x["witness"])]
                 if not at:
                     continue
                 stats["field" if place["id"]["projection"] else "local"] += 1
@@ -187,7 +354,29 @@ def read(arg):
                     or " moved, no read here" in strings[1]
                 )
                 if definite and any(bits & 1 for _, bits in at):
-                    flag("certainty", [at, strings[1]])
+                    if payload_on_arrival(r, node, x, strings, place["id"], at):
+                        stats["definite payload on incoming edge"] += 1
+                    else:
+                        flag("certainty", [at, strings[1]])
+            if k == "Access" and isinstance(fact["access"], dict):
+                access, value = next(iter(fact["access"].items()))
+                if access in ("Partial", "PartMoved"):
+                    parent = fact["place"]["id"]
+                    child = (value.get("missing") or {}).get("id")
+                    facts = list(partial_certainty(r, parent, x["witness"], states))
+                    if facts:
+                        stats["partial"] += 1
+                    for field, status, at in facts:
+                        if status == "mixed-end":
+                            stats["partial mixed end"] += 1
+                        if access == "Partial" and child == field and status in ("intact", "mixed-end"):
+                            flag("partial-strength", [field, at])
+                        if status == "moved" and any(
+                            re.search(r"\bPart of .*? may have|\bPossible partial move", s)
+                            for s in strings
+                        ):
+                            flag("partial-weak", [field, at])
+                            break
             if k not in ("Borrow", "End"):
                 continue
             l = fact["loan"]

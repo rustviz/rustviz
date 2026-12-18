@@ -231,6 +231,47 @@ impl Compiler<'_, '_> {
         })
     }
 
+    pub(super) fn selected_operation(&self, p:&Proven, (split,leg):Edge)->Option<Location>{
+        let at = match p.domain.witness {
+            MarkWitness::Point(c) => origin(c),
+            MarkWitness::Edge(a, b) if a == split && b == leg => leg,
+            MarkWitness::Edge(a, _) => a,
+            _ => return None,
+        };
+        // A producer precedes its selected extraction, and a
+        // shared drop can follow several departure edges. In those
+        // cases qualify the proved extraction or exit, respectively.
+        let at = match &p.fact {
+            Fact::Handoff { delivery } => delivery
+                .selector
+                .map(|i| delivery.selection[i])
+                .unwrap_or(at),
+            Fact::Result {
+                via: ResultPath::Payload { .. },
+                ..
+            } => p.delivery().unwrap_or(at),
+            Fact::End {
+                link: Some(EndLink::Departure { .. }),
+                ..
+            }
+            | Fact::CallerBoundary {
+                boundary: Boundary::UnusedReturn { .. },
+                ..
+            } => p.departure.unwrap_or(at),
+            Fact::Drop { .. } if self.branch(at).is_none() => p.departure.unwrap_or(at),
+            _ => at,
+        };
+        // Require the selected edge on this occurrence, even when
+        // an endpoint, transfer or cleanup rewrote the witness.
+        if !self.real_edge(split, leg)
+            || !(matches!(p.domain.witness,MarkWitness::Edge(a,b) if a==split && b==leg)
+                || self.branch(at) == Some((split, leg)))
+        {
+            return None;
+        }
+        Some(at)
+    }
+
     pub(super) fn qualify_paths(&self, facts: &mut [Proven]) {
         let mut prior = BTreeMap::new();
         let mut wild = Wildcards::default();
@@ -243,43 +284,7 @@ impl Compiler<'_, '_> {
                 .entry(split)
                 .or_insert_with(|| self.prerequisites(split));
             let saved = p.cue.take();
-            let at = match p.domain.witness {
-                MarkWitness::Point(c) => origin(c),
-                MarkWitness::Edge(a, b) if a == split && b == leg => leg,
-                MarkWitness::Edge(a, _) => a,
-                _ => continue,
-            };
-            // A producer precedes its selected extraction, and a
-            // shared drop can follow several departure edges. In those
-            // cases qualify the proved extraction or exit, respectively.
-            let at = match &p.fact {
-                Fact::Handoff { delivery } => delivery
-                    .selector
-                    .map(|i| delivery.selection[i])
-                    .unwrap_or(at),
-                Fact::Result {
-                    via: ResultPath::Payload { .. },
-                    ..
-                } => p.delivery().unwrap_or(at),
-                Fact::End {
-                    link: Some(EndLink::Departure { .. }),
-                    ..
-                }
-                | Fact::CallerBoundary {
-                    boundary: Boundary::UnusedReturn { .. },
-                    ..
-                } => p.departure.unwrap_or(at),
-                Fact::Drop { .. } if self.branch(at).is_none() => p.departure.unwrap_or(at),
-                _ => at,
-            };
-            // Require the selected edge on this occurrence, even when
-            // an endpoint, transfer or cleanup rewrote the witness.
-            if !self.real_edge(split, leg)
-                || !(matches!(p.domain.witness,MarkWitness::Edge(a,b) if a==split && b==leg)
-                    || self.branch(at) == Some((split, leg)))
-            {
-                continue;
-            }
+            let Some(at)=self.selected_operation(p,(split,leg)) else { continue };
             let Some(last) = saved else { continue };
             if matches!(before,Some(v) if v.is_empty())
                 && matches!(last, Cue::Comparison { .. } | Cue::Boolean { .. })
@@ -552,18 +557,55 @@ impl Compiler<'_, '_> {
         out
     }
 
+    pub(super) fn after_break(&self, head:Location, run:&BTreeSet<Location>)->Option<Location>{
+        let id=self.mir.source.def_id().as_local()?;
+        let mut wild=Wildcards::default();
+        wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
+        let span=|q|self.mir.source_info(q).span.source_callsite();
+        let scope=wild.1.iter().filter(|s|s.contains(span(head))).min_by_key(|s|s.hi()-s.lo())?;
+        let breaks=wild.4.iter().filter_map(|&(id,br)|{
+            let rustc_hir::Node::Expr(target)=self.tcx.hir_node(id) else{return None};
+            (target.span==*scope).then_some(br)
+        }).collect::<Vec<_>>();
+        // Walk backwards to a cut through explicit, targeted breaks.
+        // No history via a return epilogue can justify the heading.
+        run.iter().copied().find(|&at|{
+            let point=span(at);
+            if point.is_dummy() || point.lo()<scope.hi() || !self.beyond_loop(head,at){return false}
+            let mut hit=false;
+            let mut work=vec![at];
+            let mut seen=BTreeSet::new();
+            while let Some(q)=work.pop(){
+                if q==head || q==START_BLOCK.start_location(){return false}
+                if !seen.insert(q){continue}
+                for &prev in self.prev.get(&q).into_iter().flatten(){
+                    if !self.real_edge(prev,q) || self.mir[prev.block].is_cleanup{continue}
+                    let s=span(prev);
+                    if !s.is_dummy() && breaks.iter().any(|br|br.contains(s)){
+                        hit=true;
+                    }else{work.push(prev)}
+                }
+            }
+            hit
+        })
+    }
+
     pub(super) fn beyond_loop(&self,head:Location,at:Location)->bool {
-        if !self.reachable.contains(&at) ||
-            !self.mir.basic_blocks.dominators().dominates(head.block,at.block){return false}
+        self.reachable.contains(&at) &&
+            self.mir.basic_blocks.dominators().dominates(head.block,at.block) &&
+            !self.repeats_test(head,at)
+    }
+
+    fn repeats_test(&self,head:Location,at:Location)->bool {
         let mut seen=BTreeSet::new();
         let mut work=vec![at];
         while let Some(t)=work.pop(){
-            if t==head{return false}
+            if t==head{return true}
             if seen.insert(t){
                 work.extend(self.next.get(&t).into_iter().flatten().copied().filter(|&u|self.real_edge(t,u)))
             }
         }
-        true
+        false
     }
 }
 
@@ -692,6 +734,21 @@ impl Compiler<'_, '_>{
             if (header || variant && matches!(p.fact,Fact::StorageEnd{..})) && self.loop_scope_exit(p,split,leg){
                 p.execution.continuation=true;
                 p.evidence.push_str("; loop exit, unique scope event dominating every normal return");
+                continue
+            }
+            // The discriminant belongs to a while-let pattern, not a
+            // match arm. The other live leg must revisit this test.
+            // Retain the tested variant since a break can leave the
+            // same loop on a different path.
+            if header && variant && p.contrast.is_none() && p.departure.is_none()
+                && p.approach.is_none() && self.real_edge(split,leg)
+                && !self.invalid_choice(leg) && self.beyond_loop(split,leg)
+                && self.next[&split].iter().any(|&other| other!=leg &&
+                    self.real_edge(split,other) && !self.invalid_choice(other)
+                    && !self.mir[other.block].is_cleanup && self.repeats_test(split,other))
+            {
+                p.execution.while_exit=true;
+                p.evidence.push_str("; while pattern exit, alternate leg repeats the test");
                 continue
             }
             let loop_exit=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");
