@@ -2046,6 +2046,11 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
     v.out
 }
 
+pub(crate) struct CallArrival {
+    point: SegmentPoint,
+    ended: Vec<Local>,
+}
+
 /// The exit routes the model draws (`hir_exits`, D10): rows of the
 /// samples on a leaving arm's exit path (by sample index), each terminal's
 /// target scope when it is a `break` or `continue`, and every local's
@@ -2153,6 +2158,9 @@ pub(crate) struct Routes {
     /// past the join, whatever another arm on it (a `?`'s, which has no
     /// join) does.
     pub joining: Vec<(BTreeSet<Leg>, Leg)>,
+    /// An arm can finish with a call whose normal edge goes straight
+    /// to a join shared with a labelled break from another arm.
+    pub call_arrivals: BTreeMap<(Leg, Location), CallArrival>,
     /// The locals named by the code of each row that never runs.
     pub dead_row_locals: BTreeMap<usize, BTreeSet<Local>>,
     /// Each branch's number of arms (HIR: an `if` has two, its `else`
@@ -4855,6 +4863,11 @@ pub(crate) struct LaneSpan {
     /// stroke's text and the contract's lookup both read.
     #[serde(skip)]
     pub cells: Vec<(usize, SpanCell)>,
+    /// An existing cut at the closing brace separates the back
+    /// edge from an exit to the following statement. Preserve the
+    /// original span when the drawing has no such cut.
+    #[serde(skip)]
+    pub before_latch: Option<Box<(usize, Permission)>>,
 }
 
 /// cn2 F6: one cell a stroke is drawn from: its first site's cell (the
@@ -4869,6 +4882,11 @@ pub(crate) struct SpanCell {
 }
 
 impl LaneSpan {
+    pub(crate) fn piece_state(&self, end: usize) -> &Permission {
+        self.before_latch.as_deref().filter(|(row, _)| end <= *row)
+            .map_or(&self.state, |(_, state)| state)
+    }
+
     /// cn2 F6: the cell the stroke from `row` (a row of the span) is drawn
     /// from: its row's run's, or the nearest row above's in the span.
     pub(crate) fn cell_at(&self, row: usize) -> Option<&SpanCell> {
@@ -5104,7 +5122,7 @@ fn scope_end_runs(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>, bound
                 0 => l.spans.iter().find(|o| o.from < o.to && o.to == from).and_then(|o| o.sites.to),
                 _ => None,
             };
-            added.push(LaneSpan { from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
+            added.push(LaneSpan { before_latch: None, from, to: row, state, leg: leg.clone(), arrival: Arrival::Carried,
                 sites: SpanSites { from: prev_to, to: Some(obs.site), through: Vec::new(), rules: vec!["scope_end"] },
                 jump: false, pieces: vec![(from, leg.clone(), start, Some(obs.site))], row_sites: vec![(from, obs.site)], cells: Vec::new() });
         }

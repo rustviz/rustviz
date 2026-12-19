@@ -176,14 +176,29 @@ impl<'tcx> Replay<'tcx> {
 
     // A normal store can follow a terminator that was eliminated.
     // Accept only one unconditional destructor for this exact place.
-    pub(super) fn replacement_block(&self, at:Location, place:Place<'tcx>) -> Option<u32> {
+    fn single_drop(&self, at:Location) -> Option<(BasicBlock,Place<'tcx>)> {
         let blocks=self.groups.get(&at)?;
         if blocks.len()!=1{return None}
         let bb=*blocks.first()?;
         let data=&self.body[bb];
         if data.is_cleanup{return None}
         let TerminatorKind::Drop{place:q,..}=data.terminator().kind else{return None};
+        Some((bb,q))
+    }
+
+
+    pub(super) fn replacement_block(&self, at:Location, place:Place<'tcx>) -> Option<u32> {
+        let (bb,q)=self.single_drop(at)?;
         (q==place).then_some(bb.as_u32())
+    }
+
+    pub(super) fn replaced_referent(&self, c:&Compiler<'_, 'tcx>, at:Location, place:Place<'tcx>) -> Option<u32> {
+        let (bb,q)=self.single_drop(at)?;
+        // DerefSeparator may first copy a pointer out of a mutable
+        // reference. Demand a fresh local and invert only copies
+        // inside the tagged block, retaining the same dropped type.
+        let actual=self.recover(c,self.groups.get(&at)?,bb,q)?;
+        (actual==place).then_some(bb.as_u32())
     }
 
     fn allocation(&self, c: &Compiler<'_, 'tcx>, bb: BasicBlock) -> Option<Place<'tcx>> {
@@ -835,8 +850,8 @@ impl<'tcx> Replay<'tcx> {
                 (c.named(base)?,variant)
             }
             [EndProjection::Deref] => {
-                // Only a deallocation is left. This is stronger than
-                // finding a Box destructor among other operations.
+                // Only Box::drop is left. This does not imply a heap
+                // allocation (e.g. Box of a zero-sized type).
                 let inner=base.ty(c.mir,c.tcx).ty.boxed_ty()?;
                 if !inner.needs_drop(c.tcx,c.mir.typing_env(c.tcx)){return None}
                 let mut alloc=false;
@@ -1170,8 +1185,64 @@ impl<'tcx> Replay<'tcx>{
         result
     }
 
+    // A match can leave no value, a field, or the entire scrutinee to
+    // drop. Follow *each* discriminant to the common normal continuation.
+    // A flag test, a write in an arm, or an unaccounted destructor makes
+    // this simple description insufficient.
+    fn temporary_dispatch(
+        &self, c: &Compiler<'_, 'tcx>, at: Location, root: Place<'tcx>,
+        group: &BTreeSet<BasicBlock>, test: BasicBlock, targets: &SwitchTargets,
+    ) -> Option<TagDispatch> {
+        let def = root.ty(c.mir, c.tcx).ty.ty_adt_def()?;
+        if !def.is_enum() || def.has_dtor(c.tcx) || c.mir[at.block].is_cleanup {
+            return None;
+        }
+        let mut arms = Vec::new();
+        let mut accounted = BTreeSet::from([test]);
+        let mut join = None;
+        for (idx, tag) in def.discriminants(c.tcx) {
+            let variant = def.variant(idx);
+            let bb = targets.target_for_value(tag.val);
+            let mut end = bb;
+            let mut drop = None;
+            if group.contains(&bb) {
+                let data = &self.body[bb];
+                if !data.statements.is_empty() || data.is_cleanup ||
+                    self.body.basic_blocks.predecessors()[bb].as_slice() != [test] {
+                    return None;
+                }
+                let TerminatorKind::Drop { place: child, target, replace: false, .. } =
+                    data.terminator().kind else { return None };
+                if child.local != root.local ||
+                    !child.ty(&self.body, c.tcx).ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
+                    return None;
+                }
+                let label = match child.projection.as_slice() {
+                    [] => "this temporary".into(),
+                    [ProjectionElem::Downcast(_, v), ProjectionElem::Field(f, _)] if *v == idx => {
+                        component_label(variant.fields.get(*f)?.name, "this temporary")
+                    }
+                    _ => return None,
+                };
+                accounted.insert(bb);
+                drop = Some((PlaceId::new(c.tcx, child), label));
+                end = target;
+            }
+            if group.contains(&end) || self.body[end].is_cleanup ||
+                join.replace(end).is_some_and(|old| old != end) {
+                return None;
+            }
+            arms.push(VariantFate { variant: variant.name.to_string(), target: bb.as_u32(), drop });
+        }
+        if accounted.len() < 2 || group.difference(&accounted).any(|&bb|
+            !matches!(self.body[bb].terminator().kind, TerminatorKind::Goto { .. })) {
+            return None;
+        }
+        Some(TagDispatch::All { switch: test.as_u32(), arms })
+    }
+
     pub(super) fn tag_dispatch(&self,c:&Compiler<'_, 'tcx>,p:&Proven)->Option<TagDispatch>{
-        let Fact::Drop{place,temporary:false,..}=&p.fact else{return None};
+        let Fact::Drop{place,temporary,..}=&p.fact else{return None};
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
         let TerminatorKind::Drop{place:root,replace:false,..}=*c.term(at)? else{return None};
         if root.as_local()!=Some(place.id.local) || !place.id.projection.is_empty(){return None}
@@ -1185,6 +1256,12 @@ impl<'tcx> Replay<'tcx>{
             if q.local!=root.local || discr.place()!=Some(a.0) ||
                 !q.projection.iter().all(|e|matches!(e,ProjectionElem::Field(..))) ||
                 !self.check_strength(at,test.as_u32(),&Lowering::Whole,&[],false)?{continue}
+            if *temporary {
+                if root != q || a.0.as_local()?.index() < c.mir.local_decls.len() {
+                    return None;
+                }
+                return self.temporary_dispatch(c, at, root, g, test, targets);
+            }
             let def=q.ty(c.mir,c.tcx).ty.ty_adt_def()?;
             if !def.is_enum() || def.has_dtor(c.tcx){return None}
             for (idx,tag) in def.discriminants(c.tcx){
@@ -1206,7 +1283,7 @@ impl<'tcx> Replay<'tcx>{
                     call
                 }else{at};
                 let known=Self::input_tag(c,q,start);
-                found=Some(TagDispatch{switch:test.as_u32(),drop:bb.as_u32(),root:c.named(q)?,
+                found=Some(TagDispatch::Selected{switch:test.as_u32(),drop:bb.as_u32(),root:c.named(q)?,
                     part:c.named(child)?,selected,known});
             }
         }
