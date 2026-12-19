@@ -263,7 +263,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
 // The conversion can change the error type. Do not assert identity of
 // the two errors, or ascribe Result semantics to a user Try impl.
 impl Compiler<'_, '_>{
-    fn failure(&self,at:Location)->Option<(Fact,Vec<Location>,Location)>{
+    pub(super) fn failure(&self,at:Location)->Option<(Fact,Vec<Location>,Location)>{
         use rustc_hir::LangItem;
         use rustc_span::DesugaringKind::QuestionMark;
         let TerminatorKind::Call{func,args,destination,target:Some(target),..}=self.term(at)? else{return None};

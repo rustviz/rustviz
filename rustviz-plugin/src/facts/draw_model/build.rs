@@ -2210,7 +2210,13 @@ fn scan_mir_block_call_return<'a, 'tcx>(
     let arrow_records = &mut st.arrow_records;
     let record_locs = &mut st.record_locs;
     let mut effects = &mut st.effects;
-    if call_runs && !unit_result && !macro_internal {
+    // _0 in a static initializer is the item's storage. It has no
+    // caller to draw a return arrow to. V2 puts this receipt on the
+    // declaration and keeps ordinary calls inside the initializer.
+    let initializes_static = destination.local == rustc_middle::mir::RETURN_PLACE
+        && matches!(tcx.def_kind(facts.def_id), rustc_hir::def::DefKind::Static { .. })
+        && crate::text_oracle::v2::enabled();
+    if call_runs && !unit_result && !macro_internal && !initializes_static {
         if let Some(next_bb) = *target {
             let edge = Some(MirEdge { from: at, to: next_bb.start_location() });
             // (D13: a closure call's result comes from the written call `f(x)`.)

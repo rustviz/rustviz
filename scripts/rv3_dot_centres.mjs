@@ -1,44 +1,12 @@
 // Run the viewer in a headless Chromium tab. Check the *actual* pointer
 // target. Do not infer coverage from identical data attributes or xy pairs.
 // Usage: node scripts/rv3_dot_centres.mjs helper.js render-dir ... > hits.jsonl
-import {spawn} from 'node:child_process';
-import {readFileSync, mkdtempSync, rmSync, readdirSync} from 'node:fs';
+import {withViewer} from './rv3_chromium.mjs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {inflateSync} from 'node:zlib';
 import {join} from 'node:path';
-import {tmpdir} from 'node:os';
-import {once} from 'node:events';
 
 const [helpers,...dirs]=process.argv.slice(2);
-const profile=mkdtempSync(join(tmpdir(), 'rv3-hits-'));
-const chrome=spawn(process.env.CHROME||'chromium',[
-    '--headless','--disable-gpu','--disable-background-networking','--disable-extensions',
-    '--no-first-run','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'
-],{stdio:['ignore','ignore','inherit','pipe','pipe']});
-let pending=new Map(), id=0, response='';
-chrome.stdio[4].setEncoding('utf8');
-chrome.stdio[4].on('data',chunk=>{
-    const msgs=(response+chunk).split('\0');
-    response=msgs.pop();
-    for(const msg of msgs){
-        const m=JSON.parse(msg);
-        if(pending.has(m.id)){
-            pending.get(m.id)(m);
-            pending.delete(m.id);
-        }
-    }
-});
-chrome.on('exit',code=>{
-    for(const complete of pending.values())complete({error:'browser exited '+code});
-});
-async function call(method,params={},sessionId){
-    const m=await new Promise(resolve=>{
-        pending.set(++id,resolve);
-        chrome.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
-    });
-    if(m.error||m.result?.exceptionDetails)throw Error(JSON.stringify(m));
-    return m.result;
-}
-
 function check(svg){
     document.body.innerHTML='<div class="test"></div><div class="test"></div><div id="tip" style="position:fixed;pointer-events:none"></div>';
     const host=document.querySelectorAll('.test')[1];
@@ -50,9 +18,74 @@ function check(svg){
         d,c:d.matches('circle')?d:d.querySelector('circle'),
         text:d.getAttribute('data-tooltip-text'),brief:d.getAttribute('data-tooltip-brief')
     })).filter(v=>v.text);
+    // Read the original ranges before invoking the viewer. Some calls
+    // now belong between two facts on a dot. In that case expect the
+    // entire ordered reading, including every byte of each dot range.
+    // This is a display check only. No event receives ledger credit here.
+    const calls=new Map();
+    function key(el){
+        return ['data-hash','data-rv-line','data-rv-var'].map(k=>el.getAttribute(k)).join('\0');
+    }
+    for(const el of host.querySelectorAll('use[data-rv-before]')){
+        const k=key(el);
+        if(!calls.has(k))calls.set(k,[]);
+        calls.get(k).push(el);
+    }
+    function words(el,attr){
+        const p=document.createElement('div');
+        p.innerHTML=el.getAttribute(attr);
+        return p.textContent;
+    }
+    function read(el,style){
+        const full=style==='data-tooltip-text';
+        const text=words(el,style);
+        const raw=new TextEncoder().encode(text);
+        const records=[];
+        for(const token of el.getAttribute('data-rv-proofs').split(' ')){
+            const [id,a,b,c,d]=token.split(/[:-]/).map(Number);
+            const start=full?a:c, stop=full?b:d;
+            if(!Number.isSafeInteger(id)||!(start>=0&&stop>start&&stop<=raw.length))throw Error(token);
+            const value=new TextDecoder('utf-8',{fatal:true}).decode(raw.slice(start,stop));
+            records.push({id,value});
+        }
+        if(records.map(q=>q.value).join(' ')!==text)throw Error('Incomplete original '+key(el));
+        return records;
+    }
+    function expectation(dot){
+        const call=(calls.get(key(dot.d))||[]).filter(c=>
+            c.parentNode===dot.d.parentNode && c.getAttribute('x')===dot.c.getAttribute('cx') &&
+            c.getAttribute('y')===dot.c.getAttribute('cy'));
+        if(!call.length)return;
+        if(call.length!==1)throw Error('Not a unique glyph '+key(dot.d));
+        const [glyph]=call;
+        const ids=glyph.getAttribute('data-rv-before').split(' ').filter(t=>/^\d+$/.test(t)).map(Number);
+        const original=dot.d.getAttribute('data-rv-proofs');
+        if(!original||ids.every(id=>original.startsWith(id+':')))return;
+        const expected=[];
+        for(const style of ['data-tooltip-text','data-tooltip-brief']){
+            const body=read(dot.d,style), actions=read(glyph,style);
+            if(actions.length!==ids.length)throw Error('Unassigned call '+key(glyph));
+            const clauses=s=>s.split(/(?<=\.)\s+|\n+/).filter(Boolean);
+            const existing=clauses(words(dot.d,style));
+            const emitted=[];
+            let q=0;
+            for(const part of body){
+                while(q<ids.length && ids[q]===part.id){
+                    const add=clauses(actions[q++].value);
+                    emitted.push(...add.filter(t=>!existing.includes(t)));
+                }
+                emitted.push(part.value);
+            }
+            if(q!==ids.length)throw Error('Unmatched insertion '+key(glyph));
+            expected.push(emitted.join(' '));
+        }
+        return {glyph,expected};
+    }
+    for(const dot of dots)dot.inserted=expectation(dot);
     displayTooltip(tip,'test');
     const misses=[];
-    for(const {d,c,text,brief} of dots){
+    let insertedCount=0;
+    for(const {d,c,text,brief,inserted} of dots){
         if(!c)throw Error('dot without centre '+d.outerHTML.slice(0,200));
         const rect=c.getBoundingClientRect();
         const x=(rect.left+rect.right)/2,y=(rect.top+rect.bottom)/2;
@@ -64,40 +97,46 @@ function check(svg){
         const short=mark?.getAttribute('data-tooltip-brief')||'';
         const plain=document.createElement('div');
         plain.innerHTML=text;
-        if(!shown.includes(plain.textContent) || brief&&!short.includes(brief)){
+        let ok;
+        if(inserted){
+            insertedCount++;
+            const {glyph,expected}=inserted;
+            // Every original range remains on the actual dot-centre
+            // hit in order. Check both complete readings, including
+            // the inserted action, on the event handler itself.
+            const before=mark?.getAttribute('data-tooltip-text');
+            mark?.setAttribute('data-tooltip-text',short);
+            tip.textContent='';
+            t?.dispatchEvent(new MouseEvent('mousemove',{clientX:x,clientY:y,bubbles:true}));
+            const briefShown=tip.textContent;
+            if(before!=null)mark.setAttribute('data-tooltip-text',before);
+            ok=(mark===d||mark===glyph)&&shown===expected[0]&&briefShown===expected[1];
+        }else{
+            ok=shown.includes(plain.textContent)&&(!brief||short.includes(brief));
+        }
+        if(!ok){
             misses.push({dot:d.getAttribute('data-rv-id'),x,y,text,brief,
                 top:mark?.getAttribute('data-rv-id')||t?.tagName,shown,short});
         }
     }
-    return {total:dots.length,misses};
+    return {total:dots.length,misses,insertedCount};
 }
 
-try{
-    const {targetId}=await call('Target.createTarget',{url:'about:blank'});
-    const {sessionId:s}=await call('Target.attachToTarget',{targetId,flatten:true});
-    await call('Emulation.setDeviceMetricsOverride',{width:16000,height:30000,deviceScaleFactor:1,mobile:false},s);
-    async function evaluate(expression){
-        return (await call('Runtime.evaluate',{expression,returnByValue:true},s)).result.value;
-    }
-    await evaluate(readFileSync(helpers,'utf8')+'\n'+check.toString());
+await withViewer(helpers, check, async evaluate => {
     const count={};
     for(const dir of dirs){
         for(const f of readdirSync(dir,{recursive:true}).filter(f=>f.endsWith('.rs.z')).sort()){
             if(process.env.FILTER&&!f.includes(process.env.FILTER))continue;
             const {timeline_panel:svg}=JSON.parse(inflateSync(readFileSync(join(dir,f))));
-            const {total,misses}=await evaluate('check('+JSON.stringify(svg)+')');
+            const {total,misses,insertedCount}=await evaluate('check('+JSON.stringify(svg)+')');
             const suite=f.startsWith('book/')?'book':f.startsWith('combos/')?'combos':
                 f.startsWith('generated/seed')?'generated':f.startsWith('generated/')?'focused':'other';
-            const group=count[suite]??={figures:0,dots:0,missed:0};
+            const group=count[suite]??={figures:0,dots:0,missed:0,insertions:0};
+            group.insertions+=insertedCount;
             group.figures++;group.dots+=total;group.missed+=misses.length;
-            console.log(JSON.stringify({file:f.slice(0,-2),total,misses}));
+            console.log(JSON.stringify({file:f.slice(0,-2),total,misses,insertedCount}));
         }
     }
     console.error(JSON.stringify(count));
     if(!Object.keys(count).length||Object.values(count).some(c=>c.missed))process.exitCode=1;
-}finally{
-    const closed=chrome.exitCode==null?once(chrome,'exit'):null;
-    chrome.kill();
-    if(closed)await closed;
-    rmSync(profile,{recursive:true,force:true});
-}
+});
