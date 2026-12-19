@@ -1022,3 +1022,121 @@ fn matching_an_option_keeps_the_borrow_even_for_a_missing_index() {
         });
     }
 }
+
+// The loop header also has the initial loan. At the end of the body,
+// borrowck has only the loan from the assignment on this predecessor.
+const LOOP_LOAN: &str = r#"pub fn f(mut a: String, mut b: String, v: Vec<bool>) {
+    let mut r = &mut a;
+    for swap in v {
+        r.push('?');
+        if swap {
+            r = &mut b;
+            continue;
+        }
+        r = &mut a;
+    }
+    r.clear();
+}
+"#;
+
+fn check_renewal(source: &str, change: &str) {
+    let before = source.replace(change, &format!("        a.clear();\n{change}"));
+    let after = source.replace(change, &format!("{change}\n        a.clear();"));
+    probe(&before, None);
+    probe(&after, Some("E0499"));
+}
+
+#[test]
+fn loop_back_edge_after_reference_reassignment() {
+    check_renewal(LOOP_LOAN, "        r = &mut a;");
+    let svg = draw("lateref", LOOP_LOAN);
+    both(&svg, "a@", "L9-10:line:", |s| {
+        s.contains("L9’s mutable borrow of a")
+            && !s.contains("L2")
+            && s.contains("can’t use it directly")
+    });
+    both(&svg, "a@", "L2-3:line:", |s| {
+        s.contains("L2") && !s.contains("L9")
+    });
+
+    // Without this replacement the original loan really can reach the
+    // loop head along the same edge. The use itself is not its issuer.
+    let retained = LOOP_LOAN.replace("        r = &mut a;", "        r.push('!');");
+    let svg = draw("retained", &retained);
+    both(&svg, "a@", "L8-10:line:", |s| {
+        s.contains("L2") && !s.contains("L9")
+    });
+}
+
+#[test]
+fn loop_back_edge_after_parameter_reborrow() {
+    let source = r#"pub fn f(a: &mut String, b: &mut String, v: Vec<bool>) {
+    let mut r = &mut *a;
+    for flag in v {
+        r.clear();
+        if flag {
+            r = &mut *b;
+            continue;
+        }
+        r = &mut *a;
+    }
+    r.clear();
+    a.clear();
+    b.clear();
+}
+"#;
+    check_renewal(source, "        r = &mut *a;");
+    let svg = draw("rswitch", source);
+    both(&svg, "a@", "L9-10:line:", |s| {
+        s.contains("L9")
+            && !s.contains("L2")
+            && s.contains("reborrow")
+            && s.contains("can’t access *a through a")
+    });
+    both(&svg, "a@", "L2-3:line:", |s| {
+        s.contains("L2") && !s.contains("L9")
+    });
+}
+
+#[test]
+fn loop_back_edge_with_initial_reference_moved_from_a_temporary() {
+    let source = r#"pub fn f(mut a: String, mut b: String, picks: Vec<bool>) {
+    let mut current;
+    current = &mut a;
+    for pick in picks {
+        current.clear();
+        if pick {
+            current = &mut b;
+            continue;
+        }
+        current = &mut a;
+    }
+    current.push('!');
+}
+"#;
+    check_renewal(source, "        current = &mut a;");
+    let svg = draw("separate", source);
+    both(&svg, "a@", "L10-11:line:", |s| {
+        s.contains("L10’s mutable borrow of a")
+            && !s.contains("L3")
+            && s.contains("can’t use it directly")
+    });
+    both(&svg, "a@", "L3-4:line:", |s| {
+        s.contains("L3") && !s.contains("L10")
+    });
+}
+
+#[test]
+fn loop_back_edge_after_a_use_of_the_new_reference() {
+    let code = LOOP_LOAN.replace(
+        "        r = &mut a;",
+        "        r = &mut a;\n        r.push('!');",
+    );
+    check_renewal(&code, "        r = &mut a;");
+    let svg = draw("later", &code);
+    both(&svg, "a@", "L9-11:line:", |s| {
+        s.contains("L9’s mutable borrow of a")
+            && !s.contains("L2")
+            && s.contains("can’t use it directly")
+    });
+}
