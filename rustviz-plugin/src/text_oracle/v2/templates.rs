@@ -3111,10 +3111,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Drop{place,decision:DropDecision::Direct,flag:true,..} if proof.execution.empty_drop=>(
             format!("Rust skips {} here because it holds no value.",place.name),
             format!("Nothing to drop in {} here.",place.name)),
-        Drop{place,decision:DropDecision::Direct,flag:true,temporary:false,..} if proof.execution.definite_drop==Some(true)=>(
-            format!("{}’s {} is dropped when the function returns.",place.name,
-                if proof.execution.scope_contents.is_some(){"value"}else{"resource"}),
-            format!("{} dropped on return.",place.name)),
+        Drop{place,decision:DropDecision::Direct,flag:true,temporary:false,..} if proof.execution.definite_drop==Some(true)=>
+            drop_on_return(proof,&place.name),
         Drop{place,decision:DropDecision::Direct,flag:true,..} if proof.execution.definite_drop.is_some()=>(
             format!("Rust drops {} here.",place.name),format!("{} dropped.",place.name)),
         Drop{place,flag,..} if *flag=>{
@@ -5066,31 +5064,43 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
     }
 }
 
-// The full Drop remains on the enum value even for a fieldless variant.
-fn drop_contents(p:&verify::Proven)->(String,String){
+// Dropping the enum itself does not imply that it owns a payload.
+// Use the same evidence at a lexical end and a definite early return.
+fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,String){
     use verify::scope_exit::Contents;
-    let explain="Its value is dropped.";
-    let brief="Value dropped.";
     let suffix=match p.execution.scope_contents.as_deref(){
         Some(Contents::Unit(v))=>format!("{v} has no fields to drop."),
         Some(Contents::Plain(v))=>format!("No field of {v} needs dropping."),
         Some(Contents::Custom)=>"Rust runs its Drop implementation.".to_owned(),
-        _=>return (explain.into(),brief.into()),
+        _=>return (full,short),
     };
-    let lead=prefix(p).map_or(0,|s|s.split_whitespace().count());
-    if lead+5+explain.split_whitespace().count()+suffix.split_whitespace().count()>25 {
-        return (explain.into(),brief.into())
+    let context=prefix(p).map_or(0,|s|s.split_whitespace().count());
+    if context+lead+full.split_whitespace().count()+suffix.split_whitespace().count()>25 {
+        return (full,short)
     }
-    (format!("{explain} {suffix}"),format!("{brief} {suffix}"))
+    (format!("{full} {suffix}"),format!("{short} {suffix}"))
+}
+
+fn drop_contents(p:&verify::Proven)->(String,String){
+    drop_detail(p,5,"Its value is dropped.".into(),"Value dropped.".into())
+}
+
+fn drop_on_return(p:&verify::Proven,name:&str)->(String,String){
+    let noun=if p.execution.scope_contents.is_some(){"value"}else{"resource"};
+    drop_detail(p,0,format!("{name}’s {noun} is dropped when the function returns."),
+        format!("{name} dropped on return."))
 }
 
 // An uninitialized slot alone is insufficient. In a declaration
 // without an initializer the name is already in scope.
 fn without_initializing(proof:&verify::Proven,name:&str,mut full:String,mut brief:String)->(String,String){
-    if proof.execution.skipped_binding{
-        let detail=format!(" Rust skips binding {name}.");
-        full.push_str(&detail);
-        brief.push_str(&detail);
-    }
+    use verify::scope_exit::AtReturn;
+    let detail=match proof.execution.binding_at_return{
+        Some(AtReturn::Skipped)=>format!(" Rust skips binding {name}."),
+        Some(AtReturn::Declared)=>format!(" {name} was in scope but unreadable."),
+        None=>return (full,brief),
+    };
+    full.push_str(&detail);
+    brief.push_str(&detail);
     (full,brief)
 }

@@ -22,18 +22,25 @@ pub(in super::super::super) enum BoundReturns {
     ByStage(Vec<Exit>),
 }
 
-struct Initializer {
-    pattern: Span,
-    matches: Vec<Span>,
+#[derive(Clone, Copy)]
+pub(in super::super::super) enum AtReturn {
+    // The return interrupts evaluation of this let initializer.
+    Skipped,
+    // A separate, bare let introduced this name before the return.
+    Declared,
 }
 
-impl<'tcx> Visitor<'tcx> for Initializer {
+struct Declaration {
+    pattern: Span,
+    matches: Vec<(Span, Option<Span>)>,
+}
+
+impl<'tcx> Visitor<'tcx> for Declaration {
     fn visit_stmt(&mut self, stmt: &'tcx hir::Stmt<'tcx>) {
         if let hir::StmtKind::Let(l) = stmt.kind {
-            if let Some(init) = l.init {
-                if l.pat.span.source_equal(self.pattern) && !stmt.span.from_expansion() {
-                    self.matches.push(init.span.source_callsite());
-                }
+            if l.pat.span.source_equal(self.pattern) && !stmt.span.from_expansion() {
+                self.matches
+                    .push((stmt.span, l.init.map(|e| e.span.source_callsite())));
             }
         }
         intravisit::walk_stmt(self, stmt);
@@ -52,15 +59,11 @@ fn within(mir: &Body<'_>, mut scope: SourceScope, binding: SourceScope) -> bool 
     }
 }
 
-// The existing retiring_sites proof covers every incoming normal path
-// and already excludes any intervening initialization. Keep individual
-// MIR witnesses. Row numbers are for display and ambiguity checks only.
-pub(in super::super) fn partition(
+fn declaration(
     tcx: TyCtxt<'_>,
     mir: &Body<'_>,
     local: Local,
-    exits: &[Exit],
-) -> Option<(Vec<Exit>, Vec<Exit>)> {
+) -> Option<(SourceScope, Option<Span>)> {
     let LocalInfo::User(BindingForm::Var(var)) = mir.local_decls[local].local_info() else {
         return None;
     };
@@ -75,14 +78,47 @@ pub(in super::super) fn partition(
     {
         return None;
     }
-    let mut lets = Initializer {
+    let mut lets = Declaration {
         pattern: var.pat_span,
         matches: Vec::new(),
     };
     lets.visit_body(tcx.hir_maybe_body_owned_by(mir.source.def_id().as_local()?)?);
-    let &[init] = lets.matches.as_slice() else {
+    let &[(stmt, init)] = lets.matches.as_slice() else {
         return None;
     };
+    if stmt.is_dummy()
+        || (init.is_none()
+            && mir
+                .var_debug_info
+                .iter()
+                .filter(|v| v.name == d.name)
+                .count()
+                != 1)
+    {
+        return None;
+    }
+    Some((d.source_info.scope, init))
+}
+
+// The existing retiring_sites proof covers every incoming normal path
+// and already excludes any intervening initialization. Keep individual
+// MIR witnesses. Row numbers are for display and ambiguity checks only.
+pub(in super::super) fn partition(
+    tcx: TyCtxt<'_>,
+    mir: &Body<'_>,
+    local: Local,
+    exits: &[Exit],
+) -> Option<(Vec<Exit>, Vec<Exit>)> {
+    let (scope, init) = declaration(tcx, mir, local)?;
+    groups(mir, scope, init?, exits)
+}
+
+fn groups(
+    mir: &Body<'_>,
+    scope: SourceScope,
+    init: Span,
+    exits: &[Exit],
+) -> Option<(Vec<Exit>, Vec<Exit>)> {
     let mut before = Vec::new();
     let mut bound = Vec::new();
     for &site @ (_, _, at) in exits {
@@ -91,10 +127,7 @@ pub(in super::super) fn partition(
         if span.is_dummy() || init.is_dummy() {
             return None;
         }
-        match (
-            init.contains(span),
-            within(mir, info.scope, d.source_info.scope),
-        ) {
+        match (init.contains(span), within(mir, info.scope, scope)) {
             (true, false) => before.push(site),
             (false, true) => bound.push(site),
             _ => return None,
@@ -138,28 +171,52 @@ pub(super) fn separate(
         return;
     };
     let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-    let Some((before, bound)) = partition(tcx, mir, place.id.local, &p.execution.early_exits)
-    else {
-        return;
-    };
-    let same_row = before.iter().any(|a| bound.iter().any(|b| a.0 == b.0));
-    let evidence =
-        format!("; HIR initializer before binding {before:?}, inside binding scope {bound:?}");
     let fits = |p: &Proven| {
         let (full, brief) = templates::render(p);
         [full, brief]
             .iter()
             .all(|s| s.split_whitespace().count() <= 25)
     };
+    let Some((scope, init)) = declaration(tcx, mir, place.id.local) else {
+        return;
+    };
+    let Some(initializer) = init else {
+        // was_bound has excluded every assignment in this lifetime.
+        // Before saying the name was in scope, also require the exact
+        // debug scope on a single explicit, unexpanded return.
+        if let &[(_, false, at)] = p.execution.early_exits.as_slice() {
+            let info = mir.source_info(at);
+            if before_only
+                && !info.span.is_dummy()
+                && !info.span.from_expansion()
+                && within(mir, info.scope, scope)
+            {
+                p.execution.binding_at_return = Some(AtReturn::Declared);
+                if fits(p) {
+                    p.evidence
+                        .push_str(&format!("; bare let in {scope:?}, unassigned at {at:?}"));
+                } else {
+                    p.execution.binding_at_return = None;
+                }
+            }
+        }
+        return;
+    };
+    let Some((before, bound)) = groups(mir, scope, initializer, &p.execution.early_exits) else {
+        return;
+    };
+    let same_row = before.iter().any(|a| bound.iter().any(|b| a.0 == b.0));
+    let evidence =
+        format!("; HIR initializer before binding {before:?}, inside binding scope {bound:?}");
     if before_only {
         if bound.is_empty() {
-            p.execution.skipped_binding = true;
+            p.execution.binding_at_return = Some(AtReturn::Skipped);
             if fits(p) {
                 p.evidence.push_str(&format!(
                     "; returns in HIR initializer before the binding {before:?}"
                 ));
             } else {
-                p.execution.skipped_binding = false;
+                p.execution.binding_at_return = None;
             }
         }
         return;

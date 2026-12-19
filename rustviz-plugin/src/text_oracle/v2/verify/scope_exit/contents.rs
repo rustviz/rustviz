@@ -63,6 +63,43 @@ fn tested(c: &Compiler<'_, '_>, dst: Local) -> bool {
     })
 }
 
+// A match on &o can read the discriminant through a fresh reference.
+// Only follow a single, direct shared borrow in this block. A reference
+// obtained by a call or chosen between owners cannot identify the tag.
+fn shared_tag<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    owner: Local,
+    place: Place<'tcx>,
+    read: Location,
+) -> Option<Location> {
+    if !matches!(place.projection[..], [ProjectionElem::Deref])
+        || c.mir.local_decls[place.local].is_user_variable()
+    {
+        return None;
+    }
+    let &[borrow] = c.definitions.get(&place.local)?.as_slice() else {
+        return None;
+    };
+    if borrow.block != read.block || borrow.statement_index >= read.statement_index {
+        return None;
+    }
+    let (dst, Rvalue::Ref(_, BorrowKind::Shared, root)) = c.assignment(borrow)? else {
+        return None;
+    };
+    if dst.as_local() != Some(place.local) || root.as_local() != Some(owner) {
+        return None;
+    }
+    let between = &c.mir[read.block].statements[borrow.statement_index + 1..read.statement_index];
+    between
+        .iter()
+        .all(|s| match &s.kind {
+            StatementKind::PlaceMention(q) => q.as_local() == Some(place.local),
+            StatementKind::FakeRead(_) | StatementKind::Nop => true,
+            _ => false,
+        })
+        .then_some(borrow)
+}
+
 fn active<'tcx>(
     c: &Compiler<'_, 'tcx>,
     adt: ty::AdtDef<'tcx>,
@@ -73,6 +110,7 @@ fn active<'tcx>(
     let mut seen = BTreeSet::new();
     let mut checked_aliases = BTreeSet::new();
     let mut variant = None;
+    let mut borrowed = BTreeSet::new();
     let mut evidence = BTreeSet::new();
     let mut record = |idx, at| {
         if variant.replace(idx).is_some_and(|old| old != idx) {
@@ -107,7 +145,10 @@ fn active<'tcx>(
                         statement_index: i,
                     };
                     if let Some((dst, Rvalue::Discriminant(p))) = c.assignment(read) {
-                        if p.as_local() == Some(l) && discr.place() == Some(*dst) {
+                        let reference = shared_tag(c, l, *p, read);
+                        if (p.as_local() == Some(l) || reference.is_some())
+                            && discr.place() == Some(*dst)
+                        {
                             let mut choices = adt
                                 .discriminants(c.tcx)
                                 .filter(|(_, d)| targets.target_for_value(d.val) == point.block);
@@ -116,6 +157,7 @@ fn active<'tcx>(
                                 return None;
                             }
                             record(idx, prev)?;
+                            borrowed.extend(reference);
                             continue;
                         }
                     }
@@ -178,6 +220,7 @@ fn active<'tcx>(
             pending.push((l, prev));
         }
     }
+    evidence.extend(borrowed);
     Some((variant?, evidence))
 }
 
@@ -272,6 +315,15 @@ pub(in super::super) fn explain(c: &Compiler<'_, '_>, proofs: &mut [Proven]) {
                     .any(|f| guaranteed(c, f.ty(c.tcx, args), FIELD_DEPTH))
                 {
                     p.execution.scope_contents = Some(Box::new(Contents::Unknown));
+                } else if sites.iter().any(|&at| {
+                    matches!(
+                        c.assignment(at),
+                        Some((_, Rvalue::Ref(_, BorrowKind::Shared, _)))
+                    )
+                }) {
+                    p.evidence.push_str(&format!(
+                        "; {local:?} has variant {} through a shared borrow at {sites:?}, a field needs drop",v.name
+                    ));
                 }
                 continue;
             }

@@ -183,8 +183,8 @@ pub(super) struct Execution {
     pub early_exits:Vec<(usize,bool,Location)>,
     // On a shared StorageDead, returns after binding have their own clause.
     pub bound_returns: Option<Box<scope_exit::BoundReturns>>,
-    // All returns at this end interrupted this local's let initializer.
-    pub skipped_binding: bool,
+    // Distinguish an interrupted initializer from a bare declaration.
+    pub binding_at_return: Option<scope_exit::AtReturn>,
     pub question_exit: bool,
     // The only jump that reaches a lexical end whose own row has
     // no separate dot at that exit. The number is a panel line.
@@ -1679,6 +1679,7 @@ pub(super) fn prove<'tcx>(
             p.cue = Some(cue);
         }
     }
+    scope_exit::name_operands(&c,&mut state,&mut out);
     c.check_conditions(&mut out,gaps);
     c.assertion_continuations(&mut out);
     c.continuations(&mut out,extra.rows);

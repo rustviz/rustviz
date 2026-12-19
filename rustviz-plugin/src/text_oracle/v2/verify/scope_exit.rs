@@ -3,10 +3,12 @@
 //! is identical. Both occurrences keep their original certificates.
 use super::*;
 mod contents;
+mod questions;
+pub(super) use questions::name_operands;
 pub(in super::super) use contents::Contents;
 pub(super) use contents::explain;
 pub(super) mod returns;
-pub(in super::super) use returns::BoundReturns;
+pub(in super::super) use returns::{AtReturn, BoundReturns};
 
 pub(super) fn storage_ends(mir: &Body<'_>, local: Local) -> BTreeSet<Location> {
     mir.basic_blocks

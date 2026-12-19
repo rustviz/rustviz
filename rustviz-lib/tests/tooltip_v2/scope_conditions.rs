@@ -963,3 +963,414 @@ fn a_bare_declaration_is_in_scope_even_when_uninitialized() {
         "token",
     );
 }
+
+// The first residual can end a still-initialized value that is
+// consumed later on this very line. A bare "?" does not identify it.
+fn checked_operand(
+    src: &str,
+    statement: &str,
+    first: &str,
+    second: &str,
+    held: &str,
+    mark: &str,
+    noun: &str,
+) {
+    assert_eq!(src.matches(statement).count(), 1);
+    let before = statement.replace(first, &format!("{{ let _ = &{held}; {first} }}"));
+    let after = statement.replace(
+        second,
+        &format!("{{ let payload = {second}; let _ = &{held}; payload }}"),
+    );
+    probe(&src.replace(statement, &before), None);
+    probe(&src.replace(statement, &after), Some("E0382"));
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "operands", src, false);
+    let full = format!("When {first} fails, {held}’s {noun} is dropped when the function returns.");
+    let brief = format!("When {first} fails, {held} dropped on return.");
+    let wrong_full = full.replace(first, second);
+    let wrong_brief = brief.replace(first, second);
+    on_dot(&svg, mark, &full, &brief, &[&wrong_full, &wrong_brief]);
+}
+
+#[test]
+fn exit_before_destructuring_assignment_keeps_the_unevaluated_operand() {
+    let src = r#"struct Guard(u8);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn replace_both(mut a: Guard, mut b: Guard, oa: Option<Guard>, ob: Option<Guard>) -> Option<(Guard, Guard)> {
+    (a, b) = (oa?, ob?);
+    Some((a, b))
+}
+"#;
+    checked_operand(
+        src,
+        "(a, b) = (oa?, ob?);",
+        "oa?",
+        "ob?",
+        "ob",
+        "ob@L7:dot:",
+        "value",
+    );
+}
+
+#[test]
+fn exit_before_overwrite_still_drops_the_replacement() {
+    checked_operand(
+        include_str!("../../../rustviz-plugin/tests/drop_exit_sites_1904.rs"),
+        "first?; s = replacement; second?;",
+        "first?",
+        "second?",
+        "replacement",
+        "replacement@b14_p4@L76:dot:",
+        "resource",
+    );
+}
+
+#[test]
+fn exit_before_conditional_move_has_the_whole_local() {
+    checked_operand(
+        include_str!("../../../rustviz-plugin/tests/p4_join_review.rs"),
+        "a?; if c { drop(local); } b?;",
+        "a?",
+        "b?",
+        "local",
+        "local@b16_p0@L103:dot:",
+        "resource",
+    );
+}
+
+#[test]
+fn first_exit_before_constructing_the_pair() {
+    checked_operand(
+        include_str!("../../../rustviz-plugin/tests/rv3_review_value_results.rs"),
+        "Ok(Out::Pair(a?, b?))",
+        "a?",
+        "b?",
+        "b",
+        "b@L38:dot:",
+        "value",
+    );
+}
+
+#[test]
+fn first_error_drops_the_right_operand() {
+    checked_operand(
+        include_str!("../../../rustviz-plugin/tests/try_two_operands_on_a_line.rs"),
+        "let n = a? + b?;\n    Ok(n)",
+        "a?",
+        "b?",
+        "b",
+        "b@L6:dot:",
+        "value",
+    );
+}
+
+// Require the actual StorageDead as well as the empty-payload
+// evidence. A check on a variant alone cannot end a binding.
+fn empty_then_end(file: &str, mark: &str, name: &str, tag: &str, at: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, records) = render(dir.path(), file);
+    on_dot(
+        &svg,
+        mark,
+        &format!("The {tag} variant of {name} has nothing left to drop."),
+        &format!("Nothing to drop in {name}’s {tag} variant."),
+        &[],
+    );
+    on_dot(
+        &svg,
+        mark,
+        &format!("{name} goes out of scope."),
+        &format!("{name} leaves scope."),
+        &[],
+    );
+    let ends: Vec<_> = records
+        .iter()
+        .filter(|q| {
+            q["mark"] == mark
+                && q["fact"]["kind"] == "StorageEnd"
+                && q["fact"]["initialized"] == true
+        })
+        .collect();
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0]["witness"], format!("Point(At({at}))"));
+    let slot = &ends[0]["fact"]["place"]["id"];
+    assert!(records.iter().any(|q| q["mark"] == mark
+        && q["fact"]["kind"] == "NoPayload"
+        && q["fact"]["known"] == tag
+        && &q["fact"]["subject"] == slot));
+}
+
+#[test]
+fn entry_ends_after_the_some_payload_is_gone() {
+    empty_then_end(
+        "iflet_tuple_pattern",
+        "entry@L20:dot:owner_go_out_of_scope",
+        "entry",
+        "Some",
+        "bb51[0]",
+    );
+}
+#[test]
+fn none_still_has_a_lexical_end() {
+    empty_then_end(
+        "mut_ref_moved_in_arm_1416",
+        "o@b10_p1@L72:dot:owner_go_out_of_scope",
+        "o",
+        "None",
+        "bb13[0]",
+    );
+}
+#[test]
+fn reused_name_keeps_the_right_ok_end() {
+    empty_then_end(
+        "ref_binding_name_reused",
+        "r@L11:dot:owner_go_out_of_scope",
+        "r",
+        "Ok",
+        "bb17[0]",
+    );
+}
+#[test]
+fn end_after_both_pair_fields_leave() {
+    empty_then_end(
+        "rv3_value_origins",
+        "pair@b17_p1@L41:dot:owner_go_out_of_scope",
+        "pair",
+        "Pair",
+        "bb53[0]",
+    );
+}
+#[test]
+fn end_after_the_message_body_leaves() {
+    empty_then_end(
+        "rv3_value_origins",
+        "message@L41:dot:owner_go_out_of_scope",
+        "message",
+        "Write",
+        "bb58[0]",
+    );
+}
+
+// The discriminant read is through a fresh shared borrow of the
+// local itself. A reference selected between owners is insufficient.
+#[test]
+fn fields_after_matching_a_borrow_of_the_owner() {
+    let src = r#"fn held(o: Option<String>) -> usize {
+    let Some(s) = &o else { return 0; };
+    s.len()
+}
+"#;
+    probe(&src.replace("return 0", "let _ = &o; return 0"), None);
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "shared_tag", src, false);
+    enum_dot(
+        &svg,
+        "o@L2:dot:exit_path_drop",
+        "o",
+        "None has no fields to drop.",
+    );
+    resource(&svg, "o@L4:dot:", "When Rust matches Some, o");
+
+    let selected = r#"fn held(o: Option<String>, p: Option<String>, which: bool) -> usize {
+    let chosen = if which { &o } else { &p };
+    let Some(s) = chosen else { return 0; };
+    s.len()
+}
+"#;
+    let (svg, _) = render_source(dir.path(), "chosen_ref", selected, false);
+    for name in ["o", "p"] {
+        on_dot(
+            &svg,
+            &format!("{name}@L3:dot:exit_path_drop"),
+            &format!("{name} goes out of scope. Its value is dropped."),
+            &format!("{name} goes out of scope. Value dropped."),
+            &["has no fields", "Its resource", "Resource dropped"],
+        );
+    }
+}
+
+#[test]
+fn discriminant_through_a_borrow_with_a_user_enum() {
+    let src = r#"pub enum Packet { End, Bytes(Vec<u8>) }
+pub fn held(p: Packet) -> usize {
+    let Packet::Bytes(s) = &p else { return 0; };
+    s.len()
+}
+"#;
+    probe(&src.replace("return 0", "let _ = &p; return 0"), None);
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "shared_unit", src, false);
+    enum_dot(
+        &svg,
+        "p@L3:dot:exit_path_drop",
+        "p",
+        "End has no fields to drop.",
+    );
+    resource(&svg, "p@L5:dot:", "When Rust matches Bytes, p");
+}
+
+#[test]
+fn new_value_supersedes_a_test_through_a_shared_borrow() {
+    let src = r#"fn held(o: Option<String>) -> usize {
+    let None = &o else { return o.as_ref().unwrap().len(); };
+    0
+}
+"#;
+    probe(
+        &src.replace("else { return", "else { let _ = &o; return"),
+        None,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "reverse_tag", src, false);
+    enum_dot(
+        &svg,
+        "o@L4:dot:",
+        "When Rust matches None, o",
+        "None has no fields to drop.",
+    );
+
+    let changed = r#"fn held(mut o: Option<String>) -> usize {
+    let Some(s) = &o else {
+        o = Some(String::new());
+        return o.as_ref().unwrap().len();
+    };
+    s.len()
+}
+"#;
+    let (svg, _) = render_source(dir.path(), "changed_tag", changed, false);
+    resource(&svg, "o@L4:dot:static_lend+", "o");
+}
+
+#[test]
+fn definite_return_keeps_the_custom_drop_for_a_fieldless_enum() {
+    // Arm 0 writes Trace::Early to _0. The drop of spare runs
+    // before the caller resumes. Arm 1 instead moves spare to _0.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render(dir.path(), "scope_drop_edges");
+    on_dot(&svg,"spare@L12:dot:",
+        "In the 0 arm, spare’s value is dropped when the function returns. Rust runs its Drop implementation.",
+        "In the 0 arm, spare dropped on return. Rust runs its Drop implementation.",
+        &["field","resource","Resource","Rust skips"]);
+    enum_dot(
+        &svg,
+        "spare@L18:dot:",
+        "When the _ arm runs, spare",
+        "Rust runs its Drop implementation.",
+    );
+}
+
+// This name can be assigned on the return path. Reading it before
+// assignment is E0381, distinct from E0425 inside an initializer.
+fn declared_return(
+    src: &str,
+    name: &str,
+    statement: &str,
+    init: &str,
+    mark: &str,
+    path: &str,
+    line: usize,
+) {
+    assert_eq!(src.matches(statement).count(), 1);
+    let read = format!("let _ = &{name}; {statement}");
+    let assigned = format!("{name} = {init}; {read}");
+    probe(
+        &src.replace(statement, &format!("{{ {read} }}")),
+        Some("E0381"),
+    );
+    probe(&src.replace(statement, &format!("{{ {assigned} }}")), None);
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "declared_return", src, false);
+    let suffix =
+        format!("at L{line} without initializing {name}. {name} was in scope but unreadable.");
+    on_dot(
+        &svg,
+        mark,
+        &format!("{path}, execution returns {suffix}"),
+        &format!("{path}, return {suffix}"),
+        &["skips binding", "hasn’t bound"],
+    );
+}
+
+#[test]
+fn a_return_can_leave_a_declared_string_uninitialized() {
+    declared_return(
+        include_str!("../../../rustviz-plugin/tests/join_type_wording.rs"),
+        "s",
+        "return;",
+        "String::new()",
+        "s@b4_p1@L18:dot:",
+        "When flag is true",
+        13,
+    );
+}
+
+#[test]
+fn unassigned_value_on_the_inner_return() {
+    declared_return(
+        include_str!("../../../rustviz-plugin/tests/rv3_1935_return_before_join.rs"),
+        "out",
+        "return;",
+        r#"Log("assigned")"#,
+        "out@L30:dot:",
+        "When the Boolean constant tests true and early is true",
+        25,
+    );
+}
+
+#[test]
+fn bare_let_before_an_enum_match() {
+    let src = r#"enum Auth {
+    Token(String),
+    Guest,
+    Banned,
+}
+
+fn session_user(auth: Auth) -> Option<String> {
+    let user;
+    match auth {
+        Auth::Token(tok) => user = tok,
+        Auth::Guest => user = String::from("anon"),
+        Auth::Banned => return None,
+    }
+    Some(user)
+}
+"#;
+    declared_return(
+        src,
+        "user",
+        "return None",
+        "String::new()",
+        "user@L15:dot:",
+        "When Rust matches Banned",
+        12,
+    );
+}
+
+#[test]
+fn unassigned_name_at_a_nested_match_return() {
+    let src = r#"fn decode(a: Option<u8>, b: Option<String>) -> String {
+    let out;
+    match a {
+        Some(1) => match b {
+            Some(s) => out = s,
+            None => return String::from("missing"),
+        },
+        Some(_) => out = String::from("other"),
+        None => panic!("no code"),
+    }
+    out
+}
+"#;
+    declared_return(
+        src,
+        "out",
+        r#"return String::from("missing")"#,
+        "String::new()",
+        "out@L12:dot:",
+        "When the None arm runs",
+        6,
+    );
+}
