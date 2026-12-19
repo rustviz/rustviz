@@ -70,7 +70,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let (l,Rvalue::Ref(_,_,p))=self.assignment(*issue)? else{return None};
             if *l!=ptr || self.consumer(*issue,ptr)!=Some(*call){return None}
             let base=self.named(*p)?;
-            (format!("the indexed element of {}",base.name.trim_start_matches('*')),Some(base))
+            let label = self.indexed_deref_input(q, before, *call)
+                .unwrap_or_else(|| format!("the indexed element of {}", base.name.trim_start_matches('*')));
+            (label, Some(base))
         }else{
             q.as_local()?;
             let guard=self.guard_route(&PlaceId::local(q.local),before).map(|(_,_,g)|g.input);
@@ -138,14 +140,25 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         self.propose(w, extra, state, out);
         self.constructed_inputs(w,extra,out);
+        let writes = out.len();
         self.referent_writes(w,extra,out);
+        let (earlier, replacements) = out.split_at_mut(writes);
+        let inputs: Vec<_> = replacements.iter_mut()
+            .filter_map(|write| self.element_delivery(write, earlier))
+            .collect();
+        out.extend(inputs);
+        self.indexed_writes(w,extra,out);
         self.temporary_guards(w,extra,out);
         self.direct_limits(w,extra,out);
         self.unstated_arrivals(w,extra,out);
         self.field_writes(w,extra,out);
         self.unread_references(w,extra,out);
+        self.element_ends(out);
         self.wildcard_places(w,extra,out);
         self.extra_activations(w, extra, out);
+        if w.detached.is_none() {
+            self.indexed_calls(out);
+        }
         let entry = START_BLOCK.start_location();
         for p in &w.params {
             if !p.projection.is_empty()

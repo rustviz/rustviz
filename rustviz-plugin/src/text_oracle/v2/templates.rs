@@ -2084,12 +2084,28 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Borrow{loan,usage:Some(BorrowUse::Index(v)),..} if matches!(proof.execution.written,Some(verify::Written::Index(_)))=>{
             let Some(verify::Written::Index(expr))=&proof.execution.written else{unreachable!()};
             let (p,h)=(&loan.source.name,&v.recipient.name);
-            let how=if loan.kind==LoanKind::Shared{"immutably"}else{"mutably"};
-            (format!("{expr} borrows {p} {how} for {h}."),
-             format!("{expr} borrows {p} {how} for {h}."))
+            let (kind,how)=if loan.kind==LoanKind::Shared{(IMMUTABLE,IMMUTABLY)}else{("mutable","mutably")};
+            if let Some(part)=&proof.execution.operator_place {
+                let start=format!("Rust borrows {p} {how} for {expr}.");
+                let short=format!("{kind} borrow of {p} for {expr}.");
+                let (full,brief)=if matches!(v.selection.selected.projection.as_slice(),[crate::facts::EndProjection::Deref]) {
+                    (format!("{start} The match receives an {IMMUTABLE} reborrow of the slice {expr}."),
+                     format!("{short} An {IMMUTABLE} reborrow of {expr} for the match."))
+                }else{
+                    let action=if matches!(v.selection.selected.projection.last(),Some(crate::facts::EndProjection::Deref)){"reborrow"}else{"borrow"};
+                    (format!("{start} Rust then {action}s {part} {how}."),
+                     format!("{short} Then {} {action} of {part}.",with_article(kind)))
+                };
+                if prefix(proof).map_or(0,|cue|cue.split_whitespace().count())+full.split_whitespace().count()>25 {
+                    return (start,short)
+                }
+                return (full,brief)
+            }
+            (format!("Rust borrows {p} {how} for {expr} to supply {h}."),
+             format!("{kind} borrow of {p} for {expr} to supply {h}."))
         }
         Borrow{loan,usage:Some(BorrowUse::Index(v)),to:Some(Destination::Call{callee,argument,..}),..}=>(
-            format!("For {}, {} receives {} reference to {}.",v.recipient.name,call_target(proof,callee,*argument),with_article(noun(loan.kind)),loan.source.name),
+            format!("{} receives {} reference to {} for {}.",call_target(proof,callee,*argument),with_article(noun(loan.kind)),loan.source.name,v.recipient.name),
             format!("{} is borrowed for {} via {callee} ({}).",loan.source.name,v.recipient.name,noun(loan.kind))),
         Borrow{loan,usage:Some(BorrowUse::Loop{..}),..}=>(
             format!("Rust takes {} reference to {} for this loop’s iterator.",with_article(noun(loan.kind)),loan.source.name),

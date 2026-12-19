@@ -1682,6 +1682,7 @@ pub(super) fn prove<'tcx>(
     // recipient even in a closure or coroutine body, where there need
     // not be a separately drawn argument arrow.
     c.name_borrow_inputs(&mut out);
+    c.name_indexed_temporaries(&mut out);
     c.captured_inputs(&mut out);
     if c.raw.mir.closure_body {
         for proof in &mut out {
@@ -2135,11 +2136,13 @@ impl<'a, 'tcx> Compiler<'a, 'tcx> {
                         format!("*{name}")
                     };
                 }
-                // The index local is retained in PlaceId. Giving it the
-                // value of a literal or a user's index variable would be a
-                // data-flow prediction. Only describe the projection.
-                ProjectionElem::Index(_) if ty.is_array() || ty.is_slice() => {
-                    name = format!("the indexed element of {name}")
+                ProjectionElem::Index(i) if ty.is_array() || ty.is_slice() => {
+                    // Keep the index local in PlaceId. Rust's bracket
+                    // syntax dereferences the base, not the element.
+                    name = match self.receiver_index(p, i) {
+                        Some(key) if !name.contains(' ') => format!("{}[{key}]", name.trim_start_matches('*')),
+                        _ => format!("the indexed element of {name}"),
+                    }
                 }
                 ProjectionElem::Field(f, _) => {
                     let field = match ty.kind() {
