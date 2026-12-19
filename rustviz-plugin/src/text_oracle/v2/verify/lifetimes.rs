@@ -128,7 +128,11 @@ pub(in super::super) fn expand(proofs:&mut Vec<Proven>){
                 p.execution.poll.is_some() || p.capture.is_some(){continue}
             let evidence=format!("region {region} from {issue:?} out of scope on {before:?} -> {after:?} after loan {loan} killed at {killed:?}");
             add.push(Proven{
-                execution:Default::default(),last_read:None,contrast:None,both:None,approach:None,
+                // The edge and path are exactly those of the parent.
+                // A while-let exit remains a loop exit on this sentence.
+                execution:Execution{in_arm:p.execution.in_arm,
+                    while_exit:p.execution.while_exit,while_pass:p.execution.while_pass,
+                    ..Default::default()},last_read:None,contrast:None,both:None,approach:None,
                 node:p.node,route:vec![],domain:p.domain.clone(),fact:Fact::RegionEnd{certificate:Box::new(end)},
                 order:p.order,evidence,arm:p.arm,context:vec![Cut::At(issue),Cut::At(killed)],
                 departure:None,cue:p.cue.clone(),expansion:None,capture:None,

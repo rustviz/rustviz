@@ -85,6 +85,11 @@ impl Spoken {
                 } => {
                     self.reads.insert((source.id.clone(), at, *operand));
                 }
+                Fact::PartTaken { temporary:true, part, .. } => {
+                    // This proof requires a single Move operand of a
+                    // Use assignment. Preserve a different occurrence.
+                    self.reads.insert((part.id.clone(), at, 0));
+                }
                 _ => (),
             }
         }
@@ -892,6 +897,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     });
                 }
                 Question::Change(p, None, Some(slot)) if to.is_none() => {
+                    // Each alternative can have its own hole in the
+                    // very same temporary. Prove each one at its own
+                    // effect, never at the neighbouring arm's cut.
+                    if matches!(slot,SourceSlot::Place(root) if root==p) &&
+                        s.token.starts_with("Move@") {
+                        if let Some((fact,proof))=state.taken_part(self,p,p,at) {
+                            add(fact,2,1,proof);
+                            continue;
+                        }
+                    }
                     if let Some((f, index)) = self.outgoing(at, p, slot) {
                         let source = match &f {
                             Fact::Copy { source, .. } if s.token.starts_with("Copy@") => source,

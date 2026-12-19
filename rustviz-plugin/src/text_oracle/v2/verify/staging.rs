@@ -226,6 +226,39 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     if q.local==l && !q.is_indirect()))))
     }
 
+    // Can the value used in a loop header still be compared with
+    // the very same binding at a later test on this pass?
+    pub(super) fn same_scalar(
+        &self,
+        start: Location,
+        stop: Location,
+        slot: &PlaceId,
+    ) -> bool {
+        if !slot.projection.is_empty() || !self.independent_slot(slot.local) {
+            return false;
+        }
+        let mut check = self.writes(Place::from(slot.local), false);
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![start];
+        while let Some(p) = todo.pop() {
+            if !seen.insert(p) || p == stop {
+                continue;
+            }
+            if let Some(s) = self.mir[p.block].statements.get(p.statement_index) {
+                check.visit_statement(s, p)
+            } else {
+                check.visit_terminator(self.mir[p.block].terminator(), p)
+            }
+            if check.conflict {
+                return false;
+            }
+            todo.extend(self.next.get(&p).into_iter().flatten().copied().filter(|&q| {
+                self.real_edge(p, q) && !self.mir[q.block].is_cleanup && !self.invalid_choice(q)
+            }));
+        }
+        seen.contains(&stop)
+    }
+
     pub(super) fn assertion_binding(&self, l: Local, def: Location, at: Location) -> Option<()> {
         if l.index() <= self.mir.arg_count
             || !self.independent_slot(l)
