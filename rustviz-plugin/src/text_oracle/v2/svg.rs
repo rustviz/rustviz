@@ -8,16 +8,32 @@ use std::fmt::Write;
 pub(super) struct Audit {
     pub records: Vec<Value>,
     pub internal: Vec<Value>,
+    pub cleanup: Vec<(usize, verify::Proven)>,
     pub gaps: Vec<Value>,
     pub unproved: Vec<Value>,
     pub errors: Vec<String>,
     pub printed: Vec<verify::Proven>,
 }
+
 #[derive(Default)]
 struct Print {
     explain: String,
     brief: String,
     ids: String,
+}
+
+// The failure branch of a standard assertion calls the generated
+// reporter. Its boundary may be a real, non-cleanup MIR edge. Keep
+// that proof separate from the end a student sees on success.
+fn assertion_exit(path: &Cue) -> bool {
+    match path {
+        Cue::AssertFailure { .. } => true,
+        Cue::All(conditions) => conditions.iter().any(|(_, _, c)| assertion_exit(c)),
+        Cue::WrittenArm { path, .. } => assertion_exit(path),
+        Cue::ForPass { condition: Some(test), .. } | Cue::LoopPass { condition: test, .. } =>
+            assertion_exit(test),
+        _ => false,
+    }
 }
 
 impl Print {
@@ -134,9 +150,24 @@ pub(super) fn emit<'tcx>(
     let mut extra = marks::Extra::new(rows, nodes.len(), panel,tokens,columns);
     if extra.timeline{
         for (index,n) in nodes.iter().enumerate(){
-            if n.attribute("data-rv-kind")!=Some("dot") ||
-                !n.attribute("data-rv-event").is_some_and(|e|e.split('+').any(|x|x.ends_with("go_out_of_scope"))){continue}
+            if n.attribute("data-rv-kind")==Some("note") && n.has_attribute(TEXT) {
+                if let (Some(ids),Some(line))=(n.attribute("data-rv-v2-static"),
+                        n.attribute("data-rv-line").and_then(|x|x.parse().ok())) {
+                    for token in ids.split_whitespace() {
+                        if let Some((b,d))=token.split_once(':') {
+                            if let (Ok(body),Ok(item))=(b.parse(),d.parse()) {
+                                extra.static_notes.insert((body,item,line),index);
+                            }
+                        }
+                    }
+                }
+            }
+            if n.attribute("data-rv-kind")!=Some("dot"){continue}
             let Some((body,places))=n.attribute("data-hash").and_then(|x|x.parse().ok()).and_then(|h|columns.get(&h)) else{continue};
+            if let Some(p) = plans.get(body) {
+                p.scope_sites(index, *n, &mut extra);
+            }
+            if !n.attribute("data-rv-event").is_some_and(|e|e.split('+').any(|x|x.ends_with("go_out_of_scope"))){continue}
             let Some(line)=n.attribute("data-rv-line").and_then(|x|x.parse().ok()) else{continue};
             for p in places{
                 extra.exits.insert((*body,p.clone(),line),index);
@@ -205,7 +236,12 @@ pub(super) fn emit<'tcx>(
     // An assertion's generated failure reporter never becomes a caption
     // or a credit for its successful comparison.
     proofs.retain(|p|{
+        // A written message still borrows its inputs. Hide only the
+        // generated report, boundaries and temporary destruction.
         let report = matches!(p.fact(),Fact::MacroInput{purpose:MacroUse::Failure,..}) ||
+            (matches!(p.fact(),Fact::End{..}|Fact::CallerBoundary{..}|Fact::DirectLimit{..}
+                |Fact::Drop{temporary:true,..})
+                && p.cue().is_some_and(assertion_exit)) ||
             matches!(p.fact(),Fact::Handoff{delivery} if matches!(delivery.parcel,Some(Parcel::Assertion{failure:true,..})));
         if report && std::env::var_os("RV3_TOOLTIP_LOG").is_some(){
             log.internal.push(json!({"fact":p.fact(),"body":p.domain().body.def_index(),"cue":p.cue(),
@@ -214,6 +250,26 @@ pub(super) fn emit<'tcx>(
         }
         !report
     });
+    // A cleanup-only occurrence never grants an SVG contract credit.
+    // Its proof stays separate from restrictions on a normal path
+    // caused by a possible guard drop.
+    let log_cleanup = std::env::var_os("RV3_TOOLTIP_LOG").is_some();
+    proofs = proofs.into_iter().filter_map(|p| {
+        if !p.execution.cleanup_only {
+            return Some(p);
+        }
+        if log_cleanup {
+            let id = log.internal.len();
+            let (explain, brief) = templates::render(&p);
+            log.internal.push(json!({"id":id,"rule":"C6","fact":p.fact(),"node":p.node(),"panel":panel,
+                "body":p.domain().body.def_index(),"cue":p.cue(),"evidence":p.evidence(),
+                "route":p.route().iter().map(|l|format!("{l:?}")).collect::<Vec<_>>(),
+                "witness":format!("{:?}",p.domain().witness),"label":templates::prefix(&p),
+                "explain":explain,"brief":brief}));
+            log.cleanup.push((id,p));
+        }
+        None
+    }).collect();
     // An arrow takes priority for a transfer. The source dot can
     // still state a separately proved change, e.g. loss of access.
     // A whole and projected dot may carry the same exact end.
@@ -421,14 +477,24 @@ pub(super) fn emit<'tcx>(
     if panel=="timeline"{
         let ids=bodies.iter().map(|b|(b.function.body.index.as_u32(),b.function.body.expect_local())).collect();
         verify::common_empty_drops(tcx,&ids,&mut log.printed[first..]);
+        verify::end_origin::guard_ends(tcx,&ids,&mut log.printed[first..]);
+        verify::scope_exit::pair(tcx,&ids,&mut log.printed[first..]);
     }
     if panel=="timeline"{verify::copy_trait::explain(&mut log.printed,first)}
-    if panel=="timeline"{verify::captions::related(&nodes,columns,&mut log.printed,first)}
+    if panel=="timeline"{
+        verify::overwrite::arrange(&mut log.printed[first..]);
+        verify::receiver_order::arrange(&nodes, &mut log.printed[first..]);
+        verify::captions::related(&nodes,columns,&mut log.printed,first);
+        verify::receiver_order::after_captions(&nodes, &mut log.printed, first);
+        verify::captions::group_pairs(&mut log.printed,first);
+        marks::consecutive_calls(&nodes, &mut log.printed[first..]);
+    }
     // One arm heading can scope an entire mark. Never infer shared
     // scope from identical prose, or across an intervening other
     // path. Compare MIR body, directed edge and the whole certificate.
     let mut heads=BTreeMap::new();
     let mut mixed=BTreeSet::new();
+    let copied = verify::receiver_order::copied_activations(&nodes, &log.printed, first);
     for (id,p) in log.printed.iter().enumerate().skip(first) {
         let head=*heads.entry(p.node()).or_insert(id);
         let a=&log.printed[head];
@@ -439,11 +505,15 @@ pub(super) fn emit<'tcx>(
             mixed.insert(p.node());
         }
     }
+    // A long path can be the same witness for scores of columns.
+    // Memoize only its exact Debug encoding, by body and full structural
+    // value. Keep independent tables for emission and validation.
+    let mut encoded = BTreeMap::new();
     for (id,p) in log.printed.iter().enumerate().skip(first) {
         let head=heads[&p.node()];
-        let anchor=(id!=head && !mixed.contains(&p.node())).then_some(head);
+        let anchor=(id!=head && !mixed.contains(&p.node()) && !copied.contains(&p.node())).then_some(head);
         let (range,brief)=expected.entry(p.node()).or_default().append(p,id,anchor.is_some());
-        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor));
+        log.records.push(record(p,id,nodes[p.node()],panel,range,brief,anchor,&mut encoded));
     }
     let mut out = String::with_capacity(xml.len());
     let mut pos = 0;
@@ -476,10 +546,11 @@ pub(super) fn emit<'tcx>(
     // Generate the audit grants from the sealed proofs in a second pass.
     // Recompute both ranges independently of the serializer's cursor.
     let mut granted = vec![];
+    let mut checked = BTreeMap::new();
     let mut offsets = BTreeMap::<_, (usize, usize)>::new();
     for (i, p) in log.printed.iter().enumerate().skip(first) {
         let (a, c) = offsets.entry(p.node()).or_default();
-        let anchor=if *a!=0 && p.arm().is_some() && templates::prefix(p).is_some()
+        let anchor=if *a!=0 && !copied.contains(&p.node()) && p.arm().is_some() && templates::prefix(p).is_some()
             && p.cue().is_some() {
             let same=|r:&verify::Proven|r.node()==p.node();
             let mut all=log.printed[first..].iter().filter(|r|same(r));
@@ -497,6 +568,7 @@ pub(super) fn emit<'tcx>(
             [*a, *a + e.len()],
             [*c, *c + b.len()],
             anchor,
+            &mut checked,
         ));
         *a += e.len() + 1;
         *c += b.len() + 1;
@@ -505,28 +577,32 @@ pub(super) fn emit<'tcx>(
     Ok(out)
 }
 
-fn record(
-    p: &verify::Proven,
+fn record<'a>(
+    p: &'a verify::Proven,
     id: usize,
     n: roxmltree::Node<'_, '_>,
     panel: &str,
     range: [usize; 2],
     brief: [usize; 2],
     anchor:Option<usize>,
+    encoded: &mut BTreeMap<(u32, &'a MarkWitness), String>,
 ) -> Value {
     let d = p.domain();
+    let witness = encoded.entry((d.body.def_index(), &d.witness))
+        .or_insert_with(|| format!("{:?}", d.witness)).as_str();
     let label = templates::prefix(p);
     let (explain, short) = templates::sentence(p,anchor.is_some());
     let start=if anchor.is_some(){0}else{range[0]};
     let mut row=json!({"id":id,"explain":explain,"brief":short,"node":p.node(),"panel":panel,"mark":n.attribute("data-rv-id"),
             "role":n.attribute("data-rv-kind"),"body":d.body.def_index(),"home":format!("{:?}",d.mark),
-            "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":format!("{:?}",d.witness),
+            "view":format!("{:?}",d.view),"window":format!("{:?}",d.window),"witness":witness,
             "route":p.route().iter().map(|at|format!("{at:?}")).collect::<Vec<_>>(),
             "last_read":p.last_read.map(|l|format!("{l:?}")),"departure":p.departure.map(|a|format!("{a:?}")),
             "delivery":p.delivery().map(|at|format!("{at:?}")),"order":p.order(),"context":format!("{:?}",p.context()),"evidence":p.evidence(),
             "arm":p.arm().map(|(a,b)|format!("{a:?} -> {b:?}")),
             "contrast":p.contrast,"approach":p.approach.map(|(a,b)|format!("{a:?} -> {b:?}")),"both":p.both,"capture":p.capture(),"expansion":p.expansion,"cue":p.cue(),"label":label,"scope_anchor":anchor,"qualifier":label.as_ref().map(|s|[start,start+s.len()]),
             "drop_regions":p.execution.drop_regions,"moved_string":p.execution.moved_string,
+            "capture_moved":p.execution.capture_moved.map(|x|format!("{x:?}")),
             "mutable_owner":p.execution.mutable_owner,
             "exclusive":p.execution.exclusive,
             "assignment_order":p.execution.assignment_order,
@@ -534,20 +610,47 @@ fn record(
                 "fact":q.fact(),"witness":format!("{:?}",q.domain().witness),"body":q.domain().body.def_index(),
                 "evidence":q.evidence()})),
             "phrase":p.execution.phrase,"brief_qualifier":label.as_ref().map(|s|if anchor.is_some(){[0,s.len()]}else{[brief[0],brief[0]+s.len()]}),"fact":p.fact(),"range":range,"brief_range":brief});
-    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..})) ||
+    if matches!(p.execution.phrase,Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..}|templates::Phrase::Pointer)) ||
         (p.execution.phrase.is_some() && matches!(p.fact(),Fact::Activate{..}|Fact::End{..})) || anchor.is_some(){
         row["standalone"]=json!(templates::hover(p));
+    }
+    if let Some(end)=p.execution.scope_end {row["scope_end"]=json!(format!("{end:?}"))}
+    if let Some(jump) = p.execution.jump_dot {
+        row["jump_dot"] = json!(jump);
+        row["owner_row"] = json!(n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()));
+    }
+    if matches!(p.fact(), Fact::Caption { label: verify::captions::Label::Related { component: Some(_), .. } }) {
+        row["component_row"] = json!(n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()));
+    }
+    if let Some(pair)=p.execution.break_values {row["break_values"]=json!(pair.map(|x|format!("{x:?}")))}
+    if let Some(hash)=n.attribute("data-hash").and_then(|s| s.parse::<u64>().ok()){
+        row["column_hash"]=json!(hash)
     }
     if !p.execution.drop_suffix.is_empty(){row["drop_suffix"]=json!(p.execution.drop_suffix)}
     if p.execution.empty_drop{row["empty_drop"]=json!(true)}
     if let Some(value)=p.execution.definite_drop{row["definite_drop"]=json!(value)}
+    if let Some(receipt)=&p.execution.called {row["called"]=json!(receipt)}
     if let Some(input)=&p.execution.supplied {row["supplied"]=json!(input)}
     if let Some(ty)=p.execution.packed_type {row["packed_type"]=json!(ty)}
+    if let Some(link)=&p.execution.component_move {row["component_move"]=json!(link)}
+    if let Some(link)=&p.execution.pointer_input {row["pointer_input"]=json!(link)}
+    if let Some(link)=&p.execution.expanded_try{row["expanded_try"]=json!(link)}
+    if let Some(e)=&p.execution.overwrite{row["overwrite"]=json!(e)}
+    if let Some(n)=p.execution.reassignment{row["reassignment"]=json!(n)}
+    if let Some(e)=&p.execution.end_origin {row["end_origin"]=json!(e)}
+    if let Some(line)=p.execution.earlier_issue {row["earlier_issue"]=json!(line)}
     if let Some(link)=&p.execution.interval{row["interval"]=json!(link)}
+    if let Some(link)=&p.execution.reborrow{row["reborrow"]=json!(link)}
     if let Some(next)=&p.execution.next_call{row["next_call"]=json!(next)}
     if let Some(input)=&p.execution.static_ref{row["static_ref"]=json!(input)}
     if let Some(next)=&p.execution.next_move{row["next_move"]=json!(next)}
     if let Some(call)=&p.execution.consumed_call{row["consumed_call"]=json!(call)}
+    if p.execution.addition{row["addition"]=json!(true)}
+    if p.execution.addition_input{row["addition_input"]=json!(true)}
+    if p.execution.closure_result{row["closure_result"]=json!(true)}
+    if let Some(place)=&p.execution.consumed_place{row["consumed_place"]=json!(place)}
+    if p.literal_input(){row["literal_input"]=json!(true)}
+    if let Some(owner)=&p.execution.result_owner{row["result_owner"]=json!(owner)}
     if let Some(loan)=p.execution.shared_target{row["shared_target"]=json!(loan)}
     if !p.execution.parts.is_empty(){row["parts"]=json!(p.execution.parts)}
     if let Some(e)=&p.execution.dispatch{row["dispatch"]=json!(e)}
@@ -559,6 +662,18 @@ fn record(
     if let Some(e)=&p.execution.input_end{row["input_end"]=json!(e)}
     if let Some(c)=p.execution.capture_loan{row["capture_loan"]=json!(c)}
     if let Some(gap)=&p.execution.field_gap{row["field_gap"]=json!(gap)}
+    if let Some(ref test)=p.execution.comparison{row["comparison"]=json!(test)}
+    if let Some(at)=p.execution.guard_copy{row["guard_copy"]=json!(format!("{at:?}"))}
+    if !p.execution.early_exits.is_empty(){
+        row["early_exits"]=json!(p.execution.early_exits.iter().map(|&(l,q,a)|(l,q,format!("{a:?}"))).collect::<Vec<_>>());
+        row["on_exit_row"]=json!(p.execution.on_exit_row);
+    }
+    if let Some(ref field)=p.execution.real_partial{row["real_partial"]=json!(field)}
+    if !p.execution.exclusive_moves.is_empty(){row["exclusive_moves"]=json!(p.execution.exclusive_moves)}
+    if p.execution.one_moved {row["one_moved"]=json!(true)}
+    if p.execution.retained_box {row["retained_box"]=json!(true)}
+    if let Some(field)=&p.execution.conditional_field{row["conditional_field"]=json!(field)}
+    if let Some(mac)=p.execution.assertion_end{row["assertion_end"]=json!(mac)}
     if !p.execution.moved_elements.is_empty(){row["moved_elements"]=json!(p.execution.moved_elements)}
     if p.execution.test_borrow{row["test_borrow"]=json!(true)}
     if p.execution.destructuring{row["destructuring"]=json!(true)}

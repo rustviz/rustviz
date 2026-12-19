@@ -1,0 +1,933 @@
+//! One pointer can cover both a dot and a call. Keep the reservation,
+//! evaluation of any inputs, activation and release in execution order.
+//! A plain loan folded onto its own release needs the same care. The
+//! placement pass only moves existing proofs between overlaid marks.
+use super::*;
+
+fn centre<'a>(point: roxmltree::Node<'a, '_>) -> Option<(&'a str, &'a str, &'a str)> {
+    if point.has_attribute("transform") {
+        return None;
+    }
+    let (x, y) = match point.attribute("data-rv-kind")? {
+        "dot" if point.has_tag_name("circle") => ("cx", "cy"),
+        "call" if point.has_tag_name("use") => ("x", "y"),
+        _ => return None,
+    };
+    Some((
+        point.attribute("data-hash")?,
+        point.attribute(x)?,
+        point.attribute(y)?,
+    ))
+}
+
+impl Compiler<'_, '_> {
+    /// Certify only points on one uninterrupted visit. Rustc gives
+    /// both ends of the interval, including the activation of a saved
+    /// receiver after the original binding has changed.
+    pub(super) fn receiver_steps(&self, out: &mut [Proven]) {
+        let mut steps = BTreeMap::new();
+        let mut end_points = BTreeMap::new();
+        for p in out.iter() {
+            let Fact::End { loan, .. } = &p.fact else { continue };
+            let end = match p.domain.witness {
+                MarkWitness::Point(Cut::At(at)) => Some(at),
+                MarkWitness::Edge(at, to) if self.normal_step(at, to) => Some(at),
+                _ => None,
+            };
+            end_points
+                .entry((loan.index, loan.region, loan.issue.as_str()))
+                .and_modify(|e| {
+                    if *e != end {
+                        *e = None
+                    }
+                })
+                .or_insert(end);
+        }
+        let mut linear = Vec::new();
+        for (i, p) in out.iter().enumerate() {
+            let Fact::Borrow { loan, .. } = &p.fact else {
+                continue;
+            };
+            let MarkWitness::Point(Cut::At(issue)) = p.domain.witness else {
+                continue;
+            };
+            let Some(Some(end)) = end_points.get(&(loan.index, loan.region, loan.issue.as_str())) else {
+                continue;
+            };
+            if self.run(issue, *end).is_some_and(|d| d > 0) {
+                linear.push(i);
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for p in out.iter() {
+            let Fact::Reserve { loan, .. } = &p.fact else {
+                continue;
+            };
+            let Some(index) = loan.index else { continue };
+            let Some((&start, data)) = self.bwf.borrow_set.location_map().get_index(index) else {
+                continue;
+            };
+            let TwoPhaseActivation::ActivatedAt(call) = data.activation_location() else {
+                continue;
+            };
+            if p.domain.witness != MarkWitness::Point(Cut::At(start))
+                || loan.source.id != PlaceId::new(self.tcx, data.borrowed_place())
+                || !seen.insert(index)
+            {
+                continue;
+            }
+            let Some(count) = self.run(start, call) else {
+                continue;
+            };
+            // Only extend a unique straight-line prefix to a single
+            // release. A cancellation on an earlier branch is not a
+            // release of the active receiver on this visit.
+            let (stop, count) = end_points
+                .get(&(Some(index), loan.region, loan.issue.as_str()))
+                .copied()
+                .flatten()
+                .and_then(|end| self.run(call, end).map(|n| (end, count + n)))
+                .unwrap_or((call, count));
+            let mut at = start;
+            for step in 0..=count {
+                steps
+                    .entry(at)
+                    .or_insert_with(Vec::new)
+                    .push((index, step, p.node));
+                if at == stop {
+                    break;
+                }
+                at = self.next[&at]
+                    .iter()
+                    .copied()
+                    .find(|&b| self.real_edge(at, b))
+                    .unwrap();
+            }
+        }
+        for i in linear {
+            out[i].execution.before_local_end = true;
+        }
+        if steps.is_empty() {
+            return;
+        }
+        for p in out {
+            let at = match p.domain.witness {
+                MarkWitness::Point(Cut::At(at)) => at,
+                MarkWitness::Edge(at, to) if self.normal_step(at, to) => at,
+                _ => continue,
+            };
+            let Some(options) = steps.get(&at) else { continue };
+            // A receiver borrowed through another reference can
+            // overlap the receiver that produced it. An indexed
+            // reservation or activation carries its own identity.
+            // For other effects admit only an unambiguous interval
+            // at that point and on this exact requested mark.
+            let interval = match options.as_slice() {
+                &[(index, step, _)] => Some((index, step)),
+                many => {
+                    let own = match &p.fact {
+                        Fact::Activate { loan, .. } | Fact::Reserve { loan, .. } => loan.index,
+                        Fact::End { loan, .. } if loan.kind == LoanKind::Mutable => loan.index,
+                        _ => None,
+                    };
+                    let mut candidates = many
+                        .iter()
+                        .filter(|&&(index, _, node)| own.map_or(node == p.node, |q| q == index));
+                    let first = candidates.next();
+                    if candidates.next().is_none() {
+                        first.map(|&(i, s, _)| (i, s))
+                    } else {
+                        None
+                    }
+                }
+            };
+            p.execution.receiver_step = interval;
+        }
+    }
+}
+
+// The viewer joins a call with its dot, dot first. For a nested call
+// the dot carries the reservation and arguments. With a result used
+// by another method, it carries the reservation and activation. The
+// icon at its centre carries the remaining effects.
+pub(in super::super) fn arrange(nodes: &[roxmltree::Node<'_, '_>], out: &mut [Proven]) {
+    local_intervals(out);
+    let mut groups = BTreeMap::new();
+    for p in out.iter() {
+        if p.execution.receiver_step.is_some()
+            && (matches!(p.fact, Fact::Reserve { .. }) || p.execution.before_local_end)
+        {
+            let Some(key) = centre(nodes[p.node]) else {
+                continue;
+            };
+            groups.entry(key).or_insert_with(Vec::new);
+        }
+    }
+    if groups.is_empty() {
+        return;
+    }
+    for (i, p) in out.iter().enumerate() {
+        if let Some(group) = centre(nodes[p.node]).and_then(|key| groups.get_mut(&key)) {
+            group.push(i);
+        }
+    }
+    for indices in groups.values() {
+        let mut prefix = Vec::new();
+        let mut selected = indices.clone();
+        if let Some(&r) = indices
+            .iter()
+            .find(|&&i| matches!(out[i].fact, Fact::Reserve { .. }))
+        {
+            let dot = out[r].node;
+            // Earlier reads can have ended on other arms of a
+            // let-chain. They stay in their original places before
+            // the later reservation on the successful path.
+            selected.retain(|&i| {
+                if i < r
+                    && out[i].node == dot
+                    && out[i].execution.receiver_step.is_none()
+                    && matches!(out[i].fact, Fact::Borrow { .. } | Fact::End { .. })
+                {
+                    prefix.push(i);
+                    return false;
+                }
+                true
+            });
+        }
+        let Some((sequence, dot, call, split)) = sequence(nodes, out, &selected) else {
+            continue;
+        };
+        let split = split + prefix.len();
+        let mut order = prefix;
+        order.extend(sequence);
+        // Permute only this group's slots. IDs outside this
+        // physical hover stay fixed.
+        reorder(out, indices, &order);
+        for (j, &target) in indices.iter().enumerate() {
+            out[target].placed(if j < split { dot } else { call });
+        }
+    }
+}
+
+fn reorder(out: &mut [Proven], indices: &[usize], order: &[usize]) {
+    let mut current = indices.to_vec();
+    for (j, &target) in indices.iter().enumerate() {
+        let old = current.iter().position(|&k| k == order[j]).unwrap();
+        out.swap(target, indices[old]);
+        current.swap(j, old);
+    }
+}
+
+fn same_row(dot: roxmltree::Node<'_, '_>, call: roxmltree::Node<'_, '_>) -> bool {
+    dot.parent() == call.parent()
+        && ["data-rv-var", "data-rv-line"]
+            .iter()
+            .all(|&a| dot.attribute(a).is_some() && dot.attribute(a) == call.attribute(a))
+}
+
+// A multiline method call can have a separate dot and icon for
+// evaluating an argument. Only reorder the input's own interval.
+// Its release is on the normal edge of the inner call, strictly
+// between the outer reservation and activation.
+fn input_row(
+    nodes: &[roxmltree::Node<'_, '_>],
+    out: &[Proven],
+    indices: &[usize],
+) -> Option<(Vec<usize>, usize, usize, usize)> {
+    let &start = indices
+        .iter()
+        .find(|&&i| out[i].execution.before_local_end)?;
+    let issue = &out[start];
+    let Fact::Borrow { loan, .. } = &issue.fact else {
+        return None;
+    };
+    let (receiver, at) = issue.execution.receiver_step?;
+    let &stop = indices
+        .iter()
+        .find(|&&i| matches!(&out[i].fact,Fact::End { loan:q,.. } if q == loan))?;
+    let end = &out[stop];
+    let (owner, released) = end.execution.receiver_step?;
+    let (dot, call) = (end.node, issue.node);
+    if loan.kind != LoanKind::Shared
+        || loan.index.is_none()
+        || owner != receiver
+        || at == 0
+        || at >= released
+        || !matches!(end.domain.witness, MarkWitness::Edge(..))
+        || !nodes[dot].has_tag_name("circle")
+        || !nodes[call].has_tag_name("use")
+        || !same_row(nodes[dot], nodes[call])
+        || !out.iter().any(|p| {
+            p.domain.body == issue.domain.body
+                && matches!(&p.fact, Fact::Activate { loan:q,.. }
+                if q.index == Some(receiver) && q.source.id == loan.source.id)
+                && matches!(p.execution.receiver_step,Some((r,s)) if r == receiver && released < s)
+        })
+    {
+        return None;
+    }
+    let mut order = vec![start];
+    let mut relay = None;
+    for &i in indices {
+        let p = &out[i];
+        if p.domain.body != issue.domain.body
+            || p.arm != issue.arm
+            || p.cue != issue.cue
+            || p.capture.is_some()
+            || p.execution.phrase.is_some()
+            || p.execution.poll.is_some()
+            || p.both.is_some()
+        {
+            return None;
+        }
+        if i == start || i == stop {
+            continue;
+        }
+        match p.fact {
+            Fact::LastUse { .. }
+                if p.node == dot
+                    && p.domain.witness == issue.domain.witness
+                    && order.len() == 1 =>
+            {
+                order.push(i)
+            }
+            Fact::Relay { .. }
+                if p.node == call && p.domain.witness == end.domain.witness && relay.is_none() =>
+            {
+                relay = Some(i)
+            }
+            _ => return None,
+        }
+    }
+    let split = order.len();
+    order.push(stop);
+    order.extend(relay);
+    Some((order, dot, call, split))
+}
+
+fn sequence(
+    nodes: &[roxmltree::Node<'_, '_>],
+    out: &[Proven],
+    indices: &[usize],
+) -> Option<(Vec<usize>, usize, usize, usize)> {
+    let mut reserves = indices
+        .iter()
+        .map(|&i| &out[i])
+        .filter(|p| matches!(p.fact, Fact::Reserve { .. }));
+    let Some(reserve) = reserves.next() else {
+        return input_row(nodes, out, indices);
+    };
+    let Fact::Reserve { loan, .. } = &reserve.fact else {
+        return None;
+    };
+    let dot = reserve.node;
+    if reserves.next().is_some() || !nodes[dot].has_tag_name("circle") || loan.index.is_none() {
+        return None;
+    }
+    let call = indices
+        .iter()
+        .map(|&i| out[i].node)
+        .find(|&n| nodes[n].has_tag_name("use"))
+        .unwrap_or(dot);
+    if !same_row(nodes[dot], nodes[call]) {
+        return None;
+    }
+    let borrowed = indices
+        .iter()
+        .any(|&i| matches!(out[i].fact, Fact::Borrow { .. }));
+    for &i in indices {
+        let p = &out[i];
+        if (p.node != dot && p.node != call)
+            || p.domain.body != reserve.domain.body
+            || p.arm != reserve.arm
+            || p.cue != reserve.cue
+            || p.capture.is_some()
+            || p.execution.phrase.is_some()
+            || p.execution.poll.is_some()
+            || p.both.is_some()
+            || Some(p.execution.receiver_step?.0) != loan.index
+        {
+            return None;
+        }
+    }
+    if !borrowed {
+        return direct(out, indices, dot, call, loan);
+    }
+    if dot == call {
+        return None;
+    }
+    let mut steps = Vec::new();
+    // The step orders distinct instructions. Break ties by the
+    // effects of that instruction, such as a handoff on a store
+    // and release of the replaced value on the outgoing edge.
+    let mut inputs = BTreeMap::new();
+    let mut releases = BTreeMap::new();
+    let mut active = None;
+    let mut released = None;
+    let mut saved = false;
+    let mut limit = None;
+    let mut replacement = None;
+    let mut transfer = None;
+    for &i in indices {
+        let p = &out[i];
+        let (_, step) = p.execution.receiver_step?;
+        let rank = match &p.fact {
+            Fact::Reserve { .. } => 0,
+            Fact::Borrow { loan: input, .. }
+                if input.kind == LoanKind::Shared && input.source.id == loan.source.id && p.node == call =>
+            {
+                if inputs.insert(input.index?, (input, step)).is_some() {
+                    return None;
+                }
+                1
+            }
+            Fact::DirectLimit { holder, .. }
+                if step == 0
+                    && p.domain.witness == reserve.domain.witness
+                    && limit.replace(holder).is_none() =>
+            {
+                2
+            }
+            Fact::LastUse { .. } => 2,
+            Fact::Activate {
+                loan: owner, site, ..
+            } if owner == loan => {
+                saved = matches!(site, ActivationSite::Saved | ActivationSite::SavedArgument(_));
+                if active.replace((step, i)).is_some() {
+                    return None;
+                }
+                3
+            }
+            Fact::End { loan: q, link, .. } if q == loan => {
+                if let Some(
+                    EndLink::Tracked {
+                        replacement: Some(dest),
+                        conditional: false,
+                        ..
+                    }
+                    | EndLink::Repointed { base: dest },
+                ) = link
+                {
+                    replacement = Some((dest, step));
+                }
+                if released.replace((step, i)).is_some() {
+                    return None;
+                }
+                4
+            }
+            Fact::End { loan: q, .. } if q.kind == LoanKind::Shared => {
+                if releases.insert(q.index?, (q, step)).is_some() {
+                    return None;
+                }
+                4
+            }
+            Fact::Store { dest, .. } => {
+                if transfer.replace((dest, step)).is_some() {
+                    return None;
+                }
+                1
+            }
+            Fact::Handoff { delivery } => {
+                let Recipient::Binding { dest, .. } = &delivery.destination else {
+                    return None;
+                };
+                if !indices.iter().any(|&k| {
+                    matches!(&out[k].fact, Fact::Store{dest:other,..} if dest == other)
+                        && out[k].domain.witness == p.domain.witness
+                }) {
+                    return None;
+                }
+                2
+            }
+            Fact::Relay { .. } | Fact::MacroInput { .. } => 5,
+            _ => return None,
+        };
+        steps.push((step, rank, i));
+    }
+    let (when, activate) = active?;
+    if inputs.is_empty() || inputs.len() != releases.len() {
+        return None;
+    }
+    for (index, (input, start)) in inputs {
+        let &(end, stop) = releases.get(&index)?;
+        if input != end
+            || start == 0
+            || start > stop
+            || stop >= when
+            || replacement.is_some_and(|(_, n)| n >= start)
+        {
+            return None;
+        }
+    }
+    steps.sort_unstable();
+    let mut order: Vec<_> = steps.iter().map(|&(_, _, i)| i).collect();
+    let pos = if saved {
+        // Replacing the original holder kills tracking through it.
+        // It does not release the reference saved for the outer call.
+        let (dest, step) = transfer?;
+        if replacement != Some((dest, step)) || released?.0 != step || order.last() != Some(&activate) {
+            return None;
+        }
+        if let Some(holder) = limit {
+            // Keep the active use alongside the original reference
+            // limit. The call names the other operand of that use.
+            let callee = match &out[activate].fact {
+                Fact::Activate {
+                    method: Some(m),
+                    site: ActivationSite::Saved,
+                    ..
+                } => &m.method,
+                Fact::Activate {
+                    site: ActivationSite::SavedArgument(p),
+                    ..
+                } => &p.callee,
+                _ => return None,
+            };
+            if dest != holder
+                || !matches!(&out[order[order.len()-2]].fact,
+                Fact::Relay{mode:RelayMode::Method{source,..},receiver,..}
+                if receiver==callee && source.id==loan.source.id)
+            {
+                return None;
+            }
+            let last = order.len() - 1;
+            order.swap(last - 1, last);
+        }
+        order.len() - 1
+    } else {
+        if limit.is_some()
+            || transfer.is_some()
+            || replacement.is_some()
+            || order[order.len() - 2..] != [activate, released?.1]
+        {
+            return None;
+        }
+        order.len() - 2
+    };
+    Some((order, dot, call, pos))
+}
+
+/// A reservation, activation and final release on one dot. A
+/// returned reference can also have a chain of users on the call
+/// at its centre. Each use has its own return-edge proof. Match the
+/// first callee and the receiver place to the very same activation.
+fn direct(
+    out: &[Proven],
+    indices: &[usize],
+    dot: usize,
+    call: usize,
+    loan: &Loan,
+) -> Option<(Vec<usize>, usize, usize, usize)> {
+    let mut steps = vec![];
+    let mut method = None;
+    let mut active = None;
+    let mut released = None;
+    for &i in indices {
+        let p = &out[i];
+        let (_, step) = p.execution.receiver_step?;
+        let rank = match &p.fact {
+            Fact::Reserve { .. } if step == 0 => 0,
+            Fact::LastUse { .. } | Fact::Handoff { .. } if step == 0 => 1,
+            Fact::Activate {
+                loan: q,
+                method: callee,
+                site: ActivationSite::Call | ActivationSite::Direct | ActivationSite::Aggregate,
+            } if q == loan && active.replace(step).is_none() => {
+                method = callee.as_ref().map(|m| m.method.as_str());
+                2
+            }
+            Fact::Relay { .. } if p.node == call && dot != call => 3,
+            Fact::End {
+                loan: q,
+                possible: None,
+                ..
+            } if q == loan && released.replace(step).is_none() => 4,
+            Fact::RegionEnd { .. } if dot == call => 5,
+            _ => return None,
+        };
+        if rank != 3 && p.node != dot {
+            return None;
+        }
+        steps.push((step, rank, i));
+    }
+    let when = active?;
+    let end = released?;
+    if when == 0 || when > end {
+        return None;
+    }
+    steps.sort_unstable();
+    let mut pos = indices.len();
+    if call != dot {
+        pos = steps.iter().position(|&(_, rank, _)| rank == 3)?;
+        let mut next = method?;
+        let mut last = when;
+        for (offset, &(step, rank, i)) in steps[pos..steps.len() - 1].iter().enumerate() {
+            let Fact::Relay {
+                mode,
+                callee,
+                receiver,
+                ..
+            } = &out[i].fact
+            else {
+                return None;
+            };
+            if rank != 3
+                || !matches!(out[i].domain.witness, MarkWitness::Edge(..))
+                || callee != next
+                || step >= end
+            {
+                return None;
+            }
+            match mode {
+                RelayMode::Method { source, .. } | RelayMode::Reborrow { source, .. }
+                    if offset == 0 && step == when && source.id == loan.source.id => {}
+                RelayMode::Lent { .. } if offset > 0 && step > last => {}
+                _ => return None,
+            }
+            next = receiver;
+            last = step;
+        }
+        if when >= end || steps.last()?.1 != 4 || pos >= steps.len() - 1 {
+            return None;
+        }
+    }
+    Some((steps.into_iter().map(|(_, _, i)| i).collect(), dot, call, pos))
+}
+
+/// A receiver immediately followed by its activation cannot be
+/// cancelled in between, even if a later question mark or switch
+/// splits its releases. Lift that prefix only. In particular, never
+/// move an activation ahead of an earlier exit in an argument.
+fn local_intervals(out: &mut [Proven]) {
+    let mut nodes = BTreeMap::new();
+    for p in out.iter() {
+        if p.execution.before_local_end
+            || (matches!(p.fact, Fact::Reserve { .. } | Fact::Activate { .. })
+                && p.execution.receiver_step.is_some())
+        {
+            nodes.entry(p.node).or_insert_with(Vec::new);
+        }
+    }
+    for (i, p) in out.iter().enumerate() {
+        if let Some(v) = nodes.get_mut(&p.node) {
+            v.push(i);
+        }
+    }
+    for ids in nodes.values() {
+        for k in 1..ids.len() {
+            let p = &out[ids[k]];
+            if p.execution.phrase.is_some() || p.capture.is_some() || p.execution.poll.is_some() {
+                continue;
+            }
+            let first = match &p.fact {
+                Fact::Borrow { loan, .. }
+                    if p.execution.before_local_end
+                        && matches!(&out[ids[k-1]].fact,
+                    Fact::End{loan:q,..} if loan==q)
+                        && p.arm == out[ids[k - 1]].arm
+                        && p.cue == out[ids[k - 1]].cue
+                        && out[ids[k - 1]].execution.phrase.is_none() =>
+                {
+                    k - 1
+                }
+                Fact::Activate { loan, .. } if matches!(p.execution.receiver_step,Some((i,1)) if Some(i)==loan.index) =>
+                {
+                    let Some(pos) = ids[..k].iter().rposition(|&i| {
+                        matches!(&out[i].fact,Fact::Reserve{loan:q,..} if loan==q)
+                            && out[i].arm == p.arm
+                            && out[i].cue == p.cue
+                            && out[i].execution.receiver_step == loan.index.map(|n| (n, 0))
+                    }) else {
+                        continue;
+                    };
+                    if !matches!(&out[ids[pos+1]].fact,Fact::End{loan:q,..} if loan==q) {
+                        continue;
+                    }
+                    pos + 1
+                }
+                Fact::Reserve { loan, .. }
+                    if k >= 2
+                        && loan.index.is_some()
+                        && p.execution.receiver_step == loan.index.map(|n| (n, 0))
+                        && matches!(&out[ids[k-2]].fact,Fact::Activate{loan:q,..} if loan==q)
+                        && out[ids[k - 2]].execution.receiver_step == loan.index.map(|n| (n, 1))
+                        && out[ids[k - 2]].arm == p.arm
+                        && out[ids[k - 2]].cue == p.cue
+                        && matches!(&out[ids[k-1]].fact,Fact::End{loan:q,..} if loan==q) =>
+                {
+                    k - 2
+                }
+                _ => continue,
+            };
+            if ids[first..k].iter().any(|&i| {
+                out[i].domain.body != p.domain.body
+                    || out[i].capture.is_some()
+                    || out[i].execution.phrase.is_some()
+                    || out[i].execution.poll.is_some()
+            }) {
+                continue;
+            }
+            for j in (first + 1..=k).rev() {
+                out.swap(ids[j - 1], ids[j]);
+            }
+        }
+        if let Some(order) = through_question(out, ids) {
+            reorder(out, ids, &order);
+        }
+    }
+    split_question(out, &nodes);
+}
+
+/// A method result delivered to ? before it chooses a path.
+/// On success the same payload is reborrowed for the downstream
+/// call. Its return edge follows the move, not the other way round.
+/// The residual has an independent, explicitly conditional outcome.
+fn through_question(out: &[Proven], ids: &[usize]) -> Option<[usize; 7]> {
+    let &[r, a, e, c, h, z, q] = ids else { return None };
+    let Fact::Reserve { loan, .. } = &out[r].fact else {
+        return None;
+    };
+    let Fact::Activate {
+        loan: active,
+        method: Some(method),
+        ..
+    } = &out[a].fact
+    else {
+        return None;
+    };
+    let Fact::End {
+        loan: released,
+        returning: Some(CallEnd::Named(name)),
+        ..
+    } = &out[e].fact
+    else {
+        return None;
+    };
+    let Fact::Consumed { source, .. } = &out[c].fact else {
+        return None;
+    };
+    let Fact::Handoff { delivery: use_value } = &out[h].fact else {
+        return None;
+    };
+    let Fact::Result {
+        via: ResultPath::EarlyReturn { branch, input, .. },
+        ..
+    } = &out[z].fact
+    else {
+        return None;
+    };
+    let Fact::Handoff { delivery: question } = &out[q].fact else {
+        return None;
+    };
+    let ItemOrigin::Call {
+        producer,
+        callee,
+        slot,
+        ..
+    } = &question.origin
+    else {
+        return None;
+    };
+    let ItemOrigin::Projection {
+        producer: extract, ..
+    } = &use_value.origin
+    else {
+        return None;
+    };
+    let Some(Parcel::Success { local, .. }) = &use_value.parcel else {
+        return None;
+    };
+    let MarkWitness::Edge(exit, _) = out[e].domain.witness else {
+        return None;
+    };
+    let (switch, success) = out[e].arm?;
+    let (other, residual) = out[z].arm?;
+    if loan != active
+        || loan != released
+        || callee != &method.method
+        || out[r].execution.receiver_step != Some((loan.index?, 0))
+        || out[a].execution.receiver_step != Some((loan.index?, 1))
+        || out[a].domain.witness != MarkWitness::Point(Cut::At(*producer))
+        || slot != input
+        || question.input.as_ref() != Some(input)
+        || question.read != *branch
+        || branch != extract
+        || !matches!(&use_value.destination,Recipient::Argument{callee,slot:0} if callee==name)
+        || use_value.input.as_ref() != Some(local)
+        || local != &source.id
+        || switch != other
+        || success == residual
+        || success.block != exit.block
+        || use_value.read.block != exit.block
+        || use_value.read.statement_index >= exit.statement_index
+        || [c, h].iter().any(|&i| {
+            out[i].arm != out[e].arm
+                || out[i].cue != out[e].cue
+                || out[i].domain.witness != MarkWitness::Point(Cut::At(use_value.read))
+        })
+        || [a, q]
+            .iter()
+            .any(|&i| out[i].arm != out[r].arm || out[i].cue != out[r].cue)
+        || ids.iter().any(|&i| {
+            out[i].domain.body != out[r].domain.body
+                || out[i].capture.is_some()
+                || out[i].execution.phrase.is_some()
+                || out[i].execution.poll.is_some()
+                || out[i].both.is_some()
+        })
+    {
+        return None;
+    }
+    Some([r, a, q, c, h, e, z])
+}
+
+fn split_question(out: &mut [Proven], nodes: &BTreeMap<usize, Vec<usize>>) {
+    // Nested paths can have a separate dot for an access common
+    // to the success and residual alternatives. Keep both marks.
+    let mut starts = BTreeMap::new();
+    for ids in nodes.values() {
+        let &[r, e] = ids.as_slice() else { continue };
+        let Fact::Reserve { loan, .. } = &out[r].fact else {
+            continue;
+        };
+        let Some(num) = loan.index else { continue };
+        if !matches!(&out[e].fact,Fact::End{loan:q,..} if loan==q) {
+            continue;
+        }
+        starts
+            .entry((out[r].domain.body.def_index(), num))
+            .and_modify(|v| *v = None)
+            .or_insert(Some((r, e)));
+    }
+    for ids in nodes.values() {
+        let &[c, h, a, z, q] = ids.as_slice() else {
+            continue;
+        };
+        let Fact::Activate { loan, .. } = &out[a].fact else {
+            continue;
+        };
+        let Some(num) = loan.index else { continue };
+        let Some(&Some((r, e))) = starts.get(&(out[a].domain.body.def_index(), num)) else {
+            continue;
+        };
+        if through_question(out, &[r, a, e, c, h, z, q]).is_some() {
+            reorder(out, ids, &[a, q, c, h, z]);
+        }
+    }
+}
+
+/// A call icon can show an activation copied from its own underlying
+/// dot. Both physical triggers need the same complete sentence. Sharing
+/// just the dot's initial arm cue would make the viewer append the
+/// qualified activation once more, after the borrow already ended.
+/// The whole mark must use the fully qualified form in this case.
+pub(in super::super) fn copied_activations(
+    nodes: &[roxmltree::Node<'_, '_>],
+    out: &[Proven],
+    first: usize,
+) -> BTreeSet<usize> {
+    let mut full = BTreeSet::new();
+    for p in &out[first..] {
+        let Fact::Caption {
+            label: captions::Label::Related { original, .. },
+        } = p.fact()
+        else {
+            continue;
+        };
+        let a = &out[*original];
+        if matches!(a.fact(), Fact::Activate { .. })
+            && a.arm().is_some()
+            && nodes[p.node].has_tag_name("use")
+            && nodes[a.node].has_tag_name("circle")
+            && centre(nodes[p.node]).is_some_and(|point| Some(point) == centre(nodes[a.node]))
+        {
+            full.insert(a.node);
+        }
+    }
+    full
+}
+
+/// An existing call caption can refer to an activation on a separate
+/// read dot. The viewer joins the call with the reservation dot instead.
+/// Keep the original proof on the read dot. Move the release to the
+/// overlapping call after that caption, without changing any backlink.
+pub(in super::super) fn after_captions(nodes: &[roxmltree::Node<'_, '_>], out: &mut [Proven], first: usize) {
+    let mut linked = BTreeSet::new();
+    let mut calls = BTreeMap::new();
+    for (i, p) in out.iter().enumerate().skip(first) {
+        let Fact::Caption {
+            label: captions::Label::Related { original, .. },
+        } = &p.fact
+        else {
+            continue;
+        };
+        linked.insert(*original);
+        if !matches!(out[*original].fact, Fact::Activate { .. }) || !nodes[p.node].has_tag_name("use") {
+            continue;
+        }
+        let Some(key) = centre(nodes[p.node]) else {
+            continue;
+        };
+        calls.entry(key).or_insert_with(Vec::new).push(i);
+    }
+    if calls.is_empty() {
+        return;
+    }
+    for (i, p) in out.iter().enumerate().skip(first) {
+        if let Some(hit) = centre(nodes[p.node]).and_then(|x| calls.get_mut(&x)) {
+            if hit.first() != Some(&i) {
+                hit.push(i);
+            }
+        }
+    }
+    for group in calls.values() {
+        let &[caption, r, e] = group.as_slice() else {
+            continue;
+        };
+        let Fact::Caption {
+            label: captions::Label::Related { original, .. },
+        } = out[caption].fact
+        else {
+            continue;
+        };
+        let trigger = out[caption].node;
+        let action = &out[original];
+        let start = &out[r];
+        let end = &out[e];
+        let Fact::Activate { ref loan, .. } = action.fact else {
+            continue;
+        };
+        let Some(index) = loan.index else { continue };
+        if e >= caption
+            || linked.contains(&e)
+            || linked.contains(&caption)
+            || original == e
+            || start.node != end.node
+            || start.node == action.node
+            || !nodes[start.node].has_tag_name("circle")
+            || nodes[start.node].parent() != nodes[trigger].parent()
+            || ["data-rv-var", "data-rv-line"].iter().any(|&attr| {
+                nodes[start.node].attribute(attr).is_none()
+                    || nodes[start.node].attribute(attr) != nodes[trigger].attribute(attr)
+            })
+            || !matches!(&start.fact,Fact::Reserve{loan:q,..} if q==loan)
+            || !matches!(&end.fact,Fact::End{loan:q,..} if q==loan)
+            || start.domain.body != end.domain.body
+            || start.domain.body != action.domain.body
+            || start.arm != action.arm
+            || start.cue != action.cue
+            || start.execution.receiver_step != Some((index, 0))
+            || action.execution.receiver_step != Some((index, 1))
+            || [start, end, action].iter().any(|p| {
+                p.execution.phrase.is_some()
+                    || p.capture.is_some()
+                    || p.execution.poll.is_some()
+                    || p.both.is_some()
+            })
+        {
+            continue;
+        }
+        out[e].placed(trigger);
+        out.swap(e, caption);
+    }
+}

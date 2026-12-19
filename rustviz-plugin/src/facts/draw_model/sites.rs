@@ -33,7 +33,7 @@ use crate::facts::flow::DefKind;
 use crate::facts::{SegmentPoint, PlaceId};
 use rustc_middle::mir::Location;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// A site: an index into its body's arena (`SiteArena::sites`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -265,14 +265,18 @@ impl SiteArena {
             SiteOrigin::Point { .. } | SiteOrigin::Control { .. } => (place, origin, route, 0),
             SiteOrigin::Structural { .. } | SiteOrigin::Derived { .. } => (place, origin, route, row),
         };
-        if let Some(&id) = self.site_index.get(&key) { return id; }
+        let entry = match self.site_index.entry(key) {
+            Entry::Occupied(site) => return *site.get(),
+            Entry::Vacant(slot) => slot,
+        };
         let id = SiteId(self.sites.len() as u32);
-        if let SiteOrigin::Mir { sample, .. } | SiteOrigin::Effect { sample, .. } = key.1 {
+        let origin = entry.key().1.clone();
+        if let SiteOrigin::Mir { sample, .. } | SiteOrigin::Effect { sample, .. } = origin {
             self.sample_index.entry((place, sample)).or_default().push(id);
         }
-        self.sites.push(Site { id, place, value: None, origin: key.1.clone(), route, effects, before, after, preferred_row: row });
+        self.sites.push(Site { id, place, value: None, origin, route, effects, before, after, preferred_row: row });
         self.place_sites.entry(place).or_default().push(id);
-        self.site_index.insert(key, id);
+        entry.insert(id);
         id
     }
 
@@ -304,11 +308,11 @@ impl SiteArena {
     }
 
     pub(crate) fn edge(&mut self, from: SiteId, to: SiteId, role: FlowRole, proven: bool) -> EdgeId {
-        if let Some(&id) = self.edge_index.get(&(from, to, role)) { return id; }
-        let id = EdgeId(self.edges.len() as u32);
-        self.edges.push(FlowEdge { id, from, to, role, proven });
-        self.edge_index.insert((from, to, role), id);
-        id
+        *self.edge_index.entry((from, to, role)).or_insert_with(|| {
+            let id = EdgeId(self.edges.len() as u32);
+            self.edges.push(FlowEdge { id, from, to, role, proven });
+            id
+        })
     }
 
     pub(crate) fn get(&self, id: SiteId) -> &Site {
