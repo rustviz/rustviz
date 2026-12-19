@@ -6,7 +6,10 @@ is unnamed. Separate that loan from borrowing the returned place.
 from html import unescape
 
 from rv3_arguments import sole
-from rv3_borrows import erased, issued, issue_store
+from rv3_boundaries import edges
+from rv3_link_call_ends import continuous
+from rv3_link_o_indexed import read, single
+from rv3_borrows import edge_matches, erased, issued, issue_store
 from rv3_calls import call
 from rv3_contact import anchors, qualifier
 from rv3_inventory import region_points
@@ -14,7 +17,7 @@ from rv3_link_index import subscript
 from rv3_link_index_comparisons import operand, receiver
 from rv3_link_index_receivers import inputs, same_loan
 from rv3_link_initializers import destination
-from rv3_link_issuance import paired, subject
+from rv3_link_issuance import paired, subject, unique_path
 from rv3_link_o_boxonly import contrary
 from rv3_link_o_projections import binding
 from rv3_link_payloads import agreement
@@ -69,7 +72,7 @@ def typed(b, q):
             return via
 
 
-def receives(b, q):
+def receives(b, q, *, exit_at=None):
     """A direct &v[key] or &mut v[key] initializes one named binding."""
     j = sole(b, q.result, {"Borrow"})
     if j is None:
@@ -98,7 +101,11 @@ def receives(b, q):
     # Writing through a newly bound &mut does not repoint its slot.
     for n in b.defs[l]:
         if n != w and (not q.mutable or b.events[n]["k"] != "Assignment"
-                       or b.events[n]["place"]["projection"] != ["deref"] or not b.reaches(w, n)):
+                       or b.events[n]["place"]["projection"] != ["deref"]
+                       # A drop before the last write can interrupt reaches().
+                       # The exit rule checks continuous(b, j, cut), and
+                       # this projected store cannot repoint the holder.
+                       or not b.reaches(w, n) and b.events[n]["at"] != exit_at):
             return
     regions = b.raw["inferred" if e["loan"] is None else "indexed"]
     if tuple(e["at"]) not in region_points(regions.get(str(e["region"]), "")):
@@ -139,8 +146,10 @@ def holder(b, q):
                 or b.d.stroke_lanes.get(m.id, m.lane) != m.lane or b.source(i) != m.column
                 or q.op[6:8] not in b.d.tokens[m.handle]):
             continue
-        words = quote(f"{q.text} borrows {label} {how} for {goal}.")
-        hit = paired(b, i, t, words, words)
+        purpose = f" for {q.text} to supply {goal}."
+        kind = "[Mm]utable" if q.mutable else "[Ii]mmutable"
+        hit = paired(b, i, t, quote(f"Rust borrows {label} {how}" + purpose),
+                     kind + " borrow of " + quote(label + purpose))
         if agreement(t, hit) == cue:
             yield [hit, held], via
 
@@ -193,11 +202,93 @@ def combined(b, hit):
     return True
 
 
+
+def element_exit(b, q, via):
+    """IndexMut receives one loan. The caller reborrows *result into
+    a named reference. Only the second loan is a claim here.
+    """
+    if not q.mutable or not via:
+        return
+    src = b.events[q.loan]["place"]
+    base = src["local"]
+    key = b.d.source[q.op[10]:q.op[11]].decode()
+    if (not key.isascii() or not key.isdigit() or q.text != f"{b.root(base)}[{key}]"
+            or 2 in call(b, q.result).args or src["projection"] not in ([], ["deref"])
+            or b.source(q.loan) != b.root(base)
+            or not erased(b.events[q.stage]["type"]).startswith("&mut std::vec::Vec<")
+            or sum(1 for v in range(len(b.v)) if b.root(v) == b.root(base)) != 1):
+        return
+    # The current v must still denote the original collection.
+    # Count whole definitions only. A write through a reference
+    # cannot repoint the slot. Reject exposed reference slots too.
+    whole = [n for n in b.defs[base] if not b.events[n]["place"]["projection"]]
+    if (len(whole) != int(not b.v[base]["arg"]) or src["projection"] and any(
+            b.events[n]["place"] == dict(local=base, projection=[])
+            and b.events[n]["kind"] != "Shared" for n in b.kind["Borrow"] + b.kind["Reservation"])):
+        return
+    j = sole(b, q.result, {"Borrow"})
+    if j is None:
+        return
+    e = b.events[j]
+    if (e["loan"] is None or e["kind"] != "Mut { kind: Default }" or not same_loan(b, e)
+            or e["place"] != dict(b.events[q.result]["place"], projection=["deref"])
+            or not b.reaches(q.result, j) or contrary(b, j)):
+        return
+    n = only(k for k in b.kind["LoanEnd"] if edge_matches(b, j, k)
+             and not b.rows[k]["rule"] and b.rows[k]["lane"] == "normal")
+    if n is None or b.reasons[n]:
+        return
+    cut = b.events[n]
+    if (edges(b, cut["at"]) != [tuple(cut["successor"])] or not continuous(b, j, n)
+            or not single(b, n) or contrary(b, n)):
+        return
+    data = only(receives(b, q, exit_at=cut["at"]))
+    if data is None:
+        return
+    holder, start, cue, (issue, w) = data
+    l = e["store"]["local"]
+    if issue != j or not start:
+        return
+    stem = "[Tt]he " + quote(f"mutable borrow of {q.text} created for {holder} ends")
+    for t, name in anchors(b, l):
+        m = t.m
+        if (name != holder or not m.hit or not dot(b, n, m) or not anchored(b, m)
+                or not binding(b, m.binding, l) or b.d.stroke_lanes.get(m.id, m.lane) != m.lane):
+            continue
+        hit = read(b, n, t, stem + quote(" here."), stem + quote("."))
+        if hit is None and t.target == start[0] and cue:
+            # A single unused-holder block may share the initial path
+            # prefix. Require the exact contiguous clauses in both styles.
+            if (cut["at"] != [e["at"][0], e["at"][1]+1] or b.site(n)["callsite"] != b.v[l]["pattern"]["span"]
+                    or not unique_path(b, j, m, cue)):
+                continue
+            hit = t.match([
+                quote(f"{holder} now holds a mutable reference."),
+                quote(f"There are no further direct uses of this reference in {holder}."),
+                stem + quote(" here.")], [
+                quote(f"{holder} gets a mutable reference."),
+                quote(f"No further direct use of this reference in {holder}."),
+                stem + quote(".")], context=qualifier(b, j))
+            if not hit or agreement(t, hit) != cue:
+                continue
+        if not hit:
+            continue
+        for style, (seq, (p, size)) in enumerate(zip(t.words, hit[1:], strict=True)):
+            scope = holder + (" goes out of scope." if not style else " leaves scope.")
+            if (seq[p+size:] not in ([], [("", scope)]) or any(w == scope for _, w in seq[:p])):
+                break
+        else:
+            yield [hit, start] if hit[0] != start[0] or hit[1][1] == 1 else [hit], [q.loan, *via, j, w], n
+
+
 def run(b):
     for n in b.kind["CallResult"]:
         if b.events[n]["callee"] not in {"std::ops::Index::index", "std::ops::IndexMut::index_mut"}:
             continue
         q = subscript(b, n)
+        if q and q.mutable and (release := only(element_exit(b, q, typed(b, q)))):
+            citations, facts, end = release
+            b.record([end], citations, "release of the indexed reborrow", via=facts)
         if (not q or b.rows[q.loan]["rule"] or b.reasons[q.loan] or not (via := typed(b, q))
                 or not (view := proof(b, q))):
             continue

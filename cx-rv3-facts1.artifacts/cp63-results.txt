@@ -1,0 +1,304 @@
+CP63 • v63s install and v63r full prior plus v63s full V2 rerender
+511797f9512b1e0342a55bdee22f491d840578681c71fb8ca9b9c03a3ba0ce6d  gate62published/work.patch
+fcdc0b9d6a8fa80480230eceb0fe11ec59bb059431c724f859247045f9a4ba81  gate63s/work.patch
+05ea9ace50d429c7545b895e393a0140dad68efc863908661adb2eee700a88b0  gate63published/work.patch
+2a0ec2272202faf0986874e7b82678eead8afc69c11deb7e5d8fd84751a90f34  scripts/rv3_paths.py
+a1c36392777ebc20fe386c6169527c6129d45c0b3fc3cebdcebd20391c09ca0f  scripts/rv3_receiver_order.py
+6738a0a60ef2d98a8d1d264f91fb946b1a0789884d7e342b07583434c7440e72  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v63s-root/bin/cargo-rv-plugin
+ab4f5ecb078bdf826d2d77a62ba0ad08ef7ccf288d3827965f6d012dcb6fe669  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v63s-root/bin/rv-plugin-driver
+da12a128bfbb3b3817fd63a5f57abd062e2074f9ce98c277af2e388ca8f9126a  phase63s-source.sha
+c747504fcf8348fa3dee6c304b79e132f9d37bb27b457f43cbbc922c8453a834  phase63zj-reader.sha
+---
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --workspace --locked --no-run --no-fail-fast 
+
+compile exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6m 58s
+---
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+
+clippy exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 28.98s
+---
+cargo test --locked -p rustviz-plugin --lib 
+
+units exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.15s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.21s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.26s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 7.16s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 24.58s
+---
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+
+pins exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.58s
+test result: ok. 723 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 135.38s
+---
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+
+budget exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+render budget (linux, default): cr_p27_big (186 lines): 14.85 CPU s (15.94 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.32 CPU s (1.64 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.69 CPU s (18.22 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.27 CPU s (3.30 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.80s
+1656
+d253.r63:test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 704 filtered out; finished in 6.79s
+base-root.r63:test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 704 filtered out; finished in 2.76s
+v62g-root.r63:test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 704 filtered out; finished in 2.37s
+v63q-root.r63:test result: FAILED. 16 passed; 3 failed; 0 ignored; 0 measured; 704 filtered out; finished in 2.28s
+--- land63
+links-96
+links-97
+links2-35
+--- phase63r-comparison
+v63r 2896 ok
+examples-v63r 42 ok
+generated-v63r 3222 ok
+v63r {'errors': 0, 'figures': 2896, 'records': 401485, 'word limit': 129}
+examples-v63r {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v63r {'errors': 0, 'figures': 3222, 'records': 849983, 'word limit': 33}
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 19, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 165, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 203, 'paint': 0, 'elements': 0})
+Counter()
+all {'files': 6160, 'text': 1148719, 'brief': 1148719}
+--- phase63-panels.log
+examples- v63r v63s 42 audit changes 29 a2bf8c46405ca77b4152dc0ee96cf3ab8b88ec837e74e121589e782b45705817 {('ac6b', '5e97'): 41} {('audit', 'records', '*', 'evidence'): 39}
+ v63r v63s 2896 audit changes 1583 2a82b1ab5d74db3cd1e3f12a45f21c484505786a4d4f62ab160e70787a60a9b1 {('ac6b', '5e97'): 4470} {('audit', 'records', '*', 'evidence'): 3663, ('audit', 'unproved', '*', 'question'): 150, ('audit', 'records', '*', 'expansion', 'expansion'): 11}
+generated- v63r v63s 3222 audit changes 2882 629b737ce7ad68c5f5c12bf983860129684969f10a7fac0532fd5af58f7f9a3c {('ac6b', '5e97'): 8679} {('audit', 'records', '*', 'evidence'): 5594, ('audit', 'unproved', '*', 'question'): 286}
+--- cp63r-delta.log
+book Counter({'files': 127, 'identical timeline and hovers': 127})
+combos Counter({'files': 362, 'identical timeline and hovers': 343, 'permutation': 26, 'timeline changed': 19, 'changed observations': 19, 'words': 18})
+corpus Counter({'files': 2407, 'identical timeline and hovers': 2242, 'words': 380, 'timeline changed': 165, 'permutation': 165, 'changed observations': 165})
+examples Counter({'files': 42, 'identical timeline and hovers': 42})
+generated Counter({'files': 3222, 'identical timeline and hovers': 3019, 'permutation': 390, 'timeline changed': 203, 'changed observations': 203, 'words': 102})
+--- phase63z-paired.log
+selected 184 with gains on unchanged panels 0 of 184
+b78z {'events': 62275, 'needs product': 80, 'reader sufficient': 7} 87
+{('receiver reserved and activated around shared inputs',): 76, ('activate mutable argument past return',): 2, ('reserve mutable argument past return',): 2}
+--- v63r-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 308, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 297, 'deleted': 2, 'added': 3} delta words -41
+--- v63r-off-diff.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'elements': 563, 'any': 2, 'paint': 2, 'identical_unsupported': 2})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+--- v63r-probes.log
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+box_payload_whole_move_898 bb18 switchInt(copy ((*_29).1: i32)) -> [0: bb20, otherwise: bb19]
+box_payload_whole_move_898 bb19 falseEdge -> [real: bb22, imaginary: bb21]
+box_payload_whole_move_898 bb20 falseEdge -> [real: bb23, imaginary: bb19]
+box_payload_whole_move_898 bb22 _48 = &(*_29);
+box_payload_whole_move_898 bb22 switchInt(move _49) -> [0: bb29, otherwise: bb28]
+box_payload_whole_move_898 bb28 _47 = move (*_29);
+box_payload_whole_move_898 bb29 goto -> bb21;
+box_payload_whole_move_898 borrow x710 -> x760 merged. One bb28[6] move instead of two copies of its token. Explanation parts retained.
+box_payload_whole_move_898 indexed timeline elements 597 596 other changed site attributes {'data-rv-to-site': 260, 'data-rv-site': 177, 'data-rv-from-site': 300}
+match_guard_let_chain bb9 switchInt(copy _7) -> [0: bb11, otherwise: bb10]
+match_guard_let_chain bb10 falseEdge -> [real: bb13, imaginary: bb12]
+match_guard_let_chain bb11 falseEdge -> [real: bb14, imaginary: bb10]
+match_guard_let_chain bb13 _18 = &_2;
+match_guard_let_chain bb13 ::deref(move _18) -> [return: bb17
+match_guard_let_chain bb17 ::last(move _16) -> [return: bb18
+match_guard_let_chain bb18 _19 = discriminant(_15);
+match_guard_let_chain bb18 switchInt(move _19) -> [1: bb19, otherwise: bb24]
+match_guard_let_chain bb19 falseEdge -> [real: bb20, imaginary: bb24]
+match_guard_let_chain bb20 _22 = &_1;
+match_guard_let_chain bb20 _21 = &(*_22);
+match_guard_let_chain bb20 check(move _21) -> [return: bb21
+match_guard_let_chain both dots/calls right 50px. Verified arrow path change. M 245.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275 M 295.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275
+match_guard_let_chain indexed timeline elements 154 154 other changed site attributes {'data-rv-from-site': 82, 'data-rv-to-site': 79, 'data-rv-site': 44}
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]} ['box_payload_whole_move_898.rs', 'match_guard_let_chain.rs']
+--- v63r-order.log
+Counter({'printed issues': 57037, 'files': 6160, 'reversed pairs': 14, 'affected': 11})
+--- r63-order-check
+judged 14 Counter({'argument takes the residual edge or reaches the call on success': 6, "end on entry to next pass precedes that pass's new issue": 4, 'binding overwritten after reservation, call still consumes the saved receiver': 4})
+--- v62g-phase63r.log
+Counter({'files': 6160, 'candidates': 869, 'flags': 532, 'with candidates': 277, 'with flags': 227, 'direct styles': 12, 'matched dots': 0})
+--- v63r-phase63.log
+Counter({'files': 6160, 'candidates': 869, 'direct styles': 520, 'with candidates': 277, 'matched dots': 24, 'flags': 0, 'with flags': 0})
+--- cp63all-trace.err
+matched 91 in 21 {('additional', 'Activation'): 21, ('additional', 'Reservation'): 21, ('additional', 'Assignment'): 21, ('additional', 'Move'): 21, ('additional', 'ReferenceLastUse'): 2, ('different premise', 'Activation'): 1, ('different premise', 'Reservation'): 1, ('different premise', 'Assignment'): 1, ('different premise', 'Move'): 1, ('additional', 'LoanEnd'): 1}
+--- b78zj-joint.log
+links-96 82 overlap 0
+links-97 63 overlap 0
+links2-35 35 overlap 0
+combined 180 expected 180 changed evidence 0 lost key rows 0 extra key rows 0
+--- b78z-replays
+20 {'required': 87, 'groups': 26, 'replays': 365, 'words 0': 403, 'words 1': 407, 'line': 403, 'hit': 403, 'role': 403, 'lane': 403, 'owner': 383, 'column': 383, 'alternatives': 40} failures 0
+--- b78z-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 12
+corpus missing stated 75
+--- b78z-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 156438, 'previous links': 160526, 'same link': 159108, 'changed link': 1418, 'surrounding text': 359, 'missing -> stated': 87}
+--- b78zj-replays
+37 {'required': 180, 'groups': 87, 'replays': 1139, 'words 0': 527, 'words 1': 527, 'line': 362, 'hit': 362, 'role': 362, 'lane': 362, 'owner': 299, 'column': 299, 'endpoints': 63} failures 0
+--- b78zj-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 6
+corpus missing stated 174
+--- b78zj-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 156525, 'previous links': 160633, 'same link': 160633, 'missing -> stated': 180}
+--- b78z-transition.log
+previously cited 1777 in 184 links {'position only': 543, 'new quote': 871, 'surrounding': 359, 'different premise': 4}
+2 activate mutable argument past return => ('receiver activated and live past method return',)
+2 reserve mutable argument past return => ('receiver activated and live past method return',)
+newly cited 87 in 20
+checked 2896 553450 for replay 1864 in 184
+--- b78z-challenged
+184 {'required': 1864, 'groups': 1162, 'replays': 6130, 'words 0': 2547, 'words 1': 2621, 'line': 2515, 'hit': 2515, 'role': 2515, 'lane': 2515, 'owner': 2434, 'column': 2434, 'alternatives': 7332, 'endpoints': 40, 'distinct carrier': 16} failures 0
+--- b78zj-evidence.log
+b78z → b78zj {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 156525 prior links 160633
+new stated keys 180 in 37 programs
+combos	Assignment	1	whole move at its private operand slot
+combos	DropSite	1	retained destruction on question failure
+combos	Move	1	whole move at its private operand slot
+combos	RuntimeDrop	1	retained destruction on question failure
+combos	ScopeEnd	1	question failure before initialization
+combos	ScopeEnd	1	storage ends on question failure
+corpus	Assignment	21	last field moved into drop
+corpus	Assignment	40	whole move at its private operand slot
+corpus	DropSite	9	retained destruction on question failure
+corpus	Move	42	last field moved into drop
+corpus	Move	40	whole move at its private operand slot
+corpus	RuntimeDrop	9	retained destruction on question failure
+corpus	ScopeEnd	5	question failure before initialization
+corpus	ScopeEnd	8	storage ends on question failure
+--- b78zj.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 288,
+    "figures": 362,
+    "missing": 2092,
+    "stated": 10290,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1552,
+    "figures": 2407,
+    "missing": 14669,
+    "stated": 144224,
+    "total": 516170
+  }
+}
+--- b78zj-audit
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 167, 'stated': 10290, 'links': 10511, 'different row': 690, 'related binding': 1061, 'no local': 312, 'same citation and kind': 1244, 'claims': 6442, 'sentence positions': 14652, 'missing to stated': 6, 'outer column': 85}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18813, 'stated': 144224, 'links': 148067, 'different row': 9802, 'no local': 2380, 'related binding': 9313, 'claims': 98020, 'sentence positions': 216907, 'same citation and kind': 13222, 'outer column': 822, 'missing to stated': 174}
+--- cp63-summary
+b77b {'programs': 2896, 'events': 553450, 'claims': 105894, 'citations': 124570, 'C8': 55834, 'links': 160526, 'stated': 156438, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 17028, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b77b stated / missing [('book', 2191, 0), ('combos', 10272, 2110), ('corpus', 143975, 14918)]
+b77b changed keys 331
+by kind [(('combos', 'missing', 'stated', 'ScopeEnd'), 1), (('corpus', 'missing', 'stated', 'Activation'), 8), (('corpus', 'missing', 'stated', 'Assignment'), 14), (('corpus', 'missing', 'stated', 'Borrow'), 31), (('corpus', 'missing', 'stated', 'CallResult'), 1), (('corpus', 'missing', 'stated', 'Copy'), 1), (('corpus', 'missing', 'stated', 'DropSite'), 26), (('corpus', 'missing', 'stated', 'LoanEnd'), 40), (('corpus', 'missing', 'stated', 'Move'), 14), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 28), (('corpus', 'missing', 'stated', 'Reservation'), 8), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 26), (('corpus', 'missing', 'stated', 'ScopeEnd'), 133)]
+b78z {'programs': 2896, 'events': 553450, 'claims': 105924, 'citations': 124700, 'C8': 55834, 'links': 160633, 'stated': 156525, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 16941, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b78z stated / missing [('book', 2191, 0), ('combos', 10284, 2098), ('corpus', 144050, 14843)]
+b78z changed keys 87
+by kind [(('combos', 'missing', 'stated', 'Activation'), 3), (('combos', 'missing', 'stated', 'Assignment'), 3), (('combos', 'missing', 'stated', 'Move'), 3), (('combos', 'missing', 'stated', 'Reservation'), 3), (('corpus', 'missing', 'stated', 'Activation'), 18), (('corpus', 'missing', 'stated', 'Assignment'), 18), (('corpus', 'missing', 'stated', 'LoanEnd'), 1), (('corpus', 'missing', 'stated', 'Move'), 18), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 2), (('corpus', 'missing', 'stated', 'Reservation'), 18)]
+b78zj {'programs': 2896, 'events': 553450, 'claims': 106011, 'citations': 124857, 'C8': 55834, 'links': 160813, 'stated': 156705, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 16761, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b78zj stated / missing [('book', 2191, 0), ('combos', 10290, 2092), ('corpus', 144224, 14669)]
+b78zj changed keys 180
+by kind [(('combos', 'missing', 'stated', 'Assignment'), 1), (('combos', 'missing', 'stated', 'DropSite'), 1), (('combos', 'missing', 'stated', 'Move'), 1), (('combos', 'missing', 'stated', 'RuntimeDrop'), 1), (('combos', 'missing', 'stated', 'ScopeEnd'), 2), (('corpus', 'missing', 'stated', 'Assignment'), 61), (('corpus', 'missing', 'stated', 'DropSite'), 9), (('corpus', 'missing', 'stated', 'Move'), 82), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 9), (('corpus', 'missing', 'stated', 'ScopeEnd'), 13)]
+--- cp63zj-book-controls
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp63zj-facefull-face.counts
+cp63zj-facefull-face 0 findings
+all 6160 figures 913449 reachable 1151941 observations 2840060 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56842 units 0 unread 0 flagged
+corpus 2407 figures 281420 reachable 343097 observations 845178 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7910 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779331 observations 1920999 units 0 unread 0 flagged
+--- cp63fixed-ctls
+links-o-inputs-controls 0 6 230 {'also_defines': 6, 'auto_ref': 2, 'binding': 6, 'binding body': 6, 'binding local': 6, 'column': 6, 'copy_type': 1, 'different operand tested': 1, 'end': 6, 'endpoints': 6, 'guard': 6, 'hit': 6, 'i
+links-index-receivers-svg 0 SVG trials 84 {'control': 27, 'Explain': 17, 'Brief': 17, 'role': 4, 'hidden': 5, 'column': 4, 'row': 4, 'lane': 3, 'no-lane': 3}
+files 2 failed 0
+--- phase63r-ctrl.log
+10 384 {'activation time': 10, 'auto_ref': 10, 'binding body': 10, 'binding local': 10, 'broken path': 11, 'column': 10, 'endpoint': 1, 'hit': 10, 'index boundary': 3, 'inner call': 11, 'kind': 21, 'lane': 10, 'line': 10, 'loan': 21, 'missing uses': 10, 'op': 11, 'order 0': 42, 'order 1': 42, 'ordinal': 21, 'outer method': 10, 'place': 11, 'swapped hover flagged': 9, 'wording 0': 40, 'wording 1': 40}
+--- phase63r-svg.log
+115 {'dot control': 5, 'dot hidden': 5, 'dot row': 5, 'dot lane': 5, 'dot column': 5, 'dot role': 5, 'dot source': 5, 'dot centre': 5, 'dot operation 0': 5, 'dot end 0': 5, 'dot operation 1': 5, 'dot end 1': 5, 'call hidden': 5, 'call row': 5, 'call lane': 5, 'call column': 5, 'call role': 5, 'call source': 5, 'call centre': 5, 'call operation 0': 5, 'call end 0': 5, 'call operation 1': 5, 'call end 1': 5}
+--- v63r-direct2
+Rendered trials 24 {'()': 6, '(0,)': 6, '(1,)': 6, '(0, 1)': 6}
+--- test63zj-conditions
+6 138 {'activation': 1, 'binding': 5, 'binding body': 1, 'binding local': 1, 'block extent': 2, 'column': 6, 'copy_type': 3, 'definition resolution': 3, 'different alias': 3, 'foreign callsite': 5, 'generated': 5, 'guard': 3, 'hit': 6, 'kind': 1, 'lane': 6, 'line': 6, 'loan': 1, 'match start': 3, 'no switch': 5, 'op': 5, 'operator': 2, 'operator HIR': 2, 'operator span': 2, 'ordinal': 8, 'region': 1, 'successor': 4, 'switch operand': 5, 'tail extent': 2, 'type': 9, 'usize': 2, 'wording 0': 12, 'wording 1': 12, 'wrong Boolean local': 3, 'wrong variable': 3}
+--- qual63zj.svg
+SVG trials 74 {'control': 14, 'Explain': 9, 'Brief': 9, 'hidden': 7, 'row': 7, 'column': 7, 'source': 7, 'role': 7, 'lane': 7}
+--- cp63zj-ctls
+files 271 failed 1
+--- cp63zj-link
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+--- cp63zj-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+links-o-inputs-controls
+271 distinct control files passed after the two adapter reruns in cp63fixed-ctls
+      0 b78z.err
+   1777 b78z-claimdiff.jsonl
+      0 b78zj.err
+      0 b78zj-claimdiff.jsonl
+      0 cp63zj-facefull-face.jsonl
+      0 cp63zj-facefull-face.unread
+   1082 cp63r-delta.tsv
+      1 cp63r-delta-extra.tsv
+    272 cp63zj-ctls
+     91 cp63all-trace.jsonl
+   3223 total

@@ -1,0 +1,35 @@
+links-52 51 overlap 0
+links-53 62 overlap 0
+links-54 57 overlap 0
+links-55 154 overlap 0
+links-56 73 overlap 0
+links-57 111 overlap 0
+links-58 113 overlap 0
+links-59 77 overlap 0
+links-60 86 overlap 0
+links-61 29 overlap 0
+links-62 57 overlap 0
+links-63 144 overlap 0
+links2-1 153 overlap 0
+links2-2 282 overlap 0
+links2-3 35 overlap 0
+links2-4 91 overlap 0
+links2-5 26 overlap 0
+DIFFERENT ('stored_borrow_end_in_arms_997.rs', 11, 29)
+DIFFERENT ('stored_borrow_end_in_arms_997.rs', 13, 30)
+DIFFERENT ('stored_borrow_holder_copy_or_arm_997.rs', 11, 43)
+DIFFERENT ('stored_borrow_holder_copy_or_arm_997.rs', 11, 56)
+combined 1601 expected 1601 changed evidence 4 lost key rows 0 extra key rows 0
+('stored_borrow_end_in_arms_997.rs', 11, 29) 474 474 Mark(id='w>y@L65:arrow:move', column='', line=65, end=65, lane='', words=['When c is true, move from w to y.', 'When c is true, move from w to y.'], hit=[318, 2085], binding=None, role='arrow', handle=None, endpoints=('30', '31'), symbols=('w', 'y'))
+('stored_borrow_end_in_arms_997.rs', 11, 29) 566 567 Mark(id='y@L65:dot:acquire', column='y', line=65, end=65, lane='', words=['When c is true, y now holds a value moved from w.', 'When c is true, y gets a value moved from w.'], hit=[388, 2083], binding=Binding(body=11, local=10, name='y', start=1706, stop=1707, line=65), role='dot', handle='31', endpoints=('31', None), symbols=('y', ''))
+('stored_borrow_end_in_arms_997.rs', 11, 29) 564 565 Mark(id='w@L65:dot:move+hold_end', column='w', line=65, end=65, lane='31.0', words=['When c is true, w’s resource has moved to y. You can’t use w until you assign it a new value. This Vec value isn’t Copy.', 'When c is true, w moved to y. Unusable until reassigned. w has a non-Copy type.'], hit=[268, 2078], binding=Binding(body=11, local=3, name='w', start=1637, stop=1638, line=62), role='dot', handle='30', endpoints=('30', None), symbols=('w', ''))
+('stored_borrow_end_in_arms_997.rs', 13, 30) 488 488 Mark(id='vb>wb@L96:arrow:move', column='', line=96, end=96, lane='', words=['When c is true, move from vb to wb.', 'When c is true, move from vb to wb.'], hit=[328, 3073], binding=None, role='arrow', handle=None, endpoints=('39', '40'), symbols=('vb', 'wb'))
+('stored_borrow_end_in_arms_997.rs', 13, 30) 600 602 Mark(id='wb@L96:dot:acquire', column='wb', line=96, end=96, lane='', words=['When c is true, wb now holds a value moved from vb.', 'When c is true, wb gets a value moved from vb.'], hit=[388, 3073], binding=Binding(body=13, local=10, name='wb', start=2415, stop=2417, line=96), role='dot', handle='40', endpoints=('40', None), symbols=('wb', ''))
+('stored_borrow_end_in_arms_997.rs', 13, 30) 599 601 Mark(id='vb@L96:dot:move+hold_end', column='vb', line=96, end=96, lane='31.0', words=['When c is true, vb’s resource has moved to wb. You can’t use vb until you assign it a new value. This Vec value isn’t Copy.', 'When c is true, vb moved to wb. Unusable until reassigned. vb has a non-Copy type.'], hit=[268, 3068], binding=Binding(body=13, local=3, name='vb', start=2351, stop=2353, line=93), role='dot', handle='39', endpoints=('39', None), symbols=('vb', ''))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 43) 536 536 Mark(id='vd>xd@L79:arrow:move', column='', line=79, end=79, lane='', words=['In the 1 arm, move from vd to xd.', 'In the 1 arm, move from vd to xd.'], hit=[418, 2473], binding=None, role='arrow', handle=None, endpoints=('37', '40'), symbols=('vd', 'xd'))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 43) 665 666 Mark(id='xd@L79:dot:acquire', column='xd', line=79, end=79, lane='', words=['In the 1 arm, xd now holds a value moved from vd.', 'In the 1 arm, xd gets a value moved from vd.'], hit=[628, 2473], binding=Binding(body=11, local=30, name='xd', start=2132, stop=2134, line=79), role='dot', handle='40', endpoints=('40', None), symbols=('xd', ''))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 43) 657 658 Mark(id='vd@L79:dot:move+hold_end', column='vd', line=79, end=79, lane='31.1', words=['In the 1 arm, vd’s resource has moved to xd. You can’t use vd until you assign it a new value. This Vec value isn’t Copy.', 'In the 1 arm, vd moved to xd. Unusable until reassigned. vd has a non-Copy type.'], hit=[368, 2470], binding=Binding(body=11, local=3, name='vd', start=1920, stop=1922, line=70), role='dot', handle='37', endpoints=('37', None), symbols=('vd', ''))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 56) 535 535 Mark(id='vd>wd@L74:arrow:move', column='', line=74, end=74, lane='', words=['In the 0 arm, move from vd to wd.', 'In the 0 arm, move from vd to wd.'], hit=[368, 2323], binding=None, role='arrow', handle=None, endpoints=('37', '38'), symbols=('vd', 'wd'))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 56) 659 660 Mark(id='wd@L74:dot:acquire', column='wd', line=74, end=74, lane='', words=['In the 0 arm, wd now holds a value moved from vd.', 'In the 0 arm, wd gets a value moved from vd.'], hit=[488, 2323], binding=Binding(body=11, local=9, name='wd', start=2006, stop=2008, line=74), role='dot', handle='38', endpoints=('38', None), symbols=('wd', ''))
+('stored_borrow_holder_copy_or_arm_997.rs', 11, 56) 656 657 Mark(id='vd@L74:dot:move+hold_end', column='vd', line=74, end=74, lane='31.0', words=['In the 0 arm, vd’s resource has moved to wd. You can’t use vd until you assign it a new value.', 'In the 0 arm, vd moved to wd. Unusable until reassigned.'], hit=[318, 2320], binding=Binding(body=11, local=3, name='vd', start=1920, stop=1922, line=70), role='dot', handle='37', endpoints=('37', None), symbols=('vd', ''))
+Exact after eight independently checked changes of index 1601

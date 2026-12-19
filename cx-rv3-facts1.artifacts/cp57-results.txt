@@ -1,0 +1,293 @@
+CP57 • v58g and independently measured reader changes, 2026-12-18 UTC. Paths under RUNDIR/big.
+ad1922ddd7294906b693262dde5a8a7459ffdce72607c20fcfd6096de5e805a3  gate57g/work.patch
+through product
+b1ada06a6c9e3848212d40a0f2b0d2d6e739c2183994603e0803073b0d960d80  -
+ee05b230934ee5693ae3a2c4aa1367fca94a2c5880fbd05926c3adb725bb4f90  gate57publish/work.patch
+through product
+b1ada06a6c9e3848212d40a0f2b0d2d6e739c2183994603e0803073b0d960d80  -
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.28s
+cargo test --locked -p rustviz-plugin --lib 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 49.45s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.61s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.63s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.72s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.78s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 4.50s
+test result: ok. 396 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 14.53s
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.77s
+test result_condition_fallthrough_call ... ok
+test result_condition_later_test_in_chain ... ok
+test result_condition_repeated_comparison ... ok
+test result_mentions_only_the_actual_empty_constructor_or_closure ... ok
+test result: ok. 674 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 76.00s
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.67s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+render budget (linux, default): cr_p27_big (186 lines): 13.77 CPU s (13.97 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.11 CPU s (1.14 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.45 CPU s (15.63 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.17 CPU s (1.21 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.63s
+cp57k-base-root.pins
+test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 645 filtered out; finished in 1.08s
+cp57k-d200.pins
+test result: FAILED. 16 passed; 3 failed; 0 ignored; 0 measured; 645 filtered out; finished in 2.76s
+cp57k-d202.pins
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 645 filtered out; finished in 2.84s
+cp57k-v57b-root.pins
+test result: FAILED. 0 passed; 19 failed; 0 ignored; 0 measured; 645 filtered out; finished in 1.06s
+cp57k-v58b-root.pins
+test result: FAILED. 15 passed; 4 failed; 0 ignored; 0 measured; 645 filtered out; finished in 1.05s
+cp57l-base-root.pins
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 664 filtered out; finished in 1.17s
+cp57l-d206.pins
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 664 filtered out; finished in 2.47s
+cp57l-v57b-root.pins
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 664 filtered out; finished in 0.83s
+cp57l-v58d-root.pins
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 664 filtered out; finished in 0.80s
+cp57n-base-root.pins
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 671 filtered out; finished in 0.82s
+cp57n-d207.pins
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 671 filtered out; finished in 1.19s
+cp57n-d208.pins
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 671 filtered out; finished in 0.77s
+cp57n-v57b-root.pins
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 671 filtered out; finished in 1.03s
+cp57n-v58e-root.pins
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 671 filtered out; finished in 1.07s
+--- cp57-publish-face-counts
+cp57-publish-face 0 findings
+all 6160 figures 913448 reachable 1151940 observations 2840775 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18692 reachable 22683 observations 56872 units 0 unread 0 flagged
+corpus 2407 figures 281421 reachable 343098 observations 845730 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779331 observations 1921134 units 0 unread 0 flagged
+--- v58g-limits.stats
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354235 median 5 longest 25 over 25 0
+text sentences 1332315 median 7 longest 25 over 25 0
+--- v58g-att.stats
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 18, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87755, 'several array moves': 11, 'statements': 160654, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1633}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10134, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364172, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+--- v58g-words.stats
+Counter({'records': 1255031, 'end': 53412, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+--- v58g-hovers.log
+{"files":11,"marks":1019,"reached":788,"other":0,"noBrief":0}
+{"files":11,"marks":858,"reached":656,"other":0,"noBrief":0}
+{"files":10,"marks":613,"reached":505,"other":0,"noBrief":0}
+{"files":10,"marks":830,"reached":632,"other":0,"noBrief":0}
+{"files":724,"marks":92573,"reached":75762,"other":0,"noBrief":0}
+{"files":724,"marks":94869,"reached":77845,"other":0,"noBrief":0}
+{"files":724,"marks":93399,"reached":76929,"other":0,"noBrief":0}
+{"files":724,"marks":88448,"reached":72906,"other":0,"noBrief":0}
+{"files":806,"marks":196004,"reached":152514,"other":0,"noBrief":0}
+{"files":806,"marks":195112,"reached":152713,"other":0,"noBrief":0}
+{"files":805,"marks":195043,"reached":151728,"other":0,"noBrief":0}
+{"files":805,"marks":193172,"reached":150470,"other":0,"noBrief":0}
+--- v58g-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 301, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 291, 'deleted': 2, 'added': 3} delta words -41
+--- extra-check-v58g.log
+Counter({'review51': 56, 'method-extra': 10, 'question-extra': 6, 'loops-extra': 5, 'stress57-extra': 2})
+question-v58g 6
+review51-v58g 56
+loops-v58g 5
+method-v58g 10
+stress57-v58g 2
+--- path-v57b.log
+corpus {"Brief": 4327, "Explain": 4327, "figures_hits": 332, "figures_repeated": 227, "hits": 3086, "programs": 2407, "records": 3675, "repeated": 879, "targets": 281418}
+book {"figures_hits": 0, "figures_repeated": 0, "programs": 127, "targets": 3329}
+combos {"Brief": 573, "Explain": 573, "figures_hits": 47, "figures_repeated": 38, "hits": 366, "programs": 362, "records": 490, "repeated": 113, "targets": 18692}
+examples {"Brief": 44, "Explain": 44, "figures_hits": 3, "figures_repeated": 3, "hits": 30, "programs": 42, "records": 37, "repeated": 6, "targets": 2581}
+generated {"Brief": 38944, "Explain": 38944, "figures_hits": 1447, "figures_repeated": 1315, "hits": 25741, "programs": 3222, "records": 32254, "repeated": 8411, "targets": 607427}
+all {"Brief": 43888, "Explain": 43888, "figures_hits": 1829, "figures_repeated": 1583, "hits": 29223, "programs": 6160, "records": 36456, "repeated": 9409, "targets": 913447}
+--- path-v58g.log
+corpus {"Brief": 3803, "Explain": 3803, "figures_hits": 312, "figures_repeated": 215, "hits": 2747, "programs": 2407, "records": 3211, "repeated": 769, "targets": 281421}
+book {"figures_hits": 0, "figures_repeated": 0, "programs": 127, "targets": 3329}
+combos {"Brief": 535, "Explain": 535, "figures_hits": 46, "figures_repeated": 36, "hits": 341, "programs": 362, "records": 454, "repeated": 104, "targets": 18692}
+examples {"Brief": 44, "Explain": 44, "figures_hits": 3, "figures_repeated": 3, "hits": 30, "programs": 42, "records": 37, "repeated": 6, "targets": 2581}
+generated {"Brief": 37088, "Explain": 37088, "figures_hits": 1421, "figures_repeated": 1290, "hits": 24383, "programs": 3222, "records": 30570, "repeated": 8055, "targets": 607425}
+all {"Brief": 41470, "Explain": 41470, "figures_hits": 1782, "figures_repeated": 1544, "hits": 27501, "programs": 6160, "records": 34272, "repeated": 8934, "targets": 913448}
+--- cp57-programs.log
+maps, raw exports, code panels checked main 2896
+maps, raw exports, code panels checked examples- 42
+maps, raw exports, code panels checked generated- 3222
+{('corpus', 'files'): 92, ('corpus', 'marks'): 505, ('corpus', 'removed'): 19, ('combos', 'files'): 6, ('combos', 'marks'): 33, ('combos', 'removed'): 0, ('generated', 'files'): 168, ('generated', 'marks'): 1595, ('generated', 'removed'): 2} {'move end from result span to lexical exit': 57, 'name the sequence of ? tests': 8, 'same effect also stated at its related mark': 2, 'state the evaluated condition or guard': 74, 'related mark names the same selected path': 35, 'use the explicit return location': 32, 'name the tested ? and result': 84, 'Copy trait now has a named path': 29, 'delivery requires the last successful ?': 1, 'share the unchanged path heading on this mark': 15, 'one end covers both arrivals': 19, 'eliminate duplicate scope dot after relocation': 14, 'name failure of a later let-chain test': 1, 'select the successful ? path': 26, 'qualify final write after extraction': 1, 'two end proofs share one sentence': 1, 'compact reinitialization wording after longer condition': 1}
+--- cp57-delta.log
+Counter({('generated', 'same geometry'): 83108, ('corpus', 'same geometry'): 27035, ('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('generated', 'words'): 1593, ('combos', 'same geometry'): 766, ('corpus', 'words'): 456, ('combos', 'inputs'): 362, ('generated', 'programs with differences'): 168, ('book', 'inputs'): 127, ('corpus', 'programs with differences'): 92, ('corpus', 'reassigned to'): 82, ('corpus', 'reassigned from'): 82, ('examples', 'inputs'): 42, ('combos', 'words'): 33, ('generated', 'proof gained'): 26, ('corpus', 'newly worded'): 22, ('corpus', 'reach gain'): 22, ('corpus', 'removed'): 19, ('corpus', 'reach loss'): 19, ('corpus', 'proof only'): 8, ('corpus', 'renumbered'): 8, ('combos', 'programs with differences'): 6, ('generated', 'reassigned to'): 6, ('generated', 'reassigned from'): 5, ('corpus', 'proof gained'): 3, ('generated', 'removed'): 2, ('generated', 'reach loss'): 2, ('combos', 'reassigned from'): 1, ('combos', 'proof gained'): 1})
+--- v57b58g-paint.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 6, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 92, 'elements': 47, 'paint': 12})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 168, 'elements': 4, 'paint': 2})
+--- v57b58g-witness.log
+Counter({('-', '', 'StorageEnd'): 52, ('+', '', 'CopyBehavior'): 30, ('+', '', 'StorageEnd'): 26, ('+', '', 'Caption/Related'): 2})
+--- b70pbat57-evidence.log
+b70pl45 → b70pbat57 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 149379 prior links 153344
+new stated keys 968 in 269 programs
+combos	Activation	1	reserved input activated only after ? succeeds
+combos	Assignment	1	mutable input reserved across a fallible argument
+combos	CallerBoundary	7	direct use of the parameter ends on this edge
+combos	LoanEnd	6	loan ends on the only edge of a goto
+combos	Move	1	reserved input activated only after ? succeeds
+combos	ReferenceBranch	7	direct use of the parameter ends on this edge
+combos	Reservation	1	mutable input reserved across a fallible argument
+combos	ScopeEnd	4	sibling storage ends, one sentence each
+corpus	Activation	5	conditional assignment of one member
+corpus	Activation	10	reserved input activated only after ? succeeds
+corpus	Assignment	49	all members of one conditional value
+corpus	Assignment	21	assigned product received from every arm
+corpus	Assignment	11	conditional assignment of one member
+corpus	Assignment	10	mutable input reserved across a fallible argument
+corpus	Assignment	30	projected argument supplied to a pattern
+corpus	Borrow	3	conditional assignment of one member
+corpus	CallerBoundary	74	direct use of the parameter ends on this edge
+corpus	CallerBoundary	5	last direct argument use in the pattern
+corpus	CallerBoundary	53	unused numbered reference at return
+corpus	Copy	3	conditional assignment of one member
+corpus	Copy	7	projected argument supplied to a pattern
+corpus	DropSite	9	drop whole, rival siblings stated separately
+corpus	LoanEnd	28	counted loan ends of one lender on one edge
+corpus	LoanEnd	59	loan end named by its holder
+corpus	LoanEnd	87	loan ends on the only edge of a goto
+corpus	Move	21	assigned product received from every arm
+corpus	Move	43	conditional assignment of one member
+corpus	Move	6	nested value supplied on this arm
+corpus	Move	17	projected argument supplied to a pattern
+corpus	Move	10	reserved input activated only after ? succeeds
+corpus	Parameter	106	incoming value at a numbered parameter
+corpus	Parameter	21	numbered argument received at the pattern binding
+corpus	Parameter	13	receipt on the enclosing function signature
+corpus	ReferenceBranch	74	direct use of the parameter ends on this edge
+corpus	Reservation	5	conditional assignment of one member
+corpus	Reservation	10	mutable input reserved across a fallible argument
+corpus	RuntimeDrop	9	drop whole, rival siblings stated separately
+corpus	ScopeEnd	13	lexical end on each arrival, rival siblings stated separately
+corpus	ScopeEnd	128	sibling storage ends, one sentence each
+--- b70pbat57-combined.log
+links-46 167 overlap 0
+links-47 162 overlap 0
+links-48 159 overlap 0
+links-49 93 overlap 0
+links-50 44 overlap 0
+links-o-1 222 overlap 0
+links-o-2 121 overlap 0
+combined 968 expected 968 changed evidence 0 lost key rows 0 extra key rows 0
+--- b70pbat57-replays
+269 {'required': 968, 'groups': 718, 'replays': 5437, 'words 0': 1787, 'words 1': 1787, 'line': 1539, 'hit': 1539, 'role': 1539, 'lane': 1539, 'owner': 1268, 'column': 1268, 'endpoints': 34, 'alternatives': 340, 'distinct carrier': 11} failures 0
+--- b71g-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 6
+corpus missing stated 141
+corpus stated missing 1
+--- b71g-replays
+60 {'required': 147, 'groups': 104, 'replays': 907, 'words 0': 242, 'words 1': 250, 'line': 224, 'hit': 224, 'role': 224, 'lane': 224, 'owner': 208, 'column': 208, 'endpoints': 12, 'alternatives': 36} failures 0
+--- b71gl51-evidence.log
+b71g → b71gl51 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 150493 prior links 154458
+new stated keys 0 in 0 programs
+--- b71gcontext-evidence.log
+b71gl51 → b71gcontext {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 150493 prior links 154458
+new stated keys 0 in 0 programs
+--- b71gcontext-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 150347, 'previous links': 154312, 'same link': 153788, 'renumbered': 448, 'surrounding text': 294, 'changed link': 524, 'missing -> stated': 147, 'stated -> missing': 1}
+--- b71gcontext-affected.err
+affected events 789 claims 818 groups 63 {'adjacent words': 294, 'split shared scope by arrival': 126, 'quotes': 358, 'brief+explain+quotes': 17, 'brief+explain': 13, 'explicit return at L6 replaces shared brace at L19': 1, 'scope separated from return by success label': 1, 'occurrence suffix': 7, 'stated to missing': 1}
+--- b71gcontext-affected.log
+101 {'required': 789, 'groups': 606, 'replays': 4387, 'words 0': 1394, 'words 1': 1400, 'line': 1185, 'hit': 1185, 'role': 1185, 'lane': 1185, 'owner': 969, 'column': 969, 'endpoints': 141, 'symbols': 1, 'alternatives': 720, 'distinct carrier': 73} failures 0
+--- b71gcontext.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 319,
+    "figures": 362,
+    "missing": 2655,
+    "stated": 9727,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1764,
+    "figures": 2407,
+    "missing": 20318,
+    "stated": 138575,
+    "total": 516170
+  }
+}
+--- cp57final-book-controls
+127 {'required': 2191, 'groups': 1547, 'replays': 12752, 'words 0': 2988, 'words 1': 3012, 'line': 2592, 'hit': 2592, 'role': 2592, 'lane': 2592, 'owner': 2016, 'column': 2016, 'alternatives': 5794, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp57g-questions.log
+20 676 0 {'generic': 60, 'other question': 45, 'outcome': 42, 'role': 20, 'line': 20, 'end': 20, 'lane': 20, 'hit': 20, 'column': 15, 'binding': 15, 'handle': 15, 'endpoints': 20, 'callee': 20, 'arity': 20, 'language item': 20, 'call type': 20, 'control flow slot': 20, 'call target': 20, 'call row': 20, 'call range': 20, 'compiler expansion': 20, 'discriminant tag': 20, 'wrong discriminant': 20, 'test operand': 20, 'wrong switch': 20, 'question syntax': 20, 'residual opcode': 11, 'line in caption': 15, 'count': 15, 'predecessor call': 11, 'predecessor switch': 11, 'missing move out': 10, 'wrong member': 2, 'position': 2, 'symbols': 5, 'panel remap': 2}
+--- cp57g-svg.log
+221 0 {('control', None): 20, ('words', 0): 20, ('words', 1): 20, ('both generic', None): 20, ('both wrong', None): 20, ('role', None): 20, ('row', None): 20, ('lane', None): 20, ('source', None): 20, ('hidden', None): 20, ('column', None): 15, ('destination', None): 5, ('no-lane', None): 1}
+--- cp57j-exitraw.log
+{"brace HIR": 8, "brace span": 8, "call HIR": 2, "call position": 2, "callee": 2, "chain outcome": 3, "chain shape": 1, "common scope": 1, "comparison type": 1, "condition HIR": 1, "condition tree": 12, "different binding": 7, "end row": 23, "ends slot": 8, "enum alternatives": 2, "guard arms": 1, "guard input": 7, "imaginary outgoing edge": 3, "implicit else": 2, "not this departure": 3, "operator": 12, "original": 20, "other real arm": 3, "panel numbering": 3, "result type": 14, "return slot": 8, "role": 23, "stroke at another arm": 3, "switch span": 14, "tail expression": 1, "target pattern": 1, "tested slot": 14, "unlinked column": 22, "wrong lane": 23, "wrong outgoing field": 3}
+--- cp57j-exitsvg.log
+255 0 {('control', None): 20, ('word', 0): 35, ('word', 1): 35, ('word', None): 35, ('row', None): 20, ('role', None): 20, ('lane', None): 20, ('source', None): 20, ('hidden', None): 20, ('column', None): 19, ('no-lane', None): 6, ('swap real lanes', None): 4, ('destination', None): 1}
+--- cp57y-iterators-controls.log
+13 769 {'absent lowered arm': 2, 'activation elsewhere': 13, 'actual outer column': 1, 'auto_ref': 13, 'binding body': 29, 'binding local': 29, 'callee': 26, 'column': 29, 'constant': 3, 'copy_type': 4, 'drop_live': 9, 'endpoint': 33, 'endpoint mismatch': 33, 'extra row': 33, 'hit': 33, 'initialized': 9, 'kind': 13, 'lane': 33, 'line': 33, 'missing code token': 4, 'missing exhaustion': 13, 'missing exit hit': 28, 'missing exit role': 28, 'missing exit words': 28, 'missing written loop': 13, 'missing written use': 4, 'move_out': 21, 'no early return': 1, 'no lowered exit': 4, 'no retained destructor': 9, 'not a written question': 2, 'op': 26, 'ordinal': 17, 'replace': 9, 'store': 13, 'type': 4, 'unit': 4, 'unrelated next': 13, 'wording 0': 44, 'wording 1': 44, 'wrong IntoIterator': 13, 'wrong break': 3, 'wrong next': 13, 'wrong role': 33}
+--- cp57y-iterators-svg.log
+SVG trials 73 {'control': 16, 'Explain': 17, 'Brief': 17, 'hidden': 5, 'row': 3, 'column': 5, 'role': 5, 'lane': 5}
+--- cp57y-scopes-controls.log
+5 104 {'binding body': 10, 'binding local': 10, 'column': 10, 'departure block not real': 1, 'ends_slot': 1, 'fall-through sentence moved to return row': 1, 'hit': 10, 'lane': 10, 'line': 10, 'place': 2, 'role': 5, 'wording 0': 17, 'wording 1': 17}
+--- cp57y-scopes-svg.log
+SVG trials 31 {'control': 6, 'Explain': 8, 'Brief': 8, 'hidden': 1, 'column': 2, 'role': 1, 'row': 2, 'lane': 3}
+--- cp57z-context.log
+{'original': 10, 'removed': 30, 'inverted': 30, 'two': 30, 'elsewhere': 30, 'generic': 30, 'after': 30} 0
+cp57-final-loops.stats [('focused', 5, 212, 212)]
+cp57-final-method.stats [('focused', 10, 395, 396)]
+cp57-final-question.stats [('focused', 6, 369, 522)]
+cp57-final-review51.stats [('focused', 56, 2681, 3388)]
+cp57-final-stress57.stats [('focused', 2, 117, 117)]
+old findings / file + mark / file counts 120 51 38
+exit variation count 241

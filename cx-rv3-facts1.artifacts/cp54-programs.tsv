@@ -1,0 +1,141 @@
+suite	file	reason
+combos	combos/break_outer_labeled_loop_drops_two_nested_scopes.rs	Identify the exhausted inner loop.
+combos	combos/closure_fnmut_called_across_labeled_loop_continue.rs	Identify the exhausted inner loop.
+combos	combos/continue_outer_drops_inner_and_outer_iter_locals.rs	Identify the exhausted inner loop.
+combos	combos/labeled_loop_borrow_released_on_break_outer.rs	Identify the exhausted inner loop.
+combos	combos/labeled_loop_break_drops_inner_refcell_guard_before_outer_mut.rs	Identify the exhausted inner loop.
+combos	combos/reinit_moved_field_before_continue_outer.rs	Identify the exhausted inner loop.
+corpus	alias_d_other.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	alias_d_redirect.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	alias_d_slot_capture.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	alias_d_slot_raw.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	approx_loop_nested_853.rs	Identify the exhausted inner loop.
+corpus	assert_macro_args_817.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	breakless_loop_return_1041.rs	Identify the exhausted inner loop.
+corpus	crfix3_labeled_continue_break.rs	Identify the exhausted inner loop.
+corpus	d2_projected_drop_outcomes.rs	Internal assertion failure Drop. Mark retained without a failure-only hover.
+corpus	exit_break_continue_drops.rs	Identify the exhausted inner loop.
+corpus	for_head_moved_1129_1164.rs	Identify the exhausted inner loop.
+corpus	for_iterator_break_outer.rs	Identify the exhausted inner loop.
+corpus	for_iterator_continue_outer.rs	Identify the exhausted inner loop.
+corpus	fx6_pass_scope.rs	Identify the exhausted inner loop.
+corpus	identity_boxed.rs	Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	identity_replace.rs	Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	known_bugs/1686_box_shared_across_read.rs	Identify the exhausted inner loop.
+corpus	known_bugs/call_slot_transfers_1898.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	loop_drop_flags_1026.rs	Identify the exhausted inner loop.
+corpus	loop_struct_line_1031.rs	Identify the exhausted inner loop.
+corpus	n2_note_lanes.rs	Identify the exhausted inner loop.
+corpus	nested_loop_entry_1019.rs	Identify the exhausted inner loop.
+corpus	p4_iterator_storage.rs	Identify the exhausted inner loop.
+corpus	p4_note_review.rs	Identify the exhausted inner loop.
+corpus	proof_slot_alias.rs	Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	return_in_loop_1020.rs	Identify the exhausted inner loop.
+corpus	rv3_1957_shared_payload_swap.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Later mark ordinal changes. Mark retained without a failure-only hover.
+corpus	rv3_arrow_operand_provenance.rs	Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	rv3_call_holder_review.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	rv3_call_holders.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	rv3_issues/1686_b_break_outer_box_deref_loan.rs	Identify the exhausted inner loop.
+corpus	rv3_iterator_item_1972.rs	Identify the exhausted inner loop.
+corpus	rv3_review_copy_try.rs	Internal assertion failure Drop. Mark retained without a failure-only hover.
+corpus	rv3_review_value_results.rs	Internal assertion failure Drop. Mark retained without a failure-only hover.
+corpus	rv3_v2_iterator_contents.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	rv3_v2_reference_contents.rs	Generated failure-only dot removed. Internal assertion failure DirectLimit. Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	rv3_write_targets.rs	Internal assertion failure End. Mark retained without a failure-only hover.
+corpus	scope_drop_edges.rs	Identify the exhausted inner loop.
+corpus	shapes/cr_p03_labeled.rs	Identify the exhausted inner loop.
+corpus	shapes/v13_s08_labeled_continue_local.rs	Identify the exhausted inner loop.
+corpus	shapes/v13_s39_big150.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000032.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000094.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000122.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000130.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000169.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000205.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000216.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000229.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000231.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000261.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000272.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000356.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000382.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000384.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000400.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000402.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000414.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000464.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000470.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000491.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000518.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000533.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000581.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000643.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000741.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000898.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000952.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000989.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_000997.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001026.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001050.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001060.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001131.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001134.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001146.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001284.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001291.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001375.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001393.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001446.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001450.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001454.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001512.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001517.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001546.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001552.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001576.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001583.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001600.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001632.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001754.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001770.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001800.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001817.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001820.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001971.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_001994.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002011.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002044.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002145.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002157.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002169.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002210.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002252.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002289.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002293.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002297.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002299.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002301.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002334.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002403.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002407.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002415.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002425.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002469.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002582.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002587.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002629.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002685.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002687.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002778.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002782.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002828.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002836.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002930.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_002975.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003036.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003203.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003233.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003254.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003257.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003271.rs	Identify the exhausted inner loop.
+generated	generated/seed97001_003292.rs	Identify the exhausted inner loop.

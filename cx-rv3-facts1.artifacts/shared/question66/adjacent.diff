@@ -1,0 +1,96 @@
+--- scripts/rv3_write_order.py	2026-12-19 03:46:59.486213310 -0500
++++ /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/q66-proposal/scripts/rv3_write_order.py	2026-12-19 04:13:22.948412124 -0500
+@@ -91,30 +91,72 @@
+         yield t, [maker, c.result, n, i, put, k], source, formal, consumer
+ 
+ 
++def argument_hits(b, route, s):
++    t, indices, source, formal, consumer = route
++    maker, _, n, _, put, k = indices
++    dest = formal + " in " + consumer + "."
++    seq = t.words[s]
++    expected = [
++        (maker, "the result of " + source + " moves to the ? operator." if not s
++         else "move from " + source + "’s result to the ? operator."),
++        (n, "the value extracted by ? moves, leaving its old location empty." if not s
++         else "move from the success payload of ?."),
++        (put, ("this moves the success value for " if not s else "move the success value for ") + dest),
++        (k, ("this passes the prepared success value to " if not s else "the success value goes to ") + dest),
++    ]
++    hits = []
++    for index, text in expected:
++        at = only(a for a, (prefix, sentence) in enumerate(seq)
++                  if sentence in (text, text[0].upper() + text[1:])
++                  and (index == maker or prefix)
++                  and check_path(b, index, t.m, prefix))
++        if at is None or hits and at <= hits[-1]:
++            break
++        hits.append(at)
++    return hits
++
++
++def intervening_success(b, c, m, t, plus, launch, fail):
++    """Between launch and failure allow only this exact success transfer.
++
++    Require the same producer, Try::branch and Continue extraction, the
++    particular HIR argument and all of its words in both styles. This
++    only establishes adjacency for a launch/failure pair.
++    """
++    from rv3_link_success import count
++    arms = alternatives(b, c)
++    if not arms or arms[0] != plus:
++        return False
++    number = count(b, plus[1], arms[2][1])
++    cue = {1: "When ? succeeds, ", 2: "After two ? operations succeed, ",
++           3: "After three ? operations succeed, "}.get(number)
++    if not cue or not check_path(b, plus[1], t.m, cue):
++        return False
++    route = only(r for r in arguments(b, list(payloads(b)))
++                 if r[0] is t and r[1][:4] == [m.result, c.result, plus[1], plus[0]])
++    if not route:
++        return False
++    for s, (start, stop) in enumerate(zip(launch[1:], fail[1:], strict=True)):
++        a, size = start
++        expected = [a, a + 1, a + 2 + s, a + 3 + s]
++        if size != 1 or stop[0] != a + 4 + s or argument_hits(b, route, s) != expected:
++            return False
++        seq = t.words[s]
++        if s and seq[a + 2] != ("", "Old location empty."):
++            return False
++        cues = {seq[pos][0] for pos in expected[1:]}
++        if cues != {cue}:
++            return False
++    return True
++
++
+ def inspect_arguments(b, flows):
+-    for t, indices, source, formal, consumer in arguments(b, flows):
+-        maker, _, n, _, put, k = indices
+-        dest = formal + " in " + consumer + "."
++    for route in arguments(b, flows):
++        t, indices, source, formal, consumer = route
+         for s in (0, 1):
+             seq = t.words[s]
+-            expected = [
+-                (maker, "the result of " + source + " moves to the ? operator." if not s
+-                 else "move from " + source + "’s result to the ? operator."),
+-                (n, "the value extracted by ? moves, leaving its old location empty." if not s
+-                 else "move from the success payload of ?."),
+-                (put, ("this moves the success value for " if not s else "move the success value for ") + dest),
+-                (k, ("this passes the prepared success value to " if not s else "the success value goes to ") + dest),
+-            ]
+-            hits = []
+-            for index, text in expected:
+-                at = only(a for a, (prefix, sentence) in enumerate(seq)
+-                          if sentence in (text, text[0].upper() + text[1:])
+-                          and (index == maker or prefix)
+-                          and check_path(b, index, t.m, prefix))
+-                if at is None or hits and at <= hits[-1]:
+-                    break
+-                hits.append(at)
+-            if len(hits) == len(expected) and (not s or seq[hits[1]+1:hits[1]+2] == [("", "Old location empty.")]):
++            hits = argument_hits(b, route, s)
++            if len(hits) == 4 and (not s or seq[hits[1]+1:hits[1]+2] == [("", "Old location empty.")]):
+                 b.d.stats["success move on producing call"] += 1
+             else:
+                 b.d.flag(t.m, MISPLACED, [b.body, indices, source, formal, consumer, hits], s)

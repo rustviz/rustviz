@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.99s
+     Running tests/render_budget.rs (target/debug/deps/render_budget-cf172038f273887e)
+
+running 3 tests
+test cpu_accounting_probe ... ok
+test long_programs_render_within_budget ... 
+running 1 test
+test cpu_accounting_probe ... 
+running 1 test
+test cpu_accounting_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+
+CPU accounting probe: 0.181 CPU s, 0.682 wall s
+render budget (linux, default): cr_p27_big (186 lines): 13.62 CPU s (14.18 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.17 CPU s (1.24 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 13.62 CPU s (13.77 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.10 CPU s (1.17 wall s) (budget 6.0 CPU s)
+ok
+test short_term_contention ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.04s
+

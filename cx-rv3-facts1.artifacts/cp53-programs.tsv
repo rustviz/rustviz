@@ -1,0 +1,124 @@
+suite	file	reason
+book	book/c9_06_panic_branch.rs	Internal unwind proof. Mark retained without hover.
+combos	combos/closure_panic_inside_fnonce_drops_remaining_captures.rs	Generated mark removed. Internal unwind proof.
+combos	combos/diverging_arm_drops_refcell_guard_while_surviving_path_mutates.rs	Internal unwind proof.
+combos	combos/diverging_arm_using_borrow_allows_mutation_after_if.rs	Internal unwind proof. Mark retained without hover.
+combos	combos/diverging_let_wild_never_expression_skips_later_drops.rs	Generated mark removed. Internal unwind proof.
+combos	combos/enum_let_else_unmoved_in_else.rs	Internal unwind proof. Mark retained without hover.
+combos	combos/expr_diverging_arm_leaves_definite_init.rs	Generated mark removed. Internal unwind proof. Mark retained without hover.
+combos	combos/expr_eval_panic_unwind_drops_sibling.rs	Generated mark removed. Internal unwind proof. Later ordinal changes. Mark retained without hover.
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	Generated mark removed. Internal unwind proof. Mark retained without hover.
+combos	combos/labeled_block_with_never_type_breaks_with_value.rs	Internal unwind proof. Mark retained without hover.
+combos	combos/match_scrutinee_temp_drops_on_arm_panic.rs	Generated mark removed. Internal unwind proof. Mark retained without hover.
+combos	combos/nested_match_diverging_inner_inits_outer.rs	Generated mark removed. Internal unwind proof. Later ordinal changes. Mark retained without hover.
+combos	combos/panic_while_holding_refmut_releases_guard_on_unwind.rs	Internal unwind proof. Mark retained without hover.
+corpus	alias_d_other.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	alias_d_redirect.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	alias_d_replace.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	alias_d_slot_capture.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	alias_d_slot_raw.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	alias_d_via.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	arm_value_after_early_exit_1501.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	assert_call_dot.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	assert_macro_args_817.rs	Assertion instead of a synthetic branch. Generated mark removed. Identify the assertion failure edge. Internal assertion reporter. Mark retained without hover. Passing assertion no longer qualifies subsequent operations.
+corpus	assign_diverging_rhs_1142.rs	Internal unwind proof. Mark retained without hover.
+corpus	bk1_book_pass.rs	Assertion instead of a synthetic branch. Passing assertion no longer qualifies subsequent operations.
+corpus	borrow_ends_from_facts_review.rs	Internal unwind proof.
+corpus	cn1_census_producers.rs	Internal unwind proof.
+corpus	collection_drop_holds_exit.rs	Internal unwind proof. Mark retained without hover.
+corpus	d2_projected_drop_outcomes.rs	Generated mark removed. Identify the assertion failure edge. Internal unwind proof. Passing assertion no longer qualifies subsequent operations.
+corpus	deferred_init_maybe.rs	Generated mark removed. Internal unwind proof. Later ordinal changes. Mark retained without hover.
+corpus	diverging_field_holder_1884.rs	Generated mark removed. Internal unwind proof. Mark retained without hover.
+corpus	edition2024/join_write_review.rs	Generated mark removed. Internal unwind proof.
+corpus	exit_after_nested_reinit_1135.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_borrowed_owner_panic.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_branch_local_panic.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_if_no_else_panic.rs	Internal unwind proof.
+corpus	exit_maybe_init_1436.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_maybe_moved_1194.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_outer_borrow_return.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_panic_drops.rs	Internal unwind proof. Mark retained without hover.
+corpus	exit_unreachable_else.rs	Internal unwind proof. Mark retained without hover.
+corpus	fmt_macro_args_824.rs	Internal unwind proof. Mark retained without hover.
+corpus	for_iterator_try_panic.rs	Generated mark removed. Internal unwind proof. Mark retained without hover.
+corpus	fub3_never_param.rs	Internal unwind proof.
+corpus	holder_occupancy_q_occ.rs	Copy property on existing operation. Passing assertion no longer qualifies subsequent operations.
+corpus	holder_return_clear_of_leg_1476.rs	Internal unwind proof. Mark retained without hover.
+corpus	holder_tuple_literal_1459.rs	Internal unwind proof.
+corpus	identity_array.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_boxed.rs	Assertion instead of a synthetic branch. Copy property on existing operation. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	identity_cell_ptr.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_cell_replace.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_cell_set.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_field.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_insert.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_loop.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_phase.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_raw.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_replace.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	identity_second.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_setter.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_swap.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_take.rs	Copy property on existing operation. Passing assertion no longer qualifies subsequent operations.
+corpus	identity_tuple.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	identity_vec.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	inner_block_before_all_exit_1139.rs	Internal unwind proof.
+corpus	join_after_diverging_branch_993.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	join_after_early_exit.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	join_unassigned_after_return_919.rs	Internal unwind proof.
+corpus	known_bugs/1595_struct_arm_parts_moved.rs	Internal unwind proof. Mark retained without hover.
+corpus	known_bugs/1682_mixed_vec_elements.rs	Internal unwind proof. Mark retained without hover.
+corpus	known_bugs/1682_vec_macro_element_move.rs	Internal unwind proof. Mark retained without hover.
+corpus	known_bugs/1689_kept_field_loans.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	known_bugs/1700_promoted_named_constant.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	known_bugs/call_slot_transfers_1898.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	known_bugs/projected_receiver_loans_1898.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	let_copy_assigned_after_return_930.rs	Internal unwind proof.
+corpus	let_else_exit_drops_906.rs	Internal unwind proof. Mark retained without hover.
+corpus	let_else_holder_return_1458.rs	Internal unwind proof.
+corpus	let_else_move_1133.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	let_else_nested_exit_1500.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	let_temp_dropped_at_panic.rs	Internal unwind proof. Mark retained without hover.
+corpus	loop_exit_texts_1043.rs	Internal unwind proof.
+corpus	loop_panic_exhaustion_1884.rs	Internal unwind proof. Mark retained without hover.
+corpus	macro_format_args_borrow.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	macro_write_assert_eq.rs	Internal unwind proof. Mark retained without hover.
+corpus	match_binding_end_in_nested_arm_1513.rs	Internal unwind proof. Mark retained without hover.
+corpus	match_diverging_arm.rs	Internal unwind proof. Mark retained without hover.
+corpus	maybe_init_join_1293.rs	Internal unwind proof.
+corpus	maybe_moved_returned_1037.rs	Internal unwind proof.
+corpus	move_evaluation_review.rs	Generated mark removed. Internal unwind proof. Later ordinal changes. Mark retained without hover. Passing assertion no longer qualifies subsequent operations.
+corpus	one_line_diverging_arm_1295.rs	Internal unwind proof. Mark retained without hover.
+corpus	p4_direct_holders.rs	Assertion instead of a synthetic branch.
+corpus	panic_in_endless_loop_1545.rs	Internal unwind proof. Mark retained without hover.
+corpus	proof_slot_alias.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_1957_shared_payload_swap.rs	Assertion instead of a synthetic branch. Copy property on existing operation. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_arrow_operand_provenance.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_call_holder_review.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_call_holders.rs	Assertion instead of a synthetic branch. Copy property on existing operation. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_closure_review.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_issues/1774_vec_macro_diverging_element.rs	Internal unwind proof. Mark retained without hover.
+corpus	rv3_mf2_staging_occurrences.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_review_copy_try.rs	Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_review_value_results.rs	Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_temporary_places.rs	Generated mark removed. Internal unwind proof. Later ordinal changes.
+corpus	rv3_transfer_destinations_tr1.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_v2_iterator_contents.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Internal assertion reporter. Mark retained without hover. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_v2_reference_contents.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	rv3_write_targets.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	shapes/cr_n06_utf8.rs	Internal unwind proof.
+corpus	shapes/cr_p10_unwind.rs	Internal unwind proof.
+corpus	shapes/cr_p28_assert_leg.rs	Assertion instead of a synthetic branch. Identify the assertion failure edge. Passing assertion no longer qualifies subsequent operations.
+corpus	shapes/cr_utf8_u1.rs	Internal unwind proof.
+corpus	shapes/cr_utf8_u16.rs	Internal unwind proof.
+corpus	shapes/cr_utf8_u24.rs	Internal unwind proof.
+corpus	shapes/cr_utf8_u8.rs	Internal unwind proof.
+corpus	shapes/cxrt1_f3_assert.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	shapes/cxrt1_p25_btree_split_append.rs	Copy property on existing operation. Passing assertion no longer qualifies subsequent operations.
+corpus	shapes/cxrt1_p30_weak_try_unwrap.rs	Copy property on existing operation. Passing assertion no longer qualifies subsequent operations.
+corpus	shapes/cxrt1_p43_get_or_insert_capture.rs	Passing assertion no longer qualifies subsequent operations.
+corpus	stop_bar_under_dot_1375.rs	Internal unwind proof.
+corpus	txfix4_unwind_drops.rs	Internal unwind proof. Mark retained without hover.
+corpus	unwind_paths_1884.rs	Internal unwind proof. Mark retained without hover.
+corpus	vfix7_unreachable_after_diverging.rs	Internal unwind proof. Mark retained without hover.
+corpus	vfix7_unreachable_in_dead_region.rs	Internal unwind proof. Mark retained without hover.

@@ -1,0 +1,30 @@
+--- a/scripts/rv3_link_shared_receivers.py
++++ b/scripts/rv3_link_shared_receivers.py
+@@ -87,7 +87,7 @@
+     for a in (t, other):
+         hit = shown(b, ph, a, quote(f"{name} borrows {actor} mutably{why} until the call returns."),
+                     "[Mm]" + quote(f"utable borrow of {actor} for {name}{why} until return."))
+-        if not hit or any(bound[0] for bound in hit[1:]):
++        if not hit or any(bound != [int(last is not None), 1] for bound in hit[1:]):
+             return
+         if last is None:
+             if any(len(seq) != 1 for seq in a.words):
+@@ -95,12 +95,15 @@
+         else:
+             cue = a.words[0][0][0]
+             tail = f"last direct use of the current reference in {m.binding.name}."
+-            if (not cue or a.words[0][1:] != [(cue, "this is the " + tail)]
+-                    or a.words[1][1:] != [(cue, tail)]):
++            from rv3_paths import check_path
++            if (not cue or not check_path(b, last, m, cue)
++                    or not all(len(seq) == 2 and seq[1][0] == cue for seq in a.words)
++                    or a.words[0][0] != (cue, "this is the " + tail)
++                    or a.words[1][0] != (cue, tail)):
+                 return
+             hit = (a.target, [0, 2], [0, 2])
+         hits.append(hit)
+-    if all(t.words[j][hits[0][j+1][0]] == other.words[j][hits[1][j+1][0]] for j in range(2)):
++    if t.words == other.words:
+         return hits, last
+ 
+ 

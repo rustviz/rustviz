@@ -1,0 +1,243 @@
+CP66
+60f7a552b115ab2ca2328884b29c572886c5f144569495b4e2eee10927374b33  gate66published/work.patch
+Gate invocations
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --workspace --locked --no-run --no-fail-fast 
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+cargo test --locked -p rustviz-plugin --lib 
+1656
+p66-base-root.log
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 752 filtered out; finished in 1.52s
+p66-v65b-root.log
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 752 filtered out; finished in 0.92s
+p66-d261.log
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 752 filtered out; finished in 4.52s
+p66i-base-root.log
+test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 755 filtered out; finished in 1.74s
+p66i-v65b-root.log
+test result: FAILED. 0 passed; 8 failed; 0 ignored; 0 measured; 755 filtered out; finished in 1.41s
+p66i-d265.log
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 755 filtered out; finished in 4.77s
+v66b-gates/units.log
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 17.38s
+v66b-gates/pins.log
+test result: ok. 763 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 121.14s
+render budget (linux, default): cr_p27_big (186 lines): 14.91 CPU s (15.19 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.29 CPU s (1.36 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 16.14 CPU s (16.49 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.35 CPU s (1.40 wall s) (budget 6.0 CPU s)
+book Counter({'files': 127, 'rendered': 127, 'any': 3, 'paint': 1, 'elements': 1})
+combos Counter({'files': 362, 'rendered': 362, 'any': 6, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 39, 'paint': 3, 'elements': 3})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 107, 'paint': 0, 'elements': 0})
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'identical_unsupported': 2, 'any': 0, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 0, 'paint': 0, 'elements': 0})
+book Counter({'components': 6357, 'proofs': 3868, 'paired targets': 3508, 'paired hits': 3329, 'obligations': 1931, 'files': 127, 'reordered proof': 6, 'reading': 5, 'raw tooltip or plan': 4, 'changed panel': 3, 'changed': 3, 'same full meaning, shifted heading': 2, 'insert call': 1})
+combos Counter({'proofs': 25211, 'paired targets': 22685, 'paired hits': 18694, 'components': 13354, 'obligations': 7854, 'files': 362, 'reordered proof': 16, 'reading': 12, 'user crate hash only in unproved': 9, 'changed panel': 6, 'raw tooltip or plan': 6, 'changed': 6, 'same full meaning, shifted heading': 2})
+corpus Counter({'proofs': 372406, 'paired targets': 343095, 'components': 299951, 'paired hits': 281420, 'obligations': 112155, 'files': 2407, 'reordered proof': 114, 'reading': 109, 'raw tooltip or plan': 66, 'user crate hash only in unproved': 56, 'changed panel': 39, 'changed': 39, 'same full meaning, shifted heading': 30, 'success to producing call': 12, 'producer obligations': 4, 'insert call': 3})
+examples Counter({'proofs': 3579, 'paired targets': 3320, 'paired hits': 2581, 'components': 2135, 'obligations': 976, 'files': 42})
+generated Counter({'proofs': 849983, 'paired targets': 779300, 'paired hits': 607425, 'components': 553194, 'obligations': 249248, 'files': 3222, 'reordered proof': 229, 'reading': 200, 'user crate hash only in unproved': 137, 'raw tooltip or plan': 112, 'changed panel': 107, 'changed': 107, 'same full meaning, shifted heading': 16})
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 63, 'changed': 311, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 62, 'changed': 300, 'deleted': 2, 'added': 3} delta words -41
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 18, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87753, 'several array moves': 11, 'statements': 160650, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1633}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10134, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364175, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354262 median 5 longest 25 over 25 0
+text sentences 1332342 median 7 longest 25 over 25 0
+Counter({'records': 1255047, 'end': 53412, 'kind': 35962, 'issuer': 15649, 'name': 10973, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+Counter({'joined targets': 377162, 'bound targets': 332923, 'pointer targets': 294499, 'inputs': 6160, 'candidates': 3478, 'with candidates': 1313, 'figures': 1313, 'input before result': 228, 'flags': 146, '!result before input': 146, 'with flags': 70})
+Counter({'joined targets': 106814, 'bound targets': 92891, 'pointer targets': 86308, 'inputs': 6160, 'candidates': 847, 'with candidates': 366, 'figures': 366, 'flags': 146, '!out of order write': 138, 'with flags': 59, '!misplaced success argument': 8})
+Counter({'joined targets': 377162, 'bound targets': 332923, 'pointer targets': 294499, 'inputs': 6160, 'candidates': 3478, 'with candidates': 1313, 'figures': 1313, 'input before result': 374, 'flags': 0, 'with flags': 0})
+Counter({'joined targets': 106814, 'bound targets': 92891, 'pointer targets': 86308, 'inputs': 6160, 'candidates': 847, 'with candidates': 366, 'figures': 366, 'ordered write and release': 138, 'success move on producing call': 8, 'flags': 0, 'with flags': 0})
+Counter({'files': 6160, ('same site', ('Relay', 'Borrow')): 1228, ('same site', ('Result', 'Borrow')): 8})
+Counter({'files': 6160, 'or': 184, 'consumed': 175, ('success', ('Argument',)): 60, ('write', ('ReplacedElement',)): 51, ('write', ('Item',)): 24, ('write', ('Guard',)): 15, ('write', ('Calls',)): 15, ('success', ('Binding',)): 12, ('write', ('Pointer',)): 12, ('write', ('Indexed',)): 11, ('write', 'RawPointer'): 8, ('write', 'Assignment'): 8})
+done 227 failed 0
+v66b Counter({'in order': 184, 'writes': 92, 'indexed NLL': 86, 'region only': 6})
+v65b Counter({'writes': 92, 'indexed NLL': 86, 'region only': 6, 'in order': 0})
+v66b {'files': 6160, 'shared': 37086, 'distinct': 48, 'borrowed': 3189} distinct with copied words 0
+Counter({'distinct occurrences': 32, 'reserve then overwrite then activation': 1})
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 279,
+    "figures": 362,
+    "missing": 1990,
+    "stated": 10392,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1469,
+    "figures": 2407,
+    "missing": 13180,
+    "stated": 145713,
+    "total": 516170
+  }
+}
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 169, 'stated': 10392, 'links': 10613, 'different row': 696, 'related binding': 1091, 'no local': 314, 'same citation and kind': 1275, 'claims': 6503, 'sentence positions': 14804, 'missing to stated': 20, 'outer column': 90}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18875, 'stated': 145713, 'links': 149556, 'different row': 9991, 'no local': 2493, 'related binding': 9791, 'claims': 98834, 'sentence positions': 219435, 'same citation and kind': 13844, 'outer column': 912, 'missing to stated': 500}
+CP16 legacy gap keys {('corpus', 'stated'): 2779, ('corpus', 'missing'): 4059, ('corpus', 'C10'): 178, ('combos', 'missing'): 503, ('combos', 'stated'): 93, ('combos', 'C6'): 2, ('combos', 'C10'): 5, ('corpus', 'C6'): 5}
+book {'C8': 755, 'stated': 2191, 'C3': 57, 'C2': 110, 'C6': 1303, 'C4': 40, 'C10': 67, 'C9': 101, 'C1': 6118, 'C7': 132}
+open                 total  named    arg return    own    ref  other
+combos {'stated': 10392, 'C8': 4210, 'C9': 765, 'C2': 460, 'C7': 1743, 'C6': 4217, 'missing': 1990, 'C1': 2021, 'C3': 119, 'C10': 318, 'C4': 171}
+open                 total  named    arg return    own    ref  other
+Activation               7      3      0      0      0      1      3
+Assignment             619    126      0     76    256    112     49
+Borrow                 155     72      0      0     40     38      5
+CallResult             162      2      0      3     84     63     10
+CallerBoundary          23     23      0      0      0      0      0
+Copy                    66     51      0      0      1      3     11
+DropSite                91     59      0      0     32      0      0
+GuardView                3      3      0      0      0      0      0
+LoanEnd                188    119      0      0     50     12      7
+Move                   567    114      0      0    314    118     21
+ReferenceBranch         17     17      0      0      0      0      0
+ReferenceLastUse         6      6      0      0      0      0      0
+ReferentWrite            1      0      0      0      0      1      0
+Reservation              7      3      0      0      0      1      3
+RuntimeDrop             40     30      0      0     10      0      0
+ScopeEnd                38     38      0      0      0      0      0
+corpus {'C8': 50869, 'stated': 145713, 'C6': 81217, 'C4': 3073, 'C10': 4878, 'C2': 4948, 'C9': 5884, 'missing': 13180, 'C1': 191360, 'C7': 12165, 'C3': 2683, 'C5': 200}
+open                 total  named    arg return    own    ref  other
+Activation              90     60      0      0      1     16     13
+Assignment            3557    975      0    335    732    980    535
+Borrow                1144    533     15      0    118    427     51
+CallResult            1336    112      0     31    456    555    182
+CallerBoundary         137    135      2      0      0      0      0
+Copy                   622    335      0      0     57     60    170
+DropSite               595    207     15      0    357     16      0
+GuardView                8      8      0      0      0      0      0
+LoanEnd               1576   1161      9      0    153    190     63
+Move                  3312    616      0      0   1116   1086    494
+Parameter                2      0      2      0      0      0      0
+ReferenceBranch         95     95      0      0      0      0      0
+ReferenceLastUse        47     47      0      0      0      0      0
+ReferentWrite          115     51      0      0      0     64      0
+Reservation             90     60      0      0      1     16     13
+RuntimeDrop            263    159     12      0     92      0      0
+ScopeEnd               191    191      0      0      0      0      0
+{'figures': 2896, 'events': 553450, 'previous keys': 158296, 'previous links': 162404, 'same link': 162176, 'surrounding text': 204, 'changed link': 228}
+{'same link with surrounding changes': 204, 'position only': 194, 'same standalone on this mark': 31, 'same standalone on overlaid dot': 3}
+{'identical worker evidence': 501, 'CP66 success between launch and failure': 9, 'CP65 order, same exact quotes': 8, 'CP65 previous exhausted loop identified': 2}
+{'same link with surrounding changes': 198, 'position only': 185, 'same standalone on this mark': 31, 'same standalone on overlaid dot': 3}
+b81b → b81h {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 157770 prior links 161878
+new stated keys 6 in 1 programs
+combos	Assignment	2	old referent dropped before replacement
+combos	DropSite	1	old referent dropped before replacement
+combos	Move	1	old referent dropped before replacement
+combos	ReferentWrite	1	old referent dropped before replacement
+combos	RuntimeDrop	1	old referent dropped before replacement
+1 {'required': 6, 'groups': 1, 'replays': 10, 'words 0': 6, 'words 1': 18, 'line': 6, 'hit': 6, 'role': 6, 'lane': 6, 'owner': 6, 'column': 6} failures 0
+b81a → b81k {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 157776 prior links 161884
+new stated keys 520 in 161 programs
+--- cp66j-ctls
+files 343 failed 2
+--- cp66k-ctls
+files 2 failed 0
+--- cp66j-link
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+--- cp66j-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+--- cp66j-book-controls
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp66k-question66-controls
+3 142 {'extra clause 0': 9, 'extra clause 1': 12, 'lost clause 0': 9, 'lost clause 1': 12, 'move_out': 3, 'ordinal': 3, 'place': 3, 'recipient 0': 6, 'recipient 1': 6, 'repetition 0': 9, 'repetition 1': 12, 'swap 0': 6, 'swap 1': 9, 'type': 3, 'unsize_slice': 3, 'wrong clause 0': 9, 'wrong clause 1': 12, 'wrong path 0': 8, 'wrong path 1': 8}
+--- cp66k-question66-svg
+SVG trials 39 {'control': 3, 'Explain': 18, 'Brief': 18}
+--- cp66k-replacements66-controls
+old referent dropped before replacement {'path rejected': 18, 'missing conditional premise': 3, 'opposite branch in MIR': 1, 'no referent write to this slot': 1, 'altered condition': 9}
+--- cp66k-replacements66-svg
+Chromium 10 including one control 6 keys per trial
+--- cp66k-relay66-controls
+69 {'borrowed projection': 4, 'inner input': 4, 'inner normal edge': 4, 'intact alternate': 9, 'mark end': 4, 'mark line': 4, 'mark role': 4, 'outer input': 4, 'positive': 4, 'source use': 4, 'word style 0': 8, 'word style 1': 8, 'wrong assignment': 4, 'wrong kind': 4}
+--- cp66k-relay66-svg
+Chromium 16 {('result before input', 'control'): 4, ('result before input', 'mutant'): 12}
+--- b81k-replays
+161 {'required': 520, 'groups': 262, 'replays': 3475, 'words 0': 1505, 'words 1': 1530, 'line': 1210, 'hit': 1210, 'role': 1210, 'lane': 1210, 'owner': 642, 'column': 642, 'endpoints': 496, 'symbols': 202, 'handle': 202} failures 0
+Chromium 79 {('misplaced success argument', 'control'): 4, ('misplaced success argument', 'mutant'): 44, ('out of order write', 'control'): 4, ('out of order write', 'mutant'): 15, ('result before input', 'control'): 3, ('result before input', 'mutant'): 9}
+Chromium 16 {('result before input', 'control'): 4, ('result before input', 'mutant'): 12}
+rustviz-lib/src/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+playground/frontend/public/ex-assets/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+mdbook-rustviz/test-book/mdbook_plugin/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+links-question-moves-controls 1
+links-question-moves-svg 1
+files 343
+Counter({'total': 553450, 'sentence positions': 237482, 'links': 162404, 'stated': 158296, 'claims': 106886, 'quoted macro name': 19579, 'same citation and kind': 15252, 'missing': 15170, 'related binding': 11011, 'different row': 10802, 'figures': 2896, 'no local': 2843, 'outer column': 1016, 'missing to stated': 520, 'refused': 218})
+Counter({('timeline_panel', 'data-rv-before', True): 4})
+Counter({'reordered proof': 365, 'reading': 326, 'raw tooltip or plan': 188, 'same full meaning, shifted heading': 50, 'success to producing call': 12, 'insert call': 4, 'producer obligations': 4})
+['book/c15_08_rc_refcell.rs', 'book/c8_14_hashmap_entry.rs', 'book/x05_refcell_deref_assign.rs']
+{'bound targets': 1008632, 'figures': 6160, 'figures with findings': 0, 'joined targets': 1151908, 'ordered borrow and release': 39828, 'ordered write and release': 138, 'pointer targets': 913449, 'sentences': 2839938, 'checked method input': 62, 'sentences checked at conditional exit': 368, 'input before result': 374, 'multiline receiver input': 7, 'ordered reassignments': 14, 'success move on producing call': 8}
+      0 b81j.err
+      0 b81k.err
+      0 b81c.err
+      0 b81d.err
+    432 b81k-cross.jsonl
+      0 v66bk-face.jsonl
+      0 v66bk-face.unread
+    949 cp66-delta.jsonl
+    344 cp66j-ctls
+      0 v66bk-att.jsonl
+      0 v66b-words
+      0 v66b-limits
+    241 v66b-final.sha
+    246 cp66k-reading.sha
+   2212 total

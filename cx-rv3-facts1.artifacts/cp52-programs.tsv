@@ -1,0 +1,328 @@
+suite	file	reason
+book	book/c13_02_fnonce_move_return.rs	The invocation ends with its sole owned field moved out.
+combos	combos/closure_called_before_diverging_arm_allows_outer_move.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+combos	combos/closure_captures_field_then_struct_update_overrides_it.rs	The invocation ends with its sole owned field moved out.
+combos	combos/closure_captures_option_box_field_disjointly.rs	The invocation ends with its sole owned field moved out.
+combos	combos/closure_captures_original_drop_before_shadowing.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+combos	combos/closure_never_called_still_moves_and_drops_captured.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+combos	combos/closure_panic_inside_fnonce_drops_remaining_captures.rs	Identify the argument consuming the captured value. The Boolean copied from the closure selects the edge.
+combos	combos/ed2024_closure_moves_one_field_outer_reinits_it.rs	The invocation ends with its sole owned field moved out.
+combos	combos/expr_closure_captures_enum_field.rs	The invocation ends with its sole owned field moved out.
+corpus	approx_closure_body_133.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	bkfix3_review.rs	The invocation ends with its sole owned field moved out.
+corpus	clos1_capture_events.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	closure_arg_move_captures.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	closure_field_call_once.rs	The invocation ends with its sole owned field moved out.
+corpus	closure_moved_in_branch_1158.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	closure_never_call_1562.rs	Identify the argument consuming the captured value.
+corpus	closure_owning_still_resource.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	closure_whole_struct_capture.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	closure_with_cond.rs	The Boolean copied from the closure selects the edge.
+corpus	cn1_census_producers.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	edition2024/if_let_chain_fnonce_call.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1906_1127_44_event_on_dead_column.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1906_2711_01_event_on_dead_column.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1906_2711_12_oracle_usable.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1906_closure_branch.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1906_restored_closure.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1968_6607_conditional_shared_end_before_move.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/progen_1968_6607_stored_borrow_before_closure_move.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/rv3_1955_09.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/rv3_1955_closure_join.rs	The invocation ends with its sole owned field moved out.
+corpus	edition2024/rv3_1969_00009.rs	The invocation ends with its sole owned field moved out.
+corpus	else_if_chain_in_left_arm_1539.rs	The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_captures.rs	Identify the argument consuming the captured value.
+corpus	fnonce_call_conditional.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_copy_result.rs	The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_drops_capture.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_nested_1140.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_returns_capture.rs	The invocation ends with its sole owned field moved out.
+corpus	fnonce_call_value_tail_1526.rs	The invocation ends with its sole owned field moved out.
+corpus	fnonce_closure_moved_to_binding.rs	The invocation ends with its sole owned field moved out.
+corpus	fx1_intu10_followups.rs	The invocation ends with its sole owned field moved out.
+corpus	geometry_1907/rv3_1907_1127_34_arrow_along_leg.rs	The invocation ends with its sole owned field moved out.
+corpus	geometry_1907/rv3_1907_2711_04_arrow_along_leg.rs	The invocation ends with its sole owned field moved out.
+corpus	issue_1909_closure_break.rs	The invocation ends with its sole owned field moved out.
+corpus	issue_1909_review_closure.rs	The invocation ends with its sole owned field moved out.
+corpus	known_bugs/1136_try_after_fnonce.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	known_bugs/1622_closure_arg_taken_by_call.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	known_bugs/1623_fn_once_param_call.rs	The invocation ends with its sole owned field moved out.
+corpus	known_bugs/1686_nested_chain.rs	The invocation ends with its sole owned field moved out.
+corpus	let_x_block_break_skip_1507.rs	The invocation ends with its sole owned field moved out.
+corpus	manually_drop_take_paths.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	match_guard_fnonce_247.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	move_evaluation_review.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	nfix1_callee_short_names.rs	The invocation ends with its sole owned field moved out.
+corpus	nfix1_neon_p03_callee_name.rs	The invocation ends with its sole owned field moved out.
+corpus	one_line_move_closure_bindings_1536.rs	The invocation ends with its sole owned field moved out.
+corpus	p4_declarations.rs	The invocation ends with its sole owned field moved out.
+corpus	rv3_arrow_operand_provenance.rs	Identify the argument consuming the captured value. The Boolean copied from the closure selects the edge.
+corpus	rv3_call_relationships.rs	Identify the argument consuming the captured value. The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+corpus	rv3_closure_call_results.rs	Identify the argument consuming the captured value. The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out. The qualified arrow supplies the payload receipt and the glyph names the call.
+corpus	rv3_closure_review.rs	Identify the argument consuming the captured value. The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+corpus	rv3_facts_constructs.rs	The invocation ends with its sole owned field moved out.
+corpus	rv3_facts_review_1833.rs	The invocation ends with its sole owned field moved out.
+corpus	rv3_issues/1622_run_move_closure_returns_capture.rs	The invocation ends with its sole owned field moved out.
+corpus	rv3_issues/1678_closure_shared_capture_read_before_call_b.rs	Identify the argument consuming the captured value.
+corpus	rv3_issues/1703_local_fnonce_fresh_result.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	rv3_issues/1759_closure_moved_in_one_arm.rs	Identify the argument consuming the captured value.
+corpus	rv3_wrapped_call_resources.rs	The invocation ends with its sole owned field moved out.
+corpus	shadow_closure_fate.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+corpus	shadow_matrix_closures.rs	The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+corpus	shapes/cr_n27_closure_capture.rs	The invocation ends with its sole owned field moved out.
+corpus	shapes/cr_p05_nested_closure.rs	The invocation ends with its sole owned field moved out.
+corpus	shapes/cxrt1_p43_get_or_insert_capture.rs	The invocation ends with its sole owned field moved out.
+corpus	shapes/v13_s26_fnonce_vs_fn.rs	The invocation ends with its sole owned field moved out.
+corpus	shapes/v13_s45_closure_returns_local.rs	Identify the argument consuming the captured value.
+corpus	try_after_fnonce_call_1136.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	vfix5_chain_operand_conditions.rs	Identify the argument consuming the captured value. The invocation ends with its sole owned field moved out.
+corpus	y2_owner_value.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000011.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000016.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000041.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000076.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000081.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000109.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000130.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000145.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000163.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000184.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_000189.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000194.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000199.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000202.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000223.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000225.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000229.rs	The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+generated	generated/seed97001_000231.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000273.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000274.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000280.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000285.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000296.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000297.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_000316.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000325.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000354.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000384.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000403.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000406.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000415.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000418.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000423.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000448.rs	The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000475.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000485.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000503.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000511.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000543.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000551.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000556.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000561.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000595.rs	The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+generated	generated/seed97001_000610.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000613.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000615.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000621.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000632.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000643.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000647.rs	The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000657.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000662.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000671.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000701.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000702.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000733.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_000740.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000748.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000775.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000784.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000788.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000805.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000818.rs	The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000822.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000835.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_000848.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000854.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000857.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000864.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000885.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000889.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000891.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000900.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000910.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000921.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000931.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000932.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_000936.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000967.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000969.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_000978.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001003.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001004.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001029.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001045.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001050.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001056.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001057.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001066.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001068.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001165.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001189.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001219.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001223.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001231.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001239.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001256.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001275.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001284.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001307.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001414.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001417.rs	The Boolean copied from the closure selects the edge. The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001436.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001437.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001440.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001459.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001490.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001491.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001511.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001518.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001522.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001539.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001540.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001578.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001579.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001607.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001610.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001617.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001647.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_001652.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_001696.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001708.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_001711.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001752.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001763.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001773.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001779.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001788.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001819.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001822.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_001845.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001854.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001888.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001899.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001921.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001928.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001935.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001940.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001948.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001951.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_001984.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002000.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002004.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002008.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002028.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002053.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002055.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002064.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002080.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002082.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002091.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002120.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002124.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002133.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002135.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002136.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002159.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002190.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002201.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002215.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002232.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002249.rs	The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+generated	generated/seed97001_002271.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002296.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002297.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002304.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002311.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002312.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002318.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002326.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002329.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002337.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002348.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002355.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002368.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_002402.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002411.rs	The Boolean copied from the closure selects the edge. Use the shadow number of the original binding.
+generated	generated/seed97001_002415.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002418.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_002435.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002436.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002437.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002442.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002445.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002459.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002467.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002486.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002490.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002541.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002559.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_002561.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002596.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002622.rs	The Boolean copied from the closure selects the edge. The adjacent dot lends both strings to this coincident call glyph. The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002634.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_002641.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002661.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002669.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002671.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002698.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002720.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002724.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002736.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002759.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002770.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002771.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002800.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002817.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002830.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002851.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002853.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002862.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002876.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002878.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002886.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002896.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002928.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002941.rs	The invocation ends with its sole owned field moved out. Use the shadow number of the original binding.
+generated	generated/seed97001_002952.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002957.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_002981.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003002.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003017.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003028.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003033.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003046.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003057.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003058.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003067.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003080.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003083.rs	Use the shadow number of the original binding.
+generated	generated/seed97001_003091.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003092.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003101.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003102.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003110.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003121.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003126.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003132.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003146.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003152.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003169.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003203.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003211.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003223.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003238.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003246.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003260.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003282.rs	The invocation ends with its sole owned field moved out.
+generated	generated/seed97001_003290.rs	The invocation ends with its sole owned field moved out.

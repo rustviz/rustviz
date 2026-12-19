@@ -104,6 +104,21 @@ def proof(b, i, j, via, exits):
         return
     first, anchor = found
     refs = [first]
+    if len(exits) > 1:
+        from rv3_scope_returns import split_end
+        mixed, hit = split_end(b, j, frozenset(exits))
+        if mixed:
+            if (not hit or hit[0] != first[0] or anchor.lane != b.d.stroke_lanes.get(anchor.id, "")
+                    or any(a+n != k for (a, n), (k, _) in zip(first[1:], hit[1:], strict=True))):
+                return
+            # This single two-sentence receipt covers both groups. Keep
+            # the same HIR and return-place requirements for every exit.
+            for dep in exits:
+                w = writer(b, dep)
+                if w is None or dep.line >= anchor.line:
+                    return
+                via.append(w)
+            return [first, hit]
     for dep in exits:
         w = writer(b, dep)
         if w is None or dep.line >= anchor.line:

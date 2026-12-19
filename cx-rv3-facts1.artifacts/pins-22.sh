@@ -1,0 +1,4 @@
+set -eu
+export PATH="$RUNDIR/$1/bin:$PATH"
+which cargo-rv-plugin
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- plain_borrow_ temporary_receiver_preparation_and_activation temporary_receiver_remains_on_the_selected_path temporary_receiver_in_a_method_chain adjacent_receiver_on_an_iterator_chain adjacent_receiver_keeps_the_copy_and_move_apart closure_receiver_activation_is_at_argument_construction

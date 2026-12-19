@@ -1,0 +1,72 @@
+rustc 1.97.0-nightly (f53b654a8 2026-04-30)
+binary: rustc
+commit-hash: f53b654a8882fd5fc036c4ca7a4ff41ce32497a6
+commit-date: 2026-04-30
+host: x86_64-unknown-linux-gnu
+release: 1.97.0-nightly
+LLVM version: 22.1.4
+accepted a01_tuple_swap_assign.rs
+accepted a02_tuple_assign_drops_old.rs
+accepted a03_tuple_assign_partial_old.rs
+accepted a04_field_assign_drop_old.rs
+accepted a05_field_assign_after_move.rs
+accepted a06_field_assign_cond_move.rs
+accepted a07_deref_assign.rs
+accepted a08_deref_assign_box.rs
+accepted a09_box_field_move.rs
+accepted a10_box_field_move_uncond.rs
+accepted a11_tuple_component_maybe.rs
+accepted a12_field_moved_then_maybe.rs
+accepted a13_loop_two_tests.rs
+accepted a14_loop_nested_if.rs
+accepted a15_while_two_exits.rs
+accepted a16_repeat_hover.rs
+accepted a17_capital_subject.rs
+accepted a18_assert_borrow.rs
+accepted a19_unwrap_move.rs
+accepted a20_panic_borrowed_msg.rs
+accepted a21_panic_in_match.rs
+accepted a22_assert_then_move.rs
+accepted a23_unwrap_on_ref.rs
+accepted a24_tuple_assign_field.rs
+accepted a25_struct_destructure_assign.rs
+accepted a26_assign_in_loop.rs
+accepted a27_assign_maybe_moved.rs
+accepted a28_field_assign_through_ref.rs
+accepted a29_enum_maybe_moved.rs
+accepted a30_box_tuple_maybe.rs
+accepted a31_vec_index_assign.rs
+accepted a32_loop_cond_and_break.rs
+accepted a33_match_in_loop.rs
+accepted a34_labeled_break.rs
+accepted a35_option_box_take.rs
+accepted a36_tuple_destructure_let_partial.rs
+accepted a37_struct_update.rs
+accepted a38_assign_while_borrowed.rs
+accepted a39_panic_guard_drop.rs
+accepted a40_unwrap_or_else_panic.rs
+accepted a41_field_assign_box_deref.rs
+accepted a42_loop_while_let_and.rs
+accepted b01_outer_for_inner_break.rs
+accepted b02_for_if_break.rs
+accepted b03_outer_label_no_inner_var.rs
+accepted b04_while_label.rs
+accepted b05_for_continue_outer.rs
+accepted b06_nested_for_plain.rs
+accepted c01_r0_arms_fields.rs
+accepted c02_r1_iflet_arm.rs
+accepted c03_r0_tuple_arms.rs
+accepted c04_box_enum_field_join.rs
+accepted e01_two_tests_same_var.rs
+accepted e02_two_tests_drop_reassign.rs
+accepted e03_two_tests_option.rs
+accepted e04_same_pass_two_tests.rs
+a05_v1 expected pass received pass
+a09_v1 expected pass received pass
+a11_v1 expected pass received pass
+a11_v2 expected E0382 received E0382
+a12_v1 expected E0382 received E0382
+a14_v1 expected E0597 received E0597
+a18_v1 expected E0382 received E0382
+a34_v1 expected E0597 received E0597
+a41_v1 expected pass received pass

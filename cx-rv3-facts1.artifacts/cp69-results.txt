@@ -1,0 +1,276 @@
+CP69 (v69s), relative to big unless specified
+74f445376253cc4329faafcf65cecb0ff9b76061418ce91d7d193140faa0e8e9  gate69s/work.patch
+68a85da680613f766c2af9c2ff8a290788ae54ed2262944ce6e99e709be9936c  v69s-reader.sha
+ffc5c71c50d21c5986ddcdcc917a199ed17a5b1c2087fe8bc3ee9c93ff9cbaf2  v69s-product.sha
+V2 gates, workspace compilation, clippy and two budgets
+budget 0
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+
+compile 0
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --workspace --locked --no-run --no-fail-fast 
+
+clippy 0
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+
+units 0
+cargo test --locked -p rustviz-plugin --lib 
+
+pins 0
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+
+oracles 0
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 RV3_TOOLTIP_V2=1 cargo test --locked -p rustviz-lib --test corpus oracle_holds -- --nocapture 
+
+issues 0
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 RV3_TOOLTIP_V2=1 cargo test --locked -p rustviz-lib --test rv3_issues -- --nocapture 
+
+1656
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+render budget (linux, default): cr_p27_big (186 lines): 14.06 CPU s (14.97 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.51 CPU s (1.61 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.36 CPU s (16.11 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.27 CPU s (2.65 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.97s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.98s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.09s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.32s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 7.34s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 22.58s
+test result: ok. 794 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 200.80s
+fact oracle: 2120 snippets, 74994 claims, 61787 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"column: not a variable or field path": 714, "dead code (after a return, break, panic)": 1877, "name bound more than once / not bound / an item": 1071, "probe doesn't type-check there (out of scope?)": 236, "probe makes another line fail (keeps a loan alive)": 1095, "program: defines a macro": 6, "rustc's verdict doesn't decide the drawn state": 8165, "the probe's own use keeps the loan alive": 49}
+oracle: 2120 snippets, 77062 claims, 58308 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"`&mut` refused for another reason than a borrow (behind `&`, in an `Rc`)": 207, "a dot that both moves and gives a value": 450, "an item of the same name exists": 93, "arm leg: the point's path isn't known": 334, "dead code (after a return, break, panic)": 1158, "name bound more than once in the function": 1094, "no segment on a runtime-unreachable row": 25, "not a variable or field path": 847, "not bound in this function": 8, "only another arm's line runs here": 5, "probe doesn't type-check there (out of scope?)": 193, "probe makes another line fail (keeps a loan alive)": 1064, "program: defines a macro": 6, "program: rustviz: hide/skip": 27, "rows added between the lines": 1248, "rustc confirms a reference slot, read accepted": 5858, "rustc confirms a reference slot, read changes borrow checking": 89, "rustc's verdict doesn't decide the drawn state": 6005, "the probe's own use keeps the loan alive": 76}
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1971 filtered out; finished in 1268.11s
+test result: ok. 125 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.39s
+Array claims, before and after
+range69b-base-root.log
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 792 filtered out; finished in 0.92s
+range69b-v69a-root.log
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 792 filtered out; finished in 1.05s
+range69b-d305.log
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 792 filtered out; finished in 2.53s
+range69b-d306.log
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 792 filtered out; finished in 1.77s
+fn large_empty(_1: [String; 65]) -> () {
+    debug a => _1;                       // in scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_review.r
+    bb0: {
+        _2 = move _1[0 of 65];           // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_review.rs:2
+        _3 = move _1[1..65];             // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_review.rs:2
+        drop(_3) -> [return: bb1, unwind: bb4]; // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_revi
+        drop(_2) -> [return: bb2, unwind: bb5]; // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_revi
+        drop(_1) -> [return: bb3, unwind: bb6]; // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/scope_drop_revi
+        drop(_2) -> [return: bb5, unwind terminate(cleanup)]; // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/s
+        drop(_1) -> [return: bb6, unwind terminate(cleanup)]; // scope 0 at /home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin/tests/s
+after 24 let _ = &a; 0 []
+after 25 let _ = &a; 1 [('E0382', [26], 'borrow of partially moved value: `a`')]
+after 25 let _again = a; 1 [('E0382', [26], 'use of partially moved value: `a`')]
+after 25 let _: &String = &head; let _: &[String; 64] = &tail; 0 []
+Array viewer trials 42 {'control': 2, 'row': 2, 'column': 2, 'hidden': 2, 'role': 2, 'lane': 2, 'extent': 2, 'Explain': 14, 'Brief': 14}
+changed  scope_drop_review.rs.z
+verified 12 a@b12_p2@L25-26:line:full_privilege DrawnSpan { from: AfterNormal(bb0[4]), to: [Before(bb0[6])], avoid: [Before(bb0[0])], arms: [] } a[0] through a[64] were moved out. You can’t use a as a whole. a[0] through a[64] moved out. No whole use of a.
+hover [169, {'id': 'a@b12_p2@L25-26:line:full_privilege', 'words': ['a[0] through a[64] were moved out. You can’t use a as a whole.', 'a[0] through a[64] moved out. No whole use of a.'], 'hit': [78, 943]}]
+total Counter({'unchanged proofs': 1255048, 'unchanged targets': 1151908, 'unchanged reached': 913449, 'files': 6160, 'same default': 6160, 'user crate hash only records': 4470, 'user crate hash only unproved': 202, 'restored': 1})
+Reader
+only57/run/big/m57j-ctls
+files 427 failed 0
+cp71j-ctls
+files 427 failed 4
+d-cold/big/integrated-ctls
+files 427 failed 0
+cp71s-ctls
+files 4 failed 0
+{'figures': 2896, 'events': 553450, 'previous keys': 158909, 'previous links': 163026, 'same link': 163026, 'missing -> stated': 847}
+202 {'required': 847, 'groups': 401, 'replays': 5775, 'words 0': 3556, 'words 1': 3589, 'line': 2171, 'hit': 2171, 'role': 2171, 'lane': 2171, 'owner': 1771, 'column': 1771, 'endpoints': 335, 'symbols': 56, 'handle': 36} failures 0
+20 {'required': 53, 'groups': 53, 'replays': 458, 'words 0': 83, 'words 1': 83, 'line': 69, 'hit': 69, 'role': 69, 'lane': 69, 'owner': 69, 'column': 69, 'alternatives': 18} failures 0
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+{'figures': 2896, 'events': 553450, 'previous keys': 159756, 'previous links': 163873, 'same link': 163873, 'renumbered': 126}
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 273,
+    "figures": 362,
+    "missing": 1876,
+    "stated": 10506,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1408,
+    "figures": 2407,
+    "missing": 11834,
+    "stated": 147059,
+    "total": 516170
+  }
+}
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 181, 'stated': 10506, 'links': 10728, 'different row': 717, 'related binding': 1150, 'no local': 314, 'same citation and kind': 1302, 'claims': 6578, 'sentence positions': 15054, 'outer column': 91}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18886, 'stated': 147059, 'links': 150910, 'different row': 10283, 'no local': 2539, 'related binding': 10120, 'claims': 99609, 'sentence positions': 222097, 'same citation and kind': 14480, 'outer column': 952}
+CP16 legacy gap keys {('corpus', 'stated'): 2916, ('corpus', 'missing'): 3922, ('corpus', 'C10'): 178, ('combos', 'missing'): 501, ('combos', 'stated'): 95, ('combos', 'C6'): 2, ('combos', 'C10'): 5, ('corpus', 'C6'): 5}
+book {'C8': 755, 'stated': 2191, 'C3': 57, 'C2': 110, 'C6': 1303, 'C4': 40, 'C10': 67, 'C9': 101, 'C1': 6118, 'C7': 132}
+open                 total  named    arg return    own    ref  other
+combos {'stated': 10506, 'C8': 4210, 'C9': 765, 'C2': 460, 'C7': 1743, 'C6': 4217, 'missing': 1876, 'C1': 2021, 'C3': 119, 'C10': 318, 'C4': 171}
+open                 total  named    arg return    own    ref  other
+Activation               7      3      0      0      0      1      3
+Assignment             595    114      0     75    246    111     49
+Borrow                 136     61      0      0     32     38      5
+CallResult             158      2      0      3     80     63     10
+CallerBoundary          23     23      0      0      0      0      0
+Copy                    65     50      0      0      1      3     11
+DropSite                82     50      0      0     32      0      0
+GuardView                3      3      0      0      0      0      0
+LoanEnd                170    110      0      0     41     12      7
+Move                   536     98      0      0    300    117     21
+ReferenceBranch         17     17      0      0      0      0      0
+ReferenceLastUse         6      6      0      0      0      0      0
+ReferentWrite            1      0      0      0      0      1      0
+Reservation              7      3      0      0      0      1      3
+RuntimeDrop             38     28      0      0     10      0      0
+ScopeEnd                32     32      0      0      0      0      0
+corpus {'C8': 50869, 'stated': 147059, 'C6': 81217, 'C4': 3073, 'C10': 4878, 'C2': 4948, 'C9': 5884, 'missing': 11834, 'C1': 191360, 'C7': 12165, 'C3': 2683, 'C5': 200}
+open                 total  named    arg return    own    ref  other
+Activation              73     43      0      0      1     16     13
+Assignment            3248    884      0    326    641    899    498
+Borrow                1047    451     15      0    111    421     49
+CallResult            1264    111      0     31    405    545    172
+CallerBoundary         137    135      2      0      0      0      0
+Copy                   583    298      0      0     57     59    169
+DropSite               552    164     15      0    357     16      0
+GuardView                8      8      0      0      0      0      0
+LoanEnd               1296    899      9      0    138    189     61
+Move                  2951    512      0      0    981   1001    457
+Parameter                2      0      2      0      0      0      0
+ReferenceBranch         95     95      0      0      0      0      0
+ReferenceLastUse        33     33      0      0      0      0      0
+ReferentWrite          115     51      0      0      0     64      0
+Reservation             73     43      0      0      1     16     13
+RuntimeDrop            241    137     12      0     92      0      0
+ScopeEnd               116    116      0      0      0      0      0
+1
+Outputs
+v69s-face 0 findings
+all 6160 figures 913450 reachable 1151909 observations 2839674 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56844 units 0 unread 0 flagged
+corpus 2407 figures 281421 reachable 343096 observations 845062 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7910 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779300 observations 1920727 units 0 unread 0 flagged
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 63, 'changed': 312, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 62, 'changed': 301, 'deleted': 2, 'added': 3} delta words -41
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'elements': 563, 'any': 2, 'paint': 2, 'identical_unsupported': 2})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+box_payload_whole_move_898 bb18 switchInt(copy ((*_29).1: i32)) -> [0: bb20, otherwise: bb19]
+box_payload_whole_move_898 bb19 falseEdge -> [real: bb22, imaginary: bb21]
+box_payload_whole_move_898 bb20 falseEdge -> [real: bb23, imaginary: bb19]
+box_payload_whole_move_898 bb22 _48 = &(*_29);
+box_payload_whole_move_898 bb22 switchInt(move _49) -> [0: bb29, otherwise: bb28]
+box_payload_whole_move_898 bb28 _47 = move (*_29);
+box_payload_whole_move_898 bb29 goto -> bb21;
+box_payload_whole_move_898 borrow x710 -> x760 merged. One bb28[6] move instead of two copies of its token. Explanation parts retained.
+box_payload_whole_move_898 indexed timeline elements 597 596 other changed site attributes {'data-rv-from-site': 300, 'data-rv-to-site': 260, 'data-rv-site': 177}
+match_guard_let_chain bb9 switchInt(copy _7) -> [0: bb11, otherwise: bb10]
+match_guard_let_chain bb10 falseEdge -> [real: bb13, imaginary: bb12]
+match_guard_let_chain bb11 falseEdge -> [real: bb14, imaginary: bb10]
+match_guard_let_chain bb13 _18 = &_2;
+match_guard_let_chain bb13 ::deref(move _18) -> [return: bb17
+match_guard_let_chain bb17 ::last(move _16) -> [return: bb18
+match_guard_let_chain bb18 _19 = discriminant(_15);
+match_guard_let_chain bb18 switchInt(move _19) -> [1: bb19, otherwise: bb24]
+match_guard_let_chain bb19 falseEdge -> [real: bb20, imaginary: bb24]
+match_guard_let_chain bb20 _22 = &_1;
+match_guard_let_chain bb20 _21 = &(*_22);
+match_guard_let_chain bb20 check(move _21) -> [return: bb21
+match_guard_let_chain both dots/calls right 50px. Verified arrow path change. M 245.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275 M 295.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275
+match_guard_let_chain indexed timeline elements 154 154 other changed site attributes {'data-rv-site': 44, 'data-rv-to-site': 79, 'data-rv-from-site': 82}
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]} ['box_payload_whole_move_898.rs', 'match_guard_let_chain.rs']
+book {'attributes': 7, 'browser wording': 381, 'changed': 121, 'code': 1, 'composed text': 90, 'hidden': 83, 'inputs': 127, 'lost hit': 2, 'mark added': 2, 'mark removed': 1, 'new hit': 3, 'new_targets': 3508, 'old_targets': 3507, 'physical text': 315, 'pointer results': 75, 'proof references': 465, 'sentence order': 22, 'timeline': 121, 'tooltip added': 3, 'tooltip removed': 2, 'trigger': 2}
+combos {'attributes': 50, 'browser wording': 5286, 'changed': 328, 'code': 3, 'composed text': 390, 'height': 1, 'hidden': 1883, 'hit coordinates': 15, 'inputs': 362, 'lost hit': 29, 'mark added': 10, 'mark removed': 12, 'new hit': 71, 'new_targets': 22685, 'old_targets': 22643, 'physical text': 5116, 'pointer results': 318, 'proof references': 6140, 'sentence order': 142, 'timeline': 323, 'tooltip added': 71, 'tooltip removed': 29, 'trigger': 78, 'viewer only': 5}
+corpus {'attributes': 2576, 'browser wording': 71989, 'changed': 2306, 'code': 23, 'composed text': 4139, 'different binding or row before': 2, 'height': 18, 'hidden': 26726, 'hit coordinates': 1513, 'inputs': 2407, 'lost hit': 554, 'mark added': 177, 'mark removed': 195, 'new hit': 938, 'new_targets': 343096, 'old_targets': 342714, 'physical text': 70682, 'pointer results': 2081, 'proof references': 92342, 'sentence order': 1712, 'timeline': 2292, 'tooltip added': 936, 'tooltip removed': 554, 'trigger': 1081, 'viewer only': 14}
+examples {'attributes': 3, 'browser wording': 860, 'changed': 41, 'composed text': 35, 'hidden': 321, 'hit coordinates': 1, 'inputs': 42, 'lost hit': 12, 'mark added': 19, 'mark removed': 20, 'new hit': 13, 'new_targets': 3320, 'old_targets': 3319, 'physical text': 855, 'pointer results': 40, 'proof references': 1003, 'sentence order': 26, 'timeline': 41, 'tooltip added': 22, 'tooltip removed': 21, 'trigger': 4}
+generated {'attributes': 3, 'browser wording': 188443, 'changed': 3210, 'composed text': 9826, 'hidden': 71378, 'hit coordinates': 3, 'inputs': 3222, 'lost hit': 25, 'mark added': 20, 'mark removed': 24, 'new hit': 312, 'new_targets': 779300, 'old_targets': 779044, 'physical text': 181761, 'pointer results': 3113, 'proof references': 209997, 'sentence order': 2833, 'timeline': 3197, 'tooltip added': 321, 'tooltip removed': 65, 'trigger': 311, 'viewer only': 13}
+total Counter({'new_targets': 1151909, 'old_targets': 1151227, 'proof references': 309947, 'browser wording': 266959, 'physical text': 258729, 'hidden': 100391, 'composed text': 14480, 'inputs': 6160, 'changed': 6006, 'timeline': 5974, 'pointer results': 5627, 'sentence order': 4735, 'attributes': 2639, 'hit coordinates': 1532, 'trigger': 1476, 'tooltip added': 1353, 'new hit': 1337, 'tooltip removed': 671, 'lost hit': 622, 'mark removed': 252, 'mark added': 228, 'viewer only': 32, 'code': 27, 'height': 19, 'different binding or row before': 2})
+start {'figures': 127, 'hits': 3328, 'explain': 30699, 'brief': 25389, 'explain_once': 21183, 'brief_once': 17007}
+v69s {'figures': 127, 'hits': 3329, 'explain': 30414, 'brief': 25056, 'explain_once': 21372, 'brief_once': 17119}
+{'changed programs': 6006, 'changed source panels': 27, 'declarations': 41, 'taller': 19, 'timeline width changed': 1} matched prior list True
+35 selected targets 573db5477b2b4bd6be4e3b9f8ea807aa81199ca98867295757d6c756764ecb45
+Matched the reviewed sample 35
+196 marks 224 unmatched proofs
+3 assertion failure after matching drop Drop
+29 assertion failure edge DirectLimit
+85 assertion failure edge End
+8 cleanup block CheckedUse
+83 cleanup block Drop
+2 only edge to cleanup CallerBoundary
+5 only edge to cleanup Caption/Related
+9 only edge to cleanup End
+Cold rehearsal on earlier CP68 product with full CP69 reader integration before array correction
+budget 0
+render budget (linux, default): cr_p27_big (186 lines): 17.01 CPU s (17.69 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.41 CPU s (1.49 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 17.54 CPU s (17.83 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.55 CPU s (1.73 wall s) (budget 6.0 CPU s)
+workspace 0
+oracles-off 0
+fact oracle: 2120 snippets, 74994 claims, 61787 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"column: not a variable or field path": 714, "dead code (after a return, break, panic)": 1877, "name bound more than once / not bound / an item": 1071, "probe doesn't type-check there (out of scope?)": 236, "probe makes another line fail (keeps a loan alive)": 1095, "program: defines a macro": 6, "rustc's verdict doesn't decide the drawn state": 8165, "the probe's own use keeps the loan alive": 49}
+oracle: 2120 snippets, 77413 claims, 59049 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"a dot that both moves and gives a value": 417, "a reference's dashed line (borrow ended on a path)": 17, "a reference's line (says what it holds)": 6167, "an item of the same name exists": 71, "arm leg: the point's path isn't known": 326, "dead code (after a return, break, panic)": 1167, "name bound more than once in the function": 991, "no segment on a runtime-unreachable row": 32, "not a variable or field path": 787, "not bound in this function": 8, "only another arm's line runs here": 5, "only what a Box points to was moved": 1, "probe doesn't type-check there (out of scope?)": 195, "probe makes another line fail (keeps a loan alive)": 873, "program: defines a macro": 6, "program: rustviz: hide/skip": 27, "rows added between the lines": 1177, "rustc's verdict doesn't decide the drawn state": 6049, "the probe's own use keeps the loan alive": 81}
+issues-off 0
+oracles 101
+fact oracle: 2120 snippets, 74994 claims, 61787 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"column: not a variable or field path": 714, "dead code (after a return, break, panic)": 1877, "name bound more than once / not bound / an item": 1071, "probe doesn't type-check there (out of scope?)": 236, "probe makes another line fail (keeps a loan alive)": 1095, "program: defines a macro": 6, "rustc's verdict doesn't decide the drawn state": 8165, "the probe's own use keeps the loan alive": 49}
+oracle: 2120 snippets, 77062 claims, 58308 tested, 0 violations (0 in loops), 0 listed entries not tested this run; skipped: {"`&mut` refused for another reason than a borrow (behind `&`, in an `Rc`)": 207, "a dot that both moves and gives a value": 450, "an item of the same name exists": 93, "arm leg: the point's path isn't known": 334, "dead code (after a return, break, panic)": 1158, "name bound more than once in the function": 1094, "no segment on a runtime-unreachable row": 25, "not a variable or field path": 847, "not bound in this function": 8, "only another arm's line runs here": 5, "probe doesn't type-check there (out of scope?)": 193, "probe makes another line fail (keeps a loan alive)": 1064, "program: defines a macro": 6, "program: rustviz: hide/skip": 27, "rows added between the lines": 1248, "rustc confirms a reference slot, read accepted": 5858, "rustc confirms a reference slot, read changes borrow checking": 89, "rustc's verdict doesn't decide the drawn state": 6005, "the probe's own use keeps the loan alive": 76}
+NEW  scope_drop_review: oracle-moved (the column is drawn moved, partially moved or not assigned yet after this line, but rustc reports no move or missing value for `&x` there)
+issues 0
+{'files': 2896, 'events': 553450, 'newly stated': 13002, 'newly missing': 77, 'links': 77, 'links with all old IDs': 76, 'links with all old quotes somewhere': 6, 'affected programs': 44}
+[('new contents from transfer', 12), ('named product slot with identified immutable input', 9), ('lexical end on each arrival', 7), ('borrow creates named reference', 6), ('call result in identified product component', 5), ('macro result in destination', 5), ('returned payload moved to pattern binding', 5), ('borrow and indexed reference received', 5), ('direct use ends on this switch target', 3), ('named product slot with identified move input', 3), ('result and nested arguments', 2), ('drop whole', 2), ('counted loan ends of one lender on one edge', 2), ('shared reference for selected guard binding', 2), ('loan ends entering selected branch', 2), ('receiver borrow activated as first method input', 2), ('mutable receiver reserved for this method', 2), ('one lexical close after a let chain', 1), ('selected field into pattern binding', 1), ('guard borrow ends on selected outcome', 1)]

@@ -1,0 +1,261 @@
+suite	program	body	index	line	event	field	before	after	at	to	entry	unwind_path	lowered	source
+corpus	arm_value_after_early_exit_1501.rs	5	32	40	DropSite	"{""local"":4,""projection"":[]}"	missing	C6	bb14[0]		bb4[0] std::rt::panic_fmt	4→14		}
+corpus	arm_value_after_early_exit_1501.rs	5	33	40	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb4[0] std::rt::panic_fmt	4→14→15		}
+corpus	arm_value_after_early_exit_1501.rs	5	34	40	RuntimeDrop	"{""local"":4,""projection"":[]}"	missing	C6	bb14[0]		bb4[0] std::rt::panic_fmt	4→14	bb13[0]	}
+corpus	arm_value_after_early_exit_1501.rs	5	35	40	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb4[0] std::rt::panic_fmt	4→14→15	bb15[0]	}
+corpus	assign_diverging_rhs_1142.rs	6	53	25	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9		}
+corpus	assign_diverging_rhs_1142.rs	6	54	25	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9	bb9[0]	}
+book	book/c9_06_panic_branch.rs	3	70	7	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb13[0]		bb6[0] std::rt::panic_fmt	6→13		}
+book	book/c9_06_panic_branch.rs	3	72	7	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb13[0]		bb6[0] std::rt::panic_fmt	6→13	bb12[0]	}
+corpus	borrow_ends_from_facts_review.rs	5	9	35	LoanEnd	"{""local"":1,""projection"":[]}"	missing	C6	bb0[5]	bb1[0]	bb0[5] std::rt::panic_display	0→1		"panic!(""{}"", r)"
+corpus	cn1_census_producers.rs	8	100	34	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb10[0]		bb1[0] core::panicking::panic	1→10		}
+corpus	cn1_census_producers.rs	8	101	34	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb11[0]		bb1[0] core::panicking::panic	1→10→11		}
+corpus	cn1_census_producers.rs	8	102	34	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb10[0]		bb1[0] core::panicking::panic	1→10	bb9[0]	}
+corpus	cn1_census_producers.rs	8	103	34	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb11[0]		bb1[0] core::panicking::panic	1→10→11	bb10[0]	}
+corpus	collection_drop_holds_exit.rs	4	68	16	DropSite	"{""local"":8,""projection"":[]}"	stated	C6	bb28[0]		bb14[0] std::rt::panic_fmt	14→28		}
+corpus	collection_drop_holds_exit.rs	4	69	16	DropSite	"{""local"":6,""projection"":[]}"	missing	C6	bb29[0]		bb14[0] std::rt::panic_fmt	14→28→29		}
+corpus	collection_drop_holds_exit.rs	4	70	16	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb30[0]		bb14[0] std::rt::panic_fmt	14→28→29→30		}
+corpus	collection_drop_holds_exit.rs	4	74	16	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb30[0]		bb14[0] std::rt::panic_fmt	14→28→29→30	bb22[0]	}
+corpus	collection_drop_holds_exit.rs	4	75	16	RuntimeDrop	"{""local"":6,""projection"":[]}"	missing	C6	bb29[0]		bb14[0] std::rt::panic_fmt	14→28→29	bb25[0]	}
+corpus	collection_drop_holds_exit.rs	4	76	16	RuntimeDrop	"{""local"":8,""projection"":[]}"	stated	C6	bb28[0]		bb14[0] std::rt::panic_fmt	14→28	bb21[0]	}
+combos	combos/closure_panic_inside_fnonce_drops_remaining_captures.rs	9	19	16	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9		};
+combos	combos/closure_panic_inside_fnonce_drops_remaining_captures.rs	9	20	16	RuntimeDrop	"{""local"":1,""projection"":[{""field"":2}]}"	missing	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9	bb7[0]	};
+combos	combos/diverging_arm_drops_refcell_guard_while_surviving_path_mutates.rs	4	58	7	LoanEnd	"{""local"":13,""projection"":[]}"	missing	C6	bb6[4]	bb13[0]	bb6[4] std::rt::panic_fmt	6→13		"panic!(""bailed with len {}"", g.len());"
+combos	combos/diverging_arm_drops_refcell_guard_while_surviving_path_mutates.rs	4	87	8	DropSite	"{""local"":6,""projection"":[]}"	stated	C6	bb13[0]		bb6[4] std::rt::panic_fmt	6→13		}
+combos	combos/diverging_arm_drops_refcell_guard_while_surviving_path_mutates.rs	4	88	8	RuntimeDrop	"{""local"":6,""projection"":[]}"	stated	C6	bb13[0]		bb6[4] std::rt::panic_fmt	6→13	bb13[0]	}
+combos	combos/diverging_arm_using_borrow_allows_mutation_after_if.rs	3	56	5	LoanEnd	"{""local"":1,""projection"":[""deref""]}"	missing	C6	bb4[4]	bb7[0]	bb4[4] std::rt::panic_fmt	4→7		"panic!(""bad value: {r}"");"
+combos	combos/diverging_arm_using_borrow_allows_mutation_after_if.rs	3	57	5	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb4[4]	bb7[0]	bb4[4] std::rt::panic_fmt	4→7		"panic!(""bad value: {r}"");"
+combos	combos/diverging_let_wild_never_expression_skips_later_drops.rs	3	19	10	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb9[0]		bb2[0] std::rt::panic_fmt	2→9		}
+combos	combos/enum_let_else_unmoved_in_else.rs	10	19	15	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb11[0]		bb4[1] core::panicking::panic	4→11		}
+combos	combos/expr_diverging_arm_leaves_definite_init.rs	9	25	14	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb13[0]		bb9[0] std::rt::panic_fmt	9→13		}
+combos	combos/expr_diverging_arm_leaves_definite_init.rs	9	26	14	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb14[0]		bb9[0] std::rt::panic_fmt	9→13→14		}
+combos	combos/expr_eval_panic_unwind_drops_sibling.rs	11	58	17	DropSite	"{""local"":5,""projection"":[]}"	missing	C6	bb18[0]		bb8[0] std::rt::panic_fmt	8→18		}
+combos	combos/expr_eval_panic_unwind_drops_sibling.rs	11	59	17	DropSite	"{""local"":4,""projection"":[]}"	missing	C6	bb19[0]		bb8[0] std::rt::panic_fmt	8→18→19		}
+combos	combos/expr_eval_panic_unwind_drops_sibling.rs	11	60	19	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb20[0]		bb8[0] std::rt::panic_fmt	8→18→19→20		}
+combos	combos/expr_eval_panic_unwind_drops_sibling.rs	11	61	17	RuntimeDrop	"{""local"":39,""projection"":[""deref""]}"	missing	C6	bb18[0]		bb8[0] std::rt::panic_fmt	8→18	bb17[0]	}
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	12	27	15	DropSite	"{""local"":5,""projection"":[]}"	stated	C6	bb13[0]		bb6[0] std::rt::panic_fmt	6→13		}
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	12	28	15	DropSite	"{""local"":4,""projection"":[]}"	missing	C6	bb14[0]		bb6[0] std::rt::panic_fmt	6→13→14		}
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	12	29	18	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb6[0] std::rt::panic_fmt	6→13→14→15		}
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	12	30	15	RuntimeDrop	"{""local"":5,""projection"":[]}"	stated	C6	bb13[0]		bb6[0] std::rt::panic_fmt	6→13	bb9[0]	}
+combos	combos/generic_tree_eval_unwind_drop_diff.rs	12	31	15	RuntimeDrop	"{""local"":4,""projection"":[]}"	missing	C6	bb14[0]		bb6[0] std::rt::panic_fmt	6→13→14	bb11[0]	}
+combos	combos/labeled_block_with_never_type_breaks_with_value.rs	3	13	9	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb7[0]		bb4[0] std::rt::panic_fmt	4→7		}
+combos	combos/match_scrutinee_temp_drops_on_arm_panic.rs	9	19	18	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb8[0]		bb3[0] std::rt::panic_fmt	3→8		}
+combos	combos/match_scrutinee_temp_drops_on_arm_panic.rs	9	20	19	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→8→9		}
+combos	combos/match_scrutinee_temp_drops_on_arm_panic.rs	9	21	18	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb8[0]		bb3[0] std::rt::panic_fmt	3→8	bb7[0]	}
+combos	combos/match_scrutinee_temp_drops_on_arm_panic.rs	9	22	19	RuntimeDrop	"{""local"":2,""projection"":[{""field"":0}]}"	missing	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→8→9	bb10[0]	}
+combos	combos/nested_match_diverging_inner_inits_outer.rs	3	42	13	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb27[0]		bb20[0] std::rt::panic_fmt	20→27		}
+combos	combos/nested_match_diverging_inner_inits_outer.rs	3	43	13	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb28[0]		bb20[0] std::rt::panic_fmt	20→27→28		}
+combos	combos/nested_match_diverging_inner_inits_outer.rs	3	44	13	RuntimeDrop	"{""local"":2,""projection"":[{""downcast"":1},{""field"":0}]}"	missing	C6	bb28[0]		bb20[0] std::rt::panic_fmt	20→27→28	bb17[0]	}
+combos	combos/panic_while_holding_refmut_releases_guard_on_unwind.rs	4	49	11	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb10[0]		bb5[0] std::rt::panic_fmt	5→10		}
+combos	combos/panic_while_holding_refmut_releases_guard_on_unwind.rs	4	50	11	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb10[0]		bb5[0] std::rt::panic_fmt	5→10	bb10[0]	}
+corpus	d2_projected_drop_outcomes.rs	15	17	36	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→6		}
+corpus	d2_projected_drop_outcomes.rs	15	18	36	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→6	bb6[0]	}
+corpus	deferred_init_maybe.rs	3	262	35	DropSite	"{""local"":59,""projection"":[]}"	missing	C6	bb44[0]		bb27[1] core::panicking::panic	27→44		}
+corpus	deferred_init_maybe.rs	3	263	35	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb45[0]		bb27[1] core::panicking::panic	27→44→45		}
+corpus	deferred_init_maybe.rs	3	264	35	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb45[0]		bb27[1] core::panicking::panic	27→44→45	bb40[0]	}
+corpus	deferred_init_maybe.rs	3	266	35	RuntimeDrop	"{""local"":59,""projection"":[]}"	missing	C6	bb44[0]		bb27[1] core::panicking::panic	27→44	bb38[0]	}
+corpus	diverging_field_holder_1884.rs	6	9	8	LoanEnd	"{""local"":1,""projection"":[]}"	missing	C6	bb0[5]	bb1[0]	bb0[5] std::rt::panic_display	0→1		"panic!(""{}"", value);"
+corpus	diverging_field_holder_1884.rs	15	14	32	LoanEnd	"{""local"":3,""projection"":[{""field"":0}]}"	missing	C6	bb1[15]	bb2[0]	bb1[15] std::rt::panic_display	1→2		"panic!(""{}"", guard.0);"
+corpus	diverging_field_holder_1884.rs	15	15	33	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb2[0]		bb1[15] std::rt::panic_display	1→2		}
+corpus	diverging_field_holder_1884.rs	15	16	33	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb2[0]	bb3[0]	bb1[15] std::rt::panic_display	1→2		}
+corpus	diverging_field_holder_1884.rs	15	17	33	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb3[0]		bb1[15] std::rt::panic_display	1→2→3		}
+corpus	diverging_field_holder_1884.rs	15	18	33	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb2[0]		bb1[15] std::rt::panic_display	1→2	bb2[0]	}
+corpus	diverging_field_holder_1884.rs	15	19	33	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb3[0]		bb1[15] std::rt::panic_display	1→2→3	bb3[0]	}
+corpus	edition2024/join_write_review.rs	6	33	37	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb16[0]		bb6[1] core::panicking::panic	6→16		}
+corpus	edition2024/join_write_review.rs	6	34	37	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb16[0]		bb6[1] core::panicking::panic	6→16	bb14[0]	}
+corpus	exit_after_nested_reinit_1135.rs	4	78	31	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb23[0]		bb16[0] std::rt::panic_fmt	16→23		}
+corpus	exit_after_nested_reinit_1135.rs	4	79	31	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb23[0]		bb16[0] std::rt::panic_fmt	16→23	bb16[0]	}
+corpus	exit_borrowed_owner_panic.rs	3	25	8	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb5[8]	bb8[0]	bb5[8] std::rt::panic_display	5→8		"panic!(""{}"", r);"
+corpus	exit_borrowed_owner_panic.rs	3	26	8	LoanEnd	"{""local"":9,""projection"":[]}"	missing	C6	bb5[8]	bb8[0]	bb5[8] std::rt::panic_display	5→8		"panic!(""{}"", r);"
+corpus	exit_borrowed_owner_panic.rs	3	29	11	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb5[8] std::rt::panic_display	5→8		}
+corpus	exit_borrowed_owner_panic.rs	3	30	11	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb5[8] std::rt::panic_display	5→8	bb8[0]	}
+corpus	exit_branch_local_panic.rs	3	48	11	LoanEnd	"{""local"":9,""projection"":[]}"	missing	C6	bb8[4]	bb11[0]	bb8[4] std::rt::panic_fmt	8→11		"panic!(""bad {}"", t);"
+corpus	exit_branch_local_panic.rs	3	52	12	DropSite	"{""local"":9,""projection"":[]}"	stated	C6	bb11[0]		bb8[4] std::rt::panic_fmt	8→11		}
+corpus	exit_branch_local_panic.rs	3	53	14	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb12[0]		bb8[4] std::rt::panic_fmt	8→11→12		}
+corpus	exit_branch_local_panic.rs	3	54	14	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb12[0]		bb8[4] std::rt::panic_fmt	8→11→12	bb12[0]	}
+corpus	exit_branch_local_panic.rs	3	56	12	RuntimeDrop	"{""local"":9,""projection"":[]}"	stated	C6	bb11[0]		bb8[4] std::rt::panic_fmt	8→11	bb11[0]	}
+corpus	exit_if_no_else_panic.rs	3	53	8	LoanEnd	"{""local"":14,""projection"":[]}"	missing	C6	bb8[4]	bb15[0]	bb8[4] std::rt::panic_fmt	8→15		"panic!(""too long: {}"", v.len());"
+corpus	exit_if_no_else_panic.rs	3	107	11	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb15[0]		bb8[4] std::rt::panic_fmt	8→15		}
+corpus	exit_if_no_else_panic.rs	3	109	11	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb15[0]		bb8[4] std::rt::panic_fmt	8→15	bb14[0]	}
+corpus	exit_maybe_init_1436.rs	7	65	61	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb12[0] std::rt::panic_fmt	12→15		}
+corpus	exit_maybe_init_1436.rs	7	66	61	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb12[0] std::rt::panic_fmt	12→15	bb14[0]	}
+corpus	exit_maybe_moved_1194.rs	8	64	62	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb14[0]		bb7[0] std::rt::panic_fmt	7→14		}
+corpus	exit_maybe_moved_1194.rs	8	65	62	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb14[0]		bb7[0] std::rt::panic_fmt	7→14	bb14[0]	}
+corpus	exit_outer_borrow_return.rs	5	15	37	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb2[5]	bb7[0]	bb2[5] std::rt::panic_display	2→7		"panic!(""{}"", m);"
+corpus	exit_outer_borrow_return.rs	5	16	37	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb2[5]	bb7[0]	bb2[5] std::rt::panic_display	2→7		"panic!(""{}"", m);"
+corpus	exit_outer_borrow_return.rs	5	37	42	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb7[0]		bb2[5] std::rt::panic_display	2→7		}
+corpus	exit_outer_borrow_return.rs	5	38	42	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb7[0]		bb2[5] std::rt::panic_display	2→7	bb7[0]	}
+corpus	exit_panic_drops.rs	4	45	14	LoanEnd	"{""local"":1,""projection"":[]}"	missing	C6	bb10[4]	bb15[0]	bb10[4] std::rt::panic_fmt	10→15		"0 => panic!(""bad {}"", s),"
+corpus	exit_panic_drops.rs	4	57	22	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb15[0]		bb10[4] std::rt::panic_fmt; bb7[1] core::panicking::panic	7→15; 10→15		}
+corpus	exit_panic_drops.rs	4	58	22	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb16[0]		bb10[4] std::rt::panic_fmt; bb7[1] core::panicking::panic	7→15→16; 10→15→16		}
+corpus	exit_panic_drops.rs	4	59	22	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb16[0]		bb10[4] std::rt::panic_fmt; bb7[1] core::panicking::panic	7→15→16; 10→15→16	bb13[0]	}
+corpus	exit_panic_drops.rs	4	60	22	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb15[0]		bb10[4] std::rt::panic_fmt; bb7[1] core::panicking::panic	7→15; 10→15	bb12[0]	}
+corpus	exit_unreachable_else.rs	4	26	16	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb8[0]		bb4[1] core::panicking::panic	4→8		}
+corpus	exit_unreachable_else.rs	4	27	16	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb9[0]		bb4[1] core::panicking::panic	4→8→9		}
+corpus	exit_unreachable_else.rs	4	28	16	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb9[0]		bb4[1] core::panicking::panic	4→8→9	bb9[0]	}
+corpus	exit_unreachable_else.rs	4	29	16	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb8[0]		bb4[1] core::panicking::panic	4→8	bb8[0]	}
+corpus	fmt_macro_args_824.rs	4	512	17	LoanEnd	"{""local"":1,""projection"":[]}"	missing	C6	bb36[4]	bb41[0]	bb36[4] std::rt::panic_fmt	36→41		"panic!(""bad {}"", r1);"
+corpus	fmt_macro_args_824.rs	4	513	17	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb36[4]	bb41[0]	bb36[4] std::rt::panic_fmt	36→41		"panic!(""bad {}"", r1);"
+corpus	fmt_macro_args_824.rs	4	524	19	DropSite	"{""local"":72,""projection"":[]}"	stated	C6	bb41[0]		bb36[4] std::rt::panic_fmt	36→41		}
+corpus	fmt_macro_args_824.rs	4	525	19	DropSite	"{""local"":55,""projection"":[]}"	missing	C6	bb42[0]		bb36[4] std::rt::panic_fmt	36→41→42		}
+corpus	fmt_macro_args_824.rs	4	527	19	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb44[0]		bb36[4] std::rt::panic_fmt	36→41→42→44		}
+corpus	fmt_macro_args_824.rs	4	528	19	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb44[0]		bb36[4] std::rt::panic_fmt	36→41→42→44	bb43[0]	}
+corpus	fmt_macro_args_824.rs	4	529	19	RuntimeDrop	"{""local"":55,""projection"":[]}"	missing	C6	bb42[0]		bb36[4] std::rt::panic_fmt	36→41→42	bb42[0]	}
+corpus	fmt_macro_args_824.rs	4	530	19	RuntimeDrop	"{""local"":72,""projection"":[]}"	stated	C6	bb41[0]		bb36[4] std::rt::panic_fmt	36→41	bb41[0]	}
+corpus	for_iterator_try_panic.rs	6	91	16	DropSite	"{""local"":15,""projection"":[]}"	stated	C6	bb24[0]		bb12[0] std::rt::panic_fmt	12→24		for w in it {
+corpus	for_iterator_try_panic.rs	6	93	16	DropSite	"{""local"":7,""projection"":[]}"	missing	C6	bb26[0]		bb12[0] std::rt::panic_fmt	12→24→25→26		for w in it {
+corpus	for_iterator_try_panic.rs	6	99	16	RuntimeDrop	"{""local"":7,""projection"":[]}"	missing	C6	bb26[0]		bb12[0] std::rt::panic_fmt	12→24→25→26	bb18[0]	for w in it {
+corpus	for_iterator_try_panic.rs	6	100	16	RuntimeDrop	"{""local"":15,""projection"":[]}"	stated	C6	bb24[0]		bb12[0] std::rt::panic_fmt	12→24	bb17[0]	for w in it {
+corpus	fub3_never_param.rs	5	13	20	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb7[0]		bb3[0] std::rt::panic_fmt	3→7		}
+corpus	fub3_never_param.rs	5	14	20	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb7[0]		bb3[0] std::rt::panic_fmt	3→7	bb6[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	3	153	13	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14		}
+corpus	holder_return_clear_of_leg_1476.rs	3	154	13	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15		}
+corpus	holder_return_clear_of_leg_1476.rs	3	155	13	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15	bb14[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	3	156	13	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14	bb13[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	4	153	24	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14		}
+corpus	holder_return_clear_of_leg_1476.rs	4	154	24	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15		}
+corpus	holder_return_clear_of_leg_1476.rs	4	155	24	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15	bb14[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	4	156	24	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14	bb13[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	5	111	35	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14		}
+corpus	holder_return_clear_of_leg_1476.rs	5	112	35	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15		}
+corpus	holder_return_clear_of_leg_1476.rs	5	113	35	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15	bb14[0]	}
+corpus	holder_return_clear_of_leg_1476.rs	5	114	35	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14	bb13[0]	}
+corpus	holder_tuple_literal_1459.rs	3	153	13	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14		}
+corpus	holder_tuple_literal_1459.rs	3	154	13	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15		}
+corpus	holder_tuple_literal_1459.rs	3	155	13	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb15[0]		bb3[0] core::panicking::panic	3→14→15	bb14[0]	}
+corpus	holder_tuple_literal_1459.rs	3	156	13	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb14[0]		bb3[0] core::panicking::panic	3→14	bb13[0]	}
+corpus	inner_block_before_all_exit_1139.rs	5	118	40	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb12[5]	bb15[0]	bb12[5] std::rt::panic_display	12→15		"panic!(""{}"", t);"
+corpus	join_after_diverging_branch_993.rs	5	64	46	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb16[0]		bb6[0] std::rt::panic_fmt	6→16		}
+corpus	join_after_diverging_branch_993.rs	5	65	46	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb16[0]		bb6[0] std::rt::panic_fmt	6→16	bb14[0]	}
+corpus	join_after_early_exit.rs	4	60	13	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb11[0]		bb4[0] std::rt::panic_fmt	4→11		}
+corpus	join_after_early_exit.rs	4	61	13	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb11[0]		bb4[0] std::rt::panic_fmt	4→11	bb11[0]	}
+corpus	join_unassigned_after_return_919.rs	5	70	44	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb16[6]	bb27[0]	bb16[6] std::rt::panic_display	16→27		"panic!(""{}"", acc3);"
+corpus	join_unassigned_after_return_919.rs	5	124	50	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb27[0]		bb16[6] std::rt::panic_display	16→27		}
+corpus	join_unassigned_after_return_919.rs	5	125	50	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb27[0]		bb16[6] std::rt::panic_display	16→27	bb17[0]	}
+corpus	known_bugs/1595_struct_arm_parts_moved.rs	54	15	290	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb2[3] core::panicking::panic	2→6		}
+corpus	known_bugs/1595_struct_arm_parts_moved.rs	54	16	290	RuntimeDrop	"{""local"":1,""projection"":[{""field"":1}]}"	missing	C6	bb6[0]		bb2[3] core::panicking::panic	2→6	bb6[0]	}
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	7	47	DropSite	"{""local"":7,""projection"":[]}"	missing	C6	bb3[0]		bb2[0] std::rt::panic_fmt	2→3		"let missing = vec![early, panic!(""stop""), later];"
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	9	48	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb2[0] std::rt::panic_fmt	2→3→4→5		}
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	10	48	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→3→4→5→6		}
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	11	48	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb2[0] std::rt::panic_fmt	2→3→4→5	bb5[0]	}
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	12	48	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→3→4→5→6	bb7[0]	}
+corpus	known_bugs/1682_mixed_vec_elements.rs	11	13	47	RuntimeDrop	"{""local"":7,""projection"":[]}"	missing	C6	bb3[0]		bb2[0] std::rt::panic_fmt	2→3	bb3[0]	"let missing = vec![early, panic!(""stop""), later];"
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	7	52	DropSite	"{""local"":7,""projection"":[]}"	missing	C6	bb3[0]		bb2[0] std::rt::panic_fmt	2→3		"previous = vec![part, panic!(""stop"")];"
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	9	54	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb2[0] std::rt::panic_fmt	2→3→4→5		}
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	10	54	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→3→4→5→6		}
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	11	54	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb2[0] std::rt::panic_fmt	2→3→4→5	bb7[0]	}
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	12	54	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb2[0] std::rt::panic_fmt	2→3→4→5→6	bb5[0]	}
+corpus	known_bugs/1682_mixed_vec_elements.rs	12	13	52	RuntimeDrop	"{""local"":7,""projection"":[]}"	missing	C6	bb3[0]		bb2[0] std::rt::panic_fmt	2→3	bb3[0]	"previous = vec![part, panic!(""stop"")];"
+corpus	known_bugs/1682_vec_macro_element_move.rs	7	12	34	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→7→8		}
+corpus	known_bugs/1682_vec_macro_element_move.rs	7	13	34	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→7→8	bb8[0]	}
+corpus	let_copy_assigned_after_return_930.rs	4	11	21	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb1[6]	bb6[0]	bb1[6] std::rt::panic_display	1→6		"panic!(""{}"", m);"
+corpus	let_else_exit_drops_906.rs	7	11	24	LoanEnd	"{""local"":4,""projection"":[]}"	missing	C6	bb3[6]	bb15[0]	bb3[6] std::rt::panic_display	3→15		"panic!(""{}"", msg);"
+corpus	let_else_exit_drops_906.rs	7	68	25	DropSite	"{""local"":4,""projection"":[]}"	stated	C6	bb15[0]		bb3[6] std::rt::panic_display	3→15		};
+corpus	let_else_exit_drops_906.rs	7	69	28	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb16[0]		bb3[6] std::rt::panic_display	3→15→16		}
+corpus	let_else_exit_drops_906.rs	7	70	28	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb17[0]		bb3[6] std::rt::panic_display	3→15→16→17		}
+corpus	let_else_exit_drops_906.rs	7	71	28	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb17[0]		bb3[6] std::rt::panic_display	3→15→16→17	bb19[0]	}
+corpus	let_else_exit_drops_906.rs	7	72	28	RuntimeDrop	"{""local"":1,""projection"":[{""downcast"":0},{""field"":0}]}"	missing	C6	bb17[0]		bb3[6] std::rt::panic_display	3→15→16→17	bb18[0]	}
+corpus	let_else_exit_drops_906.rs	7	73	28	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb16[0]		bb3[6] std::rt::panic_display	3→15→16	bb15[0]	}
+corpus	let_else_exit_drops_906.rs	7	74	25	RuntimeDrop	"{""local"":4,""projection"":[]}"	stated	C6	bb15[0]		bb3[6] std::rt::panic_display	3→15	bb11[0]	};
+corpus	let_else_holder_return_1458.rs	4	90	24	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb17[0]		bb9[0] core::panicking::panic	9→17		}
+corpus	let_else_holder_return_1458.rs	4	94	24	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb17[0]		bb9[0] core::panicking::panic	9→17	bb14[0]	}
+corpus	let_else_move_1133.rs	5	60	25	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb12[0]		bb4[0] std::rt::panic_fmt	4→12		}
+corpus	let_else_move_1133.rs	5	61	25	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb12[0]		bb4[0] std::rt::panic_fmt	4→12	bb11[0]	}
+corpus	let_else_nested_exit_1500.rs	5	32	31	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb10[0]		bb2[0] std::rt::panic_fmt	2→10		}
+corpus	let_else_nested_exit_1500.rs	5	33	31	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb10[0]		bb2[0] std::rt::panic_fmt	2→10	bb9[0]	}
+corpus	let_temp_dropped_at_panic.rs	3	24	12	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb7[0]		bb3[0] std::rt::panic_fmt	3→7		}
+corpus	let_temp_dropped_at_panic.rs	3	25	12	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb7[0]		bb3[0] std::rt::panic_fmt	3→7	bb7[0]	}
+corpus	loop_exit_texts_1043.rs	6	42	45	LoanEnd	"{""local"":12,""projection"":[]}"	missing	C6	bb6[4]	bb8[0]	bb6[4] std::rt::panic_fmt	6→8		"panic!(""stop {}"", q.len());"
+corpus	loop_exit_texts_1043.rs	6	45	48	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb8[0]		bb6[4] std::rt::panic_fmt	6→8		}
+corpus	loop_exit_texts_1043.rs	6	46	48	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb8[0]		bb6[4] std::rt::panic_fmt	6→8	bb7[0]	}
+corpus	loop_panic_exhaustion_1884.rs	3	39	5	LoanEnd	"{""local"":12,""projection"":[]}"	missing	C6	bb9[6]	bb11[0]	bb9[6] std::rt::panic_display	9→11		"panic!(""{}"", x);"
+corpus	macro_write_assert_eq.rs	4	23	5	LoanEnd	"{""local"":10,""projection"":[]}"	missing	C6	bb3[3]	bb8[0]	bb3[3] std::rt::panic_display	3→8		"panic!(""{}"", v.len());"
+corpus	macro_write_assert_eq.rs	5	146	19	LoanEnd	"{""local"":42,""projection"":[]}"	missing	C6	bb18[6]	bb24[0]	bb18[6] std::rt::panic_display	18→24		"panic!(""{}"", msg);"
+corpus	macro_write_assert_eq.rs	5	156	21	DropSite	"{""local"":42,""projection"":[]}"	stated	C6	bb24[0]		bb18[6] std::rt::panic_display	18→24		}
+corpus	macro_write_assert_eq.rs	5	157	21	DropSite	"{""local"":18,""projection"":[]}"	missing	C6	bb25[0]		bb18[6] std::rt::panic_display	18→24→25		}
+corpus	macro_write_assert_eq.rs	5	159	21	DropSite	"{""local"":4,""projection"":[]}"	missing	C6	bb27[0]		bb18[6] std::rt::panic_display	18→24→25→27		}
+corpus	macro_write_assert_eq.rs	5	160	21	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb28[0]		bb18[6] std::rt::panic_display	18→24→25→27→28		}
+corpus	macro_write_assert_eq.rs	5	162	21	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb28[0]		bb18[6] std::rt::panic_display	18→24→25→27→28	bb25[0]	}
+corpus	macro_write_assert_eq.rs	5	163	21	RuntimeDrop	"{""local"":4,""projection"":[]}"	missing	C6	bb27[0]		bb18[6] std::rt::panic_display	18→24→25→27	bb24[0]	}
+corpus	macro_write_assert_eq.rs	5	164	21	RuntimeDrop	"{""local"":18,""projection"":[]}"	missing	C6	bb25[0]		bb18[6] std::rt::panic_display	18→24→25	bb23[0]	}
+corpus	macro_write_assert_eq.rs	5	165	21	RuntimeDrop	"{""local"":42,""projection"":[]}"	stated	C6	bb24[0]		bb18[6] std::rt::panic_display	18→24	bb22[0]	}
+corpus	match_binding_end_in_nested_arm_1513.rs	5	65	38	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb13[0]		bb9[7] core::panicking::panic	9→13		}
+corpus	match_binding_end_in_nested_arm_1513.rs	5	67	38	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb13[0]		bb9[7] core::panicking::panic	9→13	bb11[0]	}
+corpus	match_diverging_arm.rs	4	96	18	DropSite	"{""local"":10,""projection"":[]}"	missing	C6	bb22[0]		bb14[0] std::rt::panic_fmt	14→22		}
+corpus	match_diverging_arm.rs	4	97	18	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb23[0]		bb14[0] std::rt::panic_fmt	14→22→23		}
+corpus	match_diverging_arm.rs	4	98	18	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb23[0]		bb14[0] std::rt::panic_fmt	14→22→23	bb17[0]	}
+corpus	match_diverging_arm.rs	4	99	18	RuntimeDrop	"{""local"":10,""projection"":[]}"	missing	C6	bb22[0]		bb14[0] std::rt::panic_fmt	14→22	bb19[0]	}
+corpus	maybe_init_join_1293.rs	3	32	13	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb12[6]	bb15[0]	bb12[6] std::rt::panic_display	12→15		"panic!(""{}"", w);"
+corpus	maybe_init_join_1293.rs	3	36	15	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb12[6] std::rt::panic_display	12→15		}
+corpus	maybe_init_join_1293.rs	3	37	15	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb15[0]		bb12[6] std::rt::panic_display	12→15	bb14[0]	}
+corpus	maybe_moved_returned_1037.rs	5	29	47	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb10[6]	bb14[0]	bb10[6] std::rt::panic_display	10→14		"panic!(""{}"", u);"
+corpus	maybe_moved_returned_1037.rs	5	34	49	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb14[0]		bb10[6] std::rt::panic_display	10→14		}
+corpus	maybe_moved_returned_1037.rs	5	35	49	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb14[0]		bb10[6] std::rt::panic_display	10→14	bb15[0]	}
+corpus	move_evaluation_review.rs	8	39	11	DropSite	"{""local"":3,""projection"":[]}"	missing	C6	bb20[0]		bb12[0] std::rt::panic_fmt	12→13→20		}
+corpus	move_evaluation_review.rs	8	40	11	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb21[0]		bb12[0] std::rt::panic_fmt	12→13→20→21		}
+corpus	move_evaluation_review.rs	8	41	11	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb22[0]		bb12[0] std::rt::panic_fmt	12→13→20→21→22		}
+corpus	move_evaluation_review.rs	8	42	11	RuntimeDrop	"{""local"":3,""projection"":[]}"	missing	C6	bb20[0]		bb12[0] std::rt::panic_fmt	12→13→20	bb13[0]	}
+corpus	move_evaluation_review.rs	8	43	11	RuntimeDrop	"{""local"":29,""projection"":[""deref""]}"	missing	C6	bb21[0]		bb12[0] std::rt::panic_fmt	12→13→20→21	bb16[0]	}
+corpus	move_evaluation_review.rs	8	44	11	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb22[0]		bb12[0] std::rt::panic_fmt	12→13→20→21→22	bb11[0]	}
+corpus	one_line_diverging_arm_1295.rs	5	57	34	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb10[0]		bb5[0] std::rt::panic_fmt	5→10		}
+corpus	one_line_diverging_arm_1295.rs	5	58	34	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb10[0]		bb5[0] std::rt::panic_fmt	5→10	bb9[0]	}
+corpus	panic_in_endless_loop_1545.rs	3	3	11	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4		}
+corpus	panic_in_endless_loop_1545.rs	3	4	11	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4	bb3[0]	}
+corpus	panic_in_endless_loop_1545.rs	4	6	21	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4		}
+corpus	panic_in_endless_loop_1545.rs	4	7	21	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4	bb3[0]	}
+corpus	panic_in_endless_loop_1545.rs	5	28	28	LoanEnd	"{""local"":5,""projection"":[]}"	missing	C6	bb6[9]	bb7[0]	bb6[9] std::rt::panic_display	6→7		"panic!(""{}"", n);"
+corpus	panic_in_endless_loop_1545.rs	5	29	29	DropSite	"{""local"":4,""projection"":[]}"	stated	C6	bb7[0]		bb6[9] std::rt::panic_display	6→7		}
+corpus	panic_in_endless_loop_1545.rs	5	30	30	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb8[0]		bb6[9] std::rt::panic_display	6→7→8		}
+corpus	panic_in_endless_loop_1545.rs	5	31	30	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb8[0]		bb6[9] std::rt::panic_display	6→7→8	bb7[0]	}
+corpus	panic_in_endless_loop_1545.rs	5	32	29	RuntimeDrop	"{""local"":4,""projection"":[]}"	stated	C6	bb7[0]		bb6[9] std::rt::panic_display	6→7	bb6[0]	}
+corpus	panic_in_endless_loop_1545.rs	6	4	38	DropSite	"{""local"":5,""projection"":[]}"	stated	C6	bb5[0]		bb4[0] std::rt::panic_fmt	4→5		}
+corpus	panic_in_endless_loop_1545.rs	6	5	40	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb4[0] std::rt::panic_fmt	4→5→6		}
+corpus	panic_in_endless_loop_1545.rs	6	6	40	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb6[0]		bb4[0] std::rt::panic_fmt	4→5→6	bb5[0]	}
+corpus	panic_in_endless_loop_1545.rs	6	7	38	RuntimeDrop	"{""local"":5,""projection"":[]}"	stated	C6	bb5[0]		bb4[0] std::rt::panic_fmt	4→5	bb4[0]	}
+corpus	panic_in_endless_loop_1545.rs	7	4	47	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4		}
+corpus	panic_in_endless_loop_1545.rs	7	5	48	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb5[0]		bb3[0] std::rt::panic_fmt	3→4→5		}
+corpus	panic_in_endless_loop_1545.rs	7	6	48	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb5[0]		bb3[0] std::rt::panic_fmt	3→4→5	bb5[0]	}
+corpus	panic_in_endless_loop_1545.rs	7	7	47	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb4[0]		bb3[0] std::rt::panic_fmt	3→4	bb4[0]	}
+corpus	rv3_issues/1774_vec_macro_diverging_element.rs	4	5	13	DropSite	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb3[0] std::rt::panic_fmt	3→4→5		}
+corpus	rv3_issues/1774_vec_macro_diverging_element.rs	4	6	13	RuntimeDrop	"{""local"":2,""projection"":[]}"	missing	C6	bb5[0]		bb3[0] std::rt::panic_fmt	3→4→5	bb5[0]	}
+corpus	rv3_temporary_places.rs	11	73	51	DropSite	"{""local"":4,""projection"":[]}"	missing	C6	bb13[0]		bb4[0] std::rt::panic_fmt	4→12→13		}
+corpus	rv3_temporary_places.rs	11	74	51	RuntimeDrop	"{""local"":4,""projection"":[{""field"":0}]}"	missing	C6	bb13[0]		bb4[0] std::rt::panic_fmt	4→12→13	bb11[0]	}
+corpus	shapes/cr_n06_utf8.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_n06_utf8.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	shapes/cr_p10_unwind.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_p10_unwind.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	shapes/cr_utf8_u1.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_utf8_u1.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	shapes/cr_utf8_u16.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_utf8_u16.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	shapes/cr_utf8_u24.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_utf8_u24.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	shapes/cr_utf8_u8.rs	4	22	9	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8		});
+corpus	shapes/cr_utf8_u8.rs	4	23	9	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb4[0] std::rt::panic_fmt	4→8	bb8[0]	});
+corpus	stop_bar_under_dot_1375.rs	8	55	43	LoanEnd	"{""local"":2,""projection"":[]}"	missing	C6	bb6[5]	bb8[0]	bb6[5] std::rt::panic_display	6→8		"panic!(""{}"", w);"
+corpus	stop_bar_under_dot_1375.rs	8	57	45	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb6[5] std::rt::panic_display	6→8		}
+corpus	stop_bar_under_dot_1375.rs	8	58	45	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb8[0]		bb6[5] std::rt::panic_display	6→8	bb8[0]	}
+corpus	txfix4_unwind_drops.rs	5	16	19	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb11[0]		bb7[0] std::rt::panic_fmt	7→11		}
+corpus	txfix4_unwind_drops.rs	5	17	19	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb11[0]		bb7[0] std::rt::panic_fmt	7→11	bb9[0]	}
+corpus	txfix4_unwind_drops.rs	6	22	27	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb13[0]		bb7[0] std::rt::panic_fmt	7→13		}
+corpus	txfix4_unwind_drops.rs	6	23	27	RuntimeDrop	"{""local"":1,""projection"":[]}"	missing	C6	bb13[0]		bb7[0] std::rt::panic_fmt	7→13	bb11[0]	}
+corpus	txfix4_unwind_drops.rs	10	17	34	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb10[0]		bb2[0] std::rt::panic_fmt	2→10		}
+corpus	txfix4_unwind_drops.rs	10	18	34	RuntimeDrop	"{""local"":1,""projection"":[{""field"":0}]}"	missing	C6	bb10[0]		bb2[0] std::rt::panic_fmt	2→10	bb11[0]	}
+corpus	txfix4_unwind_drops.rs	10	19	34	RuntimeDrop	"{""local"":1,""projection"":[{""field"":1}]}"	missing	C6	bb10[0]		bb2[0] std::rt::panic_fmt	2→10	bb10[0]	}
+corpus	txfix4_unwind_drops.rs	11	8	39	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb4[0]		bb2[0] std::rt::panic_fmt	2→4		}
+corpus	txfix4_unwind_drops.rs	12	8	44	DropSite	"{""local"":1,""projection"":[]}"	missing	C6	bb4[0]		bb2[0] std::rt::panic_fmt	2→4		}
+corpus	txfix4_unwind_drops.rs	12	9	44	RuntimeDrop	"{""local"":10,""projection"":[""deref"",{""field"":1}]}"	missing	C6	bb4[0]		bb2[0] std::rt::panic_fmt	2→4	bb5[1]	}
+corpus	unwind_paths_1884.rs	7	19	16	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb4[5]	bb14[0]	bb4[5] std::rt::panic_display	4→14		"if second { panic!(""{}"", r); }"
+corpus	unwind_paths_1884.rs	7	20	16	LoanEnd	"{""local"":4,""projection"":[]}"	missing	C6	bb4[5]	bb14[0]	bb4[5] std::rt::panic_display	4→14		"if second { panic!(""{}"", r); }"
+corpus	unwind_paths_1884.rs	7	33	19	LoanEnd	"{""local"":3,""projection"":[]}"	missing	C6	bb7[5]	bb14[0]	bb7[5] std::rt::panic_display	7→14		"if second { panic!(""{}"", r); }"
+corpus	unwind_paths_1884.rs	7	34	19	LoanEnd	"{""local"":4,""projection"":[]}"	missing	C6	bb7[5]	bb14[0]	bb7[5] std::rt::panic_display	7→14		"if second { panic!(""{}"", r); }"
+corpus	unwind_paths_1884.rs	7	88	24	DropSite	"{""local"":3,""projection"":[]}"	stated	C6	bb14[0]		bb4[5] std::rt::panic_display; bb7[5] std::rt::panic_display	4→14; 7→14		}
+corpus	unwind_paths_1884.rs	7	89	24	RuntimeDrop	"{""local"":3,""projection"":[]}"	stated	C6	bb14[0]		bb4[5] std::rt::panic_display; bb7[5] std::rt::panic_display	4→14; 7→14	bb13[0]	}
+corpus	unwind_paths_1884.rs	8	21	30	LoanEnd	"{""local"":1,""projection"":[]}"	missing	C6	bb2[7]	bb5[0]	bb2[7] std::rt::panic_display	2→5		"panic!(""{}"", q);"
+corpus	unwind_paths_1884.rs	8	22	30	LoanEnd	"{""local"":6,""projection"":[]}"	missing	C6	bb2[7]	bb5[0]	bb2[7] std::rt::panic_display	2→5		"panic!(""{}"", q);"
+corpus	unwind_paths_1884.rs	8	27	32	DropSite	"{""local"":1,""projection"":[]}"	stated	C6	bb5[0]		bb2[7] std::rt::panic_display	2→5		}
+corpus	unwind_paths_1884.rs	8	29	32	RuntimeDrop	"{""local"":1,""projection"":[]}"	stated	C6	bb5[0]		bb2[7] std::rt::panic_display	2→5	bb4[0]	}
+corpus	vfix7_unreachable_after_diverging.rs	8	53	45	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9		}
+corpus	vfix7_unreachable_after_diverging.rs	8	54	45	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb9[0]		bb3[0] std::rt::panic_fmt	3→9	bb9[0]	}
+corpus	vfix7_unreachable_in_dead_region.rs	9	109	81	DropSite	"{""local"":2,""projection"":[]}"	stated	C6	bb15[0]		bb4[0] std::rt::panic_fmt	4→15		}
+corpus	vfix7_unreachable_in_dead_region.rs	9	110	81	RuntimeDrop	"{""local"":2,""projection"":[]}"	stated	C6	bb15[0]		bb4[0] std::rt::panic_fmt	4→15	bb15[0]	}

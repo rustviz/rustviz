@@ -168,7 +168,7 @@ def receipt(b, i, dep, cases, mixed):
         if mixed:
             hit = whole(b, i, t, label, lambda a, z: t.match(a, z, context=ctx[1]), True)
         else:
-            hit = t.match(name + r"’s resource is dropped when the function returns\.",
+            hit = t.match(name + r"’s (?:resource|value) is dropped when the function returns\.",
                           name + r" dropped on return\.", context=ctx[1])
         header = agreement(t, hit)
         if len(cases) == 1 and cases[0][0] == "test":

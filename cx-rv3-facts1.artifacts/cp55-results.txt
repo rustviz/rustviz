@@ -1,0 +1,559 @@
+CP55 release and independent replay, Dec 18 UTC
+20f48994156baf78fb6c71543d9f50e6f35303178a979a9c64416f126e15f709  gate55f/work.patch
+7a5bd882698289a28be2c2a7084ac99bb92c330005923523dfa63dbfbd5751fb  gate55final/work.patch
+gate55f preceding scripts/
+acaa923900efdc5cbf3a00a3f1cfb4dc35cf3faeb920a9e9e7456176b5fe939a  -
+gate55final preceding scripts/
+acaa923900efdc5cbf3a00a3f1cfb4dc35cf3faeb920a9e9e7456176b5fe939a  -
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+exit 0
+    Checking rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.34s
+cargo test --locked -p rustviz-plugin --lib 
+exit 0
+test render_ctx_tests::multi_crate_in_process_renders_match_separate_processes ... ok
+
+test result: ok. 396 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 11.53s
+
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+exit 0
+test whole_moves_carry_copy_fields_without_copying_the_field ... ok
+
+test result: ok. 630 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.89s
+
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+exit 0
+test long_programs_render_within_budget ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.36s
+
+render budget (linux, default): cr_p27_big (186 lines): 13.35 CPU s (13.54 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.09 CPU s (1.12 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.50 CPU s (15.65 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.21 CPU s (1.37 wall s) (budget 6.0 CPU s)
+cp55fp-base-root.pins
+test result: FAILED. 0 passed; 22 failed; 0 ignored; 0 measured; 608 filtered out; finished in 1.14s
+test jump_end_book_range_break ... FAILED
+test jump_end_field_on_an_ordinary_continue ... FAILED
+test jump_end_inner_break_only ... FAILED
+test jump_end_nested_bindings ... FAILED
+test jump_end_labelled_while ... FAILED
+test jump_end_branch_without_drop ... FAILED
+test jump_end_after_an_earlier_loop ... FAILED
+test jump_end_nested_fallthrough ... FAILED
+test jump_end_field_on_a_labeled_continue ... FAILED
+test jump_end_match_arm ... FAILED
+test jump_end_method_with_character ... FAILED
+test jump_end_character_test ... FAILED
+test jump_end_column_reused_by_two_loops ... FAILED
+test jump_end_after_an_earlier_iterator ... FAILED
+test jump_end_two_drops ... FAILED
+test jump_end_no_same_column_terminal ... FAILED
+test jump_end_test_before_mutating_loop ... FAILED
+test jump_end_short_circuit ... FAILED
+test jump_end_conditional_drop_and_uninitialized_scope ... FAILED
+test jump_end_two_separate_decisions ... FAILED
+test jump_end_tuple_break_after_an_earlier_loop ... FAILED
+test jump_end_after_nested_move ... FAILED
+cp55fp-v55-root.pins
+test result: FAILED. 0 passed; 22 failed; 0 ignored; 0 measured; 608 filtered out; finished in 1.24s
+test jump_end_book_range_break ... FAILED
+test jump_end_branch_without_drop ... FAILED
+test jump_end_inner_break_only ... FAILED
+test jump_end_labelled_while ... FAILED
+test jump_end_field_on_an_ordinary_continue ... FAILED
+test jump_end_nested_bindings ... FAILED
+test jump_end_field_on_a_labeled_continue ... FAILED
+test jump_end_after_an_earlier_loop ... FAILED
+test jump_end_nested_fallthrough ... FAILED
+test jump_end_character_test ... FAILED
+test jump_end_method_with_character ... FAILED
+test jump_end_match_arm ... FAILED
+test jump_end_column_reused_by_two_loops ... FAILED
+test jump_end_after_an_earlier_iterator ... FAILED
+test jump_end_two_drops ... FAILED
+test jump_end_no_same_column_terminal ... FAILED
+test jump_end_test_before_mutating_loop ... FAILED
+test jump_end_two_separate_decisions ... FAILED
+test jump_end_short_circuit ... FAILED
+test jump_end_tuple_break_after_an_earlier_loop ... FAILED
+test jump_end_after_nested_move ... FAILED
+test jump_end_conditional_drop_and_uninitialized_scope ... FAILED
+cp55fp-v56f-root.pins
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 608 filtered out; finished in 1.08s
+test jump_end_book_range_break ... ok
+test jump_end_branch_without_drop ... ok
+test jump_end_field_on_an_ordinary_continue ... ok
+test jump_end_labelled_while ... ok
+test jump_end_inner_break_only ... ok
+test jump_end_nested_bindings ... ok
+test jump_end_match_arm ... ok
+test jump_end_after_an_earlier_loop ... ok
+test jump_end_field_on_a_labeled_continue ... ok
+test jump_end_nested_fallthrough ... ok
+test jump_end_character_test ... ok
+test jump_end_method_with_character ... ok
+test jump_end_column_reused_by_two_loops ... ok
+test jump_end_after_an_earlier_iterator ... ok
+test jump_end_no_same_column_terminal ... ok
+test jump_end_two_drops ... ok
+test jump_end_test_before_mutating_loop ... ok
+test jump_end_short_circuit ... ok
+test jump_end_two_separate_decisions ... ok
+test jump_end_tuple_break_after_an_earlier_loop ... ok
+test jump_end_conditional_drop_and_uninitialized_scope ... ok
+test jump_end_after_nested_move ... ok
+rustc 1.97.0-nightly (f53b654a8 2026-04-30)
+binary: rustc
+commit-hash: f53b654a8882fd5fc036c4ca7a4ff41ce32497a6
+commit-date: 2026-04-30
+host: x86_64-unknown-linux-gnu
+release: 1.97.0-nightly
+LLVM version: 22.1.4
+accepted a13_loop_two_tests.rs
+accepted a14_loop_nested_if.rs
+accepted a33_match_in_loop.rs
+accepted a34_labeled_break.rs
+accepted b01_outer_for_inner_break.rs
+accepted b02_for_if_break.rs
+accepted b04_while_label.rs
+accepted b05.rs
+accepted loop_value_returned_1171.rs
+accepted crfix3_labeled_continue_break.rs
+accepted for_iterator_break_outer.rs
+accepted else_if_chain_in_left_arm_1539.rs
+accepted intj_d33_pass_guard.rs
+accepted m_10_for_range_break.rs
+accepted loop_break_value_cond_receivers.rs
+accepted loop_break_value_local.rs
+accepted for_tuple_pattern_move.rs
+accepted issue_1909_named_lender.rs
+accepted exit_maybe_init_1436.rs
+accepted exit_maybe_moved_1194.rs
+accepted rtfix1_rt18_iter_mut_break_keep_ref.rs
+accepted break_outer_labeled_loop_drops_two_nested_scopes.rs
+accepted labeled_loop_borrow_released_on_break_outer.rs
+accepted continue_drops_loop_locals_in_reverse_order.rs
+accepted continue_outer_drops_inner_and_outer_iter_locals.rs
+accepted seed97001_001728.rs
+accepted seed97001_002738.rs
+accepted while_precursor.rs
+examples-v56f 42 ok
+v56f 2896 ok
+generated-v56f 3222 ok
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 301, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 291, 'deleted': 2, 'added': 3} delta words -41
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354215 median 5 longest 25 over 25 0
+text sentences 1332310 median 7 longest 25 over 25 0
+v56f {'errors': 0, 'figures': 2896, 'records': 401495, 'word limit': 129}
+examples-v56f {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v56f {'errors': 0, 'figures': 3222, 'records': 849951, 'word limit': 33}
+Counter({'records': 1255025, 'end': 53412, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 18, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87755, 'several array moves': 11, 'statements': 160679, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1633}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10134, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364173, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+cp55-final-face 0 findings
+all 6160 figures 913447 reachable 1151939 observations 2840754 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18692 reachable 22683 observations 56866 units 0 unread 0 flagged
+corpus 2407 figures 281418 reachable 343095 observations 845772 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607427 reachable 779333 observations 1921077 units 0 unread 0 flagged
+    "scope ends at a jump": 2,
+    "fallthrough after nested tests": 4,
+    "scope ends at a jump": 52,
+    "scope ends with parent at jump": 6,
+    "scope ends with parent on other pass": 8,
+    "side stroke endpoints": 84,
+    "scope ends at a jump": 366,
+    "scope ends with parent on other pass": 28,
+    "side stroke endpoints": 1468,
+    "scope ends at a jump": 6,
+    "side stroke endpoints": 16,
+    "fallthrough after nested tests": 12,
+    "scope ends at a jump": 1094,
+    "scope ends with parent at jump": 10,
+    "scope ends with parent on other pass": 20,
+    "side stroke endpoints": 1645,
+      0 v56f-words
+      0 v56f-att.jsonl
+      0 cp55-final-face.jsonl
+      0 cp55-final-face.unread
+    392 cp55-programs.tsv
+      1 cp55-programs.err
+   1650 cp55f-delta.tsv
+      1 cp55f-delta-extra.tsv
+     35 cp55f-review.tsv
+      1 cp55f-review-extra.tsv
+      0 review51-v56f-face.jsonl
+      0 loops-v56f-face.jsonl
+     34 cp55s-replay.jsonl
+   1197 cp55s-replay-before.jsonl
+   3311 total
+book Counter({'files': 127, 'rendered': 127, 'any': 1, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 14, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 108, 'elements': 82, 'paint': 18})
+focused Counter({'files': 42, 'rendered': 42, 'any': 4, 'elements': 2, 'paint': 1})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 264, 'elements': 4, 'paint': 2})
+Counter({('+', '', 'StorageEnd'): 14, ('-', '', 'StorageEnd'): 7})
+Counter({('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('combos', 'inputs'): 362, ('generated', 'changed'): 264, ('book', 'inputs'): 127, ('corpus', 'changed'): 108, ('examples', 'inputs'): 42, ('combos', 'changed'): 14, ('examples', 'changed'): 4, ('corpus', 'only references'): 3, ('book', 'changed'): 1, ('generated', 'only references'): 1})
+Counter({('review51-v55', 'figures'): 56, ('review51-v56f', 'figures'): 56, ('review51-v55', 'scope ends at a jump'): 46, ('review51-v56f', 'scope ends at a jump'): 46, ('review51-v55', '!scope end at written jump'): 30, ('review51-v55', 'fallthrough after nested tests'): 4, ('review51-v55', '!jump fallthrough condition'): 4, ('review51-v56f', 'fallthrough after nested tests'): 4})
+Counter({('generated-v55', 'figures'): 3222, ('v55', 'figures'): 2896, ('generated-v55', 'scope ends at a jump'): 1092, ('generated-v55', '!scope end at written jump'): 840, ('v55', 'scope ends at a jump'): 420, ('v55', '!scope end at written jump'): 330, ('examples-v55', 'figures'): 42, ('generated-v55', 'fallthrough after nested tests'): 12, ('generated-v55', '!jump fallthrough condition'): 12, ('v55', '!component scope at written jump'): 6, ('examples-v55', 'scope ends at a jump'): 6, ('v55', 'fallthrough after nested tests'): 4, ('v55', '!jump fallthrough condition'): 4, ('examples-v55', '!scope end at written jump'): 4, ('generated-v55', '!missing scope end at written jump'): 1})
+Counter({('generated', 'same geometry'): 91447, ('corpus', 'same geometry'): 31446, ('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('combos', 'same geometry'): 1443, ('generated', 'words'): 887, ('examples', 'same geometry'): 496, ('combos', 'inputs'): 362, ('corpus', 'words'): 329, ('generated', 'reassigned from'): 276, ('generated', 'reassigned to'): 274, ('generated', 'programs with differences'): 263, ('generated', 'newly worded'): 231, ('generated', 'reach gain'): 231, ('corpus', 'reassigned from'): 128, ('book', 'inputs'): 127, ('corpus', 'reassigned to'): 125, ('corpus', 'programs with differences'): 105, ('corpus', 'newly worded'): 82, ('corpus', 'reach gain'): 82, ('examples', 'inputs'): 42, ('combos', 'words'): 38, ('corpus', 'reach loss'): 28, ('book', 'same geometry'): 26, ('corpus', 'removed'): 22, ('combos', 'reassigned to'): 22, ('combos', 'reassigned from'): 22, ('corpus', 'renumbered'): 21, ('combos', 'newly worded'): 20, ('combos', 'reach gain'): 20, ('examples', 'words'): 19, ('combos', 'programs with differences'): 14, ('generated', 'reach loss'): 11, ('generated', 'silenced'): 9, ('corpus', 'silenced'): 6, ('examples', 'programs with differences'): 4, ('examples', 'reassigned from'): 2, ('examples', 'reassigned to'): 2, ('generated', 'removed'): 2, ('book', 'newly worded'): 1, ('book', 'reach gain'): 1, ('book', 'reassigned from'): 1, ('book', 'words'): 1, ('book', 'reassigned to'): 1, ('book', 'programs with differences'): 1, ('examples', 'removed'): 1, ('examples', 'reach loss'): 1, ('examples', 'newly worded'): 1, ('examples', 'reach gain'): 1})
+Counter({('review51', 'same geometry'): 726, ('loops', 'same geometry'): 57, ('review51', 'inputs'): 56, ('review51', 'words'): 23, ('review51', 'reassigned from'): 15, ('review51', 'reassigned to'): 15, ('review51', 'programs with differences'): 10, ('review51', 'newly worded'): 7, ('review51', 'reach gain'): 7, ('loops', 'inputs'): 5, ('loops', 'words'): 4, ('loops', 'reassigned from'): 2, ('loops', 'reassigned to'): 2, ('loops', 'programs with differences'): 1})
+Reached a13 8 0
+Reached a14 4 4
+Reached a34 8 0
+Reached vfix1_closure_break_in_loop 2 0
+Reached loop_break_value_local 4 0
+Reached issue_1909_named_lender 4 0
+Reached for_tuple_pattern_move 4 0
+Reached seed97001_001728 6 6
+Reached seed97001_002685 8 0
+Reached seed97001_002800 8 0
+Reached seed97001_002738 8 0
+Counter({('word edits', 0): 48, ('word edits', 1): 48, 'compiler occurrences': 32, ('compiler edits', 'HIR 0'): 32, ('compiler edits', 'HIR 2'): 32, ('compiler edits', 'HIR 4'): 32, ('compiler edits', 'HIR 6'): 32, ('compiler edits', 'HIR 7'): 32, ('compiler edits', 'cycle'): 32, ('compiler edits', 'storage'): 32, ('compiler edits', 'macro'): 32, ('compiler edits', 'edge table'): 32, ('compiler edits', 'write span'): 20, ('compiler edits', 'write slot'): 20, ('mark edits', 'line'): 17, ('mark edits', 'end'): 17, ('mark edits', 'role'): 17, ('mark edits', 'endpoints'): 17, ('mark edits', 'hit'): 17, ('mark edits', 'column'): 17, ('mark edits', 'lane'): 17, ('compiler edits', 'switch input'): 12, ('compiler edits', 'switch edge'): 12, ('compiler edits', 'arm'): 12, ('compiler edits', 'back edge'): 12, 'drawings': 11})
+Counter({('word edits', 0): 63, ('word edits', 1): 63, 'compiler occurrences': 32, ('compiler edits', 'HIR 0'): 32, ('compiler edits', 'HIR 2'): 32, ('compiler edits', 'HIR 4'): 32, ('compiler edits', 'HIR 6'): 32, ('compiler edits', 'HIR 7'): 32, ('compiler edits', 'cycle'): 32, ('compiler edits', 'storage'): 32, ('compiler edits', 'macro'): 32, ('compiler edits', 'edge table'): 32, ('compiler edits', 'write span'): 20, ('compiler edits', 'write slot'): 20, ('mark edits', 'line'): 17, ('mark edits', 'end'): 17, ('mark edits', 'role'): 17, ('mark edits', 'endpoints'): 17, ('mark edits', 'hit'): 17, ('mark edits', 'column'): 17, ('mark edits', 'lane'): 17, ('compiler edits', 'switch input'): 12, ('compiler edits', 'switch edge'): 12, ('compiler edits', 'arm'): 12, ('compiler edits', 'back edge'): 12, 'drawings': 11, ('field', 'line'): 3, ('field', 'end'): 3, ('field', 'role'): 3, ('field', 'endpoints'): 3, ('field', 'column'): 3, ('field', 'lane'): 3})
+AssertionError: ('combos/break_outer_labeled_loop_drops_two_nested_scopes', 87, 'no-lane', [14])
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'identical_unsupported': 2, 'any': 0, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]}
+b66pl23 → b66pl24 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 145369 prior links 149249
+new stated keys 375 in 68 programs
+68 {'required': 375, 'groups': 125, 'replays': 2159, 'words 0': 1176, 'words 1': 1176, 'line': 750, 'hit': 750, 'role': 750, 'lane': 750, 'endpoints': 375, 'owner': 375, 'column': 375} failures 0
+cp55l24-consumed-controls.log
+12 546 {'aggregate': 3, 'also_defines': 1, 'arrow label': 24, 'binding body': 12, 'binding local': 12, 'callable': 3, 'callee': 12, 'column': 12, 'constant': 12, 'copy_type': 12, 'copyable binding': 12, 'different arm': 1, 'different call source': 12, 'endpoint': 13, 'function unreachable': 12, 'hit': 24, 'lane': 24, 'line': 24, 'mark end': 24, 'mark kind': 24, 'missing call': 12, 'missing call token': 9, 'missing use': 12, 'missing written argument': 9, 'move_out': 28, 'no callable method': 3, 'op': 15, 'ordinal': 29, 'place': 26, 'reassignment without mut': 1, 'source handle': 12, 'source token': 12, 'switch on another variable': 1, 'type': 24, 'wording 0': 28, 'wording 1': 28, 'wrong binding': 12, 'wrong input span': 12}
+cp55l24-consumed-svg.log
+SVG trials 67 {'control': 15, 'Explain': 18, 'Brief': 18, 'hidden': 5, 'role': 3, 'row': 3, 'lane': 3, 'column': 2}
+b66pl24 → b66pl25 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 145744 prior links 149624
+new stated keys 95 in 23 programs
+23 {'required': 95, 'groups': 64, 'replays': 326, 'words 0': 157, 'words 1': 157, 'line': 95, 'hit': 95, 'role': 95, 'lane': 95, 'owner': 95, 'column': 95} failures 0
+cp55l25-jumps-controls.log
+11 366 {'binding body': 11, 'binding local': 11, 'column': 11, 'constant': 4, 'different declaration': 11, 'different destruction': 5, 'different latch destination': 5, 'different switch input': 9, 'drop_live': 5, 'end': 11, 'endpoints': 11, 'generated write': 6, 'hit': 11, 'initialized': 5, 'jump component 0': 11, 'jump component 2': 11, 'jump component 4': 11, 'jump component 6': 11, 'jump component 7': 11, 'lane': 11, 'line': 11, 'missing destructor': 5, 'missing loop': 11, 'no branch exit': 11, 'normal': 5, 'place': 6, 'replace': 5, 'retained call removed': 5, 'role': 11, 'substituted closing brace': 11, 'synthetic closing span': 11, 'tracked': 5, 'unbound local': 11, 'unrelated write': 6, 'wording 0': 27, 'wording 1': 27, 'wrong branch condition': 5, 'wrong storage': 11}
+cp55l25-jumps-svg.log
+SVG trials 52 {'control': 11, 'Explain': 13, 'Brief': 13, 'row': 3, 'lane': 3, 'hidden': 3, 'column': 3, 'role': 3}
+b66pl25 → b66pl26 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 145839 prior links 149719
+new stated keys 165 in 22 programs
+22 {'required': 165, 'groups': 68, 'replays': 1039, 'words 0': 548, 'words 1': 548, 'line': 461, 'hit': 461, 'role': 461, 'lane': 461, 'endpoints': 87, 'owner': 87, 'column': 87} failures 0
+cp55l26-iterators-controls.log
+13 767 {'absent lowered arm': 2, 'activation elsewhere': 13, 'actual outer column': 1, 'auto_ref': 13, 'binding body': 29, 'binding local': 29, 'callee': 26, 'column': 29, 'constant': 3, 'copy_type': 4, 'drop_live': 9, 'endpoint': 33, 'endpoint mismatch': 33, 'extra row': 33, 'hit': 33, 'initialized': 9, 'kind': 13, 'lane': 33, 'line': 33, 'missing code token': 4, 'missing exhaustion': 13, 'missing exit hit': 28, 'missing exit role': 28, 'missing exit words': 28, 'missing written loop': 13, 'missing written use': 4, 'move_out': 21, 'no early return': 1, 'no lowered exit': 4, 'no retained destructor': 9, 'not a written question': 2, 'op': 26, 'ordinal': 17, 'replace': 9, 'store': 13, 'type': 4, 'unit': 4, 'unrelated next': 13, 'wording 0': 43, 'wording 1': 43, 'wrong IntoIterator': 13, 'wrong break': 3, 'wrong next': 13, 'wrong role': 33}
+cp55l26-iterators-svg.log
+SVG trials 71 {'control': 16, 'Explain': 16, 'Brief': 16, 'hidden': 5, 'row': 3, 'column': 5, 'role': 5, 'lane': 5}
+b66pl26 → b66pl27 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 146004 prior links 149884
+new stated keys 649 in 168 programs
+168 {'required': 649, 'groups': 649, 'replays': 5108, 'words 0': 649, 'words 1': 649, 'line': 649, 'hit': 649, 'role': 649, 'lane': 649, 'owner': 649, 'column': 649} failures 0
+cp55l27-possible-controls.log
+12 329 {'NLL still live on successor': 12, 'always live': 1, 'always released': 1, 'another discriminant': 1, 'binding body': 12, 'binding local': 12, 'borrow set kind': 12, 'bypass enters cleanup': 1, 'column': 12, 'endpoints': 12, 'fields': 1, 'hit': 12, 'imaginary': 12, 'invalid bypass': 1, 'lane': 12, 'line': 12, 'loan': 12, 'missing earlier cut': 1, 'missing region exit': 12, 'no bypass': 1, 'no route through issuer': 12, 'only bypass': 1, 'op': 13, 'ordinal': 2, 'place': 26, 'region': 12, 'role': 12, 'store': 12, 'successor': 12, 'type': 12, 'variants': 1, 'wording 0': 24, 'wording 1': 24, 'wrong HIR origin': 12, 'wrong activation': 2}
+cp55l27-possible-svg.log
+SVG trials 56 {'control': 12, 'Explain': 14, 'Brief': 14, 'row': 4, 'role': 2, 'column': 3, 'lane': 3, 'hidden': 4}
+b66pl27 → b66pl28 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 146653 prior links 150533
+new stated keys 83 in 41 programs
+41 {'required': 83, 'groups': 83, 'replays': 664, 'words 0': 83, 'words 1': 83, 'line': 83, 'hit': 83, 'role': 83, 'lane': 83, 'owner': 83, 'column': 83} failures 0
+cp55l28-call-ends-controls.log
+12 358 {'absent normal return': 12, 'aggregate': 8, 'binding body': 12, 'binding local': 12, 'callee': 20, 'column': 12, 'different expansion': 12, 'endpoints': 12, 'fields': 8, 'hit': 12, 'imaginary': 4, 'imaginary successor': 12, 'lane': 12, 'line': 12, 'missing exit': 4, 'move_out': 20, 'no format lowering': 4, 'no source use': 8, 'op': 24, 'ordinal': 20, 'place': 12, 'region extends past call': 12, 'region misses call': 12, 'role': 12, 'store': 12, 'successor': 12, 'type': 12, 'wording 0': 17, 'wording 1': 17}
+cp55l28-call-ends-svg.log
+SVG trials 59 {'control': 12, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'lane': 3, 'role': 3, 'column': 4}
+b66pl28 → b66pl29 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 146736 prior links 150616
+new stated keys 286 in 49 programs
+49 {'required': 286, 'groups': 102, 'replays': 816, 'words 0': 286, 'words 1': 286, 'line': 286, 'hit': 286, 'role': 286, 'lane': 286, 'owner': 286, 'column': 286} failures 0
+cp55l29-ref-inputs-controls.log
+12 313 {'argument span': 12, 'auto_ref': 16, 'binding body': 12, 'binding local': 12, 'callee': 12, 'column': 12, 'copy_type': 12, 'endpoints': 12, 'hit': 12, 'lane': 12, 'line': 12, 'missing explicit address': 6, 'move_out': 12, 'not a normal call': 12, 'op': 12, 'ordinal': 12, 'place': 28, 'region': 1, 'region misses next use': 16, 'role': 12, 'store': 12, 'type': 16, 'unresolved source': 12, 'wording 0': 13, 'wording 1': 13}
+cp55l29-ref-inputs-svg.log
+SVG trials 71 {'control': 22, 'Explain': 16, 'Brief': 16, 'hidden': 3, 'row': 4, 'role': 3, 'lane': 4, 'column': 3}
+b66pl29 → b66pl30 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 147022 prior links 150902
+new stated keys 24 in 11 programs
+11 {'required': 24, 'groups': 24, 'replays': 192, 'words 0': 24, 'words 1': 24, 'line': 24, 'hit': 24, 'role': 24, 'lane': 24, 'owner': 24, 'column': 24} failures 0
+cp55l30-loop-exits-controls.log
+11 207 {'binding body': 11, 'binding local': 11, 'column': 11, 'different test': 11, 'hit': 11, 'imaginary': 11, 'lane': 11, 'line': 11, 'missing edge': 11, 'no loan exit': 11, 'no route through issuer': 3, 'op': 22, 'store': 11, 'type': 11, 'wording 0': 25, 'wording 1': 25}
+cp55l30-loop-exits-svg.log
+SVG trials 36 {'control': 6, 'Explain': 9, 'Brief': 9, 'hidden': 2, 'row': 3, 'column': 2, 'lane': 3, 'role': 2}
+b66pl30 → b66pl31 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 147046 prior links 150926
+new stated keys 92 in 11 programs
+11 {'required': 92, 'groups': 68, 'replays': 592, 'words 0': 354, 'words 1': 354, 'line': 349, 'hit': 349, 'role': 349, 'lane': 349, 'owner': 349, 'column': 349} failures 0
+cp55l31-tuple-payloads-controls.log
+10 394 {'aggregate': 24, 'binding body': 25, 'binding local': 25, 'column': 25, 'copy_type': 21, 'hit': 25, 'kind': 1, 'lane': 25, 'line': 25, 'move_out': 22, 'no fields': 8, 'not a written tuple': 8, 'not this binding': 8, 'op': 13, 'ordinal': 21, 'place': 1, 'role': 8, 'type': 24, 'unresolved constant slot': 1, 'wording 0': 28, 'wording 1': 28, 'wrong endpoints': 8, 'wrong field expression': 13, 'wrong positional argument': 7}
+cp55l31-tuple-payloads-svg.log
+SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'row': 4, 'lane': 3, 'hidden': 4, 'column': 3, 'role': 3}
+b66pl31 → b66pl32 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 147138 prior links 151098
+new stated keys 236 in 35 programs
+35 {'required': 236, 'groups': 52, 'replays': 931, 'words 0': 945, 'words 1': 959, 'line': 667, 'hit': 667, 'role': 667, 'lane': 667, 'owner': 660, 'column': 660, 'endpoints': 7, 'symbols': 7, 'handle': 7} failures 0
+cp55l32-offers-controls.log
+12 385 {'aggregate': 23, 'binding body': 16, 'binding local': 16, 'column': 16, 'copy_type': 32, 'hit': 16, 'lane': 16, 'line': 16, 'move_out': 35, 'no argument': 5, 'no field': 7, 'not a normal call': 8, 'op': 12, 'ordinal': 20, 'role': 12, 'type': 36, 'unrelated constructor': 12, 'unrelated input': 12, 'unresolved source': 12, 'unverified aliased constructor': 1, 'wording 0': 31, 'wording 1': 31}
+cp55l32-offers-svg.log
+SVG trials 73 {'control': 16, 'Explain': 19, 'Brief': 19, 'hidden': 4, 'column': 4, 'lane': 3, 'role': 4, 'row': 4}
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 323,
+    "figures": 362,
+    "missing": 2793,
+    "stated": 9589,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1819,
+    "figures": 2407,
+    "missing": 23266,
+    "stated": 135627,
+    "total": 516170
+  }
+}
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2229, 'different row': 115, 'same citation and kind': 133, 'claims': 1547, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 31, 'quoted macro name': 167, 'stated': 9589, 'links': 9793, 'different row': 650, 'related binding': 823, 'no local': 268, 'same citation and kind': 1083, 'claims': 6064, 'sentence positions': 13636, 'missing to stated': 3, 'outer column': 71}
+corpus {'figures': 2407, 'refused': 397, 'quoted macro name': 18437, 'stated': 135627, 'links': 139345, 'different row': 8916, 'no local': 2102, 'related binding': 7351, 'claims': 92753, 'sentence positions': 203295, 'same citation and kind': 10978, 'outer column': 715, 'missing to stated': 30}
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 3
+corpus missing stated 30
+{'figures': 2896, 'events': 553450, 'previous keys': 147374, 'previous links': 151334, 'same link': 150847, 'renumbered': 2068, 'changed link': 487, 'surrounding text': 175, 'missing -> stated': 33}
+affected events 639 links 662
+175 adjacent words
+48 brief + explain
+3 brief + explain + quotes
+1 drop no runtime destructor -> nothing to drop at jump after every field moved
+2 drop whole -> retained drop at written break
+6 drop whole -> retained drop at written continue
+22 lexical end on each arrival -> lexical end at a distinct exit
+2 lexical end on each arrival -> scope end after skipping a conditional jump
+74 lexical end on each arrival -> scope end at written break
+32 lexical end on each arrival -> scope end at written continue
+3 lexical end on each arrival -> storage ends after conditional drop at loop exit
+45 occurrence suffix
+249 quotes
+17 {'required': 33, 'groups': 28, 'replays': 234, 'words 0': 45, 'words 1': 45, 'line': 35, 'hit': 35, 'role': 35, 'lane': 35, 'owner': 35, 'column': 35, 'alternatives': 8} failures 0
+114 {'required': 639, 'groups': 520, 'replays': 3981, 'words 0': 962, 'words 1': 971, 'line': 790, 'hit': 790, 'role': 790, 'lane': 790, 'owner': 660, 'column': 660, 'alternatives': 676, 'endpoints': 110, 'symbols': 44, 'handle': 44, 'distinct carrier': 6} failures 0
+cp55s-add-controls
+15 163 {'binding body': 1, 'binding local': 1, 'column': 1, 'copy_type': 1, 'endpoint': 4, 'equivalent carriers 0': 8, 'equivalent carriers 1': 8, 'fields': 1, 'hit': 7, 'kind': 5, 'lane': 7, 'line': 7, 'loan': 2, 'move_out': 4, 'not Add': 12, 'op': 3, 'ordinal': 8, 'ordinary call': 12, 'other operand': 12, 'place': 8, 'store': 1, 'successor': 2, 'type': 4, 'unrelated conversion': 1, 'wording 0': 21, 'wording 1': 21, 'wrong owner': 1}
+cp55s-adjacent-controls
+2 39 {'IteratorNext': 1, 'endpoint': 2, 'hit': 2, 'imaginary': 2, 'inner method': 1, 'lane': 2, 'line': 2, 'loan': 2, 'move_out': 1, 'op': 2, 'ordinal': 3, 'outer method': 1, 'place': 1, 'result slot': 1, 'successor': 2, 'wording 0': 7, 'wording 1': 7}
+cp55s-book-controls
+127 {'required': 2191, 'groups': 1547, 'replays': 12752, 'words 0': 2988, 'words 1': 3012, 'line': 2592, 'hit': 2592, 'role': 2592, 'lane': 2592, 'owner': 2016, 'column': 2016, 'alternatives': 5794, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+cp55s-bound-controls
+9 124 {'at': 1, 'binding body': 7, 'binding local': 7, 'callee': 1, 'column': 7, 'comparison span': 1, 'contrary expiry': 2, 'different end row': 1, 'different source': 1, 'endpoint': 1, 'fields': 1, 'hit': 8, 'imaginary': 1, 'kind': 1, 'lane': 8, 'line': 8, 'loan': 5, 'mutable destination': 1, 'noncopy destination': 1, 'not a constant': 1, 'omitted expiry': 1, 'op': 4, 'ordinal': 1, 'place': 5, 'region': 2, 'store': 3, 'successor': 1, 'truncated region': 2, 'type': 2, 'visible slot': 1, 'wording 0': 17, 'wording 1': 17, 'wrong comparison': 1, 'wrong constant': 1, 'wrong kill': 2}
+cp55s-c6-controls
+Counter({'rejected': 46, 'positive': 10, 'retained': 5, 'written line retained': 5})
+cp55s-capture-controls
+11 312 {'absent': 6, 'arg': 9, 'arity': 13, 'arrivals': 2, 'binding': 18, 'call_source': 4, 'callee': 8, 'callsite': 4, 'closure': 6, 'column': 9, 'constant': 4, 'copy_type': 20, 'different centre': 2, 'drop_fields': 3, 'end': 9, 'endpoints': 9, 'field name': 2, 'fields': 2, 'hidden call': 1, 'immutable_ref': 1, 'init': 3, 'initialized': 3, 'kind': 1, 'lane': 9, 'line': 9, 'move_out': 12, 'names': 9, 'no root use': 1, 'not a return': 3, 'op': 13, 'ordinal': 10, 'other argument': 4, 'other borrow': 1, 'other call': 1, 'other input': 1, 'otherwise': 2, 'owner': 9, 'place': 12, 'region': 1, 'repeat column': 2, 'repeat end': 2, 'repeat endpoints': 2, 'repeat hit': 1, 'repeat lane': 2, 'repeat line': 2, 'replace': 3, 'role': 9, 'successor': 4, 'switch': 2, 'tested': 2, 'token': 9, 'tracked': 3, 'ty': 15, 'type': 18}
+cp55s-component-controls
+3 61 {'argument name': 1, 'argument position': 1, 'caller': 1, 'constant tuple fields': 1, 'copy_type': 3, 'different field': 1, 'endpoint': 2, 'extent': 1, 'hit': 3, 'lane': 3, 'lang item': 1, 'line': 3, 'move_out': 6, 'ordinal': 5, 'place': 1, 'successor': 1, 'swapped hit': 1, 'swapped words': 1, 'token': 1, 'type': 3, 'variant': 1, 'wording 0': 10, 'wording 1': 10}
+cp55s-entry-controls
+7 73 {'alternative arm or parent': 6, 'binding body': 6, 'binding local': 6, 'column': 6, 'hit': 6, 'imaginary': 1, 'interior': 6, 'lane': 6, 'line': 6, 'shared call wrong arm': 1, 'successor': 6, 'wording 0': 8, 'wording 1': 8, 'wrong loop extent': 1}
+cp55s-input-controls
+{'positive': 11, 'words 0': 25, 'words 1': 25, 'ordinal': 7, 'callee': 1, 'lane': 16, 'line': 16, 'hit': 16, 'kind': 1, 'move_out': 3, 'op': 1, 'wrong slice label': 6, 'wrong length evidence': 6, 'imaginary': 1} negative trials 124
+cp55s-inventory-controls
+parameter end 1 actual pair, 2 withholding tests, 13 controls
+cp55s-invoke-controls
+{'observed': 2, 'successor': 4, 'ordinal': 3, 'kind': 2, 'store': 2, 'replace': 2, 'callee': 2, 'callable': 2, 'style 0': 8, 'style 1': 8, 'line': 3, 'hit': 3, 'lane': 3, 'copy_type': 1, 'place': 1}
+cp55s-link-controls
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+cp55s-loop-controls
+6 116 {'binding body': 6, 'binding local': 6, 'column': 6, 'copy_type': 6, 'different switch edge': 2, 'different y': 1, 'duplicate y': 1, 'hit': 6, 'indistinguishable columns': 1, 'input': 1, 'lane': 6, 'line': 6, 'move_out': 2, 'not IteratorNext': 2, 'not for pattern': 1, 'op': 6, 'ordinal': 6, 'place': 15, 'successor': 1, 'type': 14, 'wording 0': 8, 'wording 1': 8, 'wrong bracket data-hash': 1, 'wrong bracket data-rv-line': 1, 'wrong bracket data-rv-line-end': 1, 'wrong reference': 1, 'wrong result type': 1}
+cp55s-member-controls
+9 111 {'binding body': 9, 'binding local': 9, 'callee': 1, 'column': 9, 'copy_type': 1, 'endpoint': 2, 'hit': 10, 'kind': 2, 'lane': 10, 'line': 10, 'loan': 1, 'move_out': 3, 'ordinal': 6, 'place': 1, 'successor': 1, 'wording 0': 18, 'wording 1': 18}
+cp55s-nested-controls
+5 117 {'binding body': 8, 'binding local': 8, 'borrower kind': 1, 'column': 8, 'drop place': 2, 'drop spelling': 2, 'endpoint': 4, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'field order': 1, 'hit': 10, 'kind': 1, 'lane': 10, 'line': 10, 'move_out': 2, 'ordinal': 3, 'outer order': 1, 'place': 3, 'store': 1, 'successor': 1, 'type': 3, 'wording 0': 8, 'wording 1': 8, 'wrong depth': 5, 'wrong leaf': 5, 'wrong parent': 5, 'wrong prefix': 5}
+cp55s-origin-controls
+12 183 {'binding body': 9, 'binding local': 9, 'column': 9, 'copy_type': 7, 'hit': 9, 'join lacks exit lane': 1, 'kind': 13, 'lane': 9, 'line': 9, 'loan': 3, 'move_out': 7, 'moved exit': 4, 'op': 7, 'ordinal': 11, 'other leg': 3, 'place': 27, 'region': 6, 'successor': 12, 'wording 0': 14, 'wording 1': 14}
+cp55s-overwrite-controls
+11 174 {'HIR 1': 1, 'HIR 11': 1, 'HIR 13': 1, 'HIR 3': 1, 'HIR 4': 1, 'HIR 6': 1, 'HIR 7': 1, 'binding': 8, 'binding body': 2, 'binding local': 2, 'cleanup only': 8, 'column': 10, 'confused time': 20, 'copy': 2, 'different slot': 10, 'drop continuation': 10, 'drop retained': 2, 'end': 8, 'hit': 10, 'input': 2, 'join': 10, 'lane': 2, 'line': 10, 'missing destructor': 8, 'normal': 2, 'occupied': 2, 'other field': 2, 'replace': 2, 'replacement': 10, 'role': 8, 'unrelated row': 3, 'wording 0': 2, 'wording 1': 2, 'wrong ordinal': 10}
+cp55s-part-controls
+6 143 {'binding body': 6, 'binding local': 6, 'column': 6, 'copy_type': 6, 'hit': 6, 'lane': 6, 'line': 6, 'move_out': 2, 'nested no token': 1, 'not a pair': 6, 'op': 7, 'ordinal': 6, 'place': 36, 'successor': 6, 'type': 19, 'wording 0': 9, 'wording 1': 9}
+cp55s-pattern-controls
+2 63 {'also_defines': 1, 'another callsite': 1, 'another use in expansion': 1, 'binding body': 3, 'binding local': 3, 'callee': 1, 'column': 3, 'different caller': 1, 'hit': 3, 'imaginary': 1, 'input': 1, 'kind': 1, 'lane': 3, 'line': 3, 'loan': 2, 'missing loan end': 1, 'op': 2, 'place': 4, 'region': 1, 'store': 1, 'successor': 2, 'type': 1, 'unrelated referent': 1, 'wording 0': 11, 'wording 1': 11}
+cp55s-payload-controls
+write back killed
+cp55s-phase-controls
+3 44 {'body': 1, 'bool': 1, 'column': 1, 'constant': 1, 'different Boolean constant': 1, 'different right side': 1, 'endpoint': 1, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 3, 'imaginary': 1, 'kind': 2, 'lane': 3, 'line': 3, 'local': 1, 'not an operator': 1, 'op': 2, 'ordinal': 3, 'place': 1, 'store': 1, 'successor': 2, 'wording 0': 6, 'wording 1': 6}
+cp55s-pointer-controls
+6 80 {'arity': 1, 'binding body': 5, 'binding local': 5, 'call identity': 1, 'column': 5, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 5, 'imaginary': 3, 'input': 3, 'kind': 1, 'lane': 5, 'line': 5, 'loan': 2, 'move_out': 2, 'op': 2, 'ordinal': 4, 'other argument': 1, 'place': 1, 'store': 2, 'successor': 4, 'type': 3, 'wording 0': 9, 'wording 1': 9}
+cp55s-question-controls
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+cp55s-receiver-controls
+8 99 {'adjacent caller': 1, 'adjacent temporary': 1, 'adjacent words': 1, 'at': 1, 'callee': 1, 'early NLL exit': 1, 'early activation': 1, 'endpoint': 8, 'hit': 8, 'imaginary': 2, 'iterator method identity': 1, 'kind': 2, 'lane': 8, 'line': 8, 'loan': 2, 'method': 1, 'move_out': 1, 'op': 1, 'ordinal': 4, 'place': 4, 'receiver span': 1, 'store': 1, 'successor': 5, 'type': 1, 'wording 0': 17, 'wording 1': 17}
+cp55s-replace-controls
+controls {'matched': 13, 'rejected slot 0': 13, 'rejected predicate 0': 13, 'rejected slot 1': 13, 'rejected predicate 1': 13, 'rejected hit': 13, 'rejected line': 13, 'rejected binding': 13, 'rejected invented lane': 13, 'rejected not replacement': 13, 'rejected successor': 13, 'rejected drop guard': 13, 'rejected cleanup': 13, 'rejected wrong pointer': 13, 'rejected operand': 13, 'rejected pointer definition': 2}
+cp55s-return-controls
+10 140 {'aggregate': 5, 'binding body': 3, 'binding local': 3, 'callee': 1, 'column': 3, 'endpoint': 3, 'glyph handle': 1, 'glyph hit': 1, 'glyph line': 1, 'glyph words': 1, 'hit': 15, 'lane': 15, 'line': 15, 'move_out': 8, 'ordinal': 9, 'overload': 1, 'place': 1, 'return glyph column': 1, 'return glyph handle': 1, 'return glyph symbols': 1, 'reverse arrow positions': 1, 'reverse field text': 1, 'successor': 1, 'type': 2, 'wording 0': 22, 'wording 1': 22, 'wrong end': 1, 'wrong operand': 1}
+cp55s-scope-controls
+7 254 {'binding body': 7, 'binding local': 7, 'column': 7, 'conditional destruction': 8, 'cycle on success': 1, 'definition token': 7, 'end': 7, 'endpoints': 7, 'hit': 7, 'initialized': 8, 'lane': 7, 'line': 7, 'no destructor': 8, 'normal': 8, 'not a switch': 7, 'other closing position': 14, 'other occupant': 8, 'other slot': 14, 'path skips exit': 1, 'place': 14, 'replace': 8, 'role': 7, 'same alternative': 7, 'tracked': 8, 'unconfirmed discriminant': 7, 'uncovered alternative': 7, 'wording 0': 28, 'wording 1': 28}
+cp55s-shared-controls
+3 50 {'ambiguous token': 6, 'binding body': 3, 'binding local': 3, 'column': 3, 'different declaration': 6, 'endpoint': 5, 'hit': 6, 'lane': 6, 'line': 6, 'lost declaration link': 3, 'lost use link': 3}
+cp55s-staged-write-controls
+6 80 {'binding body': 6, 'binding local': 6, 'column': 6, 'copy_type': 1, 'endpoint': 4, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 8, 'kind': 3, 'lane': 8, 'line': 8, 'move_out': 3, 'op': 3, 'place': 6, 'wording 0': 8, 'wording 1': 8}
+cp55s-static-controls
+41 1860 {'header line': 41, 'header end': 41, 'header lane': 41, 'header column': 41, 'header hit': 41, 'header binding': 82, 'header handle': 41, 'header symbols': 41, 'header name 0': 41, 'header effect 0': 41, 'header name 1': 41, 'header effect 1': 41, 'x': 41, 'y': 41, 'header visible symbol': 41, 'declaration token': 41, 'declaration binding': 41, 'dot line': 41, 'dot end': 41, 'dot lane': 41, 'dot column': 41, 'dot hit': 41, 'dot binding': 82, 'dot handle': 41, 'dot symbols': 41, 'dot name 0': 41, 'dot effect 0': 41, 'dot name 1': 41, 'dot effect 1': 41, 'cx': 41, 'cy': 41, 'dot visible symbol': 41, 'hidden': 41, 'const': 41, 'mutability': 41, 'declared name': 41, 'nested': 41, 'expansion': 41, 'token span': 41, 'item span': 41, 'declaration row': 41, 'place type': 41, 'callee': 5, 'normal continuation': 5, 'constant': 24, 'literal span': 10, 'field count': 10, 'same name, different owner': 2}
+cp55s-tested-controls
+16 180 {'binding body': 7, 'binding local': 7, 'column': 7, 'earlier loop': 4, 'hit': 7, 'input': 6, 'kind': 12, 'lane': 7, 'line': 7, 'loan': 6, 'opposite lane': 4, 'other binding': 2, 'place': 12, 'successor': 18, 'wording 0': 34, 'wording 1': 34, 'wrong match arm': 6}
+cp55s-unpack-controls
+5 77 {'adjacent statement': 1, 'binding body': 3, 'binding local': 3, 'column': 3, 'compiler local': 1, 'copy destination': 1, 'copy_type': 1, 'field as full pattern': 1, 'fields': 2, 'hit': 3, 'k': 1, 'lane': 3, 'line': 3, 'missing initializer': 1, 'missing product': 1, 'missing product member': 1, 'move_out': 4, 'ordinal': 3, 'other debug binding': 1, 'other declaration': 1, 'place': 11, 'restriction 0': 1, 'restriction 1': 1, 'successor': 1, 'type': 3, 'wording 0': 11, 'wording 1': 11}
+cp55s-vector-controls
+Counter({'rejected': 43, 'positive': 3})
+cp55sx-assert-failure-controls.log
+Counter({('narration', 0): 12, ('narration', 1): 12, 'withhold checked_targets': 9, 'withhold cleanup': 9, 'withhold place': 9, 'normal drops retained': 6, 'withhold normal': 6, 'withhold glue': 6, 'withhold drop_live': 6, 'withhold replace': 6, 'withhold initialized': 6, 'withhold absent': 6, 'verified duplicate': 3, 'withhold user': 3, 'withhold otherwise': 3, 'withhold failure_macro': 3, 'withhold panic_target': 3, 'withhold callee': 3, 'withhold real': 3, 'withhold callsite': 3, 'withhold macros': 3, 'withhold span': 3, 'withhold guard': 3, 'withhold variant_gate': 3, 'withhold runtime': 3, 'withhold flag': 3, 'withhold op': 3, 'message': 1})
+cp55sx-cleanup-controls.log
+Book normal drop retained, cleanup pair withheld, 2 cleanup mutations rejected
+cp55sx-iteration-controls.log
+Counter({('wrong caption', 0): 30, ('wrong caption', 1): 30, 'control': 7, 'compiler mutation lang': 6, 'compiler mutation targets': 6, 'compiler mutation place': 6, 'compiler mutation input': 6, 'compiler mutation lowering': 6, 'compiler mutation callsite': 6, 'compiler mutation cycle': 6, 'compiler mutation 5': 2})
+cp55sx-jumps-controls.log
+10 343 {'binding body': 10, 'binding local': 10, 'column': 10, 'constant': 3, 'different declaration': 10, 'different destruction': 3, 'different latch destination': 4, 'different switch input': 14, 'drop_live': 3, 'end': 10, 'endpoints': 10, 'generated write': 6, 'hit': 10, 'initialized': 3, 'jump component 0': 10, 'jump component 2': 10, 'jump component 4': 10, 'jump component 6': 10, 'jump component 7': 10, 'lane': 10, 'line': 10, 'missing destructor': 3, 'missing loop': 10, 'missing opposite edge': 9, 'no branch exit': 10, 'normal': 3, 'not a fallthrough': 5, 'place': 6, 'replace': 3, 'retained call removed': 3, 'role': 10, 'substituted closing brace': 5, 'synthetic closing span': 10, 'tracked': 3, 'unbound local': 10, 'uncorrelated jump': 5, 'unrelated write': 6, 'wording 0': 26, 'wording 1': 26, 'wrong branch condition': 4, 'wrong storage': 10}
+cp55sx-jumps-svg.log
+SVG trials 50 {'control': 10, 'Explain': 14, 'Brief': 14, 'hidden': 3, 'lane': 3, 'row': 2, 'column': 2, 'role': 2}
+cp55sx-loop-exits-controls.log
+21 439 {'absent': 1, 'additional field': 1, 'binding body': 21, 'binding local': 21, 'column': 21, 'copy_type': 2, 'different header': 1, 'different lexical site': 8, 'different place': 7, 'different storage': 8, 'different test': 12, 'drop_live': 8, 'glue': 8, 'hit': 21, 'imaginary': 12, 'lane': 21, 'line': 21, 'missing destination': 8, 'missing edge': 12, 'missing jump': 8, 'move_out': 2, 'no continue': 1, 'no loan exit': 12, 'no route through issuer': 3, 'normal': 8, 'op': 24, 'opposite gate': 7, 'removed destructor': 7, 'replace': 8, 'store': 12, 'tracked': 8, 'type': 12, 'unconditional': 7, 'unwind only': 7, 'wording 0': 46, 'wording 1': 46, 'wrong glue': 7}
+cp55sx-loop-exits-svg.log
+SVG trials 79 {'control': 12, 'Explain': 20, 'Brief': 20, 'hidden': 5, 'row': 7, 'column': 4, 'lane': 7, 'role': 4}
+cp55sx-scope-receipt-svg.log
+SVG trials 34 {'control': 9, 'Explain': 10, 'Brief': 10, 'row': 1, 'role': 1, 'column': 1, 'hidden': 1, 'lane': 1}
+v55-jumps-controls.log
+11 366 {'binding body': 11, 'binding local': 11, 'column': 11, 'constant': 4, 'different declaration': 11, 'different destruction': 5, 'different latch destination': 5, 'different switch input': 9, 'drop_live': 5, 'end': 11, 'endpoints': 11, 'generated write': 6, 'hit': 11, 'initialized': 5, 'jump component 0': 11, 'jump component 2': 11, 'jump component 4': 11, 'jump component 6': 11, 'jump component 7': 11, 'lane': 11, 'line': 11, 'missing destructor': 5, 'missing loop': 11, 'no branch exit': 11, 'normal': 5, 'place': 6, 'replace': 5, 'retained call removed': 5, 'role': 11, 'substituted closing brace': 11, 'synthetic closing span': 11, 'tracked': 5, 'unbound local': 11, 'unrelated write': 6, 'wording 0': 27, 'wording 1': 27, 'wrong branch condition': 5, 'wrong storage': 11}
+v55-jumps-svg.log
+SVG trials 54 {'control': 11, 'Explain': 14, 'Brief': 14, 'row': 3, 'lane': 3, 'hidden': 3, 'column': 3, 'role': 3}
+v55-iterators-controls.log
+13 767 {'absent lowered arm': 2, 'activation elsewhere': 13, 'actual outer column': 1, 'auto_ref': 13, 'binding body': 29, 'binding local': 29, 'callee': 26, 'column': 29, 'constant': 3, 'copy_type': 4, 'drop_live': 9, 'endpoint': 33, 'endpoint mismatch': 33, 'extra row': 33, 'hit': 33, 'initialized': 9, 'kind': 13, 'lane': 33, 'line': 33, 'missing code token': 4, 'missing exhaustion': 13, 'missing exit hit': 28, 'missing exit role': 28, 'missing exit words': 28, 'missing written loop': 13, 'missing written use': 4, 'move_out': 21, 'no early return': 1, 'no lowered exit': 4, 'no retained destructor': 9, 'not a written question': 2, 'op': 26, 'ordinal': 17, 'replace': 9, 'store': 13, 'type': 4, 'unit': 4, 'unrelated next': 13, 'wording 0': 43, 'wording 1': 43, 'wrong IntoIterator': 13, 'wrong break': 3, 'wrong next': 13, 'wrong role': 33}
+v55-iterators-svg.log
+SVG trials 71 {'control': 16, 'Explain': 16, 'Brief': 16, 'hidden': 5, 'row': 3, 'column': 5, 'role': 5, 'lane': 5}
+v55-exits-controls.log
+8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'cycle': 1, 'endpoint': 15, 'extra continuation': 1, 'glue': 3, 'hit': 15, 'initialized': 3, 'lane': 15, 'line': 15, 'lost edge': 1, 'lost second end': 1, 'missing binder token': 8, 'missing let test': 1, 'missing loop': 1, 'missing return': 1, 'no block result': 1, 'no break': 2, 'no linked declarations': 1, 'no residual': 1, 'no switch operand': 1, 'normal': 3, 'other arm': 1, 'other closing span': 8, 'other runtime place': 3, 'path with no lane': 1, 'place': 10, 'replace': 3, 'role': 15, 'runtime glue': 3, 'runtime subtree': 3, 'storage of other local': 8, 'tracked': 3, 'unit': 1, 'wording 0': 26, 'wording 1': 26}
+v55-exits-svg.log
+SVG trials 34 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 2, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1, 'no-lane': 1}
+v56f-jumps-controls-relocated.log
+10 343 {'binding body': 10, 'binding local': 10, 'column': 10, 'constant': 3, 'different declaration': 10, 'different destruction': 3, 'different latch destination': 4, 'different switch input': 14, 'drop_live': 3, 'end': 10, 'endpoints': 10, 'generated write': 6, 'hit': 10, 'initialized': 3, 'jump component 0': 10, 'jump component 2': 10, 'jump component 4': 10, 'jump component 6': 10, 'jump component 7': 10, 'lane': 10, 'line': 10, 'missing destructor': 3, 'missing loop': 10, 'missing opposite edge': 9, 'no branch exit': 10, 'normal': 3, 'not a fallthrough': 5, 'place': 6, 'replace': 3, 'retained call removed': 3, 'role': 10, 'substituted closing brace': 5, 'synthetic closing span': 10, 'tracked': 3, 'unbound local': 10, 'uncorrelated jump': 5, 'unrelated write': 6, 'wording 0': 26, 'wording 1': 26, 'wrong branch condition': 4, 'wrong storage': 10}
+v56f-jumps-controls.log
+11 370 {'binding body': 11, 'binding local': 11, 'column': 11, 'constant': 4, 'different declaration': 11, 'different destruction': 5, 'different latch destination': 5, 'different switch input': 9, 'drop_live': 5, 'end': 11, 'endpoints': 11, 'generated write': 6, 'hit': 11, 'initialized': 5, 'jump component 0': 11, 'jump component 2': 11, 'jump component 4': 11, 'jump component 6': 11, 'jump component 7': 11, 'lane': 11, 'line': 11, 'missing destructor': 5, 'missing loop': 11, 'no branch exit': 11, 'normal': 5, 'place': 6, 'replace': 5, 'retained call removed': 5, 'role': 11, 'substituted closing brace': 11, 'synthetic closing span': 11, 'tracked': 5, 'unbound local': 11, 'unrelated write': 6, 'wording 0': 29, 'wording 1': 29, 'wrong branch condition': 5, 'wrong storage': 11}
+v56f-jumps-svg-relocated.log
+SVG trials 50 {'control': 10, 'Explain': 14, 'Brief': 14, 'hidden': 3, 'lane': 3, 'row': 2, 'column': 2, 'role': 2}
+v56f-jumps-svg.log
+SVG trials 56 {'control': 11, 'Explain': 15, 'Brief': 15, 'row': 3, 'lane': 3, 'hidden': 3, 'column': 3, 'role': 3}
+v56f-iterators-controls.log
+13 769 {'absent lowered arm': 2, 'activation elsewhere': 13, 'actual outer column': 1, 'auto_ref': 13, 'binding body': 29, 'binding local': 29, 'callee': 26, 'column': 29, 'constant': 3, 'copy_type': 4, 'drop_live': 9, 'endpoint': 33, 'endpoint mismatch': 33, 'extra row': 33, 'hit': 33, 'initialized': 9, 'kind': 13, 'lane': 33, 'line': 33, 'missing code token': 4, 'missing exhaustion': 13, 'missing exit hit': 28, 'missing exit role': 28, 'missing exit words': 28, 'missing written loop': 13, 'missing written use': 4, 'move_out': 21, 'no early return': 1, 'no lowered exit': 4, 'no retained destructor': 9, 'not a written question': 2, 'op': 26, 'ordinal': 17, 'replace': 9, 'store': 13, 'type': 4, 'unit': 4, 'unrelated next': 13, 'wording 0': 44, 'wording 1': 44, 'wrong IntoIterator': 13, 'wrong break': 3, 'wrong next': 13, 'wrong role': 33}
+v56f-iterators-svg.log
+SVG trials 73 {'control': 16, 'Explain': 17, 'Brief': 17, 'hidden': 5, 'row': 3, 'column': 5, 'role': 5, 'lane': 5}
+v56f-exits-controls.log
+8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'cycle': 1, 'endpoint': 15, 'extra continuation': 1, 'glue': 3, 'hit': 15, 'initialized': 3, 'lane': 15, 'line': 15, 'lost edge': 1, 'lost second end': 1, 'missing binder token': 8, 'missing let test': 1, 'missing loop': 1, 'missing return': 1, 'no block result': 1, 'no break': 2, 'no linked declarations': 1, 'no residual': 1, 'no switch operand': 1, 'normal': 3, 'other arm': 1, 'other closing span': 8, 'other runtime place': 3, 'path with no lane': 1, 'place': 10, 'replace': 3, 'role': 15, 'runtime glue': 3, 'runtime subtree': 3, 'storage of other local': 8, 'tracked': 3, 'unit': 1, 'wording 0': 26, 'wording 1': 26}
+v56f-exits-svg.log
+SVG trials 34 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 2, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1, 'no-lane': 1}
+cp55s-issuance-controls ambiguous at lender branch_holder_lenders_1404 9 [490, 491, 494, 495]
+cp55s-issuance-svg SVG trials 34 {'control': 9, 'Explain': 10, 'Brief': 10, 'column': 1, 'role': 1, 'hidden': 1, 'lane': 1, 'row': 1}
+cp55s-phases-controls 8 291 {'absent HIR argument': 8, 'ambiguous HIR call': 8, 'auto_ref': 8, 'binding body': 8, 'binding local': 8, 'callee': 8, 
+cp55s-phases-svg SVG trials 35 {'control': 8, 'Explain': 11, 'Brief': 11, 'row': 1, 'column': 1, 'role': 1, 'lane': 1, 'hidden': 1}
+cp55s-shared-controls 6 126 {'also_defines': 2, 'another normal edge': 1, 'auto_ref': 1, 'binding body': 6, 'binding local': 6, 'callee': 2, 'colum
+cp55s-shared-svg SVG trials 31 {'control': 6, 'Explain': 10, 'Brief': 10, 'hidden': 1, 'lane': 1, 'column': 1, 'role': 1, 'row': 1}
+cp55s-address-controls 7 182 {'MIR argument span': 7, 'auto_ref': 7, 'binding body': 2, 'binding local': 2, 'callee': 7, 'column': 2, 'copy_type': 7
+cp55s-address-svg SVG trials 25 {'control': 6, 'Explain': 7, 'Brief': 7, 'hidden': 1, 'lane': 1, 'role': 1, 'row': 1, 'column': 1}
+cp55s-patterns-controls 8 376 {'alternative exit': 8, 'arity': 8, 'binding body': 18, 'binding local': 18, 'column': 18, 'constructor': 3, 'copy_type
+cp55s-patterns-svg SVG trials 30 {'control': 8, 'Explain': 8, 'Brief': 8, 'hidden': 2, 'row': 1, 'lane': 1, 'role': 1, 'column': 1}
+cp55s-exits-controls 8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'c
+cp55s-exits-svg SVG trials 34 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 2, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1, 'no-lane': 1
+cp55s-captured-controls 9 391 {'activation': 5, 'another closure': 9, 'arity': 9, 'auto_ref': 9, 'binding body': 9, 'binding local': 9, 'callee': 9, 
+cp55s-captured-svg SVG trials 31 {'control': 8, 'Explain': 9, 'Brief': 9, 'hidden': 1, 'lane': 1, 'row': 1, 'role': 1, 'column': 1}
+cp55s-index-controls 11 380 {'arity': 11, 'auto_ref': 11, 'binding body': 2, 'binding local': 2, 'callee': 11, 'column': 13, 'copy_type': 2, 'endp
+cp55s-index-svg SVG trials 38 {'control': 9, 'Explain': 9, 'Brief': 9, 'hidden': 3, 'column': 2, 'role': 2, 'lane': 2, 'row': 2}
+cp55s-deref-controls 12 439 {'arity': 12, 'auto_ref': 15, 'binding body': 3, 'binding local': 3, 'callee': 21, 'column': 15, 'copy_type': 12, 'end
+cp55s-deref-svg SVG trials 42 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 2, 'row': 2, 'lane': 2, 'column': 1, 'role': 1}
+cp55s-destructure-controls 10 545 {'alternate normal path': 1, 'binding body': 22, 'binding local': 22, 'callee': 2, 'column': 22, 'fields': 10, 'hit': 
+cp55s-destructure-svg SVG trials 40 {'control': 9, 'Explain': 10, 'Brief': 10, 'hidden': 3, 'role': 1, 'row': 3, 'column': 2, 'lane': 2}
+cp55s-joins-controls 8 426 {'binding body': 27, 'binding local': 27, 'column': 27, 'competing exit': 1, 'different aggregate arity': 2, 'different
+cp55s-joins-svg SVG trials 48 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 4, 'role': 2, 'row': 3, 'column': 2, 'lane': 3}
+cp55s-arguments-controls 8 344 {'MIR argument span': 8, 'arity': 8, 'callee': 19, 'different constructor': 1, 'different normal edge': 1, 'different t
+cp55s-arguments-svg SVG trials 44 {'control': 8, 'Explain': 13, 'Brief': 13, 'row': 2, 'hidden': 3, 'lane': 2, 'role': 1, 'column': 2}
+cp55s-replacements-controls 10 405 {'binding body': 17, 'binding local': 17, 'callee': 6, 'column': 17, 'different normal target': 1, 'different product 
+cp55s-replacements-svg SVG trials 64 {'control': 15, 'Explain': 16, 'Brief': 16, 'hidden': 6, 'row': 4, 'lane': 2, 'role': 2, 'column': 3}
+cp55s-branch-ends-controls 10 270 {'binding body': 10, 'binding local': 10, 'column': 10, 'different Boolean binding': 1, 'fields': 1, 'hit': 10, 'imagi
+cp55s-branch-ends-svg SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'role': 2, 'column': 3, 'lane': 5}
+cp55s-guards-controls 11 313 {'binding body': 15, 'binding local': 15, 'column': 15, 'fields': 8, 'guard_ref': 11, 'hit': 15, 'imaginary': 5, 'immu
+cp55s-guards-svg SVG trials 48 {'control': 11, 'Explain': 12, 'Brief': 12, 'row': 3, 'role': 2, 'column': 2, 'hidden': 2, 'lane': 4}
+cp55s-payloads-controls 11 414 {'ambiguous HIR call': 11, 'arity': 11, 'binding body': 11, 'binding local': 11, 'callee': 11, 'column': 11, 'copy_typ
+cp55s-payloads-svg SVG trials 58 {'control': 13, 'Explain': 14, 'Brief': 14, 'row': 4, 'hidden': 3, 'role': 3, 'column': 3, 'lane': 4}
+cp55s-elements-controls 12 427 {'aggregate': 12, 'arity': 12, 'binding body': 27, 'binding local': 27, 'callee': 16, 'column': 27, 'copy_type': 13, '
+cp55s-elements-svg SVG trials 63 {'control': 14, 'Explain': 17, 'Brief': 17, 'row': 3, 'role': 3, 'hidden': 3, 'lane': 3, 'column': 3}
+cp55s-nested-controls 13 429 {'arity': 13, 'call source': 13, 'callee': 26, 'code token': 13, 'column': 13, 'copy_type': 13, 'different MIR argumen
+cp55s-nested-svg SVG trials 54 {'control': 10, 'Explain': 14, 'Brief': 14, 'role': 2, 'hidden': 5, 'row': 3, 'column': 4, 'lane': 2}
+cp55s-variants-controls 14 705 {'binding body': 27, 'binding local': 27, 'column': 27, 'constant': 14, 'copy_type': 14, 'different HIR member': 1, 'd
+cp55s-variants-svg SVG trials 63 {'control': 14, 'Explain': 17, 'Brief': 17, 'row': 3, 'column': 2, 'hidden': 5, 'role': 3, 'lane': 2}
+cp55s-initializers-controls 9 418 {'binding body': 15, 'binding local': 15, 'column': 15, 'constant': 9, 'copy_type': 9, 'destination copy type': 9, 'dif
+cp55s-initializers-svg SVG trials 50 {'control': 10, 'Explain': 14, 'Brief': 14, 'column': 2, 'hidden': 3, 'row': 3, 'lane': 2, 'role': 2}
+cp55s-try-controls 14 719 {'binding body': 19, 'binding local': 19, 'callee': 19, 'column': 19, 'constant': 19, 'copy_type': 47, 'end': 19, 'end
+cp55s-try-svg SVG trials 71 {'control': 14, 'Explain': 21, 'Brief': 21, 'hidden': 4, 'row': 3, 'lane': 3, 'column': 3, 'role': 2}
+cp55s-exhaustion-controls 4 120 {'binding body': 4, 'binding local': 4, 'column': 4, 'different endpoint': 4, 'different loop extent': 4, 'hit': 4, 'im
+cp55s-exhaustion-svg SVG trials 28 {'control': 4, 'Explain': 8, 'Brief': 8, 'hidden': 3, 'row': 2, 'column': 1, 'role': 1, 'lane': 1}
+cp55s-consumed-controls 12 546 {'aggregate': 3, 'also_defines': 1, 'arrow label': 24, 'binding body': 12, 'binding local': 12, 'callable': 3, 'callee
+cp55s-consumed-svg SVG trials 67 {'control': 15, 'Explain': 18, 'Brief': 18, 'hidden': 5, 'role': 3, 'row': 3, 'lane': 3, 'column': 2}
+cp55s-iterators-controls 13 769 {'absent lowered arm': 2, 'activation elsewhere': 13, 'actual outer column': 1, 'auto_ref': 13, 'binding body': 29, 'b
+cp55s-iterators-svg SVG trials 73 {'control': 16, 'Explain': 17, 'Brief': 17, 'hidden': 5, 'row': 3, 'column': 5, 'role': 5, 'lane': 5}
+cp55s-possible-controls 12 329 {'NLL still live on successor': 12, 'always live': 1, 'always released': 1, 'another discriminant': 1, 'binding body':
+cp55s-possible-svg SVG trials 56 {'control': 12, 'Explain': 14, 'Brief': 14, 'row': 4, 'role': 2, 'column': 3, 'lane': 3, 'hidden': 4}
+cp55s-call-ends-controls 12 358 {'absent normal return': 12, 'aggregate': 8, 'binding body': 12, 'binding local': 12, 'callee': 20, 'column': 12, 'dif
+cp55s-call-ends-svg SVG trials 59 {'control': 12, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'lane': 3, 'role': 3, 'column': 4}
+cp55s-ref-inputs-controls 12 313 {'argument span': 12, 'auto_ref': 16, 'binding body': 12, 'binding local': 12, 'callee': 12, 'column': 12, 'copy_type'
+cp55s-ref-inputs-svg SVG trials 71 {'control': 22, 'Explain': 16, 'Brief': 16, 'hidden': 3, 'row': 4, 'role': 3, 'lane': 4, 'column': 3}
+cp55s-tuple-payloads-controls 10 394 {'aggregate': 24, 'binding body': 25, 'binding local': 25, 'column': 25, 'copy_type': 21, 'hit': 25, 'kind': 1, 'lane'
+cp55s-tuple-payloads-svg SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'row': 4, 'lane': 3, 'hidden': 4, 'column': 3, 'role': 3}
+cp55s-offers-controls 12 385 {'aggregate': 23, 'binding body': 16, 'binding local': 16, 'column': 16, 'copy_type': 32, 'hit': 16, 'lane': 16, 'line
+cp55s-offers-svg SVG trials 73 {'control': 16, 'Explain': 19, 'Brief': 19, 'hidden': 4, 'column': 4, 'lane': 3, 'role': 4, 'row': 4}
+cp55s-jumps-controls 11 370 {'binding body': 11, 'binding local': 11, 'column': 11, 'constant': 4, 'different declaration': 11, 'different destruc
+cp55s-jumps-svg SVG trials 56 {'control': 11, 'Explain': 15, 'Brief': 15, 'row': 3, 'lane': 3, 'hidden': 3, 'column': 3, 'role': 3}

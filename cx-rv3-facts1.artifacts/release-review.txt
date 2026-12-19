@@ -1,0 +1,35 @@
+1|14 16 17|1.0 3.9 8.1|The Article stores title in field 0. Formatting borrows it. main drops the enclosing Article at the final brace.
+2|1 2|1.3 1.4 2.2 3.2 4.2|The len reborrow has NLL region 4 at bb1[3..=4]. The true path returns x. Only the false path copies y. Explain locates the limit after either branch. Brief summarizes it before giving the else case.
+3|2 3 4|3.1.2 4.0.0 4.0.1|The non-Copy String moves into the closure and from its sole capture to the result. The borrowck drop instruction is conditional. release-probes shows the elaborated closure returns without another drop.
+4|4 5|1.4 1.5 1.6|The reference to a is reborrowed for Rc::clone. Loan 0 has region 2 at bb1[4..=6]. The later strong_count uses a new borrow.
+5|3 4 5|2.3 2.4 4.0 6.1|Discriminant 1 leads to the payload move for Some(s). The None print lies outside that arm.
+6|4 5 7|2.3 2.4 4.0 6.1|The Some binding moves the payload on the real successor of bb4. The empty None block belongs to the other arm.
+7|6 7 9|0.13 0.14 5.2|The assignment borrowing y is on the false edge. That code is skipped on the true branch.
+8|3 4 5 7|0.2 0.3 4.3|The zero edge bypasses the diverging body and moves s into the return slot. The grayed rows contain the drop and panic.
+9|6 7 8 10|4.2 4.3 7.5 7.6|The failed Some test takes the zero value in bb7 instead of breaking with first. The break belongs to the other path.
+10|18 19 20|9.1 9.2 10.0|The test of cur enters the while body only on Some. The loop exit skips the boxed-node operations.
+11|8 9|0.1 0.2 3.1 3.2|Discriminant 0 moves the tuple's String to _36, the None-arm tag, and then into _0. The inner match's tag has a different local.
+12|8 9 10|0.1 0.2 2.0|The None path goes directly to bb3. The boxed payload arm alone uses the real successor bb4.
+13|16 17 18|1.0 2.5 2.6 5.1|The update function receives a borrow of c. Its name remains in the original Config through its drop.
+14|4 8|8.4 8.5 13.7 14.0|The zero edge of stop constructs the continue String and passes the moved result to push. The earlier push belongs to the break leg.
+15|21 22|16.4 18.1 18.6 19.2 20.6|The temporary returned by pair loses field 0 before the length test. The true leg formats the binding that now holds it.
+16|14 22 23|7.3 27.6 28.3 31.1 31.4 31.5|The previous for loop has no break. The second iterator's Some payload becomes r, directly reborrowed for push. Loan 9 has region 32 at bb31[4..=5].
+17|4 6|1.5 1.6 2.1|The last direct read through text forms the reborrow for split_whitespace. IntoIterator then takes _5 by move.
+18|13 14 19 20|1.8 1.9 2.1 2.2|The outer else skips the whole inner test of c2. Only bb2 evaluates that test.
+19|6 7|4.5 4.6 4.7|Weak::clone receives the reborrow, distinct from the preceding clone. Loan 2 has region 7 at bb4[5..=7].
+20|27 29|1.2 1.3 2.2 2.3|Only the failed let-else match goes to bb2. It tests the Copy bool a through _6.
+21|3 6 10 13|4.4 9.4 10.4 16.2 16.4 18.2 19.0|The residual return and explicit Some return meet at bb18 and end storage of _3. The claim concerns scope, independent of whether lt needs a destructor on that iteration.
+22|8 10 13 14|1.7|The false edge goes to bb10 without executing the then-arm borrow. The gray span covers the then body on the else lane.
+23|2 3 4|5.6 6.3 9.1 9.2 10.4 18.1|Continue transfers its String via _14 to u. The residual constructs the early return without initializing u. Repeated references to the successful transfer describe one move.
+24|5 6 7 8|7.3 7.10 10.7|The two moves are of sibling fields inside i. A fresh probe after L7 accepts &o.z and rejects &o with E0382.
+25|3 4 5 6|5.0 11.7|The struct update moves p.b into q. The final drop is of _4, which is q.
+26|42 43 45 46|47.3 47.4 50.0 51.1|Discriminant 1 takes the Pair arm and moves the first field of the boxed payload. The other pattern bodies are outside this arm.
+27|7 12 13 14|1.2 16.9 16.10 22.3 23.3|The Vec is mutable. The last use of the slice component feeds format. rustc accepts a read, clear and move of v inserted right after that statement.
+28|21 22 23 24|4.7 5.1 5.2|Only the true result of the length comparison reaches bb6. The literal assignment is on the else side.
+29|14 15|2.0 4.3 10.4|The Pair receives b at construction. Its later use borrows that field. Dropping _6 ends the containing value.
+30|27 30|15.9 15.10 16.0|Loan 6 of right has region 39 at bb15[9..=10]. Removing mut from right gives E0596 at this push.
+31|29 30|16.5 17.2 18.6 20.4|Only the last condition's true edge enters the print. Loan 12 of o has region 25 from bb18[6] through the print at bb20[4].
+32|32 33 34 35|27.2 32.2 32.3|The outer false edge tests flag. When flag is true the later Pair construction is skipped.
+33|65 66 68|81.1 85.9 85.10 85.11 86.1 87.9|The test is of this inner iteration's j. The zero edge skips the return and goes on to borrow r for printing.
+34|36 37 40 41|11.4 12.4 13.0 14.1 14.3 15.1|The one-element arm and the remaining nonempty slice arm have different bindings. The latter produces both a head and a rest slice and skips the closure.
+35|9 10 11 12|12.5 12.6 13.1 16.0|The literal true edge initializes s2 with the first string. The alternative initializer is outside that branch.

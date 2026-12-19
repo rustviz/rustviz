@@ -1,0 +1,209 @@
+cp53-face 0 findings
+all 6160 figures 913241 reachable 1151733 observations 2840952 units 0 unread 0 flagged
+book 127 figures 3328 reachable 3507 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18672 reachable 22663 observations 56862 units 0 unread 0 flagged
+corpus 2407 figures 281453 reachable 343130 observations 845986 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607207 reachable 779113 observations 1921065 units 0 unread 0 flagged
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3501, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 300, 'deleted': 2, 'added': 2} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3501, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 290, 'deleted': 2, 'added': 2} delta words -41
+v54 2896 ok
+examples-v54 42 ok
+generated-v54 3222 ok
+v54 {'errors': 0, 'figures': 2896, 'records': 401602, 'word limit': 129}
+examples-v54 {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v54 {'errors': 0, 'figures': 3222, 'records': 849948, 'word limit': 33}
+book Counter({'files': 127, 'rendered': 127, 'any': 1, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'elements': 19, 'any': 12, 'paint': 7})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 110, 'elements': 61, 'paint': 13})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 0, 'paint': 0, 'elements': 0})
+Counter({('-', '', 'Drop'): 112, ('-', '', 'End'): 33, ('+', '', 'CopyBehavior'): 11, ('-', '', 'CheckedUse'): 8, ('-', '', 'CallerBoundary'): 5, ('-', '', 'Caption/Related'): 5, ('-', '', 'DirectLimit'): 4})
+all {'files': 6160, 'text': 1148511, 'brief': 1148511}
+v54 {'errors': 0, 'figures': 2896, 'records': 401602, 'word limit': 129}
+examples-v54 {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v54 {'errors': 0, 'figures': 3222, 'records': 849948, 'word limit': 33}
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354317 median 5 longest 25 over 25 0
+text sentences 1332412 median 7 longest 25 over 25 0
+Counter({'records': 1255129, 'end': 53496, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+Build killed 28
+Build valid 4
+Pointer killed 36
+Pointer valid 74
+UnnamedCall killed 28
+UnnamedCall valid 247
+Counter({('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('corpus', 'words'): 1109, ('combos', 'inputs'): 362, ('book', 'inputs'): 127, ('corpus', 'programs with differences'): 110, ('corpus', 'silenced'): 69, ('corpus', 'reach loss'): 69, ('examples', 'inputs'): 42, ('corpus', 'renumbered'): 17, ('corpus', 'removed generated mark'): 14, ('corpus', 'reached removal'): 14, ('combos', 'programs with differences'): 12, ('combos', 'silenced'): 11, ('combos', 'reach loss'): 11, ('combos', 'removed generated mark'): 7, ('combos', 'reached removal'): 7, ('combos', 'words'): 3, ('combos', 'renumbered'): 3, ('book', 'silenced'): 1, ('book', 'reach loss'): 1, ('book', 'programs with differences'): 1})
+Counter({('Internal unwind proof', 'Drop'): 112, ('Internal unwind proof', 'End'): 29, ('Copy property on existing operation', 'CopyBehavior'): 11, ('Internal unwind proof', 'CheckedUse'): 8, ('Internal unwind proof', 'CallerBoundary'): 5, ('Internal unwind proof', 'Caption/Related'): 5, ('Internal assertion reporter', 'End'): 4, ('Internal assertion reporter', 'DirectLimit'): 4}) Counter({'corpus': 110, 'combos': 12, 'book': 1})
+CP16 legacy gap keys {('corpus', 'stated'): 1974, ('corpus', 'missing'): 4864, ('corpus', 'C10'): 178, ('combos', 'missing'): 526, ('combos', 'stated'): 70, ('combos', 'C6'): 2, ('combos', 'C10'): 5, ('corpus', 'C6'): 5}
+book {'C8': 755, 'stated': 2191, 'C3': 57, 'C2': 110, 'C6': 1303, 'C4': 40, 'C10': 67, 'C9': 101, 'C1': 6118, 'C7': 132}
+open                 total  named    arg return    own    ref  other
+combos {'stated': 9322, 'C8': 4210, 'missing': 3060, 'C9': 765, 'C2': 460, 'C7': 1743, 'C6': 4217, 'C1': 2021, 'C3': 119, 'C10': 318, 'C4': 171}
+open                 total  named    arg return    own    ref  other
+Activation              16     12      0      0      0      1      3
+Assignment             911    224      0     96    356    164     71
+Borrow                 252    139      0      0     62     46      5
+CallResult             272     19      0     12    146     83     12
+CallerBoundary          34     34      0      0      0      0      0
+Copy                   121     84      0      0      9      3     25
+DropSite               140    106      0      0     34      0      0
+GuardView               10     10      0      0      0      0      0
+LoanEnd                250    159      0      0     72     12      7
+Move                   886    216      0      0    469    167     34
+ReferenceBranch         28     28      0      0      0      0      0
+ReferenceLastUse         7      7      0      0      0      0      0
+ReferentWrite            5      3      0      0      0      2      0
+Reservation             16     12      0      0      0      1      3
+RuntimeDrop             59     47      0      0     12      0      0
+ScopeEnd                53     53      0      0      0      0      0
+corpus {'C8': 50869, 'stated': 132588, 'C6': 81211, 'C4': 3073, 'C10': 4878, 'C2': 4948, 'missing': 26311, 'C9': 5884, 'C1': 191360, 'C7': 12165, 'C3': 2683, 'C5': 200}
+open                 total  named    arg return    own    ref  other
+Activation             214    184      0      0      1     16     13
+Assignment            6667   1967      0    574   1423   1693   1010
+Borrow                2402   1583     15      0    210    532     62
+CallResult            1974    187      0     80    691    729    287
+CallerBoundary         293    233     60      0      0      0      0
+Copy                  1376    756      7      0     94     78    441
+DropSite              1073    635     39      0    383     16      0
+GuardView               36     36      0      0      0      0      0
+LoanEnd               3435   2923      9      0    238    191     74
+Move                  6333   1506     17      0   2050   1958    802
+Parameter              142     13    129      0      0      0      0
+ReferenceBranch        219    219      0      0      0      0      0
+ReferenceLastUse       269    269      0      0      0      0      0
+ReferentWrite          227    160      0      0      0     67      0
+Reservation            214    184      0      0      1     16     13
+RuntimeDrop            641    487     36      0    118      0      0
+ScopeEnd               796    796      0      0      0      0      0
+{'figures': 2896, 'events': 553450, 'previous keys': 144031, 'previous links': 147101, 'same link': 146027, 'changed link': 1074, 'renumbered': 1369, 'surrounding text': 41, 'missing -> stated': 70}
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+book stated C6 2
+combos missing C6 22
+combos missing stated 134
+combos stated C6 8
+corpus missing C6 162
+corpus missing stated 1598
+corpus stated C6 66
+418 {'required': 1732, 'groups': 783, 'replays': 9011, 'words 0': 3108, 'words 1': 3080, 'line': 2972, 'hit': 2972, 'role': 2972, 'lane': 2972, 'owner': 1935, 'column': 1935, 'endpoints': 1029, 'symbols': 148, 'handle': 148, 'alternatives': 64} failures 0
+127 {'required': 2191, 'groups': 1538, 'replays': 12647, 'words 0': 2942, 'words 1': 2956, 'line': 2546, 'hit': 2546, 'role': 2546, 'lane': 2546, 'owner': 1996, 'column': 1996, 'alternatives': 5685, 'distinct carrier': 105, 'endpoints': 415, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+book/c4_06_nll_shared_then_mut 3 66 [[(66,), [(27, [0, 1], [0, 1])], 'borrow ends at exact NLL edge']]
+book/c13_10_iter_next 3 0 [[(0, 30), [(17, [0, 1], [0, 1])], 'receiver borrow activated as first method input']]
+book/c13_10_iter_next 3 27 [[(27, 28), [(17, [0, 1], [0, 1])], 'mutable receiver reserved for this method']]
+book/c13_10_iter_next 3 30 [[(0, 30), [(17, [0, 1], [0, 1])], 'receiver borrow activated as first method input']]
+book/c5_03_build_user_shorthand 7 2 [[(3, 2, 7), [(8, [0, 1], [0, 1]), (15, [0, 2], [0, 2])], 'transfer to selected return slot']]
+book/c5_03_build_user_shorthand 7 4 [[(5, 4, 8), [(7, [0, 1], [0, 1]), (12, [0, 2], [0, 2])], 'transfer to selected return slot']]
+book/c5_03_build_user_shorthand 7 6 [[(6,), [(8, [0, 1], [0, 1]), (15, [0, 2], [0, 2]), (7, [0, 1], [0, 1]), (12, [0, 2], [0, 2]), (10, [0, 1], [0, 1])], 'assembled caller result, all required slots']]
+book/c5_03_build_user_shorthand 7 7 [[(3, 2, 7), [(8, [0, 1], [0, 1]), (15, [0, 2], [0, 2])], 'transfer to selected return slot']]
+book/c5_03_build_user_shorthand 7 8 [[(5, 4, 8), [(7, [0, 1], [0, 1]), (12, [0, 2], [0, 2])], 'transfer to selected return slot']]
+book/c8_13_hashmap_moves_keys 4 7 [[(7, 6, 12), [(12, [0, 1], [0, 1]), (16, [0, 2], [0, 2])], 'move passed in call slot 2']]
+book/c8_13_hashmap_moves_keys 4 9 [[(9, 8, 13), [(13, [0, 1], [0, 1]), (19, [0, 2], [0, 2])], 'move passed in call slot 3']]
+book/c8_13_hashmap_moves_keys 4 13 [[(9, 8, 13), [(13, [0, 1], [0, 1]), (19, [0, 2], [0, 2])], 'move passed in call slot 3']]
+book/c4_03_move_inner_block 3 2 [[(2,), [(9, [0, 1], [0, 1]), (11, [0, 2], [0, 2])], 'transfer and source no longer usable']]
+book/c13_04_thread_spawn_move 5 1 [[(1, 2), [(5, [2, 1], [2, 1])], 'formatting borrow of capture']]
+book/c13_04_thread_spawn_move 5 36 [[(36,), [(5, [2, 1], [2, 1]), (5, [3, 1], [3, 1])], 'end of formatting borrow of capture']]
+book/c13_04_thread_spawn_move 5 43 [[(43, 46), [(5, [4, 1], [4, 1])], 'closure destructor with one owned capture']]
+book/c6_10_match_guard 3 18 [[(18, 16, 17), [(46, [0, 2], [0, 1])], 'guard reference restricts the scrutinee']]
+book/c13_06_iter_map_collect 3 30 [[(30, 31), [(18, [0, 1], [0, 2])], 'comparison of left macro argument']]
+book/c13_06_iter_map_collect 3 72 [[(39, 72, 152), [(18, [3, 1], [4, 1])], 'unique unnamed operand and destructor in comparison']]
+book/c13_06_iter_map_collect 3 152 [[(39, 72, 152), [(18, [3, 1], [4, 1])], 'unique unnamed operand and destructor in comparison']]
+ctor_scrutinee_807 11 40 [[(40, 46), [(70, [0, 2], [0, 2])], 'drop parts with flag']]
+ctor_scrutinee_807 15 25 [[(25, 32), [(91, [0, 1], [0, 1])], 'drop parts with flag']]
+iflet_tuple_pattern 3 161 [[(161, 274, 278), [(101, [0, 1], [0, 1])], 'drop parts with flag']]
+arm_join_boundaries_1966 12 61 [[(61, 72), [(590, [0, 2], [0, 2])], 'drop parts with flag']]
+{'observations': 24, 'word 0': 10, 'word 1': 10, 'region_exits': 1, 'successor': 2, 'store': 2, 'activate': 2, 'loan': 1, 'ordinal': 5, 'callsite': 1, 'application': 1, '1': 1, '0': 1, 'move_out': 2, 'wrong body': 1, 'callee removed 0': 2, 'callee removed 1': 2, '2': 1, 'argument': 1, 'copy_type': 1, 'drop_fields': 1, 'names': 3, 'body': 1, 'kind': 1, 'verified hidden cleanup site and destructor': 2, 'cleanup panic': 1, 'cleanup glue': 1, 'cleanup cleanup': 1, 'cleanup place': 1, 'cleanup targets': 1, 'glue': 1, 'place': 1, 'dispatch missing': 4, 'dispatch source': 4, 'dispatch place': 4, 'dispatch targets': 4, 'flag target': 4, 'flag identity': 4} rejected 86
+four indistinguishable uses explicitly withheld
+two scratch adjustments without overloaded Deref evidence no longer carved
+rv3_facts_review_1833 53 4 [[(5, 4, 7), [(607, [0, 2], [0, 2]), (963, [0, 3], [0, 3])], 'moved argument 1 of returned callable']]
+rv3_facts_review_1833 53 5 [[(5, 4, 7), [(607, [0, 2], [0, 2]), (963, [0, 3], [0, 3])], 'moved argument 1 of returned callable']]
+rv3_facts_review_1833 53 6 [[(6, 10), [(607, [0, 2], [0, 2]), (963, [0, 3], [0, 3])], 'all arguments reach this invocation']]
+rv3_facts_review_1833 53 7 [[(5, 4, 7), [(607, [0, 2], [0, 2]), (963, [0, 3], [0, 3])], 'moved argument 1 of returned callable']]
+rv3_facts_review_1833 53 10 [[(6, 10), [(607, [0, 2], [0, 2]), (963, [0, 3], [0, 3])], 'all arguments reach this invocation']]
+checked the argument and the tuple it builds
+{'positive': 11, 'words 0': 25, 'words 1': 25, 'ordinal': 7, 'callee': 1, 'lane': 16, 'line': 16, 'hit': 16, 'kind': 1, 'move_out': 3, 'op': 1, 'wrong slice label': 6, 'wrong length evidence': 6, 'imaginary': 1} negative trials 124
+checked the argument and the tuple it builds
+controls {'matched': 13, 'rejected slot 0': 13, 'rejected predicate 0': 13, 'rejected slot 1': 13, 'rejected predicate 1': 13, 'rejected hit': 13, 'rejected line': 13, 'rejected binding': 13, 'rejected invented lane': 13, 'rejected not replacement': 13, 'rejected successor': 13, 'rejected drop guard': 13, 'rejected cleanup': 13, 'rejected wrong pointer': 13, 'rejected operand': 13, 'rejected pointer definition': 2}
+{'observed': 2, 'successor': 4, 'ordinal': 3, 'kind': 2, 'store': 2, 'replace': 2, 'callee': 2, 'callable': 2, 'style 0': 8, 'style 1': 8, 'line': 3, 'hit': 3, 'lane': 3, 'copy_type': 1, 'place': 1}
+127 {'required': 2191, 'groups': 1538, 'replays': 12647, 'words 0': 2942, 'words 1': 2956, 'line': 2546, 'hit': 2546, 'role': 2546, 'lane': 2546, 'owner': 1996, 'column': 1996, 'alternatives': 5685, 'distinct carrier': 105, 'endpoints': 415, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+41 1860 {'header line': 41, 'header end': 41, 'header lane': 41, 'header column': 41, 'header hit': 41, 'header binding': 82, 'header handle': 41, 'header symbols': 41, 'header name 0': 41, 'header effect 0': 41, 'header name 1': 41, 'header effect 1': 41, 'x': 41, 'y': 41, 'header visible symbol': 41, 'declaration token': 41, 'declaration binding': 41, 'dot line': 41, 'dot end': 41, 'dot lane': 41, 'dot column': 41, 'dot hit': 41, 'dot binding': 82, 'dot handle': 41, 'dot symbols': 41, 'dot name 0': 41, 'dot effect 0': 41, 'dot name 1': 41, 'dot effect 1': 41, 'cx': 41, 'cy': 41, 'dot visible symbol': 41, 'hidden': 41, 'const': 41, 'mutability': 41, 'declared name': 41, 'nested': 41, 'expansion': 41, 'token span': 41, 'item span': 41, 'declaration row': 41, 'place type': 41, 'callee': 5, 'normal continuation': 5, 'constant': 24, 'literal span': 10, 'field count': 10, 'same name, different owner': 2}
+9 111 {'binding body': 9, 'binding local': 9, 'callee': 1, 'column': 9, 'copy_type': 1, 'endpoint': 2, 'hit': 10, 'kind': 2, 'lane': 10, 'line': 10, 'loan': 1, 'move_out': 3, 'ordinal': 6, 'place': 1, 'successor': 1, 'wording 0': 18, 'wording 1': 18}
+3 50 {'ambiguous token': 6, 'binding body': 3, 'binding local': 3, 'column': 3, 'different declaration': 6, 'endpoint': 5, 'hit': 6, 'lane': 6, 'line': 6, 'lost declaration link': 3, 'lost use link': 3}
+6 80 {'binding body': 6, 'binding local': 6, 'column': 6, 'copy_type': 1, 'endpoint': 4, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 8, 'kind': 3, 'lane': 8, 'line': 8, 'move_out': 3, 'op': 3, 'place': 6, 'wording 0': 8, 'wording 1': 8}
+8 99 {'adjacent caller': 1, 'adjacent temporary': 1, 'adjacent words': 1, 'at': 1, 'callee': 1, 'early NLL exit': 1, 'early activation': 1, 'endpoint': 8, 'hit': 8, 'imaginary': 2, 'iterator method identity': 1, 'kind': 2, 'lane': 8, 'line': 8, 'loan': 2, 'method': 1, 'move_out': 1, 'op': 1, 'ordinal': 4, 'place': 4, 'receiver span': 1, 'store': 1, 'successor': 5, 'type': 1, 'wording 0': 17, 'wording 1': 17}
+3 61 {'argument name': 1, 'argument position': 1, 'caller': 1, 'constant tuple fields': 1, 'copy_type': 3, 'different field': 1, 'endpoint': 2, 'extent': 1, 'hit': 3, 'lane': 3, 'lang item': 1, 'line': 3, 'move_out': 6, 'ordinal': 5, 'place': 1, 'successor': 1, 'swapped hit': 1, 'swapped words': 1, 'token': 1, 'type': 3, 'variant': 1, 'wording 0': 10, 'wording 1': 10}
+2 39 {'IteratorNext': 1, 'endpoint': 2, 'hit': 2, 'imaginary': 2, 'inner method': 1, 'lane': 2, 'line': 2, 'loan': 2, 'move_out': 1, 'op': 2, 'ordinal': 3, 'outer method': 1, 'place': 1, 'result slot': 1, 'successor': 2, 'wording 0': 7, 'wording 1': 7}
+3 44 {'body': 1, 'bool': 1, 'column': 1, 'constant': 1, 'different Boolean constant': 1, 'different right side': 1, 'endpoint': 1, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 3, 'imaginary': 1, 'kind': 2, 'lane': 3, 'line': 3, 'local': 1, 'not an operator': 1, 'op': 2, 'ordinal': 3, 'place': 1, 'store': 1, 'successor': 2, 'wording 0': 6, 'wording 1': 6}
+6 80 {'arity': 1, 'binding body': 5, 'binding local': 5, 'call identity': 1, 'column': 5, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 5, 'imaginary': 3, 'input': 3, 'kind': 1, 'lane': 5, 'line': 5, 'loan': 2, 'move_out': 2, 'op': 2, 'ordinal': 4, 'other argument': 1, 'place': 1, 'store': 2, 'successor': 4, 'type': 3, 'wording 0': 9, 'wording 1': 9}
+10 140 {'aggregate': 5, 'binding body': 3, 'binding local': 3, 'callee': 1, 'column': 3, 'endpoint': 3, 'glyph handle': 1, 'glyph hit': 1, 'glyph line': 1, 'glyph words': 1, 'hit': 15, 'lane': 15, 'line': 15, 'move_out': 8, 'ordinal': 9, 'overload': 1, 'place': 1, 'return glyph column': 1, 'return glyph handle': 1, 'return glyph symbols': 1, 'reverse arrow positions': 1, 'reverse field text': 1, 'successor': 1, 'type': 2, 'wording 0': 22, 'wording 1': 22, 'wrong end': 1, 'wrong operand': 1}
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+cp53r-issuance-controls ambiguous at lender branch_holder_lenders_1404 9 [490, 491, 494, 495]
+cp53r-issuance-svg SVG trials 34 {'control': 9, 'Explain': 10, 'Brief': 10, 'column': 1, 'role': 1, 'hidden': 1, 'lane': 1, 'row': 1}
+cp53r-phases-controls 8 291 {'absent HIR argument': 8, 'ambiguous HIR call': 8, 'auto_ref': 8, 'binding body': 8, 'binding local': 8, 'callee': 8, 
+cp53r-phases-svg SVG trials 35 {'control': 8, 'Explain': 11, 'Brief': 11, 'row': 1, 'column': 1, 'role': 1, 'lane': 1, 'hidden': 1}
+cp53r-shared-controls 6 126 {'also_defines': 2, 'another normal edge': 1, 'auto_ref': 1, 'binding body': 6, 'binding local': 6, 'callee': 2, 'colum
+cp53r-shared-svg SVG trials 31 {'control': 6, 'Explain': 10, 'Brief': 10, 'hidden': 1, 'lane': 1, 'column': 1, 'role': 1, 'row': 1}
+cp53r-address-controls 7 182 {'MIR argument span': 7, 'auto_ref': 7, 'binding body': 2, 'binding local': 2, 'callee': 7, 'column': 2, 'copy_type': 7
+cp53r-address-svg SVG trials 25 {'control': 6, 'Explain': 7, 'Brief': 7, 'hidden': 1, 'lane': 1, 'role': 1, 'row': 1, 'column': 1}
+cp53r-patterns-controls 8 376 {'alternative exit': 8, 'arity': 8, 'binding body': 18, 'binding local': 18, 'column': 18, 'constructor': 3, 'copy_type
+cp53r-patterns-svg SVG trials 30 {'control': 8, 'Explain': 8, 'Brief': 8, 'hidden': 2, 'row': 1, 'lane': 1, 'role': 1, 'column': 1}
+cp53r-exits-controls 8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'c
+cp53r-exits-svg SVG trials 32 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 1, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1}
+cp53r-captured-controls 9 391 {'activation': 5, 'another closure': 9, 'arity': 9, 'auto_ref': 9, 'binding body': 9, 'binding local': 9, 'callee': 9, 
+cp53r-captured-svg SVG trials 31 {'control': 8, 'Explain': 9, 'Brief': 9, 'hidden': 1, 'lane': 1, 'row': 1, 'role': 1, 'column': 1}
+cp53r-index-controls 11 380 {'arity': 11, 'auto_ref': 11, 'binding body': 2, 'binding local': 2, 'callee': 11, 'column': 13, 'copy_type': 2, 'endp
+cp53r-index-svg SVG trials 38 {'control': 9, 'Explain': 9, 'Brief': 9, 'hidden': 3, 'column': 2, 'role': 2, 'lane': 2, 'row': 2}
+cp53r-deref-controls 12 439 {'arity': 12, 'auto_ref': 15, 'binding body': 3, 'binding local': 3, 'callee': 21, 'column': 15, 'copy_type': 12, 'end
+cp53r-deref-svg SVG trials 42 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 2, 'row': 2, 'lane': 2, 'column': 1, 'role': 1}
+cp53r-destructure-controls 10 545 {'alternate normal path': 1, 'binding body': 22, 'binding local': 22, 'callee': 2, 'column': 22, 'fields': 10, 'hit': 
+cp53r-destructure-svg SVG trials 40 {'control': 9, 'Explain': 10, 'Brief': 10, 'hidden': 3, 'role': 1, 'row': 3, 'column': 2, 'lane': 2}
+cp53r-joins-controls 8 426 {'binding body': 27, 'binding local': 27, 'column': 27, 'competing exit': 1, 'different aggregate arity': 2, 'different
+cp53r-joins-svg SVG trials 48 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 4, 'role': 2, 'row': 3, 'column': 2, 'lane': 3}
+cp53r-arguments-controls 8 344 {'MIR argument span': 8, 'arity': 8, 'callee': 19, 'different constructor': 1, 'different normal edge': 1, 'different t
+cp53r-arguments-svg SVG trials 44 {'control': 8, 'Explain': 13, 'Brief': 13, 'row': 2, 'hidden': 3, 'lane': 2, 'role': 1, 'column': 2}
+cp53r-replacements-controls 10 405 {'binding body': 17, 'binding local': 17, 'callee': 6, 'column': 17, 'different normal target': 1, 'different product 
+cp53r-replacements-svg SVG trials 64 {'control': 15, 'Explain': 16, 'Brief': 16, 'hidden': 6, 'row': 4, 'lane': 2, 'role': 2, 'column': 3}
+cp53r-branch-ends-controls 10 270 {'binding body': 10, 'binding local': 10, 'column': 10, 'different Boolean binding': 1, 'fields': 1, 'hit': 10, 'imagi
+cp53r-branch-ends-svg SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'role': 2, 'column': 3, 'lane': 5}
+cp53r-guards-controls 11 313 {'binding body': 15, 'binding local': 15, 'column': 15, 'fields': 8, 'guard_ref': 11, 'hit': 15, 'imaginary': 5, 'immu
+cp53r-guards-svg SVG trials 48 {'control': 11, 'Explain': 12, 'Brief': 12, 'row': 3, 'role': 2, 'column': 2, 'hidden': 2, 'lane': 4}
+cp53r-payloads-controls 11 414 {'ambiguous HIR call': 11, 'arity': 11, 'binding body': 11, 'binding local': 11, 'callee': 11, 'column': 11, 'copy_typ
+cp53r-payloads-svg SVG trials 58 {'control': 13, 'Explain': 14, 'Brief': 14, 'row': 4, 'hidden': 3, 'role': 3, 'column': 3, 'lane': 4}
+cp53r-elements-controls 12 427 {'aggregate': 12, 'arity': 12, 'binding body': 27, 'binding local': 27, 'callee': 16, 'column': 27, 'copy_type': 13, '
+cp53r-elements-svg SVG trials 63 {'control': 14, 'Explain': 17, 'Brief': 17, 'row': 3, 'role': 3, 'hidden': 3, 'lane': 3, 'column': 3}
+Before a18 Counter({'assertion described as written branch': 6, 'conditional move after assertion': 2, 'assertion diverging alternative': 2})
+Before a20 Counter({'cleanup-only narration': 4})
+Before a21 Counter({'cleanup-only narration': 2})
+Before a22 Counter({'conditional move after assertion': 2, 'assertion diverging alternative': 2})
+Counter({'original': 4, ('conditional move after assertion', 0): 2, ('conditional move after assertion', 1): 2, ('cleanup-only narration', 0): 2, ('cleanup-only narration', 1): 2, ('assertion described as written branch', 0): 1, ('assertion described as written branch', 1): 1, ('assertion diverging alternative', 0): 1, ('assertion diverging alternative', 1): 1, 'withheld failure_macro': 1, 'withheld panic_target': 1, 'withheld checked_targets': 1})
+Book normal drop retained, cleanup pair withheld, 2 cleanup mutations rejected
+clippy 0
+    Checking rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.11s
+units 0
+test render_ctx_tests::multi_crate_in_process_renders_match_separate_processes ... ok
+
+test result: ok. 396 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 13.81s
+
+pins 0
+test whole_moves_carry_copy_fields_without_copying_the_field ... ok
+
+test result: ok. 600 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.49s
+
+budget 0
+test long_programs_render_within_budget ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.61s
+
+pins53-r-base-root
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 594 filtered out; finished in 0.77s
+pins53-r-v53-root
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 594 filtered out; finished in 0.75s
+pins53-r-v54-root
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 594 filtered out; finished in 0.72s
+CPU accounting probe: 0.176 CPU s, 0.677 wall s
+render budget (linux, default): cr_p27_big (186 lines): 13.48 CPU s (13.87 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.12 CPU s (1.24 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.35 CPU s (15.54 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.16 CPU s (1.28 wall s) (budget 6.0 CPU s)

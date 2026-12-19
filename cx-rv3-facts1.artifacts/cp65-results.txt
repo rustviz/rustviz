@@ -1,0 +1,355 @@
+CP65 • v65b install
+8358edafefbd559a61c65f457509b04d612cd8a6eea4e8c4126bee48fad32d94  gate64published/work.patch
+f500b20fc44dfc19416d76e131299e5c20a70cc366a94d702d4a57f45906de70  gate65published/work.patch
+fb11df011d052bc7dc1d6a38a152ba51bbfe9a6794f66298534990e3bb522bcd  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v65b-root/bin/cargo-rv-plugin
+170a6c2e6d5d9fc556cd480b741a160f7535cf8b64b4b5ab8477def0db8c091b  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v65b-root/bin/rv-plugin-driver
+eb1f1614b01a03eba55fd95682d0b0b6bcc63b99b0703e0e7ed1d3c03a191fac  v65b-final.sha
+e2a026023b87b4ab8017d86a84450d32d18f40d1183345a686013aa6eb192d04  cp65-reading.sha
+---
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --workspace --locked --no-run --no-fail-fast 
+
+compile exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.70s
+---
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+
+clippy exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.25s
+---
+cargo test --locked -p rustviz-plugin --lib 
+
+units exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.78s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.95s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.94s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.92s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 5.73s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 19.21s
+---
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+
+pins exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.63s
+test result: ok. 752 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 154.41s
+---
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+
+budget exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+render budget (linux, default): cr_p27_big (186 lines): 13.12 CPU s (13.39 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.10 CPU s (1.25 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 13.60 CPU s (13.80 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.17 CPU s (1.23 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.35s
+1656
+p65b-d259.log:test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 735 filtered out; finished in 9.38s
+p65b-base-root.log:test result: FAILED. 0 passed; 17 failed; 0 ignored; 0 measured; 735 filtered out; finished in 2.91s
+p65b-v64b-root.log:test result: FAILED. 0 passed; 17 failed; 0 ignored; 0 measured; 735 filtered out; finished in 2.84s
+p65b-v65a-root.log:test result: FAILED. 14 passed; 3 failed; 0 ignored; 0 measured; 735 filtered out; finished in 2.99s
+--- phase65-mir-run
+43 /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/phase65-mir/sources
+--- cp65b-paint.log
+book Counter({'elements': 156, 'files': 127, 'rendered': 127, 'any': 113, 'paint': 113})
+combos Counter({'files': 362, 'rendered': 362, 'elements': 275, 'any': 170, 'paint': 170})
+corpus Counter({'elements': 6130, 'files': 2407, 'rendered': 2407, 'any': 1937, 'paint': 1936})
+focused Counter({'elements': 61, 'files': 42, 'rendered': 42, 'any': 32, 'paint': 32})
+generated Counter({'elements': 17226, 'files': 3222, 'rendered': 3222, 'any': 3134, 'paint': 3134})
+--- cp65b-delta.log
+book Counter({'same fact': 3868, 'same original occurrence and attachment': 3868, 'paired targets': 3508, 'order': 298, 'reached words': 298, 'insertion plans': 156, 'files': 127, 'files changed': 113})
+combos Counter({'same fact': 25211, 'same original occurrence and attachment': 25211, 'paired targets': 22685, 'order': 518, 'reached words': 518, 'files': 362, 'insertion plans': 275, 'files changed': 168})
+corpus Counter({'same original occurrence and attachment': 372406, 'same fact': 372399, 'paired targets': 343095, 'reached words': 11960, 'order': 11932, 'insertion plans': 6130, 'files': 2407, 'files changed': 1925, 'wording': 28, 'proof wording': 27, 'typed parcel': 6, 'cross-binding hit restored to original': 2, 'standalone heading': 1, 'related heading': 1})
+examples Counter({'same fact': 3579, 'same original occurrence and attachment': 3579, 'paired targets': 3320, 'order': 122, 'reached words': 122, 'insertion plans': 61, 'files': 42, 'files changed': 32})
+generated Counter({'same fact': 849983, 'same original occurrence and attachment': 849983, 'paired targets': 779300, 'reached words': 34083, 'order': 34080, 'insertion plans': 17226, 'files': 3222, 'files changed': 3132, 'hidden duplicate across rows removed': 31, 'proof wording': 3, 'wording': 3})
+--- cp65b-off64b.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'identical_unsupported': 2, 'any': 0, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 0, 'paint': 0, 'elements': 0})
+--- v65b-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 308, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 297, 'deleted': 2, 'added': 3} delta words -41
+--- v65b-off-diff.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'elements': 563, 'any': 2, 'paint': 2, 'identical_unsupported': 2})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+--- v65b-probes.log
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+box_payload_whole_move_898 bb18 switchInt(copy ((*_29).1: i32)) -> [0: bb20, otherwise: bb19]
+box_payload_whole_move_898 bb19 falseEdge -> [real: bb22, imaginary: bb21]
+box_payload_whole_move_898 bb20 falseEdge -> [real: bb23, imaginary: bb19]
+box_payload_whole_move_898 bb22 _48 = &(*_29);
+box_payload_whole_move_898 bb22 switchInt(move _49) -> [0: bb29, otherwise: bb28]
+box_payload_whole_move_898 bb28 _47 = move (*_29);
+box_payload_whole_move_898 bb29 goto -> bb21;
+box_payload_whole_move_898 borrow x710 -> x760 merged. One bb28[6] move instead of two copies of its token. Explanation parts retained.
+box_payload_whole_move_898 indexed timeline elements 597 596 other changed site attributes {'data-rv-to-site': 260, 'data-rv-site': 177, 'data-rv-from-site': 300}
+match_guard_let_chain bb9 switchInt(copy _7) -> [0: bb11, otherwise: bb10]
+match_guard_let_chain bb10 falseEdge -> [real: bb13, imaginary: bb12]
+match_guard_let_chain bb11 falseEdge -> [real: bb14, imaginary: bb10]
+match_guard_let_chain bb13 _18 = &_2;
+match_guard_let_chain bb13 ::deref(move _18) -> [return: bb17
+match_guard_let_chain bb17 ::last(move _16) -> [return: bb18
+match_guard_let_chain bb18 _19 = discriminant(_15);
+match_guard_let_chain bb18 switchInt(move _19) -> [1: bb19, otherwise: bb24]
+match_guard_let_chain bb19 falseEdge -> [real: bb20, imaginary: bb24]
+match_guard_let_chain bb20 _22 = &_1;
+match_guard_let_chain bb20 _21 = &(*_22);
+match_guard_let_chain bb20 check(move _21) -> [return: bb21
+match_guard_let_chain both dots/calls right 50px. Verified arrow path change. M 245.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275 M 295.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275
+match_guard_let_chain indexed timeline elements 154 154 other changed site attributes {'data-rv-from-site': 82, 'data-rv-to-site': 79, 'data-rv-site': 44}
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]} ['box_payload_whole_move_898.rs', 'match_guard_let_chain.rs']
+--- v65b-limits.stats
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354262 median 5 longest 25 over 25 0
+text sentences 1332342 median 7 longest 25 over 25 0
+--- v65b-centres-audit
+v65b {'files': 6160, 'shared': 37086, 'distinct': 48, 'borrowed': 3189} distinct with copied words 0
+--- v65b-centres-review.log
+{'files': 6160, 'dots': 222181, 'full equality': 1230, 'contiguity alert': 1228, 'previously contained': 2}
+--- v65b-interleave-faults.log
+original arm_one_line_borrow_return_710.rs complete readings rejected 0
+text-missing-call arm_one_line_borrow_return_710.rs complete readings rejected 1
+text-missing-dot arm_one_line_borrow_return_710.rs complete readings rejected 1
+text-reverse arm_one_line_borrow_return_710.rs complete readings rejected 1
+text-change arm_one_line_borrow_return_710.rs complete readings rejected 1
+brief-missing-call arm_one_line_borrow_return_710.rs complete readings rejected 1
+brief-missing-dot arm_one_line_borrow_return_710.rs complete readings rejected 1
+brief-reverse arm_one_line_borrow_return_710.rs complete readings rejected 1
+brief-change arm_one_line_borrow_return_710.rs complete readings rejected 1
+--- v65b-occurrences.log
+Counter({'distinct occurrences': 32, 'reserve then overwrite then activation': 1})
+--- v65b-recheck-nll.log
+15 33 Counter({'indexed NLL': 17, 'region only': 15, 'write kill, region continues': 1})
+--- b80b-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+corpus missing stated 2
+--- b80b-changes.log
+{'figures': 2896, 'events': 553450, 'previous keys': 157250, 'previous links': 161358, 'same link': 141254, 'changed link': 20104, 'surrounding text': 208, 'missing -> stated': 2, 'renumbered': 22}
+--- b80b-loop.log
+{'changed sentence position': 20079, 'same claim, context changed': 208, 'previous loop named': 25}
+--- b80j-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 65
+corpus missing stated 471
+corpus stated missing 12
+--- b80j-signed.log
+Expected 536 gains 12 withdrawals 548 rows
+Signed rows unobserved 0 additional 0
+Begin frozen comparison
+Inventory {'files': 2896, 'events': 553450} retained {'keys': 157240, 'links': 161348} additions {'corpus': 471, 'combos': 65} withdrawals {('corpus', 'LoanEnd'): 6, ('corpus', 'ScopeEnd'): 2, ('corpus', 'Borrow'): 4}
+New receipts differing from worker CP64 version 43 [('edition2024/ctor_let_chain_949.rs', 3, 3), ('edition2024/ctor_let_chain_949.rs', 4, 3), ('edition2024/else_if_ended_borrow_join_1326.rs', 7, 18), ('edition2024/let_chain_use_before_end_1424.rs', 3, 43), ('edition2024/let_chain_use_before_end_1424.rs', 4, 57), ('edition2024/let_chain_use_before_end_1424.rs', 5, 45), ('edition2024/let_chain_use_before_end_1424.rs', 6, 50), ('edition2024/let_chain_use_before_end_1424.rs', 7, 57)]
+--- b80j-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 157252, 'previous links': 161360, 'same link': 161348, 'missing -> stated': 536, 'stated -> missing': 12, 'changed link': 12}
+--- b80c-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 65
+corpus missing stated 471
+corpus stated missing 12
+--- b80c-signed.log
+Expected 536 gains 12 withdrawals 548 rows
+Signed rows unobserved 0 additional 0
+Begin frozen comparison
+Inventory {'files': 2896, 'events': 553450} retained {'keys': 157238, 'links': 161346} additions {'corpus': 471, 'combos': 65} withdrawals {('corpus', 'LoanEnd'): 6, ('corpus', 'ScopeEnd'): 2, ('corpus', 'Borrow'): 4}
+New receipts differing from worker CP64 version 0 []
+--- b80c-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 157250, 'previous links': 161358, 'same link': 161346, 'missing -> stated': 536, 'stated -> missing': 12, 'changed link': 12}
+--- b80j-replays
+164 {'required': 536, 'groups': 265, 'replays': 3902, 'words 0': 1573, 'words 1': 1570, 'line': 1180, 'hit': 1180, 'role': 1180, 'lane': 1180, 'owner': 932, 'column': 932, 'endpoints': 192, 'symbols': 38, 'handle': 34} failures 0
+--- b80j-cross.log
+{'figures': 2896, 'events': 553450, 'previous keys': 157774, 'previous links': 161882, 'same link': 141735, 'changed link': 20147, 'surrounding text': 219, 'missing -> stated': 2, 'renumbered': 22}
+--- b80j-loop.log
+{'changed sentence position': 20122, 'same claim, context changed': 219, 'previous loop named': 25}
+--- b80j.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 279,
+    "figures": 362,
+    "missing": 2010,
+    "stated": 10372,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1484,
+    "figures": 2407,
+    "missing": 13680,
+    "stated": 145213,
+    "total": 516170
+  }
+}
+--- b80j-audit
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 169, 'stated': 10372, 'links': 10593, 'different row': 696, 'related binding': 1087, 'no local': 312, 'same citation and kind': 1275, 'claims': 6487, 'sentence positions': 14784, 'missing to stated': 65, 'outer column': 90}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18875, 'stated': 145213, 'links': 149056, 'different row': 9936, 'no local': 2401, 'related binding': 9656, 'claims': 98588, 'sentence positions': 218760, 'same citation and kind': 13595, 'outer column': 912, 'missing to stated': 471, 'stated to missing': 12}
+--- cp65j-face.counts
+cp65j-face 0 findings
+all 6160 figures 913449 reachable 1151908 observations 2839938 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56842 units 0 unread 0 flagged
+corpus 2407 figures 281420 reachable 343095 observations 845176 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7910 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779300 observations 1920879 units 0 unread 0 flagged
+--- nll65-log
+selected 5377 digests 5357
+read 250
+read 500
+read 750
+read 1000
+read 1250
+read 1500
+read 1750
+read 2000
+read 2250
+read 2500
+read 2750
+read 3000
+read 3250
+read 3500
+read 3750
+read 4000
+read 4250
+read 4500
+read 4750
+read 5000
+read 5250
+done 5357 failed 0
+--- nll65-verified.log
+5369 23735 Counter({'indexed NLL': 20966, 'region only': 2766, 'write kill, region continues': 3})
+--- v65b-relay66-check.log
+{('corpus', (True, True)): 5, ('generated', (True, True)): 68, ('generated', (False, False)): 8} 78
+--- v65b2-result66-flags.log
+Counter({'joined targets': 377162, 'bound targets': 332923, 'pointer targets': 294499, 'inputs': 6160, 'candidates': 3478, 'with candidates': 1313, 'figures': 1313, 'input before result': 228, 'flags': 146, '!result before input': 146, 'with flags': 70})
+--- v65b-interval-negative.log
+compiler and placement replays 161 {('loop', 'control'): 5, ('loop', 'earlier extent'): 5, ('loop', 'iterator'): 5, ('loop', 'later extent'): 5, ('loop', 'next'): 5, ('loop', 'operand'): 5, ('loop', 'role'): 5, ('loop', 'row'): 5, ('loop', 'source'): 5, ('loop', 'two earlier iterators'): 1, ('ordinary', 'bad end 0'): 4, ('ordinary', 'bad end 1'): 4, ('ordinary', 'bad start 0'): 4, ('ordinary', 'bad start 1'): 4, ('ordinary', 'binding'): 4, ('ordinary', 'control'): 4, ('ordinary', 'duplicate'): 4, ('ordinary', 'hidden'): 4, ('ordinary', 'imaginary'): 4, ('ordinary', 'lane'): 4, ('ordinary', 'line'): 4, ('ordinary', 'path 0'): 4, ('ordinary', 'path 1'): 4, ('ordinary', 'repeat'): 4, ('ordinary', 'role'): 4, ('ordinary', 'wrong assignment'): 4, ('ordinary', 'wrong edge'): 4, ('ordinary', 'wrong issue'): 4, ('ordinary', 'wrong key'): 4, ('ordinary', 'wrong place'): 4, ('type', 'control'): 5, ('type', 'identity'): 5, ('type', 'input'): 5, ('type', 'operation'): 5, ('type', 'role'): 5, ('type', 'row'): 5, ('type', 'type'): 5}
+--- v65b-interval-svg
+Chromium 65 {('previous iterator not identified', 'control'): 1, ('previous iterator not identified', 'mutant'): 6, ('release before ordinary borrow', 'control'): 4, ('release before ordinary borrow', 'mutant'): 24, ('trait object conversion or lifetime', 'control'): 3, ('trait object conversion or lifetime', 'mutant'): 27}
+--- v65b-centres-old.log
+{"other":{"figures":2407,"dots":78689,"missed":157},"book":{"figures":127,"dots":1150,"missed":2},"combos":{"figures":362,"dots":5223,"missed":15},"focused":{"figures":42,"dots":662,"missed":3},"generated":{"figures":3222,"dots":136457,"missed":1051}}
+--- v65b-centres-final.log
+{"other":{"figures":2407,"dots":78689,"missed":0,"insertions":159},"book":{"figures":127,"dots":1150,"missed":0,"insertions":2},"combos":{"figures":362,"dots":5223,"missed":0,"insertions":15},"focused":{"figures":42,"dots":662,"missed":0,"insertions":3},"generated":{"figures":3222,"dots":136457,"missed":0,"insertions":1051}}
+--- cp65j-ctls
+files 320 failed 2
+--- cp65j-link
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+--- cp65j-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+--- cp65retrial-ctls
+files 2 failed 0
+--- cp65j-redone/address-controls.log
+7 182 {'MIR argument span': 7, 'auto_ref': 7, 'binding body': 2, 'binding local': 2, 'callee': 7, 'column': 2, 'copy_type': 7, 'endpoint': 1, 'equivalent carriers 0': 2, 'equivalent carriers 1': 2, 'formal mutability': 1, 'formal name': 1, 'formal type': 1, 'hit': 2, 'issue point': 7, 'kind': 7, 'lane': 2, 'line': 2, 'loan destination': 7, 'loan source': 7, 'missing HIR call': 7, 'missing HIR use': 7, 'missing argument': 7, 'move_out': 7, 'no explicit address': 7, 'not a temporary': 7, 'op': 14, 'ordinal': 8, 'other argument exits early': 1, 'place': 7, 'region misses call': 1, 'role': 1, 'store': 7, 'type': 7, 'wording 0': 9, 'wording 1': 9}
+--- cp65j-redone/counted-controls.log
+3 44 {'binding body': 3, 'binding local': 3, 'column': 3, 'hit': 3, 'imaginary': 1, 'lane': 3, 'line': 3, 'loan': 2, 'one sentence fewer': 5, 'one style one end fewer': 6, 'role': 1, 'successor': 3, 'wording 0': 4, 'wording 1': 4}
+rustviz-lib/src/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+playground/frontend/public/ex-assets/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+mdbook-rustviz/test-book/mdbook_plugin/helpers.js
+78 paired formatting cases passed
+184 paired start and end cases passed
+76 shared call order cases passed
+Both closing drops, both styles, four headers and the new parameter line passed
+78 paired Brief cases passed
+    "ordered borrow and release": 332,
+    "ordered borrow and release": 292,
+    "ordered borrow and release": 11758,
+    "previous iterator identified": 102,
+    "trait object lifetime": 4,
+    "trait object unsizing": 20,
+    "ordered borrow and release": 114,
+    "ordered borrow and release": 27332,
+    "previous iterator identified": 6,
+Counter({'total': 553450, 'sentence positions': 236787, 'links': 161884, 'stated': 157776, 'claims': 106624, 'quoted macro name': 19579, 'missing': 15690, 'same citation and kind': 15003, 'related binding': 10872, 'different row': 10747, 'figures': 2896, 'no local': 2749, 'outer column': 1016, 'missing to stated': 536, 'refused': 218, 'stated to missing': 12})
+Counter({('timeline_panel', 'data-rv-before', True): 23848})
+39828
+('book', 'order') 113
+('combos', 'order') 168
+('corpus', 'cross-binding hit restored to original') 1
+('corpus', 'order') 1924
+('corpus', 'proof wording') 10
+('corpus', 'related heading') 1
+('corpus', 'standalone heading') 1
+('corpus', 'typed parcel') 4
+('corpus', 'wording') 10
+('examples', 'order') 32
+('generated', 'hidden duplicate across rows removed') 31
+('generated', 'order') 3132
+('generated', 'proof wording') 1
+('generated', 'wording') 1
+       0 b80b.err
+       0 b80j.err
+       0 b80c.err
+      12 b80c-claimdiff.jsonl
+      12 b80j-claimdiff.jsonl
+       0 v65b-face.jsonl
+       0 v65b-face.unread
+   47052 cp65b-delta.jsonl
+     321 cp65j-ctls
+       0 v65b-att.jsonl
+       0 v65b-words
+       0 v65b-limits
+   47397 total

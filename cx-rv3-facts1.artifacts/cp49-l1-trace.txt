@@ -1,0 +1,97 @@
+branch_holder_lenders_1404.rs 9
+E 490 bb75[1] Borrow {'local': 134, 'projection': []} {'local': 138, 'projection': []} 21 &mut p1 [('bool', True, 74, 75, None)]
+M 832 p1@L57:dot:mutable_lend [2423, 2293] ['On this path, the mutable borrow of p1 starts here (requires mut on p1).', 'On this path, p1 borrowed (mutable, requires mut on p1).']
+P Borrow Point(At(bb75[1])) bb74[4] -> bb75[0] On this path, the mutable borrow of p1 starts here (requires mut on p1).
+M 843 pm@L57:dot:acquire [2663, 2293] ['On this path, pm now holds the Some variant with 1 field. On this path, pm now holds the Some variant with 1 field. On this path, the Some payload of pm receives a mutable reference to p1. In the else arm, the Some payload of pm receives a mutable reference to p2.', 'On this path, pm holds the Some variant (1 field). On this path, pm holds the Some variant (1 field). On this path, store a mutable reference to p1 in the Some payload of pm. In the else arm, store a mutable reference to p2 in the Some payload of pm.']
+P Store Point(At(bb75[2])) bb74[4] -> bb75[0] On this path, pm now holds the Some variant with 1 field.
+P Store Point(At(bb76[2])) bb74[4] -> bb76[0] On this path, pm now holds the Some variant with 1 field.
+P Handoff Point(At(bb75[2])) bb74[4] -> bb75[0] On this path, the Some payload of pm receives a mutable reference to p1.
+P Handoff Point(At(bb76[2])) bb74[4] -> bb76[0] In the else arm, the Some payload of pm receives a mutable reference to p2.
+E 491 bb75[1] Assignment {'local': 138, 'projection': []} None None &mut p1 [('bool', True, 74, 75, None)]
+E 494 bb76[1] Borrow {'local': 135, 'projection': []} {'local': 139, 'projection': []} 29 &mut p2 [('bool', False, 74, 76, None)]
+M 838 p2@L57:dot:mutable_lend [2543, 2293] ['On this path, the mutable borrow of p2 starts here (requires mut on p2).', 'On this path, p2 borrowed (mutable, requires mut on p2).']
+P Borrow Point(At(bb76[1])) bb74[4] -> bb76[0] On this path, the mutable borrow of p2 starts here (requires mut on p2).
+E 495 bb76[1] Assignment {'local': 139, 'projection': []} None None &mut p2 [('bool', False, 74, 76, None)]
+repoint_review.rs 6
+E 43 bb5[11] Borrow {'local': 5, 'projection': ['deref']} {'local': 16, 'projection': []} None r []
+M 291 r@b6_p0@L11:dot:acquire+static_lend+static_die+static_borrow+static_reacquire [381, 490] ['r now holds an immutable reference. The immutable reborrow through r ends when read returns. r now holds an immutable reference. This is the last direct use of the reference in r. The immutable reborrow through r ends when read returns. This is the last direct use of the current reference in r. r receives an immutable reference to the target of pick’s result. r receives an immutable reference to c. value in read receives an immutable reborrow of *r. value in read receives an immutable reborrow of *r.', 'r gets an immutable reference. The immutable reborrow through r ends on return from read. r gets an immutable reference. Last direct use of r. The immutable reborrow through r ends on return from read. Last direct use of the current reference in r. Store an immutable reference to the target of pick’s result in r. Store an immutable reference to c in r. Immutable reborrow of *r for value in read. Immutable reborrow of *r for value in read.']
+P Store Point(At(bb5[4])) None r now holds an immutable reference.
+P End Edge(bb5[12], bb6[0]) None The immutable reborrow through r ends when read returns.
+P Store Point(At(bb6[6])) None r now holds an immutable reference.
+P LastUse Point(At(bb6[11])) None This is the last direct use of the reference in r.
+P End Edge(bb6[12], bb7[0]) None The immutable reborrow through r ends when read returns.
+P DirectLimit Point(At(bb5[11])) None This is the last direct use of the current reference in r.
+P Handoff Point(At(bb5[4])) None r receives an immutable reference to the target of pick’s result.
+P Handoff Point(At(bb6[6])) None r receives an immutable reference to c.
+M 443 r@b6_p0@L11:call:pass_by_static_reference [378, 493] ['r now holds an immutable reference. The immutable reborrow through r ends when read returns. r now holds an immutable reference. This is the last direct use of the reference in r. The immutable reborrow through r ends when read returns. This is the last direct use of the current reference in r. r receives an immutable reference to the target of pick’s result. r receives an immutable reference to c. value in read receives an immutable reborrow of *r. value in read receives an immutable reborrow of *r.', 'r gets an immutable reference. The immutable reborrow through r ends on return from read. r gets an immutable reference. Last direct use of r. The immutable reborrow through r ends on return from read. Last direct use of the current reference in r. Store an immutable reference to the target of pick’s result in r. Store an immutable reference to c in r. Immutable reborrow of *r for value in read. Immutable reborrow of *r for value in read.']
+P Borrow Point(At(bb5[11])) None value in read receives an immutable reborrow of *r.
+P Borrow Point(At(bb6[11])) None value in read receives an immutable reborrow of *r.
+E 46 bb5[11] Assignment {'local': 16, 'projection': []} None None r []
+E 47 bb5[11] ReferenceLastUse {'local': 5, 'projection': []} None None r []
+E 49 bb5[12] Move {'local': 16, 'projection': []} None None read(r) []
+E 62 bb6[11] Borrow {'local': 5, 'projection': ['deref']} {'local': 20, 'projection': []} None r []
+E 65 bb6[11] Assignment {'local': 20, 'projection': []} None None r []
+E 66 bb6[11] ReferenceLastUse {'local': 5, 'projection': []} None None r []
+E 68 bb6[12] Move {'local': 20, 'projection': []} None None read(r) []
+coerced_reborrow_arrow_926.rs 5
+E 0 bb1[9] Activation {'local': 5, 'projection': ['deref', 'deref']} None 2 add(&mut gn) []
+M 71 gn@L20:dot:mutable_lend+mutable_reacquire [171, 670] ['The mutable borrow of gn starts here (requires mut on gn). The mutable borrow of gn ends when add returns.', 'gn borrowed (mutable, requires mut on gn). The mutable borrow of gn ends on return from add.']
+P Borrow Point(At(bb1[7])) None The mutable borrow of gn starts here (requires mut on gn).
+P End Edge(bb1[9], bb2[0]) None The mutable borrow of gn ends when add returns.
+M 88 gn@L20:call:pass_by_mutable_reference [168, 665.5] ['The mutable borrow of gn starts here (requires mut on gn). The mutable borrow of gn ends when add returns.', 'gn borrowed (mutable, requires mut on gn). The mutable borrow of gn ends on return from add.']
+E 7 bb1[8] Reservation {'local': 5, 'projection': ['deref', 'deref']} {'local': 4, 'projection': []} 2 &mut gn []
+E 8 bb1[8] Assignment {'local': 4, 'projection': []} None None &mut gn []
+E 10 bb1[9] Move {'local': 4, 'projection': []} None None add(&mut gn) []
+E 12 bb1[9] LoanEnd {'local': 5, 'projection': ['deref', 'deref']} None 2 add(&mut gn) []
+field_lenders_1354.rs 13
+E 1 bb1[6] Borrow {'local': 1, 'projection': []} {'local': 6, 'projection': []} 0 &s1 []
+M 41 s1@b13_p1@L23:dot:static_lend [78, 793] ['The immutable borrow of s1 starts here. The immutable borrow of s1 starts here. Rust calls Deref on s1 and gets an immutable reference to str. Rust calls Deref on s1 and gets an immutable reference to str.', 's1 borrowed (immutable). s1 borrowed (immutable). Deref on s1 returns an immutable reference to str. Deref on s1 returns an immutable reference to str.']
+P Borrow Point(At(bb1[6])) None The immutable borrow of s1 starts here.
+P Borrow Point(At(bb2[6])) None The immutable borrow of s1 starts here.
+P Result Edge(bb1[8], bb2[0]) None Rust calls Deref on s1 and gets an immutable reference to str.
+P Result Edge(bb2[8], bb3[0]) None Rust calls Deref on s1 and gets an immutable reference to str.
+M 97 d.a@L23:dot:acquire [238, 793] ['d.a now holds an immutable reference.', 'd.a gets an immutable reference.']
+P Store Point(At(bb3[2])) None d.a now holds an immutable reference.
+M 99 d.b@L23:dot:acquire [328, 793] ['d.b now holds an immutable reference.', 'd.b gets an immutable reference.']
+P Store Point(At(bb3[2])) None d.b now holds an immutable reference.
+E 2 bb1[6] Assignment {'local': 6, 'projection': []} None None &s1 []
+E 16 bb1[8] CallResult {'local': 4, 'projection': []} None None &s1 []
+E 17 bb1[8] Move {'local': 5, 'projection': []} None None &s1 []
+E 31 bb2[6] Borrow {'local': 1, 'projection': []} {'local': 10, 'projection': []} 1 &s1 []
+E 32 bb2[6] Assignment {'local': 10, 'projection': []} None None &s1 []
+E 45 bb2[8] CallResult {'local': 8, 'projection': []} None None &s1 []
+E 46 bb2[8] Move {'local': 9, 'projection': []} None None &s1 []
+E 63 bb3[15] Borrow {'local': 1, 'projection': []} {'local': 15, 'projection': []} 2 &s1 []
+M 42 s1@b13_p1@L24:dot:static_lend [78, 823] ['The immutable borrow of s1 starts here. The immutable borrow of s1 starts here. Rust calls Deref on s1 and gets an immutable reference to str. Rust calls Deref on s1 and gets an immutable reference to str.', 's1 borrowed (immutable). s1 borrowed (immutable). Deref on s1 returns an immutable reference to str. Deref on s1 returns an immutable reference to str.']
+P Borrow Point(At(bb3[15])) None The immutable borrow of s1 starts here.
+P Borrow Point(At(bb4[6])) None The immutable borrow of s1 starts here.
+P Result Edge(bb3[17], bb4[0]) None Rust calls Deref on s1 and gets an immutable reference to str.
+P Result Edge(bb4[8], bb5[0]) None Rust calls Deref on s1 and gets an immutable reference to str.
+M 114 e.a@L24:dot:acquire [488, 823] ['e.a now holds an immutable reference.', 'e.a gets an immutable reference.']
+P Store Point(At(bb5[2])) None e.a now holds an immutable reference.
+M 116 e.b@L24:dot:acquire [578, 823] ['e.b now holds an immutable reference.', 'e.b gets an immutable reference.']
+P Store Point(At(bb5[2])) None e.b now holds an immutable reference.
+E 64 bb3[15] Assignment {'local': 15, 'projection': []} None None &s1 []
+E 76 bb3[17] CallResult {'local': 13, 'projection': []} None None &s1 []
+E 77 bb3[17] Move {'local': 14, 'projection': []} None None &s1 []
+E 91 bb4[6] Borrow {'local': 1, 'projection': []} {'local': 19, 'projection': []} 3 &s1 []
+E 92 bb4[6] Assignment {'local': 19, 'projection': []} None None &s1 []
+E 103 bb4[8] CallResult {'local': 17, 'projection': []} None None &s1 []
+E 104 bb4[8] Move {'local': 18, 'projection': []} None None &s1 []
+issue_1909_review_exits.rs 5
+E 5 bb1[0] Assignment {'local': 4, 'projection': []} None None &a [('bool', True, 0, 1, None)]
+M 53 a@b5_p1>z@b5_p1@L17:arrow:static_borrow [151.625, 733] ['When the Boolean constant tests true, the immutable borrow of a starts here.', 'When the Boolean constant tests true, a borrowed (immutable).']
+P Caption Point(At(bb1[0])) None When the Boolean constant tests true, the immutable borrow of a starts here.
+M 54 b@b5_p1>z@b5_p1@L17:arrow:static_borrow [193, 703] ['When the Boolean constant tests false, the immutable borrow of b starts here.', 'When the Boolean constant tests false, b borrowed (immutable).']
+P Caption Point(At(bb2[4])) None When the Boolean constant tests false, the immutable borrow of b starts here.
+M 86 z@b5_p1@L17:dot:static_borrow+acquire [238, 703] ['z now holds an immutable reference.', 'z gets an immutable reference.']
+P Store Point(At(bb3[0])) None z now holds an immutable reference.
+E 13 bb3[0] Borrow {'local': 4, 'projection': ['deref']} {'local': 3, 'projection': []} None &b []
+E 15 bb4[6] Borrow {'local': 2, 'projection': []} {'local': 11, 'projection': []} 1 &a []
+M 279 a@b6_p1@L11:dot:static_lend+static_reacquire [148, 493] ['The immutable borrow of a ends when read returns.', 'The immutable borrow of a ends on return from read.']
+P End Edge(bb5[12], bb6[0]) None The immutable borrow of a ends when read returns.
+E 16 bb4[6] Assignment {'local': 11, 'projection': []} None None &a []
+E 22 bb4[10] Borrow {'local': 3, 'projection': []} {'local': 13, 'projection': []} 2 &b []
+M 282 b@b6_p1@L11:dot:static_lend+static_reacquire [218, 493] ['The immutable borrow of b ends when read returns.', 'The immutable borrow of b ends on return from read.']
+P End Edge(bb5[12], bb6[0]) None The immutable borrow of b ends when read returns.
+E 23 bb4[10] Assignment {'local': 13, 'projection': []} None None &b []

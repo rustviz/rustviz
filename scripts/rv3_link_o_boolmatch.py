@@ -337,8 +337,14 @@ def close(b, n, head, lane):
             full = [quote("Rust drops the old value in " + label + " before replacing it.")]
             short = [quote("old value in " + label + " dropped.")]
         elif not scoped:
-            full.append(quote("Its resource is dropped."))
-            short.append(quote("Resource dropped."))
+            # Accept a whole-value drop without promising that the
+            # current variant has payload. The two styles must agree.
+            for a, z in (("Its resource is dropped.", "Resource dropped."),
+                         ("Its value is dropped.", "Value dropped.")):
+                hit = phrase(t, head, [*full, quote(a)], [*short, quote(z)])
+                if hit:
+                    yield ids, [hit], mode, via
+            continue
         hit = phrase(t, head, full, short)
         if hit:
             yield ids, [hit], mode, via

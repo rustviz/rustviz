@@ -1,0 +1,110 @@
+C001	R	114	assignment	In the Some arm the assignment at bb7[6] writes a new reference through w. The same mark identifies w’s last direct use.
+C002	R	93,92	early-drop	Route 1 takes bb9→10→17. Pair.a’s flag 19 selects bb23[0]. Mark 93 says Rust drops pair.a and pair.b. Arm 0 explicitly skips the moved pair.a on 92.
+C003	R	545,557	vector-input	bb3[2] moves _6 from &a1 to aggregate slot 0. “an immutable reference to a1 supplies element 0 of the new vector” matches the receipt refs[0].
+C004	S	703,803	raw-argument	bb8[0] forms _24 from the unwrap output through *_25 for slot 1. 803 describes only the second pointer to a. 703 ends at unwrap.
+C005	R	62	tuple-field	bb6[3] takes the non-Copy second field of _4 into c. “Move from the second field of a temporary tuple” names that source, followed by y.
+C006	R	706	shared-reborrow	The bb6[4] reborrow of *r in G(r) on c true has both the immutable start and the direct-use limit on r.
+C007	R	929	field-handoff	At bb6[5] the only field of the G assigned to g comes from _22. “When c is true, g.0 receives an immutable reference to *r” identifies this field before the bb8[1] move.
+C008	S	156	indexed-result	bb5[7] returns _9, a mutable reference to the reference in v[0]. 156 gives the v input and its end at push. It omits the returned reference and the **_9 reborrow.
+C009	R	372	conditional-drop	bb15[0] is the exit after if d. Only !d reaches the close L61. “s dropped if initialized” accounts for c controlling the write at L55.
+C010	R	96,101	drop-argument	_10 holds h at bb3[2]. On c true “move from h to drop” accounts for moving _10 into the call at bb3[3].
+C011	R	201	projected-input	_8 holds &mut a.0[0].0. “push reborrows &mut a.0[…].0 immutably” identifies the initial mutable input and shared element of Vec<&i32> on this single access.
+C012	R	141	deref-input	bb2[6] passes the shared temporary to Deref for &self.s. The true comparison, temporary reborrow and str result specify this receiver.
+C013	R	134	deref-result	bb3[5]→4 in arm 0 returns _4 from Deref. “Deref on self.s returns an immutable reference to str” matches that output.
+C014	C	357	C8	bb14[3] moves _21 residual into _23 after the first Continue and second Break. The second ? error return is stated. This is an internal residual copy step by move.
+C015	S	183	double-test	The closure captures s at bb16[9]. “When matching Some and matching Some” on the arrow leaves out the distinction between o2 on L4 and o on L7. The x2 test is explicit.
+C016	R	73,89,106	temporary-match	89 gives the prior Ok then Some leading to make_o. The additional Some at 73 moves the String in make_o’s opt to x, also stated on 106. The repeated Some labels could use their subjects.
+C017	S	117	captured-drop	bb0[1] stores the captured String in _2 for drop at bb0[2]. “Inside the closure, no drop of the captured s” without the handoff to drop misleads about drop(s).
+C018	S	48,52	indexed-result	bb14[6] returns _15 to write v[0]. The input loan of v and old element drop are stated. The new reference for storing c through *_15 is missing.
+C019	R	235	closure-end	Loan 0 of *r is the ClosureCapture at bb14[4]. The “unique borrow of *r ends when c returns” on bb14→15, distinct from loan 1 of c.
+C020	R	13	try-value	On success bb5[1] copies variant 0’s field from _5. “copy from the success value from ?” also identifies o as the Copy input.
+C021	R	123	deref-input	On c true, _6 is the temporary reborrow of self.s for Deref at bb1[5]. The str receipt and temporary reference are named together.
+C022	R	70	return-product	bb4[1] constructs _0:Some with the moved vec. “Store the result of vec! in the Some payload of the return value” identifies field and destination.
+C023	R	88	unsizing	At bb2[0] n receives _4 via a cast. The conversion from Box::new’s result to a boxed trait object for n is explicit.
+C024	R	60	computed-write	_3.0 is the Copy result of self.c + 1, written through self at bb1[0]. The old field copy and assignment of a new value to self.c cover this update.
+C025	C	298,352	C10	At bb3[1] x reborrows inside the Option through the first tuple member &o. R5 has no loan number. 298 covers the distinct indexed loan 0 of o.
+C026	R	79	loop-input	The temporary _4 moves v through bb1[3–4] into the for loop. “Move from v to the for loop” covers that handoff.
+C027	R	102,112	drop-in-test	bb4[5] consumes t on Some before testing a.len(). The qualified move into drop correctly depends only on matching y.
+C028	S	19	vector-reference	The Ref from &1 at bb1[2] supplies slot 0 of the new vector at bb1[3]. The literal itself fits C3. The stored reference in the element is absent from “w owns the vec! result”.
+C029	R	12,40	closure-field	bb1[5] constructs a closure with the mutable loan of output. The arrow goes to task.run and 40 explicitly states that field owns the closure.
+C030	R	863	slice-argument	bb68[7–8] supplies the borrow of *r8 to form the slice. The true-path start, “slice from *r8 for push_str” and its end distinguish this from len’s input.
+C031	R	33,84	reference-result	bb4[15] returns _14. “h.r gets a reborrow of longest’s result” identifies the source and destination of this reference.
+C032	R	284	call-argument	The second vec! makes _22 at bb16[2]. It moves into slot 3, b in branches, named separately from a even though both are vectors.
+C033	R	101	indexed-return	bb2[7] reborrows *_4 into _0. The mutable reference to the target of index_mut’s result is explicitly passed to the return value for g[i][j].
+C034	R	43	closure-receiver	_2 at bb0[1] carries f by value to bb0[4]. “Move from f to the FnOnce call” identifies the intermediate’s purpose.
+C035	R	156	parameter-element	bb0[1] moves fixed index 0 of _1 into p. “Move element 0 of argument 1 into p” gives all three identities.
+C036	R	17	capture-start	bb7[3] issues loan 0 on s3 for the closure. “When the Boolean constant tests false” identifies that compiler edge without removing it as unreachable.
+C037	R	254	product-move	_4 is B { name: s17 }. “Moving the whole value carries the value moved from s17 into slot.name” and the write to *slot describe the bb2[0] transfer.
+C038	S	114,121,135	pattern-reference	bb5[1] reborrows the Some field of *(_8 = &o) into x. 114 only describes the outer loan. 135 gives x’s type and len’s later use. 121 juxtaposes two ends without naming the failed test.
+C039	R	92	selected-field	bb5[0] takes k for the tuple passed to push on c false. Both styles specify the first field, the selected move and the different state at the join.
+C040	R	141	reborrow-input	Loan 1 at bb1[5] borrows *m mutably for m2, stated on 141. 72 separately explains the restriction through m.
+C041	S	342,348	borrowed-tuple	At bb0[5] the two references are stored in _3 for match (&o,&p). Only their starts are stated, with no assignment of either borrowed element to the temporary tuple.
+C042	R	39,44	nested-option	bb6[1] moves _1/Some.0/Some.0 into s. “When both tests match Some” and the String in nested distinguish the two successful tests.
+C043	R	130,131	match-shell	bb17 has the loop body and inner Some successors 4→7→9. At 130 o leaves with no String after moving a. 131 separately handles None at L15.
+C044	R	11,13,17	named-move	s moves into s2 at bb1[2], both the arrow and receiver name the move. 13 explains why String is consumed.
+C045	R	177,179	vector-input	_8 stages s3 at bb3[1] and moves to the first slot at bb3[4]. Both the source and v[0] identify s3.
+C046	R	233	field-result	_17 is the second made call. It goes into slot 1 at bb14[0]. “Store the result of made in (*boxed).1” identifies that result. Separate order ambiguity at 210 fixed by v48.
+C047	R	239	closure-receiver	The assignment to _5 at bb0[11] stages f for the bb0[14] call by value. “Move from f to the closure call” names that transfer.
+C048	R	13,61	field-result	bb6[4] returns _9 from into_a and bb7[1] installs it as field 1. “p.b gets into_a’s result” distinguishes it from the to_string result in p.a.
+C049	R	201	vector-write	At bb8[0] the whole new _3 goes to v. “vec! supplies the Vec for v” identifies the replacement assignment on its opening row.
+C050	R	62	break-result	bb2[0] builds S("many") for w on the wildcard. The initializer lists the new S on _ separately from 1 and the move on 0, including when the let ends.
+C051	R	271	temporary-end	Loan 0 is on make’s _7 for x. 271 names x and the possible loan end at bb13[4]→14[0], unlike the other make result for y at 272.
+C052	R	54,68	array-write	At bb8[3] the array in other moves into local a. 68 gives that assignment before a is moved to drop on the same row.
+C053	R	146,151,288	staged-field	bb0[3] stages field before testing tail. 146 makes the value.0.0 destination conditional, 151 drops the Wrapper on early exit and 288 gives the success receipt.
+C054	R	52	try-input	first returns _5 at bb1[2]. “Transfer of first’s result to the ? operator” names that output before the success copy into first.
+C055	R	512,644	split-end	The None edge bb0[9]→9 skips bump(r4) on L18. 512 is on that split, “the mutable borrow of c ends for None and continues for Some”, consistent with 644 on L17.
+C056	R	379	return-value	bb0[0] moves parameter t to _0. The arrow to the caller explicitly names t and the return value.
+C057	R	6	literal-element	The first String::from supplies _4 to slot 0 at bb2[0]. The result prepared for a and move from element 0 of the temporary array identify the same String.
+C058	S	496,469,473	indexed-result	IndexMut returns _12 on c true to store &t1 through *_12 at bb7[1]. The immutable t1 input and mutable refs loan are named, with no result reference or indexed receipt.
+C059	R	39	copy-input	_7:ok is copied to _15 for the tuple at bb5[12]. “Copy from ok” identifies the only use of this local on L12.
+C060	R	2551	slice-argument	_103 carries the second reborrow of *r7 through Deref at bb60[8]. The true test r7.len() > 7 and slice supplied to push_str distinguish that use from len.
+C061	R	359	formatting-end	Loan 3 begins at bb7[10] on s for formatting. 359 names both the end for formatting and the distinct end for first on bb10[4]→11.
+C062	R	277	joint-reservation	The two-phase Ref bb20[3] to _35 is the receiver reservation. “In either arm, the call needs a mutable reference to acc” followed by push or push_str accounts for both paths.
+C063	R	209,214	edge-end	The true exit of bb7 ends loan 0 of s created for r. Both the constant loop test and c are true and 209 explicitly ends that loan.
+C064	R	36	closure-input	Scratch _10 goes into tuple slot 0 at bb7[11] for the closure call parse_all. 36 says lines’s value supplies argument 1 of the closure.
+C065	S	224,247	comparison-end	bb10[0] borrows _9 from to_lowercase for PartialEq. The conditional drops on 224 omit this loan’s normal end bb10[5]→11.
+C066	R	606	tuple-construction	_6=(_7,0) at bb2[8] on flag true. Both styles name the two-field temporary tuple and _guard borrowing its first field.
+C067	R	363	projected-store	bb2[0] stores 5 in p.0. “In the else branch, p.n now holds an i32” states that slot and path.
+C068	R	43	repeated-eq	The first comparison fails bb17→15 before _11 reborrows *s at [0] for eq. 43 gives that conditional start, return and final use distinct from the first comparison.
+C069	R	138	projected-store	bb2 false selects bb4[0], the only L12 statement in the else block. The mark there names the write through *b in both styles.
+C070	R	278	joint-input	bb27→31 is the push branch and _53 is the reserved mutable reference consumed at [4]. 278 says either push or push_str borrows acc and the borrow ends on return.
+C071	R	146,176	argument-input	bb1[6] stages the move of r1 to _4 used as id slot 1 at [7]. The arrow says “Move from r1 to x in id” with the matching loss on r1.
+C072	R	135,139	indexed-input	bb3[0] takes the reference to a’s indexed element on true for field 0 of push’s argument, as 135 states. The other incoming definition of _8 is b on 139.
+C073	R	9,15	return-store	bb3[0] restores s from _2. “The String returned by take_and_return moves to s, reinitializing it” distinguishes the write from its preceding move out.
+C074	R	106,107	guard-view-end	On Some and true bb9→10, [3]→[4] ends the view of o’s payload created at bb8[1]. 106 names this end and 107 separately handles failure.
+C075	R	68	closure-stage	bb0[3] moves the FnOnce f into _4 which is consumed by the call at [6]. Both styles explicitly say “Move from f to the FnOnce call”.
+C076	R	506,510	vector-input	_6 moves at bb2[4] as operand 0 of the aggregate. Both a4’s immutable reborrow for vector element 0 and the reference received by x4[0] are named.
+C077	R	214,119	staged-assignment	bb10[7] moves p.1 to _23. 214 states the transfer through a temporary for t, and 119 names p.b and t.
+C078	R	59,65	return-aggregate	bb0[2] writes _0. The return tuple’s first field takes s and the second takes the constant. Both slots are explicit on this expression.
+C079	R	838	as-mut-input	bb11[4] reserves _28. [5] activates loan 3 and passes _28 to as_mut. The o7 lane states the mutable reference needed for as_mut and the distinct transfer into unwrap.
+C080	R	258,40,257	early-box-end	bb2 Break leads to bb14[2] with *moved absent since bb1[5]. 40 retains only the allocation, 258 explicitly runs the Box destructor on the ? exit and 257 closes the scope on that exit.
+C081	R	359,589	closure-capture	bb0[3] moves the reference in _3 into the FnMut environment. “The closure takes a unique borrow of *p” and the write via the captured reference identify that operand.
+C082	R	117,181	closure-consumed	take moves into _23 at bb9[6]. 117 identifies the closure call as its destination and 181 states the loss of ownership.
+C083	R	47	exhausted-replacement	bb7[1] replaces cur after Some(mut n) took its payload. “This write runs no destructor for cur” describes the skipped glue and the next store on each pass.
+C084	R	698,700	swap-receiver	bb4[9] takes loan 8 of other for swap in Some. 698 identifies that borrow and its return, 700 handles *payload separately.
+C085	R	179	break-copy	The true break bb1[3] copies r to _6. Both styles name the copy used to reborrow for selected and distinguish the last direct use of r.
+C086	R	607	receiver-input	The call takes _22 in slot one and activates loan 6 of *e at bb16[5]. 607 says push borrows *e through return, distinct from loan 2 of v.
+C087	R	233	scope-success	bb64[5] after the final Continue bb46→49 closes maybe’s scope at the normal return. 233 contrasts that exit with each of the four early ? rows.
+C088	R	218	index-loan	The one-element array in b.0 permits only index 0 on the successful path. 218 names the mutable borrow of b.0[…].0 at bb7[0], distinct from the immutable r.
+C089	R	237,295	deref-input	Loan 0 at bb5[4] creates &k1 on true. Both the first borrow and conversion reborrow are named, followed by the str supplied to s in mk.
+C090	R	134,132	payload-move	The selected slot _2/1.0 moves to v at bb3[1]. 134 identifies both the temporary String and origin m, with 132 identifying m’s move into that temporary.
+C091	S	452,604,609,612	discarded-result	bb0[18] sends pair into black_box. The end of both loans at its return is stated, but nothing says the returned Pair<'_> in _6 goes unused.
+C092	R	2489,2880	method-input	_711 receives the mutable reference to acc at bb436[3] and supplies the receiver at bb437[2]. The two-arm caption names push_str and push, and 2880 puts push_str on r54.len() > 54.
+C093	R	273	vec-result	bb3[1] returns the Vec used for slot 1 of (Part::Outer, vec![Part::Inner]). The result and second field of the return value are explicit.
+C094	R	130,223	closure-binding	At bb0[1], c receives the closure capturing s. The line says c holds the closure once the let ends on L18.
+C095	R	79	method-result	bb1[2] returns _4 from iter, then map takes it as argument 1 at bb2[3]. Both styles identify that move next to self.samples.
+C096	R	756,975	branch-end	The false edge bb195[2]→199 ends the loan from s24 to r24. Both paths are named with the true path's longer reborrow for push_str at 975.
+C097	R	27,18	tuple-copy	The second tuple slot _8.1 supplies q in bb2[14]. The q caption directly says it receives a copy of m. Separate defects on 18 include a repeated Copy from m and lowercase a copy in Brief.
+C098	R	40,27	constructor-input	At bb3[7] map receives Some(…) from _8. Mark 27 supplies the immutable reference to t in that Some.
+C099	S	46	closure-drop	bb1[4] stages v then bb1[5] supplies it as argument 1 of drop. Inside the closure, move from the captured v leaves that destination unstated.
+C100	R	408,414	reborrow-payload	The immutable borrow of *r0 at bb7[22] supplies the Some payload of o1. Both the start and recipient are explicit on each pass.
+C101	R	281,196	mutable-argument	_6 holds the mutable reference to *rr delivered to store_s at bb2[14]. 281 names the mutable borrow for this call and its end on return from store_s.
+C102	R	130,147	enum-field-copy	The Write arm assigns code at bb17[3] by copying message/0.1. Both the arrow and destination identify that field in the Write variant.
+C103	R	59	closure-capture	bb1[6] takes the unique borrow of *r through the mutable reference to text. The arrow to add_bang explicitly says the closure borrows *r uniquely.
+C104	R	20,32	argument	The third input to splice at bb12[9] is the replacement passed in _13. The arrow names both the source and ordinal, and the dot confirms the move.
+C105	R	238,241	end-on-exit	bb69[0] at L39 ends o on the fallthrough after checking its drop flag. The early return at L36 has a separate named o exit in lane 277.0.
+C106	R	130	field-capture	The closure passed to map borrows self.n immutably, the field 2 borrow through self at bb0[5]. The later read of n is inside that closure.
+C107	R	75	reference-return	The return slot _0 at bb0[0] receives the immutable reborrow of *s. The caption names both the returned reference and its source.
+C108	R	116,37,62	nested-tuple	bb5[7] moves u in _7 to slot 1 of (s, u). 116 confirms the whole tuple move. 37 and 62 identify its first field as both u.0 and the first field of the temporary’s second field.
+C109	R	35	swap-input	bb6[9] takes a mutable borrow of r1 for swap. Its start and end on return from swap appear at 35, distinct from r2 at 40.
+C110	S	366,378,380	indexed-result	bb5[9] returns _11 from Index for the whole v[..]. The v input and two derived borrows for the nonempty pattern are covered. No receipt for the returned slice before the match or on [].

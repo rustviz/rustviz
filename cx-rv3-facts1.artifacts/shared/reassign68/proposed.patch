@@ -1,0 +1,47 @@
+--- a/scripts/rv3_link_o_repointed.py
++++ b/scripts/rv3_link_o_repointed.py
+@@ -7,15 +7,14 @@
+ from collections import defaultdict
+ 
+ from rv3_borrows import erased, issued
+-from rv3_contact import column, on_site, qualifier, resolved_use
++from rv3_contact import column, on_site, resolved_use
+ from rv3_link_branch_ends import decision
+ from rv3_link_issuance import reference
+ from rv3_link_o_boxonly import contrary
+ from rv3_link_o_lastuse import operand
+ from rv3_link_o_projections import binding
+ from rv3_link_o_repeated import linear
+-from rv3_link_payloads import agreement
+-from rv3_observe import only, quote
++from rv3_observe import only
+ from rv3_paths import outcomes, written_row
+ from rv3_transfers import using
+ from rv3_writes import written
+@@ -99,21 +98,15 @@
+     for t in b.participants[l]:
+         m = t.m
+         if (m.role != "dot" or m.line != row or m.end != row or m.endpoints != (m.handle, None)
+-                or not binding(b, m.binding, l) or not (name := column(b, l, m))
++                or not binding(b, m.binding, l) or not column(b, l, m)
+                 or b.d.stroke_lanes.get(m.id, m.lane) != m.lane or m.binding not in b.d.declared[m.handle]
+                 or (m.binding.start, m.binding.stop) not in b.d.tokens[m.handle]
+                 or not all(on_site(b, i, m) and tuple(b.site(i)["span"]) in b.d.tokens[m.handle] for i in ns)):
+             continue
+-        label = quote(name + ".")
+-        start = "This is the last direct use of the "
+-        first = t.match(start + "reference in " + label, "Last direct use of " + label,
+-                        context=qualifier(b, ns[0]))
+-        second = t.match(start + "current reference in " + label,
+-                         "Last direct use of the current reference in " + label, context=qualifier(b, ns[1]))
+-        if (agreement(t, first) == agreement(t, second) == ""
+-                and first[1][0] < second[1][0] and first[2][0] < second[2][0]
+-                and all(sum("last direct use" in w.lower() for _, w in seq) == 2 for seq in t.words)):
+-            yield [first, second]
++        from rv3_receipt_order import reassignment
++        hits = reassignment(b, t, ns, l)
++        if hits:
++            yield hits
+ 
+ 
+ def run(b):

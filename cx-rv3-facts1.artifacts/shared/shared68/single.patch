@@ -1,0 +1,14 @@
+--- a/scripts/rv3_borrows.py
++++ b/scripts/rv3_borrows.py
+@@ -222,6 +222,11 @@
+     for t in b.participants[l]:
+         m = t.m
+         if m.role not in ("call","dot") or not on_site(b,i,m) or not on_site(b,arg,m,anchor=False):
++            continue
++        # For a reused reference column the dedicated shared receiver
++        # check requires the exact binding and both coincident triggers.
++        if (activation is not None and issue["place"]["projection"] == ["deref"]
++                and m.handle not in b.d.chosen and len(b.d.declared.get(m.handle, ())) > 1):
+             continue
+         source = access_name(b,i,m)
+         if not source:

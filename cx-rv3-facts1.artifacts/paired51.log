@@ -1,0 +1,7 @@
+v50 match_guard_temporary_1167.rs.z 253 draws from 248 s@L26:dot:acquire+static_lend+static_borrow+static_die+static_reacquire+ref_go_out_of_scope under s@L26:call:pass_by_static_reference
+v51 match_guard_temporary_1167.rs.z 253 draws from 248 s@L26:dot:acquire+static_lend+static_borrow+static_die+static_reacquire+ref_go_out_of_scope under s@L26:call:pass_by_static_reference
+v50 p4_note_review.rs.z 279 draws from 189 x@b7_p0@L13:dot:acquire+static_lend+static_borrow+static_reacquire+static_die+ref_go_out_of_scope+conditional_re under x@b7_p0@L13:call:pass_by_static_reference
+v51 p4_note_review.rs.z 279 draws from 189 x@b7_p0@L13:dot:acquire+static_lend+static_borrow+static_reacquire+static_die+ref_go_out_of_scope+conditional_re under x@b7_p0@L13:call:pass_by_static_reference
+v50 generated/seed97001_000083.rs.z 1189 draws from 1110 x@L26:dot:static_borrow+acquire+static_lend+static_die+ref_go_out_of_scope and x@L26:call:pass_by_static_reference
+v51 generated/seed97001_000083.rs.z 1189 draws from 1110 x@L26:dot:static_borrow+acquire+static_lend+static_die+ref_go_out_of_scope and x@L26:call:pass_by_static_reference
+Counter({('old', 'dot only'): 2, ('new', 'dot only'): 2, ('old', 'joined'): 1, ('new', 'joined'): 1})

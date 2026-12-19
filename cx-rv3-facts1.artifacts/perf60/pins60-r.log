@@ -1,0 +1,36 @@
+/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p16ct-src
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p16ct-src/rustviz-plugin)
+    Finished `dev` profile [unoptimized] target(s) in 1m 59s
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p16ct-src/rustviz-plugin)
+p16ct default 1.329 1.823 6429774bd836595176ba5509703e9ab112039268b51490d93cf7d12eaa8954da 163279 183100
+p16ct v2 1.188 1.564 7d27f8e639edd09072024cea63c113cb6b6361458591ed10121910d8f2d9fc6a 111023 186008
+p16ct-default {'places': 9, 'samples': 1521, 'row_lookups': 10629, 'cell_tables': 18, 'point_queries': 13912, 'solves': ['facts/body/polonius.rs@183', 'facts/body/polonius.rs@361'], 'index_checks': 0, 'definition_checks': 0, 'visits': 0, 'original_visits': 0}
+Traceback (most recent call last):
+  File "/home/cyrus/.local/share/stevedore/worktrees/j970-g1/cx-rv3-facts1.artifacts/pins60.py", line 11, in <module>
+    assert (rows,table_builds,len(solves))==(samples,places,2), "repeated row selection, table construction or Polonius solve"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: repeated row selection, table construction or Polonius solve
+p16ct-v2 {'places': 9, 'samples': 1521, 'row_lookups': 10629, 'cell_tables': 18, 'point_queries': 13912, 'solves': ['facts/body/polonius.rs@183', 'facts/body/polonius.rs@361', 'text_oracle/v2/verify/state.rs@2126'], 'index_checks': 0, 'definition_checks': 0, 'visits': 0, 'original_visits': 0}
+Traceback (most recent call last):
+  File "/home/cyrus/.local/share/stevedore/worktrees/j970-g1/cx-rv3-facts1.artifacts/pins60.py", line 11, in <module>
+    assert (rows,table_builds,len(solves))==(samples,places,2), "repeated row selection, table construction or Polonius solve"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: repeated row selection, table construction or Polonius solve
+/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p60ct-src
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p60ct-src/rustviz-plugin)
+    Finished `dev` profile [unoptimized] target(s) in 1m 51s
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/r60pinr/big/p60ct-src/rustviz-plugin)
+p60ct default 1.217 1.323 6429774bd836595176ba5509703e9ab112039268b51490d93cf7d12eaa8954da 163279 189212
+p60ct v2 1.106 1.172 0dc026e5dea4550d28e96498ff5e80e91045cfe26db11951b6d0c1666cdce054 111015 191224
+p60ct-default {'places': 9, 'samples': 1521, 'row_lookups': 1521, 'cell_tables': 9, 'point_queries': 5031, 'solves': ['portable.rs@175', 'facts/body/polonius.rs@362'], 'index_checks': 6122, 'definition_checks': 3286, 'visits': 466, 'original_visits': 2488}
+p60ct-v2 {'places': 9, 'samples': 1521, 'row_lookups': 1521, 'cell_tables': 9, 'point_queries': 5031, 'solves': ['portable.rs@175', 'facts/body/polonius.rs@362'], 'index_checks': 6122, 'definition_checks': 3286, 'visits': 466, 'original_visits': 2488}
+p60ct v2 0.952 1.645 b4ab57ee0b870a8ad95cecfaf207d5dae347eab5c39b85bbcc02cd2307b75d5a 252615 196952
+n2_note_lanes counts [20, 604, 604, 20, 2207, 3498, 1484, 648, 1390]
+p60ct v2 7.095 7.201 b1b4cc6097f39deb8c34996386d7dddfa058f0aa78ff87ef27f8e0983f933b02 311064 262960
+loop_var_name_reuse counts [32, 11392, 11392, 32, 24693, 45653, 24022, 2247, 13871]
+p60ct v2 3.364 3.427 60384697747d11b050611f625f78100ffb7f7861f5bc6b33c8ccd7a208d332b7 501996 227608
+box_payload_whole_move_898 counts [47, 8809, 8809, 47, 16057, 23586, 18602, 772, 4673]
+p60ct v2 0.931 0.973 969edb41267197605c0408bb99dfbb34ad181dca919eaff7389b1ec26e7c7010 194702 194932
+rtfix1_rt33_early_return_inside_loop_partial_move counts [14, 735, 735, 14, 2507, 3071, 1712, 524, 1251]
+p60ct v2 0.793 0.926 b20d370a934f9374182353cd3accc93426e6b2dd1d721118886ecf8467937b46 282173 192456
+partial_move_if_branches counts [26, 894, 894, 26, 2519, 3357, 2044, 256, 601]

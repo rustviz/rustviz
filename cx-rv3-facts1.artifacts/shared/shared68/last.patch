@@ -1,0 +1,15 @@
+--- a/scripts/rv3_boundaries.py
++++ b/scripts/rv3_boundaries.py
+@@ -74,6 +74,12 @@
+     if not accesses:
+         return
+     for t, label in anchors(b,l,("dot","call")):
++        # On a reused column only the resolved binding dot can
++        # identify this reference. A method glyph may inherit
++        # the same words from a different or inaccessible dot.
++        if (t.m.role == "call" and t.m.handle not in b.d.chosen
++                and len(b.d.declared.get(t.m.handle, ())) > 1):
++            continue
+         if t.m.line != written_row(b,i) or not lane(b,i,t.m):
+             continue
+         name = quote(label)

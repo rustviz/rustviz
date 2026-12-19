@@ -1,0 +1,247 @@
+CP62 • v62h install, v62g full figures, 109 v62h rerenders in each mode
+478d2dfeeda5f84f16e127909aeff6ec3204d54017a8db849254a2fdfa1aa888  gate61before62/work.patch
+9b71ea16eb127a066e40c0af8ac0fa1ff29cf74a2e2884d82731c9809f4aa4a9  gate62joint/work.patch
+511797f9512b1e0342a55bdee22f491d840578681c71fb8ca9b9c03a3ba0ce6d  gate62published/work.patch
+b953b3cc3675f4a31a539a30e3332ffeba728460723a3e67d97c5975e0190c71  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/proposals/cp62-observe.patch
+f94aabde91a550bdee730fda7807e34a0fbe4c0b217875cea0bec29539f60c51  scripts/rv3_observe.py
+4b9ffc4c5bdc0f1f52f81e56001ea7cb7fe5653697060d0b6601a01a55c9145e  scripts/rv3_bound_dots.py
+c60bedfc6de507b54ced3a3564ea27f59da26def09101c9c865b738cd7b81017  scripts/rv3_readback.py
+fbcd403e8893d03c90fa2551148faab9cb8842168f5a007ab64eb401ddefe039  rustviz-plugin/src/text_oracle/mod.rs
+9aa0070b00d89e4aa1222b17b8b04d9d1ad1eb3c25a62abd6afb5ffff258f434  rustviz-plugin/src/text_oracle/fam1.rs
+e026ff1b3184b60a763725b0e73c83a0b323e090104d74bafaa451ceaa1ff3ba  rustviz-lib/tests/common/text_claims.rs
+368cc6edd5cf07f9cfca441b685b68c61a38cc63aa51f3a185787b57fab7b090  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v62h-root/bin/cargo-rv-plugin
+1fb0a67f2563e3afc5aee17c8a2fbd9afb91ea483f93b6c3fc5e3ae34b5bbba1  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v62h-root/bin/rv-plugin-driver
+red
+error[E0433]: cannot find module or crate `rustc_data_structures` in this scope
+    --> rustviz-lib/tests/common/../../../rustviz-plugin/src/text_oracle/fam1.rs:2338:24
+     |
+2338 |         let mut seen = rustc_data_structures::fx::FxHashSet::default();
+     |                        ^^^^^^^^^^^^^^^^^^^^^ use of unresolved module or unlinked crate `rustc_data_structures`
+---
+env RV3_ORACLE=1 RV3_ISSUES_STRICT=1 cargo test --workspace --locked --no-run --no-fail-fast 
+
+compile exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 52s
+---
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+
+clippy exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.52s
+---
+cargo test --locked -p rustviz-plugin --lib 
+
+units exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.66s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.69s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.77s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.83s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 4.90s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 15.60s
+---
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+
+pins exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.21s
+test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 83.30s
+---
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+
+budget exit 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+render budget (linux, default): cr_p27_big (186 lines): 12.35 CPU s (12.77 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.05 CPU s (1.11 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 13.11 CPU s (13.26 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.15 CPU s (1.42 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.24s
+1656
+  Executable tests/book.rs (target/debug/deps/book-e21d9014fbedc0b7)
+  Executable tests/corpus.rs (target/debug/deps/corpus-d25303fcf40f1862)
+  Executable tests/shapes.rs (target/debug/deps/shapes-a7672a1edb9774a6)
+     Running tests/book.rs (target/debug/deps/book-05a362743d3f7e0e)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 7.34s
+     Running tests/shapes.rs (target/debug/deps/shapes-1383e496774642f1)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 93 filtered out; finished in 0.49s
+     Running tests/text_claims.rs (target/debug/deps/text_claims-9626fce9cb515bd4)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 308 filtered out; finished in 6.45s
+--- land62
+links-95
+links2-33
+links2-34
+--- cp62-product.log
+v2 109 requested Counter({'timeline_panel': 109, 'code_panel': 109, '.map': 109, '.rustc': 109, 'figures': 109, 'identical object': 57})
+off- 109 requested Counter({'timeline_panel': 109, 'code_panel': 109, 'figures': 109, 'identical object': 109})
+--- cp62-only-id
+aggregate_iterator_controls_agg7.rs.z ('audit', 'records', '*', 'evidence') _12: i32, type_is_copy_modulo_regions = true in DefId(0:14 ~ user_code[bd29]::generic) _12: i32, type_is_copy_modulo_regions = true in DefId(0:14 ~ user_code[2618]::generic)
+shapes/v13_s39_big150.rs.z ('audit', 'unproved', '*', 'question') Inline { outer: DefId(0:10 ~ user_code[bd29]::{impl#0}::remove), local: _2, loan: LoanSite { slot: 1, issue: Some(bb0[1]) } } Inline { outer: DefId(0:10 ~ user_code[2618]::{impl#0}::remove), local: _2, loan: LoanSite { slot: 1, issue: Some(bb0[1]) } }
+Counter({('audit', 'records', '*', 'evidence'): 202, ('audit', 'unproved', '*', 'question'): 1})
+Counter({('audit', 'records', '*', 'evidence'): 52, ('audit', 'unproved', '*', 'question'): 1})
+changed figures 52 all leaves differ only in displayed user_code crate ID
+--- b77a-joint.log
+links-95 24 overlap 0
+links2-33 70 overlap 0
+links2-34 31 overlap 0
+combined 125 expected 125 changed evidence 0 lost key rows 0 extra key rows 0
+--- b77a-replays
+50 {'required': 125, 'groups': 79, 'replays': 648, 'words 0': 141, 'words 1': 141, 'line': 141, 'hit': 141, 'role': 141, 'lane': 141, 'owner': 141, 'column': 141} failures 0
+--- b77a-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+corpus missing stated 125
+--- b77a-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 155982, 'previous links': 160065, 'same link': 160065, 'missing -> stated': 125}
+--- b77a-evidence.log
+b76a → b77a {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 155982 prior links 160065
+new stated keys 125 in 50 programs
+corpus	Assignment	10	index supplies the left assertion operand
+corpus	Assignment	1	index supplies the right assertion operand
+corpus	CallResult	2	assertion reborrows the indexed result
+corpus	DropSite	28	old value before multiline assignment
+corpus	DropSite	7	old value before multiline destructuring assignment
+corpus	Move	10	index supplies the left assertion operand
+corpus	Move	1	index supplies the right assertion operand
+corpus	RuntimeDrop	28	old value before multiline assignment
+corpus	RuntimeDrop	7	old value before multiline destructuring assignment
+corpus	ScopeEnd	17	one lexical close after a let chain
+corpus	ScopeEnd	5	ordinary close paired with a failed condition
+corpus	ScopeEnd	9	ordinary close paired with a line-specific return
+--- b77b-replays
+62 {'required': 331, 'groups': 280, 'replays': 1672, 'words 0': 426, 'words 1': 426, 'line': 379, 'hit': 379, 'role': 379, 'lane': 379, 'owner': 379, 'column': 379, 'alternatives': 80} failures 0
+--- b77b-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 1
+corpus missing stated 330
+--- b77b-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 156107, 'previous links': 160190, 'same link': 160190, 'missing -> stated': 331}
+--- b77b-evidence.log
+b77a → b77b {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 156107 prior links 160190
+new stated keys 331 in 62 programs
+combos	ScopeEnd	1	lexical end on each arrival
+corpus	Activation	8	receiver borrow activated as first method input
+corpus	Assignment	4	borrow and temporary reference at the lender	reference supplied to a vector element
+corpus	Assignment	8	mutable receiver reserved for this method
+corpus	Assignment	1	reference adjusted for argument 1
+corpus	Assignment	1	staged assignment with identified copy input
+corpus	Borrow	4	borrow and temporary reference at the lender
+corpus	Borrow	26	formatting borrow of exact place
+corpus	Borrow	1	reference adjusted for argument 1
+corpus	CallResult	1	reference supplied to a vector element
+corpus	Copy	1	staged assignment with identified copy input
+corpus	DropSite	4	drop parts
+corpus	DropSite	21	drop whole
+corpus	DropSite	1	drop whole with flag
+corpus	LoanEnd	8	NLL end at normal method return
+corpus	LoanEnd	1	borrow ends at exact NLL edge
+corpus	LoanEnd	26	formatting borrow to macro call return
+corpus	LoanEnd	5	loan tracking ends at storage death
+corpus	Move	8	receiver borrow activated as first method input
+corpus	Move	1	reference adjusted for argument 1
+corpus	Move	4	reference supplied to a vector element
+corpus	Move	1	staged assignment with identified copy input
+corpus	ReferenceLastUse	28	last direct use of current reference
+corpus	Reservation	8	mutable receiver reserved for this method
+corpus	RuntimeDrop	4	drop parts
+corpus	RuntimeDrop	21	drop whole
+corpus	RuntimeDrop	1	drop whole with flag
+corpus	ScopeEnd	133	lexical end on each arrival
+--- b77b.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 288,
+    "figures": 362,
+    "missing": 2110,
+    "stated": 10272,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1560,
+    "figures": 2407,
+    "missing": 14918,
+    "stated": 143975,
+    "total": 516170
+  }
+}
+--- b77b-audit
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 167, 'stated': 10272, 'links': 10485, 'different row': 686, 'related binding': 1061, 'no local': 312, 'same citation and kind': 1234, 'claims': 6433, 'sentence positions': 14626, 'outer column': 85, 'missing to stated': 1}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18813, 'stated': 143975, 'links': 147806, 'different row': 9772, 'no local': 2380, 'related binding': 9313, 'claims': 97912, 'sentence positions': 216392, 'same citation and kind': 13121, 'missing to stated': 330, 'outer column': 822}
+--- cp62-summary
+b76a {'programs': 2896, 'events': 553450, 'claims': 105535, 'citations': 124162, 'C8': 55834, 'links': 160065, 'stated': 155982, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 17484, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b76a stated / missing [('book', 2191, 0), ('combos', 10271, 2111), ('corpus', 143520, 15373)]
+b76a changed keys 1190
+by kind [(('combos', 'missing', 'stated', 'Assignment'), 16), (('combos', 'missing', 'stated', 'Borrow'), 32), (('combos', 'missing', 'stated', 'CallResult'), 1), (('combos', 'missing', 'stated', 'Copy'), 3), (('combos', 'missing', 'stated', 'DropSite'), 13), (('combos', 'missing', 'stated', 'LoanEnd'), 30), (('combos', 'missing', 'stated', 'Move'), 12), (('combos', 'missing', 'stated', 'RuntimeDrop'), 6), (('combos', 'missing', 'stated', 'ScopeEnd'), 1), (('corpus', 'missing', 'stated', 'Assignment'), 218), (('corpus', 'missing', 'stated', 'Borrow'), 176), (('corpus', 'missing', 'stated', 'CallResult'), 71), (('corpus', 'missing', 'stated', 'Copy'), 35), (('corpus', 'missing', 'stated', 'DropSite'), 90), (('corpus', 'missing', 'stated', 'LoanEnd'), 178), (('corpus', 'missing', 'stated', 'Move'), 231), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 11), (('corpus', 'missing', 'stated', 'ReferentWrite'), 3), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 47), (('corpus', 'missing', 'stated', 'ScopeEnd'), 16)]
+b77a {'programs': 2896, 'events': 553450, 'claims': 105614, 'citations': 124257, 'C8': 55834, 'links': 160190, 'stated': 156107, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 17359, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b77a stated / missing [('book', 2191, 0), ('combos', 10271, 2111), ('corpus', 143645, 15248)]
+b77a changed keys 125
+by kind [(('corpus', 'missing', 'stated', 'Assignment'), 11), (('corpus', 'missing', 'stated', 'CallResult'), 2), (('corpus', 'missing', 'stated', 'DropSite'), 35), (('corpus', 'missing', 'stated', 'Move'), 11), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 35), (('corpus', 'missing', 'stated', 'ScopeEnd'), 31)]
+b77b {'programs': 2896, 'events': 553450, 'claims': 105894, 'citations': 124570, 'C8': 55834, 'links': 160526, 'stated': 156438, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 17028, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b77b stated / missing [('book', 2191, 0), ('combos', 10272, 2110), ('corpus', 143975, 14918)]
+b77b changed keys 331
+by kind [(('combos', 'missing', 'stated', 'ScopeEnd'), 1), (('corpus', 'missing', 'stated', 'Activation'), 8), (('corpus', 'missing', 'stated', 'Assignment'), 14), (('corpus', 'missing', 'stated', 'Borrow'), 31), (('corpus', 'missing', 'stated', 'CallResult'), 1), (('corpus', 'missing', 'stated', 'Copy'), 1), (('corpus', 'missing', 'stated', 'DropSite'), 26), (('corpus', 'missing', 'stated', 'LoanEnd'), 40), (('corpus', 'missing', 'stated', 'Move'), 14), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 28), (('corpus', 'missing', 'stated', 'Reservation'), 8), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 26), (('corpus', 'missing', 'stated', 'ScopeEnd'), 133)]
+--- cp62final-book-controls
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp62-final-face.counts
+cp62-final-face 0 findings
+all 6160 figures 913449 reachable 1151941 observations 2840832 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56874 units 0 unread 0 flagged
+corpus 2407 figures 281420 reachable 343097 observations 845750 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7910 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779331 observations 1921167 units 0 unread 0 flagged
+--- cp62-dots
+readings 228 Counter({'positive': 6, 'without reader': 6, 'guard local': 6, 'second mirror': 6, 'another alias': 6, 'wrong alias': 6, 'same letters, different definition': 6, 'expanded alias': 6, 'callsite': 6, 'field alias': 6, 'wrong MIR subject': 6, 'no HIR definition': 6, 'unlinked handle': 6, 'another declaration on row': 6, 'foreign use on row': 6, 'conflicting chosen': 6, 'already bound': 6, 'header': 6, 'missing endpoint': 6, 'lane': 6, 'branch tip': 6, 'side stroke': 6, 'axis': 6, 'baseline': 6, 'symbol': 6, 'directed': 6, 'local shift': 6, 'ancestor shift': 6, 'duplicate': 6, 'coincident': 6, 'hidden': 6, 'extent': 6, 'unreal': 6, 'cleanup': 6, 'imaginary': 6, 'detached use or kill': 6, 'no resolved operand': 3, 'wrong storage': 3, 'expanded kill': 3, 'no closing span': 3})
+--- cp62-dots-svg
+SVG trials 61 {'control': 7, 'hidden': 6, 'row': 6, 'column': 6, 'source': 6, 'role': 6, 'lane': 6, 'Explain': 9, 'Brief': 9}
+--- cp62final-ctls
+files 265 failed 0
+--- cp62final-link
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+--- cp62final-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+    0 b77a.err
+    0 b77a-claimdiff.jsonl
+    0 b77b.err
+    0 b77b-claimdiff.jsonl
+    0 cp62-final-face.jsonl
+    0 cp62-final-face.unread
+  109 cp62-renders-in
+  266 cp62final-ctls
+  375 total

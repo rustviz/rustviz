@@ -1,0 +1,14 @@
+--- a/scripts/rv3_link_issuance.py
++++ b/scripts/rv3_link_issuance.py
+@@ -244,6 +244,11 @@
+                 else:
+                     b.record(indices, [hit], "borrow and temporary reference at the lender")
+                 break
++            from rv3_receipt_order import after_receipt
++            if not jumps and (receipt := after_receipt(b, n, t, *forms)):
++                hit, via = receipt
++                b.record(indices, [hit], "reborrow immediately after the reference binding", via=list(via))
++                break
+             pair = continuation(b, n, t, *forms)
+             if pair:
+                 last, hit = pair

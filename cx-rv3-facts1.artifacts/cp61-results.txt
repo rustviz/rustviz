@@ -1,0 +1,490 @@
+CP61 • Dec 19 UTC • v62g • j970-g1. Relative paths are in big/.
+af63b6184adec9c6c969c5e3040dd9a0c1cee1c842a3f39a90613980ad19baee  gate61product/work.patch
+59152a8c1fcaf048171c52b5a194186a84e8a61d02dc2721c9269607b92102aa  -
+478d2dfeeda5f84f16e127909aeff6ec3204d54017a8db849254a2fdfa1aa888  gate61published/work.patch
+59152a8c1fcaf048171c52b5a194186a84e8a61d02dc2721c9269607b92102aa  -
+fd0be5ee5a9ecd92b768c7dbe81816fd04fb11d0533883612523c7537ce2012c  rustviz-plugin/src/facts/draw_model/place.rs
+28af78f7dcd622a333b8c861a39cface9a5a7f3e98d40a17eb4f24671ab49249  rustviz-plugin/src/text_oracle/v2/marks.rs
+18f3746b99260c7d2ef9a368f02d71d5345a0e1b675307816f41d7a9cb36ea95  rustviz-plugin/src/text_oracle/v2/svg.rs
+40ceb335d73d215801b5df0f1d619fe2451a1bfc70e14eae0bfa9d9ea99dc3b8  rustviz-plugin/src/text_oracle/v2/verify/end_origin.rs
+e8849270d0040777b10416a61319c8bea9eb439379a16b985d7179a6b36481f3  rustviz-plugin/src/text_oracle/v2/verify.rs
+26cdf96235a2bb1907e801cf294019a2c64d0194d9d45494f0231bfe9c3ad107  rustviz-lib/src/helpers.js
+0bc9ee6336370e930843d378b6856d7ffaf544bb3202def27119db9d71c8ec75  rustviz-lib/tests/tooltip_v2.rs
+c17d39088fdf322bc79acf3b5cfe74fdc1b80ecab5c6b6210f23f42efea055c6  scripts/rv3_guard_positions.py
+b4050f7abb9a2de5d0c7c18701775af9dfec115a360c81212884373a58f8381f  scripts/rv3_loan_order.mjs
+54eeb98b65767888a9419a2ab302e94b4c52545e408e35a9f6dfe332ce51fafc  scripts/rv3_readback.py
+393ed8d4237a7ed437e0911527a293d07a2b94a17ddc15b208bdf50c46d2df3e  mdbook-rustviz/test-book/mdbook_plugin/helpers.js
+9c67b198e170b08431f5a197b675d26687f309e7e25df0ab02947acf61d38cd7  playground/frontend/public/ex-assets/helpers.js
+5fc72c50b23d4a41d5a24d06d83b358a124eb95c24b6968e9564685d68a2fdc8  scripts/rv3_end_origins.py
+c1293cc716cff65283cacada87f314fbe0b6952f0b84747ffe07abf0fc44f5bb  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v62g-root/bin/cargo-rv-plugin
+76c117490327b2837195637f4ec3bdfa11a42a4b86243ce6f3f18d61495d3a3a  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v62g-root/bin/rv-plugin-driver
+3249 guard61-source.sha
+clippy
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+
+exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 18s
+units
+cargo test --locked -p rustviz-plugin --lib 
+
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 28s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.83s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.88s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.97s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 1.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 5.54s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 17.96s
+budget
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+render budget (linux, default): cr_p27_big (186 lines): 14.11 CPU s (14.66 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.19 CPU s (1.39 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 14.28 CPU s (14.47 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.20 CPU s (1.25 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.46s
+pins
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.27s
+test result: ok. 704 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 103.08s
+base-root.gpins61c
+test guard_attempt_closure ... FAILED
+test guard_attempt_two_calls_in_source_order ... FAILED
+test guard_attempt_variant_field ... FAILED
+test guard_attempt_shadowed_name ... FAILED
+test guard_attempt_borrow_in_test ... FAILED
+test guard_attempt_second_binding ... FAILED
+test guard_attempt_let_chain_borrows ... FAILED
+test guard_attempt_precedes_its_releases ... FAILED
+test guard_attempt_second_pattern_after_literal_test ... FAILED
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 695 filtered out; finished in 1.15s
+d239.gpins61c
+test guard_attempt_two_calls_in_source_order ... ok
+test guard_attempt_closure ... ok
+test guard_attempt_let_chain_borrows ... ok
+test guard_attempt_variant_field ... ok
+test guard_attempt_shadowed_name ... ok
+test guard_attempt_second_binding ... ok
+test guard_attempt_borrow_in_test ... ok
+test guard_attempt_precedes_its_releases ... ok
+test guard_attempt_second_pattern_after_literal_test ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 695 filtered out; finished in 4.23s
+v61r-root.gpins61c
+test guard_attempt_closure ... FAILED
+test guard_attempt_two_calls_in_source_order ... FAILED
+test guard_attempt_second_binding ... FAILED
+test guard_attempt_borrow_in_test ... FAILED
+test guard_attempt_shadowed_name ... FAILED
+test guard_attempt_variant_field ... FAILED
+test guard_attempt_let_chain_borrows ... FAILED
+test guard_attempt_precedes_its_releases ... FAILED
+test guard_attempt_second_pattern_after_literal_test ... FAILED
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 695 filtered out; finished in 1.19s
+v62g.gpins61c
+test guard_attempt_two_calls_in_source_order ... ok
+test guard_attempt_let_chain_borrows ... ok
+test guard_attempt_closure ... ok
+test guard_attempt_second_binding ... ok
+test guard_attempt_shadowed_name ... ok
+test guard_attempt_variant_field ... ok
+test guard_attempt_borrow_in_test ... ok
+test guard_attempt_precedes_its_releases ... ok
+test guard_attempt_second_pattern_after_literal_test ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 695 filtered out; finished in 2.42s
+--- v62g-render.log
+Sat Dec 19 03:31:18 UTC 2026
+examples-v62g 42 ok
+Sat Dec 19 03:31:21 UTC 2026
+v62g 2896 ok
+Sat Dec 19 03:34:27 UTC 2026
+generated-v62g 3222 ok
+Sat Dec 19 03:39:37 UTC 2026
+--- v62g-limits.stats
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354262 median 5 longest 25 over 25 0
+text sentences 1332339 median 7 longest 25 over 25 0
+--- v62g-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 308, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 297, 'deleted': 2, 'added': 3} delta words -41
+--- v62g-words.stats
+Counter({'records': 1255047, 'end': 53412, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+--- v62g-att.stats
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 18, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87753, 'several array moves': 11, 'statements': 160650, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1633}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10134, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364175, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+--- v62g-hovers.log
+{"files":11,"marks":1019,"reached":788,"other":0,"noBrief":0}
+{"files":11,"marks":858,"reached":656,"other":0,"noBrief":0}
+{"files":10,"marks":613,"reached":505,"other":0,"noBrief":0}
+{"files":10,"marks":830,"reached":632,"other":0,"noBrief":0}
+{"files":724,"marks":92573,"reached":75762,"other":0,"noBrief":0}
+{"files":724,"marks":94868,"reached":77844,"other":0,"noBrief":0}
+{"files":724,"marks":93399,"reached":76929,"other":0,"noBrief":0}
+{"files":724,"marks":88450,"reached":72908,"other":0,"noBrief":0}
+{"files":806,"marks":196004,"reached":152514,"other":0,"noBrief":0}
+{"files":806,"marks":195112,"reached":152713,"other":0,"noBrief":0}
+{"files":805,"marks":195043,"reached":151728,"other":0,"noBrief":0}
+{"files":805,"marks":193172,"reached":150470,"other":0,"noBrief":0}
+--- v62g-joined-audit-all
+Build killed 28
+Build valid 4
+Pointer killed 36
+Pointer valid 74
+UnnamedCall killed 28
+UnnamedCall valid 247
+--- v62g-off-diff.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'elements': 563, 'any': 2, 'paint': 2, 'identical_unsupported': 2})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+--- v62g-probes.log
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+box_payload_whole_move_898 bb18 switchInt(copy ((*_29).1: i32)) -> [0: bb20, otherwise: bb19]
+box_payload_whole_move_898 bb19 falseEdge -> [real: bb22, imaginary: bb21]
+box_payload_whole_move_898 bb20 falseEdge -> [real: bb23, imaginary: bb19]
+box_payload_whole_move_898 bb22 _48 = &(*_29);
+box_payload_whole_move_898 bb22 switchInt(move _49) -> [0: bb29, otherwise: bb28]
+box_payload_whole_move_898 bb28 _47 = move (*_29);
+box_payload_whole_move_898 bb29 goto -> bb21;
+box_payload_whole_move_898 borrow x710 -> x760 merged. One bb28[6] move instead of two copies of its token. Explanation parts retained.
+box_payload_whole_move_898 indexed timeline elements 597 596 other changed site attributes {'data-rv-from-site': 300, 'data-rv-to-site': 260, 'data-rv-site': 177}
+match_guard_let_chain bb9 switchInt(copy _7) -> [0: bb11, otherwise: bb10]
+match_guard_let_chain bb10 falseEdge -> [real: bb13, imaginary: bb12]
+match_guard_let_chain bb11 falseEdge -> [real: bb14, imaginary: bb10]
+match_guard_let_chain bb13 _18 = &_2;
+match_guard_let_chain bb13 ::deref(move _18) -> [return: bb17
+match_guard_let_chain bb17 ::last(move _16) -> [return: bb18
+match_guard_let_chain bb18 _19 = discriminant(_15);
+match_guard_let_chain bb18 switchInt(move _19) -> [1: bb19, otherwise: bb24]
+match_guard_let_chain bb19 falseEdge -> [real: bb20, imaginary: bb24]
+match_guard_let_chain bb20 _22 = &_1;
+match_guard_let_chain bb20 _21 = &(*_22);
+match_guard_let_chain bb20 check(move _21) -> [return: bb21
+match_guard_let_chain both dots/calls right 50px. Verified arrow path change. M 245.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275 M 295.25 275 L 330 275 A 10 10 0 0 1 350 275 L 400 275 A 10 10 0 0 1 420 275 L 482 275
+match_guard_let_chain indexed timeline elements 154 154 other changed site attributes {'data-rv-from-site': 82, 'data-rv-to-site': 79, 'data-rv-site': 44}
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]} ['box_payload_whole_move_898.rs', 'match_guard_let_chain.rs']
+--- extra-check-v62g.log
+Counter({'review51': 56, 'pass-extra': 10, 'method-extra': 10, 'question-extra': 6, 'loops-extra': 5, 'stress57-extra': 2, 'jump-extra': 1})
+pass-v62g 10
+review51-v62g 56
+question-v62g 6
+loops-v62g 5
+method-v62g 10
+stress57-v62g 2
+jump-v62g 1
+--- path-v62g.log
+corpus {"Brief": 2913, "Explain": 2913, "figures_hits": 266, "figures_repeated": 172, "hits": 2135, "programs": 2407, "records": 2518, "repeated": 566, "targets": 281420}
+book {"figures_hits": 0, "figures_repeated": 0, "programs": 127, "targets": 3329}
+combos {"Brief": 535, "Explain": 535, "figures_hits": 46, "figures_repeated": 36, "hits": 341, "programs": 362, "records": 454, "repeated": 104, "targets": 18694}
+examples {"Brief": 44, "Explain": 44, "figures_hits": 3, "figures_repeated": 3, "hits": 30, "programs": 42, "records": 37, "repeated": 6, "targets": 2581}
+generated {"Brief": 33238, "Explain": 33238, "figures_hits": 1411, "figures_repeated": 1263, "hits": 22941, "programs": 3222, "records": 28189, "repeated": 7373, "targets": 607425}
+all {"Brief": 36730, "Explain": 36730, "figures_hits": 1726, "figures_repeated": 1474, "hits": 25447, "programs": 6160, "records": 31198, "repeated": 8049, "targets": 913449}
+--- cp61-final-face.counts
+cp61-final-face 0 findings
+all 6160 figures 913449 reachable 1151941 observations 2840832 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56874 units 0 unread 0 flagged
+corpus 2407 figures 281420 reachable 343097 observations 845750 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7910 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779331 observations 1921167 units 0 unread 0 flagged
+--- guard61-f.log
+Counter({'matched': 1394, 'files': 691, 'flags': 32, 'with flags': 15, 'guard operand lane': 1})
+--- cp61final-guardflags.log
+Counter({'matched': 1422, 'files': 691, 'guard operand lane': 5, 'flags': 0})
+--- cp61-programs.log
+85 changed inputs, 71 viewer alone, 202 changed observations
+--- cp61pr-delta.log
+book Counter({'files': 127, 'identical timeline and hovers': 127})
+combos Counter({'files': 362, 'identical timeline and hovers': 357, 'permutation': 7, 'words': 7, 'timeline changed': 5, 'changed observations': 5, 'proof only': 1})
+corpus Counter({'files': 2407, 'identical timeline and hovers': 2383, 'permutation': 60, 'changed observations': 24, 'viewer only': 16, 'words': 11, 'timeline changed': 8, 'removed': 2, 'lost hit': 2, 'proof lost': 2, 'proof gained': 2, 'new': 1, 'gained hit': 1})
+examples Counter({'files': 42, 'identical timeline and hovers': 41, 'words': 2, 'timeline changed': 1, 'permutation': 1, 'changed observations': 1})
+generated Counter({'files': 3222, 'identical timeline and hovers': 3167, 'permutation': 110, 'viewer only': 55, 'changed observations': 55})
+--- cp61pr-reconciliation
+Box, two hits became one reachable hit with identical proof multiset Counter({(4, 'Borrow', 'Point(At(bb22[1]))'): 1, (4, 'End', 'Edge(bb22[8], bb29[0])'): 1, (4, 'End', 'Edge(bb28[4], bb28[5])'): 1})
+Two access certificates replaced on the same marks. HIR (265, 319, 7, 9, 157, 357, 5, 11, 217, 218, 7, 7, 'match') normal events on s [(0, [0, 1], 'CallResult', 3), (67, [20, 5], 'Borrow', 7), (75, [20, 7], 'LoanEnd', 7), (95, [22, 16], 'Borrow', 8), (172, [28, 4], 'LoanEnd', 8), (191, [33, 1], 'DropSite', 12), (192, [34, 0], 'ScopeEnd', 12), (203, [33, 1], 'RuntimeDrop', 12)]
+Programs 85 observations Counter({'permutation': 178, 'words': 20, 'removed': 2, 'new': 1, 'proof only': 1})
+--- v61r62g-paint.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 5, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'elements': 569, 'any': 8, 'paint': 2})
+focused Counter({'files': 42, 'rendered': 42, 'any': 1, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 0, 'paint': 0, 'elements': 0})
+--- v61r62g-witness.log
+Counter({('+', '', 'Caption/Holding'): 6, ('-', '', 'Caption/Related'): 5, ('-', '', 'Access'): 2, ('+', '', 'Caption/Related'): 1})
+--- viewer-v62g.log
+rustviz-lib/src/helpers.js
+[407:407:1218/224412.821031:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[407:407:1218/224412.894312:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired formatting cases passed
+[610:610:1218/224415.691788:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[610:610:1218/224415.712552:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+184 paired start and end cases passed
+[813:813:1218/224424.525032:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[813:813:1218/224424.596968:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired Brief cases passed
+[1008:1008:1218/224427.126979:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[1008:1008:1218/224427.199838:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+none Mutable borrow of p.name for add_assign until return.
+repeated operand Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign until return.
+loan Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+issue Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+other source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+no source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+missing certificate Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+end Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+alias Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+path Mutable borrow of p.name for add_assign until return. In the else branch, mutable borrow of p.name for add_assign.
+other method Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for sub_assign.
+second operation Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign. Another operation.
+other duration Mutable borrow of p.name for add_assign until the end of the loop. Mutable borrow of p.name for add_assign.
+playground/frontend/public/ex-assets/helpers.js
+[1205:1205:1218/224428.999130:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[1205:1205:1218/224429.020381:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired formatting cases passed
+[1401:1401:1218/224431.899204:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.systemd1.UnitExists: Unit app-org.chromium.Chromium-1401.scope was already loaded or has a fragment file.
+[1401:1401:1218/224431.921931:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+184 paired start and end cases passed
+[1608:1608:1218/224439.222916:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[1608:1608:1218/224439.294785:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired Brief cases passed
+[1799:1799:1218/224441.336854:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.FileNotFound: Failed to set unit properties: No such file or directory
+[1799:1799:1218/224441.401476:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+none Mutable borrow of p.name for add_assign until return.
+repeated operand Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign until return.
+loan Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+issue Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+other source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+no source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+missing certificate Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+end Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+alias Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+path Mutable borrow of p.name for add_assign until return. In the else branch, mutable borrow of p.name for add_assign.
+other method Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for sub_assign.
+second operation Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign. Another operation.
+other duration Mutable borrow of p.name for add_assign until the end of the loop. Mutable borrow of p.name for add_assign.
+mdbook-rustviz/test-book/mdbook_plugin/helpers.js
+[1993:1993:1218/224442.998207:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[1993:1993:1218/224443.014547:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired formatting cases passed
+[2188:2188:1218/224445.136908:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[2188:2188:1218/224445.200275:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+184 paired start and end cases passed
+[2396:2396:1218/224451.627756:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.InvalidArgs: Process 2396 is a kernel thread, refusing.
+[2396:2396:1218/224451.696211:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+78 paired Brief cases passed
+[2586:2586:1218/224453.515380:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.UnixProcessIdUnknown: Failed to set unit properties: No such process
+[2586:2586:1218/224453.531585:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+none Mutable borrow of p.name for add_assign until return.
+repeated operand Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign until return.
+loan Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+issue Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+other source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+no source Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+missing certificate Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+end Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+alias Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign.
+path Mutable borrow of p.name for add_assign until return. In the else branch, mutable borrow of p.name for add_assign.
+other method Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for sub_assign.
+second operation Mutable borrow of p.name for add_assign until return. Mutable borrow of p.name for add_assign. Another operation.
+other duration Mutable borrow of p.name for add_assign until the end of the loop. Mutable borrow of p.name for add_assign.
+--- b75c-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 4
+corpus missing stated 13
+--- b75c-replays
+6 {'required': 17, 'groups': 7, 'replays': 54, 'words 0': 26, 'words 1': 26, 'line': 26, 'hit': 26, 'role': 26, 'lane': 26, 'owner': 26, 'column': 26} failures 0
+--- b75c-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 154775, 'previous links': 158817, 'same link': 158698, 'renumbered': 16, 'missing -> stated': 17, 'changed link': 119, 'surrounding text': 7}
+--- b76a-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 114
+corpus missing stated 1076
+--- b76a-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 154792, 'previous links': 158834, 'same link': 158834, 'missing -> stated': 1190}
+--- b76a-audit
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2191, 'links': 2235, 'different row': 115, 'same citation and kind': 133, 'claims': 1549, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 30, 'quoted macro name': 167, 'stated': 10271, 'links': 10484, 'different row': 686, 'related binding': 1061, 'no local': 312, 'same citation and kind': 1234, 'claims': 6432, 'sentence positions': 14624, 'missing to stated': 114, 'outer column': 85}
+corpus {'figures': 2407, 'refused': 188, 'quoted macro name': 18730, 'stated': 143520, 'links': 147346, 'different row': 9664, 'no local': 2380, 'related binding': 9280, 'claims': 97554, 'sentence positions': 215736, 'same citation and kind': 13088, 'missing to stated': 1076, 'outer column': 822}
+--- b76a-joint.log
+links-83 36 overlap 0
+links-84 60 overlap 0
+links-85 72 overlap 0
+links-86 61 overlap 0
+links-87 30 overlap 0
+links-88 84 overlap 0
+links-89 24 overlap 0
+links-90 90 overlap 0
+links-91 20 overlap 0
+links-92 27 overlap 0
+links-93 35 overlap 0
+links-94 51 overlap 0
+links2-21 61 overlap 0
+links2-22 46 overlap 0
+links2-23 83 overlap 0
+links2-24 46 overlap 0
+links2-25 47 overlap 0
+links2-26 42 overlap 0
+links2-27 55 overlap 0
+links2-28 54 overlap 0
+links2-29 43 overlap 0
+links2-30 43 overlap 0
+links2-31 46 overlap 0
+links2-32 33 overlap 0
+DIFFERENT ('shadow_match_arm.rs', 3, 42)
+DIFFERENT ('vfix5_chain_operand_conditions.rs', 22, 26)
+combined 1190 expected 1189 changed evidence 2 lost key rows 0 extra key rows 1
+--- b76a-replays
+362 {'required': 1190, 'groups': 756, 'replays': 7323, 'words 0': 2761, 'words 1': 2683, 'line': 2283, 'hit': 2283, 'role': 2283, 'lane': 2283, 'owner': 1976, 'column': 1976, 'endpoints': 268, 'symbols': 50, 'handle': 38, 'alternatives': 34} failures 0
+--- b76a.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 288,
+    "figures": 362,
+    "missing": 2111,
+    "stated": 10271,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1573,
+    "figures": 2407,
+    "missing": 15373,
+    "stated": 143520,
+    "total": 516170
+  }
+}
+--- cp61sum
+b74a {'programs': 2896, 'events': 553450, 'claims': 104772, 'citations': 122945, 'C8': 55834, 'links': 158817, 'stated': 154775, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 18691, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b74a stated / missing [('book', 2191, 0), ('combos', 10153, 2229), ('corpus', 142431, 16462)]
+b74a changed keys 1183
+by kind [(('combos', 'missing', 'stated', 'Assignment'), 19), (('combos', 'missing', 'stated', 'Borrow'), 22), (('combos', 'missing', 'stated', 'CallResult'), 20), (('combos', 'missing', 'stated', 'DropSite'), 1), (('combos', 'missing', 'stated', 'LoanEnd'), 1), (('combos', 'missing', 'stated', 'Move'), 22), (('combos', 'missing', 'stated', 'RuntimeDrop'), 1), (('corpus', 'missing', 'stated', 'Assignment'), 180), (('corpus', 'missing', 'stated', 'Borrow'), 206), (('corpus', 'missing', 'stated', 'CallResult'), 32), (('corpus', 'missing', 'stated', 'DropSite'), 46), (('corpus', 'missing', 'stated', 'LoanEnd'), 204), (('corpus', 'missing', 'stated', 'Move'), 232), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 7), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 45), (('corpus', 'missing', 'stated', 'ScopeEnd'), 145)]
+b75c {'programs': 2896, 'events': 553450, 'claims': 104779, 'citations': 122955, 'C8': 55834, 'links': 158834, 'stated': 154792, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 18674, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b75c stated / missing [('book', 2191, 0), ('combos', 10157, 2225), ('corpus', 142444, 16449)]
+b75c changed keys 17
+by kind [(('combos', 'missing', 'stated', 'Borrow'), 2), (('combos', 'missing', 'stated', 'GuardView'), 2), (('corpus', 'missing', 'stated', 'Borrow'), 4), (('corpus', 'missing', 'stated', 'GuardView'), 4), (('corpus', 'missing', 'stated', 'LoanEnd'), 5)]
+b76a {'programs': 2896, 'events': 553450, 'claims': 105535, 'citations': 124162, 'C8': 55834, 'links': 160065, 'stated': 155982, 'C6': 86737, 'C4': 3284, 'C10': 5263, 'C2': 5518, 'C9': 6750, 'missing': 17484, 'C1': 199499, 'C7': 14040, 'C3': 2859, 'C5': 200}
+b76a stated / missing [('book', 2191, 0), ('combos', 10271, 2111), ('corpus', 143520, 15373)]
+b76a changed keys 1190
+by kind [(('combos', 'missing', 'stated', 'Assignment'), 16), (('combos', 'missing', 'stated', 'Borrow'), 32), (('combos', 'missing', 'stated', 'CallResult'), 1), (('combos', 'missing', 'stated', 'Copy'), 3), (('combos', 'missing', 'stated', 'DropSite'), 13), (('combos', 'missing', 'stated', 'LoanEnd'), 30), (('combos', 'missing', 'stated', 'Move'), 12), (('combos', 'missing', 'stated', 'RuntimeDrop'), 6), (('combos', 'missing', 'stated', 'ScopeEnd'), 1), (('corpus', 'missing', 'stated', 'Assignment'), 218), (('corpus', 'missing', 'stated', 'Borrow'), 176), (('corpus', 'missing', 'stated', 'CallResult'), 71), (('corpus', 'missing', 'stated', 'Copy'), 35), (('corpus', 'missing', 'stated', 'DropSite'), 90), (('corpus', 'missing', 'stated', 'LoanEnd'), 178), (('corpus', 'missing', 'stated', 'Move'), 231), (('corpus', 'missing', 'stated', 'ReferenceLastUse'), 11), (('corpus', 'missing', 'stated', 'ReferentWrite'), 3), (('corpus', 'missing', 'stated', 'RuntimeDrop'), 47), (('corpus', 'missing', 'stated', 'ScopeEnd'), 16)]
+--- cp61adjusted-ctls
+links-o-guardarms-controls 0 11 712 {'binding': 11, 'binding body': 22, 'binding local': 22, 'column': 22, 'copy_type': 11, 'definition': 11, 'end': 22, 'endpoints': 22, 'fields': 11, 'guard': 11, 'hit': 22, 'imaginary': 33, 'input':
+files 1 failed 0
+--- cp61final-book-controls
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp61final-guard61-controls
+9 164 {'axis': 6, 'binding': 6, 'column': 6, "compiler (10, '10.0')": 1, "compiler (16, '6.0')": 1, "compiler (3, '13.0')": 1, "compiler (3, '4.0')": 1, "compiler (4, '127.1')": 1, "compiler (4, '18.0')": 1, 'compiler binding': 6, 'compiler guard': 6, 'compiler guard_ref': 6, 'compiler immutable_ref': 6, 'compiler kind': 6, 'compiler loan': 6, 'compiler names': 6, 'compiler op': 6, 'compiler span': 6, 'compiler store': 6, 'condition operand ': 2, 'condition operand 44.0': 2, 'condition operand 44.2': 2, 'ends before start 0': 1, 'ends before start 1': 1, 'erased arm': 6, 'extent': 6, 'holder 0': 6, 'holder 1': 6, 'lender 0': 6, 'lender 1': 6, 'line': 6, 'nested arm': 6, 'permission 0': 6, 'permission 1': 6, 'sibling': 6, 'unreachable': 6}
+--- cp61final-guard61-svg
+Guard SVG trials 58 {'control': 6, 'column': 4, 'source': 4, 'row': 4, 'hidden': 4, 'lane': 6, 'no-lane': 6, 'holder 0': 4, 'source name 0': 4, 'permission 0': 4, 'holder 1': 4, 'source name 1': 4, 'permission 1': 4}
+--- cp61final-guard61-pair-controls
+2 56 {'binding HIR': 2, 'binding body': 2, 'binding local': 2, 'column': 2, 'guard HIR': 2, 'guard binding': 2, 'guard exit count': 2, 'guard exit span': 4, 'hit': 2, 'kind': 2, 'lane': 2, 'line': 2, 'loan': 4, 'op': 2, 'place': 4, 'successor': 4, 'wording 0': 8, 'wording 1': 8}
+--- cp61final-guard61-pair-svg
+SVG trials 34 {'control': 2, 'hidden': 2, 'lane': 2, 'role': 2, 'column': 2, 'row': 2, 'source': 2, 'Explain': 10, 'Brief': 10}
+--- cp61final-ctls
+files 259 failed 1
+--- cp61final-link
+4 74 {'binding body': 1, 'binding local': 1, 'bool': 1, 'callable': 1, 'callee': 6, 'column': 1, 'constant': 1, 'copy_type': 1, 'endpoint': 4, 'expanded glyph': 3, 'expanded row': 3, 'hit': 4, 'lane': 4, 'line': 4, 'move_out': 4, 'ordinal': 5, 'place': 4, 'replace': 1, 'retained destructor': 1, 'successor': 1, 'type': 1, 'wording 0': 11, 'wording 1': 11}
+--- cp61final-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+--- garm61-before
+10 647 {'binding': 10, 'binding body': 20, 'binding local': 20, 'column': 20, 'copy_type': 10, 'definition': 10, 'end': 20, 'endpoints': 20, 'fields': 10, 'guard': 10, 'hit': 20, 'imaginary': 30, 'input': 2, 'kind': 10, 'lane': 20, 'line': 20, 'mutable view': 10, 'no live path': 10, 'op': 10, 'ordinal': 10, 'ordinary binding': 10, 'other element': 3, 'other exit': 20, 'other loan': 10, 'other resumption': 10, 'other stroke': 20, 'other tuple': 2, 'place': 30, 'region': 10, 'role': 20, 'store': 10, 'successor': 30, 'type': 20, 'wording 0': 60, 'wording 1': 60, 'words': 20, 'wrong arm': 20}
+--- garm61-after
+11 712 {'binding': 11, 'binding body': 22, 'binding local': 22, 'column': 22, 'copy_type': 11, 'definition': 11, 'end': 22, 'endpoints': 22, 'fields': 11, 'guard': 11, 'hit': 22, 'imaginary': 33, 'input': 3, 'kind': 11, 'lane': 22, 'line': 22, 'mutable view': 11, 'no live path': 11, 'op': 11, 'ordinal': 11, 'ordinary binding': 11, 'other element': 3, 'other exit': 22, 'other loan': 11, 'other resumption': 11, 'other stroke': 22, 'other tuple': 2, 'place': 33, 'region': 11, 'role': 22, 'store': 11, 'successor': 33, 'type': 22, 'wording 0': 66, 'wording 1': 66, 'words': 22, 'wrong arm': 22}
+--- guard61-interaction-svg
+SVG trials 33 {'control': 4, 'Explain': 7, 'Brief': 7, 'column': 3, 'row': 3, 'role': 3, 'lane': 3, 'hidden': 3}
+--- b76a-quote.log
+combined 1190 expected 1190 changed evidence 0 lost key rows 0 extra key rows 0
+b75c → b76a {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 154792 prior links 158834
+new stated keys 1190 in 362 programs
+b75c
+Borrow 6
+GuardView 6
+LoanEnd 5
+b76a
+Move 243
+Assignment 234
+Borrow 208
+LoanEnd 208
+DropSite 103
+CallResult 72
+RuntimeDrop 53
+Copy 38
+ScopeEnd 17
+ReferenceLastUse 11
+ReferentWrite 3
+    260 cp61final-ctls
+    203 cp61pr-delta.tsv
+      5 cp61pr-delta-extra.tsv
+      0 cp61final-guardflags
+     32 guard61-f
+      0 cp61-final-face.jsonl
+      0 cp61-final-face.unread
+      0 v62g-att.jsonl
+      0 v62g-limits
+      0 v62g-words
+      0 b76a.err
+      0 b76a-claimdiff.jsonl
+    126 b75c-claimdiff.jsonl
+   2520 b76a-yield.tsv
+   3146 total

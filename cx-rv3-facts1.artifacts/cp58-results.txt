@@ -1,0 +1,393 @@
+CP58 • v59d-root • j970-g1, December 19 UTC, 2026. Paths under RUNDIR/big
+ec4e21e7c9f10d7be96582ae7f57c94d47f4f8e69c74a61b4873026be1a308dd  gate58d/work.patch
+Rust plugin
+a7dd94b0d12027b62ca36ba37529d0460a5207e1dff7d9b62a4f275b073ff53d  -
+c8650aedb5340fd07adf1db039138a10c54900ce531dccee46eb0524d916747d  gate58droot/work.patch
+Rust plugin
+a7dd94b0d12027b62ca36ba37529d0460a5207e1dff7d9b62a4f275b073ff53d  -
+4412694a3fd57b325eb3ebf55245dd214ff4882d608fa2f24b2985eab65ce702  gate58publish/work.patch
+Rust plugin
+a7dd94b0d12027b62ca36ba37529d0460a5207e1dff7d9b62a4f275b073ff53d  -
+2e22f930cd6e750e5d3202f17ea3bdbfa53b115c1a108fe3d528dccb96368eaa  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v59d-root/bin/cargo-rv-plugin
+ad67b5bc4d58c037a52251e31b66a8d752ab726d9934710bec622c3278184f6b  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v59d-root/bin/rv-plugin-driver
+cargo clippy -p rustviz-plugin --locked -- -A clippy::all -D clippy::disallowed_methods -D clippy::iter_over_hash_type -D unfulfilled_lint_expectations 
+exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.05s
+cargo test --locked -p rustviz-plugin --lib 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 55s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.64s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.76s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.73s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.81s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 401 filtered out; finished in 4.57s
+test result: ok. 397 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 14.42s
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- --nocapture 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.40s
+test result_condition_fallthrough_call ... ok
+test result_condition_later_test_in_chain ... ok
+test result_condition_repeated_comparison ... ok
+test result_mentions_only_the_actual_empty_constructor_or_closure ... ok
+test result: ok. 689 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.28s
+cargo test --locked -p rustviz-lib --test render_budget -- --nocapture 
+exit 0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.14s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+render budget (linux, default): cr_p27_big (186 lines): 15.96 CPU s (17.04 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.26 CPU s (1.65 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 17.15 CPU s (17.97 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.43 CPU s (1.86 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.21s
+cp58z-50-base-root.pins
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 680 filtered out; finished in 1.15s
+cp58z-50-v58g-root.pins
+test result: FAILED. 1 passed; 8 failed; 0 ignored; 0 measured; 680 filtered out; finished in 1.09s
+cp58z-51-base-root.pins
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 683 filtered out; finished in 0.57s
+cp58z-51-v58g-root.pins
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 683 filtered out; finished in 0.55s
+cp58z-52-base-root.pins
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 688 filtered out; finished in 0.28s
+cp58z-52-v58g-root.pins
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 688 filtered out; finished in 0.28s
+cp58z-53-base-root.pins
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 678 filtered out; finished in 0.73s
+cp58z-53-v58g-root.pins
+test result: FAILED. 0 passed; 11 failed; 0 ignored; 0 measured; 678 filtered out; finished in 0.84s
+cp58d-50.pins
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 680 filtered out; finished in 2.28s
+cp58d-51.pins
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 683 filtered out; finished in 1.60s
+cp58d-52.pins
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 688 filtered out; finished in 0.40s
+cp58d-53.pins
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 678 filtered out; finished in 1.89s
+panic58-cp16-red.log
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.02s
+panic58-red
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 401 filtered out; finished in 0.02s
+panic58-green
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out; finished in 0.54s
+panic58-repeat 31-test successes
+32
+refusal shapes/cr_p06_async.rs.z 101 228ed3a5fbec8e08b618568f7809f09cdf3ac60b96e649acb6839d485dd808ee error: rustviz: unsupported: RustViz can't visualize this program yet: async functions aren't supported yet (RustViz doesn't draw the body of `take`, which runs when the future it returns is polled).
+refusal shapes/cr_p09_user_macro.rs.z 101 5e2821464741b657f2f444d8bb447bd9fe915b44c8332f4aa47b86edfd1b6930 error: rustviz: unsupported: RustViz can't visualize this program yet: user-defined macros that use a variable (`s`, line 8) aren't supported yet (the use inside `consume!` isn't visualized).
+2896 [(('book', True), 127), (('combos', True), 362), (('other corpus', True), 2269), (('shapes', False), 2), (('shapes', True), 136)]
+--- cp58-final-face-summary
+cp58-final-face 0 findings
+all 6160 figures 913450 reachable 1151942 observations 2840824 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18694 reachable 22685 observations 56872 units 0 unread 0 flagged
+corpus 2407 figures 281421 reachable 343098 observations 845746 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607425 reachable 779331 observations 1921167 units 0 unread 0 flagged
+--- cp58-final-face-counts
+cp58-final-face.stats [('book', 127, 3329, 3508), ('combos', 362, 18694, 22685), ('corpus', 2407, 281421, 343098), ('focused', 42, 2581, 3320), ('generated', 3222, 607425, 779331)]
+cp58-final-jump-v59d.stats [('focused', 1, 57, 57)]
+cp58-final-loops-v59d.stats [('focused', 5, 212, 212)]
+cp58-final-method-v59d.stats [('focused', 10, 395, 396)]
+cp58-final-pass-v59d.stats [('focused', 10, 462, 602)]
+cp58-final-question-v59d.stats [('focused', 6, 369, 522)]
+cp58-final-review51-v59d.stats [('focused', 56, 2682, 3389)]
+cp58-final-stress57-v59d.stats [('focused', 2, 117, 117)]
+--- v59d-limits.stats
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354261 median 5 longest 25 over 25 0
+text sentences 1332338 median 7 longest 25 over 25 0
+--- v59d-att.stats
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 18, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87755, 'several array moves': 11, 'statements': 160656, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1633}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10134, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364175, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+--- v59d-words.stats
+Counter({'records': 1255047, 'end': 53412, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+--- v59d-hovers.log
+{"files":11,"marks":1019,"reached":788,"other":0,"noBrief":0}
+{"files":11,"marks":858,"reached":656,"other":0,"noBrief":0}
+{"files":10,"marks":613,"reached":505,"other":0,"noBrief":0}
+{"files":10,"marks":830,"reached":632,"other":0,"noBrief":0}
+{"files":724,"marks":92573,"reached":75762,"other":0,"noBrief":0}
+{"files":724,"marks":94869,"reached":77845,"other":0,"noBrief":0}
+{"files":724,"marks":93399,"reached":76929,"other":0,"noBrief":0}
+{"files":724,"marks":88450,"reached":72908,"other":0,"noBrief":0}
+{"files":806,"marks":196004,"reached":152514,"other":0,"noBrief":0}
+{"files":806,"marks":195112,"reached":152713,"other":0,"noBrief":0}
+{"files":805,"marks":195043,"reached":151728,"other":0,"noBrief":0}
+{"files":805,"marks":193172,"reached":150470,"other":0,"noBrief":0}
+--- v59d-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 308, 'deleted': 2, 'added': 3} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 297, 'deleted': 2, 'added': 3} delta words -41
+--- v59d-off-diff.log
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'identical_unsupported': 2, 'any': 0, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+--- extra-check-v59d.log
+Counter({'review51': 56, 'pass-extra': 10, 'method-extra': 10, 'question-extra': 6, 'loops-extra': 5, 'stress57-extra': 2, 'jump-extra': 1})
+pass-v59d 10
+review51-v59d 56
+question-v59d 6
+loops-v59d 5
+method-v59d 10
+stress57-v59d 2
+jump-v59d 1
+--- path-v58g.log
+corpus {"Brief": 3803, "Explain": 3803, "figures_hits": 312, "figures_repeated": 215, "hits": 2747, "programs": 2407, "records": 3211, "repeated": 769, "targets": 281421}
+book {"figures_hits": 0, "figures_repeated": 0, "programs": 127, "targets": 3329}
+combos {"Brief": 535, "Explain": 535, "figures_hits": 46, "figures_repeated": 36, "hits": 341, "programs": 362, "records": 454, "repeated": 104, "targets": 18692}
+examples {"Brief": 44, "Explain": 44, "figures_hits": 3, "figures_repeated": 3, "hits": 30, "programs": 42, "records": 37, "repeated": 6, "targets": 2581}
+generated {"Brief": 37088, "Explain": 37088, "figures_hits": 1421, "figures_repeated": 1290, "hits": 24383, "programs": 3222, "records": 30570, "repeated": 8055, "targets": 607425}
+all {"Brief": 41470, "Explain": 41470, "figures_hits": 1782, "figures_repeated": 1544, "hits": 27501, "programs": 6160, "records": 34272, "repeated": 8934, "targets": 913448}
+--- path-v59d.log
+corpus {"Brief": 2917, "Explain": 2917, "figures_hits": 266, "figures_repeated": 172, "hits": 2136, "programs": 2407, "records": 2522, "repeated": 567, "targets": 281421}
+book {"figures_hits": 0, "figures_repeated": 0, "programs": 127, "targets": 3329}
+combos {"Brief": 535, "Explain": 535, "figures_hits": 46, "figures_repeated": 36, "hits": 341, "programs": 362, "records": 454, "repeated": 104, "targets": 18694}
+examples {"Brief": 44, "Explain": 44, "figures_hits": 3, "figures_repeated": 3, "hits": 30, "programs": 42, "records": 37, "repeated": 6, "targets": 2581}
+generated {"Brief": 33238, "Explain": 33238, "figures_hits": 1411, "figures_repeated": 1263, "hits": 22941, "programs": 3222, "records": 28189, "repeated": 7373, "targets": 607425}
+all {"Brief": 36734, "Explain": 36734, "figures_hits": 1726, "figures_repeated": 1474, "hits": 25448, "programs": 6160, "records": 31202, "repeated": 8050, "targets": 913450}
+--- cp58d-programs.log
+maps, raw exports, code panels checked main 2896
+maps, raw exports, code panels checked examples- 42
+maps, raw exports, code panels checked generated- 3222
+{('corpus', 'programs'): 467, ('corpus', 'marks'): 3890, ('book', 'programs'): 1, ('book', 'marks'): 8, ('combos', 'programs'): 45, ('combos', 'marks'): 262, ('examples', 'programs'): 4, ('examples', 'marks'): 24, ('generated', 'programs'): 579, ('generated', 'marks'): 4467} {'Borrow': 1592, 'StorageEnd': 952, 'End': 1827, 'Drop': 1102, 'Store': 1275, 'LastUse': 360, 'Copy': 221, 'Move': 413, 'Result': 468, 'PartTaken': 202, 'NoPayload': 118, 'Consumed': 152, 'Reserve': 58, 'Handoff': 189, 'Caption/Related': 604, 'CopyBehavior': 18, 'Access': 12, 'Relay': 82, 'CallerBoundary': 101, 'Output': 2, 'TestRead': 2, 'WriteThrough': 11, 'DirectLimit': 185, 'ReferentWrite': 4, 'Yielded': 3, 'Activate': 6, 'Constructed': 19, 'MacroInput': 5, 'Signature': 6}
+--- cp58d-delta.log
+Counter({('generated', 'same geometry'): 226923, ('corpus', 'same geometry'): 114221, ('generated', 'words'): 4467, ('combos', 'same geometry'): 3891, ('corpus', 'words'): 3890, ('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('generated', 'programs with differences'): 579, ('corpus', 'programs with differences'): 467, ('examples', 'same geometry'): 433, ('combos', 'inputs'): 362, ('combos', 'words'): 260, ('book', 'inputs'): 127, ('combos', 'programs with differences'): 45, ('examples', 'inputs'): 42, ('book', 'same geometry'): 30, ('examples', 'words'): 24, ('corpus', 'proof gained'): 9, ('book', 'words'): 8, ('generated', 'proof gained'): 6, ('examples', 'programs with differences'): 4, ('corpus', 'proof lost'): 3, ('combos', 'reassigned to'): 2, ('combos', 'newly worded'): 2, ('combos', 'reach gain'): 2, ('combos', 'reassigned from'): 2, ('book', 'programs with differences'): 1, ('generated', 'proof lost'): 1})
+--- v58g59d-paint.log
+book Counter({'files': 127, 'rendered': 127, 'any': 1, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 45, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 467, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'any': 4, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 579, 'paint': 0, 'elements': 0})
+--- v58g59d-witness.log
+Counter({('+', '', 'CopyBehavior'): 15, ('+', '', 'StorageEnd'): 8, ('-', '', 'StorageEnd'): 4, ('-', '', 'CopyBehavior'): 3})
+--- b71gbat58-evidence.log
+b71gcontext → b71gbat58 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 150493 prior links 154458
+new stated keys 1601 in 527 programs
+combos	Activation	2	activate mutable argument until return
+combos	Assignment	1	checked update through IndexMut
+combos	Assignment	10	closure received at completion of let
+combos	Assignment	7	field taken from a returned product
+combos	Assignment	30	freshly constructed call input
+combos	Assignment	2	reserve mutable argument until return
+combos	Assignment	5	returned value assigned to a place
+combos	Assignment	8	whole value returned with explicit source loss
+combos	Assignment	2	write through closure field
+combos	Borrow	3	explicit borrow on arrow and recipient
+combos	CallResult	1	checked update through IndexMut
+combos	CallResult	3	field taken from a returned product
+combos	CallResult	1	fresh result supplied to a temporary field
+combos	Copy	1	field taken from a returned product
+combos	DropSite	1	Box destructor and every retained field on separate dots
+combos	DropSite	2	destructor before a write through a mutable reference
+combos	DropSite	17	replacement runs no old destructor
+combos	GuardView	5	guard slot for the selected binding
+combos	Move	2	activate mutable argument until return
+combos	Move	1	checked update through IndexMut
+combos	Move	7	field taken from a returned product
+combos	Move	1	fresh result supplied to a temporary field
+combos	Move	30	freshly constructed call input
+combos	Move	2	named let move with source consequence
+combos	Move	5	returned value assigned to a place
+combos	Move	8	whole value returned with explicit source loss
+combos	ReferenceLastUse	1	last direct use of the reference variable
+combos	ReferentWrite	1	checked update through IndexMut
+combos	ReferentWrite	2	write through closure field
+combos	Reservation	2	reserve mutable argument until return
+combos	RuntimeDrop	1	Box destructor and every retained field on separate dots
+combos	RuntimeDrop	2	destructor before a write through a mutable reference
+corpus	Activation	17	activate mutable argument past return
+corpus	Activation	17	activate mutable argument until return
+corpus	Assignment	3	checked update through IndexMut
+corpus	Assignment	24	checked update through a projected place
+corpus	Assignment	50	closure received at completion of let
+corpus	Assignment	37	field taken from a returned product
+corpus	Assignment	47	freshly constructed call input
+corpus	Assignment	2	future received at completion of let
+corpus	Assignment	28	loop result through a destructuring assignment
+corpus	Assignment	1	named input moved to numbered temporary field
+corpus	Assignment	12	named let move with source consequence
+corpus	Assignment	17	reserve mutable argument past return
+corpus	Assignment	17	reserve mutable argument until return
+corpus	Assignment	35	returned value assigned to a place
+corpus	Assignment	35	whole value returned with explicit source loss
+corpus	Assignment	20	write through closure field
+corpus	Borrow	279	explicit borrow on arrow and recipient
+corpus	CallResult	3	checked update through IndexMut
+corpus	CallResult	16	field taken from a returned product
+corpus	CallResult	23	fresh result supplied to a temporary field
+corpus	CallResult	8	loop result through a destructuring assignment
+corpus	CallResult	33	returned value assigned to a place
+corpus	Copy	14	field taken from a returned product
+corpus	DropSite	15	Box destructor and every retained field on separate dots
+corpus	DropSite	19	destructor before a write through a mutable reference
+corpus	DropSite	32	replacement runs no old destructor
+corpus	GuardView	24	guard slot for the selected binding
+corpus	LoanEnd	2	borrow ends at exact NLL edge, rival siblings stated separately
+corpus	LoanEnd	28	loan ends on both outcomes of one branch
+corpus	Move	17	activate mutable argument past return
+corpus	Move	17	activate mutable argument until return
+corpus	Move	3	checked update through IndexMut
+corpus	Move	24	checked update through a projected place
+corpus	Move	26	field taken from a returned product
+corpus	Move	23	fresh result supplied to a temporary field
+corpus	Move	47	freshly constructed call input
+corpus	Move	37	loop result through a destructuring assignment
+corpus	Move	2	named input moved to numbered temporary field
+corpus	Move	43	named let move with source consequence
+corpus	Move	35	returned value assigned to a place
+corpus	Move	35	whole value returned with explicit source loss
+corpus	Move	16	write through closure field
+corpus	ReferenceLastUse	26	last direct use at a resolved rvalue input
+corpus	ReferenceLastUse	122	last direct use of the reference variable
+corpus	ReferentWrite	3	checked update through IndexMut
+corpus	ReferentWrite	13	checked update through a projected place
+corpus	ReferentWrite	17	write through closure field
+corpus	Reservation	17	reserve mutable argument past return
+corpus	Reservation	17	reserve mutable argument until return
+corpus	RuntimeDrop	18	Box destructor and every retained field on separate dots
+corpus	RuntimeDrop	19	destructor before a write through a mutable reference
+--- b71gbat58-replays
+527 {'required': 1601, 'groups': 1022, 'replays': 13112, 'words 0': 3054, 'words 1': 3012, 'line': 2574, 'hit': 2574, 'role': 2574, 'lane': 2574, 'endpoints': 898, 'owner': 1637, 'column': 1637, 'alternatives': 944, 'symbols': 102, 'handle': 102} failures 0
+--- b72h-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+combos missing stated 5
+corpus missing stated 41
+corpus stated missing 6
+--- b72h-replays
+21 {'required': 46, 'groups': 31, 'replays': 213, 'words 0': 46, 'words 1': 46, 'line': 46, 'hit': 46, 'role': 46, 'lane': 46, 'owner': 32, 'column': 32, 'endpoints': 2, 'symbols': 2, 'handle': 2} failures 0
+--- b72h-claimdiff.err
+{'figures': 2896, 'events': 553450, 'previous keys': 152094, 'previous links': 156132, 'same link': 151255, 'changed link': 4877, 'surrounding text': 783, 'renumbered': 10, 'missing -> stated': 46, 'stated -> missing': 6}
+--- b72h-affected.err
+lost claim ('match_macro_arm_name_reused.rs', 3, 60) selected field into pattern binding
+lost claim ('match_scrutinee_move.rs', 3, 92) returned payload moved to pattern binding
+lost claim ('match_scrutinee_move.rs', 3, 99) returned payload moved to pattern binding
+lost claim ('match_scrutinee_move.rs', 3, 100) returned payload moved to pattern binding
+lost claim ('temporary_scrutinee_partly_moved.rs', 6, 253) returned payload moved to pattern binding
+lost claim ('temporary_scrutinee_partly_moved.rs', 6, 254) returned payload moved to pattern binding
+affected 5470 lost 6 claims 5660 {'quotes': 4835, 'adjacent words': 783, 'explicit continue end': 2, 'brief+explain': 2, 'brief+explain+quotes': 8, 'also identify the fallthrough end': 6, 'direct condition replaces reliance on the sibling': 13, 'stated to missing': 6, 'source and transfer sufficient after attaching pattern': 1, 'joint end of formatting borrows': 2, 'same guard and restriction, match the named binding on its path': 2}
+{('lexical end on each arrival', 'scope end at written continue'): 2, ('retained drop at written break', 'retained drop at a distinct exit'): 4, ('drop whole, rival siblings stated separately', 'drop whole'): 8, ('lexical end on each arrival, rival siblings stated separately', 'lexical end on each arrival'): 5, ('scope end at written break', 'lexical end at a distinct exit'): 2, ('selected field into pattern binding', 'transfer and source no longer usable'): 1, ('last direct use of current reference', 'formatting a pattern reference until the same return'): 1, ('formatting borrow to macro call return', 'formatting a pattern reference until the same return'): 1, ('guard reference restricts the scrutinee', 'shared reference for selected guard binding'): 2}
+--- b72h-affected.log
+425 {'required': 5470, 'groups': 3793, 'replays': 29296, 'words 0': 8456, 'words 1': 8519, 'line': 7119, 'hit': 7119, 'role': 7119, 'lane': 7119, 'owner': 5635, 'column': 5635, 'alternatives': 10106, 'endpoints': 957, 'distinct carrier': 208, 'symbols': 31, 'handle': 22} failures 0
+--- b72h.stats
+{
+  "book": {
+    "C1": 6118,
+    "C10": 67,
+    "C2": 110,
+    "C3": 57,
+    "C4": 40,
+    "C6": 1303,
+    "C7": 132,
+    "C8": 755,
+    "C9": 101,
+    "affected": 0,
+    "figures": 127,
+    "stated": 2191,
+    "total": 10874
+  },
+  "combos": {
+    "C1": 2021,
+    "C10": 318,
+    "C2": 460,
+    "C3": 119,
+    "C4": 171,
+    "C6": 4217,
+    "C7": 1743,
+    "C8": 4210,
+    "C9": 765,
+    "affected": 304,
+    "figures": 362,
+    "missing": 2484,
+    "stated": 9898,
+    "total": 26406
+  },
+  "corpus": {
+    "C1": 191360,
+    "C10": 4878,
+    "C2": 4948,
+    "C3": 2683,
+    "C4": 3073,
+    "C5": 200,
+    "C6": 81217,
+    "C7": 12165,
+    "C8": 50869,
+    "C9": 5884,
+    "affected": 1684,
+    "figures": 2407,
+    "missing": 18848,
+    "stated": 140045,
+    "total": 516170
+  }
+}
+--- cp58-causes.log
+combos stated ('direct use of the parameter ends on this edge',) 4
+combos stated ('loan ends entering selected branch',) 1
+corpus missing ('returned payload moved to pattern binding',) 5
+corpus missing ('selected field into pattern binding',) 1
+corpus stated ('borrow within a break expression',) 2
+corpus stated ('direct use of the parameter ends on this edge',) 6
+corpus stated ('drop whole',) 12
+corpus stated ('formatting loan ends on formatter return',) 1
+corpus stated ('lexical end on each arrival',) 3
+corpus stated ('literal stored at a checked index',) 6
+corpus stated ('loan ends entering selected branch',) 9
+corpus stated ('result moved into nested call',) 2
+52 receipts
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]}
+Exact after eight independently checked changes of index 1601
+--- cp58old-ctls
+files 143 failed 0
+--- cp58done-ctls
+files 143 failed 0
+--- cp58done-book-controls
+127 {'required': 2191, 'groups': 1549, 'replays': 12796, 'words 0': 2994, 'words 1': 3018, 'line': 2598, 'hit': 2598, 'role': 2598, 'lane': 2598, 'owner': 2022, 'column': 2022, 'alternatives': 5796, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0
+--- cp58done-alt
+replays 10 {'control': 2, 'inner': 4, 'both': 4}
+--- cp58d-questions-controls.log
+20 676 0 {'generic': 60, 'other question': 45, 'outcome': 42, 'role': 20, 'line': 20, 'end': 20, 'lane': 20, 'hit': 20, 'column': 15, 'binding': 15, 'handle': 15, 'endpoints': 20, 'callee': 20, 'arity': 20, 'language item': 20, 'call type': 20, 'control flow slot': 20, 'call target': 20, 'call row': 20, 'call range': 20, 'compiler expansion': 20, 'discriminant tag': 20, 'wrong discriminant': 20, 'test operand': 20, 'wrong switch': 20, 'question syntax': 20, 'residual opcode': 11, 'line in caption': 15, 'count': 15, 'predecessor call': 11, 'predecessor switch': 11, 'missing move out': 10, 'wrong member': 2, 'position': 2, 'symbols': 5, 'panel remap': 2}
+--- cp58d-questions-svg.log
+221 0 {('control', None): 20, ('words', 0): 20, ('words', 1): 20, ('both generic', None): 20, ('both wrong', None): 20, ('role', None): 20, ('row', None): 20, ('lane', None): 20, ('source', None): 20, ('hidden', None): 20, ('column', None): 15, ('destination', None): 5, ('no-lane', None): 1}
+--- cp58d-exit-controls.log
+{"brace HIR": 8, "brace span": 8, "call HIR": 2, "call position": 2, "callee": 2, "chain outcome": 3, "chain shape": 1, "common scope": 1, "comparison type": 1, "condition HIR": 1, "condition tree": 12, "different binding": 7, "end row": 23, "ends slot": 8, "enum alternatives": 2, "guard arms": 1, "guard input": 7, "imaginary outgoing edge": 3, "implicit else": 2, "not this departure": 3, "operator": 12, "original": 20, "other real arm": 3, "panel numbering": 3, "result type": 14, "return slot": 8, "role": 23, "stroke at another arm": 3, "switch span": 14, "tail expression": 1, "target pattern": 1, "tested slot": 14, "unlinked column": 22, "wrong lane": 23, "wrong outgoing field": 3}
+--- cp58d-exit-svg.log
+255 0 {('control', None): 20, ('word', 0): 35, ('word', 1): 35, ('word', None): 35, ('row', None): 20, ('role', None): 20, ('lane', None): 20, ('source', None): 20, ('hidden', None): 20, ('column', None): 19, ('no-lane', None): 6, ('swap real lanes', None): 4, ('destination', None): 1}
+--- cp58d-pass-controls.log
+totals {'role': 35, 'binding': 35, 'exit row': 35, 'endpoint': 35, 'lane': 35, 'hit': 35, 'tested place': 57, 'literal': 5, 'operation': 5, 'cycle': 5, 'changed principal': 5, 'operator': 5, 'positive': 29, 'unmerged lane': 1, 'diagonal': 1, 'incident stroke': 1, 'branch end': 1, 'branch span': 1, 'return slot': 1, 'bypass the assignment': 2, 'store input': 2, 'source method': 2, 'move source': 2, 'otherwise successor': 6, 'switch values': 6, 'arm alternatives': 6, 'macro expansion': 6, 'outer invocation': 6, 'predicate call position': 12, 'predicate call provenance': 12, 'test arms': 7, 'predicate application': 11, 'lazy operation': 6, 'end of slot': 4, 'merged end': 4, 'imaginary path': 2, 'iterator function': 11, 'displayed line': 11, 'loop location': 11, 'selected projection': 1} unexpected 0
+--- cp58d-pass-svg.log
+398 0 {('control', None): 29, ('word', 0): 63, ('word', 1): 63, ('word', None): 63, ('row', None): 29, ('role', None): 29, ('lane', None): 29, ('source', None): 29, ('hidden', None): 29, ('column', None): 29, ('no-lane', None): 5, ('swap real lanes', None): 1}
+--- arm58-controls-v59d
+4 47 {'binding body': 4, 'binding local': 4, 'column': 4, 'endpoint': 1, 'hit': 4, 'lane': 4, 'line': 4, 'wording 0': 11, 'wording 1': 11}
+--- arm58-svg-v59d
+SVG trials 45 {'control': 4, 'Explain': 11, 'Brief': 11, 'column': 4, 'role': 3, 'row': 4, 'lane': 4, 'hidden': 4}
+--- arrival58-v59d
+2 37 {'binding body': 1, 'binding local': 1, 'column': 2, 'different fallback': 1, 'end': 1, 'equivalent carriers 0': 1, 'equivalent carriers 1': 1, 'hit': 2, 'imaginary': 1, 'lane': 2, 'line': 2, 'no expansion': 1, 'no source arms': 1, 'opposite nested arm': 1, 'other arm': 1, 'other scalar': 1, 'successor': 1, 'transposed branch': 1, 'wording 0': 7, 'wording 1': 7, 'wrong incoming statement': 1}
+--- iter58-controls-v59d
+SVG tests {'positive': 1, 'words 0': 10, 'words 1': 10, 'row': 1, 'role': 1, 'lane': 1, 'source': 1, 'destination': 1, 'hidden': 1} errors []
+--- chain58-hir-green
+6 120 {'binding body': 6, 'binding local': 6, 'column': 6, 'hit': 6, 'imaginary': 6, 'lane': 6, 'line': 6, 'lost HIR test of earlier binding': 6, 'lost prior decision': 6, 'wording 0': 33, 'wording 1': 33}
+--- chain58-hir-svg
+SVG trials 78 {'control': 6, 'Explain': 21, 'Brief': 21, 'row': 6, 'role': 6, 'lane': 6, 'column': 6, 'hidden': 6}
+--- split58-h
+SVG trials 3 {'control': 1, 'Explain': 1, 'Brief': 1}
+0 v59d-att.jsonl
+0 v59d-words
+0 v59d-limits
+0 cp58-final-face.jsonl
+0 cp58-final-face.unread
+0 b72h.err
+0 total
+programs,targets,removed,moved ends,before & after reachable 1096 8651 0 2 8631 8633
+b71gcontext {'programs': 2896, 'events': 553450, 'claims': 102089, 'citations': 118578, 'stated': 150493, 'links': 154458, 'missing': 22973}
+b71gbat58 {'programs': 2896, 'events': 553450, 'claims': 103124, 'citations': 120200, 'stated': 152094, 'links': 156132, 'missing': 21372}
+b72h {'programs': 2896, 'events': 553450, 'claims': 103153, 'citations': 120232, 'stated': 152134, 'links': 156176, 'missing': 21332}
+book open before, after links, after product 0 0 0
+combos open before, after links, after product 2655 2489 2484
+corpus open before, after links, after product 20318 18883 18848

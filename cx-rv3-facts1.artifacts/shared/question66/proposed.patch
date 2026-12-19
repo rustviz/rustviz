@@ -1,0 +1,18 @@
+--- a/scripts/rv3_link_question_moves.py
++++ b/scripts/rv3_link_question_moves.py
+@@ -66,9 +66,12 @@
+                      "[Mm]" + quote(f"ove from {name}’s result to the ? operator."))
+     fail = exit_receipt(b, c, minus[1], t)
+     start, end = agreement(t, launch), agreement(t, fail)
+-    if (start is None or start == "On this path, " or not end or not check_path(b, c.args[1], mark, start)
+-            or any(sum(x) != y[0] for x, y in zip(launch[1:], fail[1:], strict=True))):
+-        return
++    if start is None or start == "On this path, " or not end or not check_path(b, c.args[1], mark, start):
++        return
++    if any(sum(x) != y[0] for x, y in zip(launch[1:], fail[1:], strict=True)):
++        from rv3_write_order import intervening_success
++        if not intervening_success(b, c, m, t, plus, launch, fail):
++            return
+     number = count(b, plus[1], test[1])
+     if number == 1:
+         option = b.events[c.args[1]]["type"].startswith(OPTION)

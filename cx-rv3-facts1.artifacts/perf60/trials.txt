@@ -1,0 +1,23 @@
+plain	v60a	default	14.181	14.245	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v42	default	14.749	14.847	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v42	v2	18.035	18.283	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	v2	17.987	18.401	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v61p	default	16.381	17.149	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v60a	default	14.862	15.649	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v60a	v2	17.21	17.498	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v61p	v2	16.491	16.609	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	default	15.073	15.487	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v61q	default	14.078	15.692	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v61q	v2	15.031	15.437	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	v2	19.693	20.59	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+ticks	p45	v2	16.121	16.631	solve.facts=3.070	facts=2.200	table=0.260	model=4.140	paint=1.810	solve.tooltip=1.480	tooltip=2.570	other=0.591	solves=2+1
+ticks	p59a	v2	15.942	16.219	solve.facts=2.890	facts=2.240	table=0.250	model=4.070	paint=1.800	solve.tooltip=1.460	tooltip=2.580	other=0.652	solves=2+1
+ticks	p59a	default	14.256	14.391	solve.facts=2.980	facts=2.240	table=0.260	model=4.160	paint=1.780	solve.tooltip=0.000	tooltip=2.230	other=0.606	solves=2+0
+ticks	p45	default	14.88	16.088	solve.facts=3.170	facts=2.250	table=0.270	model=4.360	paint=1.950	solve.tooltip=0.000	tooltip=2.260	other=0.620	solves=2+0
+ticks	p60q	default	14.37	14.978	solve.facts=3.230	facts=2.100	table=0.330	model=3.700	paint=2.040	solve.tooltip=0.000	tooltip=2.230	other=0.740	solves=2+0
+ticks	p59a	default	16.49	19.082	solve.facts=3.250	facts=2.550	table=0.310	model=4.760	paint=2.190	solve.tooltip=0.000	tooltip=2.620	other=0.810	solves=2+0
+ticks	p45	default	15.958	20.261	solve.facts=3.380	facts=2.370	table=0.270	model=4.550	paint=2.120	solve.tooltip=0.000	tooltip=2.530	other=0.738	solves=2+0
+ticks	p45	v2	18.37	18.922	solve.facts=3.030	facts=2.280	table=0.280	model=5.210	paint=2.220	solve.tooltip=1.680	tooltip=2.990	other=0.680	solves=2+1
+ticks	p59a	v2	17.733	20.389	solve.facts=3.400	facts=2.580	table=0.290	model=4.660	paint=1.960	solve.tooltip=1.520	tooltip=2.690	other=0.633	solves=2+1
+ticks	p60q	v2	13.877	17.249	solve.facts=3.100	facts=2.030	table=0.290	model=3.440	paint=1.890	solve.tooltip=0.000	tooltip=2.490	other=0.637	solves=2+0
+Hash by mode {'default': '5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3', 'v2': 'ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492'}

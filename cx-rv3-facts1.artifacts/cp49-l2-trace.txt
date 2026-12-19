@@ -1,0 +1,239 @@
+fork_release_marks_1884.rs 6
+E 0 bb3[3] Activation {'local': 4, 'projection': ['deref']} None 1 write(r) [('bool', True, 2, 3, None)]
+M 562 r@b6_p1@L19:dot:mutable_lend+mutable_die+mutable_reacquire+mutable_borrow+acquire [411, 640] ['When flag is true, this call borrows *r mutably. The mutable borrow of *r ends when write returns. r now holds a mutable reference. This is the last direct use of the reference in r. This call borrows *r mutably. The mutable borrow of *r ends when write returns. This is the last direct use of the current reference in r. r receives a mutable reference to y.', 'When flag is true, mutable borrow of *r for the call. The mutable borrow of *r ends on return from write. r gets a mutable reference. Last direct use of r. Mutable borrow of *r for the call. The mutable borrow of *r ends on return from write. Last direct use of the current reference in r. Store a mutable reference to y in r.']
+P Reserve Point(At(bb3[2])) bb2[6] -> bb3[0] When flag is true, this call borrows *r
+P Activate Edge(bb3[3], bb4[0]) bb2[6] -> bb3[0] mutably.
+P End Edge(bb3[3], bb4[0]) bb2[6] -> bb3[0] The mutable borrow of *r ends when write returns.
+P Store Point(At(bb4[6])) bb2[6] -> bb3[0] r now holds a mutable reference.
+P LastUse Point(At(bb4[11])) bb2[6] -> bb3[0] This is the last direct use of the reference in r.
+P Reserve Point(At(bb4[11])) bb2[6] -> bb3[0] This call borrows *r
+P Activate Edge(bb4[12], bb5[0]) bb2[6] -> bb3[0] mutably.
+P End Edge(bb4[12], bb5[0]) bb2[6] -> bb3[0] The mutable borrow of *r ends when write returns.
+P DirectLimit Point(At(bb3[2])) bb2[6] -> bb3[0] This is the last direct use of the current reference in r.
+P Handoff Point(At(bb4[6])) bb2[6] -> bb3[0] r receives a mutable reference to y.
+M 712 r@b6_p1@L19:call:pass_by_mutable_reference [408, 635.5] ['When flag is true, this call borrows *r mutably. The mutable borrow of *r ends when write returns. r now holds a mutable reference. This is the last direct use of the reference in r. This call borrows *r mutably. The mutable borrow of *r ends when write returns. This is the last direct use of the current reference in r. r receives a mutable reference to y.', 'When flag is true, mutable borrow of *r for the call. The mutable borrow of *r ends on return from write. r gets a mutable reference. Last direct use of r. Mutable borrow of *r for the call. The mutable borrow of *r ends on return from write. Last direct use of the current reference in r. Store a mutable reference to y in r.']
+E 1 bb4[12] Activation {'local': 4, 'projection': ['deref']} None 4 write(r) [('bool', True, 2, 3, None)]
+E 14 bb3[2] Reservation {'local': 4, 'projection': ['deref']} {'local': 7, 'projection': []} 1 r [('bool', True, 2, 3, None)]
+E 15 bb3[2] Assignment {'local': 7, 'projection': []} None None r [('bool', True, 2, 3, None)]
+E 16 bb3[2] ReferenceLastUse {'local': 4, 'projection': []} None None r [('bool', True, 2, 3, None)]
+E 18 bb3[3] Move {'local': 7, 'projection': []} None None write(r) [('bool', True, 2, 3, None)]
+E 20 bb3[3] LoanEnd {'local': 4, 'projection': ['deref']} None 1 write(r) [('bool', True, 2, 3, None)]
+E 30 bb4[11] Reservation {'local': 4, 'projection': ['deref']} {'local': 11, 'projection': []} 4 r [('bool', True, 2, 3, None)]
+E 31 bb4[11] Assignment {'local': 11, 'projection': []} None None r [('bool', True, 2, 3, None)]
+E 32 bb4[11] ReferenceLastUse {'local': 4, 'projection': []} None None r [('bool', True, 2, 3, None)]
+E 34 bb4[12] Move {'local': 11, 'projection': []} None None write(r) [('bool', True, 2, 3, None)]
+E 36 bb4[12] LoanEnd {'local': 4, 'projection': ['deref']} None 4 write(r) [('bool', True, 2, 3, None)]
+combos/nll_conditional_return_of_borrow_works_via_re_index.rs 3
+E 0 bb2[7] Activation {'local': 6, 'projection': []} None 1 v.iter().position(|s| s == key) []
+M 64 v@b3_p0@L3:dot:static_lend+static_reacquire+branch [126, 130] ['iter borrows *v immutably. The immutable borrow of *v ends when position returns.', 'Immutable borrow of *v for iter. The immutable borrow of *v ends on return from position.']
+P Borrow Point(At(bb0[7])) None iter borrows *v immutably.
+P End Edge(bb2[7], bb3[0]) None The immutable borrow of *v ends when position returns.
+M 59 position>pos@L3:arrow:copy [370.625, 133] ['In the Some arm, pos receives a copy of the payload from position’s result.', 'In the Some arm, copy from the payload in position’s result to pos.']
+P Result Edge(bb2[7], bb3[0]) bb3[4] -> bb4[0] In the Some arm, pos receives a copy of the payload from position’s result.
+E 17 bb1[2] CallResult {'local': 6, 'projection': []} None None v.iter() []
+E 22 bb2[0] Reservation {'local': 6, 'projection': []} {'local': 5, 'projection': []} 1 v.iter() []
+E 23 bb2[0] Assignment {'local': 5, 'projection': []} None None v.iter() []
+E 29 bb2[7] Move {'local': 5, 'projection': []} None None v.iter().position(|s| s == key) []
+E 32 bb2[7] LoanEnd {'local': 6, 'projection': []} None 1 v.iter().position(|s| s == key) []
+combos/try_op_drops_refcell_guard_on_early_none.rs 4
+E 0 bb4[2] Activation {'local': 8, 'projection': []} None 1 guard.chars().next() []
+M 26 guard@L6:dot:static_lend+static_reacquire+branch [196, 220] ['Rust borrows guard immutably to dereference it. The immutable borrow of guard ends when next returns. The next deref call reborrows the String reached through guard immutably. chars reborrows the slice from guard immutably.', 'Immutable borrow of guard for dereferencing. The immutable borrow of guard ends on return from next. Immutable reborrow of the String reached through guard for the next deref call. Immutable reborrow of the slice from guard for chars.']
+P Borrow Point(At(bb1[12])) None Rust borrows guard immutably to dereference it.
+P End Edge(bb4[2], bb5[0]) None The immutable borrow of guard ends when next returns.
+M 42 next>ch@L6:fn:copy [315, 221.5] ['The result of next goes to the ? operator. If the option is None, ? returns None to the caller.', 'Transfer of next’s result to the ? operator. If the option is None, ? returns None.']
+P Relay Edge(bb4[2], bb5[0]) None The result of next goes to the ? operator.
+P Result Edge(bb10[4], bb11[0]) bb6[3] -> bb8[0] If the option is None, ? returns None to the caller.
+E 34 bb3[3] CallResult {'local': 8, 'projection': []} None None guard.chars() []
+E 37 bb4[0] Reservation {'local': 8, 'projection': []} {'local': 7, 'projection': []} 1 guard.chars() []
+E 38 bb4[0] Assignment {'local': 7, 'projection': []} None None guard.chars() []
+E 40 bb4[2] Move {'local': 7, 'projection': []} None None guard.chars().next() []
+E 42 bb4[2] LoanEnd {'local': 8, 'projection': []} None 1 guard.chars().next() []
+combos/try_op_returning_ref_borrows_param_across_branches.rs 3
+E 0 bb9[2] Activation {'local': 12, 'projection': []} None 0 line.split_whitespace().next() [('variant', 'Continue', 2, 5, 10)]
+M 31 line@L4:dot:static_lend+hold_end [210, 160] ['This is the last direct use of the reference in line. The immutable borrow of *line starts here. split_whitespace borrows *line immutably.', 'Last direct use of line. *line borrowed (immutable). Immutable borrow of *line for split_whitespace.']
+P LastUse Point(At(bb5[11])) bb2[3] -> bb5[0] This is the last direct use of the reference in line.
+P Borrow Point(At(bb5[11])) bb2[3] -> bb5[0] The immutable borrow of *line starts here.
+M 20 next>caller@L4:arrow:copy [48, 154.125] ['The call to next supplies this function’s return value.', 'next’s result is returned.']
+P Result Edge(bb9[2], bb10[0]) bb2[3] -> bb5[0] The call to next supplies this function’s return value.
+E 33 bb8[2] CallResult {'local': 12, 'projection': []} None None line.split_whitespace() [('variant', 'Continue', 2, 5, 10)]
+E 35 bb9[0] Reservation {'local': 12, 'projection': []} {'local': 11, 'projection': []} 0 line.split_whitespace() [('variant', 'Continue', 2, 5, 10)]
+E 36 bb9[0] Assignment {'local': 11, 'projection': []} None None line.split_whitespace() [('variant', 'Continue', 2, 5, 10)]
+E 38 bb9[2] Move {'local': 11, 'projection': []} None None line.split_whitespace().next() [('variant', 'Continue', 2, 5, 10)]
+E 39 bb9[2] LoanEnd {'local': 12, 'projection': []} None 0 line.split_whitespace().next() [('variant', 'Continue', 2, 5, 10)]
+cond_last_use_ends_borrow_1409.rs 6
+E 0 bb3[2] Activation {'local': 5, 'projection': []} None 1 r.chars().next() []
+M 245 r@b6_p2@L37:dot:static_lend+static_die+static_reacquire [221, 1150] ['This is the last direct use of the reference in r. The immutable borrow of *r starts here. The immutable reborrow through r ends when next returns. chars borrows *r immutably.', 'Last direct use of r. *r borrowed (immutable). The immutable reborrow through r ends on return from next. Immutable borrow of *r for chars.']
+P LastUse Point(At(bb1[10])) None This is the last direct use of the reference in r.
+P Borrow Point(At(bb1[10])) None The immutable borrow of *r starts here.
+P End Edge(bb3[2], bb4[0]) None The immutable reborrow through r ends when next returns.
+M 195 next>c@L37:arrow:copy [300.625, 1153] ['In the Some arm, c receives a copy of the payload from next’s result.', 'In the Some arm, copy from the payload in next’s result to c.']
+P Result Edge(bb3[2], bb4[0]) bb4[3] -> bb5[0] In the Some arm, c receives a copy of the payload from next’s result.
+E 20 bb2[2] CallResult {'local': 5, 'projection': []} None None r.chars() []
+E 23 bb3[0] Reservation {'local': 5, 'projection': []} {'local': 4, 'projection': []} 1 r.chars() []
+E 24 bb3[0] Assignment {'local': 4, 'projection': []} None None r.chars() []
+E 26 bb3[2] Move {'local': 4, 'projection': []} None None r.chars().next() []
+E 28 bb3[2] LoanEnd {'local': 5, 'projection': []} None 1 r.chars().next() []
+edition2024/while_cond_move_968.rs 3
+E 0 bb2[2] Activation {'local': 3, 'projection': []} None 1 p.chars().next() []
+M 112 p@L9:dot:static_lend+static_reacquire [81, 310] ['chars borrows p immutably. The immutable borrow of p ends when next returns.', 'Immutable borrow of p for chars. The immutable borrow of p ends on return from next.']
+P Borrow Point(At(bb0[5])) None chars borrows p immutably.
+P End Edge(bb2[2], bb3[0]) None The immutable borrow of p ends when next returns.
+M 85 next>caller@L9:arrow:copy [48, 304.125] ['The call to next supplies this function’s return value.', 'next’s result is returned.']
+P Result Edge(bb2[2], bb3[0]) None The call to next supplies this function’s return value.
+E 12 bb1[2] CallResult {'local': 3, 'projection': []} None None p.chars() []
+E 15 bb2[0] Reservation {'local': 3, 'projection': []} {'local': 2, 'projection': []} 1 p.chars() []
+E 16 bb2[0] Assignment {'local': 2, 'projection': []} None None p.chars() []
+E 18 bb2[2] Move {'local': 2, 'projection': []} None None p.chars().next() []
+E 20 bb2[2] LoanEnd {'local': 3, 'projection': []} None 1 p.chars().next() []
+field_value_borrow_find_closure_1100.rs 10
+E 0 bb2[7] Activation {'local': 4, 'projection': []} None 1 self.items.iter().find(|x| **x as usize == self.n) []
+M 124 self@b10_p2.items@L32:dot:static_lend [218, 1030] ['iter borrows self.items immutably. iter reborrows the slice from self.items immutably.', 'Immutable borrow of self.items for iter. Immutable reborrow of the slice from self.items for iter.']
+P Borrow Point(At(bb0[6])) None iter borrows self.items immutably.
+P Relay Edge(bb0[7], bb1[0]) None iter reborrows the slice from self.items immutably.
+M 83 find>f@b10_p0@L32:arrow:copy [379.625, 1033] ['f receives the value returned by find.', 'f gets find’s result.']
+P Result Edge(bb2[7], bb3[0]) None f receives the value returned by find.
+E 15 bb1[2] CallResult {'local': 4, 'projection': []} None None self.items.iter() []
+E 19 bb2[0] Reservation {'local': 4, 'projection': []} {'local': 3, 'projection': []} 1 self.items.iter() []
+E 20 bb2[0] Assignment {'local': 3, 'projection': []} None None self.items.iter() []
+E 26 bb2[7] Move {'local': 3, 'projection': []} None None self.items.iter().find(|x| **x as usize == self.n) []
+E 28 bb2[7] LoanEnd {'local': 4, 'projection': []} None 1 self.items.iter().find(|x| **x as usize == self.n) []
+field_value_borrow_find_closure_1100.rs 12
+E 0 bb2[7] Activation {'local': 4, 'projection': []} None 1 self.items.iter().find(|x| {
+            self.n += 1;
+            **x > 0
+        }) []
+M 135 self@b12_p3.items@L38:dot:static_lend [218, 1210] ['iter borrows self.items immutably. iter reborrows the slice from self.items immutably.', 'Immutable borrow of self.items for iter. Immutable reborrow of the slice from self.items for iter.']
+P Borrow Point(At(bb0[6])) None iter borrows self.items immutably.
+P Relay Edge(bb0[7], bb1[0]) None iter reborrows the slice from self.items immutably.
+M 137 self@b12_p3.n@L38:dot:mutable_lend [300, 1210] ['The closure takes a unique borrow of self.n.', 'The closure borrows self.n uniquely.']
+P Borrow Point(At(bb2[4])) None The closure takes a unique borrow of self.n.
+E 15 bb1[2] CallResult {'local': 4, 'projection': []} None None self.items.iter() []
+E 19 bb2[0] Reservation {'local': 4, 'projection': []} {'local': 3, 'projection': []} 1 self.items.iter() []
+E 20 bb2[0] Assignment {'local': 3, 'projection': []} None None self.items.iter() []
+E 26 bb2[7] Move {'local': 3, 'projection': []} None None self.items.iter().find(|x| {
+            self.n += 1;
+            **x > 0
+        }) []
+E 28 bb2[7] LoanEnd {'local': 4, 'projection': []} None 1 self.items.iter().find(|x| {
+            self.n += 1;
+            **x > 0
+        }) []
+iflet_call_borrow_else.rs 5
+E 1 bb7[2] Activation {'local': 7, 'projection': []} None 2 w.iter_mut().next() []
+M 120 w>c@L21:arrow:mutable_borrow [109.25, 675.5] ['iter_mut borrows w mutably.', 'Mutable borrow of w for iter_mut.']
+P Caption Point(At(bb5[8])) None iter_mut borrows w mutably.
+M 119 next>c@L21:arrow:move [230.625, 673] ['In the Some arm, c receives ownership of the payload from next’s result.', 'In the Some arm, move from the payload in next’s result to c.']
+P Result Edge(bb7[2], bb8[0]) bb8[3] -> bb9[0] In the Some arm, c receives ownership of the payload from next’s result.
+E 20 bb6[2] CallResult {'local': 7, 'projection': []} None None w.iter_mut() []
+E 24 bb7[0] Reservation {'local': 7, 'projection': []} {'local': 6, 'projection': []} 2 w.iter_mut() []
+E 25 bb7[0] Assignment {'local': 6, 'projection': []} None None w.iter_mut() []
+E 27 bb7[2] Move {'local': 6, 'projection': []} None None w.iter_mut().next() []
+E 28 bb7[2] LoanEnd {'local': 7, 'projection': []} None 2 w.iter_mut().next() []
+iter_next_into_holder_1395.rs 4
+E 1 bb7[2] Activation {'local': 10, 'projection': []} None 3 refs.iter_mut().nth(0) []
+M 324 refs@b4_p1@L22:dot:mutable_lend [221, 790] ['iter_mut borrows refs mutably. iter_mut reborrows *refs mutably.', 'Mutable borrow of refs for iter_mut. Mutable reborrow of *refs for iter_mut.']
+P Borrow Point(At(bb5[9])) None iter_mut borrows refs mutably.
+M 248 expect>el@b4_p1@L22:arrow:move [320.625, 793] ['el receives expect’s mutable reference, with nth’s result moved into expect.', 'el gets expect’s result (move nth’s result to expect).']
+P Result Edge(bb8[5], bb9[0]) None el receives expect’s mutable reference, with nth’s result moved into expect.
+E 25 bb6[2] CallResult {'local': 10, 'projection': []} None None refs.iter_mut() []
+E 30 bb7[0] Reservation {'local': 10, 'projection': []} {'local': 9, 'projection': []} 3 refs.iter_mut() []
+E 31 bb7[0] Assignment {'local': 9, 'projection': []} None None refs.iter_mut() []
+E 33 bb7[2] Move {'local': 9, 'projection': []} None None refs.iter_mut().nth(0) []
+E 34 bb7[2] LoanEnd {'local': 10, 'projection': []} None 3 refs.iter_mut().nth(0) []
+iter_next_into_holder_1395.rs 5
+E 1 bb13[2] Activation {'local': 29, 'projection': []} None 6 (&refs).into_iter().nth(0) []
+M 347 refs@b5_p2@L36:dot:static_lend [221, 1330] ['Rust borrows refs immutably, then reborrows it for into_iter.', 'Immutable borrow of refs, then reborrow for into_iter.']
+P Caption Point(At(bb12[12])) None Rust borrows refs immutably, then reborrows it for into_iter.
+M 260 unwrap>r2@L36:arrow:copy [410.625, 1333] ['r2 receives unwrap’s immutable reference, with nth’s result passed to unwrap.', 'r2 gets unwrap’s result (pass nth’s result to unwrap).']
+P Result Edge(bb14[1], bb15[0]) None r2 receives unwrap’s immutable reference, with nth’s result passed to unwrap.
+E 110 bb12[14] CallResult {'local': 29, 'projection': []} None None (&refs).into_iter() []
+E 114 bb13[0] Reservation {'local': 29, 'projection': []} {'local': 28, 'projection': []} 6 (&refs).into_iter() []
+E 115 bb13[0] Assignment {'local': 28, 'projection': []} None None (&refs).into_iter() []
+E 117 bb13[2] Move {'local': 28, 'projection': []} None None (&refs).into_iter().nth(0) []
+E 118 bb13[2] LoanEnd {'local': 29, 'projection': []} None 6 (&refs).into_iter().nth(0) []
+iter_next_into_holder_1395.rs 7
+E 1 bb7[2] Activation {'local': 9, 'projection': []} None 3 refs.iter_mut().next() []
+M 388 refs@b7_p4@L60:dot:mutable_lend [296, 2200] ['iter_mut borrows refs mutably. iter_mut reborrows *refs mutably.', 'Mutable borrow of refs for iter_mut. Mutable reborrow of *refs for iter_mut.']
+P Borrow Point(At(bb5[8])) None iter_mut borrows refs mutably.
+M 279 next>o@L60:arrow:move [425.625, 2203] ['o receives the value returned by next.', 'o gets next’s result.']
+P Result Edge(bb7[2], bb8[0]) None o receives the value returned by next.
+E 25 bb6[2] CallResult {'local': 9, 'projection': []} None None refs.iter_mut() []
+E 30 bb7[0] Reservation {'local': 9, 'projection': []} {'local': 8, 'projection': []} 3 refs.iter_mut() []
+E 31 bb7[0] Assignment {'local': 8, 'projection': []} None None refs.iter_mut() []
+E 33 bb7[2] Move {'local': 8, 'projection': []} None None refs.iter_mut().next() []
+E 34 bb7[2] LoanEnd {'local': 9, 'projection': []} None 3 refs.iter_mut().next() []
+match_call_borrow_arms.rs 5
+E 1 bb7[2] Activation {'local': 7, 'projection': []} None 2 w.iter_mut().next() []
+M 137 w@L19:dot:mutable_lend+branch [105.5, 674] ['iter_mut borrows w mutably.', 'Mutable borrow of w for iter_mut.']
+P Borrow Point(At(bb5[8])) None iter_mut borrows w mutably.
+E 20 bb6[2] CallResult {'local': 7, 'projection': []} None None w.iter_mut() []
+E 24 bb7[0] Reservation {'local': 7, 'projection': []} {'local': 6, 'projection': []} 2 w.iter_mut() []
+E 25 bb7[0] Assignment {'local': 6, 'projection': []} None None w.iter_mut() []
+E 27 bb7[2] Move {'local': 6, 'projection': []} None None w.iter_mut().next() []
+E 28 bb7[2] LoanEnd {'local': 7, 'projection': []} None 2 w.iter_mut().next() []
+one_line_cond_events.rs 4
+E 0 bb9[2] Activation {'local': 13, 'projection': []} None 3 u.chars().next() []
+M 63 u@L7:dot:static_lend+static_reacquire [241, 400] ['chars borrows u immutably. The immutable borrow of u ends when next returns. In the Some arm, the immutable borrow of u starts here. chars reborrows the slice from u immutably.', 'Immutable borrow of u for chars. The immutable borrow of u ends on return from next. In the Some arm, u borrowed (immutable). Immutable reborrow of the slice from u for chars.']
+P Borrow Point(At(bb7[8])) None chars borrows u immutably.
+P End Edge(bb9[2], bb10[0]) None The immutable borrow of u ends when next returns.
+P Borrow Point(At(bb12[4])) bb10[3] -> bb11[0] In the Some arm, the immutable borrow of u starts here.
+P Relay Edge(bb7[9], bb8[0]) None chars reborrows the slice from u immutably.
+M 49 next>_c@L7:arrow:copy [410.625, 403] ['In the Some arm, _c receives a copy of the payload from next’s result.', 'In the Some arm, copy from the payload in next’s result to _c.']
+P Result Edge(bb9[2], bb10[0]) bb10[3] -> bb11[0] In the Some arm, _c receives a copy of the payload from next’s result.
+E 75 bb8[2] CallResult {'local': 13, 'projection': []} None None u.chars() []
+E 79 bb9[0] Reservation {'local': 13, 'projection': []} {'local': 12, 'projection': []} 3 u.chars() []
+E 80 bb9[0] Assignment {'local': 12, 'projection': []} None None u.chars() []
+E 82 bb9[2] Move {'local': 12, 'projection': []} None None u.chars().next() []
+E 84 bb9[2] LoanEnd {'local': 13, 'projection': []} None 3 u.chars().next() []
+shapes/v13_s39_big150.rs 10
+E 0 bb2[7] Activation {'local': 7, 'projection': []} None 1 self.items.iter().position(|i| i.name == name) []
+M 494 self@b10_p1.items@L35:dot:static_lend+static_reacquire [218, 1090] ['iter borrows self.items immutably. The immutable borrow of self.items ends when position returns. iter reborrows the slice from self.items immutably.', 'Immutable borrow of self.items for iter. The immutable borrow of self.items ends on return from position. Immutable reborrow of the slice from self.items for iter.']
+P Borrow Point(At(bb0[8])) None iter borrows self.items immutably.
+P End Edge(bb2[7], bb3[0]) None The immutable borrow of self.items ends when position returns.
+P Relay Edge(bb0[9], bb1[0]) None iter reborrows the slice from self.items immutably.
+M 712 position>pos@L35:fn:copy [500, 1091.5] ['The result of position goes to the ? operator. If the option is None, ? returns None to the caller.', 'Transfer of position’s result to the ? operator. If the option is None, ? returns None.']
+P Relay Edge(bb2[7], bb3[0]) None The result of position goes to the ? operator.
+P Result Edge(bb8[4], bb9[0]) bb4[3] -> bb6[0] If the option is None, ? returns None to the caller.
+E 17 bb1[2] CallResult {'local': 7, 'projection': []} None None self.items.iter() []
+E 22 bb2[0] Reservation {'local': 7, 'projection': []} {'local': 6, 'projection': []} 1 self.items.iter() []
+E 23 bb2[0] Assignment {'local': 6, 'projection': []} None None self.items.iter() []
+E 31 bb2[7] Move {'local': 6, 'projection': []} None None self.items.iter().position(|i| i.name == name) []
+E 34 bb2[7] LoanEnd {'local': 7, 'projection': []} None 1 self.items.iter().position(|i| i.name == name) []
+shapes/v13_s42_question_closure_option.rs 4
+E 0 bb10[2] Activation {'local': 18, 'projection': []} None 0 first.chars().next() [('variant', 'Continue', 3, 6, 32)]
+M 40 first@L7:dot:static_lend+static_die+static_reacquire+ref_go_out_of_scope [461, 250] ['The immutable borrow of *first starts here. When ? succeeds, the immutable reborrow through first ends when next returns. This is the last direct use of the current reference in first. chars borrows *first immutably.', '*first borrowed (immutable). When ? succeeds, the immutable reborrow through first ends on return from next. Last direct use of the current reference in first. Immutable borrow of *first for chars.']
+P Borrow Point(At(bb6[15])) bb3[3] -> bb6[0] The immutable borrow of *first starts here.
+P End Edge(bb10[2], bb11[0]) bb3[3] -> bb6[0] When ? succeeds, the immutable reborrow through first ends when next returns.
+P DirectLimit Point(At(bb6[15])) bb3[3] -> bb6[0] This is the last direct use of the current reference in first.
+M 53 next>c@b4_p1@L7:fn:copy [555, 251.5] ['The result of next goes to the ? operator. When one ? succeeds and the next fails, ? returns None to the caller.', 'Transfer of next’s result to the ? operator. When one ? succeeds and the next fails, ? returns None.']
+P Relay Edge(bb10[2], bb11[0]) bb3[3] -> bb6[0] The result of next goes to the ? operator.
+P Result Edge(bb16[4], bb17[0]) bb12[3] -> bb14[0] When one ? succeeds and the next fails, ? returns None to the caller.
+E 61 bb9[2] CallResult {'local': 18, 'projection': []} None None first.chars() [('variant', 'Continue', 3, 6, 32)]
+E 63 bb10[0] Reservation {'local': 18, 'projection': []} {'local': 17, 'projection': []} 0 first.chars() [('variant', 'Continue', 3, 6, 32)]
+E 64 bb10[0] Assignment {'local': 17, 'projection': []} None None first.chars() [('variant', 'Continue', 3, 6, 32)]
+E 66 bb10[2] Move {'local': 17, 'projection': []} None None first.chars().next() [('variant', 'Continue', 3, 6, 32)]
+E 67 bb10[2] LoanEnd {'local': 18, 'projection': []} None 0 first.chars().next() [('variant', 'Continue', 3, 6, 32)]
+shapes/v13b_f12_iter_mut_find.rs 3
+E 1 bb2[4] Activation {'local': 3, 'projection': []} None 2 v.iter_mut().find(|x| **x % 2 == 0) []
+M 44 v@b3_p0@L4:dot:mutable_lend+hold_end [101, 160] ['iter_mut borrows *v mutably. This is the last direct use of the caller’s reference in v.', 'Mutable borrow of *v for iter_mut. Last direct use of parameter v.']
+P Borrow Point(At(bb0[5])) None iter_mut borrows *v mutably.
+P CallerBoundary Edge(bb0[5], bb0[6]) None This is the last direct use of the caller’s reference in v.
+M 38 find>caller@L4:arrow:move [48, 154.125] ['The call to find supplies this function’s return value.', 'find’s result is returned.']
+P Result Edge(bb2[4], bb3[0]) None The call to find supplies this function’s return value.
+E 11 bb1[2] CallResult {'local': 3, 'projection': []} None None v.iter_mut() []
+E 13 bb2[0] Reservation {'local': 3, 'projection': []} {'local': 2, 'projection': []} 2 v.iter_mut() []
+E 14 bb2[0] Assignment {'local': 2, 'projection': []} None None v.iter_mut() []
+E 17 bb2[4] Move {'local': 2, 'projection': []} None None v.iter_mut().find(|x| **x % 2 == 0) []
+E 19 bb2[4] LoanEnd {'local': 3, 'projection': []} None 2 v.iter_mut().find(|x| **x % 2 == 0) []
+staged_residual_drop_1911.rs 13
+E 0 bb1[1] Activation {'local': 7, 'projection': []} None 0 Some(s).take() []
+M 186 (temporary)@b13_p6@L41:dot:acquire+temporary_drop+owner_go_out_of_scope [504, 1273] ['When ? takes the early exit, Rust drops this temporary here. When ? succeeds, Rust drops this temporary here.', 'When ? takes the early exit, this temporary dropped. When ? succeeds, this temporary dropped.']
+P Drop Point(At(bb9[5])) bb4[3] -> bb6[0] When ? takes the early exit, Rust drops this temporary here.
+P Drop Point(At(bb7[9])) bb4[3] -> bb7[0] When ? succeeds, Rust drops this temporary here.
+M 250 drop>@L41:fn:call [26, 1271.5] ['The result of take moves to drop.', 'Move from take’s result to drop.']
+P Relay Edge(bb1[1], bb2[0]) None The result of take moves to drop.
+E 5 bb0[7] Assignment {'local': 7, 'projection': []} None None Some(s) []
+E 7 bb0[8] Reservation {'local': 7, 'projection': []} {'local': 6, 'projection': []} 0 Some(s) []
+E 8 bb0[8] Assignment {'local': 6, 'projection': []} None None Some(s) []
+E 12 bb1[1] Move {'local': 6, 'projection': []} None None Some(s).take() []
+E 13 bb1[1] LoanEnd {'local': 7, 'projection': []} None 0 Some(s).take() []

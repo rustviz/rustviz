@@ -1,0 +1,26 @@
+--- a/scripts/rv3_link_active_inputs.py
++++ b/scripts/rv3_link_active_inputs.py
+@@ -98,6 +98,23 @@
+             end = f"The mutable borrow of {actor}"
+             hit = shown(b, ph, t, [start, quote(f"{end} ends when {fn} returns.")],
+                         [brief, quote(f"{end} ends on return from {fn}.")])
++            if not hit and all(len(seq) == 3 for seq in t.words):
++                # The leading limit and the reservation are the very
++                # same MIR use. Its heading scopes this entire dot.
++                local = p["local"]
++                last = only(j for j in b.peers(q["at"], "ReferenceLastUse")
++                            if b.events[j]["place"] == dict(local=local, projection=[]))
++                name = b.root(local)
++                if (last is not None and name and actor == "*" + name
++                        and b.site(last) == b.site(ph.reserve)
++                        and tuple(b.site(last)["span"]) in b.d.tokens[t.m.handle]
++                        and all(seq[0][0] and check_path(b, last, t.m, seq[0][0])
++                                for seq in t.words)):
++                    limit = quote("last direct use of the current reference in " + name + ".")
++                    hit = shown(b, ph, t, ["this is the " + limit, quote(f"This call borrows {actor} mutably."),
++                                           quote(f"{end} ends when {fn} returns.")],
++                                [limit, quote(f"Mutable borrow of {actor} for the call."),
++                                 quote(f"{end} ends on return from {fn}.")])
+     if hit:
+         return [hit]
+ 
