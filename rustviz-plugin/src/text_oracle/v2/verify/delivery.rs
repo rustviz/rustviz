@@ -354,7 +354,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                     format!("the target of the reference moved from {}", place.name)
                                 }
                                 Pass::Copy => format!(
-                                    "the target of the reference copied from {}",
+                                    "what the copy of {} points to",
                                     place.name
                                 ),
                                 _ => format!("the target of the reference from {}", place.name),
@@ -1629,16 +1629,67 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        // A fresh reference and the reference stored in the vector
+        // can be two different MIR values. Retain the second issue on
+        // the first proof only when its output reaches this exact slot.
+        let reborrow_input = if g.source_side {
+            self.vector_reborrow(d, route, ops.iter().nth(index)?, list.build)
+                .map(|(next, place)| {
+                    if next != d.read {
+                        d.reborrow = Some(format!("{next:?}"));
+                    }
+                    place
+                })
+        } else {
+            None
+        };
         route.extend([list.pass, call]);
         d.parcel = Some(Parcel::Vector {
             list,
             index,
+            reborrow_input,
             normal,
             outer,
             unique,
             pack: None,
         });
         Some(())
+    }
+
+    fn vector_reborrow(
+        &self,
+        d: &Delivery,
+        route: &[Location],
+        input: &Operand<'tcx>,
+        build: Location,
+    ) -> Option<(Location, PlaceId)> {
+        let ItemOrigin::Borrow { issue, .. } = &d.origin else { return None };
+        let offset = route.len().checked_sub(d.components.len() + 3)?;
+        let [first, next, tail @ ..] = &route[offset..] else { return None };
+        if (first != issue && next != issue) || *issue != d.read || tail.last() != Some(&build) {
+            return None;
+        }
+        let (reference, Rvalue::Ref(_, kind, _)) = self.assignment(*first)? else { return None };
+        let (stored, Rvalue::Ref(_, again, source)) = self.assignment(*next)? else { return None };
+        if kind != again || self.follow_reborrow(*first, *reference) != Some(*next) {
+            return None;
+        }
+        // A reference inside a struct (or tuple) element first enters
+        // that field. Prove each operand in order up to the array.
+        let (mut place, mut at) = (*stored, *next);
+        for (&owner, part) in tail.iter().zip(d.components.iter().rev()) {
+            let (dest, Rvalue::Aggregate(k, args)) = self.assignment(owner)? else { return None };
+            let mut slots = args.iter().enumerate().filter(|(_, op)| op.place() == Some(place));
+            let (i, _) = slots.next()?;
+            if slots.next().is_some() || self.component(k, i, args.len()).as_ref() != Some(part)
+                || self.prior(place, owner) != Some(at)
+            {
+                return None;
+            }
+            (place, at) = (*dest, owner);
+        }
+        (input.place() == Some(place) && self.prior(place, build) == Some(at))
+            .then(|| (*next, PlaceId::new(self.tcx, *source)))
     }
 
     // A format argument builder is a call on a reborrow of
@@ -1775,9 +1826,23 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let (dest, rv) = self.assignment(g.at)?;
         let mut defs = vec![];
 
+        // Unsize is also used between two instantiations of the
+        // same trait object. Compare the source of the whole
+        // delivery, before any intermediate unsizing, with its
+        // recipient. A lifetime check does not make a new object.
+        let conversion = |from: ty::Ty<'tcx>, to: ty::Ty<'tcx>, target, boxed| {
+            if (from.is_box() || from.is_ref())
+                && self.tcx.erase_and_anonymize_regions(from)
+                    == self.tcx.erase_and_anonymize_regions(to)
+            {
+                Parcel::Lifetime { target }
+            } else {
+                Parcel::Cast { target, boxed }
+            }
+        };
         let (parcel, origin, input, mode) = match rv {
             Rvalue::Cast(k, op, ty) => {
-                let source = op.ty(self.mir, self.tcx);
+                let mut source = op.ty(self.mir, self.tcx);
                 let (target, boxed) = match k {
                     CastKind::IntToInt
                     | CastKind::FloatToInt
@@ -1812,7 +1877,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             if matches!(ty.kind(),ty::Ref(_,_,m) if m.is_mut()) {
                                 "a mutable trait object reference"
                             } else {
-                                "a shared trait object reference"
+                                immutable!("an ", " trait object reference")
                             }
                             .into(),
                             false,
@@ -1847,6 +1912,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                             return None;
                         }
                         defs.push(def);
+                        source = prior.ty(self.mir, self.tcx);
                         self.from_operand(None, prior, def, &mut defs)?
                     } else {
                         self.from_operand(None, op, g.at, &mut defs)?
@@ -1855,7 +1921,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     self.from_operand(None, op, g.at, &mut defs)?
                 };
                 (
-                    Parcel::Cast { target, boxed },
+                    conversion(source, *ty, target, boxed),
                     origin,
                     Some(input),
                     self.passing(op)?,
@@ -1895,7 +1961,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         if m.is_mut() {
                             "a mutable trait object reference"
                         } else {
-                            "a shared trait object reference"
+                            immutable!("an ", " trait object reference")
                         }
                     }
                     _ => return None,
@@ -1903,10 +1969,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 defs.push(def);
                 let origin = self.from_operand(None, prior, def, &mut defs)?;
                 (
-                    Parcel::Cast {
-                        target: target.into(),
-                        boxed: false,
-                    },
+                    conversion(prior.ty(self.mir, self.tcx), *ty, target.into(), false),
                     origin,
                     Some(PlaceId::new(self.tcx, p)),
                     self.passing(o)?,

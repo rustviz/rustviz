@@ -3,6 +3,7 @@
 //! MIR samples, state-table cells, and body-wide route metadata.
 use crate::facts::availability::EmptyCause;
 use super::*;
+use crate::facts::table::ObservedCell;
 
 /// Shared read-only inputs and precomputed row-mapping tables for building
 /// one `PlaceModel` across the stages of `build_place`.
@@ -52,11 +53,22 @@ impl PlaceInput<'_> {
     }
 }
 
+/// The selected cells and row of a MIR sample for this column. A routed
+/// copy of the sample may have a different leg, but never a different
+/// sample point. Keep the full observations from this body's state table.
+#[derive(Clone, Copy)]
+struct SampleLayout<'a> {
+    row: usize,
+    input: Option<ObservedCell<'a>>,
+    output: Option<ObservedCell<'a>>,
+}
+
 /// Precomputed row-mapping helpers derived once from `PlaceInput` before
 /// sample iteration.
 struct PlaceCtx<'a> {
     input: &'a PlaceInput<'a>,
     place_ix: PlaceIx,
+    layout: Vec<SampleLayout<'a>>,
     ends: Vec<(SourceArm, usize)>,
     arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)>,
     attempt_ends: Vec<(SourceArm, usize)>,
@@ -109,7 +121,15 @@ impl<'a> PlaceCtx<'a> {
                 }
             }
         }
-        Self { input, place_ix, ends, arm_exit_at, attempt_ends, exit_arms: BTreeMap::new(), exit_arm_samples: BTreeMap::new() }
+        let mut ctx = Self { input, place_ix, layout: Vec::new(), ends, arm_exit_at, attempt_ends,
+            exit_arms: BTreeMap::new(), exit_arm_samples: BTreeMap::new() };
+        let cell = |at| input.table.row_plan_cell(input.function, input.column, at);
+        ctx.layout = samples.iter().enumerate().map(|(index, sample)| {
+            let input = cell(sample.input);
+            let output = if sample.output == sample.input { input } else { cell(sample.output) };
+            SampleLayout { row: ctx.drawn_row(index, input), input, output }
+        }).collect();
+        ctx
     }
 
     /// geo9: the leg a sample's observations are drawn on, `label`, with
@@ -141,9 +161,9 @@ impl<'a> PlaceCtx<'a> {
     /// the exit's path hold nothing above where it leaves.
     fn above_its_exits(&self, index: usize, row: usize) -> bool {
         let i = self.input;
-        let sample = &i.samples[index];
-        let holds = |p: SegmentPoint| i.table.row_plan_cell(i.function, i.column, p).is_some_and(|c| Drawn::of(c.cell).has_value());
-        if holds(sample.input) || holds(sample.output) { return false; }
+        if i.routes.exit_points.is_empty() { return false; }
+        let SampleLayout { input, output, .. } = self.layout[index];
+        if input.into_iter().chain(output).any(|c| Drawn::of(c.cell).has_value()) { return false; }
         let mut exits = i.routes.routed.iter().filter(|r| r.sample == index).map(|r| r.exit).peekable();
         exits.peek().is_some() && exits.all(|e| e.is_some_and(|e| i.routes.exit_points.iter().any(|x| x.id == e && x.row > row)))
     }
@@ -160,6 +180,7 @@ impl<'a> PlaceCtx<'a> {
             let moves = |s: &usize| i.by_sample.get(s).into_iter().flatten().any(|(place, kind, _)| place == i.name && *kind == EffectKind::Move);
             found.retain(|exit, (row, _)| cells.cells.iter().any(|((p, r), c)| p.exit == Some(*exit) && r == row && c.samples.iter().any(moves)));
         }
+        if found.is_empty() { return; }
         let normal: BTreeSet<usize> = i.routes.routed.iter().filter(|r| r.exit.is_none()).map(|r| r.sample).collect();
         let mut on: BTreeMap<usize, BTreeSet<exits::ExitId>> = BTreeMap::new();
         for r in &i.routes.routed { if let Some(e) = r.exit { on.entry(r.sample).or_default().insert(e); } }
@@ -194,7 +215,7 @@ impl<'a> PlaceCtx<'a> {
             .then(|| self.head_of(&arm)).flatten()
     }
 
-    fn drawn_row(&self, index: usize) -> usize {
+    fn drawn_row(&self, index: usize, input: Option<ObservedCell<'_>>) -> usize {
         let i = self.input;
         let sample = &i.samples[index];
         let entry_row = match sample.boundary {
@@ -225,7 +246,7 @@ impl<'a> PlaceCtx<'a> {
             .and_then(|at| i.let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
         let attempt_row = self.attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
-            || i.table.row_plan_cell(i.function, i.column, sample.input).is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
+            || input.is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
         exit_row.unwrap_or_else(|| self.ends.iter()
             .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
             .map(|(_, end)| *end).fold(entry_row, usize::max).max(after_target).max(arm_exit_row)
@@ -266,6 +287,9 @@ struct PlaceState {
     dead_sites: BTreeSet<SiteId>,
     seam_tags: Vec<(Leg, usize, &'static str)>,
     loop_heads_at: Vec<(Leg, usize, LoopSpan)>,
+    // Exact agreement of all incoming back edges, before joining
+    // the initial entry. The leg and MIR head identify one loop.
+    repeating: BTreeMap<(Leg, rustc_middle::mir::Location), Permission>,
     parents: Vec<(rustc_hir::HirId, Leg)>,
     branches: Vec<(rustc_hir::HirId, Vec<SourceArm>)>,
 }
@@ -303,8 +327,8 @@ struct BranchPlanOutput {
 /// borrow receipts, and per-site active loans into `st`.
 fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mut SiteArena) {
     let i = p.input;
-    let (name, column, locals, samples, by_sample, ctx, fork_rows, table, function, continuations, rpo, resumes, end_rows, nesting, regions, dominates, after_join, dead_points, exit_paths, inherited_ends, reinit_fields, routes) = (
-        i.name, i.column, i.locals, i.samples, i.by_sample, i.ctx, i.fork_rows, i.table, i.function, i.continuations, i.rpo, i.resumes, i.end_rows, i.nesting, i.regions, i.dominates, i.after_join, i.dead_points, i.exit_paths, i.inherited_ends, i.reinit_fields, i.routes,
+    let (name, locals, samples, by_sample, ctx, fork_rows, table, function, continuations, rpo, resumes, end_rows, nesting, regions, dominates, after_join, dead_points, exit_paths, inherited_ends, reinit_fields, routes) = (
+        i.name, i.locals, i.samples, i.by_sample, i.ctx, i.fork_rows, i.table, i.function, i.continuations, i.rpo, i.resumes, i.end_rows, i.nesting, i.regions, i.dominates, i.after_join, i.dead_points, i.exit_paths, i.inherited_ends, i.reinit_fields, i.routes,
     );
     let place_ix = p.place_ix;
     let PlaceState {
@@ -314,9 +338,9 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         site_loans, seam_tags, parents, branches, ..
     } = st;
     let mut order: Vec<usize> = (0..samples.len()).collect();
-    order.sort_by_key(|&i| {
+    order.sort_by_cached_key(|&i| {
         let at = point_locations(samples[i].output).first().copied();
-        (p.drawn_row(i), at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)),
+        (p.layout[i].row, at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)),
             at.map_or(0, |l| l.statement_index), i)
     });
     // (mf7: the stroke content each leg last observed, `content_changed`.)
@@ -330,11 +354,24 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
     let mut joined: BTreeMap<(Leg, BranchId), Option<(Option<Vec<String>>, Option<bool>)>> = BTreeMap::new();
     for index in order {
         let sample = &samples[index];
-        let row = p.drawn_row(index);
+        let SampleLayout { row, input, output } = p.layout[index];
         if p.above_its_exits(index, row) { continue; }
         // The leg as the place's timeline sees it: a loop's arm that
         // continues after it is its parent leg's continuation.
-        let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
+        let mut sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
+        let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
+            .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
+            .map(|(_, kind, _)| *kind).collect();
+        // A guard's loan runs on the attempted arm. Another arm of
+        // the same match may be present as an exit test. Preserve that
+        // test on the route, but let the attempt select the loan's lane.
+        if sample_leg.len() > 1 && (effects.contains(&EffectKind::Borrow) || effects.contains(&EffectKind::BorrowEnd)) {
+            let attempt = routes.in_arm.get(&index);
+            if let Some(pos) = sample_leg.windows(2).position(|pair| pair[0].branch == pair[1].branch
+                && attempt.is_some_and(|arms| arms.contains(&pair[1]))) {
+                sample_leg.swap(pos, pos + 1);
+            }
+        }
 
         for (depth, arm) in sample_leg.iter().enumerate() {
             let parent = leg_label(&sample_leg[..depth]);
@@ -346,8 +383,6 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             let arms = &mut branches[at].1;
             if !arms.contains(arm) { arms.push(*arm); }
         }
-        let input = table.row_plan_cell(function, column, sample.input);
-        let output = table.row_plan_cell(function, column, sample.output);
         // (A sample in code that never runs, reached only by borrowck's
         // imaginary edges, with no cell for the place on either side:
         // nothing runs there for the place's line to stop at, and no
@@ -563,9 +598,6 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
                 }
             }
         }
-        let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
-            .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
-            .map(|(_, kind, _)| *kind).collect();
         let mut occurrences: Vec<(usize, EffectOccurrence)> = ctx.sample_ids.get(&index).into_iter().flatten()
             .filter(|(place, local, _)| place == name && local.is_none_or(|l| locals.contains(&l)))
             .map(|&(_, _, id)| (id, EffectOccurrence { id: ctx.ids[id].0.clone(), ix: EffectIx(id as u32), edge: ctx.ids[id].1, raw_leg: leg_label(&sample.leg),
@@ -1126,6 +1158,12 @@ fn apply_targets_completions_loops_and_dead(p: &PlaceCtx<'_>, st: &mut PlaceStat
         let back = |s: &&&Sample| matches!(s.output, SegmentPoint::Edge { from, .. } if dominates(head.block, from.block));
         let entered = incoming.iter().filter(|s| !back(s)).filter_map(cell_of).collect::<Vec<_>>();
         let round = incoming.iter().filter(back).filter_map(cell_of).collect::<Vec<_>>();
+        if let Some(cell) = round.first().filter(|cell|
+            round.len() == incoming.iter().filter(back).count()
+                && round.iter().all(|s| s == *cell && s.reserved == cell.reserved)
+        ) {
+            st.repeating.insert((label.clone(), head), cell.clone());
+        }
         // (A merge that may leave the place without its value: one
         // moved round, or given round to a place entered without one.
         // geo7d: or a part moved round to a place entered whole, `p.name`
@@ -1381,14 +1419,13 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
     // gives, with the state table's cells at each sample's input and
     // output.
     let i = p.input;
-    let (name, samples, table, function, continuations, rpo, resumes, after_join, routes) = (
-        i.name, i.samples, i.table, i.function, i.continuations, i.rpo, i.resumes, i.after_join, i.routes,
+    let (name, samples, function, continuations, rpo, resumes, after_join, routes) = (
+        i.name, i.samples, i.function, i.continuations, i.rpo, i.resumes, i.after_join, i.routes,
     );
-    let column = i.column;
+    let dump = std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name);
     let cell_inputs: Vec<cells::CellInput> = routes.routed.iter().filter_map(|r| {
         let sample = &samples[r.sample];
-        let input = table.row_plan_cell(function, column, sample.input);
-        let output = table.row_plan_cell(function, column, sample.output);
+        let SampleLayout { row, input, output } = p.layout[r.sample];
         // (Code only borrowck's imaginary edges reach, with no cell for
         // the place on either side, observes nothing; with one, it is a
         // checked-only cell, `Cell::runs` false.)
@@ -1397,7 +1434,7 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
         // (geo7c: no cell on a row above the function's: a location whose
         // span lies outside the body, row 1 of the file, is on no row
         // the body draws.)
-        if p.drawn_row(r.sample) < function.line { return None; }
+        if row < function.line { return None; }
         let at = point_locations(sample.output).first().copied();
         // (The path has left an arm the model's leg rules say it has
         // (`canonical_sample_leg`): a loop arm that goes on after its
@@ -1409,7 +1446,7 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
             .filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
                 && !resumes.iter().any(|(a, to)| a == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
         for arm in kept.into_iter().flatten() { if !route.contains(arm) { route.push(*arm); } }
-        if std::env::var("RV3_CELLS_DUMP").is_ok_and(|n| n == name) {
+        if dump {
             eprintln!("RV3_CELL_ROUTE {} row {} at {:?} raw [{}] routed [{}] cell [{}] exit {:?} cont [{}] resumes [{}]", r.sample, sample.row, sample.output, leg_label(&sample.leg), leg_label(&r.route), leg_label(&route), r.exit,
                 leg_label(continuations), resumes.iter().map(|(a, to)| format!("{}@{to:?}", leg_label(&[*a]))).collect::<Vec<_>>().join(" "));
         }
@@ -1417,7 +1454,7 @@ fn place_cells(p: &PlaceCtx<'_>) -> cells::PlaceCells {
         // path runs it.)
         let mut route = leg_label(&route);
         if let Some(e) = r.exit.filter(|e| p.exit_arms.contains_key(e)) { route.0.push((cells::exit_arm_key(e), 0)); }
-        Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route, exit: r.exit }, row: p.drawn_row(r.sample),
+        Some(cells::CellInput { sample: r.sample, path: cells::PathKey { route, exit: r.exit }, row,
             order: (at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)), at.map_or(0, |l| l.statement_index), 0),
             before: input.map(|i| Drawn::of(i.cell).permission()), after: output.map(|o| Drawn::of(o.cell).permission()), runs })
     }).collect();
@@ -1434,6 +1471,7 @@ fn build_cells_and_plan_branches(
     passing: &[(Leg, usize, Route)],
     bf: &BranchForkInfo,
     li: &mut LegIntervals,
+    cells: cells::PlaceCells,
     arena: &mut SiteArena,
 ) -> BranchPlanOutput {
     let i = p.input;
@@ -1470,7 +1508,6 @@ fn build_cells_and_plan_branches(
             }
         }
     }
-    let cells = place_cells(p);
     cells::dump(name, &cells);
     // (D13: a `for` loop's head is drawn as one pass of its body,
     // except where the loop's `None` edge keeps the place's value and no
@@ -1794,6 +1831,32 @@ fn plan_and_adjust_lanes(
         }
     }
     let mut lanes = lane_plan(lane_points, join_sites, exit_sites, after_loop_sites, dead_sites, &never_rows, &run_rows, plan_branches, boundaries, carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), merge_sites, site_loans);
+    // The final join or break target *inside* a match arm can be
+    // the very same MIR location as the join of the entire match.
+    // The parent lane uses the joined snapshot. An incoming lane
+    // ending there still carries its own exit cell. For example a move
+    // in Some(x) must not empty the None lane at a nested if's join.
+    // Keep the original endpoints. Replacing the observation earlier
+    // would coalesce away the two incoming edges witnessing this state.
+    for (leg, lane) in &mut lanes {
+        let Some(points) = lane_points.get(leg) else { continue };
+        let Some((key, index)) = leg.0.last() else { continue };
+        let Some(branch) = plan_branches.get(key).filter(|b| b.divides()) else { continue };
+        let Some(exit) = branch.arms.iter().find(|a| a.index == *index)
+            .and_then(|a| a.exit.as_ref()).filter(|s| s.init == Init::Own && !s.partial) else { continue };
+        let Some(at) = st.branches.iter().find(|(b, _)| branch_key(*b) == *key)
+            .and_then(|(b, _)| (i.joins_at)(*b)) else { continue };
+        for obs in points.iter().filter(|o| o.at == Some(at)
+            && (join_sites.values().any(|sites| sites.contains(&o.site))
+                || st.seam_tags.iter().any(|(l, r, why)| l == leg && *r == o.row && *why == "break_target"))) {
+            for span in lane.spans.iter_mut().filter(|s| s.leg == *leg && s.sites.from == Some(obs.site)
+                && s.sites.through.is_empty() && !s.jump && matches!(s.sites.rules.as_slice(), ["merge"] | ["exit"])) {
+                if matches!(span.state.init, Init::Maybe | Init::Partly) && obs.state.as_ref() == Some(&span.state) {
+                    span.state = exit.clone();
+                }
+            }
+        }
+    }
     // geo7a2 (D48): no exit fork where the lane its stub would leave
     // has no stroke going on past the exit's row (a `?` in a `while let` body whose
     // path the model draws on the lane the loop's test divides): a stub
@@ -2329,6 +2392,24 @@ fn trim_loop_exit_lanes_and_finalize(
     }
     // cn2 F6: each span row's cell, from its run's first site.
     let mut lanes = lanes;
+    // A final match in a loop can fold two different paths onto
+    // one span. Only a break reaches the next statement. The arms
+    // that repeat instead run up to the brace, without joining the
+    // break there. Keep both anchors of this span and its existing
+    // row cuts. Its two pieces have no ownership event between them.
+    for ((leg, head), round) in st.repeating {
+        let Some(lp) = routes.loops.iter().find(|lp| lp.head_at == Some(head)) else { continue };
+        let Some(lane) = lanes.get_mut(&leg) else { continue };
+        let Some(pass) = lane.spans.iter_mut().find(|sp| {
+            !sp.jump && sp.leg == leg && sp.from < lp.end && lp.end < sp.to
+                && sp.sites.rules == ["latch", "observed"] && sp.state != round
+                && plan_branches.values().any(|b| b.parent == leg && b.divides()
+                    && b.join == Some(sp.from)
+                    && b.arms.iter().any(|a| a.breaks_to == Some(lp.end))
+                    && b.arms.iter().any(|a| a.latch_row == Some(lp.end)))
+        }) else { continue };
+        pass.before_latch = Some(Box::new((lp.end, round)));
+    }
     span_cells(arena, &mut lanes);
     if debug().lane {
         for (lane, pl) in &lanes { for sp in &pl.spans {
@@ -2347,14 +2428,18 @@ pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> Place
     let mut p = PlaceCtx::new(&input, arena);
     // (geo9: the exits whose stub has no arm to fork from, read off the
     // cells without their own arms.)
-    p.find_exit_arms(&place_cells(&p));
+    let mut cells = place_cells(&p);
+    p.find_exit_arms(&cells);
+    // The only change to a routed cell here is the extra arm on
+    // a departing path. Without one this is already the final table.
+    if !p.exit_arms.is_empty() { cells = place_cells(&p); }
     let mut st = PlaceState::default();
     collect_sample_observations(&p, &mut st, arena);
     let passing = apply_extras_and_terminals(&p, &mut st, arena);
     let bf = collect_branch_joins_and_forks(&p, &mut st, arena);
     apply_targets_completions_loops_and_dead(&p, &mut st, arena);
     let mut li = build_leg_intervals_and_terminals(&p, &mut st, arena);
-    let mut bpo = build_cells_and_plan_branches(&p, &mut st, &passing, &bf, &mut li, arena);
+    let mut bpo = build_cells_and_plan_branches(&p, &mut st, &passing, &bf, &mut li, cells, arena);
     let (lanes, never_rows) = plan_and_adjust_lanes(&p, &mut st, &mut li.lane_points, &mut bpo.plan_branches);
     synthesize_lane_boundaries(&p, &mut st, bf.tracked, &li.lane_points, &bpo.plan_branches, &lanes, arena);
     trim_loop_exit_lanes_and_finalize(&p, st, bf, li, bpo, lanes, &never_rows, arena)
