@@ -203,13 +203,18 @@ impl NllRows {
         // (Per location: liveness backwards, stores forwards, to a fixpoint.)
         let used_at: BTreeMap<Location, BTreeSet<Local>> = locs.iter().map(|l| (*l, used(l).into_iter().collect())).collect();
         let mut live_after: BTreeMap<Location, BTreeSet<Local>> = BTreeMap::new();
+        // An outstanding visit already reads the latest sets from all
+        // neighbours. Schedule each location at most once at a time,
+        // starting backwards for uses and forwards for stores.
         let mut work: Vec<Location> = locs.clone();
+        let mut pending: rustc_data_structures::fx::FxHashSet<_> = work.iter().copied().collect();
         while let Some(at) = work.pop() {
+            pending.remove(&at);
             let out: BTreeSet<Local> = successors(body, at).iter()
                 .flat_map(|s| used_at.get(s).into_iter().flatten().chain(live_after.get(s).into_iter().flatten()).copied()).collect();
             if live_after.get(&at) != Some(&out) {
                 live_after.insert(at, out);
-                work.extend(predecessors(body, at));
+                work.extend(predecessors(body, at).into_iter().filter(|p| pending.insert(*p)));
             }
         }
         // (From every point on or before the row, not just the row's own:
@@ -254,13 +259,15 @@ impl NllRows {
             }
         }
         let mut stored_by: BTreeMap<Location, BTreeSet<Local>> = BTreeMap::new();
-        let mut work: Vec<Location> = locs.clone();
+        work.extend(locs.iter().rev().copied());
+        pending.extend(work.iter().copied());
         while let Some(at) = work.pop() {
+            pending.remove(&at);
             let out: BTreeSet<Local> = predecessors(body, at).iter().flat_map(|p| stored_by.get(p).into_iter().flatten().copied())
                 .chain(stored_at.get(&at).into_iter().flatten().copied()).collect();
             if stored_by.get(&at) != Some(&out) {
                 stored_by.insert(at, out);
-                work.extend(successors(body, at));
+                work.extend(successors(body, at).into_iter().filter(|s| pending.insert(*s)));
             }
         }
         let stored_before = locs.iter().map(|l| (*l, predecessors(body, *l).iter()
