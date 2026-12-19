@@ -5,7 +5,7 @@ use super::*;
 type Link = (Location, Location, Vec<Location>, Fact);
 
 impl<'tcx> Compiler<'_, 'tcx> {
-    fn handoff(&self, call: Location) -> Option<Link> {
+    pub(super) fn handoff(&self, call: Location) -> Option<Link> {
         let TerminatorKind::Call {
             func,
             destination,
