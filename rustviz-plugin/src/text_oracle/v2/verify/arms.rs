@@ -177,13 +177,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let local = discr.place()?.as_local()?;
         let target = |x| targets.target_for_value(x).start_location() == leg;
         if self.mir.local_decls[local].ty.is_bool() && target(0) != target(1) {
-            if let Some(cue) = self.assertion_success(split, leg) {
+            if let Some(cue) = self.passing_assertion(split, leg) {
                 return Some(cue);
             }
             // The failure edge is a separate boundary for outer loans.
             // Name the actual assertion, never an anonymous comparison.
             if let Some(Cue::AssertSuccess{mac,..})=self.next[&split].iter().find(|&&x|x!=leg)
-                .and_then(|other|self.assertion_success(split,*other)) {
+                .and_then(|other|self.passing_assertion(split,*other)) {
                 return Some(Cue::AssertFailure{mac:mac.to_owned()})
             }
             // A compiler temporary is not a source condition. A raw
@@ -217,6 +217,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let comparison = |condition| {
                     Some(Cue::Comparison {
                         written:self.written_comparison(def),
+                        slice: self.slice_length(def),
                         definition: format!("{def:?}"),
                         value: target(1),
                         condition,
@@ -265,10 +266,20 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 let (_, Rvalue::Use(Operand::Copy(p))) = self.assignment(def)? else {
                     return None;
                 };
-                if self.straight(def, split)? != 1
-                    || !self.mir.local_decls[p.as_local()?].ty.is_bool()
-                {
+                if self.straight(def, split)? != 1 || !p.ty(self.mir, self.tcx).ty.is_bool() {
                     return None;
+                }
+                if p.as_local().is_none() {
+                    // The closure's receiver does not have the name of
+                    // the captured Boolean. Only a complete field with
+                    // its own source binding can identify this test.
+                    let (depth, _, field, ..) = self.environment(*p)?;
+                    let caps = self.tcx.closure_captures(self.mir.source.def_id().as_local()?);
+                    let span = self.mir.source_info(def).span;
+                    if depth != p.projection.len() || !caps.get(field)?.place.projections.is_empty()
+                        || span.from_expansion() || span.is_dummy()
+                        || !span.source_equal(self.mir.source_info(split).span)
+                    { return None }
                 }
                 self.named(*p)?
             };
@@ -362,12 +373,94 @@ impl<'tcx> Compiler<'_, 'tcx> {
             source,
             def: format!("{def:?}"),
             value: d.val.to_string(),
+            selected: v.def_id,
             choice,
         })
     }
 }
 
 impl Compiler<'_, '_> {
+    // The built-in assert! branches on the student's operand. Its
+    // SwitchInt can have a root syntax context, even when the failure
+    // call has several levels of expansion (including formatting).
+    // Look through the failure path, never through a second choice.
+    // An ordinary if followed by a panic is a real source branch.
+    pub(super) fn passing_assertion(&self, split: Location, leg: Location) -> Option<Cue> {
+        if let Some(cue) = self.assertion_success(split, leg) {
+            return Some(cue);
+        }
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
+            return None;
+        };
+        let test = self.mir.source_info(split).span;
+        if !self.real_edge(split, leg) || test.is_dummy() || !discr.ty(self.mir, self.tcx).is_bool() {
+            return None;
+        }
+        let yes = targets.target_for_value(1);
+        let no = targets.target_for_value(0);
+        if yes == no || (leg.block != yes && leg.block != no) {
+            return None;
+        }
+        let mut block = if leg.block == yes { no } else { yes };
+        let mut seen = BTreeSet::new();
+        while seen.insert(block) && block != leg.block {
+            let at = self.mir.terminator_loc(block);
+            let Some(TerminatorKind::Call { func, target: None, .. }) = self.term(at) else {
+                let mut next = self.next.get(&at)?.iter().copied().filter(|&z| self.real_edge(at, z));
+                block = next.next()?.block;
+                if next.next().is_some() {
+                    return None;
+                }
+                continue;
+            };
+            let (id, _) = func.const_fn_def()?;
+            let lang = self.tcx.lang_items();
+            if ![lang.panic_fn(), lang.panic_fmt(), lang.panic_display()].contains(&Some(id)) {
+                return None;
+            }
+            let report = self.mir.source_info(at).span;
+            let expansion = report.macro_backtrace().find(|frame| {
+                frame.macro_def_id.is_some_and(|id| self.tcx.is_diagnostic_item(
+                    rustc_span::Symbol::intern("assert_macro"), id))
+            })?;
+            let origin = expansion.call_site;
+            if !origin.contains(test) && !origin.source_callsite().contains(test.source_callsite()) {
+                return None;
+            }
+            // A condition in an argument of assert! can itself have a
+            // branch. Only the compiler-generated test of the complete
+            // argument selects the reporter. Unary ! can swap the edges.
+            let owner = self.tcx.local_def_id_to_hir_id(self.mir.source.def_id().expect_local()).owner;
+            let mut checks = self.tcx.hir_owner_nodes(owner).nodes.iter().filter_map(|node| {
+                use rustc_hir::{ExprKind, Node, UnOp};
+                let Node::Expr(e) = node.node else { return None };
+                let ExprKind::If(mut condition, _, None) = e.kind else { return None };
+                let check = e.span.ctxt().outer_expn().expn_data();
+                if check.macro_def_id != expansion.macro_def_id || check.call_site != origin {
+                    return None;
+                }
+                let mut fails = true;
+                loop {
+                    match condition.kind {
+                        ExprKind::DropTemps(arg) => condition = arg,
+                        ExprKind::Unary(UnOp::Not, arg) => {
+                            fails = !fails;
+                            condition = arg;
+                        }
+                        _ => break,
+                    }
+                }
+                (condition.span.source_equal(test) && (leg.block == yes) != fails).then_some(())
+            });
+            checks.next()?;
+            if checks.next().is_some() {
+                return None;
+            }
+            return Some(Cue::AssertSuccess { mac: "assert", failure: format!("{at:?}") });
+        }
+        None
+    }
+
     // The previous assertion's normal continuation can contain a new
     // comparison. An anonymous "the comparison" would appear to refer
     // to that second expression. Verify the standard macro identity
@@ -388,22 +481,40 @@ impl Compiler<'_, '_> {
         } else {
             return None;
         };
+        let TerminatorKind::SwitchInt { discr, .. } = self.term(split)? else {
+            return None;
+        };
         let legs = self.next.get(&split)?;
-        if legs.len() != 2 {
+        if legs.len() != 2 || !self.real_edge(split, leg) || !discr.ty(self.mir,self.tcx).is_bool() {
             return None;
         }
-        let failure = *legs.iter().find(|&&x| x != leg)?;
-        let end = self.mir.terminator_loc(failure.block);
-        let term = self.mir[end.block].terminator();
-        if !matches!(term.kind, TerminatorKind::Call { target: None, .. })
-            || term.source_info.span.ctxt().outer_expn() != expn
-        {
-            return None;
+        // Evaluating a written message argument can call functions or
+        // drop values before reaching the generated failure reporter.
+        // Follow the unique normal route. Never infer a result from the
+        // polarity of the underlying equality test or from cleanup.
+        let mut block = legs.iter().find(|&&x| x != leg)?.block;
+        let mut seen = BTreeSet::new();
+        while seen.insert(block) && block != leg.block && !self.mir[block].is_cleanup {
+            let end = self.mir.terminator_loc(block);
+            let term = self.mir[block].terminator();
+            if let TerminatorKind::Call { func, target: None, .. } = &term.kind {
+                let (report,_) = func.const_fn_def()?;
+                if term.source_info.span.ctxt().outer_expn() != expn
+                    || self.tcx.def_path_str(report) != "core::panicking::assert_failed"
+                {
+                    return None;
+                }
+                return Some(Cue::AssertSuccess {
+                    mac,
+                    failure: format!("{end:?}"),
+                });
+            }
+            let mut next = self.next.get(&end)?.iter().filter(|&&to|
+                self.real_edge(end, to) && !self.mir[to.block].is_cleanup);
+            block = next.next()?.block;
+            if next.next().is_some() { return None; }
         }
-        Some(Cue::AssertSuccess {
-            mac,
-            failure: format!("{end:?}"),
-        })
+        None
     }
 }
 
@@ -412,7 +523,55 @@ impl Compiler<'_, '_> {
 // at that use. Only the operator on the defining statement counts.
 // This also covers an overloaded comparison lowered to a trait call.
 impl Compiler<'_, '_>{
-    fn written_comparison(&self,def:Location)->Option<String>{
+    // The comparison introduced for a slice pattern is about length.
+    // A successful length test alone does not imply a pattern match
+    // (for example, [Some(x), ..] still has to test the element).
+    fn slice_length(&self, def: Location) -> Option<SliceLength> {
+        let (_, Rvalue::BinaryOp(op @ (BinOp::Eq | BinOp::Ge), pair)) = self.assignment(def)? else {
+            return None;
+        };
+        let span = self.mir.source_info(def).span;
+        if span.is_dummy() || span.from_expansion() {
+            return None;
+        }
+        let read = |p: Place<'_>, use_at: Location| {
+            let local = p.as_local()?;
+            let &[at] = self.definitions.get(&local)?.as_slice() else { return None };
+            if at.block != use_at.block || at.statement_index >= use_at.statement_index
+                || self.exposed.contains(&local) || self.mir.local_decls[local].is_user_variable()
+                || !self.mir.source_info(at).span.source_equal(span) {
+                return None;
+            }
+            Some((at, &self.assignment(at)?.1))
+        };
+        let (mut at, mut lhs) = read(pair.0.place()?, def)?;
+        if let Rvalue::Use(temp) = lhs {
+            (at, lhs) = read(temp.place()?, at)?;
+        }
+        let Rvalue::UnaryOp(UnOp::PtrMetadata, pointer) = lhs else { return None };
+        match pointer {
+            Operand::Copy(p) if matches!(p.ty(self.mir,self.tcx).ty.kind(),
+                ty::Ref(_, t, _) if t.is_slice()) => {}
+            // For &mut [T] rustc reads the length via a fresh raw
+            // pointer. It doesn't copy or move the unique reference.
+            Operand::Move(p) => {
+                let (_, Rvalue::RawPtr(_, q)) = read(*p, at)? else { return None };
+                if !q.ty(self.mir, self.tcx).ty.is_slice() { return None }
+            }
+            _ => return None,
+        }
+        let rhs = if let Some(n) = pair.1.constant() {
+            n
+        } else {
+            let (_, Rvalue::Use(Operand::Constant(n))) = read(pair.1.place()?, def)? else { return None };
+            n
+        };
+        let count = usize::try_from(rhs.const_.try_to_scalar_int()?.to_bits_unchecked()).ok()?;
+        let line = self.tcx.sess.source_map().lookup_char_pos(self.mir.source_info(at).span.lo()).line;
+        Some(SliceLength { line, count, minimum: *op == BinOp::Ge })
+    }
+
+    pub(super) fn written_comparison(&self,def:Location)->Option<String>{
         use rustc_hir::{Expr,ExprKind,intravisit::{self,Visitor}};
         let span=self.mir.source_info(def).span;
         if span.is_dummy() || span.from_expansion(){return None}
@@ -427,25 +586,40 @@ impl Compiler<'_, '_>{
                 self.tcx.item_name(callee).to_string()
             }
         };
-        struct Binary(rustc_span::Span,String,usize);
+        struct Binary(rustc_span::Span,String,usize,Option<(u32,bool)>);
         impl<'v> Visitor<'v> for Binary{
             fn visit_expr(&mut self,e:&'v Expr<'v>){
-                if let ExprKind::Binary(op,_,_)=e.kind{
+                if let ExprKind::Binary(op,_,right)=e.kind{
                     if !e.span.from_expansion() && self.0.with_parent(None)==e.span.with_parent(None)
                         && format!("{:?}",op.node).to_ascii_lowercase()==self.1{
                         self.2+=1;
+                        if let ExprKind::Lit(lit)=right.kind{
+                            self.3=match lit.node{
+                                rustc_ast::LitKind::Byte(b)=>Some((b.into(),true)),
+                                rustc_ast::LitKind::Char(c) if c.is_alphanumeric()=>Some((c as u32,false)),
+                                _=>None,
+                            };
+                        }
                     }
                 }
                 intravisit::walk_expr(self,e)
             }
         }
         let body=self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
-        let mut check=Binary(span,operator,0);
+        let mut check=Binary(span,operator,0,None);
         check.visit_body(body);
         if check.2!=1{return None}
         let text=self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        // Check the HIR byte or character literal against the typed
+        // scalar that the MIR comparison actually uses.
+        let quoted=if let Some((n,byte))=check.3{
+            let (_,Rvalue::BinaryOp(_,pair))=self.assignment(def)? else{return None};
+            let constant=pair.1.constant()?;
+            constant.const_.ty()==(if byte{self.tcx.types.u8}else{self.tcx.types.char}) &&
+                constant.const_.try_to_scalar_int()?.to_bits_unchecked()==u128::from(n)
+        }else{false};
         if text.len()>52 || text.split_whitespace().count()>6 || !text.chars().all(|c|
-            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c)) || text.contains(".."){return None}
+            c.is_alphanumeric() || " ._()[]{},&*<>!=-".contains(c) || quoted && c=='\'') || text.contains(".."){return None}
         Some(text)
     }
 }

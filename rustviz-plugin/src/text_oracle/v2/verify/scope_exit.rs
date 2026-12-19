@@ -1,0 +1,203 @@
+//! One named binding can have two exits on the same dot. Combine
+//! their words only if the switch accounts for both and the effect
+//! is identical. Both occurrences keep their original certificates.
+use super::*;
+mod contents;
+pub(in super::super) use contents::Contents;
+pub(super) use contents::explain;
+mod returns;
+pub(in super::super) use returns::BoundReturns;
+
+pub(super) fn storage_ends(mir: &Body<'_>, local: Local) -> BTreeSet<Location> {
+    mir.basic_blocks
+        .iter_enumerated()
+        .filter(|(_, b)| !b.is_cleanup)
+        .flat_map(|(block, b)| {
+            b.statements
+                .iter()
+                .enumerate()
+                .filter_map(move |(statement_index, s)| {
+                    matches!(s.kind, StatementKind::StorageDead(l) if l == local).then_some(
+                        Location {
+                            block,
+                            statement_index,
+                        },
+                    )
+                })
+        })
+        .collect()
+}
+
+pub(super) fn direct_drops(mir: &Body<'_>, local: Local) -> BTreeSet<Location> {
+    mir.basic_blocks
+        .iter_enumerated()
+        .filter_map(|(bb, data)| {
+            if data.is_cleanup {
+                return None;
+            }
+            let TerminatorKind::Drop {
+                place,
+                replace: false,
+                ..
+            } = data.terminator().kind
+            else {
+                return None;
+            };
+            (place.as_local() == Some(local)).then_some(mir.terminator_loc(bb))
+        })
+        .collect()
+}
+
+fn exit(p: &Proven) -> Option<(&Named, Location, bool)> {
+    if p.capture.is_some()
+        || p.expansion.is_some()
+        || p.both.is_some()
+        || p.contrast.is_some()
+        || p.departure.is_some()
+        || p.approach.is_some()
+        || p.execution.phrase.is_some()
+        || p.execution.poll.is_some()
+        || !p.execution.early_exits.is_empty()
+        || !p.execution.drop_regions.is_empty()
+        || p.execution.moved_string
+        || p.execution.binding_case.is_some()
+        || templates::prefix(p).as_deref() != Some("On this path, ")
+    {
+        return None;
+    }
+    let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+        return None;
+    };
+    let (place, resource) = match p.fact() {
+        Fact::Drop {
+            place,
+            decision: DropDecision::Direct,
+            scope_resource: Some(true),
+            temporary: false,
+            flag: false,
+            exit: None,
+            leg: None,
+            ..
+        } => (place, true),
+        Fact::StorageEnd {
+            place,
+            parameter: false,
+            initialized: Some(true),
+        } => (place, false),
+        _ => return None,
+    };
+    place
+        .id
+        .projection
+        .is_empty()
+        .then_some((place, at, resource))
+}
+
+fn common(mir: &Body<'_>, p: &Proven, q: &Proven) -> Option<()> {
+    let (l, a, left) = exit(p)?;
+    let (r, b, right) = exit(q)?;
+    let (switch, x) = p.arm()?;
+    let (other, y) = q.arm()?;
+    if l != r
+        || left != right
+        || a == b
+        || switch != other
+        || x == y
+        || x != x.block.start_location()
+        || y != y.block.start_location()
+        || mir.terminator_loc(switch.block) != switch
+        || mir[switch.block].is_cleanup
+        || mir[x.block].is_cleanup
+        || mir[y.block].is_cleanup
+    {
+        return None;
+    }
+    let TerminatorKind::SwitchInt { targets, .. } = &mir[switch.block].terminator().kind else {
+        return None;
+    };
+    let span = mir.source_info(a).span;
+    if targets.all_targets().len() != 2
+        || ![x, y]
+            .iter()
+            .all(|leg| targets.all_targets().contains(&leg.block))
+        || span.is_dummy()
+        || span.from_expansion()
+        || !span.source_equal(mir.source_info(b).span)
+        || !recheck::must_visit(mir, x.block, a.block)
+        || !recheck::must_visit(mir, y.block, b.block)
+    {
+        return None;
+    }
+    let local = l.id.local;
+    let ends = storage_ends(mir, local);
+    let points = BTreeSet::from([a, b]);
+    if left {
+        if direct_drops(mir, local) != points {
+            return None;
+        }
+        let mut after = BTreeSet::new();
+        for at in points {
+            let TerminatorKind::Drop { target, .. } = mir[at.block].terminator().kind else {
+                return None;
+            };
+            after.insert(target.start_location());
+        }
+        if after.len() != 2 || after != ends {
+            return None;
+        }
+    } else if ends != points {
+        return None;
+    }
+    Some(())
+}
+
+// Preserve a stronger joint result when choosing short local
+// conditions. Printing the one shared sentence still requires
+// the physical pair and the same full proof after placement.
+pub(super) fn joint_ends(mir: &Body<'_>, proofs: &[Proven]) -> BTreeSet<usize> {
+    let mut candidates = BTreeMap::new();
+    let mut paired = BTreeSet::new();
+    for (i,p) in proofs.iter().enumerate() {
+        if !matches!(p.fact(), Fact::StorageEnd{..} | Fact::Drop{..}) {continue}
+        let Some((place,_,drop))=exit(p) else {continue};
+        let Some((split,_))=p.arm() else {continue};
+        if let Some(j)=candidates.insert((place.id.local,drop,split),i) {
+            if common(mir,&proofs[j],p).is_some() {
+                paired.extend([j,i]);
+            }
+        }
+    }
+    paired
+}
+
+pub(in super::super) fn pair(
+    tcx: TyCtxt<'_>,
+    owners: &BTreeMap<u32, rustc_hir::def_id::LocalDefId>,
+    proofs: &mut [Proven],
+) {
+    let mut last = BTreeMap::new();
+    for j in 0..proofs.len() {
+        returns::separate(tcx, owners, &mut proofs[j]);
+        let right = &proofs[j];
+        let Some(i) = last.insert(right.node, j) else {
+            continue;
+        };
+        let left = &proofs[i];
+        if left.domain.body != right.domain.body || exit(left).is_none() || exit(right).is_none() {
+            continue;
+        }
+        let Some(&id) = owners.get(&left.domain.body.def_index()) else {
+            continue;
+        };
+        let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
+        if common(mir, left, right).is_none() {
+            continue;
+        }
+        // One sentence for two paths cannot identify only one variant.
+        if left.execution.scope_contents != right.execution.scope_contents {
+            proofs[j].execution.scope_contents = Some(Box::new(Contents::Unknown));
+        }
+        proofs[i].execution.phrase = Some(templates::Phrase::EitherScope);
+        proofs[j].execution.phrase = Some(templates::Phrase::EitherOutcome);
+    }
+}

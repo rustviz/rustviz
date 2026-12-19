@@ -26,10 +26,11 @@
 //! the same answer. The plugin never generates code, so the override
 //! can't change what a program does.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions};
+use std::rc::Rc;
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput, PoloniusOutput};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_middle::util::Providers;
@@ -41,8 +42,13 @@ use rustc_middle::util::Providers;
 /// compiler ids, spans, or borrowck bodies outlive a compilation.
 #[derive(Default)]
 struct CompilerSession {
-  borrowck_facts: BTreeMap<u32, Pin<Box<BodyWithBorrowckFacts<'static>>>>,
+  borrowck_facts: BTreeMap<u32, CapturedBody>,
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
+}
+
+struct CapturedBody {
+  facts: Pin<Box<BodyWithBorrowckFacts<'static>>>,
+  full: OnceCell<Rc<PoloniusOutput>>,
 }
 
 thread_local! {
@@ -114,7 +120,7 @@ fn mir_borrowck(
       s.borrow_mut()
         .borrowck_facts
         .entry(def_id.local_def_index.as_u32())
-        .or_insert_with(|| Box::pin(body_with_facts));
+        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new() });
     });
   }
   let mut providers = Providers::default();
@@ -146,8 +152,8 @@ pub(crate) fn get_body_with_borrowck_facts<'tcx>(
          Are you sure you registered portable::override_queries?"
       )
     });
-    let ptr: *const BodyWithBorrowckFacts<'static> = &**entry;
-    // SAFETY: `entry` is heap-allocated behind `Pin<Box<_>>`, never removed
+    let ptr: *const BodyWithBorrowckFacts<'static> = &*entry.facts;
+    // SAFETY: `entry.facts` is pinned on the heap, never removed
     // or overwritten during this compiler session, and `SESSION` outlives
     // all `'tcx` borrows in `after_analysis` (cleared only when `SessionGuard`
     // drops or when the next compilation's `override_queries` runs).
@@ -156,6 +162,26 @@ pub(crate) fn get_body_with_borrowck_facts<'tcx>(
         &'_ BodyWithBorrowckFacts<'static>,
         &'tcx BodyWithBorrowckFacts<'tcx>,
       >(&*ptr)
+    }
+  })
+}
+
+/// The full Polonius relations on rustc's unmodified input. Both the
+/// renderer and the verifier read these compiler relations. Each tests
+/// its own claims. Never reuse a solve for an input with
+/// a changed drop, use or loan, even for the same function.
+pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<PoloniusOutput> {
+  use polonius_engine::{Algorithm, Output};
+  let solve = || Rc::new(Output::compute(input, Algorithm::Naive, true));
+  // With only one consumer, release each result at the end of that body.
+  if !crate::text_oracle::v2::enabled() { return solve(); }
+  SESSION.with(|s| {
+    let session = s.borrow();
+    let body = def.as_local().and_then(|id| session.borrowck_facts.get(&id.local_def_index.as_u32()));
+    match body {
+      Some(body) if body.facts.input_facts.as_deref().is_some_and(|raw| std::ptr::eq(raw, input)) =>
+        Rc::clone(body.full.get_or_init(solve)),
+      _ => solve(),
     }
   })
 }
