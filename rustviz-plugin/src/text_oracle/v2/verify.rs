@@ -65,6 +65,7 @@ pub(super) use selection::Written;
 mod signature;
 mod staging;
 mod state;
+pub(super) use state::iterators::Action as HolderAction;
 mod success;
 mod expanded_try;
 pub(super) use expanded_try::ExpandedTry;
@@ -200,6 +201,10 @@ pub(super) struct Execution {
     pub comparison:Option<String>,
     pub guard_copy:Option<Location>,
     pub carriers:Vec<(Named,usize)>,
+    pub holder_conflict: Option<Box<state::iterators::Conflict>>,
+    pub next_pair: Option<Box<state::iterators::NextPair>>,
+    pub shared_iterator_drop: bool,
+    pub tracked_holder: Option<Box<state::iterators::TrackedHolder>>,
     pub adjustment:Option<Adjustment>,
     pub element:bool,
     pub return_copy:bool,
@@ -1867,6 +1872,9 @@ pub(super) fn prove<'tcx>(
         state.held_lines(&c,wanted,nodes,extra,&mut out);
     }
     if extra.timeline {c.source_intervals(&mut out,nodes,extra);}
+    // In particular, an origin can be live before its multiline let
+    // has introduced a visible name. Classify only surviving holders.
+    state.iterator_holders(&c, &mut out, nodes);
     c.guard_copies(&mut out);
     c.next_moves(&mut out,extra.rows,nodes);
     state.shadows(&c,&mut out);

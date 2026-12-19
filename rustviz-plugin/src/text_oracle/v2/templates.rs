@@ -443,6 +443,18 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
             }
             let visible=terms.iter().filter(|(_,_,t)|!matches!(t,Cue::AssertSuccess{..}))
                 .cloned().collect::<Vec<_>>();
+            if let (Some(pair), [(_,_,Cue::Enum{source:x,choice:Choice::Variant(a),..}),
+                (_,_,Cue::Enum{source:y,choice:Choice::Variant(b),..})]) =
+                (&proof.execution.next_pair,visible.as_slice()) {
+                if pair.results==(x.local,y.local) && x.projection.is_empty() && y.projection.is_empty() {
+                    let (first,second)=(&pair.first.name,&pair.second.name);
+                    return Some(if a==b {
+                        format!("When {first}.next() and then {second}.next() return {a}, ")
+                    }else{
+                        format!("When {second}.next() returns {b} after {first}.next() returned {a}, ")
+                    });
+                }
+            }
             match visible.as_slice(){
                 []=>return None,
                 [(_,_,only)]=>return displayed_path(proof,Some(only)),
@@ -3168,6 +3180,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             };
             (format!("Rust drops {which}."),format!("{which} is dropped."))
         }
+        Drop{temporary:true,decision:DropDecision::Direct,flag:false,..} if proof.execution.shared_iterator_drop=>(
+            "Rust drops this iterator once, on early exit or when next() returns None.".into(),
+            "One iterator drop on early exit or when next() returns None.".into()),
         Drop{place,temporary:true,..}=>(
             format!("Rust drops {} here.",place.name),format!("{} dropped.",place.name)),
         Drop{place,scope_resource:Some(resource),..}=>{
@@ -3449,6 +3464,27 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                      format!("{p} reborrowed{via}. No access through {p}."))
                 }
                 super::Access::NotYet=>(format!("{p} has no value yet."),format!("{p} has no value yet.")),
+                super::Access::Initialized | super::Access::StoredValue
+                    if proof.execution.holder_conflict.is_some() => {
+                    let conflict = proof.execution.holder_conflict.as_ref().unwrap();
+                    let owner = &conflict.source.name;
+                    let how = if conflict.mutable { "mutably" } else { IMMUTABLY };
+                    let held = match owned_type {
+                        Some(t) if !*copy => format!("{p} owns its {t}."),
+                        Some(t) => format!("{p} holds {}.", held_value(t)),
+                        None => format!("{p} still holds a value."),
+                    };
+                    let (event, kind) = match &conflict.action {
+                        verify::HolderAction::Call(method) => (method.as_str(), "call"),
+                        verify::HolderAction::Move => ("the move", "move"),
+                        verify::HolderAction::Assign => ("the assignment", "assignment"),
+                    };
+                    let which = if conflict.reassigned {"this value of "} else {""};
+                    let denial = format!("You can’t use {which}{p} after {event} on L{}.", conflict.row);
+                    let reason = format!("That would keep {owner} {how} borrowed");
+                    (format!("{held} {denial} {reason} across the {kind}."),
+                     format!("{held} {denial} {reason}."))
+                }
                 super::Access::FieldOfReference{root,entry_read_write:true,..}=>(
                     format!("You can read and change {p} through {} here.",root.name),
                     format!("Read or change {p} through {}.",root.name)),
@@ -3593,6 +3629,37 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     None=>(format!("{} was moved out, so you can’t use {p} as a whole.",part.name),
                       format!("{} moved out. No whole use of {p}.",part.name))
                 },
+                super::Access::SharedLoan|super::Access::ExclusiveLoan
+                    if proof.execution.tracked_holder.is_some() && proof.execution.capture_loan.is_none()
+                        && (!proof.execution.carriers.is_empty() || borrower.is_some())=>{
+                    let tracked=proof.execution.tracked_holder.as_ref().unwrap();
+                    let holders=if proof.execution.carriers.is_empty() {
+                        vec![borrower.as_ref().unwrap().name.as_str()]
+                    }else{
+                        proof.execution.carriers.iter().map(|(n,_)|n.name.as_str()).collect::<Vec<_>>()
+                    };
+                    let who=names(&holders);
+                    let exclusive=matches!(access,super::Access::ExclusiveLoan);
+                    let how=if exclusive{"mutably"}else{IMMUTABLY};
+                    let keeps=if holders.len()==1{"keeps"}else{"keep"};
+                    let brief=format!("{who} {keeps} {p} {how} borrowed.");
+                    let (state,short)=if let Some(field)=&tracked.field {
+                        let field=&field.name;
+                        (format!("Even after the write to {field}, Rust keeps {p} {how} borrowed for {who}."),
+                         format!("The write to {field} leaves {p} {how} borrowed for {who}."))
+                    }else if tracked.signature {
+                        (format!("The signature keeps {p} {how} borrowed for {who}."),brief)
+                    }else{
+                        (format!("Rust keeps {p} {how} borrowed for uses of {who}."),brief)
+                    };
+                    if exclusive {
+                        (format!("{state} You can’t use {p} directly here."),format!("{short} No direct use."))
+                    }else{
+                        let right=if *copy{format!("You can read or copy {p}. No reassignment or mutable borrow.")}
+                            else{format!("You can read {p}, but can’t move, reassign or mutably borrow it.")};
+                        (format!("{state} {right}"),short)
+                    }
+                }
                 super::Access::SharedLoan|super::Access::ExclusiveLoan if !proof.execution.carriers.is_empty() &&
                     proof.execution.capture_loan.is_none()=>{
                     let holders=proof.execution.carriers.iter().map(|(n,_)|n.name.as_str()).collect::<Vec<_>>();

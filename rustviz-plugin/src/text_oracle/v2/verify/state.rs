@@ -2,6 +2,7 @@ use super::*;
 mod arrivals;
 mod components;
 mod crossing;
+pub(super) mod iterators;
 mod occupancy;
 use rustc_mir_dataflow::impls::{always_storage_live_locals, MaybeStorageDead};
 use rustc_mir_dataflow::move_paths::LookupResult;
