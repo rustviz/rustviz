@@ -3,19 +3,31 @@
 use super::*;
 use crate::row_space::RowOf;
 use rustc_borrowck::consumers::{calculate_borrows_out_of_scope_at_location, BorrowIndex};
+mod aggregate;
 mod argument;
+mod payload;
 
 #[derive(Debug, Serialize)]
 pub(in super::super) enum ReceiverOn {
     // The temporary's own result arrow.
     Receipt,
+    // An unsized reference to the same whole temporary array.
+    Slice {
+        #[serde(serialize_with = "location")]
+        coercion: Location,
+    },
     // Borrowing a field is not borrowing the whole temporary. Keep
     // the receipt as the owner and the loan's exact projected place.
-    Field { owner: Named },
+    Field {
+        owner: Named,
+    },
     // The result flows into the method but has no result arrow.
     Method(String),
-    // A chain through Iterator::next, on a relay or the next result.
-    Iterator { maker: String, ty: Option<String> },
+    // A temporary Iterator receiver, distinct from its result or item.
+    Iterator {
+        maker: String,
+        ty: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -29,6 +41,7 @@ pub(in super::super) enum Limit {
         index: Option<usize>,
         #[serde(serialize_with = "location")]
         call: Location,
+        argument: usize,
         callee: String,
         assertion: Option<&'static str>,
     },
@@ -93,6 +106,15 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .then_some((k, issue))
     }
 
+    // Check the trait owning the resolved method. Both an inherent
+    // next and a by-value Iterator adapter can look like this chain.
+    fn iterator_method(&self, id: rustc_hir::def_id::DefId) -> bool {
+        self.tcx.trait_of_assoc(id).is_some_and(|owner| {
+            self.tcx
+                .is_diagnostic_item(rustc_span::Symbol::intern("Iterator"), owner)
+        })
+    }
+
     // Prefer the arrow that receives the temporary. Otherwise follow
     // the method operand backwards from a checked adjacent call.
     fn receiver_limit(&self, p: &Proven, receipts: &BTreeSet<Location>) -> Option<Interval> {
@@ -105,7 +127,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             callee,
         } = p.fact()
         {
-            if let Some((h, name, start)) = self.method_borrow(at, dest.id.local) {
+            if let Some((h, name, start)) = self.method_borrow(at, dest.id.local, None) {
                 let owner = match &h.limit {
                     Limit::Receiver {
                         on: ReceiverOn::Field { owner },
@@ -147,13 +169,13 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 (first.call, first.normal, producer)
             }
             Fact::Relay {
-                mode: RelayMode::Direct(_),
+                mode: RelayMode::Direct(_) | RelayMode::QuestionMark(_),
                 argument: 1,
                 callee,
                 ..
             }
             | Fact::Result {
-                via: ResultPath::Temporary,
+                via: ResultPath::Temporary | ResultPath::Whole,
                 callee,
                 ..
             } => (at, normal, callee),
@@ -162,9 +184,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let TerminatorKind::Call { func, args, .. } = self.term(call)? else {
             return None;
         };
-        let iterator = self
-            .tcx
-            .is_lang_item(func.const_fn_def()?.0, rustc_hir::LangItem::IteratorNext);
+        let iterator = self.iterator_method(func.const_fn_def()?.0);
         if !iterator
             && !matches!(
                 p.fact(),
@@ -187,7 +207,18 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if receipts.contains(&producer) {
             return None;
         }
-        let (mut h, name, _) = self.method_borrow(producer, local)?;
+        // A closure in a later argument can span several rows. A
+        // whole result arrow already identifies the exact return
+        // edge. It need not be on the iterator producer's row.
+        let result = matches!(
+            p.fact(),
+            Fact::Result {
+                via: ResultPath::Whole,
+                ..
+            }
+        )
+        .then_some(at);
+        let (mut h, name, _) = self.method_borrow(producer, local, result)?;
         let Limit::Receiver {
             method: actual, on, ..
         } = &mut h.limit
@@ -203,7 +234,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 LoanKind::Mutable,
                 Fact::Relay { .. }
                 | Fact::Result {
-                    via: ResultPath::WithInputs { .. },
+                    via: ResultPath::WithInputs { .. } | ResultPath::Whole,
                     ..
                 },
             ) => ReceiverOn::Iterator {
@@ -214,7 +245,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     .map(|adt| self.tcx.item_name(adt.did()).to_string()),
             },
             (
-                false,
+                _,
                 LoanKind::Shared,
                 Fact::Result {
                     via: ResultPath::Temporary,
@@ -249,6 +280,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         &self,
         producer: Location,
         local: Local,
+        result: Option<Location>,
     ) -> Option<(Interval, String, Location)> {
         let (dest, name, start) = self.temporary_result(producer, local)?;
         if dest.ty != Category::Value {
@@ -289,7 +321,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
             || args.first()?.span != projection
             || !outer.contains(projection)
             || outer.lo() != span.lo()
-            || self.tcx.row_of(span) != self.tcx.row_of(outer.shrink_to_hi())
+            || (result != Some(from)
+                && self.tcx.row_of(span) != self.tcx.row_of(outer.shrink_to_hi()))
         {
             return None;
         }
@@ -350,6 +383,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
         else {
             return None;
         };
+        if let ReceiverOn::Slice { coercion } = on {
+            return self.check_slice_limit(p, h, *producer, *coercion, receiver, method);
+        }
         let at = *producer;
         let TerminatorKind::Call {
             destination,
@@ -410,6 +446,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
             &h.loan.source
         };
         if let ReceiverOn::Iterator { ty, .. } = on {
+            if !self.iterator_method(id) || h.loan.kind != LoanKind::Mutable {
+                return None;
+            }
             let source_ty = source.ty(self.mir, self.tcx).ty;
             let actual = match source_ty.kind() {
                 ty::Adt(def, _) => Some(self.tcx.item_name(def.did()).to_string()),
@@ -456,12 +495,10 @@ impl<'tcx> Compiler<'_, 'tcx> {
             ) if producer == method
                 && first.call == h.from
                 && first.normal == h.to
-                && h.loan.kind == LoanKind::Mutable
-                && first.argument == 1
-                && self.tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext) =>
+                && first.argument == 1 =>
             {
-                // Verify the outer call uses the value from this next,
-                // as its own receiver in the same written expression.
+                // The outer method must take this result as its own
+                // receiver in the same written expression.
                 let MarkWitness::Edge(outer, success) = p.domain.witness else {
                     return None;
                 };
@@ -499,17 +536,54 @@ impl<'tcx> Compiler<'_, 'tcx> {
             }
             (
                 Fact::Relay {
-                    mode: RelayMode::Direct(_),
+                    mode: RelayMode::Direct(_) | RelayMode::QuestionMark(_),
                     callee,
                     argument: 1,
+                    passed: result,
                     ..
+                }
+                | Fact::Result {
+                    callee,
+                    via: ResultPath::Whole,
+                    dest: Named { id: result, .. },
                 },
                 ReceiverOn::Iterator { maker: name, .. },
-            ) if callee == method
-                && p.domain.witness == MarkWitness::Edge(h.from, h.to)
-                && h.loan.kind == LoanKind::Mutable
-                && self.tcx.is_lang_item(id, rustc_hir::LangItem::IteratorNext) =>
-            {
+            ) if callee == method && p.domain.witness == MarkWitness::Edge(h.from, h.to) => {
+                let TerminatorKind::Call { destination, .. } = self.term(h.from)? else {
+                    return None;
+                };
+                if PlaceId::new(self.tcx, *destination) != *result {
+                    return None;
+                }
+                // Only the result flows to Try::branch. The mutable
+                // receiver loan is already gone on entry to this step.
+                if matches!(
+                    p.fact(),
+                    Fact::Relay {
+                        mode: RelayMode::QuestionMark(_),
+                        ..
+                    }
+                ) {
+                    let pass = self.consumer(h.from, *destination)?;
+                    let TerminatorKind::Call { func, args, .. } = self.term(pass)? else {
+                        return None;
+                    };
+                    let [arg] = &args[..] else { return None };
+                    if !self
+                        .tcx
+                        .is_lang_item(func.const_fn_def()?.0, rustc_hir::LangItem::TryTraitBranch)
+                        || !self
+                            .mir
+                            .source_info(pass)
+                            .span
+                            .is_desugaring(rustc_span::DesugaringKind::QuestionMark)
+                        || !arg.span.source_equal(self.mir.source_info(h.from).span)
+                        || arg.node.place() != Some(*destination)
+                        || self.run(h.to, pass).is_none()
+                    {
+                        return None;
+                    }
+                }
                 name
             }
             _ => return None,
@@ -550,7 +624,14 @@ impl<'tcx> Compiler<'_, 'tcx> {
             && args.first()?.span == projection
             && outer.contains(projection)
             && outer.lo() == span.lo()
-            && self.tcx.row_of(span) == self.tcx.row_of(outer.shrink_to_hi())
+            && (self.tcx.row_of(span) == self.tcx.row_of(outer.shrink_to_hi())
+                || matches!(
+                    p.fact(),
+                    Fact::Result {
+                        via: ResultPath::Whole,
+                        ..
+                    }
+                ) && matches!(on, ReceiverOn::Iterator { .. }))
             && matches!(args.first()?.node,Operand::Move(q) if q==*slot)
             && bb.start_location() == h.to)
             .then_some(())
@@ -688,10 +769,21 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let MarkWitness::Point(Cut::At(issue)) = p.domain.witness else {
             return None;
         };
-        self.payload_borrow(dest, issue)
+        self.pattern_interval(dest, issue, Some(p))
     }
 
+    // The last-use pass has no selected receipt. Keep its original
+    // single-entry condition even if an arm-local receipt exists.
     pub(super) fn payload_borrow(&self, dest: &Named, issue: Location) -> Option<Interval> {
+        self.pattern_interval(dest, issue, None)
+    }
+
+    fn pattern_interval(
+        &self,
+        dest: &Named,
+        issue: Location,
+        receipt: Option<&Proven>,
+    ) -> Option<Interval> {
         let (slot, Rvalue::Ref(r, BorrowKind::Shared, q)) = self.assignment(issue)? else {
             return None;
         };
@@ -757,11 +849,19 @@ impl<'tcx> Compiler<'_, 'tcx> {
             reborrow_through: None,
         };
         let mut from = issue;
+        let mut joined = false;
+        let region = self.raw.regions.get(&loan.region)?;
         for _ in 0..self.next.len() {
             let &[to] = self.next.get(&from)?.as_slice() else {
                 return None;
             };
-            if self.ends(issue, &loan, from, to) {
+            if !region.contains(&loc(from)) || !self.real_edge(from, to) {
+                return None;
+            }
+            if !region.contains(&loc(to)) {
+                if !joined && !self.ends(issue, &loan, from, to) {
+                    return None;
+                }
                 let TerminatorKind::Call {
                     target: Some(next), ..
                 } = self.term(from)?
@@ -788,6 +888,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         .is_diagnostic_item(rustc_span::Symbol::intern(&format!("{m}_macro")), id)
                 })?
                 .to_owned();
+                if joined {
+                    self.print_after_arm(receipt?, issue, from, &mac)?;
+                }
                 return Some(Interval {
                     issue,
                     loan,
@@ -802,13 +905,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 });
             }
             if self.prev.get(&to)?.as_slice() != [from] {
-                return None;
+                if joined || receipt.is_none() {
+                    return None;
+                }
+                joined = true;
             }
             from = to
         }
         None
     }
-    fn check_payload(&self, h: &Interval) -> Option<()> {
+    fn check_payload(&self, p: &Proven, h: &Interval) -> Option<()> {
         let Limit::Payload {
             root,
             variant,
@@ -841,6 +947,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        if self.straight(h.issue, h.from).is_none() {
+            self.check_payload_path(p, h)?;
+        }
         let contents = if ty.ty_adt_def().is_some_and(|adt| {
             self.tcx
                 .is_lang_item(adt.did(), rustc_hir::LangItem::String)
@@ -851,6 +960,35 @@ impl<'tcx> Compiler<'_, 'tcx> {
         };
         (h.loan.source.name == format!("the {contents} in {}’s {variant} variant", root.name))
             .then_some(())
+    }
+
+    // The verifier supplies the polling label later. Preview it here
+    // because the template can choose shorter words under a long label.
+    // If either reading still exceeds the limit, keep the old receipt.
+    fn attach_interval(&self, proof: &mut Proven, interval: Interval) {
+        proof.execution.interval = Some(interval);
+        let polling = matches!(
+            self.mir
+                .source
+                .def_id()
+                .as_local()
+                .and_then(|id| self.tcx.coroutine_kind(id)),
+            Some(rustc_hir::CoroutineKind::Desugared(
+                rustc_hir::CoroutineDesugaring::Async,
+                _
+            ))
+        );
+        let previous = polling.then(|| {
+            let frame = self.async_frame().unwrap_or_else(|| "this future".into());
+            proof.execution.poll.replace(frame)
+        });
+        let (long, brief) = templates::render(proof);
+        if let Some(saved) = previous {
+            proof.execution.poll = saved;
+        }
+        if long.split_whitespace().count() > 25 || brief.split_whitespace().count() > 25 {
+            proof.execution.interval = None;
+        }
     }
 }
 
@@ -875,14 +1013,35 @@ impl state::State<'_, '_> {
                 _ => None,
             })
             .collect();
+        // A creation dot can also describe the inputs that built it.
+        // Its borrow must not precede those member receipts.
+        let with_members: BTreeSet<_> = out
+            .iter()
+            .filter_map(|p| match p.fact() {
+                Fact::Store {
+                    origin: Some(StoreOrigin::Element { .. } | StoreOrigin::Member { .. }),
+                    ..
+                } => Some(p.node),
+                _ => None,
+            })
+            .collect();
         for proof in out {
-            if proof.execution.phrase.is_some() {
+            if proof.execution.phrase.is_some()
+                || (matches!(
+                    proof.fact(),
+                    Fact::Store {
+                        origin: Some(StoreOrigin::Aggregate { .. }),
+                        ..
+                    }
+                ) && with_members.contains(&proof.node))
+            {
                 continue;
             }
             let Some(interval) = c
                 .guard_limit(proof)
                 .or_else(|| c.payload_limit(proof))
                 .or_else(|| c.argument_limit(proof))
+                .or_else(|| c.slice_limit(proof))
                 .or_else(|| c.receiver_limit(proof, &receipts))
             else {
                 continue;
@@ -895,7 +1054,7 @@ impl state::State<'_, '_> {
                 ..
             } = interval;
             let Some(k) = loan.index else {
-                let valid = c.check_payload(&interval).is_some()
+                let valid = c.check_payload(proof, &interval).is_some()
                     && c.uses
                         .refs
                         .get(&loan.issue)
@@ -911,7 +1070,7 @@ impl state::State<'_, '_> {
                     && c.real_edge(from, to)
                     && !c.bwf.borrow_set.location_map().contains_key(&issue);
                 if valid {
-                    proof.execution.interval = Some(interval)
+                    c.attach_interval(proof, interval);
                 } else {
                     gaps.push(json!({"reason":"payload region mismatch","node":proof.node,"interval":interval}))
                 }
@@ -1008,17 +1167,7 @@ impl state::State<'_, '_> {
                 gaps.push(json!({"reason":"temporary interval mismatch","node":proof.node,"interval":interval}));
                 continue;
             }
-            let receiver = matches!(
-                interval.limit,
-                Limit::Receiver { .. } | Limit::Argument { .. }
-            );
-            proof.execution.interval = Some(interval);
-            if receiver {
-                let (a, b) = templates::render(proof);
-                if a.split_whitespace().count() > 25 || b.split_whitespace().count() > 25 {
-                    proof.execution.interval = None;
-                }
-            }
+            c.attach_interval(proof, interval);
         }
     }
 }

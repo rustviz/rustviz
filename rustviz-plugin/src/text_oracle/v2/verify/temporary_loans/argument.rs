@@ -3,22 +3,67 @@
 use super::*;
 
 impl Compiler<'_, '_> {
+    // An address in a later argument can have the same type, producer
+    // and end edge. Resolve the actual HIR argument of this MIR call,
+    // including the address operator and the expression it borrows.
+    fn written_temporary_input(
+        &self,
+        call: Location,
+        position: usize,
+        issue: Location,
+        producer: Location,
+    ) -> Option<()> {
+        use rustc_hir::{ExprKind, Node};
+        let TerminatorKind::Call { args, func, .. } = self.term(call)? else {
+            return None;
+        };
+        let fun = self.written_function(call)?;
+        let Node::Expr(application) = self.tcx.parent_hir_node(fun.hir_id) else {
+            return None;
+        };
+        let ExprKind::Call(callee, values) = application.kind else {
+            return None;
+        };
+        let input = values.get(position)?;
+        let ExprKind::AddrOf(rustc_hir::BorrowKind::Ref, mode, value) = input.kind else {
+            return None;
+        };
+        let owner = self.mir.source.def_id().as_local()?;
+        let ty::FnDef(def, _) = *self.tcx.typeck(owner).expr_ty(fun).kind() else {
+            return None;
+        };
+        let data = self.bwf.borrow_set.location_map().get(&issue)?;
+        (def == func.const_fn_def()?.0
+            && callee.hir_id == fun.hir_id
+            && values.len() == args.len()
+            && input.span == self.mir.source_info(issue).span
+            && value.span == self.mir.source_info(producer).span
+            && mode.is_mut() == matches!(data.kind(), BorrowKind::Mut { .. }))
+        .then_some(())
+    }
+
     pub(super) fn argument_limit(&self, p: &Proven) -> Option<Interval> {
-        let Fact::Result {
-            dest,
-            via: ResultPath::Temporary,
-            callee: maker,
-        } = p.fact()
-        else {
-            return None;
+        let (dest, producer, start) = match p.fact() {
+            Fact::Result {
+                dest,
+                via: ResultPath::Temporary,
+                callee: maker,
+            } => {
+                let MarkWitness::Edge(producer, start) = p.domain.witness else {
+                    return None;
+                };
+                let (value, name, after) = self.temporary_result(producer, dest.id.local)?;
+                if value != *dest || dest.ty != Category::Value || name != *maker || start != after
+                {
+                    return None;
+                }
+                (dest, producer, start)
+            }
+            _ => {
+                let (dest, at) = self.aggregate_receipt(p)?;
+                (dest, at, at)
+            }
         };
-        let MarkWitness::Edge(producer, start) = p.domain.witness else {
-            return None;
-        };
-        let (value, name, after) = self.temporary_result(producer, dest.id.local)?;
-        if value != *dest || dest.ty != Category::Value || name != *maker || start != after {
-            return None;
-        }
         let (k, issue) = self.temporary_issue(dest.id.local)?;
         let loans = self.bwf.borrow_set.location_map();
         let bd = loans.get(&issue)?;
@@ -43,12 +88,21 @@ impl Compiler<'_, '_> {
         else {
             return None;
         };
-        let [input] = &args[..] else { return None };
+        let mut inputs = args
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| matches!(input.node, Operand::Move(x) if x == *arg));
+        let (position, input) = inputs.next()?;
+        if inputs.next().is_some() {
+            return None;
+        }
+        if args.len() > 1 || matches!(p.fact(), Fact::Store { .. }) {
+            self.written_temporary_input(call, position, issue, producer)?;
+        }
         let full = self.mir.source_info(call).span;
         let parent = self.mir.source_info(issue).span;
         let source = self.mir.source_info(producer).span;
-        if !matches!(input.node,Operand::Move(x) if x==*arg)
-            || self.invocation(call, func)
+        if self.invocation(call, func)
             || full.from_expansion()
             || parent.from_expansion()
             || input.span != parent
@@ -140,6 +194,7 @@ impl Compiler<'_, '_> {
             region,
             index,
             call,
+            argument: position + 1,
             callee,
             assertion,
         };
@@ -159,28 +214,42 @@ impl Compiler<'_, '_> {
             region,
             index,
             call,
+            argument,
             callee,
             assertion,
         } = &h.limit
         else {
             return None;
         };
-        let Fact::Result {
-            dest,
-            via: ResultPath::Temporary,
-            callee: maker,
-        } = p.fact()
-        else {
-            return None;
-        };
-        let TerminatorKind::Call {
-            func: factory,
-            destination,
-            target: Some(start),
-            ..
-        } = self.term(*producer)?
-        else {
-            return None;
+        let (dest, produced, start) = match p.fact() {
+            Fact::Result {
+                dest,
+                via: ResultPath::Temporary,
+                callee: maker,
+            } => {
+                let TerminatorKind::Call {
+                    func: factory,
+                    destination,
+                    target: Some(start),
+                    ..
+                } = self.term(*producer)?
+                else {
+                    return None;
+                };
+                if p.domain.witness != MarkWitness::Edge(*producer, start.start_location())
+                    || self.callee(*producer, factory)?.as_str() != maker
+                {
+                    return None;
+                }
+                (dest, *destination, start.start_location())
+            }
+            _ => {
+                let (dest, at) = self.aggregate_receipt(p)?;
+                if at != *producer {
+                    return None;
+                }
+                (dest, self.assignment(at)?.0, at)
+            }
         };
         let (ptr, Rvalue::Ref(r, one, source)) = self.assignment(h.issue)? else {
             return None;
@@ -201,16 +270,27 @@ impl Compiler<'_, '_> {
         else {
             return None;
         };
-        let [input] = &args[..] else { return None };
+        let position = argument.checked_sub(1)?;
+        let input = args.get(position)?;
+        if args.len() > 1 || matches!(p.fact(), Fact::Store { .. }) {
+            self.written_temporary_input(*call, position, h.issue, *producer)?;
+            // Trace this particular operand backwards, independently of
+            // the forward search for the reborrow's first consumer.
+            if self.prior(input.node.place()?, *call)? != *reborrow
+                || self.run(*reborrow, *call).is_none()
+            {
+                return None;
+            }
+        }
         let given = self.mir.source_info(h.issue).span;
         let value = self.mir.source_info(*producer).span;
         let full = self.mir.source_info(*call).span;
         let data = self.bwf.borrow_set.location_map();
         let issue = data.get(&h.issue)?;
-        if p.domain.witness != MarkWitness::Edge(*producer, start.start_location())
-            || self.callee(*producer, factory)?.as_str() != maker
-            || dest != &h.loan.source
-            || source != destination
+        if dest != &h.loan.source
+            || *source != produced
+            || issue.borrowed_place() != *source
+            || issue.activation_location() != TwoPhaseActivation::NotTwoPhase
             || source.as_local() != Some(dest.id.local)
             || first.as_u32() != h.loan.region
             || *one != issue.kind()
@@ -218,11 +298,15 @@ impl Compiler<'_, '_> {
             || ptr.as_local() != Some(q.local)
             || q.projection.as_slice() != [ProjectionElem::Deref]
             || self.definitions.get(&q.local)?.as_slice() != [h.issue]
-            || self.straight(start.start_location(), h.issue).is_none()
+            || self.straight(start, h.issue).is_none()
             || self.straight(h.issue, *reborrow).is_none()
             || self.consumer(*reborrow, *arg) != Some(*call)
             || !matches!(input.node,Operand::Move(x) if x==*arg)
             || self.callee(*call, func)?.as_str() != callee
+            || self.invocation(*call, func)
+            || full.from_expansion()
+            || given.from_expansion()
+            || self.tcx.row_of(full) != self.tcx.row_of(full.shrink_to_hi())
             || second.as_u32() != *region
             || !full.contains(given)
             || !given.contains(value)
@@ -234,14 +318,15 @@ impl Compiler<'_, '_> {
             return None;
         }
         match (h.loan.kind, index) {
-            (LoanKind::Mutable, Some(_)) => {
+            (LoanKind::Mutable, Some(idx)) => {
                 let b = data.get(reborrow)?;
                 if !matches!(
                     two,
                     BorrowKind::Mut {
                         kind: MutBorrowKind::TwoPhaseBorrow
                     }
-                ) || b.kind() != *two
+                ) || !self.raw.issued.contains(&(*idx as u32, loc(*reborrow)))
+                    || b.kind() != *two
                     || b.region().as_u32() != *region
                     || b.borrowed_place() != *q
                     || b.assigned_place() != *arg
