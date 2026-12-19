@@ -298,6 +298,53 @@ impl<'tcx> Replay<'tcx> {
             .collect()
     }
 
+    // Retain only the ordinary continuation of each operation from
+    // this one NLL Drop. Unwinding and coroutine cancellation can also
+    // lead to destructors, but neither orders the normal operations.
+    pub(super) fn normal_parts(
+        &self,
+        c: &Compiler<'_, 'tcx>,
+        at: Location,
+    ) -> Option<BTreeMap<u32, drop_order::Part>> {
+        let group = self.groups.get(&at)?;
+        let TerminatorKind::Drop { place: root, .. } = *c.term(at)? else {
+            return None;
+        };
+        let root = PlaceId::new(c.tcx, root);
+        let mut graph = BTreeMap::new();
+        for &bb in group {
+            let data = &self.body[bb];
+            if data.is_cleanup {
+                return None;
+            }
+            let (operation, mut next) = match &data.terminator().kind {
+                TerminatorKind::Goto { target } => (None, vec![*target]),
+                TerminatorKind::SwitchInt { targets, .. } => (None, targets.all_targets().to_vec()),
+                TerminatorKind::Drop { place, target, drop, .. } if Some(*target) != *drop => {
+                    (Some((*place, false)), vec![*target])
+                }
+                TerminatorKind::Call { target: Some(target), .. } => {
+                    (Some((self.allocation(c, bb)?, true)), vec![*target])
+                }
+                _ => return None,
+            };
+            let action = if let Some((q, allocation)) = operation {
+                let original = self.recover(c, group, bb, q)?;
+                let id = PlaceId::new(c.tcx, original);
+                if !root.contains(&id) {
+                    return None;
+                }
+                Some((id, allocation))
+            } else {
+                None
+            };
+            next.retain(|b| group.contains(b));
+            let next = next.into_iter().map(|b| b.as_u32()).collect();
+            graph.insert(bb.as_u32(), drop_order::Part { action, next });
+        }
+        Some(graph)
+    }
+
     // The classifier closes predecessors from the destructor. Try
     // instead to leave its elaboration without passing it, starting
     // from every external edge. A cycle avoiding it also refutes

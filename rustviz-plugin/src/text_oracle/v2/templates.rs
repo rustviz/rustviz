@@ -744,6 +744,64 @@ fn conjunction(terms: &[(String, String, Cue)], compact:bool, exhausted:Option<v
     (condition.split_whitespace().count() <= 9).then(|| format!("When {condition}, "))
 }
 
+// A single Box mark can also carry a proved sequence of retained
+// fields or an array interval that has no separate mark.
+pub(super) fn box_payload_order(owner: &Named, parts: &[RetainedPart]) -> (String, String) {
+    let mut explain = String::new();
+    let mut brief = String::new();
+    for part in parts {
+        explain.push_str(&format!("Rust drops {}. ", part.name));
+        brief.push_str(&format!("{} dropped. ", part.name));
+    }
+    explain.push_str(&format!("Rust runs the Box destructor for {} here.", owner.name));
+    brief.push_str(&format!("Box destructor for {} runs.", owner.name));
+    (explain, brief)
+}
+
+// Keep the complete field path, reference producer and original RHS.
+// Never add a destructor at a plain move, a copy, or an unproved store.
+fn through_receipt(
+    proof: &verify::Proven,
+    old: &verify::drop_order::Replacement,
+    item: &str,
+) -> Option<(String, String)> {
+    let projection = || {
+        let dot = if old.fields[0].parse::<usize>().is_ok() { "." } else { "" };
+        format!("field {dot}{}", old.fields.join("."))
+    };
+    let slot = match old.fields.as_slice() {
+        [] => None,
+        [field] => Some(match field.parse::<usize>() {
+            Ok(index) => format!("the {} field", ordinal(index + 1)),
+            Err(_) => format!("the field named {field}"),
+        }),
+        _ => Some(projection()),
+    };
+    let make = |slot: Option<&str>| {
+        let via = format!("through {}’s returned reference", old.via);
+        let long = slot.map_or_else(|| via.clone(), |f| format!("in {f} reached {via}"));
+        let short = slot.map_or_else(|| via.clone(), |f| format!("in {f} {via}"));
+        let guard = if old.dependent { " if needed" } else { "" };
+        (
+            format!("Rust drops the old {} {long}{guard}, then moves {item} there.", old.ty),
+            format!("Old {} dropped{guard} {short}, then {item} moved there.", old.ty),
+        )
+    };
+    let cue = prefix(proof).map_or(0, |s| s.split_whitespace().count());
+    let fits = |t: &(String, String)| {
+        [&t.0, &t.1].iter().all(|s| cue + s.split_whitespace().count() <= 25)
+    };
+    let words = make(slot.as_deref());
+    if fits(&words) {
+        return Some(words);
+    }
+    // A long path cue may leave room only for the projection itself.
+    // If even that would lose the move, use its original receipt.
+    slot?;
+    let compact = make(Some(&projection()));
+    fits(&compact).then_some(compact)
+}
+
 pub(super) fn render(proof: &verify::Proven) -> (String, String) {
     sentence(proof,false)
 }

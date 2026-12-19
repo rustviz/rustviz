@@ -38,6 +38,7 @@ pub(super) mod copy_trait;
 mod delivery;
 mod demand;
 mod detached;
+pub(super) mod drop_order;
 mod elements;
 mod environment;
 mod escape;
