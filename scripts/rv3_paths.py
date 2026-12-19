@@ -265,11 +265,29 @@ def fits(b, cue, case):
     expr = spelling(b, k)
     if not expr:
         return False
+    if cue == f"{expr} returns {str(val).lower()}":
+        from rv3_passes import predicate
+        return predicate(b, case, expr)
+    if val and cue == expr and re.fullmatch(r"[\w.]+\([\w.]*\)",expr):
+        from rv3_passes import lazy, predicate
+        extent = tuple(b.sites[loc(b.blocks[k]["end"])]["span"])
+        if any(extent in (left,right) for leg in b.d.hir["leg"]
+               if leg[4]==b.owner and leg[-1]=="if" for left,right,_ in lazy(b,leg[11:13])):
+            return predicate(b,case,expr)
     if val and cue == expr:
         return True
     if cue in (expr + " is " + str(val).lower(), "(" + expr + ") is " + str(val).lower()):
         return True
     tested = b.blocks[k]["tested"]
+    if cue == f"({expr}) evaluates to {str(val).lower()}":
+        test = b.blocks[k]["end"]
+        loads = [q for q in b.defs[tested["local"]] if b.events[q]["place"] == tested]
+        if len(loads) != 1 or tested["projection"]:
+            return False
+        op = b.events[loads[0]]
+        return (op["at"] == [k,test[1]-1] and op["op"] == "Operator"
+                and op["operator"] in ("Ge","Gt","Le","Lt","Eq","Ne")
+                and b.site(loads[0])["span"] == b.sites[loc(test)]["span"])
     if re.match(r"the L\d+ slice ", cue):
         return length_test(b, tested, val, cue)
     ops = [b.events[q] for q in b.defs[tested["local"]] if b.events[q]["place"] == tested]
@@ -377,7 +395,11 @@ def fallback_after_guard(b, event, m, cases):
     return False
 
 
-def source_arm(b, event, m, cases, label, *, edge=None):
+def source_arm(b, event, m, cases, label, *, edge=None, departure=None):
+    return bool(arm_scope(b,event,m,cases,label,edge=edge,departure=departure))
+
+
+def arm_scope(b, event, m, cases, label, *, edge=None, departure=None):
     """Resolve complete patterns, including payloads, on a selected arm.
 
     A raw enum name alone cannot tell apart arms binding x and y. Require
@@ -427,18 +449,115 @@ def source_arm(b, event, m, cases, label, *, edge=None):
             if m.lane and any(v.startswith(leg.split(".")[0]+".") and v != leg
                               for v in m.lane.split("/")):
                 continue
+            if departure and not a <= departure.span[0] < departure.span[1] <= z:
+                continue
             for where in (b.sites[loc((to, 0))], b.site(event)):
                 i, j = where["span"]
                 if not where["macros"] and (a <= i < j <= z or p <= i < j <= q):
                     candidates.add((start, end, leg, b.d.source[p:q].decode()))
     # Select structurally, before comparing text. An outer match or a
     # completed match earlier in the function cannot label an inner arm.
-    i, j = b.site(event)["span"]
+    i, j = departure.span if departure else b.site(event)["span"]
     enclosing = [c for c in candidates if c[0] <= i < j <= c[1]]
     if enclosing:
         candidates = {c for c in enclosing if not any(
             c[0] < d[0] and d[1] <= c[1] for d in enclosing)}
-    return len(candidates) == 1 and next(iter(candidates))[3] == label
+    if len(candidates)!=1:
+        return False
+    _,_,leg,text=next(iter(candidates))
+    if text!=label:
+        return False
+    return b.d.legs[owner,leg]
+
+
+def arm_occurrence(b,event,m,departure):
+    # On a return dot, the same outer Drop may execute from several
+    # returns. Only a verified origin at this row relocates it.
+    if departure and m.line==departure.line:
+        from rv3_departures import routes
+        if departure in routes(b.d,b.raw).origins(b.events[event]["at"]):
+            return departure.span
+    return b.site(event)["callsite"]
+
+
+def local_choice(b,event,m,cases,tag,departure,edge):
+    """A variant can stand for a longer binding pattern. Prove both
+    the discriminant and the location, even for an if-let binding."""
+    term=tag+" matches" if tag.isdecimal() else "matching "+tag
+    for case in cases:
+        if not fits(b,term,case):
+            continue
+        k,to=case[2:4]
+        split=b.sites[loc(b.blocks[k]["end"])]
+        x,y=split["span"]
+        if split["macros"] or split["lowering"] or x==y:
+            continue
+        a,z=(b.sites[loc((to,0))]["callsite"] if edge is not None
+             else arm_occurrence(b,event,m,departure))
+        for (owner,leg),scope in b.d.legs.items():
+            if owner!=b.owner or any(
+                part.partition(".")[0]==leg.partition(".")[0] and part!=leg
+                for part in m.lane.split("/")):
+                continue
+            l,r,_,_,start,end,_,_,p,q,_,_,kind=scope
+            if kind=="match":
+                if (start<=x<y<=p<q<=end and (l<=a<z<=r or p<=a<z<=q)
+                        and not any(o==owner and t[12]=="match" and t[4:6]==(start,end)
+                                    and t[8]<y for (o,_),t in b.d.legs.items())):
+                    return True
+            elif kind in ("if","else") and any(
+                    t[4]==owner and p<=t[0]<t[1]<=q and t[6]<=x<y<=t[7]
+                    and (l<=a<z<=r or kind=="if" and t[6]<=a<z<=t[7])
+                    for t in b.d.hir["test"]):
+                return True
+    return False
+
+
+def macro_fallback_edge(b, event, m, cases, edge):
+    """At a switch edge entering an expansion, match its external
+    callsite to the entire arm. Require every explicit scalar pattern
+    to have a separate edge and the final wildcard to have its own."""
+    e=b.events[event]
+    k=e["at"][0]
+    switch=b.blocks[k]
+    target=b.sites.get(loc((edge,0)))
+    if (m.line!=m.end or not m.hit or m.role not in ("dot","call")
+            or m.endpoints!=(m.handle,None) or not m.binding or m.binding.body!=b.body
+            or m.binding.local!=e["place"]["local"] or m.column!=m.binding.name
+            or e["k"]!="ReferenceBranch" or e["imaginary"] or e["successor"]!=[edge,0]
+            or not target or not target["macros"] or target["lowering"]
+            or not switch.get("checked") or e["at"]!=switch["end"]
+            or switch.get("otherwise")!=edge or switch["checked_targets"]!=switch["targets"]
+            or not any(v[:4]==("test",None,k,edge) for v in cases)):
+        return False
+    values=switch["switch"]
+    if len({edge,*(v for _,v in values)})!=len(values)+1:
+        return False
+    site=b.site(event)
+    if site["macros"] or site["lowering"]:
+        return False
+    x,y=site["span"]
+    arms=[r for r in b.d.hir["leg"] if r[4]==b.owner and r[-1]=="match" and r[7]==x]
+    wildcard=[r for r in arms if b.d.source[r[11]:r[12]]==b"_"]
+    if len(wildcard)!=1 or len(arms)!=len(values)+1:
+        return False
+    arm=wildcard[0]
+    if (arm[:2]!=tuple(target["callsite"]) or any(g[4:6]==arm[4:6] for g in b.d.hir["guard"])
+            or m.lane and f"{arm[5]}.{arm[6]}" not in m.lane.split("/")):
+        return False
+    expected={s:v for s,v in values}
+    for r in arms:
+        if r[4:6]!=arm[4:6] or not x<y<=r[11]<r[12]<=r[8]:
+            return False
+        if r==arm:
+            continue
+        dest=expected.pop(b.d.source[r[11]:r[12]].decode(),None)
+        if dest is None or r[6]>=arm[6]:
+            return False
+        case=b.sites.get(loc((dest,0)))
+        if not case or case["macros"] or tuple(case["span"])!=r[11:13]:
+            return False
+    return not expected
 
 
 def shared_break_end(b, event):
@@ -496,12 +615,60 @@ def shared_break_end(b, event):
     return len(values) == 1 and reached == {0, 1}
 
 
+def scope_headings(m):
+    """Keep return locations and condition labels on the same scope
+    across both styles. Do not depend on sentence order or length."""
+    from rv3_observe import statement
+    from rv3_words import clauses
+    subject = re.escape(m.column)
+    ending = re.compile(subject + r" (?:goes out of scope|leaves scope)( on return at L\d+)?\.")
+    for words in m.words:
+        yield sorted((p, q[1] or "") for p, text in map(statement, clauses(words))
+                     if (q := ending.fullmatch(text)))
+
+
+def scope_context(m):
+    """Check for one shared heading before a plain storage-end clause.
+    Nothing in the following sentence can qualify a preceding end."""
+    from rv3_observe import statement
+    from rv3_words import clauses
+    headings = []
+    for words in m.words:
+        before = []
+        for prefix, text in map(statement, clauses(words)):
+            if prefix:
+                before.append(prefix)
+            if text in (m.column+" goes out of scope.", m.column+" leaves scope."):
+                if prefix or len(before) != 1:
+                    return None
+                headings.append(before[0])
+    if len(headings) == 2 and headings[0] == headings[1]:
+        return headings[0]
+
+
 def check_path(b, event, m, prefix, departure=None, *, edge=None):
     """Read a path prefix against a concrete occurrence."""
     if not b.d.on_branch(m):
         return False
+    if m.role=="dot" and (m.column!=b.d.columns.get(m.handle)
+                          or m.endpoints!=(m.handle,None)):
+        return False
     e = b.events[event]
     bb = e["at"][0]
+    if e["k"] == "ScopeEnd" and m.role == "dot":
+        long, short = scope_headings(m)
+        if long != short:
+            return False
+        if (not prefix and departure and departure.residual
+                and ("", "") in long and any(i != event and b.events[i]["k"] == "ScopeEnd"
+                                             for i in b.users[e["place"]["local"]])):
+            # The row contains both successful evaluation and the
+            # early exit. The conditional drop or loan end on the
+            # same dot can supply the heading for a following end.
+            shared = scope_context(m)
+            if (m.line != departure.line or not shared or "?" not in shared
+                    or not check_path(b, event, m, shared, departure, edge=edge)):
+                return False
     if not prefix:
         return True
     if prefix.endswith(" reassignment, "):
@@ -536,6 +703,45 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
     def chain(selected, terms):
         return joint(b,selected,terms,edge=(bb,edge) if edge is not None else None)
     here = cases if edge is None else [v for v in cases if v[2:4]==(bb,edge)]
+    if prefix=="When the first Some matches but a later test fails, ":
+        from rv3_lexical_ends import failed_chain
+        return departure is None and edge is None and failed_chain(b,event) is not None
+    both_false = re.fullmatch(r"When (\w+) matches but (\w+) and (.+) are false, ",prefix)
+    if both_false:
+        return chain(cases,["matching "+both_false[1],both_false[2]+" is false",
+                            both_false[3]+" returns false"])
+    if " or " in prefix and prefix.endswith((" returns false, "," returns true, ")):
+        from rv3_jump_ends import disjunction
+        pair = re.fullmatch(r"When (.+) or (.+), ",prefix)
+        return bool(pair and edge is None and departure is None
+                    and e["k"] in ("ScopeEnd","DropSite")
+                    and disjunction(b,event,pair.groups()))
+    if "evaluates to" in prefix or prefix.endswith((" returns false, "," returns true, ")):
+        from rv3_short_circuit import condition_call, result, located
+        test=result.fullmatch(prefix)
+        for case in here:
+            if case[0]!="bool":
+                continue
+            if test:
+                span=tuple(b.sites[loc(b.blocks[case[2]]["end"])]["span"])
+                sites=[t for t in b.d.hir["operation"] if t[4]==b.body and t[-1]=="binary"]
+                if (located(b,test[1],sites,span,test[2])
+                        and fits(b,f"({test[1]}) evaluates to {test[3]}",case)):
+                    return True
+            elif condition_call(b,case,prefix):
+                return True
+        return False
+    if "?" in prefix:
+        from rv3_question_paths import local, success, failure, tested, early, returned, decode
+        if early.fullmatch(prefix):
+            return bool(departure and departure.residual and any(
+                (t:=decode(b,c)) and t.span==departure.span and returned(b,t,prefix) for c in here))
+        if local.fullmatch(prefix):
+            return tested(b, prefix, here, bb, edge)
+        if success.fullmatch(prefix) or failure.fullmatch(prefix):
+            if prefix == "After two ? operations succeed, " and not chain(cases, ["? succeeds", "? succeeds"]):
+                return False
+            return tested(b, prefix, here, bb, edge)
     if prefix == "If this assert! fails, " and edge is not None:
         # The switch is on the written condition. Require its actual
         # failing edge to rustc's own built-in assertion reporter.
@@ -545,6 +751,35 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
                         for kind, val, k, to, _ in here)
                 and bool(failure_edge(b, bb, edge)))
     if prefix == "On this path, ":
+        if e["k"]=="DropSite" and m.role=="dot":
+            # A vague heading in one style cannot stand in for the
+            # actual test printed on the other. A separate exit dot
+            # can still identify a fallthrough in both readings.
+            from rv3_observe import statement
+            from rv3_words import clauses
+            long,short=(sorted(p for p,_ in map(statement,clauses(words)) if p)
+                        for words in m.words)
+            if long!=short:
+                return False
+        # A generic qualifier at a common brace does not select
+        # a return. In particular a failed initializer can bypass
+        # the very setting of the local whose drop is cited there.
+        if departure:
+            if m.line != departure.line:
+                return False
+            from rv3_departures import routes
+            rt = routes(b.d, b.raw)
+            # A reference endpoint can instead be the edge *into*
+            # this exact return assignment. Looking back from the
+            # switch would find the value before the assignment.
+            if e["k"] == "ReferenceBranch":
+                at = tuple(e["at"])
+                to = tuple(e["successor"])
+                return (to == departure.write and rt.sources.get(to) == departure
+                        and b.pred.get(to) == {at}
+                        and any(case[2:4] == (at[0],to[0]) for case in cases))
+            if {k for k in rt.origins(e["at"]) if k and k.line == m.line} != {departure}:
+                return False
         return bool(cases)
     loops = [v for v in cases if lowered(b, v, "ForLoop")]
     if prefix == "On each pass, ":
@@ -566,8 +801,6 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
                 if cursor_drop(b,event,m,k,to,disc):
                     return True
         return False
-    if prefix == "After two ? operations succeed, ":
-        return chain(cases, ["? succeeds", "? succeeds"])
     if prefix == "When one ? succeeds and the next fails, ":
         return chain(cases, ["? succeeds", "? fails"])
     if prefix in ("On each pass where two ? operations succeed, ",
@@ -593,11 +826,26 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
                                          for v in m.lane.split("/")):
                     return True
         return False
+    chosen = re.fullmatch(r"When the (.+) arm runs, ", prefix)
+    if chosen:
+        # A drop on an outer closing brace may have several nested
+        # arm choices. Use the explicit return already proved above.
+        return source_arm(b, event, m, here, chosen[1], edge=edge,
+                          departure=departure if leaving else None)
     written = re.fullmatch(r"In the (.+) arm, ", prefix)
     if written and edge is None and fallback_after_guard(b,event,m,here):
         # A preceding discriminant is not the arm after a failed guard.
         return written[1]=="_"
-    if written and source_arm(b, event, m, here, written[1], edge=edge):
+    if written:
+        where=departure if leaving else None
+        if scope:=arm_scope(b,event,m,here,written[1],edge=edge,departure=where):
+            # A unique predecessor may still lead beyond the closing
+            # brace. The occurrence itself must occupy the selected arm.
+            if edge is not None:
+                return True
+            a,z=arm_occurrence(b,event,m,departure)
+            return scope[0]<=a<z<=scope[1] or scope[8]<=a<z<=scope[9]
+    if written and written[1]=="_" and edge is not None and macro_fallback_edge(b,event,m,here,edge):
         return True
     tag = re.fullmatch(r"In the (\w+) arm, ", prefix)
     if tag and tag[1]=="_" and m.lane and edge is None:
@@ -606,7 +854,7 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
         return (leg and leg[12]=="match" and leg[0]<=a<z<=leg[1]
                 and b.d.source[leg[8]:leg[9]]==b"_" and bool(here))
     if tag:
-        return chain(cases, [tag[1] + " matches" if tag[1].isdecimal() else "matching " + tag[1]])
+        return local_choice(b,event,m,here,tag[1],departure,edge)
     guarded = re.fullmatch(r"In the (.+ if .+) arm, ", prefix)
     if guarded:
         return any(kind == "bool" and val and guard_text(b, k) == guarded[1]
@@ -644,6 +892,18 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
     }.get(prefix)
     if pair:
         return chain(loops, pair)
+    sequential = re.fullmatch(r"When the loop on L(\d+) (gets an item|runs out of items), ",prefix)
+    if sequential:
+        from rv3_passes import numbered
+        match = numbered(b,bb if edge is None else edge,loops,int(sequential[1]),
+                         sequential[2]=="gets an item")
+        if match is not None:
+            return match
+    distinct = re.fullmatch(r"On each pass where (\w+) starts at neither (\d+) nor (\d+), ",prefix)
+    if distinct:
+        from rv3_passes import different
+        return different(b,bb if edge is None else edge,cases,*distinct.groups(),
+                         site=b.site(event) if edge is None and not departure else None)
     each = re.fullmatch(r"On each pass where (.*), ", prefix)
     if each:
         # The last pass can exit the loop. Look for the cycle through

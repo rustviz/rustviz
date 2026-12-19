@@ -70,6 +70,14 @@ def deliver(b,n,what):
         if noncopy(e):
             lost = consequence(b,n,src,what,t.m.line)
             if lost:
+                if (b.raw["kind"] == "Closure" and what == "the return value"
+                        and not e["place"]["projection"]):
+                    # An unsplit source cannot take the place of a
+                    # closure's conditional return leg if its label
+                    # has been removed from the marker.
+                    from rv3_link_whole_returns import located
+                    if not located(b, n, b.by_target[lost[0]].m):
+                        continue
                 return [hit,lost]
         else:
             return [hit]
@@ -154,6 +162,7 @@ def return_arrow(b,c,t):
 
 
 def product(b,i,parts,container="the return value",parents=()):
+    from rv3_link_return_refs import copied_container, literal, receipt
     e = b.events[i]
     agg = e["aggregate"]
     receipts = []
@@ -207,7 +216,15 @@ def product(b,i,parts,container="the return value",parents=()):
                 b.record([maker,n],[got],"inner call fills selected return slot",unbound="arrow")
                 receipts.append(got)
                 delivered.extend([maker,n])
-        elif (maker not in parents and noncopy(read) and len(goals)==1
+        elif out["op"]=="Ref" and len(goals)==1:
+            proof=only(receipt(b,i,n,maker,parents,goals[0]))
+            if proof:
+                ids,via,found=proof
+                b.record(ids,found,"reference supplied to a returned member",via=via,unbound="arrow")
+                receipts.extend(found)
+                delivered.extend(ids+via)
+        elif (maker not in parents and len(goals)==1
+                and (noncopy(read) or copied_container(b,i,n,maker,parents))
                 and only(j for j in b.users[out["place"]["local"]]
                          if b.events[j]["k"]!="DropSite" or b.rows[j]["rule"]!="C7")==n
                 and (inner:=inputs(b,maker))):
@@ -232,6 +249,8 @@ def product(b,i,parts,container="the return value",parents=()):
                         for t in b.lines[line] if t.m.role=="arrow" and t.m.endpoints==(None,None)
                         and t.m.symbols==("return","caller") and lane(b,i,t.m)]
             if agg["kind"]=="tuple" and line==written_row(b,i) and dst.startswith("the "):
+                if not any(evidence):
+                    evidence.extend(literal(b,i,idx,dst))
                 # A return sign has no function token or binding. A
                 # link to an actual callee is a different destination.
                 evidence.extend(t.match("[Tt]"+quote(dst[1:]+" receives a constant."),

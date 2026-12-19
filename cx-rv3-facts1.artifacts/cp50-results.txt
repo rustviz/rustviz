@@ -1,0 +1,38 @@
+Counter({'marks': 1151835, 'new records': 386404, 'old records': 386272, 'programs': 6160, 'explain': 4706, 'brief': 4706, '+Access': 2651, 'component moved on this path': 2613, '-Access': 2497, '-Caption': 2291, '+Caption': 2269, 'same underlying event': 2176, 'value retained': 1183, 'changed': 1122, 'changed generated': 1035, 'alternative reaching moves': 301, 'addition': 264, 'SharedDuring': 162, 'newly worded': 132, 'multiple component moves': 111, 'readable components': 103, 'Box contents on this path': 87, 'exclusive pattern binding': 81, 'changed corpus': 73, 'definite component': 51, 'changed combos': 14, 'field move retains Box allocation': 6, 'conditional second move': 4, 'labeled block exit': 4})
+{'programs': 28, 'ok': 264, 'tested': 127, 'added': 132, 'reachable': 132, 'samples': 133, 'exact': 59, 'full': 132, 'parent': 73, 'no-gap': 22}
+box_partial_move_match_892.rs b2.1@L23-24:line:full_privilege before match 23 definition 502 unrelated diagnostics []
+box_partial_move_match_892.rs b3.1@L23-24:line:full_privilege before match 23 definition 615 unrelated diagnostics []
+edition2024/assignment_replacements_p4.rs boxed.0@L46-48:line:full_privilege after row 46 definition 1077 unrelated diagnostics [('unreachable expression', ('    values[index(ticket)] = return;',))]
+edition2024/assignment_replacements_p4.rs boxed.0@L46-48:line:full_privilege after row 47 definition 1077 unrelated diagnostics [('unreachable expression', ('    values[index(ticket)] = return;',))]
+edition2024/assignment_replacements_p4.rs boxed.0@L53-55:line:full_privilege after row 53 definition 1077 unrelated diagnostics [('unreachable expression', ('    values[index(ticket)] = return;',))]
+edition2024/assignment_replacements_p4.rs boxed.0@L53-55:line:full_privilege after row 54 definition 1077 unrelated diagnostics [('unreachable expression', ('    values[index(ticket)] = return;',))]
+edition2024/assignment_replacements_p4.rs boxed.0@L55-56:line:full_privilege after row 55 definition 1077 unrelated diagnostics [('unreachable expression', ('    values[index(ticket)] = return;',))]
+{'strokes': 5, 'read before match': 2, 'read after row': 5}
+parts48b-strokes 4278 diagnostics 2599 component warnings 946 marks 547 files
+Counter({'variant certainty': 1720, 'wrong variant': 594, 'unnamed certain component': 121, 'missing certain component': 114, 'hedged certain component': 24, 'missing definite alternative': 22, 'wrong block exit condition': 4})
+parts50-strokes 1679 diagnostics 0 component warnings 0 marks 0 files
+Counter()
+other unchanged 1679 added 0 removed 0
+components unchanged 0 added 0 removed 2599
+v50-face 0 findings
+all 6160 figures 913343 reachable 1151835 observations 2841455 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9133 units 0 unread 0 flagged
+combos 362 figures 18690 reachable 22681 observations 56906 units 0 unread 0 flagged
+corpus 2407 figures 281536 reachable 343213 observations 846385 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607207 reachable 779113 observations 1921123 units 0 unread 0 flagged
+other {'affected': 0, 'assign': 289, 'break checks': 252, 'capture checks': 23, 'dead probe': 39, 'edits': 6159, 'field checks': 76, 'history checks': 19, 'holder checks': 4568, 'loan line checks': 2569, 'move': 289, 'move line checks': 63, 'mut': 289, 'no legal edit': 57, 'programs': 2407, 'read': 5292, 'scope in block': 87755, 'several array moves': 11, 'statements': 161375, 'test points': 297, 'while exits': 201}
+book {'affected': 0, 'break checks': 7, 'capture checks': 2, 'edits': 40, 'holder checks': 31, 'loan line checks': 4, 'move line checks': 6, 'programs': 127, 'read': 40, 'scope in block': 741, 'statements': 1634}
+combos {'affected': 0, 'array match exits': 7, 'assign': 23, 'break checks': 8, 'capture checks': 7, 'dead probe': 3, 'edits': 281, 'field checks': 9, 'history checks': 8, 'holder checks': 92, 'loan line checks': 71, 'move': 23, 'move line checks': 2, 'mut': 23, 'no legal edit': 9, 'programs': 362, 'read': 212, 'scope in block': 2353, 'several array moves': 11, 'statements': 10147, 'test points': 13, 'while exits': 10}
+generated {'affected': 0, 'assign': 615, 'break checks': 53, 'dead probe': 39, 'edits': 8961, 'fallthrough checks': 1, 'field checks': 134, 'holder checks': 5415, 'loan line checks': 2805, 'move': 615, 'move line checks': 472, 'mut': 615, 'no legal edit': 202, 'programs': 3222, 'read': 7116, 'scope in block': 260816, 'several array moves': 127, 'statements': 364189, 'test points': 334, 'while exits': 240}
+examples {'affected': 0, 'assign': 19, 'break checks': 2, 'capture checks': 4, 'dead probe': 9, 'edits': 91, 'fallthrough checks': 1, 'field checks': 9, 'history checks': 6, 'holder checks': 9, 'loan line checks': 18, 'move': 19, 'move line checks': 1, 'mut': 19, 'programs': 42, 'read': 34, 'scope in block': 428, 'several array moves': 1, 'statements': 1437, 'while exits': 1}
+Counter({'records': 1255283, 'end': 53529, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+{'figures': 2896, 'events': 553450, 'previous keys': 137152, 'previous links': 139290, 'same link': 139290, 'missing -> stated': 1702, 'renumbered': 292}
+parts50-strokes 1679 issues
+all 6160 figures 685932 shapes 311723 intervals 1679 issues 833 affected 3830 certain samples 0 variant issues 0 marks 0 programs
+book 127 figures 1156 shapes 858 intervals 0 issues 0 affected 4 certain samples 0 variant issues 0 marks 0 programs
+combos 362 figures 12198 shapes 5376 intervals 117 issues 64 affected 75 certain samples 0 variant issues 0 marks 0 programs
+corpus 2407 figures 192357 shapes 89471 intervals 983 issues 398 affected 134 certain samples 0 variant issues 0 marks 0 programs
+focused 42 figures 2051 shapes 816 intervals 11 issues 6 affected 4 certain samples 0 variant issues 0 marks 0 programs
+generated 3222 figures 478170 shapes 215202 intervals 568 issues 365 affected 3613 certain samples 0 variant issues 0 marks 0 programs
+Counter({'cut next': 604, 'cut gap': 306, 'no definition': 294, 'cut entry': 203, 'cut exit': 77, 'cut start': 61, 'cut tail': 43, 'cut scope': 31, 'gray overlaps': 29, 'cut bypass': 11, 'no arm': 7, 'cut span': 6, 'cut skip': 4, 'cut for': 1, 'cut staged': 1, 'cut departure': 1})

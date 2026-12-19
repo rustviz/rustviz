@@ -1,0 +1,200 @@
+001 S 299,389 The mutable borrow and left’s immutable type are visible. The reborrow linking the two is missing on the true arm.
+002 R 82 The borrow starts on the single push_x row and ends at its return.
+003 R 69 The return value explicitly receives the immutable reference to *s.
+004 R 277 The either-arm hover ties the end to the selected method's return, here push.
+005 R 112,113 The two String::from results are distinguished by their assignments. This first value is the one bound to d.
+006 S 27,46 Nothing marks the end of the reborrow from the mutable reference into r. The mutable borrow of a is a different loan.
+007 R 33 A mutable borrow of v is named for the v[0] assignment.
+008 R 339,338 The None arm ends the pop temporary at the else. The other path has its own temporary exit on L25.
+009 R 89 Field a of the temporary P moves into a, with u and v distinguished by c.
+010 R 19,18 The false is_err result takes bb10 on the diverging assertion lane, 63.0. The second drop has its own note on the continuing path.
+011 R 373,499 The true path's borrow supplies the Some payload of t.0. The else uses b.
+012 I 23 ORIGIN.x supplies the copy into ox. MIR also assigns a hidden pointer to the static into _6. This is neither a constant item nor an explicit borrow in the source.
+013 R 372 On the Some path where n is nonzero the arm drops s. This is separate from the None drop of the scrutinee.
+014 R 105,104 Equality true enters bb22 and drops s at continue 'scan on L22. The normal end has its own site on L26.
+015 R 30 The arrow names the move of the Box contents to drop.
+016 R 150 The note states that *q is assigned an immutable reference. This key is the assignment itself.
+017 R 2703,2705 The intermediate String in _8 supplies drop by move from sl.a on c true.
+018 R 135 On i equal to 3 the move from rc supplies the reborrow into r.
+019 R 73,94 The mutable reference moved from m explicitly initializes m2 on n above five.
+020 R 46 The return statement says the function reborrows *r mutably.
+021 R 136 The failed comparison on the Some path ends _n for this let chain.
+022 R 209 Variant and flag tests cover the String payload of maybe on ? success.
+023 R 40 The final use of r during polling is stated on its line.
+024 R 863 This is the second immutable reborrow of *r8, tied to push_str where the length exceeds eight.
+025 R 726 The original loan of c for pair.1 ends at read, distinct from the reborrow of *copy.1.
+026 S 48,66,69 The next binding r holds an immutable reference. The copy of the item into r is unstated and the two successive loops sound simultaneous.
+027 S 260,347 into_iter and the handoff to unwrap are present. The mutable borrow of the resulting iterator as receiver of nth is missing.
+028 R 59,83 The reference held briefly in _11 supplies the reborrow of &x received as r in keep.
+029 R 251 Explicit possible end for *rp at the push, distinct from the other lender and the original p loan.
+030 R 390,395 The else arm names see's immutable reborrow through r.
+031 S 13,30 The Deref result and the type of p.part appear separately. No transfer of that reference to p.part is stated.
+032 S 21,25,26 The first element of a temporary array supplies k. Its creation with three String results is missing, including what happens to the unused results.
+033 R 247,244 The end of the borrow of w is on the true lane of the test at L29. The exhaustion path has a separate end.
+034 R 157 The &mut iter temporary is the reference passed to the loop's iterator setup.
+035 R 146,150 The borrow of c explicitly supplies the indexed element of slots.
+036 R 838 The incoming mutable reference in next is on the parameter's written line, L64.
+037 R 133 The final assignment into result identifies both possible producers in the a arm and String::from on the other arm.
+038 R 58,80 Moving s into the closure for or_insert_with describes the construction of _11.
+039 R 358 The reborrow of &extra for argument 3 of save identifies the reference held in _9.
+040 S 247,246,270 Two identical ends on t do not distinguish this first loan from the second one issued for the opposite argument.
+041 C 101 Candidate C9. The copied integer tuple goes from _170 into the unnamed array behind the Vec allocation. The fields of nums are separately stated.
+042 R 185,181 The Continue payload is the success value copied from ? on c true.
+043 R 530 Cleanup bb23 uses flag 28 and has a separate explanation at the explicit panic on L28. The L31 non-cleanup drop is 528.
+044 R 62,63 Equality false reaches bb34 through bb37 to bb38. s leaves scope at the ordinary end of the loop body. The break has its own earlier note.
+045 R 744 The end for s13 created for r13 is on both paths, including the edge from bb107 to bb111.
+046 R 36,39 The reborrow of *x supplies the reference in r in the Some arm.
+047 R 36,56 On the only call to choose on this row, &b supplies a reborrow for y.
+048 R 244,254 The temporary contains the value moved from p.i.b to drop under d.
+049 R 517 The mutable borrow of exclusive_b on the discarded reference has a start and end.
+050 S 166,104 bb9 takes the false side of step == 0 after abort_early was true. The other short circuit is named but this loan end just says “On this path”.
+051 R 305 The result of the first vec! explicitly moves to v in brk, distinct from the two other vectors.
+052 R 38,62 The constant true branch feeds the returned String from c to the Some payload in z.
+053 R 35 The second make call supplies field two by move into the temporary pair.
+054 R 252,257 k is mutably borrowed for the second field of the Some payload.
+055 S 115 The end after is_empty returned false and the one for the early return have identical generic headings on the same mark.
+056 R 97 The argument for r in keep comes from the immutable reborrow of &s.
+057 R 123 The actual mutable borrow for push_str starts on success of ?, distinguished from the earlier need for a reference.
+058 R 18,102 The move through the aggregate into p.name is stated together with the later move of the whole.
+059 R 14 The value of ff.a goes by move through _3 into drop.
+060 R 218 The mutable borrow of the indexed component of b.0 is stated. The subsequent reborrow is a different occurrence.
+061 R 218,275 The copy into x from the Some payload of first is named on the let completion row.
+062 S 325,328 The replacement and conditional earlier refill are visible. Neither arm's result feeding this move to x is named.
+063 R 100,177 The success payload from ? moves into checked.
+064 S - No reachable statement of the immutable borrow of the static HITS as receiver of fetch_add.
+065 R 147,538 The result of the second String::new goes to s.inner.v, distinguished from s.a.
+066 R 439,444 ks is built as S in both arms. Its r field receives the appropriate reference.
+067 R 83 The Box destructor and end for b2 are explicit. They are distinct from dropping an unmoved payload.
+068 R 41,52,55 p receives the replacement Pair, including the explicit restoration of p.b.
+069 R 78,151 The second field of the temporary tuple is borrowed for e. The value there came from d.
+070 R 304 On n at most five and Some, _y5 holds the copy of the reference from first.
+071 R 377 bb10 true leads through bb11 to bb14. The heading for Some and r.len() above three states the scope end separately from the failed comparison.
+072 R 169 The parameter end states that there is nothing left to drop for e.
+073 R 61 The borrow of **d ends when the call in println! returns. The separate **b borrow also ends here.
+074 R 308,380 The result of pop is identified by the transfer of the Some payload to s.
+075 R 254 Inside c3, len receives a borrow of the captured *x. This assignment holds that receiver reference.
+076 S 38,59,60 Both copies into y have the same generic label. The two alternatives supply different fields and no words tie each one to its own pattern.
+077 R 111 The false edge to bb7 skips the direct use of slot. The heading on the branch’s closing line states both outcomes.
+078 R 449 Possible end of the original d loan created for q, distinct from the println! reborrow of q.
+079 R 69 The short loan of *b created for r has its own end on the inner true path.
+080 R 32,36 c supplies the second field destined for b. The combined assignment also describes the other transfers.
+081 R 11,21 The borrowed left operand of assert_eq! is the result of nested. Its temporary has an explicit drop on this row.
+082 R 7,9 The intermediate _8 receives s2 to provide element zero of the inner vec!, itself moved into v[0].
+083 S 278,279,450 Both g and h feed a on different arms of the inner match. Both labels just say “On this path” with no selection by n.
+084 R 98,112 The return value is explicitly Ok with a reborrow of as_str’s result.
+085 S 120,123,125,147 left and right move, and the temporary drops its remaining field. Nothing names the first field as the argument received by take.
+086 R 230 p goes out of scope on the else branch after moving out b and dropping a.
+087 R 59 bb7 takes its false side to bb12. n leaves scope after the Some match with failed comparison.
+088 R 48 The receiver is the immutable reference to v for len. The len borrow has its own start and end.
+089 R 10,14 s2 holds the String moved from s3 when the let completes on L6.
+090 R 28 s explicitly receives a mutable reference to r for the irrefutable while let.
+091 R 285,434 The assignment into r moves the mutable reference from km.r.
+092 R 65 n is copied into range setup. The only user of this staging slot is the range endpoint move.
+093 R 20,24 The first, unnamed parameter is identified by position on both receipt and drop.
+094 R 657,721 In the else arm the copy of ra supplies a reborrow for ya's Some payload.
+095 R 354 The wildcard arm moves r into the temporary for x.
+096 R 20 This slot receives the sole immutable borrow of b on the line. The later assignment into x[0] is another key and looks unstated.
+097 R 60 The indexing operation for hs[0] receives the immutable borrow of hs, distinct from copying through r.
+098 R 302 In the closure held moves from its capture to the return value.
+099 R 722 The two branches name the Some payload put into q by the common assignment.
+100 S 76,77 y's mutable borrow starts after matching o. The end on the failed second pattern to bb10 is missing. The end at push is on success only.
+101 R 56 The mutable reference to people[0].age is stored in age.
+102 R 195 The guard takes an immutable view of t.1.0 for n.
+103 R 132 The String goes into the temporary Some passed to in_arm.
+104 R 839 Both comparisons name the borrowed result of as_str.
+105 R 157 i is copied in each iteration to update *e.
+106 R 84 first gets the copy selected by indexing shelf.items.
+107 R 153 Rust checks the Ok variant on this cleanup edge and has nothing left in r to drop. The Err cleanup is a different operation.
+108 S 165 The success copy for b? and its failure both say On this path. The other question mark and the loop complicate the condition.
+109 R 20 clone gets the shared reborrow of *outer when cond is true.
+110 R 186 The second reference goes into p.b when the whole value moves. The two repeated starts on 103 merit a separate wording check.
+111 R 122 The mutable borrow of s2 ends on the failed match. The failed length test is also distinguished.
+112 R 24 p2 drops as it goes out of scope on the stated outcome of the constant test.
+113 R 774 r moves in the else branch to supply a reborrow for Some.
+114 R 92 The second field of Two in p is copied to b.
+115 R 32 The shared borrow of n is for each println! call.
+116 R 295 The call on the false then true path receives the mutable reborrow of *r, which ends on its return.
+117 R 52 The reference to second is for the first element of the iterable.
+118 R 138 Element 1 of _v receives the closure result by move on the MIR return edge. The closure body calls abort, so this is not evidence of an actual run.
+119 R 28 The &s used for the shared reborrow into a in longest is identifiable.
+120 R 12 The reference made from s is used to dereference it to str.
+121 R 44 b is copied for the cast. No competing copy here.
+122 R 484 The mutable borrow of v supplies last_mut.
+123 R 652 The call moves the result of mk to jl in brace_code.
+124 R 80 Dereferencing through s1 reaches str and supplies an immutable reference for c in otwo.
+125 R 183 t gets the tuple's second field from g or h according to c.
+126 R 231 store gets the mutable borrow of r2 and it ends on that call's return.
+127 S 5,10 The reference selected by last_mut and unwrap is used to write .n. The borrow and transition to unwrap do not state this write.
+128 R 158 *b receives the new String on the Some path.
+129 S 219,222 Both results and targets are named but the copy of the first field into ph is missing. The two as_ptr results are not distinguished by receiver.
+130 R 6 The text names make_o's returned value as the owner of opt. Its two drop sites have to be checked separately.
+131 R 121 The immutable reference to s is handed to Deref.
+132 R 268 The ? success value moves into text.
+133 R 44 v gets the copy of the second pair component on each pass.
+134 R 259 The old g goes into a temporary for the new f.
+135 R 200 The value behind gy6 is immutably borrowed for s6 in the else arm.
+136 R 1016 push receives the mutable borrow of melon.tags.
+137 R 89 The mutable borrow of names is used for the index operation for n.
+138 S 382,521 The mutable borrow of a5 and type of r5 are given, but not the end of the shared reborrow for r5.
+139 R 434 The result of String::from goes into g on true.
+140 R 443 Inside c2 the borrow of the captured s supplies len.
+141 S 284,287 The type at o.inner and its reference field are known. The transfer by move of the H value into o.inner is unstated.
+142 R 298 The borrowed String::from result is released on return from println!.
+143 R 24 The mutable borrow is for indexing refs at 0.
+144 R 126 The return value receives the shared reborrow through s.
+145 R 36 The conditional destructor on b tests whether b still holds a value. The unconditional c false drop is separate.
+146 R 130 The mutable borrow of root is for insert each iteration.
+147 R 191 x gets the mutable reference moved from Some in k2.
+148 R 186 The immutable borrow of p.n ends on return from formatting it.
+149 S 60,78 Box::new gets Node, but the None written for left is not identified. The Option<Box<Node>> type precludes C9.
+150 R 35 Both assignments to r are identified by condition and referent.
+151 R 184 The immutable borrow of r is for println! on the constant-test exit of the loop.
+152 R 35 w is moved for _s in consume on the specified iteration.
+153 R 350 The String moves out of pop's Some into s.
+154 R 2469 The end is on method return for both branches, identifying push and push_str.
+155 R 36 The last direct use of r1 is shown at the formatting call.
+156 R 529 Element 1 moves out for t with the source path and let-completion line.
+157 R 125 bound is copied at this println! argument.
+158 R 1133 The push call needs its mutable reborrow of *t.0.
+159 R 335 The formatting call borrows q on false.
+160 R 67 The returned r field gets a mutable reborrow of *r.
+161 R 65 The guard borrows the value matched by r and states the restriction.
+162 R 116 The mutable reborrow of captured s3 lasts until push returns.
+163 R 113,117,125 Each component of the tuple is identified and staged for its exact destination.
+164 R 34 r gets the immutable reference to s₂ in each iteration.
+165 R 97 The move is from *value into moved.
+166 R 45 The second vec! on this line uses _10 for right[0]. Its destination is explicit despite repeated starts on a.
+167 R 881 bb7 takes tag 0 to bb9 then exits to bb11. The end of the possible loan of t8 is at the close of the loop.
+168 R 14 v moves into the for loop via this staging slot.
+169 R 193 &alpha supplies the immutable reborrow for a in first.
+170 R 57 x is borrowed mutably until bump returns.
+171 R 214 The closure returns the result of String::from.
+172 R 174,264 s moves into storage for the first component which is assigned to x when c is true.
+173 R 25 The result of String::from ends up in p.name.first.
+174 R 162 The payload of o2 gets the String moved from p.a.
+175 R 258 bb13 is the first None. The release and the alternative Some then None are separately visible on the other lane.
+176 R 91 The result of parse goes to the ? operator.
+177 S 62 A mutable borrow is shown, but the antecedent combines the same s.len() > 1 test both false and true without distinguishing L16 and L18.
+178 R 15 The result of last_mut moves into unwrap.
+179 R 67 x gets the first field of the temporary tuple by move from s.
+180 R 481 The reborrow passed to b in pick2 is made from &b2.
+181 R 5 The nonempty path gives x the reference to element 0 of the slice from as_slice.
+182 S 247,250 a16 moves and the old element is dropped but the destination v16[0].name of a16 is missing.
+183 R 439 The captured ok is copied inside the closure.
+184 R 761 The end of the loan of s29 that supplies r29 applies to both outcomes here.
+185 R 141 An immutable reborrow of *rows is specifically for the first indexing step.
+186 R 42 The true arm skips the direct use of owned that the false arm needs.
+187 R 33 The guard borrows s for t and forbids reassignment.
+188 R 22 The original loan of bq.a for r ends on return from println!.
+189 S 78,140 Temporary receipt and drop are present. No words give the end of the loan of the first String result for comparison.
+190 R 104 The mutable borrow of s1 starts on the call to pair.
+191 R 706 s is borrowed mutably for if_returns_shared.
+192 R 35 r_mut itself is borrowed immutably.
+193 S 158 The else arm says h holds an Option, omitting that the value is None, unlike the explicit Some arm.
+194 S - On the ptr::eq call, no words state the pointer made from indirect's result as the first argument.
+195 R 288 The initial unconditional borrow of a1 ends on return from formatting refs. The later possible borrow is separate.
+196 R 490 The closure borrowing shared is passed to option.
+197 S 37 Mutable indexing of boxes is stated but not the write through the boxed element.
+198 R 101 r3 gets the immutable borrow of s.
+199 R 219 The mutable borrow of a supplies first_mut on true.
+200 R 236 Both fields of the Ok payload receive the right immutable references.

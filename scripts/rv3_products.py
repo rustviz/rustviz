@@ -60,9 +60,8 @@ def container(b, c, ordinal, packed):
         else:
             number = ordinal
             if method or c.written and c.written[-1] == "method":
-                from rv3_positions import inputs as written_inputs
-                position = (written_inputs(c) or {}).get(c.args.get(ordinal))
-                if not position or not position[0]:
+                position = c.written_position(ordinal)
+                if not position:
                     continue
                 number = position[0]
             yield "argument %d of %s" % (number, fn)

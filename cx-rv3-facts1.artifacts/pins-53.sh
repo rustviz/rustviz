@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+export PATH="$RUNDIR/$1/bin:$PATH"
+command -v cargo-rv-plugin
+cargo test --locked -p rustviz-lib --test tooltip_v2 -- literal_transfer_payload_in_one_arm source_arguments_receiver_without_arguments selected_arm_integer_ selected_arm_empty_ selected_arm_failed_ both_outcomes_of_a_let_else_account_for_the_drop_of_the_input both_scope_exits_prove_the_same_empty_product cleanup_is_selected_by_the_err_successor nested_options_keep_a_runtime_field_witness_on_both_arms qualified_call_keeps_case_in_the_return the_let_else_dot_explains_the_source_after_success

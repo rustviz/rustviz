@@ -1,0 +1,46 @@
+[25:25:1218/204217.752482:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.systemd1.Manager.StartTransientUnit: object_path= /org/freedesktop/systemd1: org.freedesktop.DBus.Error.InvalidArgs: Process 25 is a kernel thread, refusing.
+[25:25:1218/204217.797191:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.Get: object_path= /org/freedesktop/portal/desktop: org.freedesktop.DBus.Error.InvalidArgs: No such interface “org.freedesktop.portal.GlobalShortcuts”
+{"files":40,"marks":4760,"reached":4638,"other":0,"noBrief":0}
+known_bugs/1621_two_phase_reborrow 4 98 [61] ['q@L22:dot:mutable_lend+mutable_borrow+acquire+mutable_reacquire+static_lend+mutable_die+static_reacquire']
+nrfix2_twophase_repoint 7 21 [95] ['q@L19:dot:mutable_lend+mutable_borrow+acquire+mutable_reacquire+static_lend+mutable_die+static_reacquire']
+known_bugs/1621_two_phase_reborrow 4 98 control [[401, 700]] stated
+known_bugs/1621_two_phase_reborrow 4 98 Explain reborrows a mutably [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief reborrow of a. [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain then borrows b immutably [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief borrows b immutably [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain before q changes [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief After q changes [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain the old reference in q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief the old reference in q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain the new reference in q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief the new reference in q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain reborrow’s lifetime continues [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief reborrow’s lifetime continues [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Explain from *q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 Brief from *q [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 hidden [None] open
+known_bugs/1621_two_phase_reborrow 4 98 column [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 row [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 lane [[401, 700]] open
+known_bugs/1621_two_phase_reborrow 4 98 role [[401, 700]] open
+nrfix2_twophase_repoint 7 21 control [[241, 610]] stated
+nrfix2_twophase_repoint 7 21 Explain reborrows a mutably [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief reborrow of a. [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain then borrows b immutably [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief borrows b immutably [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain before q changes [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief After q changes [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain the old reference in q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief the old reference in q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain the new reference in q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief the new reference in q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain reborrow’s lifetime continues [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief reborrow’s lifetime continues [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Explain from *q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 Brief from *q [[241, 610]] open
+nrfix2_twophase_repoint 7 21 hidden [None] open
+nrfix2_twophase_repoint 7 21 column [[241, 610]] open
+nrfix2_twophase_repoint 7 21 row [[241, 610]] open
+nrfix2_twophase_repoint 7 21 lane [[241, 610]] open
+nrfix2_twophase_repoint 7 21 role [[241, 610]] open
+SVG trials 40 {'control': 2, 'Explain': 14, 'Brief': 14, 'hidden': 2, 'column': 2, 'row': 2, 'lane': 2, 'role': 2}

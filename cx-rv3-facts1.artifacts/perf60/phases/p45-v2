@@ -1,0 +1,18 @@
+219 8 facts
+219 10 solve facts/body/polonius.rs@183
+219 168 solved facts/body/polonius.rs@183
+219 168 solve facts/body/polonius.rs@361
+219 323 solved facts/body/polonius.rs@361
+219 565 table
+219 595 bodies
+219 596 model
+219 1077 post-model
+219 1077 paint
+219 1289 freeze
+219 1289 v2
+219 1307 state
+219 1398 solve text_oracle/v2/verify/state.rs@2340
+219 1555 solved text_oracle/v2/verify/state.rs@2340
+219 1590 occupancy
+219 1655 post-occupancy
+219 1719 done

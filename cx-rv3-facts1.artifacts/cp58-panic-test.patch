@@ -1,0 +1,24 @@
+diff --git a/rustviz-plugin/src/lib.rs b/rustviz-plugin/src/lib.rs
+index 1be86b70..8ac8d014 100644
+--- a/rustviz-plugin/src/lib.rs
++++ b/rustviz-plugin/src/lib.rs
+@@ -426,6 +426,19 @@ mod body_failure_tests {
+     assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
+     assert!(crash.ends_with(": no column for x). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
+   }
++
++  #[test]
++  fn render_crash_keeps_its_own_panic_detail() {
++    // A simultaneous #[should_panic] can invoke the process hook
++    // first. Make the ordering deterministic, without a timer.
++    let crash = catch_plugin_panic(|| {
++      let other = std::thread::spawn(|| panic!("other thread's assertion"));
++      assert!(other.join().is_err());
++      panic!("internal state: current render");
++    }).expect_err("the render failed");
++    assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
++    assert!(crash.ends_with(": current render). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
++  }
+ }
+ 
+ #[cfg(test)]

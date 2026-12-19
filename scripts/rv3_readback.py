@@ -322,7 +322,7 @@ class Drawing:
                 self.strokes.append((mark, e))
             if mark.role == "dot" and h in self.axes:
                 for c in e.iter():
-                    if c.get("cx") and float(c.get("cx")) != self.axes[h]:
+                    if c.get("cx"):
                         dots[mark.id] = (h, mark.line, float(c.get("cx")), float(c.get("cy")))
             if i not in observed:
                 continue
@@ -336,9 +336,13 @@ class Drawing:
         """A dot at the foot of a vertical side stroke occupies that
         lane even if the label is missing. Exclude joins on the column
         axis, diagonal connectors and points with an outgoing stroke."""
+        self.stroke_lanes = {}
+        self.return_lanes = {}
         if not dots:
             return {}
         ends = defaultdict(set)
+        returns = defaultdict(set)
+        touching = defaultdict(set)
         starts = set()
         for mark, e in self.strokes:
             if e.get("points"):
@@ -354,10 +358,23 @@ class Drawing:
             else:
                 continue
             starts.add((mark.handle, x, y))
+            if mark.role == "branch_line" and mark.lane:
+                touching[mark.handle, x, y].add(mark.lane)
+                touching[mark.handle, u, v].add(mark.lane)
+                # A connector returning from one branch can be the
+                # only stroke at the join if all other branches exit.
+                if x != u and y < v and u == self.axes.get(mark.handle):
+                    returns[mark.handle, mark.end, u, v].add(mark.lane)
             if mark.role == "branch_line" and mark.lane and x == u and y < v:
                 ends[mark.handle, mark.end, u, v].add(mark.lane)
+        for i, (handle, row, x, y) in dots.items():
+            lanes = touching.get((handle, x, y))
+            if lanes and len(lanes) == 1:
+                self.stroke_lanes[i] = next(iter(lanes))
+                if lanes == returns.get((handle, row, x, y)):
+                    self.return_lanes[i] = next(iter(lanes))
         return {i: next(iter(ends[p])) for i, p in dots.items()
-                if len(ends[p]) == 1 and (p[0],p[2],p[3]) not in starts}
+                if p[2] != self.axes[p[0]] and len(ends[p]) == 1 and (p[0],p[2],p[3]) not in starts}
 
     def on_branch(self, m):
         return m.id not in self.tips or self.tips[m.id] == m.lane
@@ -681,6 +698,12 @@ class Drawing:
                                 and b"=" not in self.source[a:z] for a,z,*_ in self.hir["let"]):
                             self.flag(m,"N5-binding",[s,origins],style)
                         # Test the lines after decoding source gap numbers.
+                        # A Boolean call returning false need not exit
+                        # the surrounding function. Its own line belongs
+                        # to its predicate only after replaying that edge.
+                        if " returns " in s and " on L" in s:
+                            from rv3_short_circuit import call_heading
+                            s = call_heading(self, m, b, s)
                         if re.search(r"\bL\d+\b",s) and re.search(r"\breturn(?:s|ing)?|early exit|\? fails",s):
                             cited,conditions = self.exit_references(b,origins,s)
                             if (not conditions or not cited or not cited<={site for site,*_ in origins}
@@ -960,6 +983,12 @@ class Drawing:
             inspect(self)
         from rv3_receivers import inspect
         inspect(self)
+        from rv3_receiver_reads import inspect
+        inspect(self)
+        from rv3_branch_borrow import inspect
+        inspect(self)
+        from rv3_guard_positions import inspect
+        inspect(self)
         from rv3_field_receivers import inspect
         inspect(self)
         from rv3_literals import inspect
@@ -996,7 +1025,15 @@ class Drawing:
         inspect(self)
         from rv3_jump_ends import inspect
         inspect(self)
+        from rv3_passes import inspect
+        inspect(self)
         from rv3_positions import inspect
+        inspect(self)
+        from rv3_question_paths import inspect
+        inspect(self)
+        from rv3_short_circuit import inspect
+        inspect(self)
+        from rv3_lexical_ends import inspect
         inspect(self)
         from rv3_lane_fields import inspect
         inspect(self)

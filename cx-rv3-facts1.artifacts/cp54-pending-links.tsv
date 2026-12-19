@@ -1,0 +1,4 @@
+corpus	stated	missing	breakless_loop_return_1041.rs	4	25	LoanEnd	20	['loan ends on iterator exhaustion']	[]
+combos	stated	missing	combos/labeled_loop_borrow_released_on_break_outer.rs	3	122	LoanEnd	6	['loan ends on iterator exhaustion']	[]
+combos	stated	missing	combos/labeled_loop_break_drops_inner_refcell_guard_before_outer_mut.rs	4	100	LoanEnd	8	['loan ends on iterator exhaustion']	[]
+corpus	stated	missing	n2_note_lanes.rs	6	24	LoanEnd	44	['end on selected arm or loop exit']	[]

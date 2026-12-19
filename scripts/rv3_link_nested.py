@@ -102,6 +102,8 @@ def argument(b, c, i, j):
         return source, name + " in " + c.target()
     if len(c.block["arguments"]) == 1:
         return source, c.target()
+    if c.written[-1] == "method" and (number := c.written_position(pos)) and number[1] > 1:
+        return source, f"argument {number[0]} of {c.target()}"
 
 
 def nested_results(b):

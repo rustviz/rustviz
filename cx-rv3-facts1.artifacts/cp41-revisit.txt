@@ -1,0 +1,76 @@
+23-005 R 38 temp-input bb4[0] takes &mut _30 into _29 on the way to buffer. The String::from arrow says buffer borrows this temporary mutably through assertion success.
+23-008 R 274 temp-input bb2[2] to bb3[0] kills the loan of _4. The map arrow says next borrows the Chars iterator until it returns.
+23-016 R 267 branch bb4[1] copies _1:a to _0 on both false tests. Both styles give n <= 2 and n <= 5 for this last direct use.
+23-017 S - through-result bb18[1] unwrap returns _19 for updating .n. 28 stops when first_mut’s result enters unwrap and 13/22 describe only v.
+23-019 R 91 temp-input The bb3[0] reference in _5 is for args().len(). The temporary arrow says len borrows this result immutably for the call.
+23-039 R 36 ptr-input bb3[9] forms _15 from *_16. The b column ties the immutable borrow directly to the second raw pointer for std::ptr::eq.
+23-048 S - unsize bb1[14] casts to _17 for sum. Both 52 and 85 state the arr loan and the sum result, omitting the explicit slice conversion.
+23-055 R 808 ptr-input bb4[5] forms _19 from *_20. On b the second raw pointer for std::ptr::eq has its own borrow and endpoint.
+23-058 S - nested-vector The must_use result _9 of format!("inner") at bb4[1] supplies slot one. 172 covers slot zero and 174 the outer Vec only.
+23-070 S - pattern-ref bb5[1] places &(*_4).0 in _5:x in (x, 1). Only x’s immutable type and arm are at 179.
+23-074 S - pattern-copy bb7[4] copies _6.1. P's field a move at 89 and the i32 type of b at L31 target 77 leave this copy unsaid.
+23-086 S - field-input bb6[2] uses the reference _9 as field zero of One. 483 stops at Deref’s str result and 730/732 stop at the type of o.inner.
+23-091 S - local-reborrow bb6[3] reborrows *_8 into _4:r. 358/387 say b borrowed and 398 the type of r. Only 357 names a as r’s source on the other arm.
+23-094 S - aggregate-ref bb0[5] assembles _4 from &o and &p for match. Neither 267 nor 273 identifies the pair receiving the references.
+23-097 R 498 field-input bb13[0] moves _12 into field one. The second of three separate String::new targets names b in t in sibling_lent.
+23-104 R 357 argument-part bb13[2] puts the right success value into _17. Both styles say the second field of drop’s argument after both ? succeed.
+23-109 R 224,228 argument-part bb1[11] moves _8 to position one. e.1 names the second field of element 0 of extend’s argument.
+23-111 S - through-result bb12[1] stores the reference used on field zero in _19. 47 and 54 identify writable for the first dereference alone.
+23-112 R 100 temp-input The bb47[0] loan of _38 into _37 is tied to len by the String::from arrow, including the return endpoint in both styles.
+23-134 S - enum-input bb4[2] moves _5: Part::Only into Payload::One on else. 203 copies two without mentioning the return value.
+23-143 R 67,68,69,171 aggregate-input bb11[8] constructs _17. The three move arrows place f, g and h into all three distinct fields of the temporary tuple.
+23-153 S - static-input bb6[11] produces _34 for &GLOBAL. The ends on input and redirected, last uses of unknown and custom_result name neither occurrence of GLOBAL.
+23-166 S - reborrow-end bb4[7] to bb4[8] ends loan 2 of *_8. 147 ends the parent *v loan and 150 describes the assignment and q’s last use only.
+23-170 S - local-reborrow bb7[1] borrows *_9 mutably into _8:r after the loop. 196 names *rb only and 200 states the type with no reborrow of the selected result.
+23-173 R 107 argument-part bb1[0] assembles the argument tuple _2. Both styles place the String in the first field of Box::new’s argument.
+23-179 R 317 branch Loan 3 of _4:v ends at bb17[1] after first. Both styles distinguish the L23 slice pattern and the Some match from the later comparison.
+23-184 S - return-reborrow bb1[0] puts a reborrow into _0 on return from custom. 49 stops when Deref on *x returns the immutable reference.
+23-193 S - indexed-write bb2[0] moves _3:s into dst[0]. 51 does not name the destination and 48/67 name only the receiver loan and replacement drop.
+28-001 S - unused-ref bb5[5] returns g’s &'static str into _8 on main’s L15. No reachable event on that line states this second unused result.
+28-007 S - indexed-write bb7[0] copies *_12 from v[0]. 52/107 distinguish index borrows and say an element changes, omitting v[0] as the source for v[2].
+28-032 R 70 temp-input bb9[0] fills _9 as mutable receiver reference for next. The unwrap arrow gives the iterator, reference kind and end on return.
+28-033 R 502 field-input bb24[0] transfers _19 to field one. Box::new returns a Box and it moves into field q of p in elem at the same hover.
+28-056 R 394 try-input bb1[2] consumes _6 as argument one. On c the Result moves to the ? operator.
+28-057 R 6 temp-input bb2[2] to bb3[0] ends loan 2 of _12. Both styles say to_string borrows see’s result immutably for the call.
+28-061 S - competing-ends bb43[2] to bb43[3] ends loan 14 at the indexed second argument. 170 repeats the same end words for values twice without distinguishing the first argument’s loan 0.
+28-077 S - common-end bb0[5] to bb3[0] is one of three match successors of loan 0. 12 repeats On this path three times, leaving their common effect unclear.
+28-078 S - unit-variant bb10[2] constructs Msg::Quit in _12. 61 says only that the temporary drops.
+28-093 S - reborrow-end bb2[7] to bb2[8] ends recorded loan 1 of *_5. 181 and 258 only start the mutable loan of e and 267 gives the immutable type.
+28-100 S - local-reborrow bb7[1] stores the loop result’s reborrow in _6:r. 160/161 give the alternative loans and 216 r’s type without this connection.
+28-105 R 34 ptr-input bb1[16] consumes _15 as argument one. Both styles say r’s last direct use forms the first raw pointer for std::ptr::eq.
+28-116 S - closure-input bb30[19] consumes _122 as apply’s argument. 256 and 286 give the unique borrow of *p and its end without the move of the non-Copy closure.
+28-121 S - field-input bb4[2] transfers _8 to r on the Some path. 75 shows the str result for s, 84 gives r’s new type and use, but their connection is missing.
+28-138 S - closure-return The closure body puts a mutable reference into _0 at bb0[2]. 590/676 name the capture, package and inner borrow only.
+28-166 S - pattern-copy bb46[5] copies _97.1 into j. 353 connects h’s two alternatives to their lenders, 356 gives j’s type without this copy.
+28-168 R 49 aggregate-input bb10[8] moves _19 into the second position. Each Trace explicitly moves into the array before the array goes into into_iter.
+28-171 S - aggregate-ref bb7[4] puts same.as_str() in _24. 131/182 name that receiver reborrow, omitting the tuple field receiving the result.
+28-172 S - return-reborrow bb2[0] reborrows *_6 into _0. 145 stops at the Deref result, following the distinct earlier reborrow of self.s.
+28-181 R 256 branch bb3[6] → bb4[0] is match otherwise. The _ arm and 1 arm are separately identified for cursor’s last uses.
+28-189 R 112 field-input bb1[0] moves _3 into Some. The String::from hover now explicitly says it moves into the Some value for x in f.
+33-001 S - local-reborrow bb1[3] borrows *_7 shared into _6:left. 299/384 give the mutable borrow of n on true and 389 gives only the resulting reference type.
+33-006 S - reborrow-end bb5[10] to bb5[11] ends loan 1 of *_8. 27/32 start a’s mutable loan and 46 types r without that endpoint.
+33-026 S - iterator-item bb20[1] copies the Some payload of _37 into r. 66 only states r’s type with a common condition for two successive loops.
+33-027 S - temp-input bb13[2] moves _28 as receiver of nth. 347/435 explain into_iter and 260 jumps to nth’s result for unwrap without borrowing the iterator.
+33-031 S - field-input bb2[2] transfers _3 into field zero of Part. 13 gives the str reference returned by Deref and 30 only types p.part.
+33-032 R 27 aggregate-input bb12[0] constructs _10. Both styles on the temporary identify all three String transfers from make, make and String::new into positions 0, 1 and 2.
+33-040 S - competing-ends bb2[3] to bb2[4] ends loan 1 of t. 247 has identical words for both ends even though longest(&s,&t) at L78 and longest(&t,&s) at L80 use opposite slots.
+33-050 R 166 branch The edge bb9[4] to bb16[0] ends loan 2 of t.owner. The second clause gives abort_early true and step != 0, distinct from the other short circuit.
+33-055 R 115 branch bb6[3] ends _x. Both styles now distinguish the two ScopeEnds by Some and the true or false result of s2.is_empty().
+33-062 S - joined-result bb11[0] moves _6. At L26 target 325 describes conditional drop and x holding a Token without identifying token’s result from either arm as the replacement.
+33-064 R 34 static-input bb1[8] borrows *_13 into _12. The static’s mark names HITS and fetch_add with an immutable borrow in both styles.
+33-076 S - or-pattern bb8[1] assigns _3:y. 38 gives t.1 and t.0 under identical cues. 59 and 60 give no pattern for either copy.
+33-083 R 278,450 branch bb6[0] receives g in a. The label identifies both m != 0 and n == 0, unlike h’s m != 0 and n != 0.
+33-085 S - projection-input bb2[1] stages the first component in _4. 126 says it moved out, 121 says left moved, 148 is just take without a stated connection.
+33-100 S - failed-pattern bb4[6] to bb10[0] ends loan 2 of y after the second pattern fails. 76/95 show the start. The matching Some clauses on b cover other paths.
+33-108 R 167 branch bb24[1] copies the second ? success payload. On b two successes and success followed by failure now have separate conditions for each pass.
+33-127 S - through-result bb6[1] writes *_5.0 after unwrap. 5/9 stop at the receiver loan and 10 at last_mut’s input to unwrap.
+33-129 S - pattern-copy bb30[6] copies _58.0 to ph. 220/223 cite a staged as_ptr result, without distinguishing h’s first field from k’s second.
+33-138 S - reborrow-end bb14[7] to bb14[8] ends loan 9 of *_41. 382/518 describe the mutable loan of a5, 521 gives only r5’s immutable reference type.
+33-141 S - field-input bb2[9] moves _4:H into field zero. 284 types o.inner and 287 states the reference in o.inner.r without the H move.
+33-149 S - unit-variant bb5[8] constructs None in _21 for Node.left. 60, 63 and 78 describe val, Box and Node without left’s variant.
+33-177 R 62 branch bb7[4] borrows _1:s into _13. The two s.len() > 1 tests have the ordered outcomes false then true on the same lane.
+33-182 S - indexed-write bb7[4] moves _1:a16 for v16[0].name. 247 names no destination. 250/309 describe v16[0] and replacement only.
+33-189 S - temp-input Loan 0 of _14 ends at bb11[2] → bb12[0]. String::from receipts 78/79 and drops 140/141 do not state when comparison’s argument loan ends.
+33-193 S - unit-variant bb2[0] assigns None to _4:h. 158 gives the else arm only an Option type beside the explicit Some variant.
+33-194 S - ptr-input bb7[0] forms _10 from *_11 for the first argument of ptr::eq. No L69 pointer text about the result of indirect.
+33-197 S - indexed-write bb16[1] changes **_22. The two targets 37/40 give the mutable receiver loan for boxes[0] without the write through that element.

@@ -11,6 +11,7 @@ from rv3_arguments import sole
 from rv3_borrows import erased, issue_store, issued
 from rv3_captures import closure_at, field_binding, inside
 from rv3_contact import column, on_site, resolved_use
+from rv3_departures import routes
 from rv3_inventory import region_points
 from rv3_link_address import reaches_call
 from rv3_link_issuance import reference
@@ -34,7 +35,7 @@ class Field:
     ty: str
 
 
-def environment(b):
+def construction(b):
     if b.raw["kind"] != "Closure" or not b.v[1]["arg"]:
         return
     creator = only((parent, e) for parent, raw in b.d.bodies.items()
@@ -57,13 +58,21 @@ def environment(b):
     operands = inputs(outer, i)
     if not operands or len(operands) != op["aggregate"]["arity"]:
         return
+    return outer, i, operands
+
+
+def environment(b):
+    built = construction(b)
+    if not built:
+        return
+    outer, i, operands = built
     for idx, n in operands.items():
-        key = field_binding(b.d, b.raw, idx, parent)
+        key = field_binding(b.d, b.raw, idx, outer.body)
         if key and (field := capture(outer, i, n, key)):
             yield field
 
 
-def capture(outer, i, n, key):
+def capture(outer, i, n, key, *, creation=False):
     bind, place, by_ref = key
     arg = outer.events[n]
     local = bind.local
@@ -90,9 +99,13 @@ def capture(outer, i, n, key):
         return
     ty = v["ty"]
     if through:
-        if not v["ref"] or not ty.startswith("&"):
+        if v["ref"] and ty.startswith("&"):
+            ty = ty[1:] if v["immutable_ref"] else ty.removeprefix("&mut ")
+        elif (creation and ty.startswith("std::boxed::Box<") and ty.endswith(">")
+              and q["kind"] == "Shared" and q["loan"] is not None):
+            ty = ty[len("std::boxed::Box<"):-1]
+        else:
             return
-        ty = ty[1:] if v["immutable_ref"] else ty.removeprefix("&mut ")
     shared = q["kind"] == "Shared"
     slot = outer.v[arg["place"]["local"]]
     regions = outer.raw["inferred" if q["loan"] is None else "indexed"]
@@ -101,7 +114,10 @@ def capture(outer, i, n, key):
             or tuple(outer.events[i]["at"]) not in region_points(regions.get(str(q["region"]), ""))):
         return
     if q["kind"] == "Mut { kind: ClosureCapture }":
-        if (not through or v["immutable_ref"] or q["loan"] is None or issue_store(outer, issue) != stage
+        # A unique capture can borrow r itself, or *r. The former
+        # cannot witness a later operation on its pointee.
+        if (not through and not creation or v["immutable_ref"] or q["loan"] is None
+                or issue_store(outer, issue) != stage
                 or tuple(q["at"]) not in region_points(outer.raw["indexed"].get(str(q["region"]), ""))):
             return
     elif q["k"] != "Borrow" or reference(outer, issue) != stage:
@@ -110,6 +126,12 @@ def capture(outer, i, n, key):
 
 
 def receiver(b, field, i):
+    if resolved_use(field.parent, field.binding.local, b.site(i)["span"], True):
+        return method(b, field, i)
+
+
+def method(b, field, i):
+    """Caller must resolve the complete receiver expression in the outer body."""
     e = b.events[i]
     mutable = e["k"] == "Reservation"
     if mutable and (b.v[1]["immutable_ref"] or field.by_ref and field.immutable):
@@ -162,11 +184,20 @@ def receiver(b, field, i):
     outer = field.parent
     start, stop = outer.site(field.creation)["span"]
     if (not start < c.written[0] < c.written[1] <= stop
-            or not resolved_use(outer, field.binding.local, b.site(i)["span"], True)
             or any(owner == b.owner and start < r[0] <= c.written[0] < c.written[1] <= r[1] <= stop
                    for (owner, _), r in b.d.legs.items())):
         return
     return c, indices, behind
+
+
+def creation_lane(field, m):
+    """The outer branch stroke must still be present on a captured dot."""
+    a = field.parent
+    origin = a.site(field.creation)["span"]
+    scope = routes(a.d, a.raw)
+    lanes = {s.lane for s, _ in a.d.strokes if s.handle == m.handle and s.lane
+             and s.role == "branch_line" and s.line <= m.line <= s.end and scope.lane(s, origin)}
+    return lanes == ({m.lane} if m.lane else set()) and scope.lane(m, origin)
 
 
 def calls(b, field, i):
@@ -178,6 +209,7 @@ def calls(b, field, i):
         m = t.m
         if (m.role != "dot" or m.binding != field.binding or m.endpoints != (m.handle, None)
                 or m.lane or m.end != m.line or not all(on_site(b, k, m) for k in indices)
+                or not creation_lane(field, m)
                 or b.d.chosen.get(m.handle) != field.binding
                 or tuple(b.site(i)["span"]) not in b.d.tokens[m.handle]
                 or (field.binding.start, field.binding.stop) not in b.d.tokens[m.handle]):

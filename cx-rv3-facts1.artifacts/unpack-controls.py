@@ -1,0 +1,72 @@
+"""Perturb the place, position, order and text of a destructuring move."""
+from observe_case import Trial,summary,replace
+from rv3_unpack import unpack
+
+def field(slot,index):
+    return dict(local=slot,projection=[dict(field=index)])
+
+first="crfix2_shadow_swap"
+t=Trial(unpack,first,3,3)
+j=t.claim[1][0][0]
+m=t.d.marks[j]
+for style,phrase in enumerate(["You can’t use a.","Unusable."]):
+    words=list(m.words)
+    words[style]=words[style].replace(phrase,"Usable.")
+    t.reject([(t.d.marks,j,replace(m,words=words))],"restriction "+str(style))
+t.wording("b₂","b",1)
+t.wording("b₂","b",2)
+t.wording("first field","second field",3)
+t.wording("moved from a","moved from b",2)
+t.change(3,"move_out",[])
+t.change(3,"place",dict(local=2,projection=[]))
+t.change(7,"ordinal",1)
+t.change(12,"place",field(5,1))
+t.change(12,"fields",["1"])
+t.change(12,"copy_type",True)
+t.change(11,"place",dict(local=4,projection=[]))
+v=t.raw["vars"][3]
+t.reject([(v["source"],"span",[397,398])],"other declaration")
+t.reject([(v["names"][0]["source"],"span",[397,398])],"other debug binding")
+t.reject([(v["pattern"],"span",[394,395])],"field as full pattern")
+t.reject([(v,"copy_type",True)],"copy destination")
+t.reject([(v,"user",False)],"compiler local")
+t.reject([(t.d.hir,"initializer",[])],"missing initializer")
+t.reject([(t.d.hir,"member_expr",[])],"missing product member")
+t.reject([(t.d.hir,"product_expr",[])],"missing product")
+t.reject([(t.d.decls,t.d.marks[t.claim[1][-1][0]].binding,(389,410,8,8))],"adjacent statement")
+t.detach(0)
+t.detach(2)
+t=Trial(unpack,first,3,14)
+t.change(12,"place",field(5,1))
+t.change(12,"place",dict(local=5,projection=[]))
+t.change(12,"place",field(5,2))
+t.change(12,"place",dict(local=5,projection=[dict(field=0),"deref"]))
+t.change(12,"k","Copy")
+t.change(12,"move_out",[])
+t.change(12,"fields",["1"])
+t.change(12,"type","Other")
+t.change(8,"type","Other")
+t.wording("second field","first field",3)
+t=Trial(unpack,first,3,6)
+t.change(7,"ordinal",1)
+t.change(8,"move_out",[])
+t.change(14,"place",field(5,0))
+t.wording("second field","first field")
+t.wording("first field","second field")
+
+n="array_moved_mut_params_one_end_1337"
+t=Trial(unpack,n,6,11)
+t.change(11,"successor",[0,0])
+t.change(16,"ordinal",0)
+t.change(26,"place",field(5,0))
+t.change(26,"move_out",[])
+t.change(24,"place",field(5,1))
+t.wording("String::new","String::from")
+t.wording("second field","first field")
+t.detach(0)
+t=Trial(unpack,n,6,14)
+t.wording("field number 4","field number 3")
+t.wording("second field","third field")
+t.change(30,"place",field(5,0))
+t.change(18,"type","Other")
+summary()

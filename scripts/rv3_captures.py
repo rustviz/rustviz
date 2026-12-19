@@ -57,7 +57,8 @@ def capture(b,closure,read,key):
         if init is None:
             return
         borrow = only(j for j in b.peers(b.events[init]["at"],"Borrow") if issue_store(b,j)==init)
-        if borrow is None or b.events[borrow]["place"]!=dict(local=bind.local,projection=[]):
+        if (borrow is None or b.events[borrow]["place"]!=dict(local=bind.local,projection=[])
+                or b.events[borrow]["kind"] not in ("Shared","Mut { kind: Default }")):
             return
         v = b.v[part["place"]["local"]]
         if not v["ref"] or v["immutable_ref"]!=(b.events[borrow]["kind"]=="Shared"):

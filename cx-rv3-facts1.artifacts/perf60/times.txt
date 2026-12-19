@@ -1,0 +1,17 @@
+plain	v60a	default	14.181	14.245	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v42	default	14.749	14.847	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v42	v2	18.035	18.283	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	v2	17.987	18.401	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	default	17.349	18.891	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v61r	default	14.154	14.284	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v61q	default	15.359	16.252	5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3
+plain	v61q	v2	15.219	15.798	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v61r	v2	15.395	15.737	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+plain	v60a	v2	20.811	21.373	ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492
+ticks	p45	default	15.335	15.694	solve.facts=3.150	facts=2.320	table=0.290	model=4.530	paint=2.040	solve.tooltip=0.000	tooltip=2.360	other=0.645	solves=2+0
+ticks	p59a	default	15.692	16.159	solve.facts=3.130	facts=2.410	table=0.290	model=4.760	paint=2.010	solve.tooltip=0.000	tooltip=2.450	other=0.642	solves=2+0
+ticks	p60r	default	13.923	14.216	solve.facts=3.130	facts=1.890	table=0.320	model=3.650	paint=2.030	solve.tooltip=0.000	tooltip=2.260	other=0.643	solves=2+0
+ticks	p60r	v2	14.351	14.466	solve.facts=3.190	facts=1.930	table=0.330	model=3.580	paint=2.030	solve.tooltip=0.000	tooltip=2.610	other=0.681	solves=2+0
+ticks	p59a	v2	17.444	17.577	solve.facts=3.150	facts=2.330	table=0.300	model=4.680	paint=1.980	solve.tooltip=1.570	tooltip=2.770	other=0.664	solves=2+1
+ticks	p45	v2	17.785	17.955	solve.facts=3.130	facts=2.440	table=0.300	model=4.810	paint=2.120	solve.tooltip=1.570	tooltip=2.730	other=0.685	solves=2+1
+Hash by mode {'default': '5673fb5e24223981cd372b2f99a2cf25a64699952b31e3144ebe204cb4bb83a3', 'v2': 'ed8ab4d20a516088e385550b33d76d7677ba352dda53d9241a8da9f6c49b2492'}

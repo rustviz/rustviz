@@ -1,0 +1,200 @@
+001 S - The second written g call returns an unused &'static str. No reachable result or disposition on main's L15. It contains a reference.
+002 R 49 The receiver of take is a mutable borrow of n.next. _12 holds precisely that argument.
+003 R 35,52,55 &r_mut creates the immutable reference held by shared_of_mut.
+004 R 139 The String returned at bb0[4] supplies t.1.0 through Some, distinct from t.1.1 on target 141.
+005 R 124 bb11 follows the L42 alternative via bb8. m leaves scope here. The 0 arm has its own statement on L41.
+006 R 13 The copy of n is the value stored for the range endpoint. The old values of n and i are not being moved.
+007 S 52 Both index borrows and the write are named. The copy from v[0] used to write v[2] is missing.
+008 R 148,191 r4 explicitly receives a mutable reference to *r3.
+009 R 225 The mutable reference to s goes into the closure in c on the flag-true path.
+010 R 217 Box::new takes this String result in the 1 arm.
+011 R 1045,1048 The mutable reference goes to v2[0] in the true arm. This is the vector element before the join.
+012 R 267 bb1 is the true edge of n > 2. The direct-use sentence and copy on that path agree. The separate bb4 issue is CP23 #016.
+013 R 128,164 The Some path ends the loan at push. The dot for s covers both paths.
+014 R 16 inspect takes an immutable reborrow of *q. Its reference travels through _4.
+015 R 255 bb30 is the normal exit for x. This target also distinguishes the residual exit on L28 through bb41.
+016 R 58 bb12[1] is the break on L7. bb20 is that exit for copy. Target 57 on L11 is the other leg.
+017 R 158 Both payload fields in Some are individually filled with the right references on the true edge.
+018 R 544,667 The outer loan of left into the closure is explicit, separate from the inner borrow.
+019 R 281 Moving *p.q to drop includes the single assignment to the slot carrying it.
+020 R 125 The indexed slot receives the reference to c on the lone indexed assignment.
+021 R 533,583 label₂ is moved to chosen in the None arm, including the source consequence.
+022 R 187 Reading *p copies the operand. _4 is the immediate result of that copy.
+023 R 132,144 The loan of o on the Some leg ends on return from len.
+024 R 112 The d destination selects the first result in the array break. Its use on assignment is stated separately from e's.
+025 R 237,244 The whole H moves into other with its reference to q in other.r.
+026 R 160 The second String result explicitly moves into the second field of first's argument.
+027 R 14 This String result occupies field one inside Ok inside Some in the return slot.
+028 R 41 The mutable borrow of self.buffer for take is the reference made in _4.
+029 R 159,211 The true branch assigns an immutable reference to *x to the return slot.
+030 R 45 The result is an immutable reference to *s, as at bb0[0].
+031 R 89 Both branch alternatives for field a going to a are present, at let completion.
+032 S 70,71,78 These name iter_mut borrowing v and the transfer from next to unwrap. No mutable borrow by next of iter_mut's iterator.
+033 S 493,502 A fresh Box and the outer Arr supplied to elem are visible. Moving that Box into Arr.q is absent.
+034 R 31,45,52 The transfer from items to the for loop includes the staged Vec input to into_iter.
+035 R 548,544 last_mut takes exactly that mutable borrow of v.
+036 R 116 On success the ? payload moves to s4. val holds that payload.
+037 R 434,482 The Option going into g with String from this call is the Some value built here.
+038 R 493 k is copied into the loop bound.
+039 R 212,216 The immutable reference to b fills the second tuple position within Some.
+040 R 62,103 x supplies the return slot by move.
+041 R 605,612 The path flag false and len above one ends the original t loan for r, separately from the one for len.
+042 R 280,285 Each alternative names its own Deref call and immutable str reference result.
+043 R 496,497 The guard uses an immutable view of the String in o for x. Both outcomes are covered.
+044 R 398 The loan is possible here. Tracking of a stops at this println.
+045 R 262 The move from the captured t inside the closure is stated in addition to capture.
+046 R 86,88 The borrowing closure is passed to Box::new before the cast.
+047 R 431 The reference to a1 is created for Deref in arm 0.
+048 R 7 value goes out of scope after its remaining field drops.
+049 R 331 The second end clause selects the formatting borrow on the else leg.
+050 R 16 Returning an immutable reference to *s describes this shared reborrow.
+051 R 2761 First reborrow, the one for len, before the conditional one for push_str.
+052 R 88,106,110 The Some path moves r to wr, including loss of use of r.
+053 R 191,212,318 On c true b is borrowed immutably for the new h.0.
+054 R 164,166 Second field of the outer tuple moves. b gets that make result on guard success.
+055 R 87 Mutable loan of u for run with its start and end.
+056 S 176,179,309 The move of c itself and of the success payload are visible. Feeding the Result returned by c into ? by move is missing.
+057 S 13,23,33 The end for p names see. The separate receiver loan of see's return value at to_string has no end statement.
+058 R 83 Both the reborrow of &t and the end of t's immutable loan identify the shared argument.
+059 R 17,39 The FnMut call to f supplies the return value directly.
+060 R 26 Replacement drops the old p.name.first before s fills it.
+061 S 156,170,244 Two distinct values loans end on different arguments, loans 0 and 14. Repeating the same end words does not distinguish the values[2] loan.
+062 R 112,116,201 The element 0 transfer from s to the new v is spelled out across the multiline vec construction.
+063 R 12,15 s moves into the closure for run before the capture moves out inside it.
+064 R 617 The conditional drop of local after both successes is explicit.
+065 I 320,326,400 Both first_mut calls and their outputs are visible. The automatic DerefMut slice result for the second receiver is not.
+066 R 98,116,112 first returns the Option used to bind x on Some, with a distinct None path.
+067 R 51,48 The earlier conditional move makes the replacement drop conditional on initialization even when this test is true.
+068 R 2684 The true path reborrow through r26 is for push_str, after len's separate borrow.
+069 R 38,113 Borrow of s followed to its destination o.inner.r.
+070 R 71 The Ok written as the first argument of both is stated, separately from Err.
+071 R 28 id gets a reborrow of the result of downgrade, implying this reference result.
+072 R 707,856,865 q7 carries the second t7 loan. Its arrow and the lender end at the same call as the r7 loan.
+073 R 919 r16 forms the shared input to push_str on the true edge.
+074 R 160,208,216 e is borrowed on c true for the reference coming out of the loop. This op is the first reference, before the outer reborrow.
+075 R 20 The shared borrow of v for indexing v[0] is exactly this Ref assignment.
+076 R 2485 Both methods end the acc borrow on return, including this invocation.
+077 S 9,12 Three On this path clauses on one shared target for one loan. No indication that it ends on all three successors of the same test.
+078 S 61 There is a drop of a temporary, with no account of the written Msg::Quit that creates it.
+079 R 119 bb31 follows println on the normal leg to L40. Target 120 covers the separate continue leg.
+080 R 39 _c captures an immutable reference to v when first returned Some.
+081 R 248 This is the original borrow of s before Deref, as in the first sentence.
+082 R 513,516 best gets Some containing the reference to *item. The assignment conveys both facts together.
+083 R 93,99 s moves into the String position of the Some return value through this staging slot.
+084 R 138,133 Some and len above three end the direct uses of r and the underlying loan.
+085 R 26 Visible copy of x for dbg covers the assignment of that value.
+086 R 89,66 Mutable borrow of *v for indexing and the returned reference into v are stated.
+087 R 386 Three s8 starts named by call, three matching ends on the very same edge after tuple construction.
+088 R 158 The indexed assignment borrows refs mutably to reach refs[0].
+089 R 255,334 The distinct end clause for *el2 covers loan 7 at the print.
+090 R 184,183 bb31 otherwise reaches bb37, the None exit. Target 184 is on that lane at the closing brace. 183 is on the Some leg.
+091 R 303 The move from the captured s is the value assigned to the intermediate argument slot.
+092 R 147,538 The second String::new supplies s.inner.v, distinct from s.a.
+093 S 181,267,259 Only the original mutable borrow of e and r's type are clear. Its recorded shared reborrow through _5 ends separately on L31.
+094 R 21,26,36 The second field of the dropped temporary receives mk's owned result. The other component is the literal for a.
+095 C 68 Candidate C9. A Copy pair of integers goes to position zero of an unnamed plain array within the expansion. The destination is a projection through a box.
+096 R 16 The result of format! supplies lv[1], between the moved input and loop result.
+097 R 791 Both arms prepare the mutable borrow of acc, including this reservation.
+098 R 30 The receipt of the two-phase reference by push is stated for p.0.
+099 R 271 copied's result is passed to unwrap in the expression assigning x.
+100 S 160,161,216 The two original loans and the type of r are present. No statement of the reborrow into r from the result of the loop.
+101 R 32,43 The break on n equal to three moves s into r, with delayed let completion.
+102 R 52 o is expressly moved into the ? operator.
+103 R 145,251 The FnOnce receiver staged in _4 is the c moved to the closure call.
+104 R 696 The extracted String moves on success and the unused temporary drops.
+105 S 34,28 Last use of r says nothing about the raw pointer made from it and supplied to eq as argument one.
+106 R 254,334 Staging f on the way into the FnOnce call is included in the stated transfer.
+107 R 273,276 The true branch gives v the Vec made by vec! with element from *r.
+108 I 228,284 Borrow of arr and iter result visible. The hidden coercion input from an array reference before iter is separate from the student's cast in the closure.
+109 R 104,103 The normal closing drop after println on L24 is on L26. Target 105 covers the early exit instead.
+110 R 263,340 On n above one, the reborrow of downgrade's result supplies r.
+111 R 36 The else side's immutable loan of b is identified for field one of the push argument.
+112 R 50 The end of the loan for ref n of the unnamed input to small is explicit.
+113 R 26 The Option with this String goes to p.a, as in the write and payload statements.
+114 R 188 The else branch creates a mutable reference to h. The subsequent reborrow into r is a separate operation.
+115 R 140 Borrow of q.a for the first position of the new vector.
+116 S 158,256 The closure's unique borrow and its end are clear. No statement of moving that non-Copy closure into apply.
+117 R 523,597 x gets the Some payload of maybe on each successful pass, at let-else completion.
+118 R 108 m2 leaves scope including the early exit at L54.
+119 R 2614 The second reborrow in this row forms the argument on the true branch for push_str.
+120 R 65,107 The explicit mutable reference to **slot goes to kept.
+121 S 75,77,84 The str reference from Deref and r's new type are shown but the reference from s is never identified as the value going into r.
+122 R 528 skip's output is identified by its move into take.
+123 R 55 The mutable reference to *v is used for indexing v[0] in the compound write.
+124 R 663,666 The release for r is labelled with the true outer and inner tests.
+125 R 42,75 v[0] supplies a mutable reference into v for e. This combines the indexing result and its reborrow.
+126 R 52 The result of first is passed to ? with the None consequence.
+127 R 654 The call to mk produces the value moved to pa in panics.
+128 R 770 The arm-independent preparation statement includes this two-phase reservation on acc.
+129 R 142,149 The reference to a fills element zero of slots.
+130 R 139,142 Immutable reference to a1 formed for refs[0].
+131 R 85 bb8 goes to bb10 on iterator exhaustion. Tracking of the possible loan of s ends after the loop.
+132 R 989 The input reference through r26 on the true leg is used for the push_str argument via Deref.
+133 I 368,403 Both fields moved out. No runtime drop, but the tuple root remains initialized and the checker counts its drop.
+134 R 150,214 The immutable reference that unwrap returns goes to last.
+135 R 129 The copy from *x before the cast is visible in the closure.
+136 R 110,157 This String::new supplies the replacement for held.
+137 R 311,364,369 Both fields are carried into q by the whole-value move including restoration of q.a.
+138 S 590,411 The closure's mutable borrow of item is visible. The words don't tell the student that the closure returns that reference.
+139 R 43,75 None starts the shared loan of b, with r as the destination.
+140 R 217 The success payload copy from ? is stated separately from copying result.
+141 R 835 The explicit mutable reborrow of *spare occurs in the else branch.
+142 R 321,384 The Some payload guard loan ends on n above zero, distinct from the failure end.
+143 R 303 After two successes the extracted value is moved into _s of take.
+144 R 21 This two-phase reborrow of *r is prepared for add_world.
+145 R 308,377 r receives an immutable reference to *m.
+146 R 67,69 The loan of drained ends at L20 where the drain iterator is dropped.
+147 R 795 The arm-combined statement includes the end when push_str returns.
+148 C 106 Candidate C9 or C3. A copy of the literal 1 between two unnamed plain i32 slots precedes the separate assignment into z.
+149 R 48 The temporary Box created at this call is the one then cast for run_boxed.
+150 R 275 The failure branch produces the return value and exits early, as recorded for from_residual.
+151 R 150,148 bb11 is cleanup. The conditionally live Err destructor is stated on the Err leg, separate from the empty Ok case.
+152 R 37,62 The mutable reference formed from gw2 is identified in the conversion for dw.
+153 R 303,313 On c false and d true s moves to a temporary for y. The c true case goes to x.
+154 R 12,13 Both String results move to distinct fields of Many in the return slot.
+155 R 645,683 The first result under c true is identified by its Some payload copied into _x.
+156 R 2396 The release of the original s29 loan for r29 is stated for both paths.
+157 R 432,440 The immutable reference to a is for element 0 of slots.left.
+158 R 64 Normal closing scope for s, distinct from the early return on target 65.
+159 R 242,216 bb31 zero is the diverging assertion leg, with the endpoint for a on that lane. The normal path keeps the earlier loan until L31.
+160 R 246 The second String result is specified as the argument for g of several.
+161 R 259,296 On d true the for loop takes u by move.
+162 R 22 Second Ok is named as the second argument to add.
+163 C 128,129 Candidate C2. This copies the shared reference from second in unwrap's result directly for the right operand of +. No new loan at this step.
+164 R 172 The intermediate move from whole.1 supplies element zero of the returned Vec.
+165 R 359 The runtime subslice is just element 1 of p.a, listed in the remaining drop.
+166 S 356 j holds an integer but the words omit the copy of the second field of the selected tuple into j.
+167 R 205,216 The immutable reference to c occupies position one in the Some tuple.
+168 S 49,81 The iterator goes to inner. No transfer of the second written Trace into the array is stated.
+169 R 463 a leaves scope on Some when the following comparison fails.
+170 R 19,17 The x bound on L9 to t.0 is displayed as x₂, with its own scope exit.
+171 S 131,128 Both as_str reborrows have explanations. No mention of the slice reference from the second call going into the tuple.
+172 S 145 The reborrow of *(_8) before Deref is present. The separate reborrow of Deref's result into the return value is missing.
+173 R 135,151 y2 receives the immutable reference copied from the Some payload of last.
+174 R 44,45,58 Both fields of the returned Some payload receive references to *c, accounting for Two.
+175 R 493 b3 is borrowed mutably for field two of push's argument.
+176 R 656,659 An H is constructed at p.h with its field borrowing old.
+177 R 57 x owns the String from s via the temporary's first field.
+178 R 905 First reborrow of r14 is for len before the test.
+179 I 25,28 o is copied to ? and the later p has an explicit success copy. The hidden val copy out of the first Continue payload before the comparison isn't stated.
+180 R 96 The staging of c3 for the eventual assignment to z3 is explicit.
+181 S 256,244 bb4 is otherwise. The shared match row labels the 1 arm but calls the other one On this path, leaving arm 0 vs otherwise unresolved for cursor.
+182 R 52,163 The nested tests have identical source. The syntactic false then true path carries this String into p.b. No claim of actual reachability.
+183 R 218,229 Both exclusive alternatives carry a possible s loan to the same push end. Both tracking ends are stated there.
+184 R 194,294 The first return field is the mutable reference reborrowed from *z.
+185 R 10 Inside the closure, push takes the mutable reference to the captured s until return.
+186 R 363,366 This is the reference to p on the right of the let, before projection to field a.
+187 R 2442 Either method takes acc mutably. This is the push leg.
+188 R 15,16 The mutable reborrow of *r is prepared for the Some payload in h.r.
+189 S 111,112 String creation and f taking Some are shown but the move of this String into Some is missing.
+190 R 626,645 bb9 is the else leg where the original s borrow for r ends.
+191 R 117,181 Moving take into the closure call includes this assignment to the receiver slot.
+192 R 782 The arm-combined preparation and method borrow cover activation for push_str.
+193 R 513,713 pair is copied into copy.
+194 R 25 L9 is the end of the multiline chain. map's result moves to collect there.
+195 R 130 The mutable borrow of a forms this reference for view.
+196 R 99 This is the cleanup drop controlled by a flag, as on the unwind note. Normal exit 98 is a different execution.
+197 R 38 The result of vec! moves into v for first.
+198 R 11 The call inside show is println. The shared formatting loan of w ends when that call returns.
+199 R 72,76,63 The whole move restoring each of q.a and q.b and its destination q are shown.
+200 R 273 The first loan is of self.items, distinguished from the loan of self.other.

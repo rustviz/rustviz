@@ -1,0 +1,331 @@
+cp54final-face 0 findings
+all 6160 figures 913152 reachable 1151644 observations 2840726 units 0 unread 0 flagged
+book 127 figures 3328 reachable 3507 observations 9131 units 0 unread 0 flagged
+combos 362 figures 18672 reachable 22663 observations 56862 units 0 unread 0 flagged
+corpus 2407 figures 281364 reachable 343041 observations 845760 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607207 reachable 779113 observations 1921065 units 0 unread 0 flagged
+cp54-mir.log
+rustc 1.97.0-nightly (f53b654a8 2026-04-30)
+binary: rustc
+commit-hash: f53b654a8882fd5fc036c4ca7a4ff41ce32497a6
+commit-date: 2026-04-30
+host: x86_64-unknown-linux-gnu
+release: 1.97.0-nightly
+LLVM version: 22.1.4
+accepted e01_hidden.rs
+accepted e02_same_line.rs
+accepted e03_triple.rs
+accepted e04_siblings.rs
+accepted e05_single.rs
+accepted for_head_moved_1129_1164.rs
+accepted approx_loop_nested_853.rs
+accepted alias_d_other.rs
+accepted d2_projected_drop_outcomes.rs
+accepted rv3_review_copy_try.rs
+accepted rv3_review_value_results.rs
+accepted cr_p28_assert_leg.rs
+accepted break_outer_labeled_loop_drops_two_nested_scopes.rs
+v55-light
+Fri Dec 18 17:25:57 UTC 2026 start clippy
+Fri Dec 18 17:26:28 UTC 2026 end clippy 0
+Fri Dec 18 17:26:28 UTC 2026 start units
+Fri Dec 18 17:29:36 UTC 2026 end units 0
+Fri Dec 18 17:29:36 UTC 2026 start pins
+Fri Dec 18 17:30:51 UTC 2026 end pins 0
+v55-budget-time
+Fri Dec 18 17:25:24 UTC 2026 start budget
+Fri Dec 18 17:25:57 UTC 2026 end budget 0
+check-54.log
+v55 2896 ok
+examples-v55 42 ok
+generated-v55 3222 ok
+v55 {'errors': 0, 'figures': 2896, 'records': 401491, 'word limit': 129}
+examples-v55 {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v55 {'errors': 0, 'figures': 3222, 'records': 849948, 'word limit': 33}
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 6, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 41, 'elements': 19, 'paint': 6})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 93, 'paint': 0, 'elements': 0})
+Counter({('-', '', 'End'): 84, ('-', '', 'DirectLimit'): 24, ('-', '', 'Drop'): 3})
+all {'files': 6160, 'text': 1148422, 'brief': 1148422}
+v55-book
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3501, 'words before': 27366, 'words after': 27295, 'different': 62, 'changed': 300, 'deleted': 2, 'added': 2} delta words -71
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3501, 'words before': 22674, 'words after': 22633, 'different': 60, 'changed': 290, 'deleted': 2, 'added': 2} delta words -41
+v55-limits.stats
+book brief sentences 4101 median 5 longest 21 over 25 0
+book text sentences 4071 median 6 longest 23 over 25 0
+brief sentences 1354206 median 5 longest 25 over 25 0
+text sentences 1332301 median 7 longest 25 over 25 0
+v55-words.stats
+Counter({'records': 1255018, 'end': 53412, 'kind': 35962, 'issuer': 15690, 'name': 10996, 'local': 6196, 'programs': 6160, 'partial': 2028, 'field': 1648, 'partial mixed end': 51, 'definite payload on incoming edge': 2})
+cp54-iteration-controls.log
+Before a34 4
+Before b04 2
+Before e01 4
+Before e02 4
+Before e03 8
+Before e04 4
+Before e05 0
+Counter({('wrong caption', 0): 30, ('wrong caption', 1): 30, 'control': 7, 'compiler mutation lang': 6, 'compiler mutation targets': 6, 'compiler mutation place': 6, 'compiler mutation input': 6, 'compiler mutation lowering': 6, 'compiler mutation callsite': 6, 'compiler mutation cycle': 6, 'compiler mutation 5': 2})
+cp54-assert-controls.log
+d2_projected_drop_outcomes 17 61 86 assert_macro failure edge bb14[0] -> bb16[0] to bb17[2] core::panicking::panic via duplicated temporary drop bb16[1] kept 60 82
+rv3_review_copy_try 16 74 84 assert_macro failure edge bb8[0] -> bb10[0] to bb11[2] core::panicking::panic via duplicated temporary drop bb10[1] kept 73 83
+rv3_review_value_results 28 18 30 assert_macro failure edge bb3[0] -> bb5[0] to bb6[2] core::panicking::panic via duplicated temporary drop bb5[1] kept 17 29
+Counter({('narration', 0): 12, ('narration', 1): 12, 'withhold checked_targets': 9, 'withhold cleanup': 9, 'withhold place': 9, 'normal drops retained': 6, 'withhold normal': 6, 'withhold glue': 6, 'withhold drop_live': 6, 'withhold replace': 6, 'withhold initialized': 6, 'withhold absent': 6, 'verified duplicate': 3, 'withhold user': 3, 'withhold otherwise': 3, 'withhold failure_macro': 3, 'withhold panic_target': 3, 'withhold callee': 3, 'withhold real': 3, 'withhold callsite': 3, 'withhold macros': 3, 'withhold span': 3, 'withhold guard': 3, 'withhold variant_gate': 3, 'withhold runtime': 3, 'withhold flag': 3, 'withhold op': 3, 'message': 1})
+cp54-preserved.log
+old issues 186 expected 186 Counter({'retired': 89, ('v54', 'inputs'): 21, ('v55', 'inputs'): 21, ('v54', 'kept', 0): 5, ('v54', 'kept', 1): 5, ('v55', 'kept', 0): 5, ('v55', 'kept', 1): 5, 'mixed': 4})
+cp54-preserved.tsv
+v54	macro_format_args_borrow.rs	t@L17:call:pass_by_static_reference	0	If this assert! fails, panic! borrows t immutably for formatting.
+v54	macro_format_args_borrow.rs	t@L17:call:pass_by_static_reference	1	If this assert! fails, panic! borrows t immutably.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+static_reacquire+branch	0	The immutable borrow of s ends when len returns. If this assert! fails, this provides an immutable reference to s for the panic! message. len borrows s immutably.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+static_reacquire+branch	1	The immutable borrow of s ends on return from len. If this assert! fails, an immutable reference to s supplies the panic! message. Immutable borrow of s for len.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+owner_go_out_of_scope+conditional_release	0	If this assert! fails, Rust borrows s immutably for a reborrow into the panic! message.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+owner_go_out_of_scope+conditional_release	1	If this assert! fails, borrow s immutably for a reborrow into the panic! message.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference	0	If this assert! fails, Rust borrows s immutably, then reborrows it for panic_display.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference	1	If this assert! fails, immutable borrow of s, then reborrow for panic_display.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference#2	0	The immutable borrow of s ends when len returns. If this assert! fails, this provides an immutable reference to s for the panic! message. len borrows s immutably.
+v54	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference#2	1	The immutable borrow of s ends on return from len. If this assert! fails, an immutable reference to s supplies the panic! message. Immutable borrow of s for len.
+v55	macro_format_args_borrow.rs	t@L17:call:pass_by_static_reference	0	If this assert! fails, panic! borrows t immutably for formatting.
+v55	macro_format_args_borrow.rs	t@L17:call:pass_by_static_reference	1	If this assert! fails, panic! borrows t immutably.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+static_reacquire+branch	0	The immutable borrow of s ends when len returns. If this assert! fails, this provides an immutable reference to s for the panic! message. len borrows s immutably.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+static_reacquire+branch	1	The immutable borrow of s ends on return from len. If this assert! fails, an immutable reference to s supplies the panic! message. Immutable borrow of s for len.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+owner_go_out_of_scope+conditional_release	0	If this assert! fails, Rust borrows s immutably for a reborrow into the panic! message.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:dot:static_lend+owner_go_out_of_scope+conditional_release	1	If this assert! fails, borrow s immutably for a reborrow into the panic! message.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference	0	If this assert! fails, Rust borrows s immutably, then reborrows it for panic_display.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference	1	If this assert! fails, immutable borrow of s, then reborrow for panic_display.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference#2	0	The immutable borrow of s ends when len returns. If this assert! fails, this provides an immutable reference to s for the panic! message. len borrows s immutably.
+v55	shapes/cr_p28_assert_leg.rs	s@L8:call:pass_by_static_reference#2	1	The immutable borrow of s ends on return from len. If this assert! fails, an immutable reference to s supplies the panic! message. Immutable borrow of s for len.
+cp54-recount.log
+('book', 'v54', 'files') 127
+('book', 'v54', 'plain', 'reached', 0) 10
+('book', 'v54', 'plain', 'reached', 1) 10
+('book', 'v54', 'plain', 'readings', 0) 10
+('book', 'v54', 'plain', 'readings', 1) 10
+('book', 'v54', 'proofs', 'single') 10
+('book', 'v55', 'files') 127
+('book', 'v55', 'plain', 'reached', 0) 10
+('book', 'v55', 'plain', 'reached', 1) 10
+('book', 'v55', 'plain', 'readings', 0) 10
+('book', 'v55', 'plain', 'readings', 1) 10
+('book', 'v55', 'proofs', 'single') 10
+('combos', 'v54', 'files') 362
+('combos', 'v54', 'plain', 'reached', 0) 17
+('combos', 'v54', 'plain', 'reached', 1) 17
+('combos', 'v54', 'plain', 'readings', 0) 17
+('combos', 'v54', 'plain', 'readings', 1) 17
+('combos', 'v54', 'proofs', 'nested') 14
+('combos', 'v54', 'proofs', 'single') 3
+('combos', 'v55', 'files') 362
+('combos', 'v55', 'named', 'reached', 0) 14
+('combos', 'v55', 'named', 'reached', 1) 14
+('combos', 'v55', 'named', 'readings', 0) 14
+('combos', 'v55', 'named', 'readings', 1) 14
+('combos', 'v55', 'plain', 'reached', 0) 3
+('combos', 'v55', 'plain', 'reached', 1) 3
+('combos', 'v55', 'plain', 'readings', 0) 3
+('combos', 'v55', 'plain', 'readings', 1) 3
+('combos', 'v55', 'proofs', 'nested') 14
+('combos', 'v55', 'proofs', 'single') 3
+('corpus', 'v54', 'files') 2407
+('corpus', 'v54', 'plain', 'reached', 0) 287
+('corpus', 'v54', 'plain', 'reached', 1) 287
+('corpus', 'v54', 'plain', 'readings', 0) 287
+('corpus', 'v54', 'plain', 'readings', 1) 287
+iteration-delta.log
+Counter({('generated', 'inputs'): 3222, ('corpus', 'inputs'): 2407, ('combos', 'inputs'): 362, ('book', 'inputs'): 127, ('generated', 'words'): 124, ('generated', 'programs with differences'): 93, ('corpus', 'silenced'): 80, ('corpus', 'reach loss'): 80, ('corpus', 'words'): 70, ('examples', 'inputs'): 42, ('corpus', 'programs with differences'): 41, ('combos', 'words'): 14, ('corpus', 'removed generated mark'): 9, ('corpus', 'reached removal'): 9, ('combos', 'programs with differences'): 6, ('corpus', 'renumbered'): 2})
+iteration-proofs.log
+Counter({('corpus', 'End'): 84, ('corpus', 'DirectLimit'): 24, ('corpus', 'Drop'): 3}) Counter({'generated': 93, 'corpus': 41, 'combos': 6})
+b65pl20-evidence.log
+b65pl19 → b65pl20 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 144101 prior links 147173
+new stated keys 299 in 81 programs
+combos	Assignment	4	paired field receipts in pattern
+combos	Assignment	47	selected field into pattern binding
+combos	Copy	4	selected field into pattern binding
+combos	Move	4	paired field receipts in pattern
+combos	Move	38	selected field into pattern binding
+corpus	Assignment	6	paired field receipts in pattern
+corpus	Assignment	100	selected field into pattern binding
+corpus	Copy	25	selected field into pattern binding
+corpus	Move	6	paired field receipts in pattern
+corpus	Move	65	selected field into pattern binding
+b65pl21-evidence.log
+b65pl20 → b65pl21 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 144400 prior links 148081
+new stated keys 270 in 117 programs
+combos	Assignment	1	named let transfer
+combos	Assignment	5	named transfer before end of let
+combos	Move	1	named let transfer
+corpus	Assignment	108	named let transfer
+corpus	Assignment	94	named transfer before end of let
+corpus	Move	60	named let transfer
+corpus	Move	1	named transfer before end of let
+b65pl22-evidence.log
+b65pl21 → b65pl22 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 144670 prior links 148527
+new stated keys 693 in 78 programs
+combos	Assignment	15	named argument to question mark
+combos	Assignment	7	named recipient of question payload
+combos	CallResult	9	early return from the named question operand
+combos	Copy	15	early return from the named question operand
+combos	Copy	7	named argument to question mark
+combos	Copy	3	named recipient of question payload
+combos	Copy	3	named recipient of question payload	success payload at the question operand
+combos	Copy	2	success payload at the question operand
+combos	Move	17	named argument to question mark
+combos	Move	8	named recipient of question payload
+combos	Move	3	success payload at the question operand
+corpus	Assignment	131	named argument to question mark
+corpus	Assignment	30	named recipient of question payload
+corpus	CallResult	17	early return from the named question operand
+corpus	Copy	100	early return from the named question operand
+corpus	Copy	105	named argument to question mark
+corpus	Copy	22	named recipient of question payload
+corpus	Copy	20	named recipient of question payload	success payload at the question operand
+corpus	Copy	75	success payload at the question operand
+corpus	Move	25	early return from the named question operand
+corpus	Move	53	named argument to question mark
+corpus	Move	18	named recipient of question payload
+corpus	Move	8	success payload at the question operand
+b66pl23-evidence.log
+b66 → b66pl23 {'corpus': 2407, 'book': 127, 'combos': 362} {'corpus': 516170, 'book': 10874, 'combos': 26406}
+preserved stated keys 145365 prior links 149245
+new stated keys 4 in 4 programs
+combos	LoanEnd	2	loan ends on iterator exhaustion
+corpus	LoanEnd	2	loan ends on iterator exhaustion
+b66restored-diff
+book 10874 compared
+combos 26406 compared
+corpus 516170 compared
+corpus missing C6 6
+corpus missing stated 6
+b66pl23-claimdiff.stats
+{'figures': 2896, 'events': 553450, 'previous keys': 145369, 'previous links': 149249, 'same link': 149125, 'renumbered': 1728, 'changed link': 124, 'surrounding text': 25}
+cp54-claims.log
+Counter({'quote only': 113, 'adjacent text': 25, 'clause index only': 6, 'ordinal only': 4, 'independent None proof': 1})
+b66pl23-counts
+CP16 legacy gap keys {('corpus', 'stated'): 2056, ('corpus', 'missing'): 4782, ('corpus', 'C10'): 178, ('combos', 'missing'): 524, ('combos', 'stated'): 72, ('combos', 'C6'): 2, ('combos', 'C10'): 5, ('corpus', 'C6'): 5}
+book {'C8': 755, 'stated': 2191, 'C3': 57, 'C2': 110, 'C6': 1303, 'C4': 40, 'C10': 67, 'C9': 101, 'C1': 6118, 'C7': 132}
+open                 total  named    arg return    own    ref  other
+combos {'stated': 9515, 'C8': 4210, 'C9': 765, 'C2': 460, 'C7': 1743, 'C6': 4217, 'missing': 2867, 'C1': 2021, 'C3': 119, 'C10': 318, 'C4': 171}
+open                 total  named    arg return    own    ref  other
+Activation              16     12      0      0      0      1      3
+Assignment             832    160      0     96    349    164     63
+Borrow                 252    139      0      0     62     46      5
+CallResult             263     19      0      3    146     83     12
+CallerBoundary          34     34      0      0      0      0      0
+Copy                    87     70      0      0      2      3     12
+DropSite               140    106      0      0     34      0      0
+GuardView               10     10      0      0      0      0      0
+LoanEnd                250    159      0      0     72     12      7
+Move                   815    161      0      0    456    167     31
+ReferenceBranch         28     28      0      0      0      0      0
+ReferenceLastUse         7      7      0      0      0      0      0
+ReferentWrite            5      3      0      0      0      2      0
+Reservation             16     12      0      0      0      1      3
+RuntimeDrop             59     47      0      0     12      0      0
+ScopeEnd                53     53      0      0      0      0      0
+corpus {'C8': 50869, 'stated': 133663, 'C6': 81217, 'C4': 3073, 'C10': 4878, 'C2': 4948, 'missing': 25230, 'C9': 5884, 'C1': 191360, 'C7': 12165, 'C3': 2683, 'C5': 200}
+open                 total  named    arg return    own    ref  other
+Activation             214    184      0      0      1     16     13
+Assignment            6198   1629      0    574   1399   1693    903
+Borrow                2402   1583     15      0    210    532     62
+CallResult            1957    187      0     63    691    729    287
+CallerBoundary         293    233     60      0      0      0      0
+Copy                  1029    605      7      0     77     78    262
+DropSite              1067    635     39      0    377     16      0
+GuardView               36     36      0      0      0      0      0
+LoanEnd               3435   2923      9      0    238    191     74
+Move                  6097   1331     17      0   1993   1958    798
+Parameter              142     13    129      0      0      0      0
+ReferenceBranch        219    219      0      0      0      0      0
+cp54r-extra
+cp54r-issuance-controls ambiguous at lender branch_holder_lenders_1404 9 [490, 491, 494, 495]
+cp54r-issuance-svg SVG trials 34 {'control': 9, 'Explain': 10, 'Brief': 10, 'column': 1, 'role': 1, 'hidden': 1, 'lane': 1, 'row': 1}
+cp54r-phases-controls 8 291 {'absent HIR argument': 8, 'ambiguous HIR call': 8, 'auto_ref': 8, 'binding body': 8, 'binding local': 8, 'callee': 8, 
+cp54r-phases-svg SVG trials 35 {'control': 8, 'Explain': 11, 'Brief': 11, 'row': 1, 'column': 1, 'role': 1, 'lane': 1, 'hidden': 1}
+cp54r-shared-controls 6 126 {'also_defines': 2, 'another normal edge': 1, 'auto_ref': 1, 'binding body': 6, 'binding local': 6, 'callee': 2, 'colum
+cp54r-shared-svg SVG trials 31 {'control': 6, 'Explain': 10, 'Brief': 10, 'hidden': 1, 'lane': 1, 'column': 1, 'role': 1, 'row': 1}
+cp54r-address-controls 7 182 {'MIR argument span': 7, 'auto_ref': 7, 'binding body': 2, 'binding local': 2, 'callee': 7, 'column': 2, 'copy_type': 7
+cp54r-address-svg SVG trials 25 {'control': 6, 'Explain': 7, 'Brief': 7, 'hidden': 1, 'lane': 1, 'role': 1, 'row': 1, 'column': 1}
+cp54r-patterns-controls 8 376 {'alternative exit': 8, 'arity': 8, 'binding body': 18, 'binding local': 18, 'column': 18, 'constructor': 3, 'copy_type
+cp54r-patterns-svg SVG trials 30 {'control': 8, 'Explain': 8, 'Brief': 8, 'hidden': 2, 'row': 1, 'lane': 1, 'role': 1, 'column': 1}
+cp54r-exits-controls 8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'c
+cp54r-exits-svg SVG trials 32 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 1, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1}
+cp54r-captured-controls 9 391 {'activation': 5, 'another closure': 9, 'arity': 9, 'auto_ref': 9, 'binding body': 9, 'binding local': 9, 'callee': 9, 
+cp54r-captured-svg SVG trials 31 {'control': 8, 'Explain': 9, 'Brief': 9, 'hidden': 1, 'lane': 1, 'row': 1, 'role': 1, 'column': 1}
+cp54r-index-controls 11 380 {'arity': 11, 'auto_ref': 11, 'binding body': 2, 'binding local': 2, 'callee': 11, 'column': 13, 'copy_type': 2, 'endp
+cp54r-index-svg SVG trials 38 {'control': 9, 'Explain': 9, 'Brief': 9, 'hidden': 3, 'column': 2, 'role': 2, 'lane': 2, 'row': 2}
+cp54r-deref-controls 12 439 {'arity': 12, 'auto_ref': 15, 'binding body': 3, 'binding local': 3, 'callee': 21, 'column': 15, 'copy_type': 12, 'end
+cp54r-deref-svg SVG trials 42 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 2, 'row': 2, 'lane': 2, 'column': 1, 'role': 1}
+cp54r-destructure-controls 10 545 {'alternate normal path': 1, 'binding body': 22, 'binding local': 22, 'callee': 2, 'column': 22, 'fields': 10, 'hit': 
+cp54r-destructure-svg SVG trials 40 {'control': 9, 'Explain': 10, 'Brief': 10, 'hidden': 3, 'role': 1, 'row': 3, 'column': 2, 'lane': 2}
+cp54r-joins-controls 8 426 {'binding body': 27, 'binding local': 27, 'column': 27, 'competing exit': 1, 'different aggregate arity': 2, 'different
+cp54r-joins-svg SVG trials 48 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 4, 'role': 2, 'row': 3, 'column': 2, 'lane': 3}
+cp54r-arguments-controls 8 344 {'MIR argument span': 8, 'arity': 8, 'callee': 19, 'different constructor': 1, 'different normal edge': 1, 'different t
+cp54r-arguments-svg SVG trials 44 {'control': 8, 'Explain': 13, 'Brief': 13, 'row': 2, 'hidden': 3, 'lane': 2, 'role': 1, 'column': 2}
+cp54r-replacements-controls 10 405 {'binding body': 17, 'binding local': 17, 'callee': 6, 'column': 17, 'different normal target': 1, 'different product 
+cp54r-replacements-svg SVG trials 64 {'control': 15, 'Explain': 16, 'Brief': 16, 'hidden': 6, 'row': 4, 'lane': 2, 'role': 2, 'column': 3}
+cp54r-branch-ends-controls 10 270 {'binding body': 10, 'binding local': 10, 'column': 10, 'different Boolean binding': 1, 'fields': 1, 'hit': 10, 'imagi
+cp54r-branch-ends-svg SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'role': 2, 'column': 3, 'lane': 5}
+cp54r-guards-controls 11 313 {'binding body': 15, 'binding local': 15, 'column': 15, 'fields': 8, 'guard_ref': 11, 'hit': 15, 'imaginary': 5, 'immu
+cp54r-guards-svg SVG trials 48 {'control': 11, 'Explain': 12, 'Brief': 12, 'row': 3, 'role': 2, 'column': 2, 'hidden': 2, 'lane': 4}
+cp54r-payloads-controls 11 414 {'ambiguous HIR call': 11, 'arity': 11, 'binding body': 11, 'binding local': 11, 'callee': 11, 'column': 11, 'copy_typ
+cp54r-payloads-svg SVG trials 58 {'control': 13, 'Explain': 14, 'Brief': 14, 'row': 4, 'hidden': 3, 'role': 3, 'column': 3, 'lane': 4}
+cp54r-elements-controls 12 427 {'aggregate': 12, 'arity': 12, 'binding body': 27, 'binding local': 27, 'callee': 16, 'column': 27, 'copy_type': 13, '
+cp54r-elements-svg SVG trials 63 {'control': 14, 'Explain': 17, 'Brief': 17, 'row': 3, 'role': 3, 'hidden': 3, 'lane': 3, 'column': 3}
+cp54r-nested-controls 13 429 {'arity': 13, 'call source': 13, 'callee': 26, 'code token': 13, 'column': 13, 'copy_type': 13, 'different MIR argumen
+pins54-base-root
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 599 filtered out; finished in 0.65s
+pins54-d169
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 599 filtered out; finished in 3.04s
+pins54-v54-root
+test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 599 filtered out; finished in 0.73s
+pins54-v55-root
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 599 filtered out; finished in 1.20s
+budget.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.68s
+render budget (linux, default): cr_p27_big (186 lines): 13.99 CPU s (14.20 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.10 CPU s (1.14 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.71 CPU s (15.89 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.20 CPU s (1.24 wall s) (budget 6.0 CPU s)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.16s
+units.log
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.59s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.62s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.69s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.73s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 4.26s
+test result: ok. 396 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 13.92s
+pins.log
+test result: ok. 608 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.89s
+cp54l20-variants-controls.log
+14 705 {'binding body': 27, 'binding local': 27, 'column': 27, 'constant': 14, 'copy_type': 14, 'different HIR member': 1, 'different pattern': 14, 'different variant shape': 12, 'endpoint': 24, 'endpoint name': 24, 'fake single variant': 1, 'fields': 14, 'hit': 39, 'input': 12, 'lane': 39, 'line': 39, 'lost binding': 14, 'mark extent': 39, 'mark type': 39, 'missing HIR binding': 14, 'missing HIR case': 14, 'missing HIR definition': 14, 'missing HIR payload': 14, 'move_out': 14, 'op': 12, 'ordinal': 14, 'other test': 12, 'other valid tuple endpoint': 1, 'place': 61, 'real sibling arm': 1, 'type': 28, 'wording 0': 43, 'wording 1': 43}
+cp54l20-variants-svg.log
+SVG trials 63 {'control': 14, 'Explain': 17, 'Brief': 17, 'row': 3, 'column': 2, 'hidden': 5, 'role': 3, 'lane': 2}
+cp54l21-initializers-controls.log
+9 418 {'binding body': 15, 'binding local': 15, 'column': 15, 'constant': 9, 'copy_type': 9, 'destination copy type': 9, 'different closing row': 3, 'different declaration': 9, 'different pattern': 9, 'endpoint': 18, 'hit': 24, 'lane': 24, 'line': 24, 'lost HIR use': 9, 'lost definition': 9, 'mark extent': 24, 'mark type': 24, 'missing mut for reassignment': 1, 'move_out': 9, 'no HIR initializer': 9, 'op': 9, 'ordinal': 9, 'place': 18, 'same row other input': 1, 'source not bound': 9, 'type': 9, 'wording 0': 31, 'wording 1': 31, 'wrong arrow label': 18, 'wrong column handle': 15}
+cp54l21-initializers-svg.log
+SVG trials 50 {'control': 10, 'Explain': 14, 'Brief': 14, 'column': 2, 'hidden': 3, 'row': 3, 'lane': 2, 'role': 2}
+cp54l22-try-controls.log
+14 719 {'binding body': 19, 'binding local': 19, 'callee': 19, 'column': 19, 'constant': 19, 'copy_type': 47, 'end': 19, 'endpoints': 19, 'fields': 28, 'hit': 19, 'input': 14, 'lane': 19, 'line': 19, 'move_out': 66, 'no question mark': 14, 'not a residual': 5, 'op': 14, 'ordinal': 75, 'ordinary pattern': 14, 'place': 68, 'role': 19, 'two swapped operands': 1, 'type': 33, 'unrelated definition': 5, 'unresolved source': 14, 'wording 0': 28, 'wording 1': 28, 'wrong desugaring': 14, 'wrong discriminant switched': 14, 'wrong lang item': 14, 'wrong operand span': 14}
+cp54l22-try-svg.log
+SVG trials 71 {'control': 14, 'Explain': 21, 'Brief': 21, 'hidden': 4, 'row': 3, 'lane': 3, 'column': 3, 'role': 2}
+cp54l23-exhaustion-controls.log
+4 120 {'binding body': 4, 'binding local': 4, 'column': 4, 'different endpoint': 4, 'different loop extent': 4, 'hit': 4, 'imaginary': 4, 'input': 4, 'lane': 4, 'line': 4, 'missing test of None': 4, 'no NLL exit': 4, 'no enclosing loop': 4, 'no inner loop': 4, 'not Iterator::next': 4, 'not a lowered for': 4, 'op': 4, 'outer display row': 4, 'place': 8, 'wording 0': 16, 'wording 1': 16, 'wrong discriminant': 4, 'wrong role': 4}
+cp54l23-exhaustion-svg.log
+SVG trials 28 {'control': 4, 'Explain': 8, 'Brief': 8, 'hidden': 3, 'row': 2, 'column': 1, 'role': 1, 'lane': 1}
+b65pl20-replays
+81 {'required': 299, 'groups': 161, 'replays': 3401, 'words 0': 860, 'words 1': 1101, 'line': 839, 'hit': 839, 'role': 839, 'lane': 839, 'endpoints': 279, 'owner': 560, 'column': 560, 'alternatives': 4} failures 0
+b65pl21-replays
+117 {'required': 270, 'groups': 223, 'replays': 5143, 'words 0': 1029, 'words 1': 1029, 'line': 777, 'hit': 777, 'role': 777, 'lane': 777, 'endpoints': 270, 'owner': 507, 'column': 507} failures 0
+b65pl22-replays
+78 {'required': 693, 'groups': 417, 'replays': 2572, 'words 0': 2085, 'words 1': 2135, 'line': 1859, 'hit': 1859, 'role': 1859, 'lane': 1859, 'owner': 1859, 'column': 1859, 'alternatives': 230} failures 0
+b65pl22c-replays
+3 {'required': 6, 'groups': 3, 'replays': 18, 'words 0': 6, 'words 1': 6, 'line': 6, 'hit': 6, 'role': 6, 'lane': 6} failures 0
+b66pl23-replays
+4 {'required': 4, 'groups': 4, 'replays': 32, 'words 0': 4, 'words 1': 4, 'line': 4, 'hit': 4, 'role': 4, 'lane': 4, 'owner': 4, 'column': 4} failures 0
+127 {'required': 2191, 'groups': 1547, 'replays': 12746, 'words 0': 2988, 'words 1': 3012, 'line': 2592, 'hit': 2592, 'role': 2592, 'lane': 2592, 'owner': 2016, 'column': 2016, 'alternatives': 5794, 'distinct carrier': 113, 'endpoints': 433, 'symbols': 36, 'handle': 26, 'absent static, cross-body rejected': 1} failures 0

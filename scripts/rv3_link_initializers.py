@@ -9,7 +9,7 @@ from rv3_contact import anchors, column, on_site, qualifier, ref_kind, resolved_
 from rv3_link_payloads import agreement
 from rv3_observe import only, quote
 from rv3_paths import written_row
-from rv3_transfers import consequence, noncopy, read_phrase, using
+from rv3_transfers import consequence, noncopy, read_phrase, type_label, using
 
 
 def initializer(b, i, n):
@@ -103,6 +103,47 @@ def loss(b, n, key, src, dst, line):
             return hit
 
 
+def typed_loss(b, n, key, src, dst, path):
+    """Transfers naming a non-Copy type or allowing later reassignment."""
+    e = b.events[n]
+    v = b.v[key.local]
+    if (not noncopy(e) or e["place"]["projection"] or v["copy_type"]
+            or v["needs_drop"] != e["repr"]["glue"] or v["ty"] != erased(e["type"])
+            or path == "On this path, "):
+        return
+    a, z = b.site(n)["span"]
+    if not path and any(owner == b.owner and leg[0] <= a < z <= leg[1]
+                        for (owner, _), leg in b.d.legs.items()):
+        return
+    noun = type_label(v["ty"])
+    for t, name in anchors(b, key.local):
+        m = t.m
+        if name != src or m.binding != key or not on_site(b, n, m):
+            continue
+        mutable = mut_required(b, m, e["place"])
+        if mutable:
+            later = quote(f"You can’t use {name} until you assign it a new value.")
+            short = quote("Unusable until reassigned.")
+            what = "resource" if v["needs_drop"] else "value"
+            hit = t.match([quote(f"{name}’s {what} has moved to {dst}."), later],
+                          [quote(f"{name} moved to {dst}."), short], context=qualifier(b, n))
+            if hit and agreement(t, hit) == path:
+                return hit
+        elif noun in ("tuple", "array"):
+            later = quote(f"You can’t use {name} after this.")
+            short = quote("Unusable.")
+        else:
+            continue
+        if not noun or noun in ("unit value", "String"):
+            continue
+        head = "This " + noun + ("" if noun in ("tuple", "array") else " value")
+        stem = head + " isn’t Copy, so " + name
+        hit = t.match([quote(stem + f"’s value moves to {dst}."), later],
+                      [quote(stem + f" moves to {dst}."), short], context=qualifier(b, n))
+        if hit and agreement(t, hit) == path:
+            return hit
+
+
 def direct(b, i, n, decl, l, k):
     kind = ref_kind(b.v[l])
     read = b.events[n]
@@ -136,8 +177,12 @@ def direct(b, i, n, decl, l, k):
             if agreement(t, received) != path:
                 continue
             refs = [hit, received]
+            reason = "named transfer before end of let" if decl[9] > m.line else "named let transfer"
             if moved:
                 effect = loss(b, n, source, src, dst, m.line)
+                if not effect:
+                    effect = typed_loss(b, n, source, src, dst, path)
+                    reason = "named let move with source consequence"
                 if not effect:
                     continue
                 start = b.by_target[effect[0]]
@@ -146,7 +191,6 @@ def direct(b, i, n, decl, l, k):
                         or not on_site(b, n, start.m) or agreement(start, effect) not in (path, "")):
                     continue
                 refs.append(effect)
-            reason = "named transfer before end of let" if decl[9] > m.line else "named let transfer"
             b.record([i, n], refs, reason)
             return
 

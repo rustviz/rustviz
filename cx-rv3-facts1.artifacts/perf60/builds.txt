@@ -1,0 +1,14 @@
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/p45-src/rustviz-plugin)
+    Finished `release` profile [optimized] target(s) in 3m 12s
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/p59-src/rustviz-plugin)
+    Finished `release` profile [optimized] target(s) in 3m 05s
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/machine/runs/j970-g1/big/p60r-src/rustviz-plugin)
+    Finished `release` profile [optimized] target(s) in 7m 03s
+   Compiling rustviz-plugin v2.1.1 (/home/cyrus/.local/share/stevedore/worktrees/j970-g1/rustviz-plugin)
+    Finished `release` profile [optimized] target(s) in 3m 52s
+5714ba8acade5bb18dfb9066fb51913133739ab39e602b06eb1ebfc9fdb4b38a  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/p45-root/bin/rv-plugin-driver
+ab6da81cba12de26ab0dd041697e5a0ffaee0382ccca47bdb32fa8b42b133490  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/p59a-root/bin/rv-plugin-driver
+e9aae554cf77778d6c2952afaef21cfd5812deb9f3d3b3846c2d7bbf1433cc4b  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/p60r-root/bin/rv-plugin-driver
+ea4480fb02fa93f8a24402cc4e69b1acf24d96c73d67d672a36bd92a2a92adba  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v42-root/bin/rv-plugin-driver
+b8fe734580cdcd0333f1ce94ec6da346fd0bf7bddf63a649cecac66e6f623301  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v60a-root/bin/rv-plugin-driver
+767a3ca55036131cdc96959bf447eb05cc499f02c338cb32e1f4ee71e11ff0c9  /home/cyrus/.local/share/stevedore/machine/runs/j970-g1/v61r-root/bin/rv-plugin-driver

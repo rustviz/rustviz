@@ -226,7 +226,8 @@ def guard_views(b):
         def context(m, seq, k, width):
             prefix = seq[k][0]
             if case:
-                if not (prefix == f"In the {case} arm, " or prefix.endswith(" and matching " + case + ", ")
+                if not (prefix in (f"In the {case} arm, ", f"When Rust matches {case}, ")
+                        or prefix.endswith(" and matching " + case + ", ")
                         or prefix == f"On each pass where matching {case}, "):
                     return False
             elif prefix or not m.lane:
@@ -243,7 +244,8 @@ def guard_views(b):
                 continue
             src = (part or "") + label
             hit = start(t, src, name, part != "", case, context)
-            if hit and unique(t, hit):
+            if (hit and unique(t, hit)
+                    and t.words[0][hit[1][0]][0] == t.words[1][hit[2][0]][0]):
                 b.record([i, a, view], [hit], "shared reference for selected guard binding", via=via)
                 endings(b, [i, a, view, *via], g, src, label, hit)
                 break

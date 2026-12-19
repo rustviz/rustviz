@@ -1,0 +1,500 @@
+C001	R	259	LoanEnd none-arm	L11 "In the None arm, the immutable borrow of a ends." (both styles) matches loan 0 end on edge to the else arm; 258 covers Some arm
+C002	R	487	Move ref into Deref call	"In the else branch, the immutable borrow of n2 starts here. Rust calls Deref on n2" states the &n2 reference handed to deref in both styles
+C003	R	133	CallResult Vec::new	"v3 now owns the Vec that vec! creates" / "v3 owns the vec! result" states vec![] result landing in v3
+C004	C	85	for iterator drop	C8 hidden for iterator; drop of it at break not stated anywhere on L3 (unconsumed remaining Strings dropped is a real fact, so uncertain S)
+C005	R	24,27	Copy of ? success value	"This copies the value in o. When ? succeeds, this copies the success value from ?" in Explain; Brief "Copy from o"
+C006	R	50	Reservation w push	"This call borrows w mutably. The mutable borrow of w ends when push returns." states the two-phase borrow of w for push
+C007	R	303	Move a into temp	"This moves a into a temporary. The assignment to a uses that value" on a at L14; Brief "c moves into a temporary" style present for c; a text truncated in my view but states move
+C008	R	169,174	LoanEnd values[1] temp	"On this path, the immutable borrow of values ends here" on L12 but occurs twice and several ends share text so which loan is not exact; uncertain R (maybe S)
+C009	R	177,276	Copy Option payload to e	"e receives a copy of the payload from next's result" / "copy from the payload in next's result to e"
+C010	R	81,85	Borrow w for println	"println! borrows w immutably for formatting... borrow of w ends when the call returns" both styles (C1 workings on outside binding)
+C011	R	17,19	Move Box::new result into Some	"The value returned by Box::new moves to the Some payload of cur" / "Move from Box::new's result to the Some payload of cur"
+C012	R	63	Move Some into *slot	"this assignment writes a new value to *slot ... Some payload of (*slot) receives the result of Box::new"
+C013	R	71,88	Activation gn push	"The mutable borrow of gn starts here (requires mut on gn). The mutable borrow of gn ends when add returns." (both styles)
+C014	R	82,93	LoanEnd g via shared.len	"The immutable borrow of g ends when len returns" / "ends on return from len"
+C015	R	80,85	Move c into q via W2 temp	"c moves into a temporary for q" / "q receives the value moved from c"
+C016	R	26,32	Borrow name mut for replace	"The mutable borrow of name starts here (requires mut on name). ... ends when replace returns."
+C017	R	57,59	Move h into Some temp	"This moves h into a temporary. The assignment to y uses that value" / "y receives the value moved from h"
+C018	R	84	Parameter _ String	"The caller passes a value as parameter 1. The _ pattern binds no name." and 107 "Parameter 1 dropped"
+C019	R	11,16,18	Move s to s2	"Move from s to s₂." / "s₂ now holds a String moved from s."
+C020	S	99,153	CallResult black_box discarded	Marks state only "Move from borrow to black_box"; what black_box returns (a &mut T holding the borrow) and that the result is discarded is never said (uncertain)
+C021	R	119,64,67	Move d/e into Some in tuple	"When c is true, the String in _t.0 receives the value moved from d" (else e)
+C022	R	32,34	Borrow holder mut for keep	"The mutable borrow of holder starts here ... ends when keep returns."
+C023	R	734	LoanEnd s1 for x1 on c true	"When c is true, the immutable borrow of s1 created for r1 ends here. The immutable borrow of s1 created for x1 ends here."
+C024	R	424,487,492	CallResult pick2 into s3	L45 "In the Some arm, this stores an immutable reference to the String in the value behind pick2's result in s3." plus L44 reborrow starts
+C025	R	207	Assign c() result to field	"The value returned by c moves to field value of the return value." / "Move from c's result to field value"
+C026	R	126	RuntimeDrop j at break paths	"When n != 3 and n != 5, j goes out of scope. Its resource is dropped. On either break, j goes out of scope."
+C027	R	234,348	Borrow g for r in else-if	"When c is false and d is true, the immutable borrow of g starts here." (355r says r now holds the reference)
+C028	R	1920,1711	LoanEnd temp String::from	"The checker stops tracking a possible immutable borrow of String::from's result created for r ends" and println borrow end text
+C029	R	113	closure inner len borrow end	"Inside the closure, the immutable borrow of the captured branch_list ends when len returns." in both styles
+C030	R	590,636	Borrow s for r in const-true branch	"When the Boolean constant tests true, r receives an immutable reference to s." plus end at 636
+C031	R	319	LoanEnd maker after into_iter	"Rust takes a mutable reference to maker for this loop's iterator... The mutable borrow of maker ends when the call returns." in both styles
+C032	R	431	Move &a1 into Deref call	"In the 0 arm, the immutable borrow of a1 starts here. Rust calls Deref on a1 and gets an immutable reference to str."
+C033	R	73,55	Reborrow of index result for &v[0]	"Rust borrows v immutably for v[0]" / "Temporary immutable reference for v[0]"
+C034	R	59	ScopeEnd n	"When matching Some and n > 1, n goes out of scope." both styles
+C035	R	54	Move &self.s into field r	"Field r of the return value receives an immutable reference to self.s." (Brief truncated in my view, uncertain on Brief wording)
+C036	R	2446,2929	Move &mut acc into push	"In either arm, the call needs a mutable reference to acc... The mutable borrow of acc ends when the method returns."
+C037	R	185	Borrow x for raw pointer	"The immutable borrow of x starts here. The immutable borrow of x ends here." and p "now holds a raw pointer"
+C038	R	42	Deref call on s1 in field b	"Rust calls Deref on s1 and gets an immutable reference to str" (stated twice for a and b)
+C039	R	118,144	Move &mut v into index_mut	"Rust borrows v mutably for v[0]... the mutable borrow of v ends here"
+C040	R	1018	Move format! result into push	"The result of format! moves to push." / "Move from format!'s result to push."
+C041	R	185,303	LoanEnd t for h.0	"The immutable borrow of t for h.0 ends here." both styles
+C042	R	75,113	Assign loop result to d	L52 "d now owns a String. d receives the result of String::from." and L51 note; hover sits on the closing line (mild uncertainty)
+C043	R	188	LoanEnd w on Err arm	"In the Err arm, the mutable borrow of w ends here." both styles (also C6 candidate: failure edge of let-else panic)
+C044	R	51	ScopeEnd s	"Rust checks a drop flag and drops s only if it still holds a value. s goes out of scope." / "s dropped if initialized. s leaves scope."
+C045	R	80,72	CallResult last on v	"last borrows v immutably" and "y receives a copy of the payload from last's result"
+C046	R	8	CallResult String::new into Err	"The result of String::new moves into Err(…), which is passed to Box::new."
+C047	R	47	Copy ref x as tail value	"this copies the immutable reference in x ... last direct use of the caller's reference in x"
+C048	R	130	Copy o	"This copies the value in o. When ? succeeds, this copies the success value from ?"
+C049	R	184	? success value of ()	"On this path, this copies the success value from ?." states it (the value is () so C9 also plausible)
+C050	R	1012	g = None arm	"In the None arm, g now holds an Option." both styles
+C051	R	71,68	block tail w into m	"w ... last direct use of the reference in w. The mutable borrow of *w starts here" plus "m now holds a mutable reference" (truncated wording, mild uncertainty)
+C052	R	607,496	Move Some temp into h	"h now holds an Option. The String in h receives the result of String::from." and 496 on String::from
+C053	R	50,89	Borrow people mut for people[0].name	"Rust borrows people mutably for people[0]. The mutable borrow of people ends when grow returns."
+C054	R	230,178	LoanEnd g after push	"The checker stops tracking a possible mutable borrow of g here" (both styles)
+C055	R	8,11	Activation m for insert	"insert borrows m mutably. The mutable borrow of m ends..." (long text truncated in my view)
+C056	R	159	e gets &mut from pair	"On each pass, e now holds a mutable reference."
+C057	R	40	Parameter _: &String	"The caller passes an immutable reference as parameter 1. The _ pattern binds no name."
+C058	R	217	Move String::from into Some return	"The value returned by String::from moves to the String in the return value." both styles
+C059	R	71,68	DropSite tuple temp	"Rust skips field name of this temporary and drops the remaining initialized fields" both arms
+C060	R	62,66	Copy a for cast	"This copies the value in a... converts a copy of a to i64 for b."
+C061	R	152	Copy f as callee	"This copies the value in f. The call to f supplies this function's return value." / "Copy from f. f's result is returned."
+C062	R	85	CallResult String::from into ManuallyDrop::new	"The result of String::from moves to ManuallyDrop::new." both styles
+C063	R	811,951	CallResult as_mut	"as_mut borrows y mutably" and "x receives ownership of the payload from as_mut's result"
+C064	R	3020	Reborrow *r47 for push_str	"When r47.len() > 47, the immutable borrow of *r47 starts here" and ends when push_str returns (text truncated in my view)
+C065	R	663,705	Borrow s2 mut for replace	"the mutable borrow of s2 starts here. The mutable borrow of s2 ends when replace returns."
+C066	R	312	DropSite x on assignment	"This write runs no destructor for x." matches runtime=none; Brief "No destructor for x."
+C067	R	18	DropSite d at try-block end	"When ? succeeds, d goes out of scope." both styles; wording omits "resource dropped" (uncertain)
+C068	R	577	Borrow v mut for keep arg	"The mutable borrow of v starts here (requires mut on v). The mutable borrow of v ends when keep returns."
+C069	R	99,118	LoanEnd c println	"The immutable borrow of c ends when the call in println! returns." both styles
+C070	R	26,42	CallResult make_p field move	"s gets ownership of field name of make_p's result" / "Move from field name of make_p's result to s"
+C071	R	35,40	Reservation *z for world	"This call borrows *z mutably. The mutable borrow of *z ends when world returns."
+C072	R	681	closure inner len borrow end	"Inside the closure, the immutable borrow of the captured b ends when len returns."
+C073	R	262	RuntimeDrop s2 at fn end	"s2 goes out of scope. Its resource is dropped." both styles
+C074	R	72,86	Move &mut v into index_mut	"Rust uses a temporary mutable reference to access v[0]. v[0] borrows v mutably for m."
+C075	R	166,168	Move x into vec element	"The value moved from x supplies element 1 of the new vector." / "v[1] receives the value moved from x"
+C076	R	750,937	LoanEnd s19 for r19	"The immutable borrow of s19 created for r19 ends here on both paths."
+C077	R	425	ScopeEnd x (a reference)	"On this path, x goes out of scope." both styles
+C078	R	37,56	Move a into x in if arm	"When c is true, move from a to x." / "x receives the value moved from a"
+C079	C	11	C3 string literal compare	"a\"b" literal copied/borrowed as eq operand in the match; constants/literals are C3 (eq call itself is C9-like bool)
+C080	R	640,684	y gets copy of r	"In the 0 arm, copy from the immutable reference in r to y." / "y holds a copy of the immutable reference in r"
+C081	R	190	Reservation *r3 for Some(r3)	"Rust borrows *r3 mutably as the reference enters the new value." both styles
+C082	R	688,964	take result into held	On L149 "held receives the mutable reference returned by take." (hover is on the closing line not L147, mild uncertainty)
+C083	R	15,16	LoanEnd through x for clone	"The immutable reborrow through x ends when clone returns." (C10-like but stated)
+C084	R	54,71	r = q reborrow of *q	"In the Some arm, r receives a mutable reference to *q." both styles
+C085	R	290,288	LoanEnd r.other after loop	L70 "After the loop, the mutable borrow of r.other ends here." (and r.items 288), on the line after the loop
+C086	R	281,404	Reservation acc push_str	"the call needs a mutable reference to acc (requires mut on acc). ... The mutable borrow of acc ends when the method returns."
+C087	R	175,183	Move h into temp tuple	"In the else branch, this moves h into a temporary. The assignment to t uses that value." / "t receives the value moved from h"
+C088	R	252,273	CallResult v.clone moved to arg	"clone borrows v immutably. The clone result for v moves to v in first_nonempty."
+C089	R	56,58	Move t into tuple temp	"This moves t into a temporary. The assignment to s uses that value." / "s receives the value moved from t"
+C090	R	492	LoanEnd *s after see	"When choose is true, the immutable borrow of *s and its immutable reborrow end when see returns."
+C091	R	3027,2873	Reborrow *r53 for push_str	"The immutable borrow of *r53 starts here... ends when p(ush_str returns)" in both styles (text truncated in my view)
+C092	C	63	? residual move	C8: the residual of ? (Break payload moved into the early return) is a compiler-made step of the desugared ?; failure path also C6
+C093	R	3053,730	Move tuple temp into or_alt	"It moves into the Some value for the first field of ta in or_alt." (tuple temp moved to or_alt only implied via this text)
+C094	R	260,298	Reservation *r5 for bump	"this call borrows *r5 mutably. ... The mutable borrow of *r5 ends when bump returns." both styles
+C095	R	898,948	Borrow other mut for swap	"the mutable borrow of other starts here (requires mut on other). The mutable borrow of other ends when swap returns."
+C096	R	697,775	LoanEnd b at match	L30 "On this path, the immutable borrow of b ends here." (also L25/L29 variants; which path edge bb3[0] is uncertain)
+C097	R	322	RuntimeDrop u2	"u2 goes out of scope. Its resource is dropped." both styles
+C098	R	48,50	Move r2 into Some(k2)	"r2 moved ... supplies the value moved from r2 for the Some payload of k2" / "k2 holds the Some variant"
+C099	R	93,116	Borrow *r for field r	"Field r of the return value receives an immutable reference to *r."
+C100	R	149	Copy tail for ?	"This copies the value in tail ... The ? operator receives a copy of tail." / "Copy from tail"
+C101	R	125,138	Move &mut *m into replace	"this call borrows *m mutably. The mutable borrow of *m ends when replace returns."
+C102	R	145	Parameter fallback	On the fn header L6 "fallback receives a value from the caller." (L12 is odd placement of the event; hover is on the signature line)
+C103	R	3035,2551	Reborrow *r7 for push_str	"The immutable borrow of *r7 starts here... When r7.len() > 7 ... ends when push_str returns" both styles
+C104	R	46,55	Move ref s into field r	"Field r of the return value receives an immutable reference to *s." / "Store an immutable reference to *s in field r"
+C105	R	72	Move &b into vec element	"an immutable reference to b supplies element 0 of the new vector"
+C106	R	118,142	ReferenceLastUse s in println	"This is the last direct use of the current reference in s." both styles
+C107	R	865	q7 receives &t7	"q7 receives an immutable reference to t7." / "Store an immutable reference to t7 in q7."
+C108	R	197,201	Move r,s into tuple arm	"For values other than 0, r moved" / "s moves into a temporary for b" (tuple aggregate itself implied; mild uncertainty)
+C109	C	42	? residual move	C8: the residual of ? (Break payload) is a compiler-made part of the desugared ?; early-exit path
+C110	R	203,269	Copy first() payload into x	L34 "In the Some arm, this copies the Some part of first's result to x." / "x now holds the immutable reference copied from the Some payload"
+C111	R	540,469	Assign Some(String::from) to b	"The String in b receives the result of String::from." / "b holds an Option. No destructor for b."
+C112	R	6	RuntimeDrop old s on reassign	"Rust drops the old value in s before replacing it." (Explain; Brief truncated in my view)
+C113	R	111,138	Move f into push arg	"On this path, f's resource has moved" with arrow f>push at L22
+C114	R	71	Move String into vec! element	"On this path, q.items[0] receives the result of String::from."
+C115	R	657	RuntimeDrop old p.h	L87 "p.h now holds a H. Rust drops p.h here." / "p.h dropped." (on the closing line of the assignment)
+C116	R	610,338	Move Guard into tuple temp	"this temporary now holds a tuple with 2 fields. The immutable borrow of the first field of a temporary tuple starts here."; the Guard moving into the tuple is implied (mild uncertainty)
+C117	R	393,392	LoanEnd refs None arm	L63 "In the None arm, the mutable borrow of refs ends here." (Some arm 392 on L62)
+C118	R	260,290	Borrow y mut for written	"The mutable borrow of y starts here (requires mut on y). ... ends when written returns."
+C119	S	242,280	DropSite maybe() temp	Nothing on L35 states the Option<String> temporary of maybe(...) is dropped/partially moved-out at the let-else end; only x receiving the payload is stated (live=True so not C7)
+C120	R	497,734	CallResult keep into g	"g receives the value returned by keep." / "g now owns a closure." (at L153 closing line)
+C121	R	94	x receives moved s/t	"When c is true, x receives the value moved from s. When c is false, x receives the value moved from t."
+C122	R	231,278	Reservation k[1] for push	"push borrows the value behind the indexed element of k mutably until the call returns."
+C123	R	101	ScopeEnd s	"s goes out of scope. Its resource is dropped." both styles
+C124	R	150,147	Move value into values[0]	"value's resource has moved" plus "Rust drops the old element of values before storing the new one" (destination implied by "storing"; mild uncertainty)
+C125	R	2377,2576	LoanEnd s11 for r11	"The immutable borrow of s11 created for r11 ends here on both paths."
+C126	R	27,34,61	CallResult vals.iter	"iter borrows vals immutably." / "The result of iter moves to zip."
+C127	R	10,17	Move &v into Index::index	"For first, index receives an immutable reference to v."
+C128	R	695	LoanEnd m.left in else branch	L125 "In the else branch, the mutable borrow of m.left created for child ends here." (on the arm line; true branch 694 on L124)
+C129	R	63,66,111	Assign loop result to b	L28 "b now owns a String. b receives the result of make." plus L26 note; hover sits on the closing line
+C130	R	1477,1661	Borrow s in else branch	"In the else branch, the immutable borrow of s starts here." both styles
+C131	R	27,36	Move field a into t	"t gets ownership of field a of make_q's result" / "Move from field a of make_q's result to t"
+C132	S	145	Borrow of tuple temp for borrowed()	Only "This temporary now holds a tuple... dropped here"; the &(...) borrow of the temporary and its end when borrowed returns is never stated
+C133	R	206,235	CallResult pop	"pop borrows v mutably ... until the call returns" and "x3 receives ownership of the payload from pop's result"
+C134	S	28,30	Move c into Some temp	L9 only says "c moved. Unusable."; that c moves into the unnamed Some(c) scrutinee (dropped at L12 via 30) is not said at the move (uncertain)
+C135	R	89	s gets item each pass	"On each pass, s now owns a String." both styles
+C136	R	30	Move *b into drop	"Move from *b to drop." and "b drop" arrow
+C137	R	318	Copy input for ?	"this copies the value in input. ... the ? operator receives a copy of input"
+C138	R	35	Move b into n via break value	"this supplies the value moved from b for n before the let finishes" (Explain; Brief truncated in my view)
+C139	R	40,48	Move rows into for loop	"Move from rows to the for loop." / "rows's resource has moved."
+C140	R	2454,2937	Move &mut acc into push_str	"In either arm, the call needs a mutable reference to acc ... ends when the method returns."
+C141	R	41,48	LoanEnd n mutable borrow	"The mutable borrow created for n ends here." (long text truncated in my view)
+C142	R	14,22	Move &mut writable into deref_mut	"Rust borrows *writable mutably to dereference it." / ends when push returns
+C143	R	364	Move q.a out in struct update	"When c is true, move from q.a. This moves q.a out for reuse in the assignment."
+C144	R	62	CallResult format!	"In the Some arm, m receives the result of format!... This prepares the result of format! in a temporary."
+C145	R	299	Deref call on k2	"In the else branch, the immutable borrow of k2 starts here. Rust calls Deref on k2 and gets an immutable reference to str."
+C146	R	211	LoanEnd d in 1 arm	"In the 1 arm, the immutable borrow of d created for q ends here."
+C147	R	45	Copy n into One(n)	"This copies the value in n. This prepares a copy of n in a temporary. The assignment to inside uses that value."
+C148	R	454,455	LoanEnd *s reborrow arms	L56 "In the First arm, the checker stops tracking a possible immutable borrow of *s created for r here." and L57 "On this path ..."
+C149	R	37,69	Borrow s for println	"println! borrows s immutably for formatting. The immutable borrow of s ends when the call in println! returns."
+C150	R	148	Move Some(String::from) arg into in_if_let	"The result of String::from moves into the Some value for p in in_if_let. ... in_if_let receives Some(…)."
+C151	R	153,156	Move i into Some in z	"In the else branch, Rust moves i. If the assignment completes, its value goes to the String in z."
+C152	R	216	LoanEnd x for c	"When (n == 0) is false and n == 1, the immutable borrow of x created for c ends here."
+C153	R	36,27	Closure reborrow of captured b	"Inside the closure, the immutable borrow of the captured b starts here. Rust reborrows the captured b through the temporary immutable reference."
+C154	R	58	Move &mut t into push in closure	"Inside the closure, push borrows the captured t mutably until the call returns."
+C155	R	346	Move Err temp into result_input	"result_input receives Err(…)." both styles
+C156	R	157	Move t.0 into vec element	"move from t.0. ... Element 0 of the return value receives the value moved from t.0."
+C157	R	75	CallResult String::from into wrap	"w receives wrap's return value, with String::from's result moved into d in wrap."
+C158	R	2523	Reborrow r3 for len	"The immutable borrow of *r3 starts here. The immutable reborrow through r3 ends when len returns."
+C159	R	59,102	Assign s + "!" to x	"The replacement String from + moves to x." / "Rust drops the old value in x before replacing it."
+C160	R	53,79	Borrow a in const-true branch	"When the Boolean constant tests true, the immutable borrow of a starts here."
+C161	R	54,28	w gets moved item	"On this path, move from the iterator item to w." / "w now owns a String."
+C162	R	73,111	Closure borrow *r	"The closure borrows *r immutably and is passed to boxed. Inside the closure ... ends"
+C163	R	72,83	LoanEnd x via println a	"the mutable borrow of x ends when the call in println! returns."
+C164	R	544,667	Closure capturing &mut left	"the closure borrows left mutably and is passed to keep ... the mutable borrow of the captured left starts here."
+C165	R	437,460	Reborrow r for read	"The immutable reborrow through r ends when read returns."
+C166	R	194	RuntimeDrop n at return	L34 "When a is false, n's resource is dropped when the function returns." (stated on the line where n moves, not on L35)
+C167	R	317,322	Reservation *wr for take	"This call borrows *wr mutably. The mutable borrow of *wr ends when take returns."
+C168	R	363,394	Reborrow *z for len	"len borrows *z immutably. The immutable borrow of *z ends when len returns."
+C169	R	164	LoanEnd v mut for m	"In the Some arm, the mutable borrow of v used for m ends here."
+C170	R	30	DropSite list no destructor	"This write runs no destructor for list." / "No destructor for list."
+C171	R	43,53	CallerBoundary s after eq	"The immutable reborrow through s ends when eq returns. When the comparison is true, no further direct use of the reference parameter s is needed."
+C172	R	111,117,123	Move k into r by break	"When n == 3, move from k to r." and "k's resource has moved to r"
+C173	R	221	ScopeEnd x i32	"x goes out of scope." / "x leaves scope."
+C174	S	55,74	DropSite maybe() temp	Nothing at L15 says the Option<String> temporary of maybe(...) (payload moved to x) is dropped at the end of let-else; same gap as C119
+C175	R	55,67	Move a into z	"In the Some arm, move from a to z." / "z receives the value moved from a"
+C176	R	16	Copy ? success value of b	"When ? succeeds, b's resource has moved ... this copies the success value" (text truncated in my view; C9 also plausible since usize is Copy)
+C177	R	13	Aggregate Node{next: None}	"Box::new receives Node { … }." and "n now owns a Box." (the None field is part of this value; mild uncertainty)
+C178	R	359	RuntimeDrop p.a[1] subslice	"Rust drops p.a[1] and p.z. *p.q was moved out."
+C179	R	216	RuntimeDrop b	"In the Some arm, b goes out of scope. Its resource is dropped."
+C180	R	605,609	Move &mut s into vec element	"This provides a mutable reference to s for element 0 of the new vector." / "vr[0] receives a mutable reference to s"
+C181	R	361,422	Move Ok payload into value	"In the Ok arm, move from the Ok part of p.answer to value." / "value now holds a String moved from the Ok part of p.answer"
+C182	R	39	Copy a for ?	"This copies the value in a. ... The ? operator receives a copy of a." / "Copy from a."
+C183	R	442,443	LoanEnd a6/b6 mut borrow	"In the Some arm, the mutable borrow of a6 ends when push returns." (and b6)
+C184	R	55,85	Borrow *rv mut for rv[0]	"rv[0] borrows *rv mutably for e." both styles
+C185	C	15	C4 unreachable Some payload	let Some(x) = None::<String> else: Some payload move of a literal None can never run (rustc knows); no marks on the line at all
+C186	R	179,210	Borrow r into panic! message	"Rust borrows r immutably for a reborrow into the panic! message." (also C6 panic-argument handling)
+C187	R	38,47	Move f into FnOnce call	"Move from f to the FnOnce call." / "f's value has moved."
+C188	R	112,132	r = &s assignment	"In the Some arm, the immutable borrow of s starts here." / "r receives an immutable reference to s"
+C189	R	32,51	Activation o for as_mut	"the call needs a mutable reference to o" (text truncated in my view) with 20 "m receives the mutable reference returned by unwrap"
+C190	R	87	Borrow *rv mut for rv[0].push	"Rust borrows *rv mutably for rv[0]. push reborrows rv[0] mutably."
+C191	R	122,124	Move s into tuple temp	"s moves into a temporary for a." / "a receives the value moved from s"
+C192	R	52,107	CallResult index_mut v[2]	"Rust borrows v mutably for v[2]." (in a long list of ends/starts on the line)
+C193	R	212,225	Return reborrow of *s	"The return value receives an immutable reference to *s." and last direct use of the caller's reference
+C194	R	899	Move r2 into Some in construction	"Rust borrows *r2 mutably as the reference enters the new value." both styles
+C195	R	864,1057	Reservation v[0] for push	"Rust borrows v mutably for v[0]. The mutable borrow of v ends when push returns."
+C196	R	220	Move b.0 into drop	"When c is true, move from b.0 to drop."
+C197	R	108	RuntimeDrop generic param	"The value in parameter 1 is dropped here." / "Parameter 1 dropped."
+C198	R	117,143	Move h into Some arg	"this provides the value moved from h for the Some value for _o in take_opt" and "take_opt receives Some(…)"
+C199	R	172,217	Move Some payload to r	"In the Some arm, move from the mutable reference in the Some part of km to r."
+C200	R	270	CallerBoundary b	"When n > 2, no further direct use of the reference parameter b is needed ..." (long text; mild uncertainty on which edge)
+C201	R	112,151	LoanEnd o for ro	"In the Some arm, the immutable borrow of o created for ro ends here."
+C202	R	27,32	Reborrow *y for push	"This call borrows *y mutably. The mutable borrow of *y ends when push returns."
+C203	R	737,686	LoanEnd t at println	"The checker stops tracking a possible immutable borrow of t here." both styles
+C204	R	1059,968	Reborrow *r23 for push_str	"The immutable borrow of *r23 starts here ... ends when push_str returns" (truncated in view)
+C205	R	130,148	Closure capture of self.n	"The closure borrows self.n immutably and is passed to map."
+C206	R	32	h = None arm	"In the else branch, h now holds an Option." both styles
+C207	R	25,29	Borrow x mut for raw ptr	"The mutable borrow of x starts here (requires mut on x). The mutable borrow of x ends here." and p holds a raw pointer
+C208	R	152	b gets String::new via tuple	"Move from the second field of a temporary tuple. b now owns a String. ... In the else branch, b receives the result of String::new."
+C209	R	72,86	Borrow v mut for index_mut	"Rust uses a temporary mutable reference to access v[0]. v[0] borrows v mutably for m."
+C210	R	15,25	Copy element to _n	"Copy from the indexed element of *values to _n." / "_n now holds a copy of the indexed element of *values."
+C211	R	624,911	Reborrow *r into H(r)	"In the else branch, h2.0 receives an immutable reference to *r." / "*r borrowed for h2.0 (immutable)"
+C212	R	276,279	Move h into drop	"When c is true, move from h to drop." / "h's resource has moved into drop."
+C213	R	50,139	Borrow temp String::from	"The immutable borrow of String::from's result starts here." / "t.0 receives an immutable reference to String::from's result."
+C214	R	2479,2962	Reservation acc for push_str	"In either arm, the call needs a mutable reference to acc ... ends when the method returns."
+C215	R	372,376	Borrow d mut for keepd	"The mutable borrow of d starts here (requires mut on d). The mutable borrow of d ends when keepd returns."
+C216	R	141,139	Return &self.s	"When other.len() > 1, the immutable borrow of self.s starts here. Rust reborrows self.s ... Deref on self.s" (return value receiving it implied)
+C217	R	456,667	Move String::from into P{name}	"On each pass, p.name receives the value returned by String::from."
+C218	R	540,736	s gets Some payload	"s now holds a String moved from the String in pair.0." / "move from the String in pair.0 to s"
+C219	R	14,22	CallResult Index v[1]	"Rust borrows v immutably for v[1]." (in the long call text)
+C220	R	204,206,230	Borrow a for first H field	"In the else branch, the immutable borrow of a starts here." (230 says it twice for both fields)
+C221	S	166,241	Move raw ptr &values[0] into ptr::eq	Marks say only "Rust borrows values immutably for values[0]" and first's last use; the coercion of &values[0] to *const and its handing to ptr::eq is never stated (raw ptr so not C9)
+C222	R	581,532	LoanEnd s2 at println	"The checker stops tracking a possible immutable borrow of s2 here." both styles
+C223	R	5	Copy ? success value	"When ? succeeds, this copies the success value from ?." both styles
+C224	C	20	C3 byte string literal	b"x" is a literal coerced to &[u8]; borrows/copies of constants and literals
+C225	R	225	LoanEnd s on ? failure	"When c is true and ? fails, the immutable borrow of s created for r ends here. s goes out of scope."
+C226	R	14	Reborrow captured s for len	"Inside the closure, len borrows the captured s immutably. ... ends when len returns."
+C227	R	42,45	Reborrow *y for two	"Rust takes an immutable reference to *y and makes an immutable reborrow for the conversion. d in two receives an immutable reborrow"
+C228	R	311,307,314	Tuple temp of moves	"c moves into a temporary for a." / "d now holds a Token" (token("new d") result into d at 314)
+C229	R	526	Aggregate Pair arg	"refill_field receives Pair { … } as argument 2." (hover on L104 where the call starts; the token() results moving into fields is implied; mild uncertainty)
+C230	R	366,467	Borrow a for wrap	"x in wrap receives an immutable reborrow of &a."
+C231	R	34,31	DropSite tuple temp	"Rust skips field name of this temporary and drops the remaining initialized fields" / "In the None arm, Rust drops the initialized fields of this temporary separately."
+C232	R	107,151	Activation *p for add	"The call needs a mutable reference to *p." (long text, truncated in view)
+C233	C	161	? residual copy	Copy _21/1.0 is the Break residual of ? (C8: residual of a ?); success value copy is a different field
+C234	R	427,360	Reborrow *r9 for push_str	"The immutable borrow of *r9 starts here ... ends when push_str returns"
+C235	S	55,23	Borrow temp array for len	Marks say a/b move into the temporary array and the temporary "dropped here"; that len() borrows the unnamed array (the receiver autoref, loan 0) and where it ends is never said
+C236	R	839,845	Borrow store mut for apply	"The mutable borrow of store starts here (requires mut on store). The mutable borrow of store ends when apply returns."
+C237	R	616,707	Tuple moved into Some payload	"the second field of the Some payload of the return value receives the success value from ?" and reborrow *r start (truncated view)
+C238	R	133,190	LoanEnd *ra at take	On L16 "The checker stops tracking a possible mutable borrow of *ra here." (start 135 on L15)
+C239	R	50	Reborrow in closure returning r	"Inside the closure, the mutable borrow of the value behind the captured r starts here."
+C240	R	544,667	Closure borrow left	"the closure borrows left mutably and is passed to keep ... the mutable borrow of the captured left starts here."
+C241	R	15,25	Reservation s push	"push borrows s mutably until the call returns." both styles
+C242	S	181	Move inputs tuple	L14 says only "inputs's value has moved"; where it moved to (the returned value/field) is not stated (uncertain)
+C243	R	328	Borrow vf mut for keepv	"The mutable borrow of vf starts here (requires mut on vf). The mutable borrow of vf ends when keepv returns."
+C244	R	29	Borrow self.name for return	"The immutable borrow of self.name starts here. Rust reborrows self.name through the temporary immutable reference."
+C245	R	154	DropSite arr no destructor	"No destructor runs for arr here. arr goes out of scope." / "No drop of arr."
+C246	R	91	y = None	"On each pass, y now holds an Option." both styles
+C247	R	65,87	Borrow x for x[0]	"Rust borrows x immutably for x[0]." (with end of the borrow)
+C248	R	89,159	LoanEnd e mut	L40 "The mutable borrow of e ends here." (next line after the let)
+C249	R	474	LoanEnd *r in None arm	"In the None arm, the mutable borrow of *r created for child ends here." both styles
+C250	C	203,234	? residual copy	C8: Copy _3/1.0 is the Break residual of ? (success value copy is the other field and is stated)
+C251	R	127,241	Move String::new into p.b	"When c is true, the value returned by String::new moves to p.b." / "p.b receives the result of String::new."
+C252	R	12	Borrow *r for ref d	"d receives an immutable reference to *r." / "*r borrowed for d (immutable)."
+C253	R	350	Some(&a or &b) into h	"the Some payload of h receives an immutable reference to a" (else b)
+C254	R	91,94	Move x into a via tuple	"x moves into a temporary for a." / "a receives the value moved from x."
+C255	R	271,303	Move all into drop	"When c is true, move from all to drop." / "all's resource has moved into drop."
+C256	R	406,310	CallResult v.last	"On this path, last borrows v immutably." / "y receives a copy of the payload from last's result"
+C257	R	136,142	Activation out for writeln	"This call borrows out mutably (requires mut on out). The mutable borrow of out ends when the call returns."
+C258	R	10,15	Activation s for truncate	"The call needs a mutable reference to s ... truncate borrows s mutably. The mutable borrow of s ends when truncate returns."
+C259	R	52,68	Move p2.b into b	"move from p2.b to b." / "b now holds a String moved from p2.b."
+C260	R	39,34	Move c into Some temp	"This moves c into a temporary. The assignment to x uses that value." / "x receives the value moved from c."
+C261	S	4,5	Write constant 5 to last element's n	L10 marks only last_mut/unwrap borrows and "result of last_mut moves to unwrap"; the write n = 5 into the element is not stated on L10 (L9 text "v[0].n now holds the assigned value" is on the wrong line); C3 keeps what the variable then holds required
+C262	R	147	Move v in closure drop(v)	"Inside the closure, move from the captured v."
+C263	R	668	Move &mut saved into push	"The call needs a mutable reference to saved ... The mutable borrow of saved ends when push returns."
+C264	R	1055,821	Reborrow *r2 for push_str	"The immutable borrow of *r2 starts here ... ends when push_str returns" (truncated view)
+C265	C	79	? residual copy	C8: Copy _26/1.0 is the Break residual of ? (success copy 141 is the other field)
+C266	R	932,356	LoanEnd x at *r += 1	"The checker stops tracking a possible mutable borrow of x here." both styles
+C267	R	121,39	Move r.a into x	"move from r.a. r.a moves into a temporary for x." / "x receives the value moved from r.a"
+C268	R	345,321	Move P temp into p	"Moving the whole value carries the result of String::from into p.name" / "p now holds a P"
+C269	R	2995,2670	Reborrow *r24 for push_str	"The immutable borrow of *r24 starts here ... ends when push_str returns" (truncated view)
+C270	R	165,230	Move r6 into Box::new	"Move from the mutable reference in r6 to Box::new." / "r6 moved into Box::new."
+C271	R	169,228	Move payload from tuple temp to w	"In the Some arm, move from the String in the first field of a temporary tuple to w."
+C272	R	2933,2935	Move Pair temp into ti	"Moving the whole value carries the result of String::new into ti.a" (and ti.b)
+C273	R	8,6	s from Ok/Err part of r	"In the Err arm, s receives the value moved from the Err part of r. In the Ok arm, s receives the value moved from the Ok part"
+C274	R	74,37	x gets first field of split_at_mut result	"Move from the first field of split_at_mut's result to x." both styles
+C275	R	256	LoanEnd p.0[..].0	"The immutable borrow of p.0[…].0 ends here." both styles
+C276	R	71	Move Err(()) arg into both	"both receives Err(…) as argument 2."
+C277	R	45	Borrow t mut for w2	"When t.len() > 0, w2 receives a mutable reference to t (requires mut on t)."
+C278	R	130	Copy o for ?	"This copies the value in o. ... The ? operator receives a copy of o."
+C279	R	231,228	Borrow temp String::from in Some	"When c is true, the immutable borrow of String::from's result starts here." / "the Some payload of t receives an immutable reference to String::from's result"
+C280	R	127,114	CallResult as_mut	"as_mut borrows x mutably" and "a receives ownership of the payload from as_mut's result"
+C281	S	63,86	Mutable borrow of Chars temp for next	Marks say chars borrows u and "The immutable borrow of u ends when next returns"; the two-phase &mut of the unnamed Chars iterator temporary passed to next is never stated
+C282	R	2656,2993	Reborrow *r22 for push_str	"The immutable borrow of *r22 starts here ... ends when push_str returns" (truncated view)
+C283	R	225	Borrow va mut for keep	"The mutable borrow of va starts here (requires mut on va). The mutable borrow of va ends when keep returns."
+C284	R	9,12	LoanEnd v mut for slice	L7 "The mutable borrow of v ends here." (on the next line)
+C285	R	153,158	Move element into array temp	"Rust moves element. If the assignment completes, its value goes to value.0[0]." and "This temporary now holds an array with 1 element."
+C286	S	44,65	LoanEnd on IterMut temp for find	Only "iter_mut borrows *v mutably"; the mutable borrow of the unnamed IterMut temporary for find (two-phase reservation, ended when find returns) is never stated
+C287	R	112,115	Move t.0 payload into x	"In the Some arm, move from the String in t.0 to x." / "the value moved from the String in t.0 supplies x"
+C288	R	430,379	LoanEnd a3 at println	"The checker stops tracking a possible immutable borrow of a3 here." both styles
+C289	R	135,327	CallResult longest into h.r	"h.r gets an immutable reference by reborrowing longest's result."
+C290	R	59,61	Move s into x via tuple	"s moves into a temporary for x." / "x receives the value moved from s."
+C291	R	70,84	Borrow v mut for M::new	"The mutable borrow of v starts here (requires mut on v)." both styles
+C292	R	70,98	Move it into for loop	"Move from it to the for loop." / "it's resource has moved."
+C293	R	524,887	Move String::from into q.name	"q.name receives the value returned by String::from." / "Moving the whole value carries the result of String::from into q.name."
+C294	R	92,116	Move v into for loop	"Move from v to the for loop." / "v's resource has moved."
+C295	R	793,1036	Reservation acc push_str	"In either arm, the call needs a mutable reference to acc ... ends when the method returns."
+C296	R	482	q gets ? success value	"When ? succeeds, q now holds a copy from the success payload of ?." (long text)
+C297	C	66	C9 unnamed copy of i32	Assignment _11 is a step between unnamed places on an i32 (no drop glue, no refs); k's value is stated on L28
+C298	R	250,271	CallResult v.clone into arg	"clone borrows v immutably. The clone result for v moves to v in first_len."
+C299	R	2469,2952	LoanEnd acc mut at push_str	"The mutable borrow of acc ends when the method returns." both styles
+C300	R	321,338	Borrow right mut for swap	"On this path, the mutable borrow of right starts here ... ends when swap returns."
+C301	R	186	Copy unit ? success	"When ? succeeds, this copies the success value from ?." both styles (also C9: value is ())
+C302	R	563,616	CallResult deref_mut for last_mut	"last_mut borrows v mutably." (DerefMut step itself not named but is a hidden receiver step)
+C303	R	120	Token into tuple temp and last	"last now holds a Trace. Move from the third field of a temporary tuple."
+C304	S	16,31	DerefMut on guard temporary	*m.write().unwrap() += 1: only "temporary receives unwrap's result" and "dropped here"; the mutable deref (DerefMut call borrowing the guard temp) that the student wrote with * is never stated
+C305	R	26,22	Borrow a mut into vec element	"Rust reborrows a mutably for element 0 of the new vector."
+C306	R	165,279	LoanEnd t for h.r	"The immutable borrow of t for h.r ends here." both styles
+C307	S	290,211	Raw pointer coercion of first for ptr::eq	Marks say "last direct use of the current reference in first" and the borrow of values; the cast of first to *const and its being passed to ptr::eq is not stated (raw_ptr_coercion is not carved out; raw ptr so not C9)
+C308	R	160,55	Reborrow *e into q.1	"q.1 receives a mutable reference to *e." / "Store a mutable reference to *e in q.1."
+C309	R	99,115	Reborrow *fallback into Ok payload	"the Ok payload of the return value receives an immutable reference to *fallback."
+C310	R	46,75	Copy y into grid element	"Copy from y to the indexed element of the indexed element of grid."
+C311	R	298,319	Borrow v for v[..]	"Rust borrows v immutably for v[..]."
+C312	R	398,449	Reborrow *r for read	"read reborrows *r immutably. The immutable reborrow through r ends when read returns."
+C313	C	37	C9 Ok(()) payload	Ok(()) : the () payload moves between unnamed places (C9); what the return value holds is stated elsewhere
+C314	R	201	Move s into tuple temp	"This moves s into a temporary. The assignment to b uses that value." / "s moves into a temporary for b."
+C315	C	55	C8 for-loop iterator drop	Hidden iterator of the for loop dropped at break; C8 (iterator of a for). Nothing about leftover buffer is said
+C316	R	68	Closure captures q.nick	"The closure in g captures an immutable reference to q.nick."
+C317	R	166,168	Reservation h.r for push	"push borrows *h.r mutably. The mutable borrow of *h.r ends when push returns."
+C318	R	133,138	ReferenceLastUse r in println	"this is the last direct use of the reference in r. The immutable borrow of r ends when the call in println! returns."
+C319	R	2490,2973	LoanEnd acc at push_str	"The mutable borrow of acc ends when the method returns." (in "either arm" text)
+C320	R	527	LoanEnd other at if d	"When c is true and d is true, the mutable borrow of other created for r ends here."
+C321	R	133	Move ? success payload to s4	"When ? succeeds, s4 now holds the value moved from the success payload of ?."
+C322	R	9	RuntimeDrop param _	"The value in parameter 1 is dropped here." / "Parameter 1 dropped."
+C323	R	108,111	Reborrow *r into rr	"the mutable borrow of *r starts here" / "rr receives a mutable reference to *r"
+C324	R	340,358	LoanEnd v at slice pattern	"On this path, the immutable borrow of v ends here. ... ends with the reference stored in x31 unused."
+C325	R	82,164	x gets r.pair[0]	"x now holds a String moved from r.pair[0]." / "Move from r.pair[0] to x."
+C326	R	264,255	LoanEnd v at if test	"On each pass where v.len() > 1, the immutable borrow of v ends here." and len-return text
+C327	R	90,92	Move e into r via tuple	"e moves into a temporary for r." / "r receives the value moved from e."
+C328	R	153,169	Reborrow *m for push_x	"this call borrows *m mutably. The mutable borrow of *m ends when push_x returns."
+C329	R	246,313,314	LoanEnd a at match	L46 "In the Some arm, the checker stops tracking a possible immutable borrow of a here." and L47 None arm
+C330	R	74,77	ReferenceLastUse e for push	"push borrows *e mutably until the call returns. This is the last direct use of the current reference in e."
+C331	R	210	ScopeEnd s	"s goes out of scope. Its resource is dropped." both styles
+C332	R	305,361	Borrow arr for match &arr	"The immutable borrow of arr starts here." / "arr borrowed (immutable)."
+C333	R	37,61	Move f into FnOnce call	"Move from f to the FnOnce call." / "f's value has moved."
+C334	R	417,604	Reborrow *x into Some payload	"The first field of the Some payload of the return value receives an immutable reference to *x."
+C335	R	202,206	Move p.a into new Pair	"move from p.a. This moves p.a out for reuse in the assignment." / "Moving the whole value carries ... into p.b"
+C336	R	337	ReferentWrite xs[0] = 2	"this assignment writes a new value to the indexed element of *xs." / "the indexed element of *xs is written here."
+C337	R	198,202	Move m1 in swap assignment	"m1's reference moves. m2 now points to the same value" / "m2's reference moves"
+C338	R	749,930	LoanEnd s18 at if test	"The immutable borrow of s18 created for r18 ends here on both paths."
+C339	R	21,45	Move s into f call	"s's resource has moved" and "w receives the value returned by f" (move into f's argument implied)
+C340	R	143,166	Return reborrow *s	"The return value receives an immutable reference to *s."
+C341	R	414,304	Reborrow *r1 for push_str	"The immutable borrow of *r1 starts here ... ends when push_str returns"
+C342	R	48,52	ReferentWrite v[0] = c	"Rust drops the old element of v before storing the new one." / "c's resource has moved."
+C343	S	183	Move p into tuple temp	Only "p's value has moved. You can't use p."; unlike s ("moves s into a temporary"), where p goes (the unnamed tuple temporary, whose second field is dropped later) is not said
+C344	R	110	Some(&a) into maybe	"the Some payload of maybe receives an immutable reference to a"
+C345	R	134,136	Closure aggregate moves p.name	"Move from p.name to the closure passed to spawn, which requires a 'static closure."
+C346	R	148,249	Move f into s	"On each pass where c is true, move from f to s." / "s receives the value moved from f"
+C347	R	182,164	GuardView n	"the guard's immutable borrow of the Some part of o for n prevents reassignment." (match-guard restriction stated)
+C348	R	3002,2712	Reborrow *r30 for push_str	"The immutable borrow of *r30 starts here ... ends when push_str returns"
+C349	R	52,26	t gets second tuple String	"t now owns a String. t receives the value from the String in q." / "move from the String in the second field of a temporary tuple to t"
+C350	R	45	Move *b into take	"When c is true, move from *b to s in take."
+C351	R	243	Move String::from into tail	"The result of String::from moves to a in tail."
+C352	R	516	ScopeEnd n	"n goes out of scope." / "n leaves scope."
+C353	R	571	LoanEnd x in else branch	L32 "In the else branch, the mutable borrow of x created for r ends here." (on the arm line, not the if line)
+C354	R	185,270	Reservation k[1] for push	"push borrows the value behind the indexed element of k mutably until the call returns."
+C355	R	106,122	Copy i for words[i]	"On each pass, words[i] uses a copy of i." both styles
+C356	R	39,68	Reborrow *c into field a	"field a of the return value receives an immutable reference to *c."
+C357	R	43,32	LoanEnd b at println	"The checker stops tracking a possible immutable borrow of b here." both styles
+C358	R	30,43	Return reborrow of deref result	"This function returns an immutable reference by reborrowing the result of dereferencing *s."
+C359	R	796,1039	Reservation acc push_str	"In either arm, the call needs a mutable reference to acc ... ends when the method returns."
+C360	R	31	Closure body borrow of captured s	"Inside the closure, len borrows the captured s immutably ... ends when len returns."
+C361	R	266,409	LoanEnd x for arr[1]	"The immutable borrow of x for arr[1] ends when read returns."
+C362	R	96,101	Move h into drop	"When c is true, move from h to drop." / "h's resource has moved into drop."
+C363	R	45	Move it2 into for loop	"it2's value has moved. You can't use it2." (the for loop as destination not named; mild uncertainty)
+C364	C	0	C3 const initializer	const EMPTY: Vec<i32> = Vec::new() is a constant item body (const evaluation, no student variable); no hover on that line
+C365	R	112	ScopeEnd f	"f goes out of scope. Its resource is dropped."
+C366	R	44	LoanEnd String::from temp	"The immutable borrow of String::from's result ends when len returns." / "When flag is true, Rust drops this temporary here."
+C367	R	385	Copy o for range	"This copies the value in o." / "Copy from o."
+C368	R	29	RuntimeDrop **b on overwrite	"Rust drops **b here." / "**b dropped."
+C369	R	315	LoanEnd a for m at if n > 3	"On this path, the mutable borrow of a created for m ends here."
+C370	R	725	Copy t then reborrow	"In the else branch, this copies the immutable reference in t. This is the last direct use of the current reference in t."
+C371	R	110,126	Reservation *wr for take	"This call borrows *wr mutably. The mutable borrow of *wr ends when take returns."
+C372	R	111	LoanEnd e after loop	L25 "On this path, the immutable borrow of e ends here." (also L16 for another loop; the end is on a later line than the for)
+C373	R	169,168	Construct Ok(Report) return	L25/L26 "move from self.title to field title of the Ok payload of the return value" (hovers on the field lines, not L24)
+C374	R	129,128	CallResult last_mut	"last_mut borrows self.items mutably." and "x receives ownership of the payload from last_mut's result"
+C375	R	54	RuntimeDrop q	"On this path, q goes out of scope." (text does not say "resource dropped"; mild uncertainty)
+C376	R	86	Slice pattern borrow into x3	"x3 now holds an immutable reference ... This stores an immutable reference to v[..][0] in x3."
+C377	R	105	Borrow v mut for v[0]=	"Rust borrows v mutably for v[0]." / "Mutable borrow of v for v[0]."
+C378	R	209,253	Move s into t via break	"When c is true and d is true, move from s to t." / "s's resource has moved to t."
+C379	R	291,443	Reborrow *r for read	"The immutable reborrow through r ends when read returns."
+C380	R	243	LoanEnd s7 when go false	L59 "When go is false, the mutable borrow of s7 created for r7 ends here." (on the else line)
+C381	R	59,77	LoanEnd o	"When matching None then Some, the mutable borrow of o ends here."
+C382	R	65,78	CallResult deref_mut last_mut	"last_mut borrows v mutably. The mutable borrow of v ends when push_str returns."
+C383	R	120	ReferentWrite *slot	"this assignment writes a new value to *slot ... Some payload of (*slot) receives ..."
+C384	R	414,304	Reborrow *r1 for push_str	"The immutable borrow of *r1 starts here ... ends when push_str returns"
+C385	R	42,50	Move r into r2	"Move from the mutable reference in r to r2." / "r's value has moved to r2."
+C386	R	20	Move from_utf8_lossy result into tuple	"This moves String::from_utf8_lossy's result to the second field of a temporary."
+C387	R	30	y gets 1 via tuple temp	"y now holds an i32." (the literal is C3; the temp tuple copy is unnamed)
+C388	R	117,133	Borrow s4 mut for downgrade	"the mutable borrow of s4 starts here (requires mut on s4). The mutable borrow of s4 ends here."
+C389	R	122,125	Borrow self.label for s	"The immutable borrow of self.label starts here." / "s receives an immutable reference to the String in the target of a temporary reference"
+C390	R	94	Move s/t into x	"When c is true, x receives the value moved from s. When c is false, x receives the value moved from t."
+C391	R	197,249	Aggregate (n.trim(), 1) return	"The first field of the return value gets an immutable reference by reborrowing trim's result." and constant into second field
+C392	R	317,360	ReferenceBranch r at "a" arm	"When the comparison is false, there are no more direct uses of the current reference in r."
+C393	R	6,8	CallResult Index v[0]	"Rust borrows v immutably for v[0]."
+C394	R	605,639	Reservation *wr for take	"This call borrows *wr mutably. The mutable borrow of *wr ends when take returns."
+C395	R	45	Closure body borrow of captured r	"Inside the closure, len borrows the value behind the captured r immutably ... ends when len returns."
+C396	S	145	Strings moved into tuple temp	Only "This temporary now holds a tuple with 2 fields. Rust drops this temporary here."; the two unnamed String::from results moving into its fields are not stated (mild uncertainty: the aggregate construction is described)
+C397	R	118,129	Closure capture of &mut x	"The closure borrows x mutably and is passed to keep. ... the mutable borrow of the captured x starts here."
+C398	R	2486,2969	Activation acc push_str	"In either arm, the call needs a mutable reference to acc ... ends when the method returns."
+C399	R	691	ScopeEnd r	"In the else branch, r goes out of scope." both styles
+C400	R	34,68	Borrow n for println	"println! borrows n immutably for formatting. The immutable borrow of n ends when the call in println! returns."
+X001	R	36	LoanEnd RefMut guard temp	"Rust borrows this guard mutably. That borrow ends when push returns."
+X002	S	14,23	DropSite make_opt_box() temp	Marks say b receives the Some payload and b is dropped later; that the Option<Box> temporary (None arm: dropped whole; Some arm: payload moved out) is dropped at the end of the let-else is not stated
+X003	R	12	Borrow tuple field of temp	"r receives an immutable reference to the first field of a temporary tuple." (both styles)
+X004	R	74	String::from into Branch key	"The result of String::from moves into field key of Box::new's argument."
+X005	R	46	String::from args into swap_owned	"The result of String::from moves to a in swap_owned. ... to b in swap_owned."
+X006	R	7,13	CallerBoundary v after is_empty	"The immutable borrow of *v ends when is_empty returns. On this path, no further direct use of the reference parameter v is needed."
+X007	R	33,53	g = Guard(99)	"g now holds a Guard." / "g.0 receives a constant."
+X008	R	13,22	Reservation *v for push	"The call needs a mutable reference to *v. len borrows *v immutably... When ? takes the early exit, the mutable borrow of *v ends here."
+X009	R	22	g = Guard(1) with ok	"When ok is true, g now holds a Guard." both styles
+X010	R	16	Return Pair{Guard,Guard}	"The first field of field a of the return value receives a constant. The first field of field b ..." (describes the effect on the return value; Guard wrappers themselves not named, mild uncertainty)
+X011	R	138	DropSite tree with drop flags	"Rust checks which parts of tree still need dropping. Rust drops tag in the Split variant of tree here if tree is Split." (long text)
+X012	R	9,13	Closure captures *r	"The closure in get_len captures an immutable reference to *r." and closure body borrow text
+X013	R	74,101	CallResult Box::new in field lhs	"The result of Box::new supplies field lhs of the Bin payload of e." / "Box::new returns a temporary Box."
+X014	R	12	Move take_a() result into tuple temp	"This moves take_a's result to the first field of a temporary."
+X015	R	10	ScopeEnd s	"On this path, s goes out of scope. Its resource is dropped."
+X016	R	9,19	Move arr[0] into a	"This moves arr[0] into a temporary. The assignment to a uses that value." / "Rust drops the old value in a before replacing it."
+X017	S	121	None element into vec! array	Only "The result of vec! moves to items in sum_valid"; that the vec![None, Some(..)] elements (the Option<String> None, which has drop glue) are placed into the vector is not stated
+X018	R	64	Move String::from into B(..)	"The result of String::from moves into the second field of B(…) in the Wrap value for o in unwrap_text."
+X019	R	141,170	Move b into chosen	"In the else branch, move from b to chosen." / "chosen receives the value moved from b"
+X020	R	15,17	Move ob? success value into tuple temp	"the value extracted by ? moves, leaving its old location empty" and "(temporary) ... drops this temporary"
+X021	R	99,76,77	CallResult Box::new(rhs)	"move from rhs to Box::new." and "the result of Box::new moves to outer in eval_top"
+X022	R	20	Copy res for ?	"This copies the value in res. When ? succeeds, this copies the success value from ?."
+X023	S	11,13	Key(String::from(..)) temp in assert_eq	Only "Rust drops this temporary here." and "Copy from expected to String::from"; the construction of the student-written Key(...) temporaries (Key has a Drop impl) with String::from's result moved into the field is never stated
+X024	R	19,23	Reservation p.a push	"push borrows p.a mutably (requires mut on p) until the call returns."
+X025	R	31,32	p.a = Guard(10) reinit	"p.a now holds a Guard. This write runs no destructor for p.a." / "Store a constant in p.a.0."
+X026	R	87,104	LoanEnd guard borrow of Sym part	"the guard's immutable borrow of the Sym part of expr for s prevents reassignment. On this path, the immutable borrow of the Sym part of expr ends here."
+X027	R	99,120	Box::new(Box::new(Token::Ident(..)))	"b receives Box::new's return value, with another Box::new result moved into Box::new." and "The new String moves into Ident(…), which is passed to Box::new."
+X028	R	55	RuntimeDrop local	"When ? succeeds, local goes out of scope. Its resource is dropped."
+X029	R	22,21	Move &mut self.b into tuple	"The second field of the return value receives a mutable reference to self.b."
+X030	R	14,23	Borrow *nums mut for index_mut	"Rust borrows *nums mutably f(or nums[i])..." (text truncated in my view)
+X031	R	119,139	v copies Lit payload	"When matching Pair then Lit, copy from the Lit part of *lhs to v." / "v receives a copy of the Lit part of *lhs"
+X032	R	58	Copy pos for v[pos]	"In the Some arm, v[pos] uses a copy of pos."
+X033	R	45,48	Borrow p.b for push_str arg	"The immutable borrow of p.b and its immutable reborrow end when push_str returns."
+X034	R	68,82	n copies second field	"In the Ready arm, copy from the second field of Ready(…) in conn to n."
+X035	R	32,39	LoanEnd tag in format!	"On this path, the immutable borrow of tag ends when the call in format! returns."
+X036	R	44	String::from into Pair field of arg	"The result of String::from moves into field a of base in maybe_fork."
+X037	R	34	String::from result into swap_a	"The result of String::from moves to fresh in swap_a."
+X038	R	25	ScopeEnd key ref	"On this path, key goes out of scope." both styles
+X039	R	109,115	Borrow s mut for inspect_or_edit	"The mutable borrow of s starts here (requires mut on s). ... ends when inspect_or_edit returns."
+X040	R	14	LoanEnd first field of temp tuple	"The immutable borrow of the first field of a temporary tuple created for r ends here."
+X041	R	70	String::from into Branch key	"The result of String::from moves into field key of Box::new's argument."
+X042	R	55,47	RuntimeDrop node.val	"the value in node.val is dropped here." / "Rust runs the Box destructor for node here."
+X043	R	15,26	Swap move a/b	"This moves a into a temporary. The assignment to b uses that value." / "b receives ..." (text truncated in my view)
+X044	R	58,73	Move Some part to inner	"move from the Some part of *outer to inner." / "inner now holds a value moved from the Some part of *outer."
+X045	R	84	Reborrow s for is_empty in guard	"the guard borrows s immutably. You can't reassign s during the guard. ... the immutable borrow of s ends when is_empty returns."
+X046	R	12	Borrow Ref guard temp for is_empty	"borrow returns a temporary Ref guard. Rust borrows this guard immutably. That borrow ends when is_empty returns."
+X047	S	36,25	CallResult use_twice discarded	`let _ = use_twice(sw)`: only the copy of sw into w and "The immutable borrow of s ends here" are stated; the returned tuple of SharedWrap (holds references, so not C9) and its immediate discard are never said
+X048	R	41	String::from into score arg	"The result of String::from moves into the second field of pair in score."
+X049	R	79	CallResult borrow_mut guard	"borrow_mut returns a temporary RefMut guard. Rust borrows this guard mutably. That borrow ends when push returns."
+X050	C	14	? residual copy	C8: Copy _4/1.0 is the Break residual of ? (success payload move is the separate Move _4/0.0, stated at 23)
+X051	R	61	String::from args into pick_or_default	"The result of String::from moves to x in pick_or_default. ... to fallback in pick_or_default."
+X052	R	96	LoanEnd RefMut guard temp	"Rust borrows this guard mutably. That borrow ends after the write."
+X053	R	25,16	Move tup into tuple temp	"tup's resource has moved." and "This temporary now holds a tuple with 2 fields." (the move destination is implied; mild uncertainty)
+X054	R	14	Static ref into Label.text	"Field text of the return value receives an immutable reference to *DEFAULT_NAME." (C3 would also cover a const)
+X055	R	16	RuntimeDrop param ob	"Parameter ob goes out of scope when the function returns." (does not say what is dropped; mild uncertainty)
+X056	R	95	audit gets second field of advance result	"This assignment moves the second field of the result of advance to audit."
+X057	R	154,156	Borrow RefMut guard for push	"borrow_mut returns a temporary RefMut guard. Rust borrows this guard mutably. That borrow ends when push returns."
+X058	R	46	Copy payload into x	"In the Some arm, x receives a copy of the payload from as_ref's result."
+X059	R	18,45	Move taken into Some	"The value for the String in old comes from moving taken."
+X060	R	5	Move Record into run	"run receives Record { … }."
+X061	R	8	Guard shared borrow of pair.0 for a	"the guard's immutable borrow of the Some part of pair.0 for a prevents reassignment" and "the immutable borrow ... ends here"
+X062	C	2	const item body	C3: const INIT initializer (Flag(1), true) built at compile time
+X063	C	3	const item body	C3: const initializer aggregate; only "receives a constant" is shown (uncertain; could be S if this is not a const body)
+X064	R	15	LoanEnd of arr element borrow	"The mutable borrow of arr ends when edit_first returns." (second's element loan end not separately worded; mild uncertainty)
+X065	R	2,5	Move String::from into select_move arg	"The result of String::from moves to b in select_move."
+X066	R	4	Borrow first into cur.slice	"The immutable borrow of first starts here." and "first is borrowed immutably through cur."
+X067	R	20	Write through captured ref in closure	"the FnMut closure writes to p.a through its captured mutable reference."
+X068	C	37	Copy a into tuple temp	C2: "This copies the value in a." Option<usize> is Copy
+X069	R	11,12	Move tuple field into t	"move from the first field of the second field of a temporary tuple to t."
+X070	R	63	Shared borrow p.b for push_str	"Rust takes an immutable reference to p.b and makes an immutable reborrow ... The immutable borrow of p.b ... end when push_str returns."
+X071	C	48	DropSite of take result at fn end	C7: live=True runtime=none; Some arm moved the Box out (b goes out of scope), None arm has nothing to drop
+X072	R	11	Move inner Box into outer Box::new	"move another Box::new result to Box::new."
+X073	C	7	Copy &String arg to len in closure	C2: copy of a shared reference as call argument; text also says "len borrows the captured s immutably ... ends when len returns" (R plausible)
+X074	R	41,42,43	RuntimeDrop rows elements	"Rust checks a drop flag before dropping rows[1].1."
+X075	R	11,12	Move inner Box into outer Box::new	"bb receives Box::new's return value, with another Box::new result moved into Box::new."
+X076	R	8	Move tuple into tweak	"The result of String::from moves into the first field of tup in tweak."
+X077	R	17,19	Mut borrow of v for frame_slice	"The mutable borrow of v ends when frame_slice returns. Rust reborrows &mut v mutably for the conversion."
+X078	R	0	Closure moves p.a to return value	"Inside the closure, move from the captured p.a to the return value."
+X079	R	3	Move Num(1) into Box::new	"Box::new receives Num(…)."
+X080	R	14	Mutable borrow of s for set_any	"The mutable borrow of s starts here ... ends when set_any returns."
+X081	R	35,37	Guard view of req.0 for code	"the guard's immutable borrow of req.0 for code prevents reassignment" and "the immutable borrow of req.0 ends here"
+X082	R	86	CallerBoundary a in let-chain	"When both tests match Some, no further direct use of the reference parameter a is needed." (mild uncertainty; could be C8)
+X083	R	7	Nil into mem::replace arg	"replace receives Nil as argument 2."
+X084	R	98	LoanEnd of Rc::new temp borrow	"The immutable borrow of Rc::new's result ends when len returns."
+X085	R	5	Move Some(String) into check_match	"The new String moves into Some(…), which is passed to check_match."
+X086	R	58	a receives success value of ?	"a receives the success value from ?."
+X087	R	9,0,10	Move &mut m reborrow into concrete	"This call borrows *m mutably. The mutable borrow of *m ends when concrete returns."
+X088	R	5	Move Wrap into read_copy	"read_copy receives Wrap { … }."
+X089	R	75	Write nums[i] +=	"This assignment changes an element of *nums."
+X090	R	13	Mut borrow bb.a into ra	"ra receives a mutable reference to bb.a."
+X091	R	14	Move array into head_move	"The result of String::from moves into element 0 of arr in head_move."
+X092	R	7,8,9,14	Moves of elements into array temp	elements named as "element 0/1/2 of arr in head_move" (array temp destination not separately named; same wording as X091)
+X093	R	9,10	Move Some temps into tuple	"The result of String::from moves into the Some value for the first field of pair in select."
+X094	R	13	Move ? success payload into tuple temp	"When ? succeeds, the value extracted by ? moves, leaving its old location empty."
+X095	R	20,21	Some(label) into out	"The String in out receives the value moved from label."
+X096	R	6	Move String::from tuple temp into p.a/p.b	"p.a receives the result of String::from. This prepares the result of String::from in a temporary."
+X097	R	37	RuntimeDrop payload	"Rust checks a drop flag and drops payload only if it still holds a value."
+X098	R	34	RuntimeDrop Guard temp	"When early is false, Rust drops this temporary here." (early-true path not checked)
+X099	R	24	Move ob into ?	"ob's resource is dropped when the function returns / value extracted by ? moves" (move into ? for ob not seen in my truncated view; mild uncertainty)
+X100	R	28	Copy next.id into tuple	"Copy from next.id to the third field of a temporary tuple."

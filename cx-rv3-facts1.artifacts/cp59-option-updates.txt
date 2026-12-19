@@ -1,0 +1,5 @@
+o-fallthrough 0 5 None Some holder_scrutinee_1447 6 34 0
+o-fallthrough 0 7 None Some cn1_census_producers 12 20 0
+o-options 0 14 Some None edition2024/let_chain_use_before_end_1424 3 42 1
+o-options 98 18 Some None edition2024/whole_value_moved_by_chain_953 4 161 0
+o-options 111 19 Some None edition2024/rv3_1935_11 3 21 0

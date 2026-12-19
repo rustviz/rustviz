@@ -1,0 +1,73 @@
+// MIR for `main` before DataflowConstProp
+
+fn main() -> () {
+    let mut _0: ();
+    let _1: i32;
+    let mut _3: &i32;
+    let _7: !;
+    let _11: !;
+    scope 1 {
+        debug x => _1;
+        let _2: &i32;
+        scope 2 {
+            debug y => _2;
+            let _4: &i32;
+            let _5: &i32;
+            let _8: &i32;
+            let _9: &i32;
+            let mut _12: &i32;
+            let mut _13: &i32;
+            scope 3 {
+                debug left_val => _4;
+                debug right_val => _5;
+                let _6: core::panicking::AssertKind;
+                scope 4 {
+                    debug kind => _6;
+                }
+            }
+            scope 5 {
+                debug left_val => _8;
+                debug right_val => _9;
+                let _10: core::panicking::AssertKind;
+                scope 6 {
+                    debug kind => _10;
+                }
+            }
+        }
+    }
+
+    bb0: {
+        _1 = const 5_i32;
+        _2 = &_1;
+        _13 = const main::promoted[1];
+        _3 = &_1;
+        _4 = copy _13;
+        _5 = copy _3;
+        switchInt(const true) -> [0: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        _12 = const main::promoted[0];
+        _8 = copy _12;
+        _9 = copy _2;
+        switchInt(const true) -> [0: bb4, otherwise: bb3];
+    }
+
+    bb2: {
+        _6 = const core::panicking::AssertKind::Eq;
+        _7 = core::panicking::assert_failed::<i32, i32>(const core::panicking::AssertKind::Eq, copy _13, copy _3, const Option::<Arguments<'_>>::None) -> unwind continue;
+    }
+
+    bb3: {
+        return;
+    }
+
+    bb4: {
+        _10 = const core::panicking::AssertKind::Eq;
+        _11 = core::panicking::assert_failed::<i32, i32>(const core::panicking::AssertKind::Eq, copy _12, copy _2, const Option::<Arguments<'_>>::None) -> unwind continue;
+    }
+}
+
+alloc6 (size: 16, align: 8) {
+    00 00 00 00 00 00 00 00 __ __ __ __ __ __ __ __ │ ........░░░░░░░░
+}

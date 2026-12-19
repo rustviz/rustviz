@@ -79,9 +79,11 @@ def shared_columns(d):
 def pointer_targets(d):
     from rv3_surfaces import bind_temporaries
     from rv3_link_iterators import resolve
+    from rv3_link_shared_fields import shared_fields
     from dataclasses import replace
     d.temp_bindings = bind_temporaries(d)
     d.shared = shared_columns(d)
+    d.shared.update(shared_fields(d, d.shared))
     targets = []
     for i, m in enumerate(d.marks):
         if m.role=="dot" and (key:=d.shared.get((m.handle,m.line))):
@@ -461,5 +463,107 @@ class Body:
         subscripts(self)
         from rv3_link_call_refs import call_refs
         call_refs(self)
+        from rv3_link_selected import assignments
+        assignments(self)
+        from rv3_link_methods import methods
+        methods(self)
+        from rv3_link_environments import environments
+        environments(self)
+        from rv3_link_branch_products import branch_products
+        branch_products(self)
+        from rv3_link_caller_edges import caller_edges
+        caller_edges(self)
+        from rv3_link_numbered import numbered
+        numbered(self)
+        from rv3_link_parameter_patterns import parameters as parameter_patterns
+        parameter_patterns(self)
+        from rv3_link_cancel import fallible_calls
+        fallible_calls(self)
+        from rv3_link_literal_inputs import literal_inputs
+        literal_inputs(self)
+        from rv3_link_closure_receipts import closure_receipts
+        closure_receipts(self)
+        from rv3_link_constructed import constructed
+        constructed(self)
+        from rv3_link_break_products import break_products
+        break_products(self)
+        from rv3_link_result_fields import result_fields
+        result_fields(self)
+        from rv3_link_call_writes import call_writes
+        call_writes(self)
+        from rv3_link_updates import updates
+        updates(self)
+        from rv3_link_whole_returns import whole_returns
+        whole_returns(self)
+        from rv3_link_guard_slots import guard_slots
+        guard_slots(self)
+        from rv3_link_capture_writes import capture_writes
+        capture_writes(self)
+        from rv3_link_active_inputs import active_inputs
+        active_inputs(self)
+        from rv3_link_scoped_inputs import scoped_inputs
+        scoped_inputs(self)
+        from rv3_link_conditional_moves import conditional_moves
+        conditional_moves(self)
+        from rv3_link_arm_fields import arm_fields
+        arm_fields(self)
+        from rv3_link_call_pairs import call_pairs
+        call_pairs(self)
+        from rv3_link_field_glyphs import field_glyphs
+        field_glyphs(self)
+        from rv3_link_move_calls import move_calls
+        move_calls(self)
+        from rv3_link_inner_values import inner_values
+        inner_values(self)
+        from rv3_link_vector_moves import vector_moves
+        vector_moves(self)
+        from rv3_link_referents import referents
+        referents(self)
+        from rv3_link_capture_methods import capture_methods
+        capture_methods(self)
+        from rv3_link_destructured_fields import destructured_fields
+        destructured_fields(self)
+        from rv3_link_selected_products import selected_products
+        selected_products(self)
+        from rv3_link_index_receivers import index_receivers
+        index_receivers(self)
+        from rv3_link_guard_methods import guard_methods
+        guard_methods(self)
+        from rv3_link_staged_receipts import staged_receipts
+        staged_receipts(self)
+        from rv3_link_tuple_paths import tuple_paths
+        tuple_paths(self)
+        from rv3_link_prepared_refs import prepared_refs
+        prepared_refs(self)
+        from rv3_link_named_moves import named_moves
+        named_moves(self)
+        from rv3_link_callable_inputs import callable_inputs
+        callable_inputs(self)
+        from rv3_link_index_copies import index_copies
+        index_copies(self)
+        from rv3_link_vector_results import vector_results
+        vector_results(self)
+        from rv3_link_let_moves import let_moves
+        let_moves(self)
+        from rv3_link_unpacked_calls import unpacked_calls
+        unpacked_calls(self)
+        from rv3_link_iterator_fields import iterator_fields
+        iterator_fields(self)
+        from rv3_link_supplied_refs import supplied_refs
+        supplied_refs(self)
+        from rv3_link_vector_refs import vector_refs
+        vector_refs(self)
+        from rv3_link_unpacked_copies import unpacked_copies
+        unpacked_copies(self)
+        from rv3_link_yielded_fields import yielded_fields
+        yielded_fields(self)
+        from rv3_link_whole_writes import whole_writes
+        whole_writes(self)
+        from rv3_link_index_comparisons import index_comparisons
+        index_comparisons(self)
+        # Opus links worker: every scripts/rv3_link_o_*.py exposes run(b)
+        import glob as _glob, importlib as _il, os as _os
+        for _f in sorted(_glob.glob(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "rv3_link_o_*.py"))):
+            _il.import_module(_os.path.basename(_f)[:-3]).run(self)
         from rv3_placement import separate
         separate(self)

@@ -1,0 +1,2 @@
+set -eu
+bash cx-rv3-facts1.artifacts/changed-render.sh "$1" rv3_1969_review.rs get_mut_write_861.rs index_assign.rs write_through_element_ref.rs rc_refcell_list_pop_via_mem_replace.rs ed2024_let_chain_drops_refcell_before_else.rs enum_match_scrutinee_holds_refcell_guard.rs place_without_column.rs refcell_option_box_take_avoids_double_borrow.rs field_of_method_result_assign.rs refcell_deref_assign_move.rs static_mut_write.rs

@@ -46,7 +46,8 @@ atoms={
     "call":r"(?:@fn(?:\([\w .,&*+-]*\))?|@item\(\)|@item|the captured @item|the call(?: (?:in|to) @fn)?|the comparison|the operator|the closure|\?)",
     "kind":r"(?:@perm |planned mutable )?(?:re)?borrow",
     "noun":r"(?:@perm reference|@type guard|@type|value(?: of (?:a Copy type|type @type))?|Copy value|tuple|array|closure|slice|pair|struct|iterator|reference|resource|raw pointer|function pointer)",
-    "arm":r"(?:the (?:if|else|then) branch|the path that (?:skips the if body|evaluates the right operand)|the (?:assertion|short-circuit path|loop (?:body|exit)|successful match|failed match|else block|loop|match|guard)|match arm \d+|the [\w \t@.,:(){};=!<>&*\[\]+?&\'\"…/|#-]{1,128} arm)",
+    "patternarm":r"the [\w \t@.,:(){};=!<>&*\[\]+?&\'\"…/|#-]{1,128} arm",
+    "arm":r"(?:the (?:if|else|then) branch|the path that (?:skips the if body|evaluates the right operand)|the (?:assertion|short-circuit path|loop (?:body|exit)|successful match|failed match|else block|loop|match|guard)|match arm \d+|@patternarm)",
     "timing":r"(?: once the let ends on @line| at binding \(@line\))?",
 }
 
@@ -61,8 +62,9 @@ def pattern(s):
 path=re.compile(pattern(
     r"(?:(?:When \? returns early on @lines|On return at @lines|In (?:either arm|@arm|the @id! macro|the if [\w.: '\"()&<>!=*+-]{1,52} branch)|On (?:this path|either path|the other path|the first pass|each pass(?: where [^,\n]{1,120})?)"
     r"|On the (?:break|continue) at L\d+|(?:Before|After) the @ord reassignment"
-    r"|After (?:both iterators run out|the loop ends on @tag|the paths rejoin|the loop|the match|the if|the join|initialization|two \? operations succeed)"
-    r"|When \.await completes|On either break|On unwind|Inside the (?:inner )?closure|While polling (?:@item(?:’s future)?|this future)|On the failure branch|At the join"
+    r"|After (?:both iterators run out|the loop ends on @tag|the paths rejoin|the loop|the match|the if|the join|initialization|(?:two|three|four|five) \? operations succeed)"
+    r"|When @patternarm runs|When \.await completes|On either break|On unwind|Inside the (?:inner )?closure|While polling (?:@item(?:’s future)?|this future)|On the failure branch|At the join"
+    r"|When [\w.:*()?&<>, \x22]{1,41}\?(?: on L\d+)? (?:succeeds|fails|returns early on L\d+)"
     r"|For values other than [^,\n]{1,80}|(?:If|When) [^,\n]{1,168}|On (?:the |early )?return at @lines)"
     r", )"
 ),re.I)

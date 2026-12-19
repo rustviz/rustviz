@@ -80,7 +80,10 @@ def compact(b, c, t, i, j):
     tag = agg["name"]
     ids = [i, j]
     if not agg["arity"] and inputs(b, i) == {} and not agg["fields"]:
-        suffix = "" if len(c.block["arguments"]) == 1 else " as argument " + str(b.events[j]["ordinal"])
+        pos = c.written_position(b.events[j]["ordinal"])
+        if not pos:
+            return
+        suffix = "" if pos[1] == 1 else " as argument " + str(pos[0])
         text = f"{c.target()} receives {tag}{suffix}."
     else:
         q = constructor(b, i)

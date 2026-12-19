@@ -336,6 +336,54 @@ def guard_occurrence(b,i,n,m):
         return a,z,x,y
 
 
+def chain_terms(label):
+    if label=="When matching Some then None, ":
+        return ["matching Some","matching None"]
+    words=re.fullmatch(r"When (.+), ",label)
+    return words[1].split(" and ") if words else []
+
+
+def repeated_let(b,n,m,label):
+    """A bare None can describe the first test, not a later one.
+
+    A single else lane can receive several failures on the same
+    lender. Require the earlier successful tests on that condition
+    before considering the later failure, independent of word order
+    on the dot. Resolve the switches from Rust's HIR test spans.
+    """
+    if not m.lane or tested_lane(b,n,m)!="None exit":
+        return True
+    test,case,_=chain_binding(b,n)
+    arm=m.lane.split("/")[-1].partition(".")[0]+".0"
+    branch=b.d.legs[b.owner,arm]
+    earlier=[t for t in b.d.hir["test"] if t[4]==b.owner
+             and branch[8]<=t[0]<t[1]<=test[0]]
+    _,_,a,z,_=case
+    steps=outcomes(b,a)
+    expected=[c for c in steps if c[:2]==("variant","Some") and
+              branch[8]<=b.site(c[4])["span"][0]<b.site(c[4])["span"][1]<=test[0]]
+    previous=[]
+    for t in earlier:
+        match=only(c for c in steps if c[0]=="variant" and
+                   tuple(b.site(c[4])["span"])==t[10:12] and
+                   tuple(b.sites[loc(b.blocks[c[2]]["end"])]["span"])==t[6:8])
+        if not match:
+            return False
+        if match[1]=="Some":
+            previous.append(match)
+    if len(previous)!=len(expected) or set(previous)!=set(expected):
+        return False
+    if not previous:
+        return True
+    terms=chain_terms(label)
+    # Demand an ordered joint proof. A bare, shared or shortened
+    # heading cannot be used twice for distinct region exits.
+    return (terms.count("matching Some")==len(previous)
+            and terms[-1]=="matching None"
+            and joint(b,[*previous,*[c for c in steps if c[0]!="variant"],case],
+                      terms,edge=(a,z)))
+
+
 def at_edge(b,n):
     end=b.events[n]
     if switch(b,n) or exhaustion(b,n):
@@ -354,6 +402,8 @@ def at_edge(b,n):
                           and c[3]==block and loop_result(b,c) is not None)
                 return bool(case and label==exhaustion_prefix(b,case) and check_path(b,n,m,label))
             a,z=end["at"][0],end["successor"][0]
+            if not repeated_let(b,n,m,label):
+                return False
             if named:=re.fullmatch(r"When [(](.+)[)] on L([0-9]+) is (true|false), ",label):
                 case=direct_outcome(b,a,z)
                 row=only(x for x,y in b.d.physical.items() if y==written_row(b,n))
@@ -366,8 +416,8 @@ def at_edge(b,n):
                 return False
             if label=="On this path, ":
                 return True
-            terms=re.fullmatch(r"When (.+), ",label)
-            return bool(terms and joint(b,[*outcomes(b,a),p[1]],terms[1].split(" and "),edge=(a,z)))
+            terms=chain_terms(label)
+            return bool(terms and joint(b,[*outcomes(b,a),p[1]],terms,edge=(a,z)))
         return exiting
     return qualifier(b,n)
 
@@ -498,10 +548,15 @@ def guard_ends(b):
 
 
 def distinguish(b):
+    if b.kind["Reservation"]:
+        from rv3_receiver_reads import saved_limits
+        saved_limits(b)
     if any("guard’s" in w and " ends" in w for i in b.kind["Borrow"]
            if b.v[b.events[i]["store"]["local"]].get("guard_ref")
            for t in b.participants[b.events[i]["place"]["local"]] for w in t.m.words):
         guard_ends(b)
+        from rv3_guard_positions import paired_projected
+        paired_projected(b)
     ends=defaultdict(list)
     for n in b.kind["LoanEnd"]:
         end=b.events[n]

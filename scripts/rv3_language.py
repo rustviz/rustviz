@@ -635,6 +635,8 @@ rules("borrow",
     r"@fn borrows this temporary mutably until the call returns",
     r"@fn borrows (?:this temporary’s @id field|(?:(?:field @id of|field number \d+ in|the @ord field of) ){1,4}this temporary) @how (?:until the call returns|for the call)",
     r"next borrows (?:the @item|@fn’s) iterator mutably until it returns",
+    r"next borrows @item mutably until returning",
+    r"Move next’s result into @fn for @obj’s mutable reference",
     r"The borrow starts with @fn and ends when @fn returns",
     r"It lasts for the @fn call",
     r"@fn borrows @fn’s result immutably for the call",
@@ -1305,6 +1307,24 @@ rules("drop",r"Rust drops the old value in @obj",
     r"Rust runs the Box destructor for the old value in @obj",
     r"Box destructor for the old value in @obj runs")
 rules("state",r"@obj (?:now )?holds the new @type")
+
+rules("permission",
+    r"During the @perm borrow of @obj(?: for @id)? on @line, you can’t (?:use it directly|(?:move it, )?change it or borrow it mutably)",
+)
+rules("borrow",
+    r"Rust reborrows (?:through )?@id mutably for @fn before @id changes",
+    r"Mutable reborrow for @fn before @id changes",
+    r"@fn uses a mutable reborrow of @id",
+    r"@id\.@id\(\) then borrows @id immutably through @id",
+    r"After @id changes, @id\.@id\(\) borrows @id immutably",
+    r"@id\.@id\(\) borrows immutably through the new @id",
+)
+rules("last",
+    r"The reborrow for @fn is the last direct use of the old reference in @id",
+    r"Last direct use of the old reference in @id for @fn",
+    r"@id\.@id\(\) is the last direct use of the new reference in @id",
+    r"Last direct use of the new reference in @id by @id\.@id\(\)",
+)
 
 glyph=re.compile(pattern(r"(?:@fn|\?|[+\-*/%=!&|<>]+|@item)"))
 

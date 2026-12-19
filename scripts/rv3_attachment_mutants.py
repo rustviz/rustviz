@@ -83,10 +83,10 @@ sub(
 )
 sub(
     "verify/recheck",
-    "if self.condition_chain(last,cue,&switches).is_some(){return true}",
+    "if self.condition_chain(p,last,cue,&switches).is_some(){return true}",
     "if "
     + fault(16)
-    + " || self.condition_chain(last,cue,&switches).is_some(){return true}",
+    + " || self.condition_chain(p,last,cue,&switches).is_some(){return true}",
 )
 sub(
     "verify/runtime",
@@ -122,8 +122,11 @@ sub("verify", "[d] if *d != at => format!(" + '"{d:?}"),',
     '[d] if *d != at => format!("{d:?}"), [d,..] if ' + fault(19) + '=>format!("{d:?}"),')
 sub("verify", "if self.exposed.contains(&l) || self.mir.local_decls[l].mutability.is_mut() {",
     "if !(" + fault(20) + ") && (self.exposed.contains(&l) || self.mir.local_decls[l].mutability.is_mut()) {")
-sub("verify", "fn ordinary_cleanup(&self,p:&Proven)->bool{",
-    "fn ordinary_cleanup(&self,p:&Proven)->bool{if " + fault(21) + "{return true}")
+# M21 classifies every fact as cleanup-only. The cleanup classifier
+# now returns the origin of that path when present.
+sub("verify", "fn cleanup_origin(&self,p:&Proven)->Option<Location>{",
+    "fn cleanup_origin(&self,p:&Proven)->Option<Location>{if " + fault(21)
+    + "{return Some(START_BLOCK.start_location())}")
 sub("verify", "let pred = incoming.next()?;\n            if incoming.next().is_some() {",
     "let pred = incoming.next()?;\n            if !(" + fault(22) + ") && incoming.next().is_some() {")
 with (v / "verify.rs").open("a") as dst:

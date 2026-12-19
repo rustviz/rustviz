@@ -19,16 +19,22 @@ from rv3_writes import written
 
 
 def returned(b, i):
+    c = call(b, i)
+    if (ordinary(b, c) and c.result == i and c.written[-1] in ("method", "call")
+            and bool(c.block.get("method")) == (c.written[-1] == "method")):
+        return reborrow(b, c)
+
+
+def reborrow(b, c):
+    """Check the result of an independently resolved invocation."""
+    i = c.result
     result = b.events[i]
     p = result["place"]
     l = p["local"]
     if p["projection"] or not b.scratch(l) or not b.v[l]["ref"]:
         return
     n = sole(b, i, {"Borrow"})
-    c = call(b, i)
-    if (n is None or not ordinary(b, c) or c.result != i or c.written[-1] not in ("method", "call")
-            or bool(c.block.get("method")) != (c.written[-1] == "method")
-            or result["successor"] != b.events[n]["at"] or not path_to(b, i, n)):
+    if n is None or result["successor"] != b.events[n]["at"] or not path_to(b, i, n):
         return
     q = b.events[n]
     if (q["place"] != dict(local=l, projection=["deref"]) or q["store"]["projection"]

@@ -98,6 +98,24 @@ def condition_join(b,i,m):
                 leg[10]<=m.line<=leg[11] and m.lane.endswith(".0"))
 
 
+def missing_condition_lane(b, i, m):
+    """An operand of && on a split if header cannot lose its true lane."""
+    if m.lane:
+        return False
+    x, y = b.site(i)["callsite"]
+    for h in b.d.hir["leg"]:
+        if (h[4] != b.owner or h[-1] != "if" or h[6] != 0 or not h[13] <= m.line <= h[14]
+                or not h[11] <= x < y <= h[12]):
+            continue
+        if (any(op[4] == b.owner and op[-1] == "binary" and h[11] <= op[0] < op[1] <= h[12]
+                and op[10] <= x < y <= op[11] and b.d.source[op[7]:op[10]].strip() == b"&&"
+                for op in b.d.hir["operation"])
+                and any(s.handle == m.handle and s.role == "branch_line" and s.line <= m.line <= s.end
+                        and s.lane == f"{h[5]}.0" for s, _ in b.d.strokes)):
+            return True
+    return False
+
+
 def lost(b,i,src,name):
     read = b.events[i]
     place = read["place"]
@@ -108,7 +126,7 @@ def lost(b,i,src,name):
         return consequence(b,i,src,"",b.site(i)["line"])
     ty = "resource" if read["repr"]["glue"] else "value"
     for t,label in anchors(b,l):
-        if label!=src:
+        if label!=src or missing_condition_lane(b, i, t.m):
             continue
         joined = not on_site(b,i,t.m)
         if joined and not condition_join(b,i,t.m):

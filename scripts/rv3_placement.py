@@ -54,7 +54,8 @@ def in_closure(b, reading, spans, expected):
     return True
 
 
-def locations(b,indices,citations,*,via=(),related=(),rows=None,capture=None,unbound=None,static_note=None):
+def locations(b,indices,citations,*,via=(),related=(),rows=None,capture=None,unbound=None,static_note=None,
+              numbered=None,signature=None):
     """Additional premises never receive their own credit here.
 
     via is a sequence of related occurrence numbers. related is a list
@@ -78,6 +79,15 @@ def locations(b,indices,citations,*,via=(),related=(),rows=None,capture=None,unb
             position = (rows or {}).get(m.line)
             if not position:
                 return None
+        if signature is not None:
+            # A mark on the first line of a function signature can
+            # precede the first pattern as well as the opening brace.
+            from rv3_link_parameter_patterns import signature as signature_slot
+            if indices != (signature,) or not signature_slot(b, signature, m):
+                return None
+            witnesses.append(dict(position=position, source=here, connection="function signature",
+                                  bindings=[(b.body, local(b, signature))]))
+            continue
         if not any(owner==b.body and lo<=m.line<=hi for _,_,lo,hi,owner in b.d.hir["body"]):
             # The initializer can start on the next line. Only its
             # own static declaration can have a receipt above it.
@@ -91,6 +101,20 @@ def locations(b,indices,citations,*,via=(),related=(),rows=None,capture=None,unb
                     any(b.events[n]["k"]=="Parameter" and m.binding.local==local(b,n)
                         for n in indices)):
                 return None
+        if numbered is not None:
+            # A numbered parameter lacks a name to attach to. Verify
+            # the HIR slot and physical endpoint for every citation,
+            # including the return of an unused caller reference.
+            from rv3_link_numbered import attached
+            if (numbered not in indices and numbered not in inputs
+                    or len(indices) != 1 or direct != {local(b, numbered)}
+                    or indices[0] != numbered and (b.events[indices[0]]["k"] != "CallerBoundary"
+                                                  or not b.events[indices[0]].get("unused_entry"))
+                    or not attached(b, numbered, m)):
+                return None
+            witnesses.append(dict(position=position, source=here, connection="numbered parameter",
+                                  bindings=[(b.body, local(b, numbered))]))
+            continue
         tags = []
         if m.role in ("fn","arrow"):
             for which,h in enumerate(m.endpoints):

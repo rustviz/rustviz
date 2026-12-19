@@ -1,0 +1,106 @@
+links-52 51 overlap 0
+links-53 62 overlap 0
+links-54 57 overlap 0
+links-55 154 overlap 0
+links-56 73 overlap 0
+links-57 111 overlap 0
+links-58 113 overlap 0
+links-59 77 overlap 0
+links-60 86 overlap 0
+links-61 29 overlap 0
+links-62 57 overlap 0
+links-63 144 overlap 0
+links2-1 153 overlap 0
+links2-2 282 overlap 0
+links2-3 35 overlap 0
+links2-4 91 overlap 0
+links2-5 26 overlap 0
+DIFFERENT ('stored_borrow_end_in_arms_997.rs', 11, 29)
+DIFFERENT ('stored_borrow_end_in_arms_997.rs', 13, 30)
+DIFFERENT ('stored_borrow_holder_copy_or_arm_997.rs', 11, 43)
+DIFFERENT ('stored_borrow_holder_copy_or_arm_997.rs', 11, 56)
+combined 1601 expected 1601 changed evidence 4 lost key rows 0 extra key rows 0
+case ('stored_borrow_end_in_arms_997.rs', 11, 29) ['links-54']
+--- 
+
++++ 
+
+@@ -92,5 +92,5 @@
+
+             29
+           ],
+-          "target": 566
++          "target": 567
+         },
+         {
+@@ -138,5 +138,5 @@
+
+             29
+           ],
+-          "target": 564
++          "target": 565
+         }
+       ],
+case ('stored_borrow_end_in_arms_997.rs', 13, 30) ['links-54']
+--- 
+
++++ 
+
+@@ -92,5 +92,5 @@
+
+             30
+           ],
+-          "target": 600
++          "target": 602
+         },
+         {
+@@ -138,5 +138,5 @@
+
+             30
+           ],
+-          "target": 599
++          "target": 601
+         }
+       ],
+case ('stored_borrow_holder_copy_or_arm_997.rs', 11, 43) ['links-54']
+--- 
+
++++ 
+
+@@ -92,5 +92,5 @@
+
+             43
+           ],
+-          "target": 665
++          "target": 666
+         },
+         {
+@@ -138,5 +138,5 @@
+
+             43
+           ],
+-          "target": 657
++          "target": 658
+         }
+       ],
+case ('stored_borrow_holder_copy_or_arm_997.rs', 11, 56) ['links-54']
+--- 
+
++++ 
+
+@@ -92,5 +92,5 @@
+
+             56
+           ],
+-          "target": 659
++          "target": 660
+         },
+         {
+@@ -138,5 +138,5 @@
+
+             56
+           ],
+-          "target": 656
++          "target": 657
+         }
+       ],

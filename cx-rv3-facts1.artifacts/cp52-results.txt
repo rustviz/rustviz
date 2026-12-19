@@ -1,0 +1,130 @@
+cp52-face 0 findings
+all 6160 figures 913343 reachable 1151835 observations 2841359 units 0 unread 0 flagged
+book 127 figures 3329 reachable 3508 observations 9133 units 0 unread 0 flagged
+combos 362 figures 18690 reachable 22681 observations 56906 units 0 unread 0 flagged
+corpus 2407 figures 281536 reachable 343213 observations 846347 units 0 unread 0 flagged
+focused 42 figures 2581 reachable 3320 observations 7908 units 0 unread 0 flagged
+generated 3222 figures 607207 reachable 779113 observations 1921065 units 0 unread 0 flagged
+data-tooltip-text {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 27366, 'words after': 27305, 'different': 62, 'changed': 300, 'deleted': 1, 'added': 2} delta words -61
+data-tooltip-brief {'figures': 127, 'before': 3501, 'after': 3502, 'words before': 22674, 'words after': 22641, 'different': 60, 'changed': 290, 'deleted': 1, 'added': 2} delta words -33
+v53 2896 ok
+examples-v53 42 ok
+generated-v53 3222 ok
+v53 {'errors': 0, 'figures': 2896, 'records': 401758, 'word limit': 129}
+examples-v53 {'errors': 0, 'figures': 42, 'records': 3579}
+generated-v53 {'errors': 0, 'figures': 3222, 'records': 849948, 'word limit': 33}
+book Counter({'files': 127, 'rendered': 127, 'any': 1, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 8, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2407, 'any': 69, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'any': 0, 'paint': 0, 'elements': 0})
+generated Counter({'files': 3222, 'rendered': 3222, 'any': 249, 'paint': 0, 'elements': 0})
+Counter({('-', '', 'Handoff'): 2, ('+', '', 'Caption/Function'): 2})
+all {'files': 6160, 'text': 1148613, 'brief': 1148613}
+book brief sentences 4102 median 5 longest 21 over 25 0
+book text sentences 4072 median 6 longest 23 over 25 0
+brief sentences 1354485 median 5 longest 25 over 25 0
+text sentences 1332585 median 7 longest 25 over 25 0
+Counter({'marks': 1151835, 'old records': 94551, 'new records': 94551, 'programs': 6160, 'explain': 402, 'brief': 402, 'Move': 357, 'CheckedUse': 345, 'Consumed': 336, 'changed': 327, 'changed generated': 249, 'CopyBehavior': 188, 'changed corpus': 69, '-Move': 58, '+Move': 58, 'End': 24, '-End': 19, '+End': 19, 'Borrow': 17, '-Borrow': 14, '+Borrow': 14, 'changed combos': 8, 'Activate': 6, 'Reserve': 6, 'Result': 5, '-Reserve': 5, '-Activate': 5, '+Reserve': 5, '+Activate': 5, '-CheckedUse': 3, '+CheckedUse': 3, 'LastUse': 3, 'Join': 2, 'Drop': 2, '-Handoff': 2, '+Caption': 2, 'caption': 2, 'changed book': 1, 'Handoff': 1, '-Drop': 1, '+Drop': 1, '-Copy': 1, '+Copy': 1, 'Copy': 1, 'missing record': 1})
+Traceback (most recent call last):
+  File "/home/cyrus/.local/share/stevedore/worktrees/j970-g1/cx-rv3-facts1.artifacts/component-delta.py", line 149, in <module>
+    assert not stats["silenced"] and not stats["removal"] and not stats["missing record"]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+v51 generated/seed97001_002622.rs.z 149 draws from 127 s2@L34:dot:static_lend+static_reacquire+move+branch_join+closure_body_move under s2@L34:call:pass_by_static_reference
+v53 generated/seed97001_002622.rs.z 149 draws from 127 s2@L34:dot:static_lend+static_reacquire+move+branch_join+closure_body_move under s2@L34:call:pass_by_static_reference
+Counter({('old', 'dot only'): 1, ('new', 'dot only'): 1})
+402 327 Counter({'generated': 249, 'corpus': 69, 'combos': 8, 'book': 1}) Counter({'The invocation ends with its sole owned field moved out': 346, 'Identify the argument consuming the captured value': 57, 'Use the shadow number of the original binding': 22, 'The Boolean copied from the closure selects the edge': 20, 'The qualified arrow supplies the payload receipt and the glyph names the call': 2, 'The adjacent dot lends both strings to this coincident call glyph': 1})
+CP16 legacy gap keys {('corpus', 'stated'): 1827, ('corpus', 'missing'): 5016, ('corpus', 'C10'): 178, ('combos', 'missing'): 528, ('combos', 'stated'): 70, ('combos', 'C10'): 5}
+book {'C8': 755, 'stated': 2193, 'C3': 57, 'C2': 110, 'C6': 1301, 'C4': 40, 'C10': 67, 'C9': 101, 'C1': 6118, 'C7': 132}
+open                 total  named    arg return    own    ref  other
+combos {'stated': 9196, 'C8': 4210, 'missing': 3216, 'C9': 765, 'C2': 460, 'C7': 1743, 'C6': 4187, 'C1': 2021, 'C3': 119, 'C10': 318, 'C4': 171}
+open                 total  named    arg return    own    ref  other
+Activation              16     12      0      0      0      1      3
+Assignment             920    233      0     96    356    164     71
+Borrow                 275    162      0      0     62     46      5
+CallResult             307     19      0     12    177     83     16
+CallerBoundary          34     34      0      0      0      0      0
+Copy                   125     84      0      0      9      3     29
+DropSite               155    119      0      0     36      0      0
+GuardView               33     33      0      0      0      0      0
+LoanEnd                258    166      0      0     72     12      8
+Move                   919    216      0      0    501    167     35
+ReferenceBranch         28     28      0      0      0      0      0
+ReferenceLastUse         7      7      0      0      0      0      0
+ReferentWrite            5      3      0      0      0      2      0
+Reservation             16     12      0      0      0      1      3
+RuntimeDrop             65     51      0      0     14      0      0
+ScopeEnd                53     53      0      0      0      0      0
+corpus {'C8': 50869, 'stated': 131056, 'C6': 80983, 'C4': 3073, 'C10': 4878, 'C2': 4948, 'missing': 28071, 'C9': 5884, 'C1': 191360, 'C7': 12165, 'C3': 2683, 'C5': 200}
+open                 total  named    arg return    own    ref  other
+Activation             214    184      0      0      1     16     13
+Assignment            7011   2212      0    574   1482   1724   1019
+Borrow                2476   1657     15      0    210    532     62
+CallResult            2374    187      0     80    912    757    438
+CallerBoundary         293    233     60      0      0      0      0
+Copy                  1507    762      7      0     94     78    566
+DropSite              1141    697     39      0    389     16      0
+GuardView               85     85      0      0      0      0      0
+LoanEnd               3500   2985      9      0    238    191     77
+Move                  6893   1540     17      0   2363   2093    880
+Parameter              142     13    129      0      0      0      0
+ReferenceBranch        219    219      0      0      0      0      0
+ReferenceLastUse       269    269      0      0      0      0      0
+ReferentWrite          227    160      0      0      0     67      0
+Reservation            214    184      0      0      1     16     13
+RuntimeDrop            710    550     36      0    124      0      0
+ScopeEnd               796    796      0      0      0      0      0
+book {'figures': 127, 'refused': 0, 'quoted macro name': 535, 'stated': 2193, 'links': 2211, 'different row': 117, 'same citation and kind': 133, 'claims': 1538, 'sentence positions': 3243, 'related binding': 129, 'no local': 36, 'outer column': 14}
+combos {'figures': 362, 'refused': 31, 'quoted macro name': 163, 'stated': 9196, 'links': 9307, 'different row': 628, 'no local': 255, 'same citation and kind': 993, 'claims': 5830, 'sentence positions': 12881, 'missing to stated': 328, 'related binding': 723, 'outer column': 71}
+corpus {'figures': 2407, 'refused': 404, 'missing to stated': 1277, 'quoted macro name': 18326, 'stated': 131056, 'links': 133323, 'different row': 8669, 'no local': 1960, 'related binding': 6117, 'claims': 89553, 'sentence positions': 194973, 'same citation and kind': 9634, 'outer column': 715}
+397 {'required': 1605, 'groups': 686, 'replays': 6764, 'words 0': 4369, 'words 1': 4053, 'line': 3576, 'hit': 3576, 'role': 3576, 'lane': 3576, 'owner': 2980, 'column': 2980, 'alternatives': 96, 'distinct carrier': 68, 'endpoints': 512} failures 0
+{'figures': 2896, 'events': 553450, 'previous keys': 142278, 'previous links': 144674, 'same link': 144661, 'surrounding text': 161, 'missing -> stated': 167, 'changed link': 13}
+cp52r-issuance-controls ambiguous at lender branch_holder_lenders_1404 9 [490, 491, 494, 495]
+cp52r-issuance-svg SVG trials 34 {'control': 9, 'Explain': 10, 'Brief': 10, 'column': 1, 'role': 1, 'hidden': 1, 'lane': 1, 'row': 1}
+cp52r-phases-controls 8 291 {'absent HIR argument': 8, 'ambiguous HIR call': 8, 'auto_ref': 8, 'binding body': 8, 'binding local': 8, 'callee': 8, 
+cp52r-phases-svg SVG trials 35 {'control': 8, 'Explain': 11, 'Brief': 11, 'row': 1, 'column': 1, 'role': 1, 'lane': 1, 'hidden': 1}
+cp52r-shared-controls 6 126 {'also_defines': 2, 'another normal edge': 1, 'auto_ref': 1, 'binding body': 6, 'binding local': 6, 'callee': 2, 'colum
+cp52r-shared-svg SVG trials 31 {'control': 6, 'Explain': 10, 'Brief': 10, 'hidden': 1, 'lane': 1, 'column': 1, 'role': 1, 'row': 1}
+cp52r-address-controls 7 182 {'MIR argument span': 7, 'auto_ref': 7, 'binding body': 2, 'binding local': 2, 'callee': 7, 'column': 2, 'copy_type': 7
+cp52r-address-svg SVG trials 25 {'control': 6, 'Explain': 7, 'Brief': 7, 'hidden': 1, 'lane': 1, 'role': 1, 'row': 1, 'column': 1}
+cp52r-patterns-controls 8 376 {'alternative exit': 8, 'arity': 8, 'binding body': 18, 'binding local': 18, 'column': 18, 'constructor': 3, 'copy_type
+cp52r-patterns-svg SVG trials 30 {'control': 8, 'Explain': 8, 'Brief': 8, 'hidden': 2, 'row': 1, 'lane': 1, 'role': 1, 'column': 1}
+cp52r-exits-controls 8 251 {'binding body': 15, 'binding local': 15, 'bypass scope end': 1, 'column': 15, 'conditional drop': 3, 'constant': 1, 'c
+cp52r-exits-svg SVG trials 32 {'control': 8, 'Explain': 9, 'Brief': 9, 'lane': 1, 'row': 2, 'hidden': 1, 'role': 1, 'column': 1}
+cp52r-captured-controls 9 391 {'activation': 5, 'another closure': 9, 'arity': 9, 'auto_ref': 9, 'binding body': 9, 'binding local': 9, 'callee': 9, 
+cp52r-captured-svg SVG trials 31 {'control': 8, 'Explain': 9, 'Brief': 9, 'hidden': 1, 'lane': 1, 'row': 1, 'role': 1, 'column': 1}
+cp52r-index-controls 11 380 {'arity': 11, 'auto_ref': 11, 'binding body': 2, 'binding local': 2, 'callee': 11, 'column': 13, 'copy_type': 2, 'endp
+cp52r-index-svg SVG trials 38 {'control': 9, 'Explain': 9, 'Brief': 9, 'hidden': 3, 'column': 2, 'role': 2, 'lane': 2, 'row': 2}
+cp52r-deref-controls 12 439 {'arity': 12, 'auto_ref': 15, 'binding body': 3, 'binding local': 3, 'callee': 21, 'column': 15, 'copy_type': 12, 'end
+cp52r-deref-svg SVG trials 42 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 2, 'row': 2, 'lane': 2, 'column': 1, 'role': 1}
+cp52r-destructure-controls 10 545 {'alternate normal path': 1, 'binding body': 22, 'binding local': 22, 'callee': 2, 'column': 22, 'fields': 10, 'hit': 
+cp52r-destructure-svg SVG trials 40 {'control': 9, 'Explain': 10, 'Brief': 10, 'hidden': 3, 'role': 1, 'row': 3, 'column': 2, 'lane': 2}
+cp52r-joins-controls 8 426 {'binding body': 27, 'binding local': 27, 'column': 27, 'competing exit': 1, 'different aggregate arity': 2, 'different
+cp52r-joins-svg SVG trials 48 {'control': 10, 'Explain': 12, 'Brief': 12, 'hidden': 4, 'role': 2, 'row': 3, 'column': 2, 'lane': 3}
+cp52r-arguments-controls 8 344 {'MIR argument span': 8, 'arity': 8, 'callee': 19, 'different constructor': 1, 'different normal edge': 1, 'different t
+cp52r-arguments-svg SVG trials 44 {'control': 8, 'Explain': 13, 'Brief': 13, 'row': 2, 'hidden': 3, 'lane': 2, 'role': 1, 'column': 2}
+cp52r-replacements-controls 10 405 {'binding body': 17, 'binding local': 17, 'callee': 6, 'column': 17, 'different normal target': 1, 'different product 
+cp52r-replacements-svg SVG trials 64 {'control': 15, 'Explain': 16, 'Brief': 16, 'hidden': 6, 'row': 4, 'lane': 2, 'role': 2, 'column': 3}
+cp52r-branch-ends-controls 10 270 {'binding body': 10, 'binding local': 10, 'column': 10, 'different Boolean binding': 1, 'fields': 1, 'hit': 10, 'imagi
+cp52r-branch-ends-svg SVG trials 57 {'control': 10, 'Explain': 15, 'Brief': 15, 'hidden': 3, 'row': 4, 'role': 2, 'column': 3, 'lane': 5}
+book Counter({'files': 127, 'rendered': 127, 'any': 0, 'paint': 0, 'elements': 0})
+combos Counter({'files': 362, 'rendered': 362, 'any': 0, 'paint': 0, 'elements': 0})
+corpus Counter({'files': 2407, 'rendered': 2405, 'identical_unsupported': 2, 'any': 0, 'paint': 0, 'elements': 0})
+focused Counter({'files': 42, 'rendered': 42, 'elements': 26, 'any': 2, 'paint': 2})
+generated Counter({'files': 3222, 'rendered': 3222, 'elements': 25, 'any': 3, 'paint': 3})
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]}

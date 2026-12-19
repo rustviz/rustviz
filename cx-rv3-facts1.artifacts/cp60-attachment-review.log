@@ -1,0 +1,24 @@
+M01 list_cursor_mut_reborrow_loop killed {'file': 'combos/list_cursor_mut_reborrow_loop.rs.z', 'proof': 41, 'mark': 'cur@L16:dot:mutable_borrow+acquire+mutable_die+mutable_reacquire', 'issue': 'inside', 'why': ['Edge(bb5[6], bb5[7])', 3], 'text': 'The mutable borrow of the More part of *cur created for node ends here.'}
+M11 arm_value_after_early_exit_1501 killed {'file': 'arm_value_after_early_exit_1501.rs.z', 'proof': 44, 'mark': 's@L13-15:line:full_privilege_uninit', 'issue': 'certainty', 'why': [[[[7, 0], 3], [[7, 0], 3]], 's moved, no read here.'], 'text': 's was moved out, so you can’t read it here.'}
+M12 nested_match_inner_arm_moves_outer_field killed {'file': 'combos/nested_match_inner_arm_moves_outer_field.rs.z', 'proof': 163, 'mark': 'b.left@L14-16:line:full_privilege_uninit', 'issue': 'certainty', 'why': [[[[8, 0], 3], [[8, 0], 3], [[8, 0], 3]], 'b.left moved, no read here.'], 'text': 'b.left was moved out, so you can’t read it here.'}
+M15 c10_01_largest_generic killed {'file': 'book/c10_01_largest_generic.rs.z', 'proof': 0, 'mark': 'item>largest@L5:arrow:static_borrow', 'issue': 'issuer', 'why': ['bb8[4]', 'Borrow@bb11[4]/loan8'], 'text': 'On each pass, gt borrows item immutably.'}
+M17 c10_01_largest_generic killed {'file': 'book/c10_01_largest_generic.rs.z', 'proof': 4, 'mark': 'item@L4:call:pass_by_static_reference', 'issue': 'kind', 'why': ['Shared', 'On each pass, gt borrows item mutably.'], 'text': 'On each pass, gt borrows item mutably.'}
+M18 arm_value_after_early_exit_1501 killed {'file': 'arm_value_after_early_exit_1501.rs.z', 'proof': 44, 'mark': 's@L13-15:line:full_privilege_uninit', 'issue': 'certainty', 'why': [[[[7, 0], 3], [[7, 0], 3]], 's may have moved. No read here.'], 'text': 's was moved out, so you can’t read it here.'}
+M23 c4_08_string_slices killed {'file': 'book/c4_08_string_slices.rs.z', 'proof': 5, 'mark': 's@L3:call:pass_by_static_reference', 'issue': 'row', 'why': [3, 4], 'text': 's[6..11] borrows s immutably for world.'}
+M24 c4_08_string_slices killed {'file': 'book/c4_08_string_slices.rs.z', 'proof': 5, 'mark': 's@L3:call:pass_by_static_reference', 'issue': 'row', 'why': [3, 4], 'text': 's[6..11] borrows s immutably for world.'}
+M02 proof_inputs killed GUARD M02 borrow loan=0 bb0[5] via bb0[9]->bb0[10] killed=true outside=false rejected=true
+M03 proof_inputs killed GUARD M03 reads bb1[1] _1 defs=0 later=true mut=false exposed=false rejected=true
+M04 proof_inputs killed GUARD M04 reads bb3[3] _2 defs=0 later=false mut=false exposed=false rejected=true
+M05 proof_inputs killed GUARD M05 reads _1 &'?9 std::string::String rejected=true
+M06 proof_inputs killed GUARD M06 no_choice only bb0[0]->bb1[0] rejected=true
+M07 proof_inputs killed GUARD M07 guarded imaginary bb2[0]->bb1[0] rejected=true
+M08 arm_value_after_early_exit_1501 killed GUARD M08 bb5[5]->bb7[0] rejected=true
+M09 proof_inputs killed GUARD M09 borrow bb2[4] loan=3 rejected=true
+M10 proof_inputs killed GUARD M10 borrow loan=1 bb0[8] via bb2[8]->bb5[0] killed=false outside=true rejected=true
+M13 arm_value_after_early_exit_1501 killed GUARD M13 bb14[0] block=13 rejected=true
+M14 arm_value_after_early_exit_1501 killed GUARD M14 bb14[0] block=13 rejected=true
+M16 arm_value_after_early_exit_1501 killed GUARD M16 bb3[0]->bb4[0] instead of bb5[0] rejected=true
+M19 proof_inputs killed GUARD M19 reads bb5[7] _4 defs=2 later=false mut=false exposed=false rejected=true
+M20 proof_inputs killed GUARD M20 reads bb7[5] _9 defs=1 later=false mut=true exposed=false rejected=true
+M21 proof_inputs killed GUARD M21 no_choice normal bb0[0] rejected=true
+M22 proof_inputs killed GUARD M22 reads shared bb3[0] rejected=true

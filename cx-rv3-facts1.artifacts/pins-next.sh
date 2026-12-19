@@ -1,0 +1,4 @@
+set -eu
+export PATH="$R/$1/bin:$PATH"
+which cargo-rv-plugin
+cargo test -p rustviz-lib --locked --test tooltip_v2 -- an_incoming_lane_keeps_its_value_before_the_shared_merge an_imaginary_move_blocks_a_read_after_the_join the_outer_join_does_not_deny_access_inside_its_else_arm after_the_loop_points_beyond_the_actual_break the_component_end_has_its_own_subject the_let_completes_after_the_branch_value_is_computed a_live_immutable_reference_does_not_give_mutable_access

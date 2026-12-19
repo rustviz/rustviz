@@ -4,7 +4,7 @@ Follow the unique Use to the actual call operand. The source dot must
 describe loss of that binding on the selected path. A separate arrow
 must say what took its place, including the receiver for a FnOnce call.
 """
-from rv3_arguments import sole, targets
+from rv3_arguments import missing_condition_lane, sole, targets
 from rv3_borrows import erased, mut_required
 from rv3_boundaries import related_input
 from rv3_calls import call
@@ -74,7 +74,7 @@ def once(b, c, n, a):
     return "the closure call" if closure else "the FnOnce call", [i, arg]
 
 
-def match_arm(b, n):
+def match_arm(b, n, *, local=False):
     """A switch on a Boolean input can have a span covering 'match x'.
 
     Locate the one use of that parameter and the literal pattern of
@@ -92,9 +92,13 @@ def match_arm(b, n):
         p = e["place"]
         l = p["local"]
         site = b.site(q)
+        binding = b.v[l]["arg"] and not b.defs[l]
+        if local and b.v[l]["user"] and (init := only(b.defs[l])) is not None:
+            binding = (b.events[init]["place"] == p and b.events[init].get("type") == "bool"
+                       and b.reaches(init, q))
         if (p != block["tested"] or p["projection"] or e["ordinal"] or e["op"] != "SwitchInt"
                 or e["k"] != "Copy" or not e["copy_type"] or e["move_out"] or e["type"] != "bool"
-                or not b.v[l]["arg"] or b.defs[l] or not b.root(l) or site["macros"]
+                or not binding or not b.root(l) or site["macros"]
                 or b.v[l]["ty"] != "bool" or site["callsite"] != site["span"]):
             continue
         a, z = site["span"]
@@ -180,6 +184,8 @@ def destinations(b, c, slot, n):
             # argument number must be a written argument's ordinal.
             if c.written[-1] == "call" and c.written[-2] > 1:
                 yield fn, "argument " + str(slot) + " of " + fn
+            if c.written[-1] == "method" and (number := c.written_position(slot)) and number[1] > 1:
+                yield fn, f"argument {number[0]} of {fn}"
         else:
             name = parameter(c, slot)
             if not name or dst != name + " in " + fn:
@@ -217,7 +223,7 @@ def carriers(b, i, n, a, l, c, symbol, goal, extra):
             d = dot.m
             if (label != src or d.handle != m.endpoints[0] or d.endpoints != (d.handle, None)
                     or d.line != d.end or d.line != m.line or not on_site(b, n, d)
-                    or d.binding != b.binding(m, m.endpoints[0])):
+                    or d.binding != b.binding(m, m.endpoints[0]) or missing_condition_lane(b, n, d)):
                 continue
             result = source(b, n, dot, src, "" if receiver else " into " + symbol, path, context)
             if not result or path == "On this path, " and d.lane != m.lane:

@@ -1,0 +1,28 @@
+program	before timeline px	after timeline px	before code px	after code px	static declarations	other removed	other added
+aggregate_hold_end_1941.rs	1476	1476	562	562	EMPTY L164	0	0
+aggregate_iterator_controls_agg7.rs	1001	1001	706	706	OTHER L4	0	0
+book/x09_static_item.rs	200	200	400	400	GREETING L1	0	0
+closure_static_write_1203.rs	390	390	670	670	COUNT L3	0	0
+combos/closure_coerces_to_fn_ptr_only_when_capturing_nothing.rs	308	308	1516	1516	BASE L2	0	0
+combos/const_drop_creates_fresh_instance_static_never_drops.rs	330	330	1489	1489	GLOBAL L8	0	0
+combos/static_ref_stored_in_struct_has_static_lifetime.rs	289	289	1399	1399	DEFAULT_NAME L6	0	0
+const_static_read.rs	400	400	697	697	GREETING L10	0	0
+identity_static_columns.rs	233	233	400	400	VALUE L3, VALUE L8	0	0
+issue_1909_forwarded_origin.rs	400	400	580	580	GLOBAL L21	0	0
+p4_indexed_holders.rs	658	658	616	616	ANSWER L34	0	0
+p4_indexed_review.rs	1042	1042	778	778	ALT L37	0	0
+ref_static_lender.rs	730	730	715	715	GREETING L6, COUNT L7	0	0
+ref_static_lender_mut.rs	200	200	706	706	COUNTER L5	0	0
+return_element_copy.rs	474	474	1111	1111	PRIMES L6, ORIGIN L7	0	0
+return_nested_place.rs	474	474	1174	1174	PTS L13, TOTAL L14, GRID L15	0	0
+return_static_ref.rs	200	200	850	850	PRIMES L6, ODDS L7, ORIGIN L8	0	0
+rv3_mf2_staging_occurrences.rs	1020	1020	940	940	DROPS L6	0	0
+rv3_return_provenance.rs	869	869	742	742	GLOBAL L2	0	0
+rv3_review_value_results.rs	370	370	742	742	SOURCE L14	0	0
+rv3_transfer_destinations_tr1.rs	1032	1032	679	679	WORDS L34	0	0
+rv3_v2_reference_contents.rs	2703	2703	958	958	GLOBAL L6	0	0
+shapes/cr_p08_const.rs	350	350	733	733	GREETING L5	0	0
+static_basic.rs	200	200	634	634	GREETING L7	0	0
+static_column.rs	548	548	697	697	COUNT L11, ORIGIN L12, PRIMES L13, HITS L14, TOTAL L15	0	0
+static_mut_ref_assign_1162.rs	586	586	688	688	OTHER L5, NAME L6, NUMS L7	0	0
+static_mut_write.rs	330	338	670	670	COUNTER L7, LOG L8	0	0

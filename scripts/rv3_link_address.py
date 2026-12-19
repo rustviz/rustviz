@@ -31,7 +31,7 @@ def reaches_call(b, first, c):
     return True
 
 
-def address_chain(b, i):
+def address_chain(b, i, *, method=False):
     e = b.events[i]
     p = e["place"]
     if (e["kind"] != "Shared" or e["loan"] is None or not b.root(p["local"])
@@ -56,7 +56,8 @@ def address_chain(b, i):
     if n is None or not b.events[n]["move_out"] or not b.events[n]["copy_type"]:
         return
     c = input_call(b, stage, n)
-    if (not c or c.written[-1] != "call" or c.block.get("method") or not reaches_call(b, i, c)
+    if (not c or c.written[-1] != ("method" if method else "call")
+            or bool(c.block.get("method")) != method or not reaches_call(b, i, c)
             or tuple(c.block["end"]) not in region_points(b.raw["inferred"][str(child["region"])])):
         return
     span = tuple(b.site(i)["span"])

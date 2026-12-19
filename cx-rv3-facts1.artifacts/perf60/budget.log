@@ -1,0 +1,32 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+     Running tests/render_budget.rs (target/debug/deps/render_budget-cf172038f273887e)
+
+running 3 tests
+test cpu_accounting_probe ... ok
+test short_term_contention ... ok
+
+running 1 test
+
+running 1 test
+test cpu_accounting_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+
+test cpu_accounting_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.69s
+
+CPU accounting probe: 0.188 CPU s, 0.689 wall s
+render budget (linux, default): cr_p27_big (186 lines): 14.91 CPU s (18.01 wall s) (budget 18.0 CPU s)
+render budget (linux, default): v13_s39_big150 (155 lines): 1.30 CPU s (2.15 wall s) (budget 6.0 CPU s)
+render budget (linux, V2): cr_p27_big (186 lines): 15.83 CPU s (21.07 wall s) (budget 18.0 CPU s)
+render budget (linux, V2): v13_s39_big150 (155 lines): 1.37 CPU s (1.73 wall s) (budget 6.0 CPU s)
+test long_programs_render_within_budget ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.69s
+

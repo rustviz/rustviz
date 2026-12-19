@@ -106,7 +106,7 @@ def continues(b, n, jump, loop):
     x, y = jump[:2]
     g = b.events[n]["at"]
     arms = [(key, arm) for (owner, key), arm in b.d.legs.items()
-            if owner == b.owner and arm[-1] == "if" and arm[0] <= x < y <= arm[1]]
+            if owner == b.owner and arm[-1] in ("if","else") and arm[0] <= x < y <= arm[1]]
     if not arms:
         return False
     key, arm = min(arms, key=lambda a: a[1][1] - a[1][0])
@@ -119,6 +119,9 @@ def continues(b, n, jump, loop):
     match = only(c for c in outcomes(b, g[0]) if c[0] == "bool"
                  and c[1] == key.endswith(".0") and clean(b,c[2])
                  and tuple(b.sites[loc(b.blocks[c[2]]["end"])]["span"]) == arm[8:10])
+    if not match:
+        from rv3_passes import lazy_exit
+        match = lazy_exit(b, g[0], arm[8:10], key.endswith(".0"))
     return bool(match and forced(b, match[3], g[0]) and backedge(b, g, match[2], loop[:2]))
 
 
@@ -172,7 +175,7 @@ def first_split(b, start, end):
 
 
 def alternatives(b, n):
-    """Read forward from Iterator::next, independently of how the
+    """Read forward from the loop test, independently of how the
     producer computed predecessors. One test reaches this end
     immediately or tries another test. The remaining route cannot
     reach the end without a fresh iteration."""
@@ -210,9 +213,15 @@ def alternatives(b, n):
         return True
 
     for case in outcomes(b,goal):
-        if case[1] != "Some" or loop_result(b,case) is None:
+        from rv3_passes import pattern_entry, while_body
+        iterator = case[1] == "Some" and loop_result(b,case) is not None
+        if not iterator and not while_body(b,case,goal,b.site(n)):
             continue
         head, start = case[2:4]
+        if not iterator and case[0]=="variant":
+            start = pattern_entry(b,case)
+            if start is None:
+                continue
         if not (pair := split(first_split(b,start,goal))):
             continue
         a, cont = pair
@@ -220,6 +229,7 @@ def alternatives(b, n):
             continue
         c, skip = pair
         if (a[2] != c[2] and cont in outcomes(b,c[2]) and bypass(skip[3],head)
+                and (iterator or (forced(b,start,a[2]) and forced(b,cont[3],c[2])))
                 and c[2] not in (a[3],goal) and case in outcomes(b,c[2])):
             yield a,c
 

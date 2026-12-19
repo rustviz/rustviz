@@ -45,7 +45,8 @@ def retires(b, i, c):
         return
     issue = b.events[i]
     if issue["loan"] is None:
-        points = region_points(b.raw["inferred"].get(str(issue["region"]), ""))
+        # Either point may be listed first, including on a back edge.
+        points = set(region_points(b.raw["inferred"].get(str(issue["region"]), "")))
         if tuple(c.block["end"]) not in points or tuple(b.events[end]["successor"]) in points:
             return
     return end
