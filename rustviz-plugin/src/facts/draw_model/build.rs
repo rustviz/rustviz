@@ -2210,7 +2210,13 @@ fn scan_mir_block_call_return<'a, 'tcx>(
     let arrow_records = &mut st.arrow_records;
     let record_locs = &mut st.record_locs;
     let mut effects = &mut st.effects;
-    if call_runs && !unit_result && !macro_internal {
+    // _0 in a static initializer is the item's storage. It has no
+    // caller to draw a return arrow to. V2 puts this receipt on the
+    // declaration and keeps ordinary calls inside the initializer.
+    let initializes_static = destination.local == rustc_middle::mir::RETURN_PLACE
+        && matches!(tcx.def_kind(facts.def_id), rustc_hir::def::DefKind::Static { .. })
+        && crate::text_oracle::v2::enabled();
+    if call_runs && !unit_result && !macro_internal && !initializes_static {
         if let Some(next_bb) = *target {
             let edge = Some(MirEdge { from: at, to: next_bb.start_location() });
             // (D13: a closure call's result comes from the written call `f(x)`.)
@@ -3451,9 +3457,51 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
     routes.while_tests = facts.switches.iter().filter_map(|sw| sw.branch).filter(|b| matches!(tcx.hir_node(*b),
         rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. })))
         .map(branch_key).collect();
-    for (to, ..) in targets {
+    for (to, _, leg, incoming) in targets {
         let span = body.source_info(*to).span.source_callsite();
         routes.target_rows.insert(*to, tcx.end_row_of(span).0);
+        // If a labelled break and the enclosing branch share a
+        // target, the merge belongs on the parent. A sibling arm
+        // ending in a call can have no Goto, hence no ArmExit
+        // sample. Require its one real return edge, and account for
+        // the other incoming edges as exits from different arms.
+        let Some(arm) = leg.last() else { continue };
+        let Some(join) = facts.legs.join(arm.branch) else { continue };
+        if loop_branches.contains(&arm.branch) || join.block != to.block
+            || to.statement_index > join.statement_index
+        {
+            continue;
+        }
+        let Some(ended) = body[to.block].statements[to.statement_index..join.statement_index]
+            .iter().map(|s| match s.kind {
+                StatementKind::StorageDead(l) => Some(l),
+                _ => None,
+            }).collect::<Option<Vec<_>>>() else { continue };
+        let mut edges = BTreeSet::new();
+        let mut own = Vec::new();
+        if incoming.iter().all(|point| {
+            let SegmentPoint::Edge { from, to: end } = *point else { return false };
+            if end != *to || !edges.insert(from.block) { return false; }
+            let Some(ids) = bctx.scan.sample_of.get(point) else { return false };
+            let Some((&first, rest)) = ids.split_first() else { return false };
+            let src = &samples[first];
+            if rest.iter().any(|&id| samples[id].leg != src.leg) { return false; }
+            if &src.leg == leg {
+                if !matches!(body[from.block].terminator().kind,
+                    TerminatorKind::Call { target: Some(target), .. } if target.start_location() == end)
+                {
+                    return false;
+                }
+                own.push(*point);
+                true
+            } else {
+                src.leg.iter().any(|s| s.branch == arm.branch && s.index != arm.index)
+            }
+        }) && edges.len() > 1 && crate::facts::graph::incoming(body, to.block).iter().all(|b| edges.contains(b)) {
+            if let [point] = own[..] {
+                routes.call_arrivals.insert((leg_label(leg), *to), CallArrival { point, ended });
+            }
+        }
     }
     for sample in samples {
         let SegmentPoint::Edge { to, .. } = sample.output else { continue };

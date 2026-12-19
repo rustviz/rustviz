@@ -3,7 +3,57 @@
 //! original reference supplied to the trait method.
 use super::*;
 
+mod element;
+mod index;
+mod project;
+mod receipt;
+mod replacement;
+
 impl<'tcx> Compiler<'_, 'tcx> {
+    // An ordinary function or explicit method named add (including
+    // Add::add) has no + token. Check the actual consumer of a staged
+    // input, or the exact normal return edge of the operation.
+    pub(super) fn addition(&self, p: &Proven) -> bool {
+        let (site, name, end) = match &p.fact {
+            Fact::Move { to: Destination::Call { at, callee, .. }, .. }
+            | Fact::Copy { to: Destination::Call { at, callee, .. }, .. } => {
+                let Some(site) = p.delivery() else { return false };
+                if at != &format!("{site:?}") { return false }
+                (site, callee, None)
+            }
+            Fact::Relay {
+                receiver, mode: RelayMode::Reborrow { .. } | RelayMode::Lent { .. } | RelayMode::Direct(_), ..
+            } => {
+                let Some(site) = p.delivery() else { return false };
+                (site, receiver, None)
+            }
+            Fact::Store { stored: Some(s), .. } => {
+                let Supply::Produced { at, normal, callee } = &s.source else { return false };
+                (*at, callee, Some(*normal))
+            }
+            Fact::Result {
+                callee, via: ResultPath::Whole | ResultPath::WithInputs { .. } | ResultPath::Staged { .. }, ..
+            }
+            | Fact::Relay { callee, mode: RelayMode::Method { .. }, .. }
+            | Fact::End { returning: Some(CallEnd::Named(callee)), .. }
+            | Fact::CallerBoundary { boundary: Boundary::Staged { callee, .. }, .. } => {
+                let MarkWitness::Edge(site, to) = p.domain.witness else { return false };
+                (site, callee, Some(to))
+            }
+            _ => return false,
+        };
+        self.addition_call(site, name, end)
+    }
+
+    pub(super) fn addition_call(&self, site: Location, name: &str, end: Option<Location>) -> bool {
+        matches!(self.term(site), Some(TerminatorKind::Call {
+            call_source: CallSource::OverloadedOperator, func, target: Some(target), ..
+        }) if end.is_none_or(|to| target.start_location()==to)
+            && self.callee(site,func).as_deref()==Some(name)
+            && func.const_fn_def().and_then(|(id,_)|self.tcx.trait_of_assoc(id))
+                .is_some_and(|tr|self.tcx.is_lang_item(tr,rustc_hir::LangItem::Add)))
+    }
+
     // A two-phase auto-borrow cannot be described as a mutable
     // input to a call until rustc records activation at that call.
     pub(super) fn activated_input(&self, at: Location, temp: Place<'tcx>) -> bool {
@@ -536,6 +586,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let mut passed = *destination;
         let mut read = at;
         let mut reference = None;
+        if let Some((issue, arg, _, _)) = self.inner_receiver(at) {
+            read = issue;
+            passed = arg;
+            reference = Some(LoanKind::Shared);
+            route.push(issue);
+        }
         while passed.ty(self.mir, self.tcx).ty.is_ref() {
             if route.len() > 10 {
                 return None;
@@ -765,6 +821,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
 impl<'tcx> Compiler<'_, 'tcx>{
     pub(super) fn adjustment(&self,p:&Proven)->Option<Adjustment>{
         use rustc_hir::LangItem;
+        if matches!(p.fact, Fact::Store { .. }) { return self.indexed_str_adjustment(p) }
         let Fact::Relay{mode,passed,argument,..}=&p.fact else{return None};
         let (source,kind)=match mode{
             RelayMode::Reborrow{source,kind,..}=>(Some(source),*kind),
@@ -939,10 +996,21 @@ impl Compiler<'_, '_> {
             }
             Fact::Relay { .. } => {
                 let MarkWitness::Edge(site, _) = p.domain.witness else { return None };
+                if let [_, first, via, second] = p.route() {
+                    if let Some((issue, _, consumer, label)) = self.inner_receiver(*first) {
+                        if site == *first && issue == *via && consumer == *second {
+                            return Some(Written::Dereference(label));
+                        }
+                    }
+                }
                 site
             }
             _ => return None
         };
+        if let Fact::Borrow { usage: Some(BorrowUse::Index(v)), .. } = &p.fact {
+            if v.selection.call != at { return None }
+            return self.indexed_expression(&v.selection).map(Written::Index)
+        }
         self.operator_syntax(at).or_else(|| {
             if matches!(p.fact,Fact::Borrow{..}) {self.implicit_deref(at)} else {None}
         })
@@ -1034,6 +1102,7 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn operator_place(&self,p:&Proven)->Option<String>{
+        if let Some(target) = self.indexed_receipt(p) { return Some(target) }
         let (caller,part)=match &p.fact{
             Fact::Result{via:ResultPath::Portion{source,call,..},..}=>(*call,&source.id),
             Fact::Handoff{delivery}=>match &delivery.origin{ItemOrigin::Projection{part,producer,..}=>(*producer,&part.id),_=>return None},

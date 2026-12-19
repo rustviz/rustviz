@@ -732,6 +732,91 @@ impl<'a> Plan<'a> {
             })
             .collect()
     }
+    // A terminal can have no text, or already hold an earlier operand
+    // on a different visit. Only offer an identified end (or its MIR
+    // drop) of the actual binding registered on this dot. The compiler
+    // must still establish the exact StorageDead and source jump.
+    pub fn scope_sites(
+        &self,
+        node: usize,
+        n: roxmltree::Node<'_, '_>,
+        extra: &mut marks::Extra<'_>,
+    ) {
+        let Some(hash) = n.attribute("data-hash").and_then(|x| x.parse().ok()) else {
+            return;
+        };
+        let Some((owner, places)) = extra.columns.get(&hash) else {
+            return;
+        };
+        if self.model.body_id.def_index() != *owner {
+            return;
+        }
+        let subjects = self.painted(n);
+        for token in n
+            .attribute("data-rv-effect")
+            .unwrap_or("")
+            .split_whitespace()
+        {
+            let Some((id, _)) = self.effects.get(token) else {
+                continue;
+            };
+            let EffectSlot::Place(place) = &id.slot else {
+                continue;
+            };
+            // A terminal can represent several distinct bindings.
+            // Require the registered typed set, the exact terminal
+            // cut and an unambiguous effect for this local.
+            let identified = || {
+                ids(n, "data-rv-site").is_some_and(|sites| {
+                    sites.into_iter().any(|(body, i)| {
+                        if body != *owner {
+                            return false;
+                        }
+                        let Some(site) = self.model.sites.sites.get(i as usize) else {
+                            return false;
+                        };
+                        let Some(column) = self.model.sites.places.get(site.place.0 as usize)
+                        else {
+                            return false;
+                        };
+                        column.typed.len() > 1
+                            && column.typed.len() == places.len()
+                            && column.typed.iter().all(|p| places.contains(p))
+                            && column.typed.contains(place)
+                            && matches!(site.origin, SiteOrigin::Terminal {
+                        point: crate::facts::SegmentPoint::Before(at), ..
+                    } if Some(at) == id.occurrence.exit)
+                    })
+                })
+            };
+            if !matches!(
+                id.role,
+                EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop
+            ) || !place.projection.is_empty() {
+                continue;
+            }
+            if places.contains(place) && (subjects.contains(place) || identified()) {
+                extra
+                    .scope_sites
+                    .entry((*owner, place.clone()))
+                    .or_default()
+                    .insert((node, id.occurrence));
+            } else if let [child] = places.as_slice() {
+                // A field with a separate column can share the
+                // parent's drop. Never use this to prove a drop of
+                // the field itself, only to relocate its scope text.
+                if place.contains(child) && !child.projection.is_empty()
+                    && subjects.contains(child) && subjects.len() == 1
+                {
+                    extra
+                        .scope_sites
+                        .entry((*owner, child.clone()))
+                        .or_default()
+                        .insert((node, id.occurrence));
+                }
+            }
+        }
+    }
     pub fn tagged(&mut self, node: usize, n: roxmltree::Node<'_, '_>) {
         if n.attribute("data-rv-kind") != Some("dot") || n.has_attribute("data-rv-v2-capture") {
             return;

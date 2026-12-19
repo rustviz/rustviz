@@ -112,6 +112,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     pub(super) fn receiving_place(&self, p: Place<'tcx>) -> Option<Named> {
         if p.as_local() == Some(RETURN_PLACE) {
+            if let Some((item, ..)) = self.static_destination() {
+                return Some(item);
+            }
             return Some(Named {
                 id: PlaceId::local(RETURN_PLACE),
                 name: "the return value".into(),
@@ -160,6 +163,19 @@ impl<'tcx> Compiler<'_, 'tcx> {
         for _ in 0..16 {
             if let Some(d) = self.assembled(to, temp, &parts, leaf) {
                 return Some(d);
+            }
+            // A call result has its own receipt proof with its
+            // normal successor and exact component (receipts.rs).
+            if !parts.is_empty() && self.place_matches(to,temp)
+                && matches!(self.assignment(*route.first()?),Some((_,Rvalue::Use(_)|Rvalue::Aggregate(..)))) {
+                if let Some(mut owner) = self.literal_product(*route.last()?, temp) {
+                    for part in &parts {
+                        part.project(&mut owner.id,&mut owner.name);
+                    }
+                    owner.ty=leaf;
+                    owner.components=parts;
+                    return Some(Destination::Place(owner));
+                }
             }
             let at = self.consumer(*route.last()?, temp)?;
             if route.contains(&at) {

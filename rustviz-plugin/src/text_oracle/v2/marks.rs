@@ -15,6 +15,8 @@ pub(super) struct Related {
 }
 pub(super) struct Extra<'a> {
     pub exits:BTreeMap<(u32,PlaceId,usize),usize>,
+    pub scope_sites: BTreeMap<(u32, PlaceId), BTreeSet<(usize, crate::facts::Occurrence)>>,
+    pub static_notes:BTreeMap<(u32,u32,usize),usize>,
     pub related:BTreeMap<(usize,String),Related>,
     pub tokens: &'a FunctionTokens,
     pub columns: &'a Columns,
@@ -33,6 +35,10 @@ struct Item {
     event: &'static str,
 }
 impl<'a> Extra<'a> {
+    pub fn source_line(&self, node: usize, body: u32) -> Option<usize> {
+        let item = self.items.get(node.checked_sub(self.first)?)?;
+        (item.body == body).then_some(item.line)
+    }
     pub fn has_call<'tcx>(&self,tcx:TyCtxt<'tcx>,mir:&rustc_middle::mir::Body<'tcx>,proof:&verify::Proven)->bool{
         self.items.get(proof.node().wrapping_sub(self.first))
             .is_some_and(|i|self.tokens.call(tcx,mir,proof,i.at,self.rows,None).is_some())
@@ -42,6 +48,8 @@ impl<'a> Extra<'a> {
             tokens,columns,
             rows,
             exits:BTreeMap::new(),
+            scope_sites:BTreeMap::new(),
+            static_notes:BTreeMap::new(),
             related:BTreeMap::new(),
             first,
             timeline: panel == "timeline",
@@ -189,17 +197,62 @@ impl<'a> Extra<'a> {
                 }
             }
         }
-        // The failure belongs to the question mark, not to a common
-        // receiver borrow. Prefer the existing visible result icon of
-        // the precise operand passed to this same Try::branch.
-        let question_calls=proofs.iter().filter_map(|p|{
-            let Fact::Relay{mode:RelayMode::QuestionMark(_),passed,..}=p.fact() else{return None};
-            let n=nodes.get(p.node())?;
-            if n.attribute("data-rv-kind")!=Some("fn"){return None}
-            let line=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
-            Some(((p.domain().body.def_index(),line,p.delivery()?,passed.clone()),p.node()))
-        }).collect::<BTreeMap<_,_>>();
-        for p in proofs {
+        // Anchor both outcomes to the call whose result this exact
+        // Try::branch consumes. Its location identifies the call even
+        // with two identical operands on one row.
+        let mut question_calls = BTreeMap::new();
+        for p in proofs.iter() {
+            let Fact::Relay { mode: RelayMode::QuestionMark(_), passed, .. } = p.fact() else { continue };
+            let (Some(branch), Some(n)) = (p.delivery(), nodes.get(p.node())) else { continue };
+            if n.attribute("data-rv-kind") != Some("fn") || p.capture().is_some() { continue }
+            let Some(row) = n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) else { continue };
+            question_calls.entry((p.domain().body.def_index(), branch))
+                .or_insert_with(BTreeSet::new).insert((row, passed, p.node()));
+        }
+        let question_calls: BTreeMap<_, _> = question_calls.into_iter().filter_map(|(k, sites)| {
+            let (row, input, node) = sites.first()?;
+            (sites.len() == 1).then(|| (k, (*row, (*input).clone(), *node)))
+        }).collect();
+        // When a successful payload is moved into an argument, another
+        // argument or the receiver can already own a temporary on this
+        // row. It may even drop on the opposite path. Keep the read and
+        // both halves of its proved delivery with the producing call.
+        let mut successes = BTreeMap::new();
+        for p in proofs.iter() {
+            let Fact::Handoff { delivery: d } = p.fact() else { continue };
+            let Some(Parcel::Success { local, .. }) = &d.parcel else { continue };
+            let ItemOrigin::Projection { producer, .. } = d.origin else { continue };
+            if d.mode == Pass::Move && matches!(d.destination, Recipient::Argument { .. })
+                && d.components.is_empty() && d.reborrow.is_none() && p.capture().is_none()
+            {
+                let body = p.domain().body.def_index();
+                if let Some(&(row, _, node)) = question_calls.get(&(body, producer)) {
+                    successes.insert((body, d.read, local.clone()), (row, node));
+                }
+            }
+        }
+        for p in proofs.iter_mut() {
+            // A fallible initializer may write the return place
+            // and end the slot on the ? row. Reuse a single existing
+            // dot of this binding there. Never create a mark for
+            // this annotation or choose between lanes by spelling.
+            if let Fact::StorageEnd{place,parameter:false,..}=p.fact(){
+                let body=p.domain().body.def_index();
+                if let Some(&(line,_,_))=p.execution.early_exits.first(){
+                    if p.capture().is_none() && p.execution.early_exits.iter().all(|x|x.0==line){
+                        if let Some(hash)=columns.get(&(body,place.id.clone())).filter(|h|h.len()==1).and_then(|h|h.first()){
+                            if let Some([i])=dots.get(&(body,*hash,line)).map(Vec::as_slice){
+                                if nodes[*i].attribute("data-rv-leg").is_none(){
+                                    p.placed(*i);
+                                    p.execution.on_exit_row=true;
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if p.execution.message.is_some(){continue}
             let old=nodes.get(p.node());
             let Item {body,at,line,y,event}=if let Some(n)=old {
                 if n.attribute("data-rv-kind")!=Some("dot") || p.capture().is_some() ||
@@ -217,10 +270,24 @@ impl<'a> Extra<'a> {
             {
                 return Err("added mark outside occurrence");
             }
-            if let Fact::Result{via:ResultPath::EarlyReturn{branch,input,..},..}=p.fact(){
-                if let Some(&n)=question_calls.get(&(body,line,*branch,input.clone())){
-                    p.placed(n);
-                    continue
+            if p.capture().is_none() {
+                let question = match p.fact() {
+                    Fact::Result { via: ResultPath::EarlyReturn { branch, input, .. }, .. } =>
+                        question_calls.get(&(body, *branch))
+                            .filter(|(_, place, _)| place == input).map(|&(row, _, n)| (row, n)),
+                    Fact::Handoff { delivery: d } => match &d.parcel {
+                        Some(Parcel::Success { local, .. }) =>
+                            successes.get(&(body, d.read, local.clone())).copied(),
+                        _ => None,
+                    },
+                    Fact::Consumed { source, .. } |
+                    Fact::Move { source, to: Destination::Unspecified, .. } =>
+                        successes.get(&(body, at, source.id.clone())).copied(),
+                    _ => None,
+                };
+                if let Some((_, node)) = question.filter(|(row, _)| *row == line) {
+                    p.placed(node);
+                    continue;
                 }
             }
             let related=(p.node()>=self.first).then(||self.related.get(&(p.node(),p.key()))).flatten();
@@ -324,6 +391,12 @@ impl<'a> Extra<'a> {
                     p.placed(index);
                     continue;
                 }
+            }
+            // These writes have no new drawing site. The target (or
+            // source of a static store) needs its own existing dot.
+            if matches!(p.fact(),Fact::IndirectWrite{via:WriteRoute::Assignment,..}){
+                p.placed(usize::MAX);
+                continue
             }
             let (x, label, hash) = if let Some((hash, (x, label))) =
                 column.and_then(|h| headers.get(&h).map(|v| (h, *v)))
@@ -432,6 +505,44 @@ impl<'a> Extra<'a> {
             });
             p.placed(index);
         }
+        // A failed test can end the loan on the next arm's dot. Place
+        // the restriction on the attempted pattern, before placing ends.
+        let mut moves = Vec::new();
+        for (index,proof) in proofs.iter().enumerate() {
+            let Some(arm) = proof.execution.guard_attempt else { continue };
+            let Some(node) = nodes.get(proof.node()) else { continue };
+            let Some(hash) = node.attribute("data-hash") else { continue };
+            let Some(line) = node.attribute("data-rv-line").and_then(|s|s.parse().ok()) else { continue };
+            let body = proof.domain().body.def_index();
+            let Some(indices) = dots.get(&(body, hash, line)) else { continue };
+            if let Some(i) = guard_dot(arm, node, &nodes, indices).or_else(||
+                guard_interval(tcx, arm, proof, node, &nodes, proofs)) {
+                moves.push((index,i));
+            }
+        }
+        for (index,i) in moves {
+            proofs[index].placed(i);
+        }
+        // Resolve a later decision only after all projected columns
+        // are final. A common dot can host either outcome. A dot in a
+        // match arm may host its own guard's end, including on failure,
+        // only when the exact guard borrow has been placed there.
+        for i in 0..proofs.len(){
+            let p=&proofs[i];
+            let Some(row)=p.execution.test_row else{continue};
+            let Some(hash)=nodes.get(p.node()).and_then(|n|n.attribute("data-hash")) else{continue};
+            let Some(indices)=dots.get(&(p.domain().body.def_index(),hash,row)) else{continue};
+            let Fact::End{loan,..}=p.fact() else{continue};
+            let mut eligible=indices.iter().copied().filter(|&k|{
+                let common=nodes[k].attribute("data-rv-leg").is_none() &&
+                    nodes[k].attribute("data-rv-mark").is_some_and(|v|v.split(';').any(|f|f=="g="));
+                common || proofs.iter().any(|start|start.node()==k && start.domain().body==p.domain().body &&
+                    matches!(start.fact(),Fact::Borrow{loan:q,usage:Some(BorrowUse::Guard{..}),..} if q==loan))
+            });
+            if let (Some(target),None)=(eligible.next(),eligible.next()){
+                proofs[i].placed(target);
+            }
+        }
         let mut extended = xml.to_owned();
         let end = xml.rfind("</svg>").ok_or("missing panel end")?;
         extended.insert_str(end, &new);
@@ -451,6 +562,136 @@ impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for Participants<'_, 'tcx> {
         }
     }
 }
+
+/// A failure dot may be the *only* dot at the pattern. Use an
+/// existing interval on the attempted arm only when its state proof
+/// names this very loan and place. Leave the failed release on its
+/// own dot. A nearby line or an inactive stub cannot stand in.
+fn guard_interval(
+    tcx: TyCtxt<'_>,
+    arm: crate::facts::SourceArm,
+    start: &verify::Proven,
+    node: &roxmltree::Node<'_, '_>,
+    nodes: &[roxmltree::Node<'_, '_>],
+    proofs: &[verify::Proven],
+) -> Option<usize> {
+    use crate::row_space::RowOf;
+    use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
+    use rustc_hir::{self as hir, ExprKind};
+    let Fact::Borrow { loan, usage: Some(BorrowUse::Guard { .. }), .. } = start.fact() else {
+        return None;
+    };
+    let MarkHandle::Dot { body, hash, mut leg, row, .. } =
+        MarkHandle::parse(node.attribute("data-rv-mark")?)? else { return None };
+    let mut parts = leg.0.iter_mut().filter(|(br, _)| br.0 == arm.branch.local_id.as_u32());
+    let (_, index) = parts.next()?;
+    if parts.next().is_some() || *index == arm.index { return None }
+    *index = arm.index;
+    let hir::Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    let ExprKind::Match(_, arms, hir::MatchSource::Normal) = expr.kind else { return None };
+    let which = arms.get(arm.index)?;
+    let guard = which.guard?;
+    if guard.span.from_expansion() || which.pat.span.from_expansion() { return None }
+    let mut candidates = proofs.iter().filter_map(|q| {
+        let Fact::Access { access: Access::Crossing { target, loan: id,
+            mutable: false, through: false, reserved: false, carried: false,
+            imaginary: false, .. }, .. } = q.fact() else { return None };
+        if q.domain().body != start.domain().body || Some(*id) != loan.index
+            || target.id != loan.source.id { return None }
+        let cell = nodes.get(q.node())?;
+        if cell.attribute("data-rv-kind") != Some("branch_line") { return None }
+        let MarkHandle::Stroke { body: b, hash: h, leg: l, row: r, end, inactive: None, .. } =
+            MarkHandle::parse(cell.attribute("data-rv-mark")?)? else { return None };
+        (b == body && h == hash && leg == l && r == row && end > r
+            && end <= tcx.end_row_of(guard.span).0).then_some(q.node())
+    });
+    let target = candidates.next()?;
+    candidates.next().is_none().then_some(target)
+}
+
+/// Keep the column and all enclosing lanes. Only a sibling of the
+/// very same match may replace the initial placement. Model handles
+/// survive in V2 even when contract recording is off.
+fn guard_dot(
+    arm: crate::facts::SourceArm,
+    current: &roxmltree::Node<'_, '_>,
+    nodes: &[roxmltree::Node<'_, '_>],
+    indices: &[usize],
+) -> Option<usize> {
+    use crate::svg_generator::svg_frontend::timeline_panel::single::contract::MarkHandle;
+    let identity = |node: &roxmltree::Node<'_, '_>| {
+        let MarkHandle::Dot { body, hash, leg, row, .. } =
+            MarkHandle::parse(node.attribute("data-rv-mark")?)? else { return None };
+        Some((body, hash, leg, row))
+    };
+    if indices.len() < 2 { return None }
+    let mut expected = identity(current)?;
+    let mut parts = expected.2.0.iter_mut()
+        .filter(|(branch, _)| branch.0 == arm.branch.local_id.as_u32());
+    let (_, index) = parts.next()?;
+    if parts.next().is_some() || *index == arm.index { return None }
+    *index = arm.index;
+    let mut matches = indices.iter().copied()
+        .filter(|&i| identity(&nodes[i]).as_ref() == Some(&expected));
+    let target = matches.next()?;
+    matches.next().is_none().then_some(target)
+}
+
+/// A dot and its overlaid call are one hover. When two successive
+/// calls use the same column, the dot can carry the earlier interval
+/// and the later release, with only the later issue on the call.
+/// Let the later call carry its own release. Never move an end to a
+/// different hit position, or leave a dot without an explanation.
+pub(super) fn consecutive_calls(nodes: &[roxmltree::Node<'_, '_>], printed: &mut [verify::Proven]) {
+    let direct = |p: &verify::Proven| p.arm().is_some() && p.cue().is_some() && p.capture().is_none()
+        && p.execution.phrase.is_none() && p.execution.poll.is_none();
+    if !printed.iter().any(|p| direct(p) &&
+        matches!(p.fact(), Fact::End { returning: Some(CallEnd::Named(_)), .. })) {
+        return;
+    }
+    // Keep just the last two records at each physical mark.
+    let mut tails = BTreeMap::new();
+    for (i, p) in printed.iter().enumerate() {
+        tails.entry(p.node()).and_modify(|v: &mut (Option<usize>, usize)| *v = (Some(v.1), i))
+            .or_insert((None, i));
+    }
+    let mut dots = BTreeMap::new();
+    for (&node, &(prev, last)) in &tails {
+        let point = nodes[node];
+        if !point.has_tag_name("circle") || point.attribute("data-rv-kind") != Some("dot") { continue; }
+        let (Some(hash), Some(x), Some(y)) =
+            (point.attribute("data-hash"), point.attribute("cx"), point.attribute("cy")) else { continue };
+        dots.entry((hash, x, y)).and_modify(|v| *v = None).or_insert(Some((node, prev, last)));
+    }
+    for (&call, &(prev, i)) in &tails {
+        let start = &printed[i];
+        let Fact::Borrow {
+            loan, to: Some(Destination::Call { at: invoked, callee, .. }), usage: None, formatting: None,
+        } = start.fact() else { continue };
+        let MarkWitness::Point(Cut::At(issue)) = start.domain().witness else { continue };
+        if prev.is_some() || !direct(start) || loan.index.is_none() || loan.kind != LoanKind::Shared { continue; }
+        let glyph = nodes[call];
+        if !glyph.has_tag_name("use") || glyph.attribute("data-rv-kind") != Some("call") { continue; }
+        let (Some(hash), Some(x), Some(y)) =
+            (glyph.attribute("data-hash"), glyph.attribute("x"), glyph.attribute("y")) else { continue };
+        let Some(&Some((dot, Some(before), last))) = dots.get(&(hash, x, y)) else { continue };
+        if last <= i || nodes[dot].parent() != glyph.parent() ||
+            nodes[dot].has_attribute("transform") || glyph.has_attribute("transform") { continue; }
+        let (earlier, end) = (&printed[before], &printed[last]);
+        if end.node() != dot || ![earlier, end].iter().all(|p| direct(p) && p.domain().body == start.domain().body
+            && p.arm() == start.arm() && p.cue() == start.cue()) { continue; }
+        let Fact::End { loan: prior, returning: Some(CallEnd::Named(_)), .. } = earlier.fact() else { continue };
+        let Fact::End { loan: released, returning: Some(CallEnd::Named(name)), .. } = end.fact() else { continue };
+        let MarkWitness::Edge(_, entry) = earlier.domain().witness else { continue };
+        let MarkWitness::Edge(exit, _) = end.domain().witness else { continue };
+        if entry.block == issue.block && issue.successor_within_block() == exit
+            && *invoked == format!("{exit:?}") && callee == name && prior.index != loan.index
+            && prior.source == loan.source && released == loan {
+            printed[last].placed(call);
+        }
+    }
+}
+
 fn subjects(f: &Fact) -> Vec<PlaceId> {
     use Fact::*;
     let mut out = vec![];
@@ -486,6 +727,7 @@ fn subjects(f: &Fact) -> Vec<PlaceId> {
             out.push(source.id.clone());
             if let Some(q)=produced.as_ref().and_then(|p|p.through.as_ref()){out.push(q.id.clone())}
         },
+        StaticAccess{place,..} => out.push(place.clone()),
         IndirectWrite { anchor:target, .. } | ReferentWrite { target, .. } => out.push(target.id.clone()),
         Parameter { dest, .. }
         | WriteThrough { dest, .. }
@@ -493,6 +735,7 @@ fn subjects(f: &Fact) -> Vec<PlaceId> {
         | Store { dest, .. }
         | Constant { dest, .. }
         | StaticCopy { dest, .. }
+        | StaticInit { dest, .. }
         | Signature { dest, .. }
         | Yielded { dest, .. } => out.push(dest.id.clone()),
         Relay { passed, .. } => out.push(passed.clone()),
