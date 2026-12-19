@@ -181,6 +181,10 @@ pub(super) struct Execution {
     // Rendered source row, true for a ? residual, and the MIR
     // location of the write to the function result on that exit.
     pub early_exits:Vec<(usize,bool,Location)>,
+    // On a shared StorageDead, returns after binding have their own clause.
+    pub bound_returns: Option<Box<scope_exit::BoundReturns>>,
+    // All returns at this end interrupted this local's let initializer.
+    pub skipped_binding: bool,
     pub question_exit: bool,
     // The only jump that reaches a lexical end whose own row has
     // no separate dot at that exit. The number is a panel line.
@@ -244,6 +248,7 @@ pub(super) struct Execution {
     // unconditional on this particular incoming path.
     pub parts:Vec<RetainedPart>,
     pub definite_drop:Option<bool>,
+    pub scope_contents: Option<Box<scope_exit::Contents>>,
     pub dispatch:Option<TagDispatch>,
     pub retained_slice:Option<RetainedPart>,
     pub empty_tag:Option<(String,String,String)>,

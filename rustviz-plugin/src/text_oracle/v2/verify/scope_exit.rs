@@ -2,6 +2,11 @@
 //! their words only if the switch accounts for both and the effect
 //! is identical. Both occurrences keep their original certificates.
 use super::*;
+mod contents;
+pub(in super::super) use contents::Contents;
+pub(super) use contents::explain;
+pub(super) mod returns;
+pub(in super::super) use returns::BoundReturns;
 
 pub(super) fn storage_ends(mir: &Body<'_>, local: Local) -> BTreeSet<Location> {
     mir.basic_blocks
@@ -172,6 +177,7 @@ pub(in super::super) fn pair(
 ) {
     let mut last = BTreeMap::new();
     for j in 0..proofs.len() {
+        returns::separate(tcx, owners, &mut proofs[j]);
         let right = &proofs[j];
         let Some(i) = last.insert(right.node, j) else {
             continue;
@@ -186,6 +192,10 @@ pub(in super::super) fn pair(
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
         if common(mir, left, right).is_none() {
             continue;
+        }
+        // One sentence for two paths cannot identify only one variant.
+        if left.execution.scope_contents != right.execution.scope_contents {
+            proofs[j].execution.scope_contents = Some(Box::new(Contents::Unknown));
         }
         proofs[i].execution.phrase = Some(templates::Phrase::EitherScope);
         proofs[j].execution.phrase = Some(templates::Phrase::EitherOutcome);

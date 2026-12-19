@@ -1698,6 +1698,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
     // only when rustc says a region is needed for dropping this
     // binding. Structural type names are not evidence of dropck.
     pub(super) fn explain_empty_drops(&self,c:&Compiler<'_, 'tcx>,out:&mut [Proven]){
+        scope_exit::explain(c,out);
         let (Some(input),Some(t))=(&c.bwf.input_facts,&c.bwf.location_table) else{return};
         let mut pol=None;
         for p in out{

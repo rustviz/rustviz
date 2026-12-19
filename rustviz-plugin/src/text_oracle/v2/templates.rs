@@ -3112,7 +3112,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             format!("Rust skips {} here because it holds no value.",place.name),
             format!("Nothing to drop in {} here.",place.name)),
         Drop{place,decision:DropDecision::Direct,flag:true,temporary:false,..} if proof.execution.definite_drop==Some(true)=>(
-            format!("{}’s resource is dropped when the function returns.",place.name),
+            format!("{}’s {} is dropped when the function returns.",place.name,
+                if proof.execution.scope_contents.is_some(){"value"}else{"resource"}),
             format!("{} dropped on return.",place.name)),
         Drop{place,decision:DropDecision::Direct,flag:true,..} if proof.execution.definite_drop.is_some()=>(
             format!("Rust drops {} here.",place.name),format!("{} dropped.",place.name)),
@@ -3170,6 +3171,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         }
         Drop{place,temporary:true,..}=>(
             format!("Rust drops {} here.",place.name),format!("{} dropped.",place.name)),
+        Drop{place,decision:DropDecision::Direct,scope_resource:Some(true),..}
+            if proof.execution.scope_contents.is_some()=>{
+            let (a,b)=drop_contents(proof);
+            (format!("{} goes out of scope. {a}",place.name),format!("{} goes out of scope. {b}",place.name))
+        }
         Drop{place,scope_resource:Some(resource),..}=>{
             let what=if *resource{"resource"}else{"value"};
             (format!("{} goes out of scope. Its {what} is dropped.",place.name),
@@ -3181,18 +3187,48 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         StorageEnd{place,parameter:true,..}=>(
             format!("Parameter {} goes out of scope when the function returns.",place.name),
             format!("{} goes out of scope on return.",place.name)),
+        StorageEnd{place,initialized:None,..} if proof.execution.bound_returns.is_some()=>{
+            let name=&place.name;
+            match proof.execution.bound_returns.as_deref().unwrap(){
+                verify::scope_exit::BoundReturns::ByStage(exits)=>{
+                    let text=if exits.iter().all(|s|s.1){
+                        format!("Rust skips binding {name} if ? returns early during {name}’s initializer. Once bound, {name} leaves scope when ? returns early.")
+                    }else{
+                        format!("Rust skips binding {name} if a return interrupts {name}’s initializer. Once bound, {name} leaves scope on return.")
+                    };
+                    (text.clone(),text)
+                }
+                verify::scope_exit::BoundReturns::DuringOrAfter=>{
+                    let text=format!("Rust skips binding {name} if it’s still evaluating {name}’s initializer. Otherwise {name} leaves scope.");
+                    (text.clone(),text)
+                }
+                verify::scope_exit::BoundReturns::Later(exits)=>{
+                    let at=if exits.iter().all(|s|s.1){"When ? returns early on"}else{"On return at"};
+                    let rows=exits.iter().map(|s|s.0).collect::<BTreeSet<_>>().into_iter()
+                        .map(|l|format!("L{l}")).collect::<Vec<_>>();
+                    let lines=connect(&rows.iter().map(String::as_str).collect::<Vec<_>>(),"or");
+                    let lead=format!("Rust hasn’t bound {name} yet. {at} {lines}, {name}");
+                    let full=format!("{lead} goes out of scope.");
+                    let short=format!("{lead} leaves scope.");
+                    if prefix(proof).is_some_and(|s|s.split_whitespace().count()+full.split_whitespace().count()>25){
+                        (short.clone(),short)
+                    }else{(full,short)}
+                }
+            }
+        }
         StorageEnd{place,initialized,..} if names_return(proof)=>{
             let p=&place.name;
             let sites=&proof.execution.early_exits;
             let lines=sites.iter().map(|(l,_,_)|l).collect::<BTreeSet<_>>();
             let which=lines.iter().map(|l|format!("L{l}")).collect::<Vec<_>>().join(" or ");
             match initialized{
-                Some(false)=>(format!("Execution returns at {which} without initializing {p}."),
+                Some(false)=>without_initializing(proof,p,
+                    format!("Execution returns at {which} without initializing {p}."),
                     format!("Return at {which} without initializing {p}.")),
                 _=>(format!("{p} goes out of scope on return at {which}."),format!("{p} leaves scope on return at {which}.")),
             }
         }
-        StorageEnd{place,initialized:Some(false),..}=>(
+        StorageEnd{place,initialized:Some(false),..}=>without_initializing(proof,&place.name,
             format!("Execution leaves this scope without initializing {}.",place.name),
             format!("Scope ends without initializing {}.",place.name)),
         StorageEnd{place,initialized:None,..} if !proof.execution.early_exits.is_empty()
@@ -4296,6 +4332,10 @@ impl Phrase{
                 let s=format!("{} goes out of scope",place.name);
                 (s.clone(),s)
             }
+            (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..}) if p.execution.scope_contents.is_some()=>{
+                let (a,b)=drop_contents(p);
+                (format!("on both paths. {a}"),format!("on both paths. {b}"))
+            }
             (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..})=>(
                 "on both paths. Its resource is dropped.".into(),"on both paths. Resource dropped.".into()),
             (Self::EitherOutcome,Fact::StorageEnd{..})=>("on both paths.".into(),"on both paths.".into()),
@@ -5024,4 +5064,33 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
             if let Some(n)=finish{lines[n].execution.phrase=Some(Phrase::Finish)}
         }
     }
+}
+
+// The full Drop remains on the enum value even for a fieldless variant.
+fn drop_contents(p:&verify::Proven)->(String,String){
+    use verify::scope_exit::Contents;
+    let explain="Its value is dropped.";
+    let brief="Value dropped.";
+    let suffix=match p.execution.scope_contents.as_deref(){
+        Some(Contents::Unit(v))=>format!("{v} has no fields to drop."),
+        Some(Contents::Plain(v))=>format!("No field of {v} needs dropping."),
+        Some(Contents::Custom)=>"Rust runs its Drop implementation.".to_owned(),
+        _=>return (explain.into(),brief.into()),
+    };
+    let lead=prefix(p).map_or(0,|s|s.split_whitespace().count());
+    if lead+5+explain.split_whitespace().count()+suffix.split_whitespace().count()>25 {
+        return (explain.into(),brief.into())
+    }
+    (format!("{explain} {suffix}"),format!("{brief} {suffix}"))
+}
+
+// An uninitialized slot alone is insufficient. In a declaration
+// without an initializer the name is already in scope.
+fn without_initializing(proof:&verify::Proven,name:&str,mut full:String,mut brief:String)->(String,String){
+    if proof.execution.skipped_binding{
+        let detail=format!(" Rust skips binding {name}.");
+        full.push_str(&detail);
+        brief.push_str(&detail);
+    }
+    (full,brief)
 }
