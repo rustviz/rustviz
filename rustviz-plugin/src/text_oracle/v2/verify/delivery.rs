@@ -354,7 +354,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                                     format!("the target of the reference moved from {}", place.name)
                                 }
                                 Pass::Copy => format!(
-                                    "the target of the reference copied from {}",
+                                    "what the copy of {} points to",
                                     place.name
                                 ),
                                 _ => format!("the target of the reference from {}", place.name),
@@ -1629,16 +1629,67 @@ impl<'tcx> Compiler<'_, 'tcx> {
         {
             return None;
         }
+        // A fresh reference and the reference stored in the vector
+        // can be two different MIR values. Retain the second issue on
+        // the first proof only when its output reaches this exact slot.
+        let reborrow_input = if g.source_side {
+            self.vector_reborrow(d, route, ops.iter().nth(index)?, list.build)
+                .map(|(next, place)| {
+                    if next != d.read {
+                        d.reborrow = Some(format!("{next:?}"));
+                    }
+                    place
+                })
+        } else {
+            None
+        };
         route.extend([list.pass, call]);
         d.parcel = Some(Parcel::Vector {
             list,
             index,
+            reborrow_input,
             normal,
             outer,
             unique,
             pack: None,
         });
         Some(())
+    }
+
+    fn vector_reborrow(
+        &self,
+        d: &Delivery,
+        route: &[Location],
+        input: &Operand<'tcx>,
+        build: Location,
+    ) -> Option<(Location, PlaceId)> {
+        let ItemOrigin::Borrow { issue, .. } = &d.origin else { return None };
+        let offset = route.len().checked_sub(d.components.len() + 3)?;
+        let [first, next, tail @ ..] = &route[offset..] else { return None };
+        if (first != issue && next != issue) || *issue != d.read || tail.last() != Some(&build) {
+            return None;
+        }
+        let (reference, Rvalue::Ref(_, kind, _)) = self.assignment(*first)? else { return None };
+        let (stored, Rvalue::Ref(_, again, source)) = self.assignment(*next)? else { return None };
+        if kind != again || self.follow_reborrow(*first, *reference) != Some(*next) {
+            return None;
+        }
+        // A reference inside a struct (or tuple) element first enters
+        // that field. Prove each operand in order up to the array.
+        let (mut place, mut at) = (*stored, *next);
+        for (&owner, part) in tail.iter().zip(d.components.iter().rev()) {
+            let (dest, Rvalue::Aggregate(k, args)) = self.assignment(owner)? else { return None };
+            let mut slots = args.iter().enumerate().filter(|(_, op)| op.place() == Some(place));
+            let (i, _) = slots.next()?;
+            if slots.next().is_some() || self.component(k, i, args.len()).as_ref() != Some(part)
+                || self.prior(place, owner) != Some(at)
+            {
+                return None;
+            }
+            (place, at) = (*dest, owner);
+        }
+        (input.place() == Some(place) && self.prior(place, build) == Some(at))
+            .then(|| (*next, PlaceId::new(self.tcx, *source)))
     }
 
     // A format argument builder is a call on a reborrow of

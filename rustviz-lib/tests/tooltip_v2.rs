@@ -847,6 +847,7 @@ fn attachment_mutations_every_kind() {
             "MacroInput",
             "Constructed",
             "StaticCopy",
+            "StaticInit",
             "Output",
             "TestRead",
             "Caption",
@@ -1008,8 +1009,8 @@ fn exit_selects_a_specific_destructor() {
         &[
             (
                 "s@L9:dot:exit_path_drop",
-                "On this path, s goes out of scope. Its resource is dropped.",
-                "On this path, s goes out of scope. Resource dropped.",
+                "When c is true and r.is_empty() is true, s goes out of scope. Its resource is dropped.",
+                "When c is true and r.is_empty() is true, s goes out of scope. Resource dropped.",
             ),
             (
                 "s@L15:dot:owner_go_out_of_scope",
@@ -1650,7 +1651,7 @@ fn selected_exit_keeps_each_retiring_participant() {
         assert!(!rows.iter().any(|r|r["mark"].as_str().unwrap().starts_with("bytes@L5:")));
         for (end, src) in ends.iter().zip(["*s"]) {
             assert_eq!(end["fact"]["loan"]["source"]["name"], src);
-            assert_eq!(end["label"], "On each pass where item == 32, ");
+            assert_eq!(end["label"], "On each pass where item == b' ', ");
             assert_eq!(end["arm"], "bb10[8] -> bb12[0]");
             assert!(end["mark"]
                 .as_str()
@@ -2127,7 +2128,7 @@ fn both_return_paths_reborrow_the_index_result_twice() {
             "bb12[10]",
             "bb13[2]",
             "bb13[3]",
-            "On each pass where item == 32, ",
+            "On each pass where item == b' ', ",
         ),
         (
             "bb11[10]",
@@ -2667,11 +2668,14 @@ fn unwinding_cleanup_is_always_qualified_and_separate_from_normal_destruction() 
     // on a different path. This says nothing about whether a panic
     // occurs or which panic strategy an eventual binary will use.
     let dir = tempfile::tempdir().unwrap();
-    let (_, side) = render_with_census(dir.path(), "c9_06_panic_branch", true);
+    let (svg, side) = render_with_census(dir.path(), "c9_06_panic_branch", true);
+    assert!(!svg.contains("unwinds") && !svg.contains("during cleanup"));
+    assert!(svg.contains("The other branch diverges"));
     let drops: Vec<_> = side["records"]
         .as_array()
         .unwrap()
         .iter()
+        .chain(side["internal"].as_array().unwrap().iter())
         .filter(|r| r["fact"]["kind"] == "Drop" && r["fact"]["place"]["name"] == "v")
         .collect();
     assert_eq!(drops.len(), 2);
@@ -2679,6 +2683,8 @@ fn unwinding_cleanup_is_always_qualified_and_separate_from_normal_destruction() 
         .iter()
         .find(|d| d["witness"] == "Point(At(bb13[0]))")
         .unwrap();
+    assert_eq!(r["rule"], "C6");
+    assert!(side["records"].as_array().unwrap().iter().all(|x| x["witness"] != r["witness"]));
     assert_eq!(r["fact"]["cleanup"]["entry"], json!([13, 0]));
     assert_eq!(r["fact"]["exit"], json!([6, 0]));
     assert!(r["fact"]["cleanup"]["runtime_call"].is_number());
@@ -2693,6 +2699,7 @@ fn unwinding_cleanup_is_always_qualified_and_separate_from_normal_destruction() 
         .find(|d| d["witness"] == "Point(At(bb11[8]))")
         .unwrap();
     assert!(normal["fact"]["cleanup"].is_null());
+    assert!(normal["range"].is_array());
     assert_ne!(r["node"], normal["node"]);
     assert!(side["obligations"]
         .as_array()
@@ -2701,7 +2708,8 @@ fn unwinding_cleanup_is_always_qualified_and_separate_from_normal_destruction() 
         .any(|o| o["stmt"]
             .as_str()
             .is_some_and(|s| s.ends_with("#Drop@bb13[0]~bb13[0]^bb6[0]/_1"))
-            && o["proof"] == r["id"]));
+            && o["c6"]["explicit_panic"] == true
+            && o["proof"].is_null() && o["internal_cleanup"] == r["id"]));
 }
 
 #[test]
@@ -2752,7 +2760,9 @@ fn nonreturning_loop_call_names_its_own_landing_pad() {
     // third: the no-return call has cleanup bb7 dropping t3 (_4)
     // then bb8 dropping s3 (_1). The pad numbers change in elaboration.
     let dir = tempfile::tempdir().unwrap();
-    let (_, rows) = render(dir.path(), "panic_in_endless_loop_1545");
+    let (svg, side) = render_with_census(dir.path(), "panic_in_endless_loop_1545", true);
+    assert!(!svg.contains("unwinds") && !svg.contains("during cleanup"));
+    let rows = side["internal"].as_array().unwrap();
     for (name, at) in [("t3", "bb7[0]"), ("s3", "bb8[0]")] {
         let r = rows
             .iter()
@@ -2761,7 +2771,111 @@ fn nonreturning_loop_call_names_its_own_landing_pad() {
         assert_eq!(r["witness"], format!("Point(At({at}))"));
         assert_eq!(r["fact"]["exit"], json!([6, 9]));
         assert_eq!(r["fact"]["cleanup"]["entry"], json!([7, 0]));
+        assert_eq!(r["rule"], "C6");
         assert_eq!(r["brief"], format!("If the call unwinds, {name} dropped during cleanup."));
+    }
+}
+
+#[test]
+fn assertion_path_postcondition_and_message_are_distinct() {
+    // bb2[2] -> bb3 is the sole normal continuation. bb4 formats
+    // the message and bb6[4] calls panic_fmt. Neither it nor the
+    // failure reporter at bb9[18] reaches the move at bb8[10].
+    let src = r#"fn main() {
+    let s = String::from("abc");
+    let r = &s;
+    assert!(r.len() > 1, "too short: {}", s);
+    assert_eq!(s.len(), 3);
+    let t = s;
+    println!("{}", t);
+}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(dir.path(), "assert_message_then_move", src, true);
+    let rows = side["records"].as_array().unwrap();
+    for (kind, at, long, short) in [
+        ("Move", "bb8[10]", "Move from s to t.", "Move from s to t."),
+        ("Consumed", "bb8[10]", "s’s resource has moved to t. You can’t use s.", "s moved to t. Unusable."),
+        ("Borrow", "bb3[9]", "len borrows s immutably.", "Immutable borrow of s for len."),
+        ("Drop", "bb12[7]", "t goes out of scope. Its resource is dropped.", "t goes out of scope. Resource dropped."),
+    ] {
+        let row = rows.iter().find(|r| r["fact"]["kind"]==kind &&
+            r["witness"]==format!("Point(At({at}))")).unwrap();
+        assert_eq!(row["explain"],long);
+        assert_eq!(row["brief"],short);
+        assert!(row["cue"].to_string().contains("bb6[4]") && row["label"].is_null());
+    }
+    for key in ["explain", "brief"] {
+        assert!(rows.iter().any(|r| r["mark"]=="s@L4:branch_line:full_privilege"
+            && r[key]=="In the assertion, s owns its String."));
+        assert!(rows.iter().any(|r| r["witness"]=="Point(At(bb4[5]))" &&
+            r[key].as_str().unwrap().starts_with("If this assert! fails, panic! borrows s immutably")));
+    }
+    assert!(!svg.contains("other branch diverges") && !svg.contains("In the if branch"));
+}
+
+#[test]
+fn assertion_path_survives_an_optional_check_and_an_enclosing_join() {
+    // bb28 tests eq(incomplete, &b), with the operands negated by
+    // assert!(!...). Failure enters bb29, which never returns. Both
+    // paths around the earlier if-let reach this check on success.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "rv3_v2_reference_contents");
+    let r = rows.iter().find(|r| r["body"]==14 && r["witness"]=="Point(At(bb30[22]))"
+        && r["fact"]["kind"]=="Copy").unwrap();
+    assert_eq!(r["arm"],"bb28[0] -> bb30[0]");
+    assert_eq!(r["cue"]["AssertSuccess"]["failure"],"bb29[4]");
+    assert_eq!(r["explain"], "Copy from the immutable reference in pair.left to copied.");
+    assert_eq!(r["brief"], "Copy from pair.left to copied.");
+}
+
+#[test]
+fn assertion_path_negated_operand_reverses_the_targets() {
+    // On bb7 is_empty returning false selects bb9. The opposite edge
+    // reaches core::panicking::panic at bb8[2], with cleanup only.
+    let src = r#"fn main() {
+    let v = vec![String::from("a")];
+    let first = &v[0];
+    assert!(!first.is_empty());
+    let w = v;
+    println!("{}", w.len());
+}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(dir.path(), "negated_assertion", src, true);
+    let r = side["records"].as_array().unwrap().iter().find(|x|x["mark"]=="v@L5:dot:move"
+        && x["fact"]["kind"]=="Consumed").unwrap();
+    assert_eq!(r["cue"]["AssertSuccess"]["failure"],"bb8[2]");
+    assert_eq!(r["arm"], "bb7[0] -> bb9[0]");
+    assert_eq!(r["explain"], "v’s resource has moved to w. You can’t use v.");
+    assert_eq!(r["brief"], "v moved to w. Unusable.");
+    assert!(!svg.contains("other branch diverges") && !svg.contains("On this path"));
+}
+
+#[test]
+fn assertion_path_written_panic_keeps_its_condition_and_message_borrow() {
+    // The n < 0 edge reaches an explicit panic; the message operand
+    // is borrowed in bb1. Only unwind reaches bb5 from bb3[4].
+    let src = r#"fn check(n: i32, msg: &String) {
+    if n < 0 {
+        panic!("negative: {}", msg);
+    }
+}
+fn main() {
+    let m = String::from("m");
+    check(1, &m);
+    let x = m;
+    println!("{}", x);
+}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(dir.path(), "panic_message", src, true);
+    assert!(!svg.to_lowercase().contains("unwind"));
+    for key in ["explain", "brief"] {
+        assert!(side["records"].as_array().unwrap().iter().any(|r|
+            r["mark"]=="msg@L3:call:pass_by_static_reference" &&
+            r[key].as_str().unwrap().starts_with("When n < 0, panic! borrows msg immutably")));
+    }
+    for kind in ["End","CallerBoundary"] {
+        assert!(side["internal"].as_array().unwrap().iter().any(|r| r["rule"]=="C6" &&
+            r["witness"]=="Edge(bb3[4], bb5[0])" && r["fact"]["kind"]==kind));
     }
 }
 
@@ -3146,7 +3260,7 @@ fn nested_options_keep_a_runtime_field_witness_on_both_arms() {
                     && r["fact"]["decision"] == "Fields"
             })
             .unwrap();
-        assert_eq!(d["label"], format!("In the {arm} arm, "));
+        assert_eq!(d["label"], format!("When Rust matches {arm}, "));
         assert_eq!(
             d["fact"]["retained"],
             json!({"local":1,"projection":[{"field":1}]})
@@ -3201,7 +3315,7 @@ fn two_reborrows_of_one_rc_keep_the_correct_consumers_and_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let (_, rows) = render(dir.path(), "c15_05_rc_strong_count");
     for (consumer, src, read, call, passed) in [
-        ("clone", "bb1[4]", "bb1[5]", "bb1[6]", 3),
+        ("Rc::clone", "bb1[4]", "bb1[5]", "bb1[6]", 3),
         ("Rc::strong_count", "bb2[11]", "bb2[12]", "bb2[13]", 11),
     ] {
         let r = rows
@@ -3213,8 +3327,12 @@ fn two_reborrows_of_one_rc_keep_the_correct_consumers_and_arguments() {
         assert_eq!(r["fact"]["usage"]["Argument"]["passed"]["local"], passed);
         assert_eq!(
             r["explain"],
-            format!("{consumer} reborrows &a immutably.")
+            format!("Rust borrows a immutably, then reborrows it for {consumer}.")
         );
+        assert_eq!(r["brief"],format!("Immutable borrow of a, then reborrow for {consumer}."));
+        assert_eq!(r["fact"]["loan"]["source"]["name"], "a");
+        assert_eq!(r["fact"]["loan"]["kind"], "Shared");
+        assert_eq!(r["fact"]["usage"]["Argument"]["kind"], "Shared");
         assert!(!rows.iter().any(|x| x["role"] == "dot"
             && x["fact"]["loan"]["issue"] == src
             && x["fact"]["kind"] == "Borrow"));
@@ -3355,10 +3473,21 @@ fn a_chained_receiver_only_names_the_input_that_went_to_parameter_one() {
         assert_eq!(r["fact"]["mode"]["Method"]["source"]["name"], source);
         assert_eq!(r["fact"]["receiver"], consumer);
         assert_eq!(r["fact"]["argument"], 1);
-        let verb = if how == "Move" { "moves" } else { "goes" };
-        assert!(r["explain"].as_str().unwrap().contains(&format!(
-            "{callee} result for {source} {verb} to {consumer}."
-        )));
+        let text = r["explain"].as_str().unwrap();
+        if how == "Move" {
+            assert!(text.contains(&format!(
+                "{consumer} takes ownership of {callee}’s result for {source}."
+            )), "{text}");
+        } else {
+            assert_eq!(r["phrase"], "MethodResult");
+            assert_eq!(text, format!("{callee}’s result goes to {consumer}."));
+            assert_eq!(r["brief"], text);
+            assert!(rows.iter().any(|q| q["node"]==r["node"] && q["body"]==r["body"] &&
+                q["route"]==json!(["bb4[5]","bb4[10]"]) &&
+                q["fact"]["loan"]["source"]==r["fact"]["mode"]["Method"]["source"] &&
+                q["explain"]==format!("{callee} borrows {source} immutably.")));
+            assert!(!text.contains("takes ownership"));
+        }
     }
 }
 
@@ -4932,9 +5061,11 @@ fn immediate_receiver_between_shared_uses_has_its_own_exit() {
         })
         .unwrap();
     assert_eq!(r["fact"]["operand"]["Parameter"], 1);
+    assert_eq!(r["input"]["receiver"], true);
+    assert_eq!(r["brief"], "The mutable borrow of s ends on return from push.");
     assert_eq!(
         r["explain"],
-        "The mutable borrow of s for parameter 1 ends when push returns."
+        "The mutable borrow of s ends when push returns."
     );
 }
 
@@ -4962,11 +5093,14 @@ fn nested_pair_of_reborrow_arguments_identifies_both_endings() {
             r["fact"]["operand"]["Reborrow"]["route"],
             json!([issue, via, "bb49[17]"])
         );
-        assert_eq!(r["explain"],format!("The immutable borrow of s used for parameter {i} of longest ends when take_gen returns."));
+        let name = if i == 1 { "a" } else { "b" };
+        assert_eq!(r["fact"]["operand"]["Reborrow"]["argument"], i);
+        assert_eq!(r["input"]["name"], name);
+        assert_eq!(r["explain"],format!("The immutable borrow of s used for {name} in longest ends when take_gen returns."));
         assert!(r["brief"]
             .as_str()
             .unwrap()
-            .contains(&format!("parameter {i} of longest")));
+            .contains(&format!("{name} in longest")));
     }
 }
 
@@ -5019,10 +5153,10 @@ fn wildcard_after_guard_names_the_arm() {
         "c6_10_match_guard",
         &[(
             "msg@L6",
-            "In the _ arm, msg now holds",
-            "In the _ arm, msg holds a string literal.",
+            "In the _ arm, msg holds an immutable reference to a string literal once the let ends on L7.",
+            "In the _ arm, msg holds a string literal once the let ends on L7.",
         )],
-        &["For values other than 0"],
+        &["For values other than 0", "msg now holds"],
     );
 }
 
@@ -5918,7 +6052,8 @@ fn cleanup_is_selected_by_the_err_successor() {
     let (_, r) = transport_record(&side, "4#TempDrop@bb14[0]~bb14[0]^bb5[3]/_6");
     assert_eq!(r["fact"]["leg"], json!([14, 0]));
     assert_eq!(r["fact"]["exit"], json!([5, 3]));
-    assert_eq!(r["label"], "In the Err arm, ");
+    assert_eq!(r["arm"], "bb5[3] -> bb14[0]");
+    assert_eq!(r["label"], "When Rust matches Err, ");
 }
 
 #[test]
@@ -6176,7 +6311,8 @@ fn closure_receiver_activation_is_at_argument_construction() {
         reserve["route"],
         json!(["bb1[10]", "bb1[11]", "bb1[12]", "bb1[13]"])
     );
-    assert!(reserve["explain"].as_str().unwrap().contains("prepares a mutable reborrow"));
+    assert_eq!(reserve["explain"],"Rust reborrows s mutably for argument 1 of the closure.");
+    assert_eq!(reserve["brief"],"Mutable reborrow of s for argument 1 of the closure.");
 }
 
 #[test]
@@ -6892,14 +7028,14 @@ fn a_span_can_outlast_the_readable_sibling() {
     // An inserted &t.0 is accepted after L9 and L10, rejected
     // (E0382) after L11. A right on either earlier gap must stop
     // before the conditional move, even on a shared parent stroke.
-    assert_eq!(r["brief"], "Part of t may have moved. No whole use of t. Before L10, t.0 still usable.");
+    assert_eq!(r["brief"], "t.1 moved out. No whole use of t. Before L10, t.0 still usable.");
     let at=|line:&str|rows.iter().find(|q|q["mark"].as_str().unwrap().starts_with(line)).unwrap();
     assert_eq!(at("t@b6_p1@L10-11:line")["brief"],
-        "Part of t may have moved. No whole use of t. Before L11, t.0 still usable.");
+        "t.1 moved out. No whole use of t. Before L11, t.0 still usable.");
     let r=at("t@b6_p1@L11-12:line");
     assert!(r["field_gap"].is_null());
     assert_eq!(r["fact"]["readable_fields"].as_array().unwrap().len(),0);
-    assert_eq!(r["brief"], "Possible partial move. No whole use of t.");
+    assert_eq!(r["brief"], "t.1 moved out. No whole use of t.");
 }
 
 #[test]
@@ -7682,7 +7818,7 @@ fn the_let_else_dot_explains_the_source_after_success(){
     assert_eq!(r["fact"]["part"]["name"],"the String in s");
     for style in ["explain","brief"]{
         let s=r[style].as_str().unwrap();
-        assert!(s.contains("Some arm") && s.contains("can’t use s as a whole"),"{s}");
+        assert!(s.starts_with("When Rust matches Some, ") && s.contains("can’t use s as a whole"),"{s}");
     }
 }
 
@@ -8096,11 +8232,12 @@ fn both_outcomes_of_a_let_else_account_for_the_drop_of_the_input() {
     ).collect::<Vec<_>>();
     assert_eq!(ends.len(),2);
     for style in ["explain","brief"] {
-        for arm in ["In the Some arm, ", "In the None arm, "] {
+        for arm in ["When Rust matches Some, ", "On return at L3, when Rust matches None, "] {
             assert!(ends.iter().any(|r|r[style].as_str().unwrap().starts_with(arm)), "{ends:?}");
         }
     }
-    let none=ends.iter().find(|r|r["explain"].as_str().unwrap().starts_with("In the None")).unwrap();
+    let none=ends.iter().find(|r|r["explain"].as_str().unwrap().starts_with("On return at L3, when Rust matches None, ")).unwrap();
+    assert_eq!(none["arm"],"bb0[2] -> bb1[0]");
     assert!(none["evidence"].as_str().unwrap().contains("fieldless None input"));
     assert!(none["explain"].as_str().unwrap().contains("the None variant of s"));
 }
@@ -8290,7 +8427,7 @@ fn main() {
 #[test]
 fn the_latch_is_not_the_break_exit(){
     let d=tempfile::tempdir().unwrap();
-    let (_,a)=render_source(d.path(),"the_latch_is_not_the_break_exit",r##"// The two continuing arms restore the value before the next iteration.
+    let (svg,a)=render_source(d.path(),"the_latch_is_not_the_break_exit",r##"// The two continuing arms restore the value before the next iteration.
 enum Phase {
     Start(String),
     Middle(String),
@@ -8325,6 +8462,18 @@ fn main() {
     assert!(inside["explain"].as_str().unwrap().contains("initialized"));
     assert_eq!(outside["fact"]["access"]["Partial"]["missing"]["name"],"the Finish part of phase");
     assert_eq!(outside["label"],"After the loop, ");
+    let doc=Document::parse(&svg).unwrap();
+    // Both the stroke and its own hover must switch at the brace.
+    for (record,state,word) in [
+        (inside,"full_privilege","initialized"),
+        (outside,"full_privilege_uninit","Finish part"),
+    ] {
+        let node=doc.descendants().find(|n| n.attribute("data-rv-id")==record["mark"].as_str()).unwrap();
+        assert_eq!(node.attribute("data-rv-state"),Some(state));
+        for attr in [replay::TEXT,replay::BRIEF] {
+            assert!(node.attribute(attr).unwrap().contains(word));
+        }
+    }
 }
 
 #[test]
@@ -8682,6 +8831,76 @@ fn iterator_pair_distinguishes_copy_from_copy_through_a_reference(){
 }
 
 #[test]
+fn loop_component_move_after_the_index_copy() {
+    // Body 12. bb6[6] returns _11. bb10[1] copies Some.0.0 into _16,
+    // bb10[3] moves Some.0.1 (&mut i32) into _17. The latter is not Copy.
+    check("adapter_loops_on_mut_1066", &[
+        ("i@b12_p1@L32:dot:", "i now holds the usize copied from the pair’s first field.",
+            "i gets the usize copied from the pair’s first field."),
+        ("e@b12_p1@L32:dot:", "e now holds the mutable reference moved from the pair’s second field.",
+            "e gets the mutable reference moved from the pair’s second field."),
+    ], &["e gets the mutable reference copied from"]);
+}
+
+#[test]
+fn loop_component_second_read_after_moving_the_other_field() {
+    // Body 8. bb12[1] takes _16.Some.0.0 (&mut i32) by move.
+    // bb12[3] can still copy _16.Some.0.1 (&i32) into _22.
+    check("adapter_loops_on_mut_1066", &[
+        ("x@b8_p0@L8:dot:", "x now holds the mutable reference moved from the pair’s first field.",
+            "x gets the mutable reference moved from the pair’s first field."),
+        ("y@b8_p0@L8:dot:", "y now holds the immutable reference copied from the pair’s second field.",
+            "y gets the immutable reference copied from the pair’s second field."),
+    ], &[]);
+}
+
+#[test]
+fn loop_component_nested_pair_uses_both_indices() {
+    // bb40[3] copies _50.Some.0.1.0 to _56. bb40[5] moves
+    // _50.Some.0.1.1 to _57. The outer field is 1 on both.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"for_tuple_pattern_move");
+    for (mark, at, field, mode, text, brief) in [
+        ("n@L9:dot:", "bb40[3]", 0, "Copy",
+            "n now holds the i32 copied from the first field of the pair’s second field.",
+            "n gets the i32 copied from the first field of the pair’s second field."),
+        ("s@L9:dot:", "bb40[5]", 1, "Move",
+            "s now owns the String moved from the second field of the pair’s second field.",
+            "s gets the String moved from the second field of the pair’s second field."),
+    ] {
+        let r=rows.iter().find(|r|r["mark"].as_str().unwrap().starts_with(mark)
+            && r["fact"]["kind"]=="Store").unwrap();
+        assert_eq!(r["route"],json!(["bb36[6]",at]));
+        let stored=&r["fact"]["stored"];
+        assert_eq!(stored["mode"],mode);
+        assert_eq!(stored["input"],json!({"local":50,"projection":[
+            {"downcast":1},{"field":0},{"field":1},{"field":field}]}));
+        let payload=&stored["source"]["Payload"];
+        assert_eq!(payload["nested"],json!([1,field]));
+        assert_eq!(payload["selected"],stored["input"]);
+        assert_eq!(payload["leg"],"bb40[0]");
+        assert_eq!(r["explain"],format!("On each pass, {text}"));
+        assert_eq!(r["brief"],format!("On each pass, {brief}"));
+    }
+}
+
+#[test]
+fn loop_component_reads_the_pointee() {
+    // bb9[1] _18 = copy (*((_13 as Some).0: &i32)).
+    check("shared_iter_loop_1081", &[("item@L25:dot:",
+        "item now holds the i32 copied through the iterator’s next reference.",
+        "item gets the i32 copied through the iterator’s next reference.")], &[]);
+}
+
+#[test]
+fn loop_component_owned_string_from_enumerate() {
+    // bb34[3] _37 = move (((_31 as Some).0).1: String).
+    check("for_element_move_forms", &[("w@b4_p1@L13:dot:",
+        "w now owns the String moved from the pair’s second field.",
+        "w gets the String moved from the pair’s second field.")], &[]);
+}
+
+#[test]
 fn explicit_mutable_input_has_its_own_hidden_activation_and_visible_return(){
     let d=tempfile::tempdir().unwrap();
     let (_,a)=render_with_census(d.path(),"c4_13_change_then_use",true);
@@ -8792,13 +9011,16 @@ fn both_scope_exits_prove_the_same_empty_product() {
     let (_, rows) = render(dir.path(), "issue_1909_sibling_move");
     let tp=rows.iter().filter(|p| p["fact"]["kind"]=="NoPayload" && p["fact"]["place"]["name"]=="tp").collect::<Vec<_>>();
     assert_eq!(tp.len(),4);
-    for ends in tp.chunks_exact(2){
+    for (ends, exit) in tp.chunks_exact(2).zip([8, 19]) {
         assert_ne!(ends[0]["witness"],ends[1]["witness"]);
         assert_eq!(ends[0]["node"],ends[1]["node"]);
-        assert_eq!(ends[0]["explain"],"tp goes out of scope.");
-        assert_eq!(ends[1]["explain"],"Nothing is left to drop.");
-        assert_eq!(ends[0]["brief"],"tp leaves scope.");
-        assert_eq!(ends[1]["brief"],"Nothing dropped.");
+        for (r,label) in ends.iter().zip([
+            "When Rust matches Some, ".to_string(),
+            format!("On return at L{exit}, when Rust matches None, ")
+        ]) {
+            assert_eq!(r["explain"],format!("{label}tp goes out of scope. Nothing is left to drop."));
+            assert_eq!(r["brief"],format!("{label}tp leaves scope. Nothing dropped."));
+        }
     }
 }
 
@@ -9158,7 +9380,17 @@ fn folded_exits_keep_their_own_binding_history(){
             for key in ["explain","brief"] {
                 assert!(q[key].as_str().unwrap().starts_with(label));
             }
-            if q["fact"]["initialized"]==false {assert!(label.contains("skipped"));}
+            if q["fact"]["initialized"]==false {
+                let expected=match name{
+                    "r2_f2"=>"On the return at L4 or L6, ",
+                    "a08_question_mid"=>"When ? returns early on L6, ",
+                    _=>unreachable!(),
+                };
+                assert_eq!(label,expected);
+                for key in ["explain","brief"]{
+                    assert!(q[key].as_str().unwrap().contains("without initializing n"));
+                }
+            }
         }
         assert_eq!(labels.len(),2);
     }
@@ -9235,6 +9467,9 @@ fn a_later_move_does_not_hide_a_readable_sibling(){
     assert_eq!(fields.iter().map(|f|f["name"].as_str().unwrap()).collect::<Vec<_>>(),["p.y","p.z"]);
     for style in ["explain","brief"]{
         assert!(before[style].as_str().unwrap().contains("p.y and p.z"));
+        assert!(before[style].as_str().unwrap().contains("p.x"));
+        assert!(!before[style].as_str().unwrap().contains("may"));
+        assert!(!before[style].as_str().unwrap().contains("Possible"));
     }
     let after=rows.iter().find(|r|r["mark"].as_str().unwrap().starts_with("p@L6-")).unwrap();
     assert!(!after["explain"].as_str().unwrap().contains("read p.y"));
@@ -9379,4 +9614,6093 @@ fn overloaded_index_retains_the_projected_element_and_result() {
         r["written"]["Index"]=="o[1..]").unwrap();
     assert_eq!(f["explain"], "Rust uses a temporary immutable reference to access o[1..].");
     assert_eq!(f["brief"], "Temporary immutable reference for o[1..].");
+}
+
+#[test]
+fn a_while_let_failure_is_a_loop_exit() {
+    // The HIR While header has a Some(x) pattern. The failing
+    // discriminant goes to bb14, distinct from the break in bb11.
+    let a = attachment_example("a09_while_borrow");
+    let rows = a["records"].as_array().unwrap();
+    let failure = rows.iter().find(|r| r["witness"] == "Edge(bb7[3], bb14[0])"
+        && r["fact"]["kind"] == "End").unwrap();
+    assert_eq!(failure["cue"]["Enum"]["choice"]["Variant"], "None");
+    assert_eq!(failure["arm"], "bb7[3] -> bb14[0]");
+    for style in ["explain", "brief"] {
+        let text = failure[style].as_str().unwrap();
+        assert!(text.starts_with("After the loop") && text.contains("None"), "{text}");
+        assert!(!text.contains("arm") && text.contains("immutable borrow of v ends"), "{text}");
+    }
+    let pass = rows.iter().find(|r| r["witness"] == "Edge(bb9[3], bb9[4])"
+        && r["fact"]["kind"] == "End").unwrap();
+    assert_eq!(pass["label"], "On each pass, ");
+}
+
+#[test]
+fn conditional_field_move_is_still_conditional() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render_source(dir.path(), "conditional",
+        "struct P { x: String, y: String }
+fn f(p: P, take: bool) {
+    if take { drop(p.x); }
+    let _n = p.y.len();
+    drop(p.y);
+}", false);
+    let rows = a["records"].as_array().unwrap();
+    let r = rows.iter().find(|q| q["mark"].as_str().unwrap().starts_with("p@L3-4:line:")
+        && q["fact"]["kind"] == "Access").unwrap();
+    assert!(r["fact"]["access"]["PartMoved"].is_object(), "{r}");
+    assert!(r["explain"].as_str().unwrap().contains("may have"));
+    assert!(r["brief"].as_str().unwrap().contains("Possible"));
+}
+
+#[test]
+fn an_incoming_lane_keeps_its_value_before_the_shared_merge() {
+    // Both gotos from the 0 arm leave v initialized. bb17[1]
+    // (the other arm) is the only arrival after a whole move.
+    for (name, prefix, edges) in [
+        ("n1_lane","v@L9-10:branch_line",["bb9[4], bb18[0]", "bb12[5], bb18[0]"]),
+        ("n1_loop","v@L11-12:branch_line",["bb10[4], bb14[0]", "bb11[5], bb14[0]"]),
+    ] {
+        let audit = attachment_example(name);
+        let records = audit["records"].as_array().unwrap();
+        let mut seen = false;
+        for r in records.iter().filter(|r| r["mark"].as_str().unwrap().starts_with(prefix)) {
+            let text=r["explain"].as_str().unwrap();
+            assert!(!text.contains("can’t read"), "{r}");
+            if text.contains("before the paths rejoin") {
+                assert!(text.contains("v still owns its Vec"));
+                assert!(r["brief"].as_str().unwrap().contains("owns its Vec"));
+                assert!(edges.iter().all(|edge|r["witness"].as_str().unwrap().contains(edge)));
+                seen=true;
+            }
+        }
+        assert!(seen, "{name}");
+        assert!(records.iter().any(|r|r["mark"].as_str().unwrap().starts_with("v@L") &&
+            r["mark"].as_str().unwrap().contains(":line:") &&
+            r["explain"].as_str().unwrap().contains("may have been moved out")));
+    }
+}
+
+#[test]
+fn an_imaginary_move_blocks_a_read_after_the_join() {
+    // The compiler accepts &s2 in the else arm before L35.
+    // The same insertion after L36 gives E0382. bb6[1] has
+    // only an imaginary entry from the irrefutable pattern.
+    let d = tempfile::tempdir().unwrap();
+    let (_, rows) = render(d.path(), "edition2024/dead_else_987");
+    let row=rows.iter().find(|r|r["mark"]=="s2@L34-36:line:full_privilege").unwrap();
+    for style in ["explain","brief"] {
+        let s=row[style].as_str().unwrap();
+        assert!(s.contains("L35") && s.contains("never runs") && s.contains("after the join"), "{s}");
+    }
+    assert!(row["evidence"].as_str().unwrap().contains("bb6[1]"));
+}
+
+#[test]
+fn the_outer_join_does_not_deny_access_inside_its_else_arm() {
+    // Reading s after L14 (still inside else) succeeds. The same
+    // read after L15 fails with E0382 from the move into _w.
+    let audit=attachment_example("inner_join");
+    let rows=audit["records"].as_array().unwrap();
+    assert!(!rows.iter().any(|r|r["mark"]=="s@L14:dot:branch_join" && r["fact"]["kind"]=="Join"));
+    assert!(rows.iter().any(|r|r["mark"]=="s@L15:dot:branch_join" && r["fact"]["kind"]=="Join"
+        && r["explain"].as_str().unwrap().contains("can’t read")));
+}
+
+#[test]
+fn after_the_loop_points_beyond_the_actual_break() {
+    let audit=attachment_example("loop_witness");
+    let r=audit["records"].as_array().unwrap().iter()
+        .find(|r|r["mark"]=="s@L11-12:branch_line:full_privilege").unwrap();
+    for style in ["explain","brief"] {
+        assert!(r[style].as_str().unwrap().starts_with("After the loop, "));
+    }
+    // bb6 precedes the vector creation. bb14[2] follows the
+    // drop at the break and starts evaluation of println!.
+    assert_eq!(r["cue"]["LoopExit"]["operation"],"bb14[2]");
+}
+
+#[test]
+fn the_component_end_has_its_own_subject() {
+    for (case,field,owner,line) in [("n4_column","p.n","p",6),("n3_nested","o.i","o",9)] {
+        let audit=attachment_example(case);
+        let rows=audit["records"].as_array().unwrap();
+        let end=|name:&str|rows.iter().find(|r|r["mark"]==format!("{name}@L{line}:dot:owner_go_out_of_scope")).unwrap();
+        let f=end(field);
+        assert_eq!(f["explain"],format!("{field} goes out of scope with {owner}."));
+        assert_eq!(f["brief"],format!("{field} leaves scope with {owner}."));
+        assert!(end(owner)["explain"].as_str().unwrap().contains("drops"));
+    }
+}
+
+#[test]
+fn the_let_completes_after_the_branch_value_is_computed() {
+    for (case, mark, value) in [
+        ("a02_if_value_move","n@L5:dot:staged_init","usize"),
+        ("n6_shadow","s₂@L5:dot:staged_init","String moved from s"),
+        ("n6_shadow","s₂@L7:dot:result","String::new"),
+    ] {
+        let a=attachment_example(case);
+        let row=a["records"].as_array().unwrap().iter().find(|r|
+             r["mark"].as_str().unwrap().starts_with(mark) && matches!(r["fact"]["kind"].as_str(),Some("Store"|"Result"))).unwrap();
+        for style in ["explain","brief"] {
+            let s=row[style].as_str().unwrap();
+            assert!(s.contains("let ends") && s.contains(value) && !s.contains(" now "), "{s}");
+        }
+    }
+}
+
+#[test]
+fn a_live_immutable_reference_does_not_give_mutable_access() {
+    // mm: &&mut String. Inserting mm.push('x') yields E0596.
+    let a=attachment_example("n7_holder");
+    let row=a["records"].as_array().unwrap().iter()
+        .find(|r|r["mark"]=="s@L4-5:line:revoked_privilege").unwrap();
+    for style in ["explain","brief"] {
+        let s=row[style].as_str().unwrap();
+        assert!(s.contains("immutable reference mm") && (s.contains("the mutable borrow of s") || s.contains("s mutably borrowed")) && !s.contains("through mm"), "{s}");
+    }
+    let a=attachment_example("n7_slice");
+    let at=|mark:&str|a["records"].as_array().unwrap().iter().find(|r|r["mark"]==mark).unwrap();
+    for style in ["explain","brief"] {
+        assert!(at("arr@L2-3:line:revoked_privilege")[style].as_str().unwrap().contains("through x and y"));
+        assert!(at("arr@L3-4:line:revoked_privilege")[style].as_str().unwrap().contains("through y"));
+    }
+}
+
+#[test]
+fn simultaneous_pattern_moves_keep_both_fields() {
+    let a=attachment_example("n2_fields");
+    let rows=a["records"].as_array().unwrap();
+    // bb7[1] moves .0, bb7[3] moves .1. bb15 also admits
+    // bb12 -> bb15 where neither payload field moved.
+    for (mark,maybe) in [
+        ("o@L3-5:branch_line:full_privilege_uninit",false),
+        ("o@L5-6:line:full_privilege_uninit",true)
+    ] {
+        let r=rows.iter().find(|x|x["mark"]==mark).unwrap();
+        for style in ["explain","brief"] {
+            let text=r[style].as_str().unwrap();
+            assert!(text.contains("first and second fields of the Some part of o"),"{text}");
+            assert!(text.contains("whole"),"{text}");
+            assert_eq!(text.contains("may"),maybe,"{text}");
+        }
+        let ids=r["moved_elements"].as_array().unwrap();
+        assert_eq!(ids.len(),2);
+        for (i,n) in ids.iter().enumerate(){
+            assert_eq!(n["id"]["projection"][0]["downcast"],1);
+            assert_eq!(n["id"]["projection"][1]["field"],0);
+            assert_eq!(n["id"]["projection"][2]["field"],i);
+        }
+    }
+}
+
+#[test]
+fn nested_and_direct_siblings_have_distinct_readable_intervals() {
+    let a=attachment_example("n3_nested");
+    let rows=a["records"].as_array().unwrap();
+    // Reading o.i.x after L5 gives E0382. o.i.y can be read
+    // through L6 and then moves at bb10[7]. o.z stays initialized.
+    for (mark,still,owner) in [
+        ("o@L5-6:line",true,true), ("o@L6-7:line",true,true),
+        ("o.i@L5-7:line",true,false), ("o@L7-9:line",false,true),
+        ("o.i@L7-9:line",false,false), ("o@L9:dot:owner_go_out",false,true),
+    ]{
+        let r=rows.iter().find(|x|x["mark"].as_str().unwrap().starts_with(mark)).unwrap();
+        for style in ["explain","brief"] {
+            let s=r[style].as_str().unwrap();
+            assert!(!s.contains("may") && !s.contains("Possible"),"{s}");
+            assert!(s.contains("o.i.x") && s.contains("o.i.y"),"{s}");
+            assert_eq!(s.contains("o.z"),owner,"{s}");
+            assert_eq!(s.contains("o.i.x and o.i.y"),!still,"{s}");
+            if still{assert!(s.contains("still"),"{s}")}
+            if mark.contains(":dot:"){assert!(s.contains("drops o.z"),"{s}")}
+        }
+    }
+}
+
+#[test]
+fn the_payload_move_is_certain_only_before_merging() {
+    let d=tempfile::tempdir().unwrap();
+    for (case,lane,join,payload) in [
+        ("c6_04_match_moves_string","opt@L4-5:branch_line:","opt@L6-7:line:","String in opt"),
+        ("c9_01_result_match","r@L5-6:branch_line:","r@L6-7:line:","Err part of r")
+    ]{
+        let (_,rows)=render(d.path(),case);
+        for (mark,maybe) in [(lane,false),(join,true)]{
+            let hits=rows.iter().filter(|x|x["mark"].as_str().unwrap().starts_with(mark) &&
+                x["fact"]["kind"]=="Access").collect::<Vec<_>>();
+            assert!(!hits.is_empty());
+            for r in hits{
+                for style in ["explain","brief"]{
+                    let s=r[style].as_str().unwrap();
+                    assert!(s.contains(payload) && s.contains("whole"),"{s}");
+                    assert_eq!(s.contains("may have") || s.contains("Possible"),maybe,"{s}");
+                    if !maybe{assert!(s.contains("moved out"),"{s}")}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_local_retires_at_the_return_that_ends_its_path() {
+    let a=attachment_example("n5_row");
+    let ends=a["records"].as_array().unwrap().iter().filter(|r|r["fact"]["kind"]=="StorageEnd" &&
+        r["fact"]["place"]["name"]=="i").collect::<Vec<_>>();
+    assert_eq!(ends.len(),2);
+    // bb4[1] returns s on L4. The other write to _0 is on L7.
+    for (at,line,condition) in [("bb4[6]",4,"i == 2"),("bb7[7]",8,"(i < 10) is false")]{
+        let r=ends.iter().find(|r|r["witness"]==format!("Point(At({at}))")).unwrap();
+        assert!(r["mark"].as_str().unwrap().starts_with(&format!("i@L{line}:dot:")));
+        for style in ["explain","brief"]{
+            let s=r[style].as_str().unwrap();
+            assert!(s.contains(condition) && s.contains("scope"),"{s}");
+        }
+    }
+    let a=attachment_example("n5_exits");
+    let rows=a["records"].as_array().unwrap();
+    // Both writes of () at bb1[1] and bb4[1] reach bb8[2].
+    // The declaration on L8 executed. The write to n did not.
+    let end=rows.iter().find(|r|r["fact"]["kind"]=="StorageEnd" &&
+        r["witness"]=="Point(At(bb8[2]))").unwrap();
+    for style in ["explain","brief"]{
+        let s=end[style].as_str().unwrap();
+        assert!(s.contains("L10 or L14") && s.contains("without initializing n") &&
+            !s.contains("skipped the binding"),"{s}");
+    }
+}
+
+#[test]
+fn a_failed_question_retires_the_binding_on_the_question_row() {
+    let dir=tempfile::tempdir().unwrap();
+    for (case,name,line) in [("c9_04_question_option","x",2),
+        ("c9_07_question_result_string","n",2),("n5_exits","y₂",3)] {
+        let a=if case=="n5_exits"{attachment_example(case)}else{render_with_census(dir.path(),case,true).1};
+        let rows=a["records"].as_array().unwrap();
+        let r=rows.iter().find(|x|x["fact"]["kind"]=="StorageEnd" &&
+            x["fact"]["initialized"]==false && x["fact"]["place"]["name"]==name).unwrap();
+        assert!(r["mark"].as_str().unwrap().starts_with(&format!("{name}@L{line}:dot:")));
+        for style in ["explain","brief"]{
+            let s=r[style].as_str().unwrap();
+            assert!(s.contains('?') && s.contains(&format!("without initializing {name}")),"{s}");
+        }
+    }
+}
+
+#[test]
+fn a_real_field_move_and_a_checked_whole_move_are_not_alternatives() {
+    // c controls the field move on the only executable arm.
+    // At the merge after L127 even &partial.1 is rejected, but
+    // &partial is legal inside the dead else before L126.
+    let d = tempfile::tempdir().unwrap();
+    let (_, rows) = render(d.path(), "edition2024/dead_else_review_1873");
+    for (col, which) in [("partial", "can move"), ("partial.0", "can move")] {
+        let mark = format!("{col}@L125-127:line:");
+        let mut n = 0;
+        for r in rows.iter().filter(|r|r["mark"].as_str().unwrap().starts_with(&mark)) {
+            n += 1;
+            let text = r["explain"].as_str().unwrap();
+            let brief = r["brief"].as_str().unwrap();
+            assert!(text.contains("L126 even though it never runs")
+                && text.contains(&format!("partial.0 {which} on L123"))
+                && text.contains(&format!("can’t read {col} after the join")), "{text}");
+            assert!(brief.contains("L126") && brief.contains("never runs")
+                && brief.contains("partial.0 may move on L123")
+                && brief.contains(&format!("No read of {col} after the join")), "{brief}");
+            for at in ["bb6[3]", "bb2[2]", "bb8[0]"] {
+                assert!(r["evidence"].as_str().unwrap().contains(at));
+            }
+        }
+        assert!(n > 0);
+    }
+}
+
+#[test]
+fn a_future_refill_is_not_a_possible_move_before_the_test() {
+    check("edition2024/assignment_review_p4",
+        &[("pair@L55-56:line:", "pair.left was moved out.", "pair.left moved out.")],
+        &[]);
+}
+
+#[test]
+fn a_drop_on_a_return_names_the_earlier_row() {
+    // One path writes None on L17. Pair has been destructured
+    // before either exit. Nothing remains to drop on either.
+    check("edition2024/progen_1906_1127_08_oracle_usable", &[(
+        "p@L22:dot:owner_go_out_of_scope",
+        "On return at L17, when s.len() &gt; 1 and flag is true, p goes out of scope. Nothing is left to drop.",
+        "On return at L17, when s.len() &gt; 1 and flag is true, p leaves scope. Nothing dropped."
+    )], &[]);
+}
+
+#[test]
+fn a_receipt_inside_a_destructuring_let_waits_for_the_binding() {
+    // The same binding receives u1 or u2, never both.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "branch_destructure_lenders_1405");
+    let doc = Document::parse(&svg).unwrap();
+    let node = doc.descendants().find(|e| e.attribute("data-rv-id")
+        .is_some_and(|id| id.starts_with("x@L22:dot:delivery"))).unwrap();
+    let text = node.attribute(replay::TEXT).unwrap();
+    let brief = node.attribute(replay::BRIEF).unwrap();
+    for source in ["u1", "u2"] {
+        assert!(text.contains(&format!("x receives an immutable reference to {source} once the let ends on L25")), "{text}");
+        assert!(brief.contains(&format!("x gets an immutable reference to {source} at binding (L25)")), "{brief}");
+    }
+}
+
+#[test]
+fn the_guard_freezes_the_scrutinee_then_copies_only_if_selected() {
+    // ForGuard, Eq/Lt switch and the true leg's Copy are distinct.
+    let copy = "If it succeeds, x gets a copy of n.";
+    let arm = "This line tracks msg in the x if x &lt; 0 arm.";
+    check("c6_10_match_guard", &[
+        ("n@L4:dot:", "You can’t reassign n during the guard.", "prevents reassigning n."),
+        ("n@L4:dot:", copy, copy),
+        ("msg@L4-5:branch_line:", arm, arm),
+    ], &[]);
+}
+
+#[test]
+fn the_returning_operator_names_the_written_comparison() {
+    let explain = "ends when the comparison item &gt; largest finishes.";
+    let brief = "ends after the comparison item &gt; largest.";
+    check("c10_01_largest_generic", &[
+        ("item@L4:dot:", explain, brief),
+        ("largest@L4:dot:", explain, brief),
+    ], &[]);
+}
+
+#[test]
+fn an_empty_parameter_has_one_scope_end_and_keeps_the_explanation() {
+    check("c5_07_method_self_consume", &[(
+        "self@L8:dot:",
+        "Parameter self goes out of scope when the function returns. Nothing is left to drop.",
+        "self goes out of scope on return. Nothing dropped.",
+    )], &["returns. self goes out of scope."]);
+}
+
+#[test]
+fn both_branches_finish_the_direct_uses() {
+    for name in ["x", "y"] {
+        check("c10_07_longest_inner_scope", &[(
+            &format!("{name}@L2:dot:"),
+            &format!("won’t use {name} directly after either branch."),
+            &format!("Last direct use of {name} on both paths."),
+        )], &[]);
+    }
+}
+
+#[test]
+fn a_single_named_input_keeps_the_reference_and_its_recipient() {
+    check("c4_07_first_word_loop", &[(
+        "s@b4_p1@L13:call:",
+        "Rust borrows s immutably, then reborrows it for s in first_word.",
+        "Immutable borrow of s, then reborrow for s in first_word.",
+    )], &[]);
+}
+
+#[test]
+fn a_noncopy_receiver_moves_into_the_method() {
+    check("c8_14_hashmap_entry", &[(
+        "map@L7:call:",
+        "On each pass, or_insert takes ownership of entry’s result for map.",
+        "On each pass, move from entry’s result for map to or_insert.",
+    )], &[]);
+}
+
+#[test]
+fn an_initializer_component_waits_for_the_whole_value() {
+    // rect1's pattern and initializer make a single let on L9–12.
+    check("c5_12_dbg_macro", &[(
+        "rect1@L9:dot:delivery",
+        "rect1.height receives a constant once the let ends on L12.",
+        "rect1.height gets a constant at binding (L12)."
+    )], &[]);
+}
+
+#[test]
+fn arm_lines_draw_the_state_before_merging() {
+    for (case, leg, start, count) in [
+        ("n1_lane", "25.0", "9", 3),
+        ("n1_lane", "25.0", "13", 6),
+        ("n1_loop", "26.0", "11", 6),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../scripts/attachment-tests").join(format!("{case}.rs"));
+        let (svg, _) = render_source(d.path(), case, &fs::read_to_string(path).unwrap(), true);
+        // Hover areas, both visible sides and each half of the slant.
+        let doc = Document::parse(&svg).unwrap();
+        let lines: Vec<_> = doc.descendants().filter(|n|
+            n.attribute("data-rv-var") == Some("v") &&
+            n.attribute("data-rv-leg") == Some(leg) &&
+            n.attribute("data-rv-line") == Some(start) &&
+            n.attribute("data-rv-kind") == Some("branch_line") &&
+            matches!(n.tag_name().name(), "line" | "polygon")).collect();
+        assert_eq!(lines.len(), count, "{case} L{start}");
+        for n in lines {
+            assert_eq!(n.attribute("data-rv-state"), Some("full_privilege"), "{case} L{start}");
+            assert!(n.attribute("data-rv-id").unwrap().contains(":full_privilege"));
+            if n.tag_name().name() == "line" {
+                assert!(n.attribute("style").unwrap().contains("stroke-dasharray: none"));
+            }
+            for style in [replay::TEXT, replay::BRIEF] {
+                assert!(n.attribute(style).unwrap().contains("owns its Vec"));
+            }
+        }
+    }
+}
+
+#[test]
+fn one_pattern_has_one_sentence_on_both_dots() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(d.path(), "n2_pair", include_str!("../../scripts/attachment-tests/n2_fields.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    let rows = side["records"].as_array().unwrap();
+    for mark in ["o@L3:dot:move", "o@L5:dot:branch_join"] {
+        let target = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(mark)).unwrap();
+        for style in [replay::TEXT, replay::BRIEF] {
+            assert_eq!(target.attribute(style), Some("In the Some arm, both fields of o’s Some part move out, so you can’t use o as a whole."));
+        }
+        let parts: Vec<_> = rows.iter().filter(|r| r["mark"] == mark).collect();
+        assert_eq!(parts.len(), 2);
+        for (i, at) in ["Point(At(bb7[1]))", "Point(At(bb7[3]))"].iter().enumerate() {
+            let r = parts[i];
+            assert_eq!(r["witness"], *at);
+            let q = r["fact"]["label"]["Related"]["original"].as_u64()
+                .map_or(r, |id| &rows[id as usize]);
+            assert_eq!(q["fact"]["kind"], "PartTaken");
+            assert!(q["fact"]["some_pair"].is_array());
+            assert_eq!(q["fact"]["part"]["id"]["projection"][2]["field"], i);
+        }
+    }
+}
+
+#[test]
+fn a_remaining_field_prevents_a_pair_claim() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, log) = render_source(d.path(), "n2_triple", r#"fn run(o: Option<(String, String, String)>) {
+    if let Some((a, b, _)) = o {
+        drop((a, b));
+    }
+}"#, true);
+    assert!(!svg.contains("both fields"));
+    let parts: Vec<_> = log["records"].as_array().unwrap().iter().filter(|r| r["fact"]["kind"] == "PartTaken").collect();
+    assert_eq!(parts.len(), 2);
+    assert!(parts.iter().all(|r| r["fact"]["some_pair"].is_null()));
+}
+
+#[test]
+fn both_split_results_stay_on_the_successful_iteration() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(d.path(), "n30_let_else_continue");
+    let doc = Document::parse(&svg).unwrap();
+    for (dest, slot, role) in [("key", "first", "delivery"), ("_value", "second", "last_use")] {
+        let id = format!("{dest}@L6:dot:{role}");
+        let mark = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|s| s.starts_with(&id))).unwrap();
+        for (style, verb) in [(replay::TEXT, "receives"), (replay::BRIEF, "gets")] {
+            let text = mark.attribute(style).unwrap();
+            let receipt = format!("{dest} {verb} the {slot} field of the Some part of the result of split_once at binding (L9).");
+            assert!(text.starts_with("On each pass where matching Some, ") && text.contains(&receipt), "{text}");
+        }
+        let proofs: Vec<_> = rows.iter().filter(|r| r["mark"] == mark.attribute("data-rv-id").unwrap()
+            && r["fact"]["kind"] == "Handoff").collect();
+        assert_eq!(proofs.len(), 1, "{dest}");
+        assert_eq!(proofs[0]["fact"]["delivery"]["destination"]["Binding"]["dest"]["name"], dest);
+    }
+}
+
+#[test]
+fn a_long_projected_receipt_keeps_its_time_and_referent() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "ctor_cond_ref_value_1472");
+    let doc = Document::parse(&svg).unwrap();
+    let mark = doc.descendants().find(|n| n.attribute("data-rv-id")
+        .is_some_and(|s| s.starts_with("ym@L37:dot:delivery"))).unwrap();
+    for (style, verb) in [(replay::TEXT, "receives"), (replay::BRIEF, "gets")] {
+        let text = mark.attribute(style).unwrap();
+        assert_eq!(text.matches("L46").count(), 2, "{text}");
+        assert!(text.contains(&format!("In the 2 arm, the Some payload of ym {verb} a copy of rm ")), "{text}");
+        assert!(text.contains(&format!("For values other than 2, the Some payload of ym {verb} an immutable reference to what the copy of rm points to at binding (L46).")), "{text}");
+    }
+}
+
+#[test]
+fn a_long_condition_keeps_the_store_and_its_binding_line() {
+    check("field_arms_lenders_siblings_1402", &[(
+        "e@L30:dot:staged_init",
+        "When (n == 0) is false and n == 1, e holds a struct of type One with 1 field at binding (L33).",
+        "When (n == 0) is false and n == 1, e holds a struct of type One (1 field) once the let ends on L33.",
+    )], &[]);
+}
+
+#[test]
+fn source_dot_names_the_tuple_destination() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "field_move", include_str!("../../scripts/attachment-tests/b07.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("a@L3:dot:move")).unwrap();
+    for (style, limit) in [(replay::TEXT, 13), (replay::BRIEF, 8)] {
+        let text = dot.attribute(style).unwrap();
+        assert!(text.contains("to pair.0.") && text.contains("Copy") && text.split_whitespace().count() <= limit, "{text}");
+        assert!(text.contains("can’t use a") || text.contains("Unusable."));
+    }
+}
+
+#[test]
+fn source_dot_names_the_addition() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "add_move", include_str!("../../scripts/attachment-tests/b05.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some("t@L10:dot:move")).unwrap();
+    for (style, limit) in [(replay::TEXT, 18), (replay::BRIEF, 13)] {
+        let text = dot.attribute(style).unwrap();
+        assert!(text.starts_with("When i &lt; 3 and i != 1, t move") && text.contains("into +.") && text.split_whitespace().count() <= limit, "{text}");
+        assert!(text.contains("can’t use t") || text.contains("Unusable."));
+    }
+    let (other, _) = render_source(d.path(), "named_add", r#"struct Sum(String);
+impl Sum { fn add(self) -> String { self.0 } }
+fn main() {
+    let s = Sum(String::new());
+    let t = s.add();
+    drop(t);
+}"#, true);
+    let doc = Document::parse(&other).unwrap();
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|s| s.starts_with("s@L5:dot:move"))).unwrap();
+    for style in [replay::TEXT, replay::BRIEF] {
+        assert!(!dot.attribute(style).unwrap().contains('+'));
+    }
+}
+
+#[test]
+fn both_result_moves_share_one_consequence() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(d.path(), "both_results", include_str!("../../scripts/attachment-tests/b08.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    let id = "s@L2:dot:move";
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap();
+    for style in [replay::TEXT, replay::BRIEF] {
+        assert_eq!(dot.attribute(style).unwrap(),
+            "s moves into t as Ok(s) when go is true, and as Err(s) otherwise. You can’t use s after either move.");
+    }
+    let lines: Vec<_> = side["records"].as_array().unwrap().iter().filter(|r| r["mark"] == id).collect();
+    assert_eq!(lines.len(), 4);
+    for i in 0..2 {
+        assert_eq!(lines[i]["witness"], lines[i+2]["witness"]);
+        assert_eq!(lines[i]["arm"], lines[i+2]["arm"]);
+        assert_eq!(lines[i]["cue"]["Boolean"]["value"], i == 0);
+    }
+    let (other, _) = render_source(d.path(), "one_result", r#"fn step(s: String, go: bool) -> Result<String, String> {
+    let t = if go { Ok(s) } else { Err(String::new()) };
+    t
+}
+fn main() { let _ = step(String::new(), true); }"#, true);
+    assert!(!other.contains("after either move"));
+}
+
+#[test]
+fn a_guarded_arm_names_its_own_move_before_the_join() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "variant_arms", include_str!("../../scripts/attachment-tests/variant_arms.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    for (lane, subject) in [
+        ("tree@L11-12:branch_line:", "left in the Split variant of tree"),
+        ("tree@L12-13:branch_line:", "right in the Split variant of tree"),
+        ("packet@L18-19:branch_line:", "The Text part of packet"),
+        ("packet@L19-20:branch_line:", "The first field of Pair(…) in packet"),
+    ] {
+        let mut found = false;
+        for node in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(lane))) {
+            for style in [replay::TEXT, replay::BRIEF] {
+                let Some(text) = node.attribute(style).filter(|s| s.contains("moved out") || s.contains("Possible move")) else {continue};
+                found = true;
+                assert!(text.starts_with(subject) && !text.contains("may") && text.contains("moved out"), "{lane} {text}");
+            }
+        }
+        assert!(found, "{lane}");
+    }
+    // After the join there are real unmoved paths. A successful
+    // pattern move in one arm is no proof of an unconditional move.
+    for trunk in ["packet@L21-22:line:", "s@L28-30:line:"] {
+        let node = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(trunk))).unwrap();
+        assert!(node.attribute(replay::TEXT).unwrap().contains("may"));
+        assert!(node.attribute(replay::BRIEF).unwrap().contains("Possible"));
+    }
+}
+
+#[test]
+fn plain_words_for_a_returned_field() {
+    // The return aggregate copies u.active, leaving that field set.
+    check("struct_update_return", &[("u.active@L6:dot:",
+        "The caller receives a copy of u.active in field active of the return value.",
+        "The function returns a copy of u.active in field active of the return value.")],
+        &["returns the a copy"]);
+}
+
+#[test]
+fn plain_words_for_a_box_whose_payload_moved() {
+    // The Neg arm moves out of *inner. Its allocation still needs freeing.
+    check("vfix14c_nc14_expr_tree_eval", &[("inner@L18:dot:",
+        "For the Neg variant, Rust frees the Box allocation for *inner without dropping its contents.",
+        "For the Neg variant, only the Box allocation for *inner is freed.")],
+        &["variant, Only the Box"]);
+}
+
+#[test]
+fn plain_words_for_a_reference_in_an_option() {
+    // Moving out of the Option on this edge is rejected with E0505.
+    check("rv3_part_loan_titles", &[("s@b26_p2.v@L70-71:branch_line:partial_privilege/side1",
+        "through the Some part of s.v, you can’t change the same value through the original reference.",
+        "you can’t change the same value through the original reference in the Some part of s.v.")],
+        &["the original the Some"]);
+}
+
+#[test]
+fn plain_words_for_a_borrow_via_another_reference() {
+    // An inserted *through = 44 is rejected with E0506.
+    check("aggregate_operand_loans_1657", &[("through@L38-41:line:",
+        "*through is immutably borrowed here. You can’t change *through using through.",
+        "*through is immutably borrowed. You can’t change *through using through.")],
+        &["through through through"]);
+}
+
+#[test]
+fn unnamed_replacement_after_two_indices() {
+    // bb59 drops *_77. bb60 writes the String produced in bb56.
+    // The first index alone is not the assignment destination.
+    check("index_assign", &[("rows@L30:dot:",
+        "Rust drops the old value in rows[0][0] before storing String::from’s result.",
+        "Old value in rows[0][0] dropped. The assignment stores String::from’s result.")],
+        &["old value in rows[0] before", "old value in grid[1][0]"]);
+}
+
+#[test]
+fn unnamed_replacement_of_a_field() {
+    // Only the second field of *(_14: &mut P) is destroyed.
+    check("field_of_method_result_assign", &[("v@L8:dot:",
+        "Rust drops the old value in v.last_mut().unwrap().s before storing the value moved from t.",
+        "Old value in v.last_mut().unwrap().s dropped. The assignment stores the value moved from t.")],
+        &["old value in v.last_mut().unwrap() before"]);
+}
+
+#[test]
+fn unnamed_replacement_and_the_guard() {
+    // In bb5 rustc drops *_5 (String). The destructor of the
+    // RefMut guard is separate. Retain both.
+    check("refcell_deref_assign_move", &[
+        ("cell@L6:dot:", "Using the mutable RefCell borrow via cell, Rust drops the old value in *cell.borrow_mut() before storing the value moved from v.",
+            "The write uses the RefMut from cell. Old value in *cell.borrow_mut() dropped. The assignment stores the value moved from v."),
+        ("(temporary)@L6:dot:", "Rust drops the temporary RefMut guard here.", "RefMut guard")
+    ], &["drops the old value in cell before"]);
+}
+
+#[test]
+fn unnamed_replacement_follows_the_runtime_pointer_copy() {
+    // DerefSeparator creates _95 = copy (*_37) and _98 = copy
+    // (*_40) respectively. Neither drop destroys the outer vector.
+    check("write_through_element_ref", &[
+        ("names@L23:dot:", "Rust drops the old value in *names[0] before storing the value moved from s.",
+            "Old value in *names[0] dropped. The assignment stores the value moved from s."),
+        ("names@L24:dot:", "Rust drops the old value in *names[0] before storing String::from’s result.",
+            "Old value in *names[0] dropped. The assignment stores String::from’s result."),
+    ], &["old value in names[0] before"]);
+}
+
+#[test]
+fn unnamed_replacement_of_a_static() {
+    // _7 is the address of LOG. The source already has a dot.
+    check("static_mut_write", &[("v@L20:dot:",
+        "Rust drops the old value in LOG before storing the value moved from v.",
+        "Old value in LOG dropped. The assignment stores the value moved from v.")],
+        &["old value in v before"]);
+}
+
+#[test]
+fn called_result_borrow_and_consumed_input() {
+    // bb1 produces _3, bb2 borrows _3 as _2. The call takes
+    // _2 and the tuple containing s. Its return ends loan 0.
+    // The static Drop of _3 remains a use. No destructor survives.
+    check("rv3_facts_review_1833", &[
+        ("factory>@L238:fn:",
+         "Rust borrows the callable returned by factory immutably until the call returns. The temporary goes out of scope. This function returns the call’s result.",
+         "Immutable borrow of factory’s result until the call returns. The temporary leaves scope. The call’s result is returned."),
+        ("s@b53_p7@L238:dot:", "s moves to the callable returned by factory. You can’t use s.",
+         "s moved to the callable returned by factory. Unusable."),
+    ], &["drops the callable returned by factory", "s moves to factory."]);
+}
+
+#[test]
+fn called_result_does_not_consume_its_receiver() {
+    // bb8 calls Fn with &_23. Here bb9 *does* keep a runtime
+    // drop of _23. t went to adder, not to the returned callable.
+    check("closure_field_call", &[
+        ("m@L24:dot:",
+         "Rust borrows the callable returned by adder immutably until the call returns. The temporary goes out of scope. m receives the call’s result.",
+         "Immutable borrow of adder’s result until the call returns. The temporary leaves scope. m gets the call’s result."),
+        ("(temporary)@L24:dot:", "Rust drops this temporary here.", "This temporary dropped."),
+        ("t@L24:dot:", "t’s resource has moved into adder.", "t moved into adder."),
+    ], &["t moves to the callable returned by adder", "adder’s result moves into"]);
+}
+
+#[test]
+fn exhausted_iterators_can_both_have_produced_items() {
+    // Both iter_mut calls yield one item. On the *terminal* visits
+    // the switches in bb16 and bb27 select None.
+    check("borrow_ends_from_facts_review", &[("v@L29:dot:owner_go_out_of_scope",
+        "After both iterators run out, v goes out of scope.",
+        "After both iterators run out, v goes out of scope.")],
+        &["neither loop gets an item"]);
+}
+
+#[test]
+fn exhausted_iterator_then_a_different_iterator_yields() {
+    // bb4[3] -> bb6 is the None edge of the first next call.
+    // bb16[6] supplies _37, bb17 selects Some and bb20[1] copies
+    // its field into the second r (_42).
+    check("aggregate_iterator_controls_agg7", &[("r@L22:dot:",
+        "When this iterator yields an item after another ends, r now holds the immutable reference copied from the iterator’s next item.",
+        "When this iterator yields an item after another ends, r gets the immutable reference copied from the iterator’s next item.")],
+        &["one loop gets nothing", "neither loop gets an item"]);
+}
+
+#[test]
+fn loop_item_receipt_through_late_reference_binding() {
+    // _23 = move ((_18 as Some).0: &mut String) at bb19[1].
+    check("borrow_ends_from_facts_review", &[("x@L22:dot:",
+        "On each pass, x now holds the mutable reference moved from the iterator’s next item.",
+        "On each pass, x gets the mutable reference moved from the iterator’s next item.")],
+        &["mutable reference copied from the iterator’s next item."]);
+}
+
+#[test]
+fn loop_item_receipt_keeps_copy_type() {
+    // _13 = copy ((_8 as Some).0: i32) at bb7[1].
+    check("deferred_init_loop", &[("i@L10:dot:",
+        "On each pass, i now holds a copy of the iterator’s next i32.",
+        "On each pass, i gets a copy of the iterator’s next i32.")], &[]);
+}
+
+#[test]
+fn loop_item_receipt_keeps_ownership() {
+    // _17 = move ((_12 as Some).0: String) at bb13[1].
+    check("for_element_move_forms", &[("w@b4_p1@L9:dot:",
+        "On each pass, w now owns the String moved from the iterator’s next item.",
+        "On each pass, w gets the String moved from the iterator’s next item.")], &[]);
+}
+
+#[test]
+fn loop_item_receipt_keeps_the_copy_on_a_folded_mark() {
+    // The read of the first iterator's Some payload at bb13[1]
+    // copies an &String. It doesn't move the String out.
+    check("shapes/cr_n19_oneline_loop", &[("x@b4_p1@L7:dot:",
+        "x now holds the immutable reference copied from the iterator’s next item.",
+        "x gets the immutable reference copied from the iterator’s next item.")],
+        &["This copies the yielded immutable reference into x."]);
+}
+
+#[test]
+fn exhausted_iterator_inside_an_outer_pass() {
+    // bb23 tests the result of next for L27. Its None edge goes
+    // through bb25 to bb27[6] on L30, still in the outer pass.
+    check("for_head_moved_1129_1164", &[("row@L30:dot:",
+        "When the loop on L27 runs out of items, row goes out of scope.",
+        "When the loop on L27 runs out of items, row leaves scope.")],
+        &["another doesn’t", "one iterator yields an item and another ends"]);
+}
+
+#[test]
+fn exhausted_iterator_and_later_discriminant() {
+    // The for loop yields two strings. The later while-let ends
+    // on None from pop(). This is the third, exhausted visit.
+    check("approx_loop_one_pass_853", &[("t@L21:dot:",
+        "When iteration ends and Rust matches None, t now owns a String.",
+        "When iteration ends and Rust matches None, t owns a String.")],
+        &["When no item arrives"]);
+}
+
+#[test]
+fn exhausted_iterator_and_a_later_condition() {
+    // n1(2, true) enters the loop twice before s is set to "b".
+    check("deferred_init_maybe_held_1036", &[("String::from>s@L17:arrow:move",
+        "When the iterator ends and x is true, the value returned by String::from moves to s.",
+        "When the iterator ends and x is true, move from String::from’s result to s.")],
+        &["When no item arrives and x is true"]);
+}
+
+#[test]
+fn all_scrutinee_variants_reach_their_own_drop() {
+    // bb12 chooses bb9 without a drop, bb10 for (Two as .1), or
+    // bb11 for the whole temporary. The last two both go to bb9.
+    let all = "For One, Rust skips this temporary. For Two, Rust drops the second field of this temporary. For Other, Rust drops this temporary.";
+    check("rv3_temporary_places",
+        &[("(temporary)@b27_p6@L87:dot:", all, all)], &[]);
+    let two = "For Ok, Rust skips this temporary. For Err, Rust drops this temporary.";
+    check("scrutinee_temp_split_1386", &[("(temporary_2)@L122:dot:", two, two)], &[]);
+}
+
+#[test]
+fn argument_fields_belong_to_values() {
+    // The String returned by new is operand zero of the tuple moved
+    // to Box::new. The function itself doesn't have a first field.
+    check("rv3_owner_lines_1852", &[("Box::new>b@b10_p1@L34:fn:move",
+        "The result of String::new moves into the first field of Box::new’s argument.",
+        "Move from String::new’s result into the first field of Box::new’s argument.")],
+        &["field of Box::new."]);
+    check("known_bugs/1699_try_projected_place", &[("right@L78:dot:",
+        "for the second field of drop’s argument.",
+        "for the second field of drop’s argument.")], &["field of drop."]);
+    check("known_bugs/1632_extend_field_loan", &[("e.1@L51:dot:",
+        "for the second field of element 0 of extend’s argument.",
+        "supplies the second field of element 0 of extend’s argument.")], &["element 0 of extend."]);
+}
+
+#[test]
+fn slice_pattern_condition_before_a_written_comparison() {
+    // bb9[5] tests the length required by [x, ..] on L23. On
+    // bb17, x2 and the release both precede the L26 comparison.
+    check("edition2024/progen_1906_2711_01_late_copy", &[
+        ("first>x2@L26:arrow:copy",
+            "When the L23 slice is nonempty and matching Some, x2 receives a copy",
+            "When the L23 slice is nonempty and matching Some, copy from the payload"),
+        ("x2>v@L26:arrow:static_die",
+            "When the L23 slice is nonempty and matching Some, the immutable borrow of v ends here.",
+            "When the L23 slice is nonempty and matching Some, the immutable borrow of v ends."),
+    ], &["When the comparison is true and matching Some"]);
+    check("crfix2_slice_from_end", &[("v@b3_p0>z@L6:arrow:",
+        "When the L6 slice has 2+ elements, z receives an immutable reference",
+        "When the L6 slice has 2+ elements, the last element of *v borrowed for z")], &[]);
+}
+
+#[test]
+fn a_slice_element_borrow_keeps_both_preconditions() {
+    // The iterator's None edge goes to the length test, then Ge(1)
+    // selects [x, ..]. x borrows the first element of the result.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "slice_after_loop", r#"fn f(v: &mut Vec<String>) {
+    for e in v.iter_mut() { e.push('!'); }
+    if let [x, ..] = v.as_slice() {
+        println!("{x}");
+    }
+}"#, false);
+    let doc = Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n| {
+        n.attribute(replay::TEXT).is_some_and(|s| s.contains(
+            "When the iterator ends and the L3 slice is nonempty, x receives an immutable reference to element 0 of the slice returned by as_slice."))
+        && n.attribute(replay::BRIEF).is_some_and(|s| s.contains(
+            "When the iterator ends and the L3 slice is nonempty, borrow of element 0 of the slice returned by as_slice for x."))
+    }));
+}
+
+#[test]
+fn static_declaration_has_its_own_literal_receipt() {
+    // The successful static body writes its _0 on L1. main's L4
+    // dereference is another body's operation on a different column.
+    check("x09_static_item", &[
+        ("hdr:GREETING", "GREETING, immutable static", "GREETING, immutable static"),
+        ("GREETING@", "GREETING holds an immutable reference to a string literal.",
+                      "GREETING holds an immutable reference to a string literal."),
+        ("g@L4:dot:acquire", "g now holds a copy of the immutable reference in the static GREETING.",
+                              "g gets a copy of static GREETING."),
+    ], &["GREETING goes out of scope", "GREETING leaves scope"]);
+    let dir = tempfile::tempdir().unwrap();
+    let (_, records) = render(dir.path(), "x09_static_item");
+    assert!(records.iter().any(|p| p["body"]==3 && p["fact"]["kind"]=="StaticInit"
+        && p["fact"]["dest"]["id"]["local"]==0 && p["fact"]["value"]=="Literal"
+        && p["mark"].as_str().is_some_and(|s|s.contains("@L1:dot:"))
+        && p["witness"]=="Point(At(bb0[0]))"));
+    assert!(records.iter().any(|p| p["body"]==4 && p["fact"]["kind"]=="StaticCopy"));
+}
+
+#[test]
+fn static_declaration_call_and_array_belong_to_the_item() {
+    // Rustc resolves AtomicUsize::new to Atomic::<usize>::new. The
+    // qualifier in the written callee is also checked through typeck.
+    check("static_column", &[
+        ("hdr:TOTAL", "TOTAL, mutable static", "TOTAL, mutable static"),
+        ("TOTAL@", "TOTAL initially holds a u32.", "TOTAL initially holds a u32."),
+        ("HITS@", "HITS holds the result of AtomicUsize::new.", "HITS holds the result of AtomicUsize::new."),
+        ("PRIMES@", "PRIMES holds an array with 3 elements.", "PRIMES holds an array with 3 elements."),
+        ("ORIGIN@", "ORIGIN.x receives a constant.", "Store a constant in ORIGIN.x."),
+    ], &["AtomicUsize::new&gt;caller", "Atomic::new supplies this function", "of the return value receives a constant"]);
+    check("static_mut_write", &[
+        ("LOG@", "LOG initially holds the result of Vec::new.", "LOG initially holds the result of Vec::new."),
+    ], &["Vec::new&gt;caller", "The call to Vec::new supplies this function", "LOG goes out of scope"]);
+}
+
+#[test]
+fn static_declaration_retains_block_identity() {
+    // Two disjoint HIR items in main with the same spelling, _0 in
+    // each initializer and different definition IDs.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, records) = render(dir.path(), "identity_static_columns");
+    let doc = Document::parse(&svg).unwrap();
+    let mut hashes = BTreeSet::new();
+    for (body, line) in [(4,"3"),(5,"8")] {
+        let receipt = records.iter().find(|p| p["body"]==body && p["fact"]["kind"]=="StaticInit").unwrap();
+        let hash = receipt["fact"]["hash"].as_u64().unwrap().to_string();
+        let nodes = doc.descendants().filter(|n|n.attribute("data-hash")==Some(&hash)).collect::<Vec<_>>();
+        let header = nodes.iter().find(|n|n.attribute("data-rv-kind")==Some("header")).unwrap();
+        let dot = nodes.iter().find(|n|n.attribute("data-rv-kind")==Some("dot")).unwrap();
+        assert_eq!(header.attribute("x"),dot.attribute("cx"));
+        assert_eq!(header.attribute(replay::TEXT),Some("VALUE, immutable static"));
+        assert_eq!(dot.attribute(replay::TEXT),Some("VALUE holds a value of type i32."));
+        assert_eq!(dot.attribute("data-rv-line"),Some(line));
+        assert!(hashes.insert(hash));
+    }
+}
+
+#[test]
+fn static_declaration_requires_a_visible_written_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, side) = render_source(dir.path(), "static_items", r#"const LIMIT: u32 = 17;
+macro_rules! definitions { () => { static MADE: u32 = 3; } }
+definitions!();
+static PRIVATE: u32 = 1; // rustviz: hide
+static mut TOTAL: u32 =
+    5;
+fn main() {
+    let x = unsafe { TOTAL } + LIMIT;
+    println!("{x}");
+}"#, false);
+    let receipts = side["records"].as_array().unwrap().iter().filter(|p|p["fact"]["kind"]=="StaticInit").collect::<Vec<_>>();
+    assert_eq!(receipts.len(),1);
+    assert_eq!(receipts[0]["fact"]["dest"]["name"],"TOTAL");
+    let doc = Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n|n.attribute(replay::TEXT)==Some("TOTAL initially holds a u32.")
+        && n.attribute("data-rv-line")==Some("4")));
+    for name in ["LIMIT", "MADE", "PRIVATE"] {
+        assert!(!svg.contains(&format!("hdr:{name}")));
+    }
+}
+
+#[test]
+fn temporary_receiver_ends_before_destruction() {
+    // String::from returns _38. Borrow 3 ends on len's return
+    // bb47[1] -> bb48[0]. The drop follows at bb48[2].
+    check("unbound_temporary", &[(
+        "String::from>(temporary_9)@L46:arrow:",
+        "This temporary receives the value returned by String::from. len borrows this temporary immutably until the call returns.",
+        "This temporary holds String::from’s result. len borrows it immutably for the call.",
+    )], &["len borrows this temporary mutably"]);
+}
+
+#[test]
+fn temporary_receiver_preparation_and_activation() {
+    // _7 = &mut _8 at bb6[0]. The reservation activates at
+    // next, bb6[2], and is out of scope on entry to bb7.
+    check("match_scrutinee_move", &[(
+        "into_iter>(temporary)@L5:arrow:",
+        "This temporary holds into_iter’s result. next borrows this temporary mutably until the call returns.",
+        "This temporary holds into_iter’s result. next borrows it mutably for the call.",
+    )], &["next borrows this temporary immutably"]);
+}
+
+#[test]
+fn temporary_receiver_remains_on_the_selected_path() {
+    check("if_let_temp_exit_fork_1360", &[(
+        "make>(temporary)@b13_p9@L120:arrow:",
+        "When c is false, this temporary holds make’s result. pop borrows this temporary mutably until the call returns.",
+        "When c is false, this temporary holds make’s result. pop borrows it mutably for the call.",
+    )], &["When c is true, this temporary holds make’s result."]);
+}
+
+#[test]
+fn temporary_receiver_in_a_method_chain() {
+    // The shared reborrow through s and the mutable borrow of the
+    // Chars iterator both end at next. Only the latter activates there.
+    check("edition2024/progen_1906_2711_42_oracle_borrowed", &[
+        ("map>caller@L13:fn:",
+         "next borrows the Chars iterator mutably until it returns. The result of next goes to map.",
+         "next borrows the Chars iterator mutably until it returns. next’s result goes to map."),
+    ], &["borrow of the chars iterator. It lasts for the map call.", "mutably borrows *s",
+          "map borrows the Chars iterator", "prepares a mutable borrow", "borrow prepared"]);
+}
+
+#[test]
+fn temporary_receiver_reference_argument_ends_on_return() {
+    check("unbound_temporary", &[(
+        "String::from>(temporary_4)@L25:arrow:",
+        "show receives an immutable reference to this temporary. This borrow ends when show returns.",
+        "show borrows it immutably for the call.",
+    )], &["show receives a mutable reference to this temporary"]);
+}
+
+#[test]
+fn temporary_receiver_argument_is_live_after_the_call() {
+    // buffer returns &str. Loan 1 remains live after bb4[2] and
+    // expires on the successful switch edge bb6[0] -> bb7[0].
+    check("rv3_review_value_results", &[(
+        "String::from>(temporary)@b29_p2@L48:arrow:",
+        "buffer receives a mutable reference to this temporary. This borrow ends when assert_eq! succeeds.",
+        "buffer borrows it mutably until assert_eq! succeeds.",
+    )], &["This borrow ends when buffer returns.", "buffer borrows it mutably for the call."]);
+}
+
+#[test]
+fn returned_reference_extends_the_borrow_of_a_temporary() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, records) = render_source(dir.path(), "receiver_result", r#"fn make() -> String {
+    String::from("Rust")
+}
+fn main() {
+    let n = make().as_str().len();
+    println!("{n}");
+}"#, false);
+    assert!(records["records"].as_array().unwrap().iter().any(|r|
+        r["fact"]["callee"]=="make" && r["fact"]["via"]=="Temporary" &&
+        r["interval"]["limit"]["Receiver"].is_null()));
+    assert!(!svg.contains("as_str borrows this temporary immutably until the call returns."));
+    assert!(!svg.contains("as_str borrows it immutably for the call."));
+}
+
+#[test]
+fn moved_component_in_a_nested_argument() {
+    // Body 27, bb19 builds [String; 2]. bb24 moves that array to
+    // Arr.a, the Box to q and the last String to z. bb27 calls elem.
+    check("rv3_table_titles_1848", &[
+        ("String::new>@L92:fn:",
+         "This call to String::new produces a temporary String. It moves into element 0 of field a of p in elem.",
+         "String::new returns a temporary String. It moves into element 0 of field a of p in elem."),
+        ("String::new>@L92:fn:",
+         "It moves into element 1 of field a of p in elem.",
+         "It moves into element 1 of field a of p in elem."),
+        ("Box::new>@L92:fn:",
+         "This call to Box::new produces a temporary Box. It moves into field q of p in elem.",
+         "Box::new returns a temporary Box. It moves into field q of p in elem."),
+        ("String::new>@L91:fn:",
+         "It moves into field b of t in sibling_lent.", "It moves into field b of t in sibling_lent."),
+    ], &["Box. It moves into field z", "String. It moves into field q", "field a of elem."]);
+}
+
+#[test]
+fn moved_component_in_an_enum_argument() {
+    // bb1[0] is Some(move _3), bb2[1] moves the Option to f.
+    check("edition2024/if_let_chain_else_try_moved", &[(
+        "String::from>@L21:fn:",
+        "This call to String::from produces a temporary String. It moves into the Some value for x in f.",
+        "String::from returns a temporary String. It moves into the Some value for x in f.",
+    )], &["String. It moves to f.", "It moves into the None"]);
+}
+
+#[test]
+fn moved_components_in_the_iterator_receiver() {
+    // The inner call consumes _17, built from move _18 and move _19.
+    check("p4_iterator_storage", &[(
+        "into_iter>inner@L38:arrow:",
+        "On each pass, each Trace moves into the array. The array moves to into_iter. inner receives the value returned by into_iter.",
+        "On each pass, each Trace moves into the array. The array moves to into_iter. inner gets into_iter’s result.",
+    )], &["On each pass, Each Trace"]);
+}
+
+#[test]
+fn qualified_call_keeps_case_in_the_return() {
+    check("c6_08_let_else", &[(
+        "String::from>caller@L3:arrow:",
+        "When Rust matches None, the call to String::from supplies this function’s return value.",
+        "When Rust matches None, String::from’s result is returned.",
+    )], &["string::from"]);
+}
+
+#[test]
+fn qualified_call_keeps_case_on_a_constructor() {
+    check("vfix2_list_append_cursor", &[(
+        "val>Box::new@L13:fn:",
+        "After the loop ends on None, Box::new receives List { … }.",
+        "After the loop ends on None, Box::new receives List { … }.",
+    )], &["box::new"]);
+}
+
+#[test]
+fn qualified_call_keeps_case_in_a_caption() {
+    check("vec_closure_cleanup_1779", &[(
+        "String::from>after_panic@L41:fn:",
+        "While polling this future, String::from",
+        "While polling this future, String::from",
+    )], &["string::from"]);
+}
+
+#[test]
+fn qualified_call_keeps_case_in_temporary_receipts() {
+    check("destructuring_assign_branches_1253", &[(
+        "String::new>@L30:fn:",
+        "When c is false and d is false, this call to String::new produces a temporary String.",
+        "When c is false and d is false, String::new returns a temporary String.",
+    )], &["string::new"]);
+}
+
+#[test]
+fn qualified_call_keeps_case_as_the_lender() {
+    check("branch_extended_temp_1397", &[(
+        "(temporary)@b9_p0@L30:dot:",
+        "When c is true, r receives an immutable reference to String::from’s result.",
+        "When c is true, String::from’s result borrowed for r (immutable).",
+    )], &["string::from", "string::new"]);
+}
+
+#[test]
+fn adjacent_receiver_on_an_iterator_chain() {
+    // Borrow _10 into _9 at bb9[0], activate at bb9[2]. Only _8,
+    // not the reference to the iterator, flows to unwrap at bb10[1].
+    check("rv3_1935_17", &[(
+        "unwrap>m@L4:arrow:",
+        "next borrows the IterMut iterator mutably until it returns. m receives unwrap’s mutable reference, with next’s result moved into unwrap.",
+        "next borrows the IterMut iterator mutably until it returns. m gets unwrap’s result (move next’s result to unwrap).",
+    )], &["It lasts for the unwrap call.", "mutable borrow of v’s iterator."]);
+}
+
+#[test]
+fn adjacent_receiver_keeps_the_copy_and_move_apart() {
+    check("holder_moved_into_call_1448", &[
+        ("unwrap>c@b3_p0@L8:arrow:",
+         "next borrows the Map iterator mutably until it returns. c receives unwrap’s immutable reference, with next’s result passed to unwrap.",
+         "next borrows the Map iterator mutably until it returns. c gets unwrap’s result (pass next’s result to unwrap)."),
+        ("unwrap>c@b6_p1@L27:arrow:",
+         "next borrows the Copied iterator mutably until it returns.",
+         "next borrows the Copied iterator mutably until it returns."),
+    ], &["next’s result moved into unwrap."]);
+}
+
+#[test]
+fn adjacent_receiver_borrow_ends_at_the_method_return() {
+    // The receiver of to_string is _11 = &_12, loan 2. The distinct
+    // loan of p for see has already ended at bb2[0].
+    check("rv3_issues/1765_two_phase_multiline_insert", &[(
+        "to_string>(temporary)@L5:arrow:",
+        "to_string borrows see’s result immutably for the call. This temporary receives the value returned by to_string.",
+        "to_string borrows see’s result immutably for the call. This temporary holds to_string’s result.",
+    )], &["to_string borrows p", "see borrows to_string’s result"]);
+}
+
+#[test]
+fn plain_borrow_orders_the_call_after_the_receiver() {
+    check("m_15_struct_vec_field_method", &[(
+        "self.items@L7:dot:",
+        "push borrows self.items mutably until the call returns.",
+        "Mutable borrow of self.items for push until return.",
+    )], &["prepares to borrow", "Prepare a mutable borrow"]);
+}
+
+#[test]
+fn plain_borrow_of_an_argument_joins_the_call() {
+    check("aggregate_hold_end_1941", &[(
+        "moved.0@L198:dot:",
+        "This call borrows *moved.0 mutably. The mutable borrow of *moved.0 ends when read_mut returns.",
+        "Mutable borrow of *moved.0 for the call. The mutable borrow of *moved.0 ends on return from read_mut.",
+    )], &["prepares to borrow", "Prepare a mutable borrow"]);
+}
+
+#[test]
+fn plain_borrow_at_aggregate_construction() {
+    check("aggregate_operand_loans_1657", &[(
+        "p@b17_p0@L9:dot:",
+        "Rust borrows *p mutably as the reference enters the new value.",
+        "Mutable borrow of *p during construction.",
+    )], &["prepares to borrow", "Prepare a mutable borrow"]);
+}
+
+#[test]
+fn plain_borrow_while_a_later_argument_is_evaluated() {
+    check("crfix2_twophase_multirow", &[(
+        "v@L5-6:line:",
+        "insert on L5 needs to borrow v mutably. You can’t move it, change it or borrow it mutably here.",
+        "insert needs to borrow v mutably. You can’t move it, change it or borrow it mutably.",
+    )], &["prepares to borrow", "Prepare a mutable borrow"]);
+}
+
+#[test]
+fn plain_borrow_in_a_write_macro() {
+    check("derive_debug", &[(
+        "out@L17:dot:",
+        "write! needs to borrow *out mutably.",
+        "Mutable borrow of *out for write!.",
+    )], &["prepares a mutable borrow", "Prepare a mutable borrow"]);
+}
+
+#[test]
+fn pointer_arguments_have_two_different_endpoints() {
+    // b3. Loan 2 is gone at bb3[6]. Loan 4 lives from bb3[8]
+    // through the address at [9], not across the call at [10].
+    check("identity_cell_ptr", &[
+        ("b@L8:dot:",
+         "The immutable borrow of b ends as Rust uses r to form the first raw pointer for std::ptr::eq. Rust borrows b immutably until it forms the second raw pointer for std::ptr::eq.",
+         "The immutable borrow of b ends at the first raw pointer from r for std::ptr::eq. b borrowed immutably until the second raw pointer for std::ptr::eq is ready."),
+        ("r@L8:dot:",
+         "The last direct use of the current reference in r forms the first raw pointer for std::ptr::eq.",
+         "Last direct use of the current reference in r for the first raw pointer for std::ptr::eq."),
+    ], &["The immutable borrow of b ends here.", "borrow of b ends when eq returns"]);
+}
+
+#[test]
+fn pointer_arguments_keep_the_original_holder_after_swap() {
+    // y was the original holder. At bb1[11] the operand is *r.
+    check("identity_swap", &[
+        ("b@L9:dot:",
+         "The immutable borrow of b created for y ends as Rust uses r to form the first raw pointer for std::ptr::eq.",
+         "The immutable borrow of b created for y ends at the first raw pointer from r for std::ptr::eq."),
+        ("r@L9:dot:",
+         "The last direct use of r forms the first raw pointer for std::ptr::eq. Indirect uses count separately.",
+         "Last direct use of r for the first raw pointer for std::ptr::eq. Indirect uses count separately."),
+    ], &["second raw pointer from r"]);
+}
+
+#[test]
+fn pointer_arguments_do_not_swap_tuple_positions() {
+    check("identity_tuple", &[(
+        "b@L7:dot:",
+        "The immutable borrow of b created for x.1 ends as Rust uses r to form the first raw pointer for std::ptr::eq.",
+        "The immutable borrow of b created for x.1 ends at the first raw pointer from r for std::ptr::eq.",
+    )], &["borrow of b created for x.0"]);
+}
+
+#[test]
+fn pointer_arguments_distinguish_an_earlier_borrow_still_live_at_return() {
+    // The address of q on L16 ends loan 11. Loan 8 from L13
+    // instead ends on bb3[14] -> bb5[0], the normal call edge.
+    check("alias_d_other", &[(
+        "q@L16:dot:",
+        "Rust borrows q immutably until it forms the second raw pointer for std::ptr::eq. The immutable borrow of q from L13 ends when eq returns.",
+        "q borrowed immutably until the second raw pointer for std::ptr::eq is ready. The immutable borrow of q from L13 ends on return from eq.",
+    )], &["borrow of q from L16 ends when eq returns","On this path, Rust borrows q"]);
+}
+
+#[test]
+fn pointer_arguments_keep_two_comparisons_distinct() {
+    // The two separate &input expressions feed operand two of
+    // different calls and have different BorrowSet entries.
+    check("rv3_return_provenance", &[
+        ("input@L22:dot:",
+         "until it forms the second raw pointer for std::ptr::eq(result, &amp;input).",
+         "until the second raw pointer for std::ptr::eq(result, &amp;input) is ready."),
+        ("input@L22:dot:",
+         "until it forms the second raw pointer for std::ptr::eq(same, &amp;input).",
+         "until the second raw pointer for std::ptr::eq(same, &amp;input) is ready."),
+    ], &["std::ptr::eq(unknown, &amp;input)"]);
+}
+
+#[test]
+fn pointer_arguments_require_the_shared_payload_and_written_call() {
+    check("rv3_1957_shared_payload_swap", &[(
+        "b@b5_p2@L41:dot:",
+        "Rust borrows b immutably until it forms the second raw pointer for std::ptr::eq.",
+        "b borrowed immutably until the second raw pointer for std::ptr::eq is ready.",
+    )], &["raw pointer for swap"]);
+}
+
+#[test]
+fn pointer_arguments_require_the_actual_comparison_item() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "local_eq", r#"
+mod ptr {
+    pub fn eq(_: *const i32, _: *const i32) -> bool { false }
+}
+fn main() {
+    let x = 1;
+    let y = 2;
+    assert!(!ptr::eq(&x, &y));
+}
+"#, false);
+    assert!(!svg.contains("raw pointer for ptr::eq"));
+}
+
+#[test]
+fn question_operand_from_callable_local() {
+    // The object (_4 via _7) and the result (_6 via bb1[2])
+    // are different moves. Only the latter supplies Try::branch.
+    check("rv3_closure_call_results", &[
+        ("c@b19_p7>c@L75:fn:", "The result of c moves to the ? operator.", "Move from c’s result to the ? operator."),
+        ("c@b23_p9>c@L95:fn:",
+         "The result of c moves to the ? operator. If the result is Err, ? returns an error to the caller.",
+         "Move from c’s result to the ? operator. If the result is Err, ? returns Err."),
+        ("c@b25_p10>c@L103:fn:", "The result of c moves to the ? operator.", "Move from c’s result to the ? operator."),
+    ], &["the result of call_once", "move from call_once"]);
+}
+
+#[test]
+fn question_operand_preserves_copy_and_paths() {
+    check("try_after_fnonce_call_1136", &[
+        ("g>g@L28:fn:", "The result of g moves to the ? operator.", "Move from g’s result to the ? operator."),
+        ("k>n@L29:fn:",
+         "The result of k goes to the ? operator. When one ? succeeds and the next fails, ? returns an error to the caller.",
+         "Transfer of k’s result to the ? operator. When one ? succeeds and the next fails, ? returns Err."),
+    ], &["the result of k moves", "Move from k’s result to the ? operator."]);
+}
+
+#[test]
+fn question_in_repeated_macro_argument() {
+    check("checked_only_macro_residual_1929", &[
+        ("tail>@L14:fn:", "In the twice! macro, Rust skips this call to tail.", "Rust skips this call to tail."),
+        ("tail>@L14:fn:", "In the twice! macro, Rust checks the result of tail.", "Rust checks the result of tail."),
+        ("↩@L14:fn:", "In the twice! macro, this early return is skipped.", "If tail returns None in the twice! macro, this function returns None."),
+        ("owner@L14:dot:", "If tail returns None in the twice! macro, owner goes out of scope and Rust drops it.", "In the twice! macro, the skipped exit doesn’t drop owner."),
+    ], &["FromResidual::from_residual", "goes to branch."]);
+}
+
+#[test]
+fn question_requires_proof_that_the_test_skips_the_call() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "conditional_expansion", r#"
+macro_rules! check {
+    ($test:expr, $tail:expr) => {{
+        'skip: { if $test { break 'skip; } $tail?; }
+        $tail?;
+    }}
+}
+fn get() -> Option<()> { Some(()) }
+fn checked(test: bool, x: String) -> Option<()> {
+    check!(test, get());
+    drop(x);
+    Some(())
+}
+"#, false);
+    assert!(!svg.contains("Rust skips this call to get."));
+    assert!(!svg.contains("the skipped exit"));
+    assert!(!svg.contains("this early return is skipped"));
+}
+
+// Require the words on the painted sides as well as the central
+// polygon. A shared source row can have several different live arms.
+fn check_field_gap(svg: &str, id: &str, leg: &str, long: &str, short: &str) {
+    let doc = Document::parse(svg).unwrap();
+    let mut center = false;
+    for node in doc.descendants().filter(|n| {
+        n.attribute("data-rv-id").is_some_and(|x| x.starts_with(id) && !x.contains("_gray"))
+            && n.attribute("data-rv-mark").is_some_and(|m| {
+                m.split(';').any(|s| s.strip_prefix("g=") == Some(leg))
+            })
+    }) {
+        let mark = node.attribute("data-rv-id").unwrap();
+        center |= !mark.contains('/');
+        for (attr, expected) in [(replay::TEXT, long), (replay::BRIEF, short)] {
+            let actual = node.attribute(attr).unwrap();
+            assert!(actual.contains(expected), "{mark} {leg} {attr} {actual} needs {expected}");
+        }
+    }
+    assert!(center, "no stroke {id} on {leg}");
+}
+
+#[test]
+fn incoming_fields_match_one_line_arms() {
+    for src in [
+        include_str!("../../scripts/attachment-tests/review29/r0.rs"),
+        include_str!("../../scripts/attachment-tests/review29/r0_two.rs"),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let (svg, _) = render_source(d.path(), "arms", src, true);
+        check_field_gap(&svg, "p@L5-6:branch_line:", "23.0",
+            "p.a was moved out, so you can’t use p as a whole. You can still read p.b.",
+            "p.a moved out. p.b still usable.");
+        check_field_gap(&svg, "p@L6-7:branch_line:", "23.1",
+            "p.b was moved out, so you can’t use p as a whole. You can still read p.a.",
+            "p.b moved out. p.a still usable.");
+    }
+}
+
+#[test]
+fn incoming_fields_keep_tuple_positions() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "tuple",
+        include_str!("../../scripts/attachment-tests/review29/r0_tuple.rs"), true);
+    check_field_gap(&svg, "t@L6-7:branch_line:", "23.2",
+        "t.2 was moved out, so you can’t use t as a whole. You can still read t.0 and t.1.",
+        "t.2 moved out. t.0 and t.1 still usable.");
+    check_field_gap(&svg, "t@L8-9:line:", "",
+        "t.0, t.1, or t.2 may have been moved out.", "Possible move of t.0, t.1, or t.2.");
+}
+
+#[test]
+fn incoming_fields_distinct_enum_operands() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "enum",
+        include_str!("../../scripts/attachment-tests/review29/r0_enum.rs"), true);
+    check_field_gap(&svg, "e@L4-5:branch_line:", "6.0",
+        "The first field of A(…) in e may have been moved out.", "Possible move of the first field of A(…) in e.");
+    check_field_gap(&svg, "e@L5-6:branch_line:", "6.1",
+        "The second field of A(…) in e may have been moved out.", "Possible move of the second field of A(…) in e.");
+    check_field_gap(&svg, "e@L6-7:line:", "",
+        "The first or second field of A(…) in e may have been moved out.", "Possible move of the first or second field of A(…) in e.");
+}
+
+#[test]
+fn incoming_fields_neighbour_moves_whole() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "whole",
+        include_str!("../../scripts/attachment-tests/review29/r0_whole.rs"), true);
+    check_field_gap(&svg, "p@L5-6:branch_line:", "21.0",
+        "p.a was moved out, so you can’t use p as a whole. You can still read p.b.",
+        "p.a moved out. p.b still usable.");
+}
+
+#[test]
+fn incoming_fields_nested_if_without_else() {
+    for (src, mark) in [
+        (include_str!("../../scripts/attachment-tests/review29/r1.rs"), "o@L7-8:branch_line:"),
+        (include_str!("../../scripts/attachment-tests/review29/r1_short.rs"), "o@L5-6:branch_line:"),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let (svg, _) = render_source(d.path(), "conditional", src, true);
+        check_field_gap(&svg, mark, "16.0",
+            "The String in o may have been moved out. You can’t use o as a whole.",
+            "Possible move of the String in o. No whole use of o.");
+    }
+}
+
+#[test]
+fn incoming_fields_exclusive_moves_and_surviving_sibling() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "join",
+        include_str!("../../scripts/attachment-tests/review29/r3.rs"), true);
+    check_field_gap(&svg, "p@L8-9:line:", "",
+        "p.a or p.b may have been moved out. You can’t use p as a whole. You can still read p.c.",
+        "Possible move of p.a or p.b. No whole use of p. p.c still usable.");
+}
+
+#[test]
+fn incoming_fields_exclusive_variants() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "variants",
+        include_str!("../../scripts/attachment-tests/review29/r3_variant.rs"), true);
+    check_field_gap(&svg, "s@L10-11:line:", "",
+        "label in the Square variant of s or the Circle part of s may have been moved out.",
+        "Possible move of label in the Square variant of s or the Circle part of s.");
+}
+
+#[test]
+fn incoming_fields_mixed_certainties() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "fields_maybe_all_moved_1583");
+    check_field_gap(&svg, "p@L17-18:line:", "",
+        "p.b was moved out. p.a may have been moved out.", "p.b moved out. Possible move of p.a.");
+    let (svg, _) = render(d.path(), "struct_last_field_moved_in_arms_1541");
+    check_field_gap(&svg, "q@L29-30:branch_line:", "12.0",
+        "q.a and q.b were moved out.", "q.a and q.b moved out.");
+}
+
+#[test]
+fn incoming_fields_independent_conditions() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "known_bugs/1666_struct_last_move_in_arms");
+    check_field_gap(&svg, "o@b9_p0@L8-9:line:", "",
+        "o.x may have been moved out. o.p.a may have been moved out.",
+        "o.x may have been moved out. Possible move of o.p.a.");
+    let (svg, _) = render(d.path(), "scope_drop_review");
+    check_field_gap(&svg, "p@b17_p0@L31-32:line:", "",
+        "The Ok part of p.answer may have been moved out. p.other may have been moved out.",
+        "The Ok part of p.answer may have been moved out. Possible move of p.other.");
+}
+
+#[test]
+fn incoming_fields_move_together_under_different_parents() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "known_bugs/1728_struct_nested_maybe_moves");
+    check_field_gap(&svg, "p@b11_p2@L22-24:line:", "",
+        "p.i.a, p.i.b, and p.z may have been moved out.", "p.i.a, p.i.b, and p.z may have been moved out.");
+}
+
+#[test]
+fn incoming_fields_long_trace_starts_after_move() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "rtfix1_rt40_tuple_partial_move_branch_drop");
+    check_field_gap(&svg, "tup@L8-11:line:", "",
+        "tup.0 was moved out. tup.1 may have been moved out. You can’t use tup as a whole. You can still read tup.2.",
+        "tup.0 moved out. Possible move of tup.1. No whole use of tup. tup.2 still usable.");
+    let (svg, _) = render(d.path(), "rv3_issues/1804_rest_needs_no_drop_nested");
+    check_field_gap(&svg, "t@b6_p1@L12-14:line:", "",
+        "t.1 was moved out. t.0 may have been moved out.", "t.1 moved out. Possible move of t.0.");
+}
+
+#[test]
+fn assertion_cleanup_is_not_a_second_source_branch() {
+    // The rustc loan ends at the assertion success edge and, on
+    // failure, as assert_failed unwinds. Retain both checks.
+    check("book/c15_03_ref_deref", &[
+        ("x@L5:dot:", "The immutable borrow of x created for y ends here.", "The immutable borrow of x created for y ends."),
+        ("y@L5:dot:", "The immutable reborrow through y ends here.", "The immutable reborrow through y ends."),
+    ], &["ends here on both paths", "ends on both paths"]);
+    let dir = tempfile::tempdir().unwrap();
+    let (_, a) = render(dir.path(), "book/c13_06_iter_map_collect");
+    let end = a.iter()
+        .find(|p| p["mark"].as_str().unwrap().starts_with("v2@L4:dot:") && p["fact"]["kind"]=="End").unwrap();
+    assert_eq!(end["assertion_end"], "assert_eq");
+    assert!(end["witness"].as_str().unwrap().starts_with("Union([Edge("));
+    assert_eq!(end["witness"].as_str().unwrap().matches("Edge(").count(),2);
+    assert_eq!(end["explain"], "The immutable borrow of v2 ends here.");
+    assert_eq!(end["brief"], "The immutable borrow of v2 ends.");
+}
+
+fn paired_wording(src: &str, expected: &[(&str, &str, &str)]) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, audit) = render_source(dir.path(), "paths", src, true);
+    let doc = Document::parse(&svg).unwrap();
+    for &(mark, explain, brief) in expected {
+        assert!(doc.descendants().any(|n|
+            n.attribute("data-rv-id").is_some_and(|id|id.starts_with(mark))
+                && n.attribute(replay::TEXT).is_some_and(|s|s.contains(&replay::escape(explain)))
+                && n.attribute(replay::BRIEF).is_some_and(|s|s.contains(&replay::escape(brief)))),
+            "missing wording on {mark}: {explain} / {brief}");
+    }
+    for gap in audit["unproved"].as_array().unwrap() {
+        assert_ne!(gap["reason"], "recheck: missing path condition");
+    }
+}
+
+#[test]
+fn source_path_outer_exit_and_fallthrough() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_label.rs"), &[
+        ("a@L7:dot:exit_path_drop",
+         "On each pass where i * j == 2, a goes out of scope. Its resource is dropped.",
+         "On each pass where i * j == 2, a goes out of scope. Resource dropped."),
+        ("b@L7:dot:exit_path_drop",
+         "On each pass where i * j == 2, b goes out of scope. Its resource is dropped.",
+         "On each pass where i * j == 2, b goes out of scope. Resource dropped."),
+        ("a@L8:call:",
+         "On each pass where (i * j == 2) is false, len borrows a immutably.",
+         "On each pass where (i * j == 2) is false, immutable borrow of a for len."),
+    ]);
+}
+
+#[test]
+fn source_path_later_loop() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_loops.rs"), &[
+        ("s@L9:dot:exit_path_drop",
+         "On each pass where j == 1, s goes out of scope.", "On each pass where j == 1, s goes out of scope."),
+        ("s>drop@L10:arrow:",
+         "On each pass where (j == 1) is false, move from s to drop.",
+         "On each pass where (j == 1) is false, move from s to drop."),
+    ]);
+}
+
+#[test]
+fn source_path_two_loan_ends_in_one_hover() {
+    let mark = "(temporary_2)@L4:dot:";
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_pair.rs"), &[
+        (mark,
+         "In the None arm, the immutable borrow of make’s result ends here.",
+         "In the None arm, the immutable borrow of make’s result ends."),
+        (mark,
+         "In the Some(y) arm, the immutable borrow of make’s result ends when len returns.",
+         "In the Some(y) arm, the immutable borrow of make’s result ends on return from len."),
+    ]);
+}
+
+#[test]
+fn source_path_wildcard_after_several_patterns() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_match.rs"), &[
+        ("v>drop@L6:arrow:", "In the _ arm, move from v to drop.", "In the _ arm, move from v to drop."),
+    ]);
+    // The call in the wildcard arm on L6 returns into bb7.
+    // s is still live during the call. It is dropped at the
+    // function's closing brace on L8, after the match.
+    let src = include_str!("../../scripts/attachment-tests/routes/r2_early.rs");
+    paired_wording(src, &[("s@L8:dot:",
+        "When the _ arm runs, s goes out of scope. Its resource is dropped.",
+        "When the _ arm runs, s goes out of scope. Resource dropped.")]);
+    let data = pass_example("r2_early", src);
+    check_loop_drop(&data, "s@L8:dot:", "bb7[1]", "s", "When the _ arm runs, ");
+}
+
+#[test]
+fn source_path_break_value_in_a_loop_with_conditional_entry() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_value_after.rs"), &[
+        ("tmp@L7:dot:exit_path_drop",
+         "On each pass where i == n, tmp goes out of scope.", "On each pass where i == n, tmp goes out of scope."),
+        ("tmp@L9:dot:move",
+         "On each pass where (i == n) is false, tmp’s resource has moved into drop. You can’t use tmp.",
+         "On each pass where (i == n) is false, tmp moved into drop. Unusable."),
+    ]);
+}
+
+#[test]
+fn source_path_several_break_values() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_value.rs"), &[
+        ("tmp@L9:dot:move",
+         "When i != 100 and (i == n) is false, tmp’s resource has moved into drop. You can’t use tmp.",
+         "When i != 100 and (i == n) is false, tmp moved into drop. Unusable."),
+    ]);
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_break.rs"), &[
+        ("tmp@L11:dot:",
+         "When (i == n) is false and i <= 100, tmp goes out of scope.",
+         "When (i == n) is false and i <= 100, tmp leaves scope."),
+        ("tmp@L11:dot:",
+         "On either break, tmp goes out of scope.",
+         "On either break, tmp leaves scope."),
+    ]);
+}
+
+#[test]
+fn source_path_direct_method_condition_and_prerequisite() {
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_test.rs"), &[
+        ("o@L3:dot:exit_path_drop",
+         "When o.is_none() is true, o goes out of scope. Its resource is dropped.",
+         "When o.is_none() is true, o goes out of scope. Resource dropped."),
+        ("make>(temporary)@L4:arrow:",
+         "When o.is_none() is false, this temporary receives the value returned by make.",
+         "When o.is_none() is false, this temporary holds make’s result."),
+    ]);
+    paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_value_after.rs"), &[
+        ("result@L12:dot:duplicate",
+         "When n.checked_sub(1).is_none() is false and i == n, the return value receives a copy of result.",
+         "When n.checked_sub(1).is_none() is false and i == n, store a copy of result in the return value."),
+    ]);
+}
+
+#[test]
+fn source_path_two_nested_exits() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/crfix3_labeled_continue_break.rs"), &[
+        // bb17 takes the unequal edge to bb20. The positive
+        // comparison there breaks the outer loop and drops _14.
+        ("row@L10:dot:exit_path_drop",
+            "On each pass where (j == i) is false and j > 1, row goes out of scope. Its resource is dropped.",
+            "On each pass where (j == i) is false and j > 1, row goes out of scope. Resource dropped."),
+    ]);
+    paired_wording(include_str!("../../rustviz-plugin/tests/for_iterator_break_outer.rs"), &[
+        ("s@b3_p0@L6:dot:exit_path_drop", r#"In the if s == "a" branch, s goes out of scope."#,
+            r#"In the if s == "a" branch, s goes out of scope."#),
+    ]);
+    check("else_if_chain_in_left_arm_1539", &[
+        ("o@b7_p1@L58:dot:exit_path_drop", "In the if o.is_some() branch, o goes out of scope.",
+            "In the if o.is_some() branch, o goes out of scope."),
+    ], &[]);
+}
+
+#[test]
+fn source_path_direct_call_in_loop() {
+    check("p4_loop_continuation", &[
+        ("value@b10_p1@L51:dot:move",
+         "On each pass where done() is false, value’s resource has moved into drop. You can’t use value until you assign it a new value.",
+         "On each pass where done() is false, value moved into drop. Unusable until reassigned."),
+    ], &[]);
+}
+
+#[test]
+fn source_path_keeps_the_two_flag_checks_on_longer_paths() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/exit_maybe_init_1436.rs"), &[
+        ("s@b6_p2@L46:dot:exit_path_drop",
+         "In the if x > 3 branch, Rust checks a drop flag and drops s only if it still holds a value.",
+         "In the if x > 3 branch, s dropped if initialized."),
+        ("s@b6_p2@L49:dot:owner_go_out_of_scope",
+         "On each pass where x <= 2 and x <= 3, Rust checks a drop flag and drops s only if initialized.",
+         "On each pass where x <= 2 and x <= 3, s dropped if initialized."),
+    ]);
+    // Keep both decisions even though they cannot simultaneously
+    // describe this x. Name the written branch on the drawing.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "exit_maybe_init_1436");
+    let drop = rows.iter().find(|p| p["witness"]=="Point(At(bb21[3]))"
+        && p["mark"]=="s@b6_p2@L46:dot:exit_path_drop").unwrap();
+    let chain = &drop["cue"]["ExitBranch"]["chain"]["All"];
+    assert_eq!(chain[1][2]["Comparison"]["written"], "x > 2");
+    assert_eq!(chain[1][2]["Comparison"]["value"], false);
+    assert_eq!(chain[2][2]["Comparison"]["written"], "x > 3");
+    assert_eq!(chain[2][2]["Comparison"]["value"], true);
+}
+
+#[test]
+fn source_path_keeps_a_refill_fact_with_a_longer_loop_test() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/p4_loop_review.rs"), &[
+        ("s@b11_p1@L53:dot:acquire",
+         "On each pass where stop() is false, s again owns a String from String::from (requires mut on s). This write runs no destructor for s.",
+         "On each pass where stop() is false, s gets a new String from String::from (requires mut on s). No destructor for s."),
+    ]);
+}
+
+#[test]
+fn source_path_distinguishes_repeated_comparison() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/geometry_1907/rv3_1907_1127_32_arrow_along_leg.rs"), &[
+        ("s@b10_p2@L19:dot:mutable_lend",
+         "When s.len() > 1 tests false then true, the mutable borrow of s starts here",
+         "When s.len() > 1 tests false then true, s borrowed (mutable"),
+    ]);
+}
+
+#[test]
+fn source_path_two_question_marks_in_one_iteration() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/known_bugs/1736_try_call_arguments.rs"), &[
+        ("b@b7_p1@L34:dot:duplicate",
+         "On each pass where two ? operations succeed, this copies the success value from ?.",
+         "On each pass where two ? operations succeed, copy from the success value from ?."),
+        ("local@L34:dot:exit_path_drop",
+         "On each pass where one ? succeeds and another fails, local goes out of scope. Its resource is dropped.",
+         "On each pass where one ? succeeds and another fails, local goes out of scope. Resource dropped."),
+    ]);
+}
+
+#[test]
+fn source_path_nested_wildcards_require_both_discriminating_tests() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/one_line_nested_fork_1278.rs"), &[
+        ("h@b10_p6>a@b10_p5@L44:arrow:move",
+         "When m != 0 and n != 0, move from h to a.",
+         "When m != 0 and n != 0, move from h to a."),
+        ("g@b10_p6>a@b10_p5@L44:arrow:move",
+         "When m != 0 and n == 0, move from g to a.",
+         "When m != 0 and n == 0, move from g to a."),
+    ]);
+}
+
+#[test]
+fn static_access_keeps_read_and_write_together() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/update.rs"), &[
+        ("COUNT@L4:note",
+         "This copies the value in the static COUNT. This assignment writes a new value to the static COUNT.",
+         "Copy from the static COUNT. Write to the static COUNT."),
+        ("COUNT@L8:note",
+         "This copies the value in the static COUNT. This assignment writes a new value to the static COUNT.",
+         "Copy from the static COUNT. Write to the static COUNT."),
+    ]);
+}
+
+#[test]
+fn static_access_follows_the_unsizing_receiver() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/update.rs"), &[
+        ("len>n@L9:arrow:copy", "len borrows the static WORDS immutably.", "len borrows the static WORDS immutably."),
+        ("iter>@L10:fn:call", "iter borrows the static WORDS immutably.", "iter borrows the static WORDS immutably."),
+    ]);
+}
+
+#[test]
+fn static_access_keeps_distinct_stores_and_their_conditions() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/paths.rs"), &[
+        ("SCORE@L5:note",
+         "When flag is true, this copies the value in the static SCORE. This assignment writes a new value to the static SCORE.",
+         "When flag is true, copy from the static SCORE. Write to the static SCORE."),
+        ("SCORE@L7:note", "In the else branch, this assignment writes a new value to the static SCORE.",
+         "In the else branch, write to the static SCORE."),
+        ("iter>it@L9:arrow:move", "iter borrows the static PRIMES immutably.", "iter borrows the static PRIMES immutably."),
+        ("len>caller@L11:arrow:copy", "len borrows the static PRIMES immutably.", "len borrows the static PRIMES immutably."),
+    ]);
+}
+
+#[test]
+fn static_access_follows_the_same_allocation_across_repeated_assignments() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/same_line.rs"), &[
+        ("A@L6:note", "This assignment writes a new value to the static A.", "Write to the static A."),
+        ("B@L6:note", "This assignment writes a new value to the static B.", "Write to the static B."),
+        ("A@L7:note", "This copies the value in the static A.", "Copy from the static A."),
+        ("C@L7:note", "This copies the value in the static C.", "Copy from the static C."),
+        ("A@L8:note", "Another assignment writes a new value to the static A.", "Another write to the static A."),
+    ]);
+}
+
+#[test]
+fn static_access_keeps_the_defining_module() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/shadow.rs"), &[
+        ("ITEM@L9:note", "This assignment writes a new value to the static one::ITEM.", "Write to the static one::ITEM."),
+        ("ITEM@L10:note", "This assignment writes a new value to the static two::ITEM.", "Write to the static two::ITEM."),
+    ]);
+}
+
+#[test]
+fn static_access_field_and_reference_target_are_different_places() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/fields.rs"), &[
+        ("CURRENT@L5:note", "This assignment writes a new value to CURRENT.value.", "Write to CURRENT.value."),
+        ("TEXT@L6:note", "len borrows the value behind TEXT.name immutably.", "len borrows the value behind TEXT.name immutably."),
+    ]);
+}
+
+#[test]
+fn static_access_replaces_the_old_owner() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/stores.rs"), &[
+        ("LOG@L5:note",
+         "The old value in the static LOG is dropped. Move from v to the static LOG.",
+         "Old value in the static LOG dropped. Move from v to the static LOG."),
+        ("OTHER@L6:note",
+         "The old value in the static OTHER is dropped. This assignment writes a new value to the static OTHER.",
+         "Old value in the static OTHER dropped. Write to the static OTHER."),
+    ]);
+}
+
+#[test]
+fn static_access_interior_mutability_uses_an_immutable_borrow() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/borrow.rs"), &[
+        ("HITS@L7:note", "fetch_add borrows the static HITS immutably.", "fetch_add borrows the static HITS immutably."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_uses_the_field_and_exact_call() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/receiver.rs"), &[
+        ("cfg>(temporary)@L4:arrow:move",
+         "len borrows this temporary’s name field immutably until the call returns.",
+         "len borrows this temporary’s name field immutably for the call."),
+        ("cfg>(temporary_2)@L5:arrow:move",
+         "len borrows this temporary’s desc field immutably until the call returns.",
+         "len borrows this temporary’s desc field immutably for the call."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_two_distinct_results_on_one_line() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/receiver.rs"), &[
+        ("cfg>(temporary_3)@L6:arrow:move",
+         "len borrows this temporary’s name field immutably until the call returns.",
+         "len borrows this temporary’s name field immutably for the call."),
+        ("cfg>(temporary_4)@L6:arrow:move",
+         "len borrows this temporary’s desc field immutably until the call returns.",
+         "len borrows this temporary’s desc field immutably for the call."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_tuple_and_nested_struct() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/field_methods.rs"), &[
+        ("joined>(temporary_2)@L6:arrow:move",
+         "is_empty borrows field data of the first field of this temporary immutably until the call returns.",
+         "is_empty borrows field data of the first field of this temporary immutably for the call."),
+        ("joined>(temporary_3)@L7:arrow:move",
+         "len borrows the second field of this temporary immutably until the call returns.",
+         "len borrows the second field of this temporary immutably for the call."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_two_phase_activation() {
+    paired_wording(include_str!("../../scripts/attachment-tests/statics/field_methods.rs"), &[
+        ("pair>(temporary_4)@L8:arrow:move",
+         "pop borrows this temporary’s data field mutably until the call returns.",
+         "pop borrows this temporary’s data field mutably for the call."),
+        ("pair>(temporary_5)@L9:arrow:move",
+         "remove borrows this temporary’s text field mutably until the call returns.",
+         "remove borrows this temporary’s text field mutably for the call."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_field_after_partial_move_examples() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/temporary_field_moved_out.rs"), &[
+        ("make_q>(temporary_4)@L34:arrow:move",
+         "len borrows this temporary’s a field immutably until the call returns.",
+         "len borrows this temporary’s a field immutably for the call."),
+    ]);
+}
+
+#[test]
+fn projected_receiver_cannot_end_an_escaping_borrow_at_the_first_return() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "receiver",
+        include_str!("../../scripts/attachment-tests/statics/field_limit.rs"), true);
+    let doc = Document::parse(&svg).unwrap();
+    for mark in ["cfg>(temporary)@L4:arrow:move","cfg>(temporary_2)@L5:arrow:move"] {
+        let node=doc.descendants().find(|n|n.attribute("data-rv-id")==Some(mark)).unwrap();
+        for attr in [replay::TEXT,replay::BRIEF] {
+            let text=node.attribute(attr).unwrap();
+            assert!(text.contains("cfg"));
+            assert!(!text.contains("until the call returns") && !text.contains("for the call."),
+                    "the next call still uses the reference: {text}");
+        }
+    }
+}
+
+#[test]
+fn literal_transfer_named_to_scrutinee() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/scrutinee_literal_temps_954.rs"), &[
+        ("w>(temporary_4)@L33:arrow:move",
+         "Move from w to the first field of a temporary tuple.",
+         "Move from w to the first field of a temporary tuple."),
+        ("w@L33:dot:move",
+         "w moves to the first field of a temporary tuple. You can’t use w.",
+         "w moved to the first field of a temporary tuple. Unusable."),
+        ("(temporary_4)@L33:dot:acquire+branch",
+         "This temporary now holds a tuple with 2 fields.",
+         "This temporary holds a tuple (2 fields)."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_payload_in_one_arm() {
+    // The pattern is (Some(e), _). bb41 tests the discriminant of
+    // _51.0. bb44 moves the payload out of that first tuple field.
+    paired_wording(include_str!("../../rustviz-plugin/tests/scrutinee_literal_temps_954.rs"), &[
+        ("(temporary_4)>e@L34:arrow:move",
+         "When Rust matches Some, move from the String in the first field of a temporary tuple to e.",
+         "When Rust matches Some, move from the String in the first field of a temporary tuple to e."),
+        ("(temporary_4)@L34:dot:move",
+         "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary.",
+         "When Rust matches Some, the String in the first field of this temporary moved out. You can’t use the whole temporary."),
+        ("e@L34:dot:acquire",
+         "e receives the value from the String in w.", "Store the value from the String in w in e."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_call_result_and_tuple_stay_distinct() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/scrutinee_literal_temps_954.rs"), &[
+        ("(temporary_5)@L33:dot:acquire+move",
+         "Field name of make_q’s result moved out. You can’t use the whole temporary.",
+         "Field name of make_q’s result moved out. You can’t use the whole temporary."),
+        ("(temporary_5)@L33-34:line",
+         "This temporary’s name field moved out. You can’t use the whole temporary.",
+         "This temporary’s name field moved out."),
+        ("(temporary_4)@L33-34:branch_line",
+         "This temporary owns its tuple.", "This temporary owns its tuple."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_record_input_and_conditional_binding() {
+    paired_wording(include_str!("../../scripts/attachment-tests/products/places.rs"), &[
+        ("x>(temporary)@L6:arrow:move",
+         "Move from x to field left of a temporary value.", "Move from x to field left of a temporary value."),
+        ("(temporary)@L6:dot:acquire",
+         "This temporary now owns a Record.", "This temporary owns a new Record."),
+        ("(temporary_3)@L10:dot:acquire+move",
+         "This moves field right of the result of record into a temporary. If Rust binds c, it gets that value.",
+         "Move from field right of the result of record into a temporary. If bound, c gets that value."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_slot_coordinates() {
+    paired_wording(include_str!("../../scripts/attachment-tests/products/slots.rs"), &[
+        ("b>(temporary)@L6:arrow:move",
+         "Move from b to element 1 of a temporary array.", "Move from b to element 1 of a temporary array."),
+        ("b@L6:dot:move",
+         "b moves to element 1 of a temporary array. You can’t use b.",
+         "b moved to element 1 of a temporary array. Unusable."),
+        ("y>(temporary_2)@L10:arrow:move",
+         "Move from y to the first field of a temporary tuple.", "Move from y to the first field of a temporary tuple."),
+        ("(temporary_2)>s@L10:arrow:move",
+         "Move from the second field of a temporary tuple to s.", "Move from the second field of a temporary tuple to s."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_whole_call_result_moves_before_the_match() {
+    paired_wording(include_str!("../../scripts/attachment-tests/products/arms.rs"), &[
+        ("(temporary_2)@L5:dot:acquire+move",
+         "This temporary moves to the third field of a temporary tuple. You can’t use this temporary.",
+         "This temporary moved to the third field of a temporary tuple. Unusable."),
+        ("(temporary)@L8:dot:move",
+         "In the (_, _, c) arm, the third field of this temporary moved out. You can’t use the whole temporary.",
+         "In the (_, _, c) arm, the third field of this temporary moved out. You can’t use the whole temporary."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_named_update_with_consumed_receiver() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/struct_reassign_from_self_1508.rs"), &[
+        ("s2@L74:dot:move", "s2 moves to x.a. You can’t use s2.", "s2 moved to x.a. Unusable."),
+        ("s3@L81:dot:move", "s3 moves to y.a. You can’t use s3.", "s3 moved to y.a. Unusable."),
+        ("s4@L88:dot:move", "s4 moves to z.a. You can’t use s4.", "s4 moved to z.a. Unusable."),
+        ("s5@L95:dot:move", "s5 moves to u.0. You can’t use s5.", "s5 moved to u.0. Unusable."),
+    ]);
+}
+
+#[test]
+fn literal_transfer_named_update_on_conditional_path() {
+    paired_wording(include_str!("../../rustviz-plugin/tests/edition2024/progen_1906_1127_remaining_01.rs"), &[
+        ("s@L11:dot:move",
+         "When s.len() > 1 tests false then true, s moves to p.a. You can’t use s.",
+         "When s.len() > 1 tests false then true, s moved to p.a. Unusable."),
+    ]);
+}
+
+#[test]
+fn book_interval_assertion_reporter_only_boundaries_stay_internal() {
+    // bb0[27] -> bb2[0] goes to assert_failed, not to the next assertion.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, proof) = render_with_census(dir.path(), "c15_03_ref_deref", true);
+    assert!(!svg.contains("this assert_eq! fails"));
+    for kind in ["End", "DirectLimit"] {
+        let reporter = |r: &Value| r["witness"]=="Edge(bb0[27], bb2[0])"
+            && r["fact"]["kind"]==kind && r["cue"]["AssertFailure"]["mac"]=="assert_eq";
+        assert!(proof["internal"].as_array().unwrap().iter().any(reporter));
+        assert!(!proof["records"].as_array().unwrap().iter().any(reporter));
+    }
+    check("c15_03_ref_deref", &[
+        ("x@L4:dot:", "The immutable borrow of x ends here.", "The immutable borrow of x ends."),
+        ("x@L5:dot:", "The immutable borrow of x created for y ends here.", "The immutable borrow of x created for y ends."),
+        ("y@L5:dot:", "This is the last direct use of the reference in y.", "Last direct use of y."),
+    ], &["If this assert_eq! fails"]);
+}
+
+#[test]
+fn book_interval_projected_assertion_ends_keep_the_operands() {
+    check("p4_note_anchors", &[
+        ("explicit>pair.0@L9:arrow:", "The immutable borrow of pair.0 created for explicit ends here.",
+         "The immutable borrow of pair.0 created for explicit ends."),
+        ("explicit@L9:dot:", "The immutable borrow of explicit ends here.", "The immutable borrow of explicit ends."),
+    ], &["this assert_eq! fails"]);
+}
+
+#[test]
+fn book_interval_two_distinct_borrows_on_the_same_dot() {
+    // _6 = &'?7 (((*_4) as Some).0), _10 = &'?8 _6. Both end on
+    // bb8[4] -> bb9[0]. It is the formatting borrow that uses s last.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "c6_05_match_on_ref");
+    let a = rows.iter().position(|r|r["phrase"]=="PatternReference").unwrap();
+    let (first, last, end) = (&rows[a], &rows[a+1], &rows[a+2]);
+    assert_eq!(first["interval"]["loan"]["region"],7);
+    assert_eq!(first["interval"]["limit"]["Payload"]["root"]["id"]["local"],1);
+    assert_eq!(first["interval"]["issue"],"bb6[1]");
+    assert_eq!(last["fact"]["definition"],"bb6[1]");
+    assert_eq!(last["witness"],"Point(At(bb6[6]))");
+    assert_eq!(last["phrase"]["PatternUse"]["mac"],"println");
+    assert_eq!(end["fact"]["loan"]["region"],8);
+    assert_eq!(end["fact"]["loan"]["index"],3);
+    assert_eq!(end["witness"],"Edge(bb8[4], bb9[0])");
+    assert_eq!(end["phrase"],"PatternEnds");
+    let doc = Document::parse(&svg).unwrap();
+    assert_eq!(replay::audit(&doc,&svg,&rows,&rows),Ok(()));
+    for (i,key,bad) in [
+        (a, "/interval/from",json!("bb7[12]")),
+        (a, "/interval/to",json!("bb17[0]")),
+        (a, "/interval/loan/region",json!(8)),
+        (a+1, "/fact/holder/id/local",json!(4)),
+        (a+1, "/phrase/PatternUse/mac",json!("eprint")),
+        (a+1, "/fact/definition",json!("bb2[4]")),
+        (a+2, "/fact/loan/index",json!(0)),
+        (a+2, "/expansion/effect",json!("bb7[12]")),
+    ] {
+        let mut altered = rows.clone();
+        *altered[i].pointer_mut(key).unwrap()=bad;
+        assert_eq!(replay::audit(&doc,&svg,&altered,&altered),
+                   Err("different pattern reference or macro return"),"{key}");
+    }
+}
+
+#[test]
+fn book_interval_match_shows_what_is_borrowed_in_order() {
+    let holder = "In the Some arm, s holds an immutable reference to the String in opt’s Some variant.";
+    let end = "Both borrows end when println! returns.";
+    for (fixture,mark) in [
+        ("c6_05_match_on_ref","s@L4:dot:"),
+        ("iflet_one_line_ref_binding","s@L6:dot:"),
+        ("match_arm_macro_ref_binding","s@L9:dot:"),
+    ] {
+        check(fixture, &[(mark,
+            &format!("{holder} println! borrows s immutably for formatting. This is the last direct use of s. {end} s goes out of scope."),
+            &format!("{holder} println! borrows s immutably. Last direct use of s. {end} s leaves scope."))],
+            &["This reborrow ends when the call in println! returns."]);
+    }
+}
+
+#[test]
+fn book_interval_separate_definitions_sharing_a_name() {
+    let first = "In the Some arm, x holds an immutable reference to the String in a’s Some variant. That borrow ends when the call in println! returns.";
+    let other = "When matching None then Some, x immutably borrows the String in b’s Some variant until the call in println! returns.";
+    check("else_if_let_name_reuse", &[("x@b3_p1@L9:dot:",first,first),("x@b3_p0@L11:dot:",other,other)],
+          &["Both borrows end"]);
+}
+
+#[test]
+fn book_calls_addition_has_one_name() {
+    // bb2[3] moves _1 to _4, bb3[2] calls String as Add<&str>
+    // with _4 and _5 and writes _3 on return to bb4.
+    check("c8_09_string_add", &[
+        ("s1>+@L4:arrow:", "Move from s1 to +.", "Move from s1 to +."),
+        ("s1@L2-4:line:", "it moves into + on L4.", "the move into + on L4."),
+        ("+>s3@L4:arrow:", "s3 gets the result of +.", "s3 gets the result of +."),
+        ("s2@L4:dot:", "borrow of s2 ends when the addition finishes.", "borrow of s2 ends after the addition."),
+    ], &["into add ", "returned by add.", "to add.", "when add returns."]);
+}
+
+#[test]
+fn book_calls_right_operand_keeps_conversion_and_reborrow() {
+    // _8 = &_2, _7 = &(*_8), _6 = Deref::deref(move _7),
+    // _5 = &(*_6). Only _5 is the second argument of Add::add.
+    check("c8_09_string_add", &[(
+        "s2@L4:call:",
+        "Rust borrows s2 immutably, then reborrows it for the conversion. + receives a reborrow of s2’s contents as &amp;str.",
+        "Immutable borrow of s2, then reborrow for the conversion. Reborrow of s2’s contents as &amp;str for +.",
+    )], &["add reborrows"]);
+}
+
+#[test]
+fn book_calls_closure_copies_its_input_and_returns_the_sum() {
+    // In body 4, bb0[1] copies _2 to _3 and bb0[2] passes _3 to
+    // Add::add, returning directly into _0. This is not main's _0.
+    check("c13_06_iter_map_collect", &[
+        ("x>+@L3:arrow:", "Copy from the immutable reference in x to +.", "Copy from x to +."),
+        ("+>caller@L3:arrow:", "The closure returns the result of +.", "The closure returns the result of +."),
+        ("x@L3:dot:", "The copy passed to + is the last direct use of x.", "Last direct use of x for +."),
+    ], &["call to add","to add.", "add’s result"]);
+}
+
+#[test]
+fn book_calls_function_and_operator_have_separate_identities() {
+    // The source of _0 is an overloaded + in shout, and a normal
+    // nested call in the second fixture. Verify both directions.
+    check("x14_nested_string_fn", &[
+        ("s@b3_p0>+@L2:arrow:", "Move from s to +.", "Move from s to +."),
+        ("+>caller@L2:arrow:", "The function returns the result of +.", "The function returns the result of +."),
+    ], &["The closure returns", "to add."]);
+    check("x13_nested_same_fn_call", &[
+        ("add>x@L6:arrow:", "x receives add’s return value, with another add result passed to a in add.",
+            "x gets add’s result (pass another add result to a in add)."),
+    ], &["result of +.", "to +."]);
+}
+
+#[test]
+fn book_calls_fresh_binding_then_named_parameter() {
+    // bb1[4..=6] _4 = &_1, _3 = &(*_4), notify(move _3).
+    // The last direct read in notify itself is bb0[5], _6 = &_1.
+    check("c10_05_impl_trait_param", &[
+        ("s@L9:call:", "Rust borrows s immutably, then reborrows it for item in notify.",
+            "Immutable borrow of s, then reborrow for item in notify."),
+        ("item@L4:dot:", "This borrow is the last direct use of item.", "Last direct use of item for this borrow."),
+    ], &["reference slot", "notify reborrows &amp;s"]);
+}
+
+#[test]
+fn book_calls_borrowed_receiver_is_identified_before_the_relay() {
+    // get(move _9, move _10) writes _8 at bb4[10]. _9 references
+    // scores. _10 comes through _11 from team_name. copied takes _8.
+    check("c8_12_hashmap_insert_get", &[
+        ("team_name@L7:call:", "Rust borrows team_name immutably, then reborrows it for get.",
+            "Immutable borrow of team_name, then reborrow for get."),
+        ("scores@L7:call:", "get borrows scores immutably. get’s result goes to copied.",
+            "Immutable borrow of scores for get. get’s result goes to copied."),
+    ], &["reborrows &amp;team_name", "result for scores goes"]);
+}
+
+#[test]
+fn book_calls_addition_can_feed_an_aggregate() {
+    // Inside Tag::add, bb0[2] moves self.label to _4, bb0[7] borrows
+    // other.label, bb1[2] calls Add::add, bb2[2] moves _3 to _0.label.
+    check("operator_result_struct_fields", &[
+        ("+>caller@L10:arrow:", "The result of + moves to field label of the return value.",
+            "Move from the result of + to field label of the return value."),
+        ("other.label@L10:call:", "Rust borrows other.label immutably, then reborrows it for the conversion.",
+            "Immutable borrow of other.label, then reborrow for the conversion."),
+    ], &["returned by add", "add reborrows"]);
+    // bb4[2] returns _11, bb5[2] builds Some(move _11).
+    check("ctor_not_actor_873", &[("+>o@L21:arrow:", "The result of + moves to the String in o.",
+            "Move from the result of + to the String in o.")], &["returned by add"]);
+}
+
+#[test]
+fn book_calls_addition_replaces_an_existing_string() {
+    // bb1[8] returns into _3. bb2[2] drops _2. bb3[0] moves _3 to _2.
+    check("operator_result_destination_1351", &[
+        ("+>x@b15_p0@L29:arrow:", "The replacement String from + moves to x.",
+            "Move from the result of + to x as a replacement."),
+        ("x@b15_p0@L29:dot:", "Rust drops the old value in x before replacing it. x now owns the replacement String moved from the result of + (requires mut on x).",
+            "Old value in x dropped. x gets the replacement String from + (moved, requires mut on x)."),
+    ], &["returned by add", "from add’s result"]);
+}
+
+#[test]
+fn book_calls_addition_restores_its_moved_operand() {
+    // _1 moves before the call. bb4[2] has no surviving runtime
+    // destructor for _1. bb5[0] moves the result back to _1.
+    check("shapes/v13_s35_concat_reassign_self", &[
+        ("+>s1@L6:arrow:", "The String from + moves to s1, reinitializing it.",
+            "s1 is initialized again with a move from the result of +."),
+        ("s1@L6:dot:", "s1 moves into +. You can’t use s1 until this assignment gives it a new value. s1 owns a String from + again after the move (requires mut on s1). This write runs no destructor for s1.",
+            "s1 moved into +. Unusable until this assignment restores it. s1 gets a new String from + (requires mut on s1). No destructor for s1."),
+    ], &["into add.", "from add ", "returned by add"]);
+}
+
+#[test]
+fn book_calls_addition_input_and_result_keep_their_consumers() {
+    // bb18[8] produces _23, bb20[2] moves it into Add::add to get _22.
+    check("nrfix2_operator_calls", &[("+>joined@L33:arrow:",
+        "joined gets the result of +, with String::from’s result moved into +.",
+        "joined gets the result of + (move String::from’s result to +).")], &["into add."]);
+    // bb0[3] moves _1 to _4, bb0[8] adds, bb1[2] takes _3.
+    check("operator_result_destination_1351", &[("s@b18_p7@L39:dot:",
+        "The result of + with s moves to s in take.", "Move from the result of + with s to s in take.")],
+        &["The add result"]);
+}
+
+#[test]
+fn book_calls_another_method_can_take_the_sum() {
+    // _5 is produced by From::from and _6 reborrows *_7, the
+    // Deref::deref result. bb4[2] adds, bb5[2] inserts _4.
+    check("rv3_issues/1765_two_phase_multiline_insert", &[
+        ("insert>r@L6:arrow:", "r receives insert’s mutable reference, with the result of + moved into insert.",
+            "r gets insert’s result (move the result of + to insert)."),
+        ("+>@L5:fn:", "The result of String::from moves to +. + reborrows the resulting slice immutably.",
+            "Move from String::from’s result to +. Immutable reborrow of the resulting slice for +."),
+    ], &["to add.", "add’s result", "add reborrows"]);
+}
+
+#[test]
+fn vector_loan_single_element_keeps_both_issuances() {
+    // bb1[2] _6 = &mut _1, bb1[3] _5 = &mut (*_6). Only _5
+    // is moved into the array at bb1[4]. bb2[1] builds slots.
+    check("approx_element_ref_689", &[
+        ("x@L8:dot:", "The mutable borrow of x starts here (requires mut on x). Rust reborrows x mutably for element 0 of the new vector.",
+            "x borrowed (mutable, requires mut on x). Mutable reborrow of x for vector element 0."),
+        ("slots@L8:dot:", "slots[0] receives a mutable reference to x.", "Store a mutable reference to x in slots[0]."),
+    ], &["This provides a mutable reference to x for element", "reference to x supplies element"]);
+}
+
+#[test]
+fn vector_loan_second_element_is_not_the_first() {
+    // bb3[1] borrows a. bb3[4] borrows b, bb3[5] reborrows b.
+    // bb23 repeats this with immutable borrows of c and d.
+    check("for_ref_holder_1389", &[
+        ("a@L9:dot:", "This provides a mutable reference to a for element 0 of the new vector.",
+            "a mutable reference to a supplies element 0 of the new vector."),
+        ("b@L9:dot:", "Rust reborrows b mutably for element 1 of the new vector.",
+            "Mutable reborrow of b for vector element 1."),
+        ("d@L16:dot:", "Rust reborrows d immutably for element 1 of the new vector.",
+            "Immutable reborrow of d for vector element 1."),
+    ], &["reborrows a mutably for element", "reborrows c immutably for element"]);
+}
+
+#[test]
+fn vector_loan_repeated_source_has_two_independent_elements() {
+    // &one, &*tmp at bb22[2..3] and bb22[6..7]. bb22[8] uses
+    // _39 then _41, not the same reference twice.
+    check("nrfix2_operator_calls", &[
+        ("one@L34:dot:", "Rust reborrows one immutably for element 0 of the new vector. Rust reborrows one immutably for element 1 of the new vector.",
+            "Immutable reborrow of one for vector element 0. Immutable reborrow of one for vector element 1."),
+    ], &["This provides an immutable reference to one for element"]);
+}
+
+#[test]
+fn vector_loan_both_steps_on_one_arm() {
+    // bb22[2] &_2 then bb22[3] &(*_59), inside the else arm.
+    check("assign_branch_holder_1455", &[
+        ("b@L28:dot:", "In the else branch, the immutable borrow of b starts here. Rust reborrows b immutably for element 0 of the new vector.",
+            "In the else branch, b borrowed (immutable). Immutable reborrow of b for vector element 0."),
+    ], &["immutable reference to b supplies element 0"]);
+}
+
+#[test]
+fn vector_loan_projected_input_keeps_the_index_call() {
+    // Index::index returns _74 at bb30[5]. bb31[1] _73 = &(*_74),
+    // bb31[2] _72 = &(*_73), bb31[3] moves _72 into element zero.
+    check("return_nested_place", &[
+        ("ps@b33_p2@L79:dot:", "Rust reborrows the target of index’s result immutably for element 0 of the new vector.",
+            "Immutable reborrow of the target of index’s result for vector element 0."),
+    ], &["immutable reference to the target of index’s result supplies element"]);
+}
+
+#[test]
+fn vector_loan_fields_keep_both_component_ordinals() {
+    // bb5[3..4] &_9 then &(*_15). _14 moves into Holder.r at
+    // bb5[5] before the whole Holder moves into the array at bb5[7].
+    check("read_through_element_ref", &[("a@L16:dot:",
+        "Rust reborrows a immutably for field r of element 0 of the new vector.",
+        "Immutable reborrow of a for field r of vector element 0.")],
+        &["This provides an immutable reference to a for field r of element"]);
+    // bb28[3..4] &mut _54 then &mut (*_60). _59 goes into
+    // Holder.r at bb28[5] and the Holder enters slot zero at bb28[7].
+    check("write_through_element_ref", &[("z@L27:dot:",
+        "Rust reborrows z mutably for field r of element 0 of the new vector.",
+        "Mutable reborrow of z for field r of vector element 0.")],
+        &["This provides a mutable reference to z for field r of element"]);
+}
+
+#[test]
+fn vector_loan_replay_requires_one_exact_reborrow_and_allocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "approx_element_ref_689");
+    let a = rows.iter().position(|r|r["phrase"]=="VectorReborrow").unwrap();
+    let b = a+1;
+    assert_eq!(rows[b]["phrase"],"VectorElement");
+    assert_eq!(rows[a]["route"],json!(["bb1[2]","bb1[3]","bb1[4]","bb1[6]","bb2[1]"]));
+    assert_eq!(rows[a]["fact"]["delivery"]["reborrow"],"bb1[3]");
+    assert_eq!(rows[b]["fact"]["delivery"]["input"],json!({"local":6,"projection":["deref"]}));
+    let doc=Document::parse(&svg).unwrap();
+    assert_eq!(replay::audit(&doc,&svg,&rows,&rows),Ok(()));
+    for (id,key,bad) in [
+        (a,"/fact/delivery/reborrow",json!("bb1[2]")),
+        (b,"/fact/delivery/definitions/0",json!("bb1[4]")),
+        (b,"/fact/delivery/origin/Borrow/kind",json!("Shared")),
+        (b,"/fact/delivery/origin/Borrow/source/id/local",json!(2)),
+        (a,"/fact/delivery/parcel/Vector/index",json!(1)),
+        (b,"/fact/delivery/parcel/Vector/list/array/local",json!(1)),
+        (b,"/fact/delivery/input/local",json!(7)),
+        (b,"/fact/delivery/input/projection",json!([])),
+        (b,"/route/2",json!("bb1[3]")),
+    ] {
+        let mut edited=rows.clone();
+        *edited[id].pointer_mut(key).unwrap()=bad;
+        assert_eq!(replay::audit(&doc,&svg,&edited,&edited),
+            Err("different vector element or reborrow"),"{key}");
+    }
+}
+
+#[test]
+fn bound_reborrow_keeps_the_original_mutable_borrow() {
+    // _8 = &mut _1 at bb5[6], _7 = &(*_8) at [7]. StorageDead(_8)
+    // at [10] kills loan 1, not loan 0. Both regions include [11].
+    check("rv3_issues/1662_cond_tuple_element_lenders", &[
+        ("r@L6:dot:", "r gets an immutable reference by reborrowing &amp;mut a. Rust stops tracking the reborrow separately. The original borrow continues.",
+            "r gets an immutable reborrow of &amp;mut a. Tracking of the reborrow ends. The original borrow continues."),
+        ("a@L6:dot:", "The mutable borrow of a starts here", "a borrowed (mutable"),
+    ], &["r gets a mutable reborrow", "The mutable borrow of a ends here."]);
+}
+
+#[test]
+fn bound_reborrow_tells_the_two_kinds_apart_on_one_row() {
+    // bb2[1..2] writes joined via &mut source, bb3[1..2] via
+    // &source. Only the first reborrow is in rustc's BorrowSet.
+    check("known_bugs/1662_arm_loan_kinds", &[
+        ("joined@L40:dot:", "When flag is true, joined gets an immutable reference by reborrowing &amp;mut source.",
+            "When flag is true, joined gets an immutable reborrow of &amp;mut source."),
+        ("joined@L40:dot:", "In the else branch, joined gets an immutable reference by reborrowing &amp;source.",
+            "In the else branch, joined gets an immutable reborrow of &amp;source."),
+        ("left@L49:dot:", "When c is true, left gets an immutable reference by reborrowing &amp;mut n.",
+            "When c is true, left gets an immutable reborrow of &amp;mut n."),
+    ], &["&amp;amp;source. Rust stops tracking the reborrow"]);
+}
+
+#[test]
+fn bound_reborrow_shared_parent_has_no_tracked_end() {
+    // bb6[2..3] _8 = &_2, _4 = &(*_8). No BorrowIndex for the
+    // second Ref, no reason to say that the original borrow ends.
+    check("repoint_ref_cond_call_loan_1557", &[
+        ("r@L10:dot:", "In the else branch, r gets an immutable reference by reborrowing &amp;b.",
+            "In the else branch, r gets an immutable reborrow of &amp;b."),
+    ], &["&amp;amp;b. Rust stops tracking the reborrow", "by reborrowing &amp;amp;mut b."]);
+}
+
+#[test]
+fn bound_reborrow_mutable_receiver_in_one_arm() {
+    // _9 = &mut _2, _6 = &mut (*_9) in bb5[1..2]. The original
+    // mutable loan survives StorageDead(_9) at bb5[3].
+    check("arm_binding_value_1327", &[
+        ("r3@L25:dot:", "In the None arm, r3 gets a mutable reference by reborrowing &amp;mut t3.",
+            "In the None arm, r3 gets a mutable reborrow of &amp;mut t3."),
+    ], &["r3 gets an immutable reborrow of &amp;amp;mut t3."]);
+}
+
+#[test]
+fn bound_reborrow_storage_kill_and_region_exit_differ() {
+    // bb14[7] ends separate tracking of *_41. At bb33[6] → [7]
+    // instead, both inferred regions (loans 24,25) end together.
+    check("known_bugs/1823_shared_ref_of_mut_siblings", &[
+        ("r5@L71:dot:", "by reborrowing &amp;mut a5. Rust stops tracking the reborrow separately. The original borrow continues.",
+            "reborrow of &amp;mut a5. Tracking of the reborrow ends. The original borrow continues."),
+        ("r17@L151:dot:", "by reborrowing &amp;mut a17. This reborrow ends here.",
+            "reborrow of &amp;mut a17. This reborrow ends here."),
+    ], &["&amp;amp;mut a17. Rust stops tracking the reborrow"]);
+}
+
+#[test]
+fn bound_reborrow_replay_ties_both_statements_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(),"rv3_issues/1662_cond_tuple_element_lenders");
+    let n = rows.iter().position(|r|r["reborrow"]["issue"]=="bb5[7]").unwrap();
+    let row = &rows[n]["reborrow"];
+    assert_eq!(row["parent"]["index"],0);
+    assert_eq!(row["parent"]["region"],8);
+    assert_eq!(row["region"],9);
+    assert_eq!(row["end"],json!({"from":"bb5[10]","to":"bb5[11]","index":1,"tracking_only":true}));
+    let doc=Document::parse(&svg).unwrap();
+    assert_eq!(replay::audit(&doc,&svg,&rows,&rows),Ok(()));
+    for (key,bad) in [
+        ("/issue",json!("bb5[6]")),("/parent/issue",json!("bb6[6]")),
+        ("/borrowed/local",json!(1)),("/borrowed/projection",json!([])),
+        ("/reference/local",json!(7)),("/reference/projection",json!(["deref"])),
+        ("/holder/id/local",json!(1)),("/parent/kind",json!("Shared")),
+        ("/region",json!(8)),("/kind",json!("Mutable")),("/end/index",json!(0)),
+        ("/end/to",json!("bb5[12]")),("/end/from",json!("bb5[9]")),
+        ("/end/tracking_only",Value::Null),
+    ] {
+        let mut edited=rows.clone();
+        *edited[n]["reborrow"].pointer_mut(key).unwrap()=bad;
+        assert_eq!(replay::audit(&doc,&svg,&edited,&edited),Err("different bound reborrow"),"{key}");
+    }
+}
+
+#[test]
+fn sentence_case_temporary_in_a_restriction() {
+    // Body 4. The result of String::from at bb1[2] is _5.
+    // bb2[0] takes an immutable reference to it for Some at bb2[1].
+    check("extended_temp_block_branch_1383", &[
+        ("(temporary)@b4_p1@L14-15:line:",
+            "While the immutable borrow of this temporary lasts, you can’t move this temporary, change it or borrow it mutably.",
+            "During this temporary’s immutable borrow, you can’t move this temporary, change it or borrow it mutably."),
+        ("(temporary)@b4_p1@L14:dot:",
+            "When c is true, the immutable borrow of String::from’s result starts here.",
+            "When c is true, String::from’s result borrowed (immutable)."),
+    ], &["of This temporary", "move This temporary", "During This temporary"]);
+}
+
+#[test]
+fn sentence_case_move_after_a_condition() {
+    // Body 18. _8 = copy _1 (c) at bb7[2]. The nonzero edge runs
+    // bb8[1] _10 = move _4.0 (q.name), then _2.0 gets _10 at bb8[4].
+    check("break_field_out_1280", &[
+        ("r@b18_p6.0@L70:dot:", "When c is true, the value for r.0 comes from moving q.name.",
+            "When c is true, move q.name for r.0."),
+    ], &[", The value for "]);
+}
+
+#[test]
+fn competing_loan_ends_before_pointer_comparison() {
+    // Body 4. Loan 5 in the argument to local_view at bb16[12]
+    // ends at the raw address of *middle, not at the end of iter.
+    // Loan 6 feeds Index at bb19[13] and ends at the second address.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,records)=render(dir.path(),"rv3_v2_iterator_contents");
+    let ends=records.iter().filter(|r|
+        r["mark"]=="values@L12:dot:static_reacquire+static_lend+branch"
+        && r["fact"]["kind"]=="End").collect::<Vec<_>>();
+    assert_eq!(ends.len(),2);
+    for (k,at,exit,route,which) in [
+        (5,"bb16[12]","Edge(bb19[7], bb19[8])",json!(["bb16[12]","bb16[13]","bb16[14]"]),"from L11"),
+        (6,"bb19[12]","Edge(bb20[2], bb20[3])",json!(["bb19[12]","bb19[13]"]),"for values[1]"),
+    ] {
+        let p=ends.iter().find(|p|p["fact"]["loan"]["index"]==k).unwrap();
+        assert_eq!(p["fact"]["loan"]["issue"],at);
+        assert_eq!(p["witness"],exit);
+        assert_eq!(p["end_origin"]["route"],route);
+        assert_eq!(p["explain"],format!("The immutable borrow of values {which} ends here."));
+        assert_eq!(p["brief"],format!("The immutable borrow of values {which} ends."));
+    }
+}
+
+#[test]
+fn competing_loan_ends_through_distinct_parameters() {
+    // Two &s, followed by shared reborrows into _18 and _20.
+    // longest consumes those locals in slots 1 and 2 at bb13[11].
+    let dir=tempfile::tempdir().unwrap();
+    let (_,records)=render(dir.path(),"geometry_1907/rv3_1907_1127_35_arrow_along_leg");
+    for (k,issue,parameter,argument) in [(4,"bb13[5]","a",1),(5,"bb13[9]","b",2)] {
+        let p=records.iter().find(|p|p["mark"]=="s@b6_p1@L15:dot:static_lend+static_reacquire"
+            && p["fact"]["kind"]=="End" && p["fact"]["loan"]["index"]==k).unwrap();
+        assert_eq!(p["witness"],"Edge(bb14[2], bb14[3])");
+        assert_eq!(p["end_origin"]["issue"],issue);
+        assert_eq!(p["end_origin"]["argument"],argument);
+        assert_eq!(p["explain"],format!("The immutable borrow of s for {parameter} in longest ends here."));
+        assert_eq!(p["brief"],format!("The immutable borrow of s for {parameter} in longest ends."));
+    }
+}
+
+#[test]
+fn competing_loan_ends_on_the_two_legs_of_a_chain() {
+    // The two Deref inputs at bb16[4] and bb22[5] feed first and
+    // last. The loan ends on None or at the read of the Some field.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,records)=render(dir.path(),"known_bugs/1686_nested_chain");
+    for (k,issue,method,none,some) in [
+        (4,"bb16[4]","first","Edge(bb18[3], bb31[0])","Edge(bb20[1], bb20[2])"),
+        (6,"bb22[5]","last","Edge(bb24[3], bb28[0])","Edge(bb26[1], bb26[2])"),
+    ] {
+        for (mark,exit) in [
+            ("v@L7:dot:static_reacquire",none),
+            ("v@L7:dot:static_reacquire+static_lend",some)
+        ] {
+            let p=records.iter().find(|p|p["mark"]==mark && p["fact"]["kind"]=="End"
+                && p["fact"]["loan"]["index"]==k).unwrap();
+            assert_eq!(p["witness"],exit);
+            assert_eq!(p["end_origin"]["issue"],issue);
+            let variant=if exit==none{"None"}else{"Some"};
+            assert_eq!(p["end_origin"]["outcome"]["choice"],variant);
+            assert_eq!(p["explain"],format!("When {method} returns {variant}, the immutable borrow of v ends here."));
+            assert_eq!(p["brief"],format!("When {method} returns {variant}, the immutable borrow of v ends."));
+        }
+    }
+}
+
+#[test]
+fn competing_loan_ends_after_an_earlier_loop() {
+    // Both None edges are on L8. Only the iter_mut loan can end at
+    // the exhaustion of the for loop on L5.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,side)=render_source(dir.path(),"chain",r#"fn inspect(mut v: Vec<String>, mut s: String, stop: bool) {
+    'outer: {
+        for item in v.iter_mut() {
+            if stop { break; }
+        }
+        if s.len() > 1 { break 'outer; }
+        s = s.clone();
+        if let Some(x) = v.first() && s.len() > 1 && let Some(y) = v.last() {
+            drop(s);
+        } else {
+            drop(s);
+        }
+    }
+}
+"#,false);
+    let rows=side["records"].as_array().unwrap();
+    for (k,issue,method,none) in [
+        (6,"bb20[5]","first","Edge(bb22[3], bb35[0])"),
+        (8,"bb26[5]","last","Edge(bb28[3], bb32[0])")
+    ] {
+        let p=rows.iter().find(|p|p["fact"]["kind"]=="End" && p["witness"]==none).unwrap();
+        assert_eq!(p["fact"]["loan"]["index"],k);
+        assert_eq!(p["fact"]["loan"]["issue"],issue);
+        assert_eq!(p["mark"],"v@L8:dot:static_lend+branch");
+        for key in ["explain","brief"] {
+            assert!(p[key].as_str().unwrap().starts_with(&format!("When {method} returns None, the immutable borrow of v ends")));
+        }
+    }
+    let early=rows.iter().filter(|p|p["mark"].as_str().unwrap().starts_with("v@L5:dot:")
+        && p["fact"]["kind"]=="End").collect::<Vec<_>>();
+    assert_eq!(early.len(),1);
+    assert_eq!(early[0]["witness"],"Edge(bb8[0], bb10[0])");
+}
+
+#[test]
+fn competing_loan_ends_of_a_guard_belong_to_its_own_arm() {
+    // bb7[1] borrows pair.0.Some.0 for a. Both the failure edge and
+    // the last read on success belong to the second guard.
+    let dir=tempfile::tempdir().unwrap();
+    let (svg,side)=render_source(dir.path(),"guard",r#"fn pick_nonempty(pair: (Option<Box<String>>, Option<Box<String>>)) -> Option<Box<String>> {
+    match pair {
+        (Some(b), None) | (None, Some(b)) if !b.is_empty() => Some(b),
+        (Some(a), Some(_)) if !a.is_empty() => Some(a),
+        _ => None,
+    }
+}
+"#,false);
+    let rows=side["records"].as_array().unwrap();
+    for edge in ["Edge(bb19[0], bb20[0])","Edge(bb21[4], bb21[5])"] {
+        let p=rows.iter().find(|p|p["fact"]["kind"]=="End" && p["witness"]==edge
+            && p["fact"]["loan"]["index"]==0).unwrap();
+        assert_eq!(p["fact"]["loan"]["issue"],"bb7[1]");
+        assert_eq!(p["mark"],"pair.0@L4:dot:static_reacquire+move");
+    }
+    let doc=Document::parse(&svg).unwrap();
+    for (line,field,binding) in [(3,0,"b"),(3,1,"b"),(4,0,"a")] {
+        let id=format!("pair.{field}@L{line}:dot:");
+        let m=doc.descendants().find(|n|n.attribute("data-rv-id").is_some_and(|s|s.starts_with(&id))).unwrap();
+        for (key,how) in [(replay::TEXT,"ends here"),(replay::BRIEF,"ends")] {
+            let words=m.attribute(key).unwrap();
+            let which=format!("The guard’s immutable borrow of the Some part of pair.{field} for {binding} {how} on both paths.");
+            assert!(words.contains(&which),"{words}");
+        }
+    }
+    let first=rows.iter().position(|p|p["phrase"]["GuardLoan"]["binding"]=="a").unwrap();
+    let next=rows.iter().position(|p|p["phrase"]=="GuardExits" && p["node"]==rows[first]["node"]).unwrap();
+    for (i,k,bad) in [
+        (first,"/phrase/GuardLoan/binding",json!("b")),
+        (next,"/fact/loan/index",json!(6)),
+        (next,"/arm",rows[first]["arm"].clone()),
+        (next,"/witness",rows[first]["witness"].clone()),
+    ] {
+        let mut altered=rows.clone();
+        *altered[i].pointer_mut(k).unwrap()=bad;
+        assert_eq!(replay::audit(&doc,&svg,&altered,&altered),Err("different guard loan or exits"),"{k}");
+    }
+}
+
+#[test]
+fn competing_loan_ends_on_entry_to_a_second_test() {
+    let dir=tempfile::tempdir().unwrap();
+    let (_,side)=render_source(dir.path(),"twice",r#"fn longest<'a>(a: &'a String, b: &'a String) -> &'a String {
+    if a.len() > b.len() { a } else { b }
+}
+fn f(s: String, o: Option<String>) {
+    match o {
+        Some(ref x) if x.len() > 1 => (),
+        Some(_) => {
+            let r = longest(&s, &s);
+            if s.len() > 1 {
+                let c = || r.len();
+                let moved = s;
+            } else if s.len() > 1 {
+                let moved = || drop(s);
+            } else {
+                let r3 = &s;
+                println!("{}", r3);
+            }
+        }
+        None => (),
+    }
+}
+"#,false);
+    let rows=side["records"].as_array().unwrap();
+    // bb11[2] tests the first comparison. bb14[5] calls len
+    // again on the false leg. This second borrow is unrelated.
+    let mut refs=vec![];
+    for p in rows.iter().filter(|p|p["fact"]["kind"]=="End" && p["witness"]=="Edge(bb11[2], bb14[0])") {
+        assert!(p["mark"].as_str().unwrap().starts_with("s@L12:dot"));
+        assert_eq!(p["end_origin"]["comparison"],json!(["s.len() > 1",9,false]));
+        let name=p["end_origin"]["origin"]["Parameter"]["name"].as_str().unwrap();
+        let text=format!("When (s.len() > 1) on L9 is false, the immutable borrow of s for {name} in longest ends");
+        assert_eq!(p["explain"],format!("{text} here."));
+        assert_eq!(p["brief"],format!("{text}."));
+        refs.push(name);
+    }
+    refs.sort_unstable();
+    assert_eq!(refs,["a","b"]);
+    assert!(rows.iter().any(|p|p["fact"]["kind"]=="End" && p["witness"]=="Edge(bb14[5], bb15[0])" &&
+        p["explain"].as_str().unwrap().ends_with("immutable borrow of s ends when len returns.") && p["end_origin"].is_null()));
+}
+
+#[test]
+fn overwrite_order_in_a_repeated_tuple_destination() {
+    // bb0[10] moves a into the RHS. The empty bb5[3] drop
+    // disappears. bb8[3] actually drops the b installed in bb6[0].
+    let dir=tempfile::tempdir().unwrap();
+    let (svg,rows)=render(dir.path(),"edition2024/assignment_review_p4");
+    let doc=Document::parse(&svg).unwrap();
+    let mark="a@L14:dot:move+acquire";
+    let pick=|key:&str|rows.iter().position(|r|r["mark"]==mark && r["witness"]==key
+        && matches!(r["fact"]["kind"].as_str(),Some("Consumed"|"Store"|"Drop"))).unwrap();
+    let first=pick("Point(At(bb6[0]))");
+    let old=pick("Point(At(bb8[3]))");
+    let next=pick("Point(At(bb9[0]))");
+    assert!(pick("Point(At(bb0[10]))")<first && first<old && old<next);
+    assert_eq!(rows[first]["refill"][0],"bb5[3]");
+    assert_eq!(rows[old]["overwrite"],rows[next]["overwrite"]);
+    assert_eq!(rows[old]["overwrite"]["earlier"],json!(["bb0[10]","bb6[0]"]));
+    let dot=doc.descendants().find(|n|n.attribute("data-rv-id")==Some(mark)).unwrap();
+    assert!(dot.attribute(replay::TEXT).unwrap().contains(
+        "After the first reassignment, a holds a Token. This write runs no destructor for a. a receives the value moved from b. Before the second reassignment, Rust drops the old value in a. After the second reassignment, a holds a Token. a receives the value moved from c."));
+    assert!(dot.attribute(replay::BRIEF).unwrap().contains(
+        "After the first reassignment, a holds a Token. No destructor for a. Store the value moved from b in a. Before the second reassignment, old value in a dropped. After the second reassignment, a holds a Token. Store the value moved from c in a."));
+    for (i,pointer,bad) in [
+        (first,"/reassignment",json!(2)),(first,"/refill/0",json!("bb8[3]")),
+        (old,"/overwrite/earlier",json!(["bb0[10]"])),(old,"/overwrite/base/local",json!(2)),
+        (next,"/overwrite/store",json!("bb6[0]"))] {
+        let mut altered=rows.clone();
+        *altered[i].pointer_mut(pointer).unwrap()=bad;
+        assert_eq!(replay::audit(&doc,&svg,&altered,&altered),Err("different replacement order"));
+    }
+}
+
+#[test]
+fn overwrite_order_before_a_field_gets_a_different_borrow() {
+    // (_4.0: H) changes from borrowing old to borrowing new.
+    // Only the region variables of the two projection types differ.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"known_bugs/1677_drop_holder_rhs");
+    let a=rows.iter().filter(|r|r["mark"]=="p.h@L87:dot:owner_drop_at_reassign+acquire").collect::<Vec<_>>();
+    assert_eq!(a.len(),2);
+    assert_eq!(a[0]["witness"],"Point(At(bb6[1]))");
+    assert_eq!(a[1]["witness"],"Point(At(bb7[0]))");
+    assert_eq!(a[0]["overwrite"]["base"],json!({"local":4,"projection":[{"field":0}]}));
+    assert_eq!(a[0]["overwrite"],a[1]["overwrite"]);
+    assert_eq!(a[0]["explain"],"Rust drops the old value in p.h before replacing it.");
+    assert_eq!(a[0]["brief"],"Old value in p.h dropped.");
+    assert_eq!(a[1]["explain"],"p.h now holds the new H.");
+    assert_eq!(a[1]["brief"],"p.h holds the new H.");
+}
+
+#[test]
+fn overwrite_order_through_two_dereferences_after_a_return() {
+    // True returns. On false, retained drop of **_2 via *_28
+    // in bb6 executes before **_2 gets String::new's result.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"rv3_issues/1735_deref_deref_write");
+    let a=rows.iter().filter(|r|r["mark"]=="b@L7:dot:acquire+owner_drop_at_reassign").collect::<Vec<_>>();
+    assert_eq!(a[0]["witness"],"Point(At(bb6[0]))");
+    assert_eq!(a[1]["witness"],"Point(At(bb7[0]))");
+    assert_eq!(a[0]["overwrite"]["base"],json!({"local":2,"projection":["deref","deref"]}));
+    assert_eq!(a[0]["explain"],"When c is false, Rust drops the old value in **b before replacing it.");
+    assert_eq!(a[0]["brief"],"When c is false, old value in **b dropped.");
+    assert_eq!(a[1]["explain"],"This assignment writes a new value to **b.");
+    assert_eq!(a[1]["brief"],"**b is written here.");
+}
+
+#[test]
+fn overwrite_order_only_the_old_box_is_destroyed() {
+    // The pointee moved into drop(*b) on L19. The allocation
+    // still needs Box::drop at bb5 before the next Box at bb6.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"p4_box_join");
+    let a=rows.iter().filter(|r|r["mark"]=="b@b4_p1@L20:dot:owner_drop_at_reassign+acquire").collect::<Vec<_>>();
+    assert_eq!(a[0]["witness"],"Point(At(bb5[1]))");
+    assert_eq!(a[0]["fact"]["decision"],"BoxDestructor");
+    assert_eq!(a[0]["explain"],"Rust runs the Box destructor for the old value in b.");
+    assert_eq!(a[0]["brief"],"Box destructor for the old value in b runs.");
+    assert_eq!(a[1]["witness"],"Point(At(bb6[0]))");
+    assert!(a.iter().all(|r|r["fact"]["decision"]!="Pointee"));
+}
+
+#[test]
+fn overwrite_order_identical_rhs_calls_keep_their_distinct_writes() {
+    // The initial make() is not a reassignment. Four subsequent
+    // calls each return before their own retained drop and store.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"rv3_issues/1723_five_calls_one_line");
+    let a=rows.iter().filter(|r|r["mark"]=="s@L3:dot:acquire").collect::<Vec<_>>();
+    assert_eq!(a.len(),9);
+    assert!(a[0]["reassignment"].is_null());
+    for (i,label) in ["first","second","third","fourth"].iter().enumerate() {
+        let (old,new)=(a[2*i+1],a[2*i+2]);
+        assert_eq!(old["witness"],format!("Point(At(bb{}[0]))",4*i+2));
+        assert_eq!(new["witness"],format!("Point(At(bb{}[0]))",4*i+3));
+        for style in ["explain","brief"] {
+            assert!(old[style].as_str().unwrap().starts_with(&format!("Before the {label} reassignment, ")));
+            assert!(new[style].as_str().unwrap().starts_with(&format!("After the {label} reassignment, ")));
+            assert!(new[style].as_str().unwrap().contains("make"));
+        }
+    }
+}
+
+#[test]
+fn overwrite_order_write_certified_on_its_outgoing_edge() {
+    // The drop of (*_3).0 ends bb0. The field assignment is
+    // the first statement of bb1. Its effect is on 0 -> 1.
+    let dir=tempfile::tempdir().unwrap();
+    let (_,rows)=render(dir.path(),"edition2024/assignment_review_p4");
+    let a=rows.iter().filter(|r|r["mark"]=="place.member@L93:dot:acquire+owner_drop_at_reassign").collect::<Vec<_>>();
+    assert_eq!(a[0]["witness"],"Point(At(bb0[5]))");
+    assert_eq!(a[1]["witness"],"Edge(bb1[0], bb1[1])");
+    assert_eq!(a[0]["overwrite"]["base"],json!({"local":3,"projection":["deref",{"field":0}]}));
+    assert_eq!(a[1]["overwrite"],a[0]["overwrite"]);
+    assert_eq!(a[0]["brief"],"Old value in place.member dropped.");
+    assert_eq!(a[1]["brief"],"place.member is written here.");
+    assert_eq!(a[2]["brief"],"Store the value moved from incoming in place.member.");
+}
+
+#[test]
+fn component_certainty_boxed_fields_change_within_one_arm() {
+    // Two distinct MoveOuts on the true path. The false edge from
+    // bb5 goes directly to bb9, then both paths reach bb10.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "rv3_owner_lines_1852");
+    check_field_gap(&svg, "b@b9_p0@L26-27:branch_line:", "23.0",
+        "b.0 was moved out, so you can’t use b as a whole. You can still read b.1.",
+        "b.0 moved out. b.1 still usable.");
+    check_field_gap(&svg, "b@b9_p0@L27-28:branch_line:", "23.0",
+        "b.0 and b.1 were moved out. You can’t use b as a whole.",
+        "b.0 and b.1 moved out. No whole use of b.");
+    check_field_gap(&svg, "b@b9_p0@L28-30:line:", "",
+        "b.0 and b.1 may have been moved out. You can’t use b as a whole.",
+        "b.0 and b.1 may have been moved out. No whole use of b.");
+}
+
+#[test]
+fn component_certainty_payload_and_allocation_are_distinct() {
+    // (s, 0) consumes just the String. The x pattern in the
+    // adjacent arm moves *b1. Neither takes the allocation.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "box_payload_whole_move_898");
+    check_field_gap(&svg, "b1@L12-13:branch_line:", "18.0",
+        "b1.0 was moved out. You can’t read b1, but it still owns its allocation. You can still read b1.1.",
+        "b1.0 moved out. No whole use. Allocation still owned. b1.1 still usable.");
+    for (id, leg, name) in [("b1@L13-14:", "18.1", "b1"), ("b2@L19-20:", "127.1", "b2")] {
+        check_field_gap(&svg, id, leg,
+            &format!("The contents of {name} were moved out. You can’t read {name}, but it still owns its allocation."),
+            &format!("Contents were moved out of {name}. No whole use. Allocation still owned."));
+    }
+}
+
+#[test]
+fn component_certainty_fixed_array_before_the_test() {
+    // [x,y] is irrefutable. Both moves precede the short circuit
+    // on c. Borrowing either r or r.pair after L13 gives E0382.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "known_bugs/1711_struct_inner_move_chain");
+    for parent in ["r", "r.pair"] {
+        for interval in ["13-15", "15-16"] {
+            check_field_gap(&svg, &format!("{parent}@L{interval}:line:"), "",
+                &format!("r.pair[0] and r.pair[1] were moved out. You can’t use {parent} as a whole."),
+                &format!("r.pair[0] and r.pair[1] moved out. No whole use of {parent}."));
+        }
+    }
+}
+
+#[test]
+fn component_certainty_moves_before_and_after_a_box_take() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "known_bugs/1711_struct_inner_moves");
+    check_field_gap(&svg, "p@b9_p1@L13-14:", "6.0",
+        "p.a[0] was moved out, so you can’t use p as a whole. You can still read p.q and p.z.",
+        "p.a[0] moved out. p.q and p.z still usable.");
+    for interval in ["14-15", "15-16"] {
+        check_field_gap(&svg, &format!("p@b9_p1@L{interval}:"), "6.0",
+            "p.a[0] and *p.q were moved out. You can’t use p as a whole. You can still read p.z.",
+            "p.a[0] and *p.q moved out. No whole use of p. p.z still usable.");
+    }
+    check_field_gap(&svg, "p@b9_p1@L16-17:line:", "",
+        "p.a[0] and *p.q may have been moved out.", "p.a[0] and *p.q may have been moved out.");
+}
+
+#[test]
+fn component_certainty_final_let_before_unit() {
+    // bb1[4] takes ap.xs[0]. StorageDead(n) is on the binding
+    // token, followed by the block's implicit () in bb2[2].
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "known_bugs/1595_struct_arm_parts_moved");
+    check_field_gap(&svg, "ap@L194-195:line:", "",
+        "ap.a and ap.xs[0] were moved out. You can’t use ap as a whole. You can still read ap.tag.",
+        "ap.a and ap.xs[0] moved out. No whole use of ap. ap.tag still usable.");
+}
+
+#[test]
+fn component_certainty_before_a_conditional_refill() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "scope_drop_review");
+    check_field_gap(&svg, "a@b7_p0@L13-15:", "10.0",
+        "a[0] was moved out. You can’t use a as a whole until a[0] is definitely initialized again.",
+        "a[0] moved out. Reading all of a requires reinitializing a[0].");
+}
+
+#[test]
+fn component_certainty_exclusive_bindings_and_intact_path() {
+    // bb10 and bb11 assign the same x from different Some payloads.
+    // The else leg reaches bb20 without consuming either.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(d.path(), "or_pattern_if_let_different_values_else");
+    check_field_gap(&svg, "t@L3-5:branch_line:full_privilege_uninit", "24.0",
+        "Either the String in t.0 or the String in t.1 was moved out.",
+        "Either the String in t.0 or the String in t.1 moved out.");
+    let arm = rows.iter().find(|r| r["one_moved"] == true && r["fact"]["kind"]=="Access").unwrap();
+    assert_eq!(arm["exclusive_moves"].as_array().unwrap().len(), 2);
+    assert_eq!(arm["exclusive_moves"][0][0]["id"]["projection"],
+        json!([{"field":0},{"downcast":1},{"field":0}]));
+    check_field_gap(&svg, "t@L5-7:branch_line:", "24.1", "t holds a value here.", "t holds a value.");
+    check_field_gap(&svg, "t@L7-8:line:", "",
+        "The String in t.0 or the String in t.1 may have been moved out.",
+        "Possible move of the String in t.0 or the String in t.1.");
+}
+
+#[test]
+fn component_certainty_nested_alternatives_keep_the_sibling() {
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render(d.path(), "or_pattern_nested_if_let");
+    check_field_gap(&svg, "t@L3-5:branch_line:full_privilege_uninit", "26.0",
+        "Either the String in t.1.0 or the String in t.1.1 was moved out. You can’t use t as a whole. You can still read t.0.",
+        "Either the String in t.1.0 or the String in t.1.1 moved out. No whole use of t. t.0 still usable.");
+}
+
+#[test]
+fn component_certainty_labeled_break_skips_the_refill() {
+    // *b moves at bb2[4]. bb7[4] branches to bb14 without the write at bb11[0].
+    let d = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(d.path(), "edition2024/progen_1906_2711_remaining_05");
+    let id = "b@L10-12:branch_line:full_privilege";
+    check_field_gap(&svg, id, "",
+        "When r.is_empty() is true, the contents of b were moved out.",
+        "When r.is_empty() is true, contents were moved out of b.");
+    assert!(rows.iter().any(|r| r["mark"] == id && r["witness"] == "Point(Before(bb7[4]))"));
+}
+
+#[test]
+fn component_certainty_labeled_tail_takes_the_contents() {
+    // Only the fallthrough edge takes *b. The break returns a fresh String.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "tail", r#"fn run(b: Box<String>) {
+    let s = 'blk: {
+        if b.len() > 2 { break 'blk String::from("rust"); }
+        *b
+    };
+}
+"#, false);
+    check_field_gap(&svg, "b@L4-5:line:", "",
+        "When (b.len() &gt; 2) is false, the contents of b were moved out.",
+        "When (b.len() &gt; 2) is false, contents were moved out of b.");
+}
+
+#[test]
+fn component_certainty_guarded_boxed_variants() {
+    // The guard tests a reference. Only a successful test moves the Text field.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "packet", r#"enum Message { Text(String), Pair(String, String) }
+fn run(packet: Box<Message>) {
+    match *packet {
+        Message::Text(item) if !item.is_empty() => drop(item),
+        Message::Pair(item, _) => drop(item),
+        _ => (),
+    }
+}
+"#, false);
+    for (interval, leg, field) in [
+        ("4-5", "4.0", "Text part of *packet"),
+        ("5-6", "4.1", "first field of Pair(…) in *packet"),
+    ] {
+        check_field_gap(&svg, &format!("packet@L{interval}:branch_line:"), leg,
+            &format!("The {field} was moved out, so you can’t use packet as a whole."),
+            &format!("The {field} moved out. No whole use of packet."));
+    }
+    check_field_gap(&svg, "packet@L7-8:line:", "",
+        "The Text part of *packet or the first field of Pair(…) in *packet may have been moved out.",
+        "Possible move of the Text part of *packet or the first field of Pair(…) in *packet.");
+}
+
+#[test]
+fn component_certainty_boxed_tail_after_arm_drop() {
+    // Each binding moves *b. Dropping the binding at the closing brace never refills b.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "slice", r#"fn run(v: Vec<String>, b: Box<String>) {
+    if let Some(_) = v.last() {
+        match &v[..] {
+            [] => {}
+            [x] => {
+                let s = *b;
+            }
+            [x, rest @ ..] => {
+                let t = *b;
+            }
+        }
+    }
+}
+"#, false);
+    for (interval, leg) in [("6-7", "6.0/16.1"), ("9-10", "6.0/16.2")] {
+        check_field_gap(&svg, &format!("b@L{interval}:branch_line:"), leg,
+            "The contents of b were moved out. You can’t read b, but it still owns its allocation.",
+            "Contents were moved out of b. No whole use. Allocation still owned.");
+    }
+    check_field_gap(&svg, "b@L7-8:branch_line:", "6.0/16.0",
+        "In the [] arm, b owns its Box.", "In the [] arm, b owns its Box.");
+}
+
+#[test]
+fn component_certainty_first_let_in_chain() {
+    // Both patterns initialize x. Neither move depends on the later test of b.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(d.path(), "chain", r#"fn combine(a: (Option<String>, Option<String>), b: Option<String>) -> usize {
+    if let (Some(x), None) | (None, Some(x)) = a && let Some(y) = b {
+        x.len() + y.len()
+    } else {
+        b.map_or(0, |s| s.len())
+    }
+}
+"#, false);
+    check_field_gap(&svg, "a@L2-4:branch_line:full_privilege_uninit", "6.0",
+        "Either the String in a.0 or the String in a.1 was moved out.",
+        "Either the String in a.0 or the String in a.1 moved out.");
+}
+
+#[test]
+fn component_certainty_guarded_array_and_join() {
+    // The guard borrows both. Its success moves 0 and 1, its failure
+    // moves just 1 in the second arm. Both paths reach the drop of arr.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "guard", r#"fn pick(arr: [String; 2]) -> String {
+    match arr {
+        [a, b] if a.len() > b.len() => a,
+        [_, b] => b,
+    }
+}
+"#, false);
+    check_field_gap(&svg, "arr@L3-4:branch_line:", "4.0",
+        "arr[0] and arr[1] were moved out. You can’t use arr as a whole.",
+        "arr[0] and arr[1] moved out. No whole use of arr.");
+    check_field_gap(&svg, "arr@L4-5:branch_line:", "4.1",
+        "arr[1] was moved out, so you can’t use arr as a whole.",
+        "arr[1] moved out. No whole use of arr.");
+    check_field_gap(&svg, "arr@L5-6:line:", "",
+        "arr[1] was moved out. arr[0] may have been moved out.",
+        "arr[1] moved out. Possible move of arr[0].");
+}
+
+#[test]
+fn component_certainty_array_alternative_and_join() {
+    // Two possible MoveOuts feed the first binding and exactly one
+    // executes. At the join the last arm took neither String.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render_source(dir.path(), "slots", r#"fn take(arr: [Option<String>; 2]) -> Option<String> {
+    match arr {
+        [Some(s), None] | [None, Some(s)] => Some(s),
+        [Some(a), Some(_)] => Some(a),
+        [None, None] => None,
+    }
+}
+"#, false);
+    check_field_gap(&svg, "arr@L3-4:branch_line:full_privilege_uninit", "4.0",
+        "Either the String in arr[0] or the String in arr[1] was moved out.",
+        "Either the String in arr[0] or the String in arr[1] moved out.");
+    check_field_gap(&svg, "arr@L4-5:branch_line:", "4.1",
+        "The String in arr[0] was moved out, so you can’t use arr as a whole.",
+        "The String in arr[0] moved out. No whole use of arr.");
+    check_field_gap(&svg, "arr@L6-7:line:", "",
+        "The String in arr[0] or the String in arr[1] may have been moved out.",
+        "Possible move of the String in arr[0] or the String in arr[1].");
+}
+
+#[test]
+fn component_certainty_keep_unrelated_arm_caption() {
+    // Here the two sides of the bend are on the same arm, but no
+    // pattern on the opposite arm selects one of two components.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, _) = render(dir.path(), "alias_d_tie");
+    let doc = Document::parse(&svg).unwrap();
+    for part in ["bevel1", "bevel2"] {
+        let id = format!("s@L14-15:branch_line:full_privilege/{part}");
+        let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(&id)).unwrap();
+        for attr in [replay::TEXT, replay::BRIEF] {
+            assert_eq!(n.attribute(attr), Some("This line tracks s in the if branch."));
+        }
+    }
+}
+
+// Both legs must survive as distinct proofs even when one sentence
+// suffices for the reader. Check the physical tooltip in both styles.
+fn paired_exit(fixture: &str, mark: &str, name: &str, drop: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), fixture);
+    let doc = Document::parse(&svg).unwrap();
+    let node = doc.descendants().find(|n|
+        n.attribute("data-rv-id").is_some_and(|x| x.starts_with(mark))).unwrap();
+    let ending = format!("{name} goes out of scope on both paths.");
+    for (key, tail) in [(replay::TEXT, " Its resource is dropped."), (replay::BRIEF, " Resource dropped.")] {
+        let actual = node.attribute(key).unwrap();
+        assert_eq!(actual.matches(&ending).count(), 1, "{actual}");
+        assert_eq!(actual.contains(&(ending.clone() + tail)), drop, "{actual}");
+        assert!(!actual.contains(&format!("On this path, {name} goes out of scope.")));
+    }
+    let ends: Vec<_> = rows.iter().enumerate().filter(|(_, r)|
+        r["mark"] == node.attribute("data-rv-id").unwrap() &&
+        matches!(r["phrase"].as_str(), Some("EitherScope" | "EitherOutcome"))).collect();
+    let &[(i, first), (j, last)] = ends.as_slice() else { panic!("missing pair on {mark}") };
+    assert_eq!(first["fact"]["place"], last["fact"]["place"]);
+    assert_eq!(first["fact"]["kind"], if drop { "Drop" } else { "StorageEnd" });
+    assert_ne!(first["arm"], last["arm"]);
+    assert_ne!(first["witness"], last["witness"]);
+    for (id, path, bad) in [
+        (j, "/arm", first["arm"].clone()),
+        (i, "/witness", last["witness"].clone()),
+        (j, "/fact/place/id/local", json!(0)),
+        (j, "/phrase", json!("EitherScope")),
+        (j, if drop { "/fact/flag" } else { "/fact/initialized" }, json!(drop)),
+    ] {
+        let mut altered = rows.clone();
+        *altered[id].pointer_mut(path).unwrap() = bad;
+        assert_eq!(replay::audit(&doc, &svg, &altered, &altered),
+            Err("incompatible paths or outcomes at scope end"), "{path}");
+    }
+}
+
+#[test]
+fn scope_outcomes_owner_in_a_chain() {
+    // The selected String is dropped at either bb10[1] or bb9[7].
+    paired_exit("edition2024/closure_keeps_param_borrow_1419", "x@b3_p0@L11:dot:", "x", true);
+}
+
+#[test]
+fn scope_outcomes_owner_after_several_tests() {
+    // The write to x3 precedes the bb11 switch. Both continuations
+    // drop x3 before StorageDead. Neither is the earlier failed let.
+    paired_exit("edition2024/let_chain_join_before_if_1460", "x3@L23:dot:", "x3", true);
+}
+
+#[test]
+fn scope_outcomes_reference_after_question_mark() {
+    // bb19 selects bb20 or bb24. The reference ends without a drop.
+    paired_exit("edition2024/rv3_1955_13", "x@L18:dot:", "x", false);
+}
+
+#[test]
+fn scope_outcomes_after_guard() {
+    // The guard borrows x. StorageDead of x itself occurs at bb6[2]
+    // on failure and bb8[2] after the call on success.
+    paired_exit("p4_note_review", "x@b7_p0@L13:dot:", "x", false);
+}
+
+#[test]
+fn scope_outcomes_after_test_of_a_temporary() {
+    paired_exit("match_guard_temporary_1167", "s@L26:dot:", "s", false);
+}
+
+#[test]
+fn scope_outcomes_or_pattern_assigns_the_same_local() {
+    // Whichever match supplied x, the subsequent test of b selects
+    // one drop of x. It does not imply that y was also bound.
+    paired_wording(r#"fn pair(a: (Option<String>, Option<String>), b: Option<String>) -> usize {
+    if let (Some(x), None) | (None, Some(x)) = a && let Some(y) = b {
+        x.len() + y.len()
+    } else {
+        b.map_or(0, |s| s.len())
+    }
+}"#, &[("x@L4:dot:", "x goes out of scope on both paths. Its resource is dropped.",
+         "x goes out of scope on both paths. Resource dropped.")]);
+}
+
+#[test]
+fn scope_outcomes_loop_negation_tests_the_call_result() {
+    // !line.is_empty() in the source. The MIR switch uses is_empty's
+    // unnegated result. bb5[3] drops line and bb6[1] moves it to _0.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "loop_value_returned_1171");
+    let doc = Document::parse(&svg).unwrap();
+    let node = doc.descendants().find(|n|
+        n.attribute("data-rv-id").is_some_and(|s| s.starts_with("line@L15:dot:"))).unwrap();
+    let exit = doc.descendants().find(|n|
+        n.attribute("data-rv-id")==Some("line@L13:dot:exit_path_move+exit_path_scope_end")).unwrap();
+    for (attr, outcome, moved) in [
+        (replay::TEXT, "Its resource is dropped.", "line goes out of scope."),
+        (replay::BRIEF, "Resource dropped.", "line leaves scope."),
+    ] {
+        assert_eq!(node.attribute(attr).unwrap(),
+            format!("On each pass where line.is_empty() is true, line goes out of scope. {outcome}"));
+        let words=exit.attribute(attr).unwrap();
+        assert!(words.starts_with(&format!("On each pass where line.is_empty() is false, {moved}")));
+        assert!(words.contains("moved") && !words.contains("dropped"));
+    }
+    assert!(rows.iter().any(|r| r["fact"]["kind"]=="StorageEnd" &&
+        r["witness"]=="Point(At(bb8[0]))" && r["mark"]=="line@L13:dot:exit_path_move+exit_path_scope_end" &&
+        r["cue"]["LoopPass"]["condition"]["CallTest"]["value"]==false));
+    assert!(rows.iter().any(|r| r["fact"]["kind"]=="Move" &&
+        r["cue"]["LoopPass"]["condition"]["CallTest"]["value"]==false &&
+        r["explain"]=="On each pass where line.is_empty() is false, move from line to the return value."));
+}
+
+#[test]
+fn capture_transfer_argument_and_invocation_end_have_different_witnesses() {
+    // b5 bb1[4] reads _1.0 into _5. bb1[5] passes _5 to mem::drop.
+    // bb2[4] is the vacuous drop of the FnOnce environment.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "clos1_capture_events");
+    let doc = Document::parse(&svg).unwrap();
+    let index = |id: &str| rows.iter().position(|r| r["body"] == 5 &&
+        r["mark"].as_str().unwrap().starts_with(id)).unwrap();
+    let (i, j) = (index("v@L20:dot:"), index("v@L22:dot:"));
+    let call = "Inside the closure, move from the captured v to drop. Rust forbids calling Drop::drop directly.";
+    assert_eq!(rows[i]["route"], json!(["bb1[4]", "bb1[5]"]));
+    assert_eq!(rows[i]["fact"]["to"]["Call"]["argument"], 1);
+    assert_eq!(rows[j]["capture_moved"], "bb1[4]");
+    assert_eq!(rows[j]["witness"], "Point(At(bb2[4]))");
+    for (style, empty) in [
+        ("explain", "Inside the closure, nothing is left to drop from the captured v on return."),
+        ("brief", "Inside the closure, nothing left to drop from the captured v on return."),
+    ] {
+        assert_eq!(rows[i][style], call);
+        assert_eq!(rows[j][style], empty);
+    }
+    for (n, path, value) in [
+        (i, "/route/1", json!("bb1[4]")),
+        (i, "/fact/to/Call/argument", json!(0)),
+        (i, "/fact/to/Call/at", json!("bb2[4]")),
+        (i, "/fact/source/id/local", json!(2)),
+        (j, "/capture_moved", json!("bb1[5]")),
+        (j, "/capture/field", json!(1)),
+        (j, "/fact/moves", json!([])),
+    ] {
+        let mut bad = rows.clone();
+        *bad[n].pointer_mut(path).unwrap() = value;
+        assert_eq!(replay::audit(&doc, &svg, &bad, &bad), Err("different capture transfer"), "{path}");
+    }
+}
+
+#[test]
+fn capture_transfer_explicit_drop_in_a_passed_closure() {
+    // Dropping s consumes it inside the closure. The empty drop is later.
+    check("closure_arg_move_captures", &[("s@L26:dot:",
+        "Inside the closure, move from the captured s to drop. Inside the closure, nothing is left to drop from the captured s on return.",
+        "Inside the closure, move from the captured s to drop. Inside the closure, nothing left to drop from the captured s on return.")],
+        &["no destructor runs for the captured s here", "No drop of the captured s here"]);
+}
+
+#[test]
+fn capture_transfer_whole_struct_goes_to_the_named_input() {
+    // show's parameter is x: P, and the closure supplies all of p.
+    let words = "Inside the closure, move from the captured p to x in show.";
+    check("closure_whole_struct_capture", &[("p@L9:dot:", words, words)], &[]);
+}
+
+#[test]
+fn capture_transfer_copy_uses_the_second_argument_after_the_receiver() {
+    // Fn borrows seed. bb1[5] copies it, bb1[6] consumes the scratch
+    // operand. Only the scratch is moved. The receiver of push is v.
+    let words = "Inside the closure, copy from the captured seed to push.";
+    check("shapes/v13_s45_closure_returns_local", &[("seed@L7:dot:", words, words)],
+        &["move from the captured seed"]);
+}
+
+#[test]
+fn capture_transfer_return_leaves_no_resource_in_the_environment() {
+    // b4 bb0[0] supplies _0, not an argument. bb0[1] drops _1.
+    check("c13_02_fnonce_move_return", &[("s@L3:dot:",
+        "Inside the closure, move from the captured s to the return value. Inside the closure, nothing is left to drop from the captured s on return.",
+        "Inside the closure, move from the captured s to the return value. Inside the closure, nothing left to drop from the captured s on return.")], &[]);
+}
+
+#[test]
+fn capture_transfer_two_destinations_on_the_same_dot() {
+    // b25 _2 = copy _1.0 (return_it). bb0 SwitchInt 0 -> bb2
+    // passes _1.1 to onward. bb1 moves that same field into _0.
+    let yes = "Inside the closure, when the captured return_it is true, move from the captured held to the return value.";
+    let no = "Inside the closure, in the else branch, move from the captured held to value in onward.";
+    check("rv3_closure_review", &[("held@b24_p1@L73:dot:", yes, yes), ("held@b24_p1@L73:dot:", no, no)], &[]);
+}
+
+#[test]
+fn capture_transfer_enclosing_condition_does_not_rename_the_closure_move() {
+    // The captured s is an operand of mem::drop in the inner body.
+    // The outer s is consumed by the closure only when abort is true.
+    paired_wording(r#"fn run(abort: bool, s: String) -> String {
+    if abort {
+        let consume = move || drop(s);
+        consume();
+        return String::from("aborted");
+    }
+    s
+}"#, &[("s@L3:dot:",
+        "When abort is true, s’s resource has moved. You can’t use s. Inside the closure, move from the captured s to drop.",
+        "When abort is true, s moved. Unusable. Inside the closure, move from the captured s to drop.")]);
+}
+
+#[test]
+fn capture_transfer_shadow_input_keeps_the_declaring_binding() {
+    // The aggregate consumes the second u. In the closure _1.0 is
+    // that binding both when passed to drop and when absent on return.
+    check("shadow_closure_fate", &[("u₂@L7:dot:",
+        "Inside the closure, move from the captured u₂ to drop. Inside the closure, nothing is left to drop from the captured u₂ on return.",
+        "Inside the closure, move from the captured u₂ to drop. Inside the closure, nothing left to drop from the captured u₂ on return.")],
+        &["the captured u ", "the captured u."]);
+}
+
+#[test]
+fn capture_transfer_shadow_borrow_and_drop_follow_the_same_definition() {
+    // The m and h used inside the closures are second bindings.
+    // The borrow of b names the first binding even after b is shadowed.
+    check("shadow_matrix_closures", &[
+        ("m₂@L24:dot:", "len borrows the captured m₂ immutably.",
+            "immutable borrow of the captured m₂ for len."),
+        ("m₂@L24:dot:", "the immutable borrow of the captured m₂ ends when len returns.",
+            "the immutable borrow of the captured m₂ ends on return from len."),
+        ("h₂@L53:dot:", "Rust drops the captured h₂ as part of the closure.",
+            "the captured h₂ dropped with the closure."),
+        ("b@b9_p0@L31:dot:", "len borrows the captured b immutably.",
+            "immutable borrow of the captured b for len."),
+    ], &["the captured m ", "the captured h ", "the captured b₂"]);
+}
+
+#[test]
+fn nested_exhaustion_at_an_enclosing_brace() {
+    check("approx_loop_nested_853", &[("row@L15:dot:",
+        "When the loop on L12 runs out of items, row goes out of scope.",
+        "When the loop on L12 runs out of items, row leaves scope.")],
+        &["When the loop runs out of items, row", "When the loop on L11 runs out of items, row"]);
+}
+
+fn check_loop_drop(data: &Value, target: &str, at: &str, binding: &str, label: &str) {
+    let p = data["records"].as_array().unwrap().iter().find(|r| {
+        r["mark"].as_str().is_some_and(|m| m.starts_with(target))
+            && r["fact"]["kind"] == "Drop" && r["witness"] == format!("Point(At({at}))")
+    }).unwrap();
+    assert_eq!(p["label"], label);
+    assert_eq!(p["explain"], format!("{label}{binding} goes out of scope. Its resource is dropped."));
+    assert_eq!(p["brief"], format!("{label}{binding} goes out of scope. Resource dropped."));
+}
+
+#[test]
+fn nested_exhaustion_hidden_row_and_explicit_break() {
+    // The L5 next() on display (physical L6) takes bb13 -> bb15.
+    // The break instead goes through bb20 then bb28, never bb17.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "outer_break", r#"const PRIVATE: usize = 1; // rustviz: hide
+fn main() {
+    let mut total = 0;
+    'outer: for i in 0..3 {
+        let a = String::from("a");
+        for j in 0..3 {
+            let b = String::from("b");
+            if i * j == 2 { break 'outer; }
+            total += b.len() + a.len();
+        }
+    }
+    println!("{}", total);
+}"#, true);
+    check_loop_drop(&data, "a@L10:dot:", "bb17[6]", "a", "When the loop on L5 runs out of items, ");
+    check_loop_drop(&data, "a@L7:dot:exit_path_drop", "bb28[7]", "a", "On each pass where i * j == 2, ");
+}
+
+#[test]
+fn nested_exhaustion_with_while_outside() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "outer_while", r#"fn main() {
+    let mut i = 0;
+    'outer: while i < 3 {
+        let a = String::from("a");
+        for j in 0..3 {
+            if i + j == 3 { break 'outer; }
+        }
+        i += a.len();
+    }
+    println!("{}", i);
+}"#, true);
+    check_loop_drop(&data, "a@L9:dot:", "bb17[3]", "a", "When the loop on L5 runs out of items, ");
+    check_loop_drop(&data, "a@L6:dot:exit_path_drop", "bb14[10]", "a", "In the if i + j == 3 branch, ");
+}
+
+#[test]
+fn nested_exhaustion_shared_header_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "shared_line", r#"fn main() {
+    let mut total = 0;
+    for i in 0..3 { let a = String::from("a"); for j in 0..i {
+            total += j + a.len();
+        }
+    }
+    println!("{}", total);
+}"#, true);
+    check_loop_drop(&data, "a@L6:dot:", "bb17[6]", "a", "When the inner loop runs out of items, ");
+}
+
+#[test]
+fn nested_exhaustion_three_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "three_levels", r#"fn main() {
+    let mut total = 0;
+    for i in 1..3 {
+        let a = String::from("a");
+        for j in 1..i {
+            let b = String::from("b");
+            for k in 0..j {
+                total += k + a.len() + b.len();
+            }
+        }
+    }
+    println!("{}", total);
+}"#, true);
+    check_loop_drop(&data, "a@L11:dot:", "bb17[6]", "a", "When the loop on L5 runs out of items, ");
+    check_loop_drop(&data, "b@L10:dot:", "bb26[6]", "b", "When the loop on L7 runs out of items, ");
+}
+
+#[test]
+fn nested_exhaustion_final_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "sibling_loop", r#"fn main() {
+    let mut total = 0;
+    for i in 1..3 {
+        let a = String::from("a");
+        for j in 1..i {
+            total += j + a.len();
+        }
+        for k in 0..i {
+            total += k + a.len();
+        }
+    }
+    println!("{}", total);
+}"#, true);
+    check_loop_drop(&data, "a@L11:dot:", "bb28[6]", "a", "When the loop on L8 runs out of items, ");
+}
+
+#[test]
+fn assertion_report_only_loan_and_direct_use() {
+    // The false edge of the pointer comparison leads directly to
+    // core::panicking::panic. Both legs have real NLL boundaries.
+    let d = tempfile::tempdir().unwrap();
+    let (svg, side) = render_with_census(d.path(), "alias_d_other", true);
+    let internal = side["internal"].as_array().unwrap();
+    let hidden = |kind: &str, name: &str| internal.iter().any(|r| {
+        let fact = &r["fact"];
+        r["witness"] == "Edge(bb2[0], bb4[0])" && fact["kind"] == kind
+            && (fact["holder"]["name"] == name || fact["loan"]["source"]["name"] == name)
+            && r["cue"]["AssertFailure"]["mac"] == "assert"
+    });
+    assert!(hidden("End","q"));
+    assert!(hidden("DirectLimit","second"));
+    assert!(!svg.contains("If this assert! fails"));
+    assert!(side["records"].as_array().unwrap().iter().any(|r|
+        r["witness"] == "Edge(bb3[14], bb5[0])" && r["fact"]["kind"] == "End"
+            && r["fact"]["loan"]["index"] == 8));
+}
+
+#[test]
+fn assertion_report_only_temporary_has_a_normal_twin() {
+    for (fixture, local, normal, failed) in [
+        ("d2_projected_drop_outcomes", 25, "bb15[1]", "bb16[1]"),
+        ("rv3_review_copy_try", 26, "bb9[1]", "bb10[1]"),
+        ("rv3_review_value_results", 4, "bb4[1]", "bb5[1]"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, side) = render_with_census(dir.path(), fixture, true);
+        let is_drop = |r:&Value, at:&str| r["witness"] == format!("Point(At({at}))")
+            && r["fact"]["kind"] == "Drop" && r["fact"]["temporary"] == true
+            && r["fact"]["place"]["id"]["local"] == local;
+        let printed = side["records"].as_array().unwrap();
+        let report = side["internal"].as_array().unwrap().iter()
+            .find(|r| is_drop(r,failed)).unwrap_or_else(||panic!("missing failure proof in {fixture}"));
+        assert!(report["cue"].to_string().contains("AssertFailure"));
+        assert!(!printed.iter().any(|r| is_drop(r,failed)));
+        let plain = printed.iter().find(|r| is_drop(r,normal)).unwrap();
+        assert_eq!(plain["explain"], "Rust drops this temporary here.");
+        assert_eq!(plain["brief"], "This temporary dropped.");
+    }
+}
+
+fn check_jump_end(data: &Value, name: &str, line: usize, at: &str, when: &str) {
+    let mark = format!("{name}@L{line}:dot:");
+    let p = data["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "StorageEnd"
+                && r["witness"] == format!("Point(At({at}))")
+                && r["mark"].as_str().is_some_and(|m| m.starts_with(&mark))
+        })
+        .unwrap_or_else(|| panic!("missing {mark} end at {at}"));
+    assert_eq!(p["label"], when);
+    assert_eq!(p["explain"], format!("{when}{name} goes out of scope."));
+    assert_eq!(p["brief"], format!("{when}{name} leaves scope."));
+}
+
+#[test]
+fn jump_end_test_before_mutating_loop() {
+    // The test in bb2 admits the empty string. bb6 writes through
+    // &mut s, so the comparison in bb9 can see a different length.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "precursor", r#"fn change(s: &mut String) -> &String {
+    if s.is_empty() { s.push_str("abc"); } else { s.clear(); }
+    s
+}
+fn lend(s: &mut String) -> &mut String { s }
+fn main() {
+    let mut s = String::new();
+    'blk: {
+        if s.len() > 1 { break 'blk; }
+        loop {
+            let r = change(&mut s);
+            let m2 = lend(&mut s);
+            if m2.len() > 2 {
+                continue;
+            }
+            break;
+        }
+    }
+    println!("{s}");
+}"#, true);
+    for (name, point) in [("r", "bb10[4]"), ("m2", "bb10[3]")] {
+        check_jump_end(&data, name, 14, point, "On each pass where m2.len() > 2, ");
+        let mark = format!("{name}@L14:dot:");
+        let end = data["records"].as_array().unwrap().iter().find(|p| {
+            p["fact"]["kind"] == "StorageEnd"
+                && p["mark"].as_str().is_some_and(|m| m.starts_with(&mark))
+        }).unwrap();
+        assert_eq!(end["cue"]["All"][0][2]["Comparison"]["written"], "s.len() > 1");
+        assert_eq!(end["cue"]["All"][0][2]["Comparison"]["value"], false);
+        assert_eq!(end["cue"]["All"][1][2]["Comparison"]["written"], "m2.len() > 2");
+        assert_eq!(end["cue"]["All"][1][2]["Comparison"]["value"], true);
+    }
+}
+
+#[test]
+fn jump_end_two_separate_decisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "a13",
+        r#"fn main() {
+    let mut v = Vec::new();
+    for n in 0..10 {
+        let s = String::from("x");
+        if n == 3 {
+            v.push(s);
+            continue;
+        }
+        if n == 6 {
+            drop(s);
+            break;
+        }
+        println!("{}", s);
+    }
+    println!("{}", v.len());
+}"#,
+        true,
+    );
+    // The move into v reaches bb23. The move into drop reaches bb21.
+    for (name, slot) in [("s", 0), ("n", 1)] {
+        check_jump_end(
+            &data,
+            name,
+            7,
+            &format!("bb23[{slot}]"),
+            "On each pass where n == 3, ",
+        );
+        check_jump_end(
+            &data,
+            name,
+            11,
+            &format!("bb21[{slot}]"),
+            "On each pass where n != 3 and n == 6, ",
+        );
+    }
+}
+
+#[test]
+fn jump_end_nested_fallthrough() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "a14",
+        r#"fn main() {
+    let mut keep = Vec::new();
+    for n in 0..10 {
+        let s = String::from("x");
+        if n > 3 {
+            if n < 6 {
+                keep.push(s);
+                continue;
+            }
+        }
+        println!("{}", s);
+    }
+    println!("{}", keep.len());
+}"#,
+        true,
+    );
+    // bb10 -> bb15 or bb11 -> bb14 reaches the normal drop.
+    // On the other route, bb12 moves _14 into push. ElaborateDrops
+    // sends the push continuation to the backedge with no drop of _14.
+    check_loop_drop(
+        &data,
+        "s@L12:dot:",
+        "bb19[7]",
+        "s",
+        "When n <= 3 or n >= 6, ",
+    );
+    check_jump_end(&data, "n", 12, "bb20[1]", "When n <= 3 or n >= 6, ");
+    for (name, at) in [("n", "bb21[1]"), ("s", "bb21[0]")] {
+        check_jump_end(&data, name, 8, at, "On each pass where n > 3 and n < 6, ");
+    }
+    assert!(!data["records"].as_array().unwrap().iter().any(|r| {
+        r["mark"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("s@L8:dot:"))
+            && r["fact"]["kind"] == "Drop"
+    }));
+}
+
+#[test]
+fn jump_end_match_arm() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "a33",
+        r#"fn main() {
+    let mut out = Vec::new();
+    for n in 0..8 {
+        let s = n.to_string();
+        match n {
+            3 => out.push(s),
+            6 => break,
+            _ => println!("{}", s),
+        }
+    }
+    println!("{}", out.len());
+}"#,
+        true,
+    );
+    check_jump_end(&data, "n", 7, "bb22[1]", "On each pass where n == 6, ");
+}
+
+#[test]
+fn jump_end_nested_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "a34",
+        r#"fn main() {
+    let mut total = 0;
+    'outer: for i in 0..3 {
+        let a = String::from("a");
+        for j in 0..3 {
+            let b = String::from("b");
+            if i * j == 2 { break 'outer; }
+            total += b.len() + a.len();
+        }
+    }
+    println!("{}", total);
+}"#,
+        true,
+    );
+    // Both loops are crossed by the unit assignment at bb20[1].
+    // Each comparison operand keeps its own copy on the exit dot.
+    for (name, at) in [("i", "bb29[1]"), ("j", "bb28[1]")] {
+        check_jump_end(&data, name, 7, at, "On each pass where i * j == 2, ");
+        assert!(data["records"].as_array().unwrap().iter().any(|r| {
+            r["mark"]
+                .as_str()
+                .is_some_and(|m| m.starts_with(&format!("{name}@L7:dot:")))
+                && r["fact"]["kind"] == "Copy"
+        }));
+    }
+}
+
+#[test]
+fn jump_end_inner_break_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "b01",
+        r#"fn main() {
+    let mut total = 0;
+    for i in 0..3 {
+        let a = String::from("a");
+        for j in 0..3 {
+            if i * j == 2 { break; }
+            total += a.len();
+        }
+    }
+    println!("{}", total);
+}"#,
+        true,
+    );
+    check_jump_end(&data, "j", 6, "bb19[4]", "On each pass where i * j == 2, ");
+}
+
+#[test]
+fn jump_end_branch_without_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "b02",
+        r#"fn main() {
+    let mut total = 0;
+    for i in 0..3 {
+        let a = String::from("a");
+        if i == 2 { break; }
+        total += a.len();
+    }
+    println!("{}", total);
+}"#,
+        true,
+    );
+    check_jump_end(&data, "i", 5, "bb15[1]", "On each pass where i == 2, ");
+}
+
+#[test]
+fn jump_end_labelled_while() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "b04",
+        r#"fn main() {
+    let mut i = 0;
+    'outer: while i < 3 {
+        let a = String::from("a");
+        for j in 0..3 {
+            if i + j == 3 { break 'outer; }
+        }
+        i += a.len();
+    }
+    println!("{}", i);
+}"#,
+        true,
+    );
+    check_jump_end(&data, "j", 6, "bb14[3]", "In the if i + j == 3 branch, ");
+}
+
+#[test]
+fn jump_end_two_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "continue_drops_loop_locals_in_reverse_order",
+        r#"// A loop exit during this iteration.
+struct Guard(usize);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn scan() {
+    for i in 0..3 {
+        let _first = Guard(i);
+        let _second = Guard(i + 10);
+        if i == 1 {
+            continue;
+        }
+        let _third = Guard(i + 20);
+    }
+}
+
+fn main() {
+    scan();
+}"#,
+        true,
+    );
+    // bb10 -> bb16 -> bb17. Both destructors precede the backedge.
+    let condition = "On each pass where i == 1, ";
+    check_loop_drop(&data, "_second@L12:dot:", "bb10[3]", "_second", condition);
+    check_loop_drop(&data, "_first@L12:dot:", "bb16[1]", "_first", condition);
+    check_jump_end(&data, "i", 12, "bb17[1]", condition);
+}
+
+#[test]
+fn jump_end_short_circuit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "break_outer_labeled_loop_drops_two_nested_scopes",
+        r#"// A loop exit during this iteration.
+struct Guard(u8);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn run() {
+    'outer: for i in 0..2u8 {
+        let _g_outer = Guard(i);
+        for j in 0..2u8 {
+            let _g_inner = Guard(10 + j);
+            if i == 0 && j == 1 {
+                break 'outer;
+            }
+        }
+    }
+}
+
+fn main() {
+    run();
+}"#,
+        true,
+    );
+    let condition = "On each pass where i == 0 and j == 1, ";
+    check_jump_end(&data, "i", 13, "bb26[1]", condition);
+    check_jump_end(&data, "j", 13, "bb25[1]", condition);
+    check_loop_drop(&data, "_g_outer@L13:dot:", "bb25[7]", "_g_outer", condition);
+}
+
+#[test]
+fn jump_end_character_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "labeled_loop_borrow_released_on_break_outer",
+        r#"// A loop exit during this iteration.
+fn find_and_clear(v: &mut Vec<String>) -> usize {
+    let mut found_len = 0;
+    'outer: for i in 0..v.len() {
+        let r: &str = &v[i];
+        for ch in r.chars() {
+            if ch == 'x' {
+                found_len = r.len();
+                break 'outer;
+            }
+        }
+    }
+    v.clear();
+    found_len
+}
+
+fn main() {
+    let mut v = vec![String::from("ab"), String::from("xy")];
+    let _ = find_and_clear(&mut v);
+}"#,
+        true,
+    );
+    check_jump_end(&data, "ch", 9, "bb22[5]", "On each pass where ch == 'x', ");
+    check_jump_end(&data, "r", 9, "bb22[12]", "On each pass where ch == 'x', ");
+}
+
+#[test]
+fn jump_end_book_range_break() {
+    // bb10[1] writes () on the break, then bb10[4] ends _12.
+    check(
+        "m_10_for_range_break",
+        &[(
+            "i@L5:dot:",
+            "On each pass where i == 3, i goes out of scope.",
+            "On each pass where i == 3, i leaves scope.",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn jump_end_column_reused_by_two_loops() {
+    // This terminal is before bb20[6]. The later n uses _56.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "for_tuple_pattern_move", true);
+    check_jump_end(&data, "n", 5, "bb21[1]", "On each pass, ");
+    check_loop_drop(&data, "s@L5:dot:", "bb20[7]", "s", "On each pass, ");
+}
+
+#[test]
+fn jump_end_after_an_earlier_iterator() {
+    // bb4[3] finishes the previous for loop. Only bb23[6]
+    // chooses between breaking and creating late in this loop.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "intj_d33_pass_guard", true);
+    let label = "On each pass where (n > 3) is false, ";
+    check_loop_drop(&data, "late@L17:dot:", "bb29[7]", "late", label);
+    let entry = data["records"].as_array().unwrap().iter().find(|p| {
+        p["mark"] == "late@L15:dot:acquire" && p["witness"] == "Point(AfterNormal(bb25[5]))"
+    }).unwrap();
+    assert_eq!(entry["cue"]["All"][0][2]["Enum"]["choice"]["Next"], "None");
+    assert_eq!(entry["cue"]["All"][1][2]["Comparison"]["value"], false);
+    assert_eq!(entry["explain"], format!("{label}late now owns a String."));
+    assert_eq!(entry["brief"], format!("{label}late owns a String."));
+}
+
+#[test]
+fn jump_end_after_an_earlier_loop() {
+    // _1 is incremented again before bb12. The previous loop's
+    // n == 3 is not a condition on the new value.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "loop_break_value_local", true);
+    check_jump_end(&data, "j", 21, "bb15[0]", "On each pass where n == 6, ");
+    check_loop_drop(
+        &data,
+        "j@L23:dot:",
+        "bb14[2]",
+        "j",
+        "On each pass where (n == 6) is false, ",
+    );
+    assert!(!data["records"].as_array().unwrap().iter().any(|r| {
+        ["explain", "brief"]
+            .iter()
+            .any(|&k| r[k].as_str().unwrap().contains("n == 3 and"))
+    }));
+}
+
+#[test]
+fn jump_end_tuple_break_after_an_earlier_loop() {
+    check(
+        "loop_break_value_cond_receivers",
+        &[(
+            "m@L23:dot:",
+            "On each pass where n == 6, m now holds an i32.",
+            "On each pass where n == 6, m holds an i32.",
+        )],
+        &["n == 3 and n == 6"],
+    );
+}
+
+#[test]
+fn jump_end_no_same_column_terminal() {
+    // n changes between the header and the inner comparison.
+    // Only n has a dot on L9. Both loans have already ended.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "issue_1909_named_lender", true);
+    for (name, at) in [("m2", "bb6[3]"), ("r", "bb6[2]")] {
+        check_jump_end(&data, name, 10, at, "On the continue at L9, when n > 0, ");
+    }
+}
+
+#[test]
+fn jump_end_method_with_character() {
+    check(
+        "rtfix1_rt18_iter_mut_break_keep_ref",
+        &[(
+            "w@L11:dot:",
+            "In the if w.starts_with('b') branch, w goes out of scope.",
+            "In the if w.starts_with('b') branch, w leaves scope.",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn jump_end_conditional_drop_and_uninitialized_scope() {
+    // The elaborated normal path can test a flag. Going out of
+    // scope is certain, but a destructor is not.
+    check(
+        "exit_maybe_init_1436",
+        &[
+            (
+                "s@b6_p2@L43:dot:",
+                "The scope for s ends here.",
+                "End of scope for s.",
+            ),
+            (
+                "s@b6_p2@L46:dot:",
+                "The scope for s ends here.",
+                "End of scope for s.",
+            ),
+            (
+                "s@b6_p2@L46:dot:",
+                "In the if x &gt; 3 branch, Rust checks a drop flag",
+                "In the if x &gt; 3 branch, s dropped if initialized.",
+            ),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn jump_end_after_nested_move() {
+    // The SVG attribute contains HTML for the viewer. Its second
+    // decoding displays x > 1.
+    check(
+        "exit_maybe_moved_1194",
+        &[(
+            "k@L71:dot:",
+            "On each pass where x &gt; 1, Rust checks a drop flag and drops k only if it still holds a value.",
+            "On each pass where x &gt; 1, k dropped if initialized.",
+        )],
+        &[],
+    );
+}
+
+fn check_field_at_continue(
+    data: &Value,
+    binding: &str,
+    lines: (usize, usize),
+    at: &str,
+    death: &str,
+    test: &str,
+) {
+    let (jump, lexical) = lines;
+    let mark = format!("{binding}.0@L{jump}:dot:exit_path_drop");
+    let records = data["records"].as_array().unwrap();
+    let echo = records
+        .iter()
+        .find(|r| r["mark"] == mark && r["witness"] == format!("Point(At({at}))"))
+        .expect("the field still needs its own scope explanation");
+    let prefix = format!("On each pass where {test}, {binding}.0");
+    let brace = format!("{binding}.0@L{lexical}:dot:owner_go_out_of_scope");
+    assert!(records.iter().any(|r| r["mark"] == brace && r["witness"] != echo["witness"]));
+    assert!(!records.iter().any(|r| r["mark"] == brace && r["witness"] == echo["witness"]));
+    assert_eq!(
+        echo["explain"],
+        format!("{prefix} goes out of scope with {binding}.")
+    );
+    assert_eq!(
+        echo["brief"],
+        format!("{prefix} leaves scope with {binding}.")
+    );
+    let link = &echo["fact"]["label"]["Related"];
+    assert_eq!(link["component"][1], death);
+    let owner = &records[link["original"].as_u64().unwrap() as usize];
+    assert_eq!(owner["witness"], echo["witness"]);
+    assert_eq!(owner["scope_end"], death);
+    assert_eq!(
+        owner["mark"],
+        format!("{binding}@L{jump}:dot:exit_path_drop")
+    );
+}
+
+#[test]
+fn jump_end_field_on_an_ordinary_continue() {
+    // bb16 drops _12 after the later binding. The first instruction
+    // of bb17 retires _12 and the back edge returns to bb2.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "continue_field",
+        r#"// Two guards before the continue, one after.
+struct Guard(usize);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn scan() {
+    for i in 0..3 {
+        let _first = Guard(i);
+        let _second = Guard(i + 10);
+        if i == 1 {
+            continue;
+        }
+        let _third = Guard(i + 20);
+    }
+}
+
+fn main() {
+    scan();
+}"#,
+        true,
+    );
+    check_field_at_continue(&data, "_first", (12, 15), "bb16[1]", "bb17[0]", "i == 1");
+}
+
+#[test]
+fn jump_end_field_on_a_labeled_continue() {
+    // bb21 drops the outer guard even though the continue
+    // originates in the inner loop. bb22 returns to bb2.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "labeled_continue_field",
+        r#"// One guard in each loop.
+struct Guard(u8);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+
+fn run() {
+    'outer: for i in 0..2u8 {
+        let _g_outer = Guard(i);
+        for j in 0..2u8 {
+            let _g_inner = Guard(j);
+            if j == 0 {
+                continue 'outer;
+            }
+        }
+    }
+}
+
+fn main() {
+    run();
+}"#,
+        true,
+    );
+    check_field_at_continue(&data, "_g_outer", (13, 16), "bb21[7]", "bb22[0]", "j == 0");
+    // There is no corresponding inner field mark on the continue.
+    // The lexical one must name the jump and test for that pass.
+    let echo = data["records"].as_array().unwrap().iter().find(|r| {
+        r["mark"] == "_g_inner.0@L15:dot:owner_go_out_of_scope"
+            && r["explain"].as_str().unwrap().starts_with("On the continue at L13, ")
+    }).unwrap();
+    assert_eq!(echo["explain"], "On the continue at L13, when j == 0, _g_inner.0 goes out of scope with _g_inner.");
+    assert_eq!(echo["brief"], "On the continue at L13, when j == 0, _g_inner.0 leaves scope with _g_inner.");
+}
+
+// The proof keeps operand positions. Only the displayed number
+// counts arguments inside a method call's parentheses.
+fn assert_input(
+    rows: &[Value],
+    kind: &str,
+    mark: &str,
+    witness: &str,
+    position: usize,
+    explain: &str,
+    brief: &str,
+) {
+    let p = rows.iter().find(|r| {
+        r["mark"].as_str().is_some_and(|id| id.starts_with(mark))
+            && r["witness"] == witness
+            && r["fact"]["kind"] == kind
+    }).unwrap_or_else(|| panic!("missing argument {position} on {mark} at {witness}"));
+    assert_eq!(p["explain"], explain);
+    assert_eq!(p["brief"], brief);
+    assert_eq!(p["input"]["written_argument"], position);
+}
+
+#[test]
+fn source_arguments_saved_before_reassignment() {
+    // bb6[10] puts the reference to the original *p in _11.
+    // bb7[1] passes _11 between the receiver and the length.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "saved", r#"struct Source;
+impl Source {
+    fn add(&self, out: &mut Vec<usize>, n: usize) {
+        out.push(n);
+    }
+}
+fn main() {
+    let mut left = vec![1];
+    let mut right = vec![2];
+    let mut p = &mut left;
+    Source.add(p, { p = &mut right; p.len() });
+    println!("{left:?} {right:?}");
+}"#, true);
+    let rows = data["records"].as_array().unwrap();
+    assert_input(rows, "Activate", "p@L11:dot:", "Point(At(bb7[1]))", 1,
+        "add uses the mutable reference prepared earlier from *p for argument 1.",
+        "add uses the mutable reference from *p for argument 1.");
+    let earlier = rows.iter().find(|r| r["fact"]["kind"] == "Activate"
+        && r["input"]["written_argument"] == 1).unwrap();
+    assert_eq!(earlier["route"], serde_json::json!(["bb6[10]", "bb7[1]"]));
+}
+
+#[test]
+fn source_arguments_generated_method() {
+    // The add! expansion has a MethodCall(receiver, [key, from("a")]).
+    // Its second expression initializes _6 on the bb2 -> bb3 edge.
+    // bb3 moves _4, _5, _6 into insert in that order. No third argument.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "method_expansion", r#"use std::collections::BTreeMap;
+macro_rules! add {
+    ($m:expr, $x:expr) => { $m.insert($x, String::from("a")) }
+}
+macro_rules! put {
+    ($m:expr, $key:expr,$val:expr) => { $m.insert($key,$val) }
+}
+fn main(){
+    let mut m=BTreeMap::new();
+    let key=String::from("x");
+    add!(m,key);
+    let v=String::from("y");
+    put!(m,String::from("z"),v);
+    let mut w=vec![];
+    let x=String::from("a");
+    put!(w,0,x);
+    println!("{w:?} {m:?}");
+}"#, true);
+    let rows = data["records"].as_array().unwrap();
+    assert_input(rows, "Relay", "add!>@L11:fn:", "Edge(bb2[7], bb3[0])", 2,
+        "The result of a call in add! moves to argument 2 of insert.",
+        "Move from a call in add!’s result to argument 2 of insert.");
+}
+
+#[test]
+fn source_arguments_whole_macro_inputs() {
+    // The last input is _5 from must_use at bb5 or _28 from
+    // box_assume_init_into_vec_unsafe at bb15. Both HIR method
+    // calls have two arguments after the receiver, including the
+    // macro that created the value.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "macro_input", r#"fn main() {
+    let mut v = Vec::new();
+    let s = String::from("s");
+    v.insert(0, format!("{s}"));
+    let x = String::from("a");
+    v.insert(line!() as usize - line!() as usize, x);
+    let mut w = Vec::new();
+    w.insert(0, vec![String::from("b")]);
+}"#, true);
+    let rows = data["records"].as_array().unwrap();
+    assert_input(rows, "Relay", "insert>@L4:fn:", "Edge(bb5[3], bb6[0])", 2,
+        "The result of format! moves to argument 2 of insert.",
+        "Move from format!’s result to argument 2 of insert.");
+    assert_input(rows, "Move", "x>insert@L6:arrow:", "Point(At(bb9[4]))", 2,
+        "Move from x to argument 2 of insert.", "Move from x to argument 2 of insert.");
+    assert_input(rows, "Relay", "insert>@L8:fn:", "Edge(bb15[1], bb16[0])", 2,
+        "The result of vec! moves to argument 2 of insert.",
+        "Move from vec!’s result to argument 2 of insert.");
+}
+
+#[test]
+fn source_arguments_call_syntax() {
+    // The value is operand 3 at both bb2 and bb4. In bb4
+    // the receiver counts because it was written inside the call.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "forms", r#"fn main() {
+    let mut v = Vec::new();
+    v.insert(0, String::from("a"));
+    Vec::insert(&mut v, 1, String::from("b"));
+    let last = String::from("c");
+    v.insert(2, last);
+    println!("{v:?}");
+}"#, true);
+    let rows = data["records"].as_array().unwrap();
+    assert_input(rows, "Relay", "insert>@L3:fn:", "Edge(bb1[5], bb2[0])", 2,
+        "The result of String::from moves to argument 2 of insert.",
+        "Move from String::from’s result to argument 2 of insert.");
+    let qualified = rows.iter().find(|r| r["witness"]=="Edge(bb3[9], bb4[0])"
+        && r["mark"].as_str().is_some_and(|m|m.starts_with("Vec::insert>@L4:fn:"))).unwrap();
+    assert_eq!(qualified["explain"], "The result of String::from moves to argument 3 of insert.");
+    assert_eq!(qualified["brief"], "Move from String::from’s result to argument 3 of insert.");
+    assert_eq!(qualified["fact"]["argument"], 3);
+    assert!(qualified["input"]["written_argument"].is_null());
+    assert_input(rows, "Move", "last>insert@L6:arrow:", "Point(At(bb6[5]))", 2,
+        "Move from last to argument 2 of insert.", "Move from last to argument 2 of insert.");
+}
+
+#[test]
+fn source_arguments_key_and_value() {
+    // bb4 receives &mut map, the key _6 and the aggregate _7.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), "positions", r#"use std::collections::BTreeMap;
+struct Key(String);
+fn main() {
+    let mut map = BTreeMap::new();
+    let one = String::from("k");
+    let two = String::from("v");
+    map.insert(one, Key(two));
+    println!("{}", map.len());
+}"#, true);
+    let rows = data["records"].as_array().unwrap();
+    assert_input(rows, "Move", "one>insert@L7:arrow:", "Point(At(bb3[5]))", 1,
+        "Move from one to argument 1 of insert.", "Move from one to argument 1 of insert.");
+    assert_input(rows, "Constructed", "(temporary)@L7:dot:", "Point(At(bb4[1]))", 2,
+        "insert receives Key(…) as argument 2.", "insert receives Key(…) as argument 2.");
+    let field = rows.iter().find(|r|r["witness"]=="Point(At(bb3[8]))"
+        && r["input"]["written_argument"]==2).unwrap();
+    for style in ["explain", "brief"] {
+        assert!(field[style].as_str().unwrap().contains("first field of argument 2 of insert"));
+    }
+}
+
+#[test]
+fn source_arguments_multiline() {
+    // bb4 takes _5, _6, 3. Operand 2 is the result of v.len() on L6.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "crfix2_twophase_multirow");
+    assert_input(&rows, "Relay", "v@L6:call:", "Edge(bb3[8], bb4[0])", 1,
+        "The len result for v goes to argument 1 of insert.",
+        "Transfer of len’s result for v to argument 1 of insert.");
+}
+
+#[test]
+fn source_arguments_explicit_reborrow() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "downgraded_ref_into_holder_1570");
+    assert_input(&rows, "Borrow", "r3@L37:call:", "Point(At(bb3[7]))", 2,
+        "Argument 2 of insert receives an immutable reborrow of *r3.",
+        "Immutable reborrow of *r3 for argument 2 of insert.");
+}
+
+#[test]
+fn source_arguments_nested_aggregate() {
+    // The trait call in both has no named parameter pattern.
+    // At bb1[13] the first argument is the array, the second is &extra.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "known_bugs/1689_kept_field_loans");
+    assert_input(&rows, "Handoff", "p@b17_p1.0@L39:dot:", "Point(At(bb1[6]))", 1,
+        "This provides an immutable reference to p.0 for element 0 of argument 1 of save.",
+        "an immutable reference to p.0 supplies element 0 of argument 1 of save.");
+    assert_input(&rows, "Borrow", "extra@b17_p1@L39:call:", "Point(At(bb1[11]))", 2,
+        "Argument 2 of save receives an immutable reborrow of &extra.",
+        "Immutable reborrow of &extra for argument 2 of save.");
+    assert!(!svg.to_lowercase().contains("argument 3 of save"));
+}
+
+#[test]
+fn source_arguments_end_keeps_call() {
+    // The end on bb10 does not take its position from the print call.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, rows) = render(dir.path(), "known_bugs/1732_stored_loan_kinds");
+    assert_input(&rows, "Borrow", "k@L54:call:", "Point(At(bb3[10]))", 2,
+        "Argument 2 of store receives an immutable reborrow of &k.",
+        "Immutable reborrow of &k for argument 2 of store.");
+    assert_input(&rows, "End", "k@L57:dot:", "Edge(bb10[4], bb11[0])", 2,
+        "The immutable borrow of k used for argument 2 of store ends when the call in println! returns.",
+        "The immutable borrow of k used for argument 2 of store ends on return in println!.");
+    assert!(!svg.to_lowercase().contains("argument 3 of store"));
+}
+
+#[test]
+fn source_arguments_one_field_initializer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "struct_literal_moves_1143");
+    assert_input(&rows, "Constructed", "a2>push@L23:fn:", "Point(At(bb3[1]))", 1,
+        "push receives B { … }.", "push receives B { … }.");
+    let caption = "On each pass, push receives B { … }.";
+    assert_input(&rows, "Constructed", "a11>push@L79:fn:", "Point(At(bb11[1]))", 1, caption, caption);
+}
+
+#[test]
+fn source_arguments_enum() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1632_extend_field_loan");
+    assert_input(&rows, "Constructed", "extend>@L39:fn:", "Point(At(bb1[10]))", 1,
+        "extend receives Some(…).", "extend receives Some(…).");
+}
+
+#[test]
+fn source_arguments_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "shapes/cxrt1_p21_scan_state");
+    assert_input(&rows, "Move", "prefix>scan@L5:arrow:", "Point(At(bb2[2]))", 1,
+        "Move from prefix to argument 1 of scan.", "Move from prefix to argument 1 of scan.");
+}
+
+#[test]
+fn source_arguments_generic_iterable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "shapes/cxrt1_p23_vec_splice");
+    assert_input(&rows, "Move", "replacement>splice@L6:arrow:", "Point(At(bb12[8]))", 2,
+        "Move from replacement to argument 2 of splice.",
+        "Move from replacement to argument 2 of splice.");
+}
+
+#[test]
+fn source_arguments_two_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "shapes/cxrt1_p25_btree_split_append");
+    for (mark, at) in [
+        ("insert>(temporary)@L6:fn:", "Edge(bb1[5], bb2[0])"),
+        ("insert>(temporary_2)@L7:fn:", "Edge(bb4[5], bb5[0])"),
+    ] {
+        assert_input(&rows, "Relay", mark, at, 2,
+            "The result of String::from moves to argument 2 of insert.",
+            "Move from String::from’s result to argument 2 of insert.");
+    }
+}
+
+#[test]
+fn source_arguments_receiver_without_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "iflet_call_value_borrow_row_1548");
+    let end = rows.iter().find(|p| p["mark"].as_str().is_some_and(|s| s.starts_with("x@L46:dot:"))
+        && p["witness"]=="Edge(bb3[5], bb9[0])" && p["fact"]["kind"]=="End"
+        && p["fact"]["link"]["prepared"]["callee"]=="trim").unwrap();
+    assert_eq!(end["arm"], "bb3[5] -> bb9[0]");
+    assert_eq!(end["explain"], "When Rust matches None, the immutable reborrow of *x (u) used to prepare the receiver of trim ends here.");
+    assert_eq!(end["brief"], "When Rust matches None, the immutable reborrow of *x (u) for the receiver of trim ends.");
+    assert_eq!(end["input"]["receiver"], true);
+}
+
+fn check_try_outcomes(
+    fixture: &str,
+    dot: &str,
+    name: &str,
+    call: &str,
+    continued: &str,
+    residual: &str,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), fixture);
+    let copied = format!("When {name} succeeds, ");
+    let returned = format!("When {name} fails, ");
+    for (kind, prefix, full, short, edge) in [
+        (
+            "Copy",
+            &copied,
+            "this copies the success value from ?.",
+            "copy from the success value from ?.",
+            continued,
+        ),
+        (
+            "Result",
+            &returned,
+            "? returns None to the caller.",
+            "? returns None.",
+            residual,
+        ),
+    ] {
+        let mut hits = rows.iter().filter(|r| {
+            r["fact"]["kind"] == kind
+                && r["mark"].as_str().is_some_and(|id| id.starts_with(dot))
+                && r["arm"] == edge
+        });
+        let p = hits
+            .next()
+            .unwrap_or_else(|| panic!("missing {kind} at {dot} on {edge}"));
+        assert!(hits.next().is_none());
+        assert_eq!(p["explain"], format!("{prefix}{full}"));
+        assert_eq!(p["brief"], format!("{prefix}{short}"));
+        assert_eq!(p["cue"]["Question"]["call"], call);
+        assert_eq!(p["cue"]["Question"]["success"], kind == "Copy");
+    }
+}
+
+#[test]
+fn question_path_after_returning_assign() {
+    // bb16 calls Try::branch on the copy of o. bb20 reads the
+    // Continue payload. bb19 leads to FromResidual in bb21.
+    check_try_outcomes(
+        "rv3_issues/1660_try_after_returning_assign",
+        "o@L12:dot:",
+        "o?",
+        "bb16[6]",
+        "bb17[3] -> bb20[0]",
+        "bb17[3] -> bb19[0]",
+    );
+}
+
+#[test]
+fn question_path_after_short_circuit() {
+    // bb1 can skip o? entirely. Both continuations test p at bb17.
+    check_try_outcomes(
+        "rv3_issues/1724_try_in_if_cond_assign_in_body",
+        "p@L3:dot:",
+        "p?",
+        "bb16[7]",
+        "bb17[3] -> bb20[0]",
+        "bb17[3] -> bb19[0]",
+    );
+}
+
+#[test]
+fn question_path_in_call_argument() {
+    // The match of Some(0) can return first. At bb18 the
+    // operand of black_box is the later, distinct use of value.
+    check_try_outcomes(
+        "known_bugs/1660_try_after_diverging_assignment",
+        "value@L27:dot:",
+        "value?",
+        "bb18[7]",
+        "bb19[3] -> bb22[0]",
+        "bb19[3] -> bb21[0]",
+    );
+}
+
+#[test]
+fn question_path_repeated_spelling() {
+    // Three b? expressions. Only the L19 one is in the let-else,
+    // bb53 -> bb54. The earlier switches are in bb16 and bb40.
+    check_try_outcomes(
+        "known_bugs/1724_try_if_condition",
+        "b@L19:dot:",
+        "b? on L19",
+        "bb53[5]",
+        "bb54[3] -> bb57[0]",
+        "bb54[3] -> bb56[0]",
+    );
+}
+
+#[test]
+fn question_path_guarded_drop() {
+    // The other returns are gone by bb16, but s can still lack
+    // a value. Both drop sites must keep the conditional wording.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1660_try_after_diverging_assignment");
+    for (edge, at, outcome) in [
+        ("bb17[3] -> bb20[0]", "Point(At(bb20[7]))", "succeeds"),
+        ("bb17[3] -> bb19[0]", "Point(At(bb24[0]))", "fails"),
+    ] {
+        let p = rows
+            .iter()
+            .find(|r| {
+                r["fact"]["kind"] == "Drop"
+                    && r["arm"] == edge
+                    && r["witness"] == at
+                    && r["mark"].as_str().unwrap().starts_with("s@")
+            })
+            .unwrap();
+        assert_eq!(
+            p["explain"],
+            format!(
+                "When o? {outcome}, Rust checks a drop flag and drops s only if it still holds a value."
+            )
+        );
+        assert_eq!(
+            p["brief"],
+            format!("When o? {outcome}, s dropped if initialized.")
+        );
+    }
+}
+
+#[test]
+fn question_path_three_operands_same_row() {
+    // a? -> b? -> c? at bb5, bb11, bb21. bb18 replaces text
+    // before c? is tested. bb31 drops text after the residual.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1736_try_call_arguments");
+    for (at, edge, label) in [
+        ("Point(At(bb29[10]))", "bb21[3] -> bb24[0]", "After three ? operations succeed, "),
+        (
+            "Point(At(bb31[0]))",
+            "bb21[3] -> bb23[0]",
+            "When two ? operations succeed and the next fails, ",
+        ),
+    ] {
+        let p = rows
+            .iter()
+            .find(|r| {
+                r["fact"]["kind"] == "Drop"
+                    && r["witness"] == at
+                    && r["arm"] == edge
+                    && r["mark"].as_str().unwrap().starts_with("text@")
+            })
+            .unwrap();
+        assert_eq!(
+            p["explain"],
+            format!("{label}text goes out of scope. Its resource is dropped.")
+        );
+        assert_eq!(
+            p["brief"],
+            format!("{label}text goes out of scope. Resource dropped.")
+        );
+        assert_eq!(p["cue"]["All"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[test]
+fn question_path_projected_fourth_operand() {
+    // bb2, bb10, bb16 take Continue. bb24 -> bb26 reaches
+    // FromResidual and the bb35 drop of nested_copy.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1699_try_projected_place");
+    let p = rows
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "Drop"
+                && r["mark"] == "nested_copy@L46:dot:exit_path_drop"
+                && r["arm"] == "bb24[3] -> bb26[0]"
+        })
+        .unwrap();
+    assert_eq!(
+        p["explain"],
+        "When three ? operations succeed and the next fails, nested_copy goes out of scope. Its resource is dropped."
+    );
+    assert_eq!(
+        p["brief"],
+        "When three ? operations succeed and the next fails, nested_copy goes out of scope. Resource dropped."
+    );
+    let q = rows
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "Drop"
+                && r["mark"].as_str().unwrap().starts_with("nested_copy@L47:")
+                && r["arm"] == "bb24[3] -> bb27[0]"
+        })
+        .unwrap();
+    assert_eq!(
+        q["explain"],
+        "After four ? operations succeed, nested_copy goes out of scope. Its resource is dropped."
+    );
+    assert_eq!(
+        q["brief"],
+        "After four ? operations succeed, nested_copy goes out of scope. Resource dropped."
+    );
+}
+
+#[test]
+fn question_path_fifth_success() {
+    // bb2, bb16, bb26, bb40, bb63. bb54 is on the let-else
+    // error path after the last test and cannot reach bb66.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "known_bugs/1724_try_if_condition");
+    let p = rows
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "Copy"
+                && r["mark"].as_str().unwrap().starts_with("a@L19:dot:")
+                && r["arm"] == "bb63[3] -> bb66[0]"
+        })
+        .unwrap();
+    assert_eq!(
+        p["explain"],
+        "After five ? operations succeed, this copies the success value from ?."
+    );
+    assert_eq!(
+        p["brief"],
+        "After five ? operations succeed, copy from the success value from ?."
+    );
+    let tests = p["cue"]["All"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|term| term[0].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tests,
+        ["bb2[3]", "bb16[3]", "bb26[3]", "bb40[3]", "bb63[3]"]
+    );
+}
+
+#[test]
+fn question_path_destructuring_waits_for_both_successes() {
+    // bb4[2] moves the first payload into _9. None at bb8
+    // drops _9 at bb13 without replacing either binding. Only
+    // bb11 can reach _1 = move _25 and _2 = move _26.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "both",
+        r#"struct Guard(u8);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+fn replace_both(mut a: Guard, mut b: Guard, oa: Option<Guard>, ob: Option<Guard>) -> Option<(Guard, Guard)> {
+    (a, b) = (oa?, ob?);
+    Some((a, b))
+}
+fn main() {
+    let _ = replace_both(Guard(1), Guard(2), Some(Guard(3)), None);
+}"#,
+        true,
+    );
+    let rows = data["records"].as_array().unwrap();
+    for (binding, extraction, written) in [
+        ("a", "Point(At(bb4[2]))", "bb20[0]"),
+        ("b", "Point(At(bb11[2]))", "bb23[0]"),
+    ] {
+        let p = rows
+            .iter()
+            .find(|r| {
+                r["fact"]["kind"] == "Handoff"
+                    && r["mark"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with(&format!("{binding}@L6:dot:"))
+                    && r["witness"] == extraction
+            })
+            .unwrap();
+        assert_eq!(
+            p["explain"],
+            format!(
+                "After two ? operations succeed, this assignment moves the success value from ? to {binding}."
+            )
+        );
+        assert_eq!(
+            p["brief"],
+            format!("After two ? operations succeed, move the success value from ? to {binding}.")
+        );
+        assert_eq!(p["arm"], "bb8[3] -> bb11[0]");
+        assert_eq!(p["route"].as_array().unwrap().last().unwrap(), written);
+    }
+    let first = rows
+        .iter()
+        .find(|r| r["fact"]["kind"] == "Consumed" && r["witness"] == "Point(At(bb4[2]))")
+        .unwrap();
+    assert_eq!(first["arm"], "bb1[3] -> bb4[0]");
+    assert_eq!(
+        first["explain"],
+        "When ? succeeds, the value extracted by ? moves, leaving its old location empty."
+    );
+}
+
+#[test]
+fn question_path_repeated_with_hidden_source() {
+    // The spans of Try::branch in bb10 and bb14 start on physical
+    // lines 4 and 5. The first line is absent from the code panel.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "line",
+        r#"const HIDDEN: usize = 0; // rustviz: hide
+fn run(c: bool, o: Option<u8>, p: Option<u8>) -> Option<u8> {
+    if c && o? > 0 { return Some(0); }
+    let _x = p?;
+    p?;
+    Some(1)
+}
+fn main() {}
+"#,
+        true,
+    );
+    let rows = data["records"].as_array().unwrap();
+    for (line, switch) in [(3, "bb11[3]"), (4, "bb17[3]")] {
+        for (kind, result, words, brief) in [
+            (
+                "Copy",
+                "succeeds",
+                "this copies the success value from ?.",
+                "copy from the success value from ?.",
+            ),
+            (
+                "Result",
+                "fails",
+                "? returns None to the caller.",
+                "? returns None.",
+            ),
+        ] {
+            let p = rows
+                .iter()
+                .find(|r| {
+                    r["fact"]["kind"] == kind
+                        && r["mark"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with(&format!("p@L{line}:dot:"))
+                        && r["arm"].as_str().is_some_and(|s| s.starts_with(switch))
+                })
+                .unwrap();
+            let label = format!("When p? on L{line} {result}, ");
+            assert_eq!(p["explain"], format!("{label}{words}"));
+            assert_eq!(p["brief"], format!("{label}{brief}"));
+        }
+    }
+}
+
+#[test]
+fn question_path_one_residual_heading() {
+    // bb4 -> bb6 leads to a single FromResidual in bb8, L4.
+    // The match already moved tp.0 and only a Copy i32 remains.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "retires",
+        r#"fn run(tp: (String, i32), o: Option<String>) -> Option<usize> {
+    match tp {
+        (x, 1) => {
+            let s = o?;
+        }
+        (x2, _) => {}
+    }
+    Some(0)
+}
+fn main() {}
+"#,
+        true,
+    );
+    let p = data["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| {
+            r["fact"]["kind"] == "NoPayload"
+                && r["mark"] == "tp@L9:dot:owner_go_out_of_scope"
+                && r["arm"] == "bb4[3] -> bb6[0]"
+        })
+        .unwrap();
+    assert_eq!(
+        p["explain"],
+        "When o? returns early on L4, tp goes out of scope. Nothing is left to drop."
+    );
+    assert_eq!(
+        p["brief"],
+        "When o? returns early on L4, tp leaves scope. Nothing dropped."
+    );
+}
+
+fn check_try_operand_label(data: &Value, call: &str, edge: &str, written: &str) {
+    let p = data["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["mark"] == call && r["fact"]["kind"] == "Result" && r["arm"] == edge)
+        .unwrap();
+    assert_eq!(
+        p["explain"],
+        format!("When {written} fails, ? returns None to the caller.")
+    );
+    assert_eq!(p["brief"], format!("When {written} fails, ? returns None."));
+}
+
+#[test]
+fn question_path_call_on_borrowed_value() {
+    // bb19 uses len_opt's Option. bb20 -> bb22 reaches bb24.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(
+        dir.path(),
+        "edition2024/progen_1906_2711_42_oracle_borrowed",
+        true,
+    );
+    check_try_operand_label(
+        &data,
+        "len_opt>n2@L28:fn:copy",
+        "bb20[3] -> bb22[0]",
+        "len_opt(&x3)?",
+    );
+}
+
+#[test]
+fn question_path_nested_argument_separator() {
+    // bb10 tests the outer Option, bb11 -> bb13 reaches bb15.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(
+        dir.path(),
+        "edition2024/progen_1906_2711_remaining_02",
+        true,
+    );
+    check_try_operand_label(
+        &data,
+        "len_opt>n@L19:fn:copy",
+        "bb11[3] -> bb13[0]",
+        "len_opt(longest(&s, &s2))?",
+    );
+}
+
+#[test]
+fn question_path_parsed_operand() {
+    // bb11 tests ok's result. bb12 -> bb14 reaches bb16.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "parsed",
+        r#"// combo: try_op + or_pat: propagating None via ? inside an or-pattern arm drops both the bound payload and any un-bound sibling from the matched variant
+fn parse_either(pair: (Option<String>, Option<String>)) -> Option<usize> {
+    match pair {
+        (Some(s), None) | (None, Some(s)) => {
+            let n = s.parse::<usize>().ok()?;
+            Some(n)
+        }
+        _ => None,
+    }
+}
+
+fn main() {
+    let _ = parse_either((None, Some(String::from("12"))));
+}
+"#,
+        true,
+    );
+    check_try_operand_label(
+        &data,
+        "ok>n@L5:fn:copy",
+        "bb12[3] -> bb14[0]",
+        r#"s.parse::<usize>().ok()?"#,
+    );
+}
+
+#[test]
+fn question_path_quoted_operand() {
+    // bb5 tests maybe's result. bb6 -> bb8 reaches bb10.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "quoted",
+        r#"fn maybe(x: String) -> Option<String> { Some(x) }
+fn run(c: bool, d: bool) -> Option<usize> {
+    if c && d { return None; }
+    let name = maybe(String::from("hi"))?;
+    Some(name.len())
+}
+fn main() {}
+"#,
+        true,
+    );
+    check_try_operand_label(
+        &data,
+        "maybe>name@L4:fn:move",
+        "bb6[3] -> bb8[0]",
+        r#"maybe(String::from("hi"))?"#,
+    );
+}
+
+fn check_question_join(expected: &[(&str, &str, &str)]) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "join",
+        r#"fn run(o: Option<String>, a: bool, b: bool) -> Option<usize> {
+    if a && let Some(x) = &o && x.len() > 1 {
+        let s = o?;
+        let n = if b { s.len() } else { 0 };
+    }
+    Some(1)
+}
+fn main() {}
+"#,
+        true,
+    );
+    for &(at, edge, prefix) in expected {
+        let mut rows = data["records"].as_array().unwrap().iter().filter(|r| {
+            r["mark"] == "x@L5:dot:ref_go_out_of_scope"
+                && r["fact"]["kind"] == "StorageEnd"
+                && r["witness"] == at
+        });
+        let p = rows.next().unwrap();
+        assert!(rows.next().is_none());
+        assert_eq!(p["arm"], edge);
+        assert_eq!(p["explain"], format!("{prefix}x goes out of scope."));
+        assert_eq!(p["brief"], format!("{prefix}x leaves scope."));
+    }
+}
+
+#[test]
+fn question_path_after_inner_join() {
+    // bb14 and bb16 both lead to bb17, then bb18. Only
+    // Continue at bb6 can reach either side of that diamond.
+    check_question_join(&[
+        (
+            "Point(At(bb18[1]))",
+            "bb6[3] -> bb9[0]",
+            "When o? succeeds, ",
+        ),
+        (
+            "Point(At(bb23[2]))",
+            "bb6[3] -> bb8[0]",
+            "When o? returns early on L3, ",
+        ),
+    ]);
+}
+
+#[test]
+fn question_path_short_circuit_skips_try() {
+    // _9 is the result of Gt. Its zero leg skips Try::branch
+    // and reaches a different StorageDead(_8).
+    check_question_join(&[(
+        "Point(At(bb19[1]))",
+        "bb4[2] -> bb19[0]",
+        "When (x.len() > 1) evaluates to false, ",
+    )]);
+}
+
+#[test]
+fn question_path_short_circuit_guard_keeps_both_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "guard",
+        r#"enum Score {
+    Points(u32, String),
+    Forfeit,
+}
+
+fn classify(score: Score, bonus: bool) -> String {
+    match score {
+        Score::Points(p, tag) if bonus && p >= 50 => tag,
+        Score::Points(50..=100, tag) => tag,
+        Score::Points(_, tag) => tag,
+        Score::Forfeit => String::from("none"),
+    }
+}
+
+fn main() {}
+"#,
+        true,
+    );
+    // Only bonus=true reaches bb11. At bb11 the failed Ge
+    // releases the guard loan, success moves the field in bb12.
+    let rows = data["records"].as_array().unwrap();
+    for key in ["explain", "brief"] {
+        assert!(rows.iter().any(|r| r["fact"]["kind"] == "Move"
+            && r["mark"] == "score>tag@L8:arrow:move"
+            && r["witness"] == "Point(At(bb12[9]))"
+            && r[key] == "When bonus is true and p >= 50, move from the second field of Points(…) in score to tag."));
+        assert!(rows.iter().any(|r| r["fact"]["kind"] == "End"
+            && r["witness"] == "Edge(bb11[5], bb13[0])"
+            && r[key].as_str().is_some_and(|s| s.starts_with(
+                "When bonus is true and (p >= 50) is false, the immutable borrow of the first field of Points(…) in score ends"
+            ))));
+    }
+}
+
+#[test]
+fn question_path_scope_names_the_written_return() {
+    // bb2 returns on line 5, bypassing the call of the closure.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "identity_closure");
+    for (slot, name) in [(3, "x"), (4, "b")] {
+        let at = format!("Point(At(bb2[{slot}]))");
+        let r = rows.iter().find(|r| r["witness"] == at && r["fact"]["kind"] == "StorageEnd").unwrap();
+        assert_eq!(r["explain"],format!("{name} goes out of scope on return at L5."));
+        assert_eq!(r["brief"],format!("{name} leaves scope on return at L5."));
+    }
+}
+
+// StorageDead has a one-byte span on the final brace. The preceding
+// result assignment can cover the whole block, or just a tail call.
+// Match the compiler slot as well as the name across shadowing.
+fn check_lexical_end(
+    fixture: &str,
+    cases: &[(u32, u32, &str, &str, &str)],
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), fixture);
+    for &(body, local, point, mark, name) in cases {
+        let mut found = rows.iter().filter(|r| {
+            r["body"] == body
+                && r["fact"]["kind"] == "StorageEnd"
+                && r["fact"]["place"]["id"]["local"] == local
+                && r["witness"] == point
+        });
+        let r = found.next().unwrap_or_else(|| panic!("{fixture} _{local} at {point}"));
+        assert!(found.next().is_none());
+        assert_eq!(r["mark"], mark);
+        for (key, action) in [("explain", "goes out of scope"), ("brief", "leaves scope")] {
+            assert!(r[key].as_str().unwrap().ends_with(&format!("{name} {action}.")));
+        }
+    }
+}
+
+#[test]
+fn lexical_unit_shadowed_branches() {
+    check_lexical_end("stored_borrow_end_in_arms_997", &[
+        (10, 28, "Point(At(bb17[8]))", "n@b10_p1@L52:dot:owner_go_out_of_scope", "n"),
+        (10, 48, "Point(At(bb22[7]))", "n@b10_p1@L55:dot:owner_go_out_of_scope", "n"),
+        (12, 13, "Point(At(bb12[8]))", "n@b12_p2@L83:dot:owner_go_out_of_scope", "n"),
+        (12, 33, "Point(At(bb17[7]))", "n@b12_p2@L86:dot:owner_go_out_of_scope", "n"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_match_arm() {
+    check_lexical_end("arm_local_ref_caller_end_1502", &[
+        (3, 9, "Point(At(bb6[7]))", "x@b3_p0@L11:dot:ref_go_out_of_scope", "x"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_shared_column() {
+    check_lexical_end("shared_column_let_new_binding", &[
+        (6, 17, "Point(At(bb7[7]))", "k@L21:dot:owner_go_out_of_scope", "k"),
+        (7, 18, "Point(At(bb8[7]))", "r@L35:dot:ref_go_out_of_scope", "r"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_two_reference_bindings() {
+    check_lexical_end("typed_loan_holders", &[
+        (15, 4, "Point(At(bb4[7]))", "holder@L15:dot:ref_go_out_of_scope", "holder"),
+        (15, 17, "Point(At(bb8[7]))", "holder@L18:dot:ref_go_out_of_scope", "holder"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_chain_binding() {
+    check_lexical_end("edition2024/chain_assigns_ref_603", &[
+        (3, 6, "Point(At(bb9[7]))", "_n@L8:dot:owner_go_out_of_scope", "_n"),
+        (3, 6, "Point(At(bb10[0]))", "_n@L8:dot:owner_go_out_of_scope", "_n"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_common_chain_end() {
+    // Either outcome of the second test ends this same binding.
+    check_lexical_end("edition2024/box_contents_moved_by_chain_940", &[
+        (3, 60, "Union([Point(At(bb53[5])), Point(At(bb55[0]))])",
+            "x@L28:dot:owner_go_out_of_scope", "x"),
+    ]);
+}
+
+#[test]
+fn lexical_unit_async_tail() {
+    check_lexical_end("shapes/cr_p06_async", &[
+        (8, 4, "Point(At(bb15[2]))", "n@L8:dot:owner_go_out_of_scope", "n"),
+    ]);
+}
+
+// Both exits land on the same brace. Only the call's false
+// result reaches bb15. bb16 is the failed comparison, not
+// the test with the same spelling in the else branch.
+fn check_result_condition(edge: &str, row: &str, prefix: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(
+        dir.path(),
+        "fall",
+        r#"fn run(v: &[String]) {
+    let Some(x) = v.first() else { return };
+    if let Some(y) = v.first() && v.len() > 1 {
+        if x.is_empty() { return; }
+        println!("{}", y);
+    } else {
+        if v.len() > 1 { println!("{}", x); }
+    }
+}
+fn main() {}
+"#,
+        true,
+    );
+    let mut found = data["records"].as_array().unwrap().iter().filter(|r| {
+        r["witness"] == row && r["fact"]["kind"] == "StorageEnd"
+            && r["fact"]["place"]["id"]["local"] == 10
+    });
+    let end = found.next().unwrap();
+    assert!(found.next().is_none());
+    assert_eq!(end["mark"], "y@L6:dot:ref_go_out_of_scope");
+    assert_eq!(end["arm"], edge);
+    assert_eq!(end["explain"], format!("{prefix}y goes out of scope."));
+    assert_eq!(end["brief"], format!("{prefix}y leaves scope."));
+}
+
+#[test]
+fn result_condition_fallthrough_call() {
+    check_result_condition("bb10[0] -> bb12[0]", "Point(At(bb15[7]))",
+        "When x.is_empty() returns false, ");
+}
+
+#[test]
+fn result_condition_repeated_comparison() {
+    check_result_condition("bb8[2] -> bb16[0]", "Point(At(bb16[1]))",
+        "When (v.len() > 1) on L3 evaluates to false, ");
+}
+
+#[test]
+fn result_condition_later_test_in_chain() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "edition2024/if_let_chain_else_write_through");
+    // _5 is bound on the first Some. Either the None leg of
+    // bb4 or the false leg of bb6 takes it to bb10.
+    let cases = [
+        ("Point(At(bb8[5]))", "When matching Some and matching Some and n > 0, "),
+        ("Point(At(bb10[1]))", "When the first Some matches but a later test fails, "),
+    ];
+    for (point, heading) in cases {
+        let r = rows.iter().find(|r| r["body"] == 4 && r["witness"] == point
+            && r["fact"]["kind"] == "StorageEnd" && r["fact"]["place"]["id"]["local"] == 5).unwrap();
+        assert_eq!(r["mark"], "n@b4_p1@L20:dot:owner_go_out_of_scope");
+        assert_eq!(r["explain"], format!("{heading}n goes out of scope."));
+        assert_eq!(r["brief"], format!("{heading}n leaves scope."));
+    }
+}
+
+fn pass_words<'a>(data: &'a Value, target: &str, kind: &str, at: &str, heading: &str) -> &'a Value {
+    let rows = data["records"].as_array().unwrap();
+    let proof = rows.iter().find(|r| {
+        r["mark"].as_str().is_some_and(|name| name.starts_with(target))
+            && r["fact"]["kind"] == kind && r["witness"] == at
+    }).unwrap_or_else(|| panic!("missing {kind} on {target} at {at}"));
+    for style in ["explain", "brief"] {
+        assert!(proof[style].as_str().unwrap().starts_with(heading), "{target} {style} {proof}");
+    }
+    proof
+}
+
+fn pass_example(name: &str, source: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_source(dir.path(), name, source, true);
+    for item in data["unproved"].as_array().unwrap() {
+        assert!(!item["reason"].as_str().is_some_and(|r| r.starts_with("recheck:")), "{item}");
+    }
+    data
+}
+
+#[test]
+fn pass_detail_iterator_loan_with_a_long_condition() {
+    // bb23 borrows _29 in _28, then next moves _28. The return edge
+    // ends that borrow before unwrap moves _27 and stores in m (_26).
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, data) = render_source(dir.path(), "conditional_iterator", r#"fn take(v: Vec<String>, s: &String) {
+    for _ in 0..2 {
+        if let Some(x) = v.first() && s.is_empty() {
+            let mut v2 = vec![String::from("rust"), String::from("ab")];
+            let m = v2.iter_mut().next().unwrap();
+        }
+    }
+}"#, true);
+    let id = "unwrap>m@L5:arrow:move";
+    let words = "On each pass where matching Some and s.is_empty() is true, next borrows IterMut mutably until returning. Move next’s result into unwrap for m’s mutable reference.";
+    let proof = pass_words(&data, id, "Result", "Edge(bb24[1], bb25[0])", words);
+    for style in ["explain", "brief"] {
+        assert_eq!(proof[style], words);
+    }
+    let doc = Document::parse(&svg).unwrap();
+    let arrow = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap();
+    for attr in [replay::TEXT, replay::BRIEF] {
+        assert_eq!(arrow.attribute(attr), Some(words));
+    }
+}
+
+#[test]
+fn selected_arm_integer_path_after_the_match() {
+    // bb2 -> bb4 takes the zero leg. Both the formatting borrow
+    // bb6[7] and StorageDead(_1) in bb10 are past the match on L13.
+    check("diverging_call_arm", &[
+        ("s@L14:call:pass_by_static_reference",
+         "When 0 matches, println! borrows s immutably for formatting.",
+         "When 0 matches, println! borrows s immutably."),
+        ("n@L15:dot:owner_go_out_of_scope",
+         "When 0 matches, n goes out of scope.",
+         "When 0 matches, n leaves scope."),
+    ], &["In the 0 arm, println! borrows s", "In the 0 arm, n goes out of scope."]);
+}
+
+#[test]
+fn selected_arm_empty_variant_followed_by_a_call() {
+    // Only the None edge reaches bb4[3]. The written arm is empty.
+    check("exit_arm_local_return", &[
+        ("t@L13:call:pass_by_static_reference",
+         "When Rust matches None, len borrows t immutably.",
+         "When Rust matches None, immutable borrow of t for len."),
+        ("t@L14:dot:owner_go_out_of_scope",
+         "When Rust matches None, t goes out of scope. Its resource is dropped.",
+         "When Rust matches None, t goes out of scope. Resource dropped."),
+    ], &["In the None arm, len borrows t", "In the None arm, t goes out of scope."]);
+}
+
+#[test]
+fn selected_arm_failed_if_let_cleanup_on_the_then_brace() {
+    // _4's discriminant chooses bb7 and then bb8. Temporary _6 is
+    // destroyed at the boundary, before the else body starts running.
+    check("if_let_scrutinee_move", &[
+        ("(temporary)@L10:dot:temporary_drop",
+         "When Rust matches None, Rust drops this temporary here.",
+         "When Rust matches None, this temporary dropped."),
+    ], &["In the None arm, Rust drops this temporary here."]);
+}
+
+#[test]
+fn pass_path_current_values() {
+    // bb5 and bb7 compare copies of _1 before bb11 increments it.
+    // On the two other paths we instead reach the drop in bb17.
+    let data = pass_example("two_exits", r#"fn main() {
+    let mut i = 0;
+    let owner = String::from("o");
+    while i < 10 {
+        let t = String::from("t");
+        if i == 2 { break; }
+        if i == 4 { drop(owner); break; }
+        i += 1;
+        println!("{}", t);
+    }
+}"#);
+    let prefix = "On each pass where i starts at neither 2 nor 4, ";
+    let store = pass_words(&data, "i@L8:dot:", "Store", "Point(At(bb11[0]))", prefix);
+    assert_eq!(store["arm"], "bb7[9] -> bb9[0]");
+    assert_eq!(store["cue"]["All"].as_array().unwrap().len(), 3);
+    pass_words(&data, "t@L9:call:", "Borrow", "Point(At(bb11[6]))", prefix);
+    pass_words(&data, "t@L9:dot:", "End", "Edge(bb13[4], bb14[0])", prefix);
+    check_loop_drop(&data, "t@L10:dot:", "bb14[7]", "t", prefix);
+
+    // Moving the increment between the tests makes the same claim false.
+    let changed = pass_example("two_values", r#"fn main() {
+    let mut i = 0;
+    let owner = String::from("o");
+    while i < 10 {
+        let t = String::from("t");
+        if i == 2 { break; }
+        i += 1;
+        if i == 4 { drop(owner); break; }
+        i += 1;
+        println!("{}", t);
+    }
+}"#);
+    for style in ["explain", "brief"] {
+        assert!(!changed["records"].as_array().unwrap().iter().any(|r|
+            r[style].as_str().unwrap().contains("starts at neither")));
+    }
+}
+
+#[test]
+fn pass_path_after_join() {
+    // Both bb15 and bb16 enter bb17. The replacement runs even if
+    // the first assignment within the loop does not.
+    let data = pass_example("assign_on_each_pass", r#"fn main() {
+    let mut s = String::from("a");
+    for i in 0..3 {
+        if i == 1 {
+            drop(s);
+            s = String::from("b");
+        }
+        s = String::from("c");
+    }
+    println!("{}", s);
+}"#);
+    let handoff = pass_words(&data, "s@L8:dot:", "Handoff", "Point(At(bb19[0]))", "On each pass, ");
+    assert_eq!(handoff["explain"], "On each pass, s receives the result of String::from.");
+    assert_eq!(handoff["cue"]["Frontier"]["edges"], json!([["bb5[3]", "bb8[0]"]]));
+}
+
+#[test]
+fn pass_path_skip_before_join() {
+    // bb8 compares n with 2. Its true leg continues immediately.
+    // Only the other edge reaches both sides of the second if.
+    let data = pass_example("skip_one_pass", r#"fn main() {
+    let mut s = String::from("a");
+    for n in 0..4 {
+        if n == 2 { continue; }
+        if n == 1 {
+            drop(s);
+            s = String::from("b");
+        }
+        s = String::from("c");
+    }
+    println!("{s}");
+}"#);
+    let handoff = pass_words(&data, "s@L9:dot:", "Handoff", "Point(At(bb21[0]))",
+        "On each pass where (n == 2) is false, ");
+    assert_eq!(handoff["cue"]["Frontier"]["edges"], json!([["bb8[7]", "bb11[0]"]]));
+}
+
+#[test]
+fn pass_path_macro_in_fallback_arm() {
+    // The switch on _13 has values 3 and 6. Its otherwise successor
+    // alone evaluates the formatting arguments and their borrow.
+    let data = pass_example("format_in_match", r#"fn main() {
+    let mut out = Vec::new();
+    for n in 0..8 {
+        let s = n.to_string();
+        match n {
+            3 => out.push(s),
+            6 => break,
+            _ => println!("{}", s),
+        }
+    }
+    println!("{}", out.len());
+}"#);
+    let label = "In the _ arm, ";
+    let borrow = pass_words(&data, "s@L8:call:", "Borrow", "Point(At(bb11[4]))", label);
+    assert_eq!(borrow["arm"], "bb10[3] -> bb11[0]");
+    pass_words(&data, "s@L8:dot:", "End", "Edge(bb18[4], bb19[0])", label);
+    assert!(data["records"].as_array().unwrap().iter().any(|r| r["mark"]=="s@L6:dot:move"
+        && r["explain"].as_str().unwrap().starts_with("On each pass where n == 3, ")));
+}
+
+#[test]
+fn pass_path_while_let_with_continue() {
+    // bb13 -> bb22 and bb15 -> bb21 lead to bb26. Only bb16
+    // moves _12 to _21. Its StorageDead is at bb31, on continue.
+    let data = pass_example("keep_first", r#"fn main() {
+    let mut v = vec![String::from("a"), String::from("b")];
+    let mut kept = None;
+    while let Some(s) = v.pop() {
+        if s.len() == 1 && kept.is_none() {
+            kept = Some(s);
+            continue;
+        }
+        println!("{}", s);
+    }
+    println!("{:?}", kept);
+}"#);
+    let yes = "When matching Some and s.len() == 1 and kept.is_none(), ";
+    pass_words(&data, "s@L6:dot:", "Consumed", "Point(At(bb16[3]))", yes);
+    pass_words(&data, "kept@L6:dot:", "Drop", "Point(At(bb17[1]))", yes);
+    check_jump_end(&data, "s", 7, "bb31[0]", yes);
+    check_loop_drop(&data, "s@L10:dot:", "bb26[7]", "s",
+        "When (s.len() == 1) is false or kept.is_none() returns false, ");
+}
+
+#[test]
+fn pass_path_for_with_continue() {
+    // In the for desugaring the drain item's two separate ends
+    // go through bb34 (already moved) or bb30 (still initialized).
+    let data = pass_example("keep_from_drain", r#"fn main() {
+    let mut v = vec![String::from("a"), String::from("b")];
+    let mut saved = None;
+    for s in v.drain(..) {
+        if s.len() == 1 && saved.is_none() {
+            saved = Some(s);
+            continue;
+        }
+        println!("{}", s);
+    }
+    println!("{saved:?}");
+}"#);
+    let yes = "On each pass where s.len() == 1 and saved.is_none() is true, ";
+    pass_words(&data, "s@L6:dot:", "Consumed", "Point(At(bb20[3]))", yes);
+    check_jump_end(&data, "s", 7, "bb34[0]", yes);
+    check_loop_drop(&data, "s@L10:dot:", "bb30[7]", "s",
+        "When (s.len() == 1) is false or saved.is_none() returns false, ");
+}
+
+#[test]
+fn pass_path_else_continues() {
+    // When keep is true the call in bb6 never runs. When false,
+    // bb7 selects the continue on the zero edge into bb13.
+    let data = pass_example("or_condition", r#"fn take(v: &mut Vec<String>, keep: bool) {
+    while let Some(s) = v.pop() {
+        if keep || s.is_empty() {
+            println!("{}", s);
+        } else {
+            drop(s);
+            continue;
+        }
+        println!("{}", s.len());
+    }
+}
+fn main() {}"#);
+    check_jump_end(&data, "s", 7, "bb23[0]", "When Some matches but keep and s.is_empty() are false, ");
+    check_loop_drop(&data, "s@L10:dot:", "bb18[8]", "s",
+        "When keep is true or s.is_empty() returns true, ");
+}
+
+#[test]
+fn pass_path_later_iterator() {
+    // bb26 reads the third Option. Its call is on physical line 10,
+    // shown as line 9. Distinguish the item's lifetime from the array.
+    let data = pass_example("third_iterator", r#"const OMIT: usize = 1; // rustviz: hide
+fn main() {
+    let a = [1, 2];
+    for first in &a {
+        println!("{first}");
+    }
+    for second in &a {
+        println!("{second}");
+    }
+    for last in &a {
+        println!("{last}");
+    }
+}"#);
+    let yes = "When the loop on L9 gets an item, ";
+    pass_words(&data, "last@L9:dot:", "Store", "Point(At(bb29[1]))", yes);
+    check_jump_end(&data, "last", 11, "bb33[7]", yes);
+    check_jump_end(&data, "a", 12, "bb30[6]", "When the loop on L9 runs out of items, ");
+    let same = pass_example("same_row", r#"fn main() {
+    let a = [1, 2];
+    for first in &a { println!("{first}"); }
+    for second in &a { println!("{second}"); } for last in &a { println!("{last}"); }
+}"#);
+    for r in same["records"].as_array().unwrap() {
+        for s in ["explain", "brief"] {
+            assert!(!r[s].as_str().unwrap().contains("the loop on L4"));
+        }
+    }
+}
+
+#[test]
+fn pass_path_later_test_keeps_joint_end() {
+    // The same reference ends on both legs of is_empty. Naming
+    // just the shorter heading had split the common end in two.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, rows) = render(dir.path(), "edition2024/let_chain_use_before_end_1424");
+    for (name, row, a, b) in [("_y4", 33, "bb13[2]", "bb14[1]"), ("_y5", 44, "bb18[5]", "bb19[1]")] {
+        let prefix = format!("{name}@L{row}:dot:");
+        let ends = rows.iter().filter(|r| r["mark"].as_str().unwrap().starts_with(&prefix)
+            && r["fact"]["kind"]=="StorageEnd").collect::<Vec<_>>();
+        assert_eq!(ends.len(),1);
+        assert_eq!(ends[0]["witness"],format!("Union([Point(At({a})), Point(At({b}))])"));
+        assert_eq!(ends[0]["explain"],format!("{name} goes out of scope."));
+        assert_eq!(ends[0]["brief"],format!("{name} leaves scope."));
+    }
+}
+
+#[test]
+fn selected_arm_call_beyond_match() {
+    // mixed takes or returns m on 0 and 1. Only bb9 -> bb10
+    // reaches bb17, but the format argument is outside all arms.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "join_after_early_exit", false);
+    let prefix = "When the _ arm runs, ";
+    let borrow = pass_words(&data, "m@L54:call:", "Borrow", "Point(At(bb17[8]))", prefix);
+    assert_eq!(borrow["arm"], "bb9[3] -> bb10[0]");
+    assert_eq!(borrow["explain"], "When the _ arm runs, println! borrows m immutably for formatting.");
+    assert_eq!(borrow["brief"], "When the _ arm runs, println! borrows m immutably.");
+    pass_words(&data, "m@L54:dot:", "End", "Edge(bb19[4], bb20[0])", prefix);
+    check_loop_drop(&data, "m@L55:dot:", "bb20[7]", "m", prefix);
+}
+
+#[test]
+fn selected_arm_move_beyond_match() {
+    // The otherwise edge reaches the following expression on L15.
+    // The move _18 = move _6 is not part of the wildcard body.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, data) = render_with_census(dir.path(), "collection_drop_holds_exit", false);
+    let item = pass_words(&data, "o>map_or@L15:arrow:", "Move", "Point(At(bb15[3]))", "When the _ arm runs, ");
+    assert_eq!(item["arm"], "bb8[4] -> bb9[0]");
+    for style in ["explain","brief"] {
+        assert_eq!(item[style], "When the _ arm runs, move from o to map_or.");
+    }
+}
+
+fn saved_receiver_case(file: &str, row: usize, block: usize, loan: u64) {
+    // bb14 in #1621 and bb6 in nrfix2. reborrow q in [7], replace
+    // it in [13], borrow through the new q in [17] and use len in
+    // [18]. The normal successor receives the old saved receiver.
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, data) = render_with_census(dir.path(), file, true);
+    let mark = format!("q@L{row}:dot:");
+    let previous = format!("Point(At(bb{block}[7]))");
+    let reserve = pass_words(&data, &mark, "Reserve", &previous, "");
+    assert_eq!(reserve["fact"]["loan"]["index"], loan);
+    let long = "Rust reborrows a mutably for push before q changes. q.len() then borrows b immutably through q.";
+    let short = "push uses a mutable reborrow of a. After q changes, q.len() borrows b immutably.";
+    assert_eq!(reserve["explain"], long);
+    assert_eq!(reserve["brief"], short);
+    let old = pass_words(&data, &mark, "DirectLimit", &previous, "");
+    assert_eq!(old["explain"], "The reborrow for push is the last direct use of the old reference in q.");
+    assert_eq!(old["brief"], "Last direct use of the old reference in q for push.");
+    let new = pass_words(&data, &mark, "LastUse", &format!("Point(At(bb{block}[17]))"), "");
+    assert_eq!(new["explain"], "q.len() is the last direct use of the new reference in q.");
+    assert_eq!(new["brief"], "Last direct use of the new reference in q by q.len().");
+    let call = pass_words(&data, &mark, "Activate", &format!("Point(At(bb{}[1]))",block+1), "");
+    assert_eq!(call["fact"]["loan"]["index"], loan);
+    assert_eq!(call["fact"]["site"], "Saved");
+    assert!(Document::parse(&svg).unwrap().descendants().any(|n|
+        n.attribute("data-rv-id")==reserve["mark"].as_str()
+        && n.attribute(replay::TEXT).is_some_and(|s|s.contains(long))
+        && n.attribute(replay::BRIEF).is_some_and(|s|s.contains(short))));
+    assert!(!svg.contains("q.len() can read *q because"));
+    assert!(!svg.contains("q.len() reads *q before push"));
+}
+
+#[test]
+fn saved_receiver_order_old_and_new() {
+    saved_receiver_case("known_bugs/1621_two_phase_reborrow", 22, 14, 8);
+}
+
+#[test]
+fn saved_receiver_order_repoint() {
+    saved_receiver_case("nrfix2_twophase_repoint", 19, 6, 1);
+}
+
+#[test]
+fn saved_receiver_order_unknown_owners() {
+    // bb0[5] stores the reborrow in _6. bb0[9] changes p. len uses
+    // the new reference in bb0[13]. bb1[1] moves _6 into push.
+    let dir = tempfile::tempdir().unwrap();
+    let src = include_str!("../../scripts/attachment-tests/proof_inputs.rs");
+    let (svg, data) = render_source(dir.path(), "proof_inputs", src, true);
+    let r = pass_words(&data, "p@L30:dot:", "Reserve", "Point(At(bb0[5]))", "");
+    assert_eq!(r["explain"], "Rust reborrows through p mutably for push before p changes. p.len() borrows immutably through the new p.");
+    assert_eq!(r["brief"], "Mutable reborrow for push before p changes. p.len() borrows immutably through the new p.");
+    let last = pass_words(&data, "p@L30:dot:", "DirectLimit", "Point(At(bb0[5]))", "");
+    assert_eq!(last["explain"], "The reborrow for push is the last direct use of the old reference in p.");
+    assert_eq!(last["brief"], "Last direct use of the old reference in p for push.");
+    // p is used again in let s = &p. No final direct read by len.
+    assert!(!svg.contains("p.len() is the last direct use"));
+    assert!(!svg.contains("p.len() can read *p because"));
+}
+
+fn checked_branch_borrow(file: &str, prefix: &str, at: &str, long: &str, short: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, data) = render_with_census(dir.path(), file, true);
+    let a = pass_words(&data, prefix, "Access", at, "");
+    assert!(a["fact"]["access"]["CheckedLoan"].is_object());
+    assert_eq!(a["explain"], long);
+    assert_eq!(a["brief"], short);
+    let doc = Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|n| n.attribute("data-rv-id")==a["mark"].as_str()
+        && n.attribute(replay::TEXT)==Some(long)
+        && n.attribute(replay::BRIEF)==Some(short)));
+}
+
+#[test]
+fn branch_borrow_subject_assignment() {
+    // bb11[4] borrows s, [5] reborrows, [6] puts the result in r.
+    checked_branch_borrow("fubatch4_cond_assign_ref_loop_slant", "s@L10:branch_line:", "Point(At(bb11[4]))",
+        "When the assignment to r on L10 borrows s immutably, you can’t move it, change it or borrow it mutably until that borrow ends.",
+        "During the immutable borrow of s for r on L10, you can’t move it, change it or borrow it mutably.");
+}
+
+#[test]
+fn branch_borrow_subject_mutable_assignment() {
+    checked_branch_borrow("edition2024/chain_assigns_mut_ref_603", "s@L6:branch_line:", "Point(At(bb4[5]))",
+        "When the assignment to r on L6 borrows s mutably, you can’t use it directly until that borrow ends.",
+        "During the mutable borrow of s for r on L6, you can’t use it directly.");
+}
+
+#[test]
+fn branch_borrow_subject_does_not_impute_an_assignment_to_a_call() {
+    checked_branch_borrow("edition2024/chain_assigns_call_ref_1068", "v@b4_p1@L10:branch_line:", "Point(At(bb8[7]))",
+        "When Rust borrows v immutably on L10, you can’t move it, change it or borrow it mutably until that borrow ends.",
+        "During the immutable borrow of v on L10, you can’t move it, change it or borrow it mutably.");
+}
+
+// The MIR guard borrow can share a source row and lender with two
+// different drops of the loan. Only one pattern issues the reference.
+fn guard_restriction(
+    fixture:&str, inline:Option<&str>, id:&str, lane:&str,
+    issue:&str, input:&str, binding:&str,
+) {
+    let dir=tempfile::tempdir().unwrap();
+    for census in [false,true] {
+        let (svg,side)=match inline {
+            Some(src)=>render_source(dir.path(),fixture,src,census),
+            None=>render_with_census(dir.path(),fixture,census),
+        };
+        let guard=side["records"].as_array().unwrap().iter().find(|p|{
+            p["fact"]["usage"]["Guard"]["binding"]==binding &&
+                p["fact"]["loan"]["issue"]==issue && p["mark"].as_str().unwrap().starts_with(id)
+        }).unwrap_or_else(||panic!("{fixture} missing {binding} on {id}"));
+        assert_eq!(guard["witness"],format!("Point(At({issue}))"));
+        let doc=Document::parse(&svg).unwrap();
+        for (attr,subject) in [
+            (replay::TEXT,format!("guard’s immutable borrow of {input} for {binding} prevents reassignment.")),
+            (replay::BRIEF,format!("guard borrows {input} immutably for {binding}, preventing reassignment.")),
+        ] {
+            let mut nodes=doc.descendants().filter(|n|
+                n.attribute("data-rv-id").is_some_and(|mark|mark.starts_with(id)) &&
+                n.attribute(attr).is_some_and(|words|words.contains(&subject)));
+            let dot=nodes.next().unwrap_or_else(||panic!("{fixture} missing {subject}"));
+            assert!(nodes.next().is_none(),"{fixture} repeats {subject}");
+            assert_eq!(dot.attribute("data-rv-mark").and_then(|key|key.split(';')
+                .find_map(|field|field.strip_prefix("g="))),Some(lane),"{fixture} {attr}");
+            let words=dot.attribute(attr).unwrap();
+            let end=words.find(&format!("immutable borrow of {input} ends")).unwrap_or_else(||panic!("{words}"));
+            assert!(words.find(&subject).unwrap()<end,"{words}");
+        }
+    }
+}
+
+#[test]
+fn guard_attempt_shadowed_name() {
+    guard_restriction("shadow_match_arm",None,"opt@L9:dot:","13.0","bb6[1]","the Some part of opt","n");
+}
+
+#[test]
+fn guard_attempt_borrow_in_test() {
+    guard_restriction("match_guard_borrow",None,"opt@L6:dot:","18.0","bb7[1]","the Some part of opt","n");
+}
+
+#[test]
+fn guard_attempt_let_chain_borrows() {
+    // The first arm takes 0. bb9 chooses bb10 for every other
+    // value. Only this second arm calls last and then check.
+    let dir=tempfile::tempdir().unwrap();
+    let (svg,side)=render_with_census(dir.path(),"match_guard_let_chain",true);
+    let doc=Document::parse(&svg).unwrap();
+    for id in ["s@b4_p1@L7:dot:","words@L7:dot:"] {
+        let x=doc.descendants().find(|n|n.attribute("data-rv-id").is_some_and(|s|s.starts_with(id))).unwrap();
+        let key=x.attribute("data-rv-mark").unwrap();
+        assert!(key.split(';').any(|part|part=="g=44.1"),"{id} {key}");
+    }
+    let rows=side["records"].as_array().unwrap();
+    assert!(rows.iter().any(|q|q["fact"]["loan"]["issue"]=="bb20[5]" &&
+        q["witness"]=="Edge(bb20[7], bb21[0])" && q["mark"].as_str().unwrap().starts_with("s@b4_p1@L7:dot:")));
+}
+
+#[test]
+fn guard_attempt_second_pattern_after_literal_test() {
+    // bb18 selects bb19 (then bb22) only for a nonzero second
+    // field. The literal pattern on arm zero never borrows for x.
+    let dir=tempfile::tempdir().unwrap();
+    let (svg,side)=render_with_census(dir.path(),"box_payload_whole_move_898",true);
+    let doc=Document::parse(&svg).unwrap();
+    let mut dots=doc.descendants().filter(|n|n.attribute("data-rv-id")
+        .is_some_and(|s|s.starts_with("b2@L19:dot:")));
+    let dot=dots.next().unwrap();
+    assert!(dots.next().is_none());
+    let key=dot.attribute("data-rv-mark").unwrap();
+    assert!(key.split(';').any(|part|part=="g=127.1"),"{key}");
+    for attr in [replay::TEXT,replay::BRIEF] {
+        let text=dot.attribute(attr).unwrap();
+        assert!(text.contains("for x") && text.contains("on both paths."),"{text}");
+    }
+    let rows=side["records"].as_array().unwrap();
+    for cut in ["Point(At(bb22[1]))","Edge(bb28[4], bb28[5])","Edge(bb22[8], bb29[0])"] {
+        assert!(rows.iter().any(|q|q["witness"]==cut && q["fact"]["loan"]["issue"]=="bb22[1]" &&
+            q["mark"]==dot.attribute("data-rv-id").unwrap()),"{cut}");
+    }
+}
+
+#[test]
+fn guard_attempt_variant_field() {
+    guard_restriction("guard_field",Some(r#"
+struct LeafTag(i32);
+impl Drop for LeafTag {
+    fn drop(&mut self) {}
+}
+
+enum BTree {
+    Split { tag: LeafTag, left: Box<BTree>, right: Box<BTree> },
+    Leaf(i32),
+}
+
+fn take_branch(tree: BTree, go_left: bool) -> Box<BTree> {
+    match tree {
+        BTree::Split { left, .. } if go_left => left,
+        BTree::Split { right, .. } => right,
+        BTree::Leaf(v) => Box::new(BTree::Leaf(v)),
+    }
+}
+"#),
+        "tree@L14:dot:","6.0","bb6[1]","left in the Split variant of tree","left");
+}
+
+#[test]
+fn guard_attempt_closure() {
+    guard_restriction("closure_in_guard",Some(r#"
+fn check_match(opt: Option<String>) -> String {
+    match opt {
+        Some(s) if (|| s.starts_with('a'))() => s,
+        Some(s) => s,
+        None => String::new(),
+    }
+}
+"#),
+        "opt@L4:dot:","4.0","bb6[1]","the String in opt","s");
+}
+
+#[test]
+fn guard_attempt_second_binding() {
+    guard_restriction("guard_in_loop",Some(r#"
+enum Chain {
+    Link(String, Box<Chain>),
+    End,
+}
+
+fn count_nonempty(mut cur: Chain) -> usize {
+    let mut n = 0;
+    loop {
+        match cur {
+            Chain::Link(s, rest) if s.is_empty() => {
+                cur = *rest;
+                continue;
+            }
+            Chain::Link(_s, rest) => {
+                n += 1;
+                cur = *rest;
+            }
+            Chain::End => break,
+        }
+    }
+    n
+}
+"#),
+        "cur@L11:dot:","10.0","bb8[3]","the second field of Link(…) in cur","rest");
+}
+
+#[test]
+fn guard_attempt_precedes_its_releases() {
+    guard_restriction("p4_arm_identity",None,"v@b5_p0@L8:dot:","","bb3[1]","the String in v","s");
+}
+
+#[test]
+fn guard_attempt_two_calls_in_source_order() {
+    // MIR bb6[9] calls push and resumes at bb7. Only then is the
+    // borrow at bb7[5] issued for len. bb7[6] returns to bb8.
+    let dir=tempfile::tempdir().unwrap();
+    let (svg,rows)=render(dir.path(),"match_guard_lends_mut_248");
+    for (role,issue,end) in [
+        ("dot","bb6[6]","Edge(bb6[9], bb7[0])"),
+        ("call","bb7[5]","Edge(bb7[6], bb8[0])"),
+    ] {
+        let id=format!("v@L5:{role}:");
+        let release=rows.iter().find(|r|r["fact"]["kind"]=="End" &&
+            r["fact"]["loan"]["issue"]==issue && r["witness"]==end).unwrap();
+        assert!(release["mark"].as_str().unwrap().starts_with(&id),"{id} {release}");
+        let doc=Document::parse(&svg).unwrap();
+        let node=doc.descendants().find(|n|n.attribute("data-rv-id")
+            .is_some_and(|mark|mark.starts_with(&id))).unwrap();
+        for key in [replay::TEXT,replay::BRIEF] {
+            let w=node.attribute(key).unwrap();
+            let call=if role=="dot" {"push"} else {"len"};
+            assert!(w.find(call).unwrap()<w.find(" ends ").unwrap(),"{id} {w}");
+        }
+    }
+}
+
+// Check the raw strings in SVG order at a shared pixel. Also require
+// each sentence to have the stated MIR witness. The browser tests
+// separately compare what a pointer actually gets in both styles.
+fn receiver_sequence(
+    name: &str,
+    source: Option<&str>,
+    stem: &str,
+    expected: &[(&str, &str, &str)],
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, proofs) = if let Some(src) = source {
+        render_source(dir.path(), name, src, true)
+    } else {
+        render_with_census(dir.path(), name, true)
+    };
+    let doc = Document::parse(&svg).unwrap();
+    let rows = proofs["records"].as_array().unwrap();
+    let mut position = None;
+    let mut centre = None;
+    for &(role, kind, at) in expected {
+        let key = format!("{stem}:{role}:");
+        let mut found = rows.iter().filter(|r| {
+            r["fact"]["kind"] == kind
+                && r["witness"] == at
+                && r["mark"].as_str().is_some_and(|v| v.starts_with(&key))
+        });
+        let r = found
+            .next()
+            .unwrap_or_else(|| panic!("missing {kind} at {at} on {key}"));
+        assert!(found.next().is_none(), "{key} {kind} {at}");
+        let id = r["mark"].as_str().unwrap();
+        let node = doc
+            .descendants()
+            .find(|n| n.attribute("data-rv-id") == Some(id))
+            .unwrap();
+        let (x, y) = if role == "dot" {
+            ("cx", "cy")
+        } else {
+            ("x", "y")
+        };
+        let on = (
+            node.attribute("data-hash").unwrap(),
+            node.attribute(x).unwrap(),
+            node.attribute(y).unwrap(),
+        );
+        assert_eq!(centre.get_or_insert(on), &on);
+        let mut offsets = [0; 2];
+        for (i, (attr, style)) in [(replay::TEXT, "explain"), (replay::BRIEF, "brief")]
+            .iter()
+            .enumerate()
+        {
+            let text = node.attribute(*attr).unwrap();
+            // The XML attribute contains HTML-escaped hover text.
+            let sentence = r[*style]
+                .as_str()
+                .unwrap()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            assert!(!sentence.is_empty());
+            offsets[i] = text
+                .find(sentence.as_str())
+                .unwrap_or_else(|| panic!("{id} missing {sentence} in {text}"));
+        }
+        if let Some((prev, earlier)) = position {
+            assert!(
+                (prev == "dot" && role == "call")
+                    || (prev == role && offsets.into_iter().zip(earlier).all(|(a, b)| a > b)),
+                "{id} {kind} {at}"
+            );
+        }
+        position = Some((role, offsets));
+    }
+}
+
+#[test]
+fn receiver_interval_push_len() {
+    // bb3[7] borrows for len between the reservation and the push in bb4.
+    receiver_sequence(
+        "crfix2_twophase_push_len",
+        None,
+        "v@L12",
+        &[
+            ("dot", "Reserve", "Point(At(bb3[4]))"),
+            ("dot", "Borrow", "Point(At(bb3[7]))"),
+            ("dot", "End", "Edge(bb3[8], bb4[0])"),
+            ("dot", "Relay", "Edge(bb3[8], bb4[0])"),
+            ("call", "Activate", "Edge(bb4[1], bb5[0])"),
+            ("call", "End", "Edge(bb4[1], bb5[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_indexed_value() {
+    // Index::index returns to bb6. Clone::clone returns to bb7 before push.
+    receiver_sequence(
+        "crfix2_twophase_index",
+        None,
+        "v@L5",
+        &[
+            ("dot", "Reserve", "Point(At(bb5[4]))"),
+            ("dot", "Borrow", "Point(At(bb5[9]))"),
+            ("dot", "Relay", "Edge(bb5[10], bb6[0])"),
+            ("dot", "End", "Edge(bb6[2], bb7[0])"),
+            ("dot", "Relay", "Edge(bb6[2], bb7[0])"),
+            ("call", "Activate", "Edge(bb7[1], bb8[0])"),
+            ("call", "End", "Edge(bb7[1], bb8[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_shadowed_receiver() {
+    // The None arm calls len on the second label before push_str.
+    receiver_sequence(
+        "nfix1_neon_p11_shadow_mut",
+        None,
+        "label₂@L13",
+        &[
+            ("dot", "Reserve", "Point(At(bb4[5]))"),
+            ("dot", "Borrow", "Point(At(bb4[14]))"),
+            ("dot", "End", "Edge(bb4[15], bb8[0])"),
+            ("call", "Activate", "Edge(bb10[2], bb11[0])"),
+            ("call", "End", "Edge(bb10[2], bb11[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_saved_field() {
+    // The field is overwritten before the shared reborrow in bb30[23].
+    receiver_sequence(
+        "nrfix2_twophase_repoint",
+        None,
+        "h.r@L29",
+        &[
+            ("dot", "Reserve", "Point(At(bb30[13]))"),
+            ("dot", "Store", "Point(At(bb30[19]))"),
+            ("dot", "Handoff", "Point(At(bb30[19]))"),
+            ("dot", "End", "Edge(bb30[19], bb30[20])"),
+            ("dot", "Borrow", "Point(At(bb30[23]))"),
+            ("dot", "End", "Edge(bb30[24], bb31[0])"),
+            ("call", "Activate", "Point(At(bb31[1]))"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_saved_limit() {
+    // The old q is last used at reservation, the new one at the len reborrow.
+    receiver_sequence(
+        "nrfix2_twophase_repoint",
+        None,
+        "q@L19",
+        &[
+            ("dot", "Reserve", "Point(At(bb6[7]))"),
+            ("dot", "DirectLimit", "Point(At(bb6[7]))"),
+            ("dot", "Store", "Point(At(bb6[13]))"),
+            ("dot", "Handoff", "Point(At(bb6[13]))"),
+            ("dot", "End", "Edge(bb6[13], bb6[14])"),
+            ("dot", "Borrow", "Point(At(bb6[17]))"),
+            ("dot", "LastUse", "Point(At(bb6[17]))"),
+            ("dot", "End", "Edge(bb6[18], bb7[0])"),
+            ("dot", "Activate", "Point(At(bb7[1]))"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_returned_reborrow() {
+    // get_mut returns to bb6, then push_str uses the returned reference.
+    receiver_sequence(
+        "nfix1_neon_p03_callee_name",
+        None,
+        "e@b5_p0@L14",
+        &[
+            ("dot", "Reserve", "Point(At(bb5[6]))"),
+            ("dot", "Activate", "Point(At(bb5[7]))"),
+            ("call", "Relay", "Edge(bb5[7], bb6[0])"),
+            ("call", "End", "Edge(bb6[6], bb7[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_prior_let() {
+    // The first test has two releases. Only its success leg reaches bb6.
+    receiver_sequence(
+        "rv3_issues/1597_letchain_call_read_order",
+        None,
+        "o@L3",
+        &[
+            ("dot", "Borrow", "Point(At(bb2[3]))"),
+            ("dot", "End", "Edge(bb2[6], bb10[0])"),
+            ("dot", "End", "Edge(bb4[6], bb5[0])"),
+            ("dot", "Reserve", "Point(At(bb6[4]))"),
+            ("dot", "Activate", "Point(At(bb6[5]))"),
+            ("call", "Relay", "Edge(bb6[5], bb7[0])"),
+            ("call", "End", "Edge(bb8[1], bb8[2])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_closure_input() {
+    // Rust packs the reborrow into a tuple for the FnMut invocation.
+    receiver_sequence(
+        "closure_call_mutref_var",
+        None,
+        "ru@L9",
+        &[
+            ("dot", "Reserve", "Point(At(bb1[12]))"),
+            ("dot", "Handoff", "Point(At(bb1[12]))"),
+            ("dot", "Activate", "Point(At(bb1[13]))"),
+            ("dot", "End", "Edge(bb1[14], bb2[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_late_release() {
+    // as_mut returns to bb12, then unwrap consumes its result.
+    receiver_sequence(
+        "dead_loan_note_row_1443",
+        None,
+        "o7@L17",
+        &[
+            ("dot", "Reserve", "Point(At(bb11[4]))"),
+            ("dot", "Activate", "Point(At(bb11[5]))"),
+            ("call", "Relay", "Edge(bb11[5], bb12[0])"),
+            ("call", "End", "Edge(bb13[1], bb13[2])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_reference_field() {
+    // The reborrow of *w.0 in bb17 precedes the push terminator.
+    receiver_sequence(
+        "tuple_struct_ref_field_1197",
+        None,
+        "w.0@L21",
+        &[
+            ("dot", "Reserve", "Point(At(bb17[15]))"),
+            ("dot", "Activate", "Edge(bb17[16], bb18[0])"),
+            ("dot", "End", "Edge(bb17[16], bb18[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_across_passes() {
+    // The None leg at bb6 terminates a borrow already activated on this pass.
+    receiver_sequence(
+        "cursor_nested_option_box_2023",
+        None,
+        "n@L8",
+        &[
+            ("dot", "Reserve", "Point(At(bb5[5]))"),
+            ("dot", "Activate", "Point(At(bb5[6]))"),
+            ("dot", "End", "Edge(bb6[3], bb10[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_reassignment() {
+    // The loan through p.r starts before the replacement kills it.
+    receiver_sequence(
+        "self_assign_mut_ref_1556",
+        None,
+        "p.r@L24",
+        &[
+            ("dot", "Borrow", "Point(At(bb1[11]))"),
+            ("dot", "End", "Edge(bb1[12], bb1[13])"),
+            ("dot", "Store", "Point(At(bb1[12]))"),
+            ("dot", "Handoff", "Point(At(bb1[12]))"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_formatting() {
+    // The argument is borrowed before new_display and released after _print.
+    receiver_sequence(
+        "p4_note_review",
+        None,
+        "r@b28_p0.0@L88",
+        &[
+            ("dot", "Borrow", "Point(At(bb3[7]))"),
+            ("dot", "End", "Edge(bb5[4], bb6[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_question() {
+    // Try::branch consumes the result in bb1. Only bb5 uses the payload.
+    receiver_sequence(
+        "receiver_option",
+        Some(
+            r#"fn write(mut o: Option<String>) -> Option<String> {
+    o.as_mut()?.push('!');
+    o
+}
+"#,
+        ),
+        "o@L2",
+        &[
+            ("dot", "Reserve", "Point(At(bb0[6]))"),
+            ("dot", "Activate", "Point(At(bb0[7]))"),
+            ("dot", "Handoff", "Point(At(bb1[1]))"),
+            ("dot", "Consumed", "Point(At(bb5[2]))"),
+            ("dot", "Handoff", "Point(At(bb5[2]))"),
+            ("dot", "End", "Edge(bb5[5], bb8[0])"),
+            ("dot", "Result", "Edge(bb6[4], bb7[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_overlapping() {
+    // The earlier loan via r2 lasts through r3.push. Only r3 is reserved here.
+    receiver_sequence(
+        "ref_move_copy_wording",
+        None,
+        "r3@L11",
+        &[
+            ("dot", "Reserve", "Point(At(bb2[4]))"),
+            ("dot", "LastUse", "Point(At(bb2[4]))"),
+            ("dot", "Activate", "Edge(bb2[5], bb3[0])"),
+            ("dot", "End", "Edge(bb2[5], bb3[0])"),
+        ],
+    );
+}
+
+#[test]
+fn receiver_interval_split_question() {
+    // The same call appears at two distinct centres on this row.
+    // The conditional release belongs after the activation at the
+    // reservation, not on the ? failure at bb7[1]. The read dot
+    // carries the actual handoff to ? in bb2.
+    let src = r#"fn write(mut o: Option<String>, flag: bool) -> Option<String> {
+    if flag {
+        o.as_mut()?.push('!');
+    }
+    o
+}
+"#;
+    receiver_sequence(
+        "receiver_option_if",
+        Some(src),
+        "o@L3",
+        &[
+            ("dot", "Reserve", "Point(At(bb1[6]))"),
+            ("call", "Caption", "Point(At(bb1[7]))"),
+            ("call", "End", "Edge(bb6[5], bb9[0])"),
+        ],
+    );
+    receiver_sequence(
+        "receiver_option_if",
+        Some(src),
+        "o@L3",
+        &[
+            ("dot", "Activate", "Point(At(bb1[7]))"),
+            ("dot", "Handoff", "Point(At(bb2[1]))"),
+            ("dot", "Consumed", "Point(At(bb6[2]))"),
+            ("dot", "Handoff", "Point(At(bb6[2]))"),
+            ("dot", "Result", "Edge(bb7[4], bb8[0])"),
+        ],
+    );
+}
+
+fn receiver_cue(fixture: &str, stem: &str, at: &str, caption: [&str; 2]) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, proofs) = render_with_census(dir.path(), fixture, true);
+    let doc = Document::parse(&svg).unwrap();
+    let records = proofs["records"].as_array().unwrap();
+    let mark = |role: &str, kind: &str| {
+        let key = format!("{stem}:{role}:");
+        let mut rows = records.iter().filter(|p| {
+            p["fact"]["kind"] == kind
+                && p["witness"] == at
+                && p["mark"].as_str().is_some_and(|m| m.starts_with(&key))
+        });
+        let row = rows.next().unwrap();
+        assert!(rows.next().is_none());
+        let id = row["mark"].as_str().unwrap();
+        let node = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap();
+        (node, row)
+    };
+    let (dot, activation) = mark("dot", "Activate");
+    let (call, copy) = mark("call", "Caption");
+    assert_eq!(copy["fact"]["label"]["Related"]["original"], activation["id"]);
+    for (a, b) in [("cx", "x"), ("cy", "y"), ("data-hash", "data-hash")] {
+        assert_eq!(dot.attribute(a).unwrap(), call.attribute(b).unwrap());
+    }
+    for (i, (attr, mode)) in [(replay::TEXT, "explain"), (replay::BRIEF, "brief")].iter().enumerate() {
+        let text = dot.attribute(*attr).unwrap();
+        assert_eq!(call.attribute(*attr).unwrap(), caption[i]);
+        assert_eq!(activation[*mode], caption[i]);
+        assert_eq!(text.matches(caption[i]).count(), 1);
+        let start = text.find("needs ").unwrap();
+        let act = text.find(caption[i]).unwrap();
+        let end = text.rfind(" ends").unwrap();
+        assert!(start < act && act < end, "{text}");
+    }
+}
+
+#[test]
+fn receiver_interval_qualified_field() {
+    // bb2[8] reserves p.a and bb2[9] calls clear only inside the left arm.
+    receiver_cue(
+        "rv3_part_loan_arms",
+        "p@b8_p1.a@L14",
+        "Edge(bb2[9], bb3[0])",
+        ["When left is true, clear borrows p.a mutably.", "When left is true, mutable borrow of p.a for clear."],
+    );
+}
+
+#[test]
+fn receiver_interval_per_pass() {
+    // bb10[4] saves the receiver before the cast at bb10[8].
+    receiver_cue(
+        "closure_field_capture_through_ref_1093",
+        "self@b12_p2.other@L36",
+        "Edge(bb10[10], bb12[0])",
+        ["On each pass, push borrows self.other mutably.", "On each pass, mutable borrow of self.other for push."],
+    );
+}
+
+#[test]
+fn receiver_interval_twice_none() {
+    // Both None tests precede bb8[2]. bb8[3] enters as_mut and the borrow
+    // through _24 ends in bb13 after the binding check.
+    receiver_cue(
+        "edition2024/progen_1906_1127_45_sibling_holder",
+        "o@L7",
+        "Point(At(bb8[3]))",
+        [
+            "When both tests match None, at the as_mut call, the mutable borrow of o blocks direct access until it ends.",
+            "When both tests match None, mutable borrow of o at the as_mut call. Direct access blocked.",
+        ],
+    );
 }

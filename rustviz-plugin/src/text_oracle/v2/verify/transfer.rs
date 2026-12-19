@@ -3,6 +3,81 @@
 //! with Move even when it was filled by copying a named binding.
 use super::*;
 
+/// One dot may expose the last uses of two different references
+/// in the same holder. Match each liveness proof to the actual
+/// borrow expression, separately from activation and call return.
+pub(super) fn receiver_limits(proofs: &mut [Proven]) {
+    let mut changes = Vec::new();
+    for p in proofs.iter() {
+        let Some(ArgumentRead {
+            method,
+            expression,
+            source:
+                ArgumentSource::Reassigned {
+                    reborrow,
+                    replacement,
+                    ..
+                },
+            ..
+        }) = &p.execution.argument_read
+        else {
+            continue;
+        };
+        let Fact::Reserve { loan, .. } = p.fact() else {
+            continue;
+        };
+        let MarkWitness::Point(Cut::At(issue)) = p.domain.witness else {
+            continue;
+        };
+        changes.push((
+            loan.source.id.local,
+            issue,
+            *replacement,
+            *reborrow,
+            method.clone(),
+            expression.clone(),
+        ));
+    }
+    if changes.is_empty() {
+        return;
+    }
+    for p in proofs {
+        let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+            continue;
+        };
+        let holder = match p.fact() {
+            Fact::DirectLimit {
+                holder,
+                limit: ReferenceLimitKind::Current,
+                exposed: false,
+            }
+            | Fact::LastUse { holder, .. }
+                if holder.id.projection.is_empty() =>
+            {
+                holder.id.local
+            }
+            _ => continue,
+        };
+        let mut matching = changes.iter().filter(|(local, issue, _, read, ..)| {
+            *local == holder && (at == *issue || at == *read)
+        });
+        let Some((_, issue, write, read, method, expression)) = matching.next() else {
+            continue;
+        };
+        if matching.next().is_some() {
+            continue;
+        }
+        p.execution.receiver_limit = Some(if at == *issue {
+            ReceiverLimit::Old(method.clone())
+        } else {
+            ReceiverLimit::New(expression.clone())
+        });
+        p.evidence.push_str(&format!(
+            "; uses of {holder:?} at {issue:?} and {read:?} separated by {write:?}"
+        ));
+    }
+}
+
 // Only called for the compiler's Iterator::next desugaring. Follow
 // its actual mutable reference, including the compiler's reborrow.
 pub(super) fn iterator(mir: &Body<'_>, at: Location, mut l: Local) -> Option<Local> {
@@ -639,60 +714,165 @@ impl<'tcx> Compiler<'_, 'tcx> {
         })
     }
 
-    // An activation belongs to this *method receiver* only when the
-    // first operand is the reference created at the reservation. A
-    // small scalar literal can distinguish repeated calls. Never
-    // evaluate an expression or substitute for a variable.
-    /// Prove a read of this receiver while evaluating an actual
-    /// argument. An intervening mention, a read in a sibling branch or
-    /// a call using a previously saved receiver is insufficient.
-    pub(super) fn argument_read(&self,p:&Proven)->Option<(String,String,bool,Location,Location)>{
-        let Fact::Reserve{loan,aggregate:None,slice_coercion:false}=p.fact() else{return None};
-        let MarkWitness::Point(Cut::At(issue))=p.domain.witness else{return None};
-        let (&start,data)=self.bwf.borrow_set.location_map().get_index(loan.index?)?;
-        let TwoPhaseActivation::ActivatedAt(call)=data.activation_location() else{return None};
-        let target=data.borrowed_place();
-        if issue!=start || PlaceId::new(self.tcx,target)!=loan.source.id ||
-            loan.issue!=format!("{issue:?}"){return None}
+    /// Prove the input is consumed by this invocation. Two uses of
+    /// *r with the same MIR place need not use the same reference.
+    pub(super) fn argument_read(&self, p: &Proven) -> Option<ArgumentRead> {
+        let Fact::Reserve {
+            loan,
+            aggregate: None,
+            slice_coercion: false,
+        } = p.fact()
+        else {
+            return None;
+        };
+        let MarkWitness::Point(Cut::At(issue)) = p.domain.witness else {
+            return None;
+        };
+        let index = loan.index?;
+        let (&start, data) = self.bwf.borrow_set.location_map().get_index(index)?;
+        let TwoPhaseActivation::ActivatedAt(call) = data.activation_location() else {
+            return None;
+        };
+        let target = data.borrowed_place();
+        if issue != start
+            || PlaceId::new(self.tcx, target) != loan.source.id
+            || loan.issue != format!("{issue:?}")
+        {
+            return None;
+        }
         // v.push(v.len()) also works through a parameter of type
         // &mut Vec<_>. Keep the referent as the subject of the loan
         // and the parameter name as the receiver in the expression.
-        let receiver=match &target.projection[..]{
-            []=>loan.source.name.clone(),
-            [ProjectionElem::Deref] if matches!(self.mir.local_decls[target.local].ty.kind(),
-                rustc_middle::ty::Ref(_,_,rustc_hir::Mutability::Mut))=>{
-                    self.named(Place::from(target.local))?.name
-                }
-            _=>return None,
+        let receiver = match &target.projection[..] {
+            [] => loan.source.name.clone(),
+            [ProjectionElem::Deref]
+                if matches!(
+                    self.mir.local_decls[target.local].ty.kind(),
+                    rustc_middle::ty::Ref(_, _, rustc_hir::Mutability::Mut)
+                ) =>
+            {
+                self.named(Place::from(target.local))?.name
+            }
+            _ => return None,
         };
-        let method=self.activation_method(issue,call)?;
-        let TerminatorKind::Call{args,..}=self.term(call)? else{return None};
-        let supplies=|at,slot:Place<'tcx>| self.consumer(at,slot)==Some(call) &&
-            args.iter().skip(1).any(|x| matches!(x.node,Operand::Move(q)|Operand::Copy(q) if q==slot));
-        let mut at=start;
-        for _ in 1..self.straight(start,call)?{
-            at=self.next.get(&at)?[0];
-            let Some((slot,value))=self.assignment(at) else{continue};
-            if let Rvalue::Use(Operand::Copy(q))=value {
-                if q.local==target.local && q.projection.starts_with(&target.projection[..]) &&
-                    q.projection[target.projection.len()..].iter().all(|a|matches!(a,ProjectionElem::Field(..))) &&
-                    supplies(at,*slot){
-                    let name=self.named(*q)?.name;
-                    return Some((method.method,name,false,at,call))
+        let method = self.activation_method(issue, call)?;
+        let same = self.continuous(index, call);
+        if !same
+            && (target.as_local().is_some()
+                || !self.independent_slot(target.local)
+                || loan.region != data.region().as_u32()
+                || !self.live_since(issue, None, loan.region, call))
+        {
+            return None;
+        }
+        let TerminatorKind::Call { args, .. } = self.term(call)? else {
+            return None;
+        };
+        let supplies = |at, slot: Place<'tcx>| {
+            self.consumer(at, slot) == Some(call)
+                && args
+                    .iter()
+                    .skip(1)
+                    .any(|x| matches!(x.node,Operand::Move(q)|Operand::Copy(q) if q==slot))
+        };
+        let mut at = start;
+        let mut replaced = None;
+        for _ in 1..self.straight(start, call)? {
+            at = self.next.get(&at)?[0];
+            let Some((slot, value)) = self.assignment(at) else {
+                continue;
+            };
+            if slot.as_local() == Some(target.local) {
+                if same
+                    || !self.raw.killed.contains(&(index as u32, loc(at)))
+                    || replaced.replace(at).is_some()
+                {
+                    return None;
+                }
+                continue;
+            }
+            if let Rvalue::Use(Operand::Copy(q)) = value {
+                if same
+                    && q.local == target.local
+                    && q.projection.starts_with(&target.projection[..])
+                    && q.projection[target.projection.len()..]
+                        .iter()
+                        .all(|a| matches!(a, ProjectionElem::Field(..)))
+                    && supplies(at, *slot)
+                {
+                    let name = self.named(*q)?.name;
+                    return Some(ArgumentRead {
+                        method: method.method,
+                        expression: name,
+                        source: ArgumentSource::Field,
+                        read: at,
+                        active: call,
+                    });
                 }
             }
-            if !matches!(value,Rvalue::Ref(_,BorrowKind::Shared,q) if *q==target){continue}
-            let read=self.consumer(at,*slot)?;
-            let inner=self.activation_method(at,read)?;
-            let TerminatorKind::Call{args:inputs,destination,target:Some(_),..}=self.term(read)? else{return None};
-            if !supplies(read,*destination) || self.straight(read,call).is_none(){return None}
-            let name=if inputs.len()==1{format!("{receiver}.{}()",inner.method)}
-                else{format!("{receiver}.{}(…)",inner.method)};
-            return Some((method.method,name,true,read,call))
+            if !matches!(value,Rvalue::Ref(_,BorrowKind::Shared,q) if *q==target) {
+                continue;
+            }
+            let read = self.consumer(at, *slot)?;
+            let inner = self.activation_method(at, read)?;
+            let TerminatorKind::Call {
+                args: inputs,
+                destination,
+                target: Some(_),
+                ..
+            } = self.term(read)?
+            else {
+                return None;
+            };
+            if !supplies(read, *destination) || self.straight(read, call).is_none() {
+                return None;
+            }
+            let name = if inputs.len() == 1 {
+                format!("{receiver}.{}()", inner.method)
+            } else {
+                format!("{receiver}.{}(…)", inner.method)
+            };
+            let source = if same {
+                ArgumentSource::Receiver
+            } else {
+                // The outer call still moves the saved temporary.
+                // Require a definite write into the holder before
+                // the read, even when its new origin is a parameter.
+                let replacement = replaced?;
+                if self.unique_reference(target.local, at) != Some(replacement) {
+                    return None;
+                }
+                let owners = self.unique_reference(target.local, start).and_then(|old| {
+                    let mut path = vec![old];
+                    let a = self.stored_borrow(old, &mut path)?;
+                    path.push(replacement);
+                    let b = self.stored_borrow(replacement, &mut path)?;
+                    (a.id.projection.is_empty()
+                        && b.id.projection.is_empty()
+                        && a.id.local != b.id.local
+                        && a.name != b.name)
+                        .then_some((a, b, path))
+                });
+                ArgumentSource::Reassigned {
+                    slot: receiver,
+                    replacement,
+                    reborrow: at,
+                    owners,
+                }
+            };
+            return Some(ArgumentRead {
+                method: method.method,
+                expression: name,
+                source,
+                read,
+                active: call,
+            });
         }
         None
     }
 
+    // The first operand must be the reference created at reservation.
+    // A small scalar literal can distinguish repeated calls.
     pub(super) fn activation_method(&self, issue: Location, at: Location) -> Option<ReceiverUse> {
         let TerminatorKind::Call { func, args, .. } = self.term(at)? else {
             return None;
@@ -1016,7 +1196,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 return None;
             }
             let p = op.place()?;
-            let source = if let Some(s) = self.supplied(from, p) {
+            let source = if let Some(s) = self.supplied(from, p)
+                .or_else(|| self.literal_member(at, from, p)) {
                 s
             } else {
                 let (iter, s, call) = self.item(at, p)?;
@@ -1122,12 +1303,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
 // one uninterrupted, single-entry path from each producing call's
 // normal edge. Never infer a dependency between input and output.
 impl<'tcx> Compiler<'_, 'tcx> {
-    fn input_result(
+    pub(super) fn direct_result(
         &self,
         at: Location,
         slot: usize,
         op: &Operand<'tcx>,
-    ) -> Option<(rustc_hir::def_id::DefId, String, Pass, ProducedArgument)> {
+    ) -> Option<(&Operand<'tcx>, Pass, ProducedArgument)> {
         let p = op.place()?;
         let &[call] = self.definitions.get(&p.as_local()?)?.as_slice() else {
             return None;
@@ -1141,7 +1322,27 @@ impl<'tcx> Compiler<'_, 'tcx> {
         else {
             return None;
         };
-        if p != *destination || self.invocation(call, func) || self.consumer(call, p) != Some(at) {
+        if p != *destination || self.consumer(call, p) != Some(at) {
+            return None;
+        }
+        let proof = ProducedArgument {
+            call,
+            normal: continuation.start_location(),
+            temporary: PlaceId::new(self.tcx, p),
+            argument: slot + 1,
+        };
+        Some((func, self.passing(op)?, proof))
+    }
+
+    fn input_result(
+        &self,
+        at: Location,
+        slot: usize,
+        op: &Operand<'tcx>,
+    ) -> Option<(rustc_hir::def_id::DefId, String, Pass, ProducedArgument)> {
+        let (func, how, proof) = self.direct_result(at, slot, op)?;
+        let call = proof.call;
+        if self.invocation(call, func) {
             return None;
         }
         let name = if self.mir[call.block]
@@ -1158,13 +1359,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         } else {
             self.callee(call, func)?
         };
-        let proof = ProducedArgument {
-            call,
-            normal: continuation.start_location(),
-            temporary: PlaceId::new(self.tcx, p),
-            argument: slot + 1,
-        };
-        Some((func.const_fn_def()?.0, name, self.passing(op)?, proof))
+        Some((func.const_fn_def()?.0, name, how, proof))
     }
 
     fn inputs(&self, at: Location, spoken: &BTreeSet<Location>) -> Option<ResultPath> {
@@ -1385,10 +1580,43 @@ impl Compiler<'_, '_> {
         spoken
     }
 
+    // Fn traits have a separate receiver and arguments tuple. Tie
+    // the first ABI operand to the exact local named by the HIR call.
+    // This does not authorize interpreting the tuple as a user input.
+    fn written_invocation(&self, at: Location, name: &str) -> Option<()> {
+        use rustc_hir::{def::Res, ExprKind};
+        let fun = self.written_function(at)?;
+        let ExprKind::Path(ref path) = fun.kind else { return None };
+        let owner = self.mir.source.def_id().as_local()?;
+        let Res::Local(binding) = self.tcx.typeck(owner).qpath_res(path, fun.hir_id) else {
+            return None;
+        };
+        let TerminatorKind::Call { args, .. } = self.term(at)? else { return None };
+        let [receiver, _] = args.as_ref() else { return None };
+        let Operand::Move(tmp) = receiver.node else { return None };
+        let &[start] = self.definitions.get(&tmp.as_local()?)?.as_slice() else { return None };
+        let (dest, rv) = self.assignment(start)?;
+        let place = match rv {
+            Rvalue::Use(op) => op.place()?,
+            Rvalue::Ref(_, _, q) => *q,
+            _ => return None,
+        };
+        let local = place.as_local()?;
+        let definition = self.mir.local_decls[local].source_info.span;
+        (definition.contains(self.tcx.hir_span(binding))
+            && *dest == tmp
+            && self.consumer(start, tmp) == Some(at)
+            && self.names.get(&local)?.as_str() == name
+            && self.mir.source_info(start).span.source_equal(fun.span)
+            && receiver.span.source_equal(fun.span)
+            && self.tcx.sess.source_map().span_to_snippet(fun.span).ok()? == name)
+            .then_some(())
+    }
+
     fn protocol(&self, call: Location, callee: &str) -> Option<(Fact, Location, Location)> {
         use rustc_hir::LangItem;
         use rustc_span::DesugaringKind;
-        let TerminatorKind::Call { destination, .. } = self.term(call)? else {
+        let TerminatorKind::Call { func:producer, destination, .. } = self.term(call)? else {
             return None;
         };
         let next = self.consumer(call, *destination)?;
@@ -1396,12 +1624,24 @@ impl Compiler<'_, '_> {
             return None;
         };
         let [arg] = &args[..] else { return None };
-        let (_, _, how, input) = self.input_result(next, 0, &arg.node)?;
+        let (id, _) = func.const_fn_def()?;
+        let span = self.mir[next.block].terminator().source_info.span;
+        let (how, input) = if self.invocation(call, producer) {
+            if !span.is_desugaring(DesugaringKind::QuestionMark)
+                || !arg.span.source_equal(self.mir.source_info(call).span)
+            {
+                return None;
+            }
+            self.written_invocation(call, callee)?;
+            let (_, how, input) = self.direct_result(next, 0, &arg.node)?;
+            (how, input)
+        } else {
+            let (_, _, how, input) = self.input_result(next, 0, &arg.node)?;
+            (how, input)
+        };
         if input.call != call {
             return None;
         }
-        let (id, _) = func.const_fn_def()?;
-        let span = self.mir[next.block].terminator().source_info.span;
         let mode = if span.is_desugaring(DesugaringKind::ForLoop)
             && self.tcx.is_lang_item(id, LangItem::IntoIterIntoIter)
         {
@@ -1441,20 +1681,18 @@ impl Compiler<'_, '_> {
         let Some(TerminatorKind::Call { func, args, .. }) = self.term(at) else {
             return false;
         };
-        if self.invocation(at, func)
-            || self.mir[at.block]
-                .terminator()
-                .source_info
-                .span
-                .from_expansion()
-        {
+        if self.mir.source_info(at).span.from_expansion() {
             return false;
         }
+        let invocation = self.invocation(at, func);
         let Some(receiver) = self.callee(at, func) else {
             return false;
         };
         let before = proofs.len();
-        for (i, arg) in args.iter().enumerate() {
+        // An invocation's result can feed ?, but the two ABI
+        // operands never stand for the written closure arguments.
+        let inputs = if invocation { &[][..] } else { &args[..] };
+        for (i, arg) in inputs.iter().enumerate() {
             let Some((_, callee, how, item)) = self.input_result(at, i, &arg.node) else {
                 continue;
             };

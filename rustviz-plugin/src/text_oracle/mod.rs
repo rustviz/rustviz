@@ -10,6 +10,9 @@ mod witness;
 include!("claims.rs");
 pub(crate) use obligations::relations;
 
+// paths::fam1 is also compiled by the standalone corpus oracle.
+type VisitSet<T> = rustc_data_structures::fx::FxHashSet<T>;
+
 pub(crate) struct Checker<'a>(BTreeMap<u32, paths::Graph<'a>>);
 impl<'a> Checker<'a> {
     pub fn new(bodies: &'a [Body]) -> Self {

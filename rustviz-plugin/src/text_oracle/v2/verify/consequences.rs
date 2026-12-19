@@ -120,30 +120,6 @@ impl<'tcx> Compiler<'_, 'tcx> {
     }
 
     // An early return can end several slots in succession. Their
-    // StorageDead spans often point at declarations or the outer
-    // brace. Prefer the value that is actually returned on this leg.
-    fn retiring_row(&self,at:Location)->Option<usize>{
-        let span=self.mir.source_info(at).span;
-        if span.is_dummy(){return None}
-        let mut row=self.tcx.row_of(span.source_callsite()).0;
-        let mut x=at;
-        while x.statement_index!=0{
-            x.statement_index-=1;
-            let stmt=&self.mir[x.block].statements[x.statement_index];
-            match &stmt.kind{
-                StatementKind::StorageDead(_)|StatementKind::Nop=>continue,
-                StatementKind::Assign(a) if a.0.as_local()==Some(RETURN_PLACE) &&
-                    !stmt.source_info.span.is_dummy()=>{
-                    let returned=self.tcx.row_of(stmt.source_info.span.source_callsite()).0;
-                    if returned!=row && self.branch(at).is_some(){row=returned}
-                }
-                _=>{}
-            }
-            break
-        }
-        Some(row)
-    }
-
     // StorageLive can precede fallible evaluation of the initializer.
     // Stop at the current lifetime on every incoming real path. A
     // previous iteration or an imaginary guard edge cannot bind l.
@@ -237,7 +213,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let same_scope=out.iter().any(|p|matches!(&p.fact,Fact::StorageEnd{place:q,initialized:Some(true),..} if q.id==place.id)
                 && matches!(p.domain.witness,MarkWitness::Point(Cut::At(other)) if
                     self.mir.source_info(other).span.source_equal(span)));
-            let Some(row)=self.retiring_row(at) else{continue};
+            let Some(row)=self.retiring_row(l,at) else{continue};
             // ForLoop source_callsite covers the whole loop. The MIR
             // statement itself has the exact closing brace as its span.
             let row=if (same_scope && !span.from_expansion() ||
@@ -468,7 +444,8 @@ impl Compiler<'_, '_> {
                 let span=self.mir.source_info(start).span;
                 if span.is_dummy() || span.from_expansion(){continue}
                 let Some(&(line,_))=rows.get(&self.tcx.row_of(span).0) else{continue};
-                transfers.insert((source.id.local,start),(line,None,Some((callee.clone(),format!("{at:?}"))),format!("{start:?}")));
+                let name=if p.execution.addition {"+".to_owned()}else{callee.clone()};
+                transfers.insert((source.id.local,start),(line,None,Some((name,format!("{at:?}"))),format!("{start:?}")));
                 continue
             }
             let Fact::Consumed{source,recipient:Some(dst),replaced:false,macro_name:None,..}=&p.fact else{continue};
