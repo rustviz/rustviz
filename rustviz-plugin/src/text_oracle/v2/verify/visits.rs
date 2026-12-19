@@ -27,24 +27,39 @@ impl Compiler<'_, '_> {
 
     // Both directions are unique. FalseEdge's imaginary successor can
     // neither select a different visit nor cause an operation to execute.
+    fn next_on_run(&self, at: Location) -> Option<Location> {
+        let next = self.next.get(&at)?.iter().copied().find(|&b| self.real_edge(at, b))?;
+        (self.normal_step(at, next) && self.single_entry(at, next)).then_some(next)
+    }
+
     pub(super) fn run(&self, a: Location, z: Location) -> Option<usize> {
         let mut at = a;
         for i in 0..=self.next.len() {
             if at == z {
                 return Some(i);
             }
-            let next = self
-                .next
-                .get(&at)?
-                .iter()
-                .copied()
-                .find(|&b| self.real_edge(at, b))?;
-            if !self.normal_step(at, next) || !self.single_entry(at, next) {
-                return None;
-            }
-            at = next;
+            at = self.next_on_run(at)?;
         }
         None
+    }
+
+    /// A write can be preceded by the RHS, the receiver borrow and
+    /// a destructor, then followed by the release or the next use.
+    /// Stop in either direction at the first ambiguous visit.
+    pub(super) fn run_through(&self, store: Location) -> BTreeMap<Location, isize> {
+        let mut steps = BTreeMap::from([(store, 0)]);
+        let mut at = store;
+        while let Some(next) = self.next_on_run(at) {
+            if steps.insert(next, steps[&at] + 1).is_some() { return BTreeMap::new(); }
+            at = next;
+        }
+        at = store;
+        while let Some(prev) = self.prev.get(&at).and_then(|ps|
+            ps.iter().copied().find(|&p| self.next_on_run(p) == Some(at))) {
+            if steps.insert(prev, steps[&at] - 1).is_some() { return BTreeMap::new(); }
+            at = prev;
+        }
+        steps
     }
 
     // A real, uniquely selected switch leg. Both the incoming edge
@@ -136,6 +151,18 @@ impl Compiler<'_, '_> {
         matches!(self.term(at),Some(TerminatorKind::Call {
             target:None, unwind:UnwindAction::Cleanup(bb), ..
         }) if bb.start_location()==to && self.mir[*bb].is_cleanup)
+    }
+
+    // This union covers the comparison's only normal end and the
+    // assertion reporter's unwind. It is not a choice of two source
+    // paths. Keep both region cuts in the proof.
+    pub(super) fn assertion_end(&self, w: &MarkWitness) -> Option<&'static str> {
+        let MarkWitness::Union(exits) = w else { return None };
+        let &[MarkWitness::Edge(test, success), MarkWitness::Edge(call, cleanup)] =
+            exits.as_slice() else { return None };
+        let Cue::AssertSuccess { mac, failure } = self.assertion_success(test, success)?
+            else { return None };
+        (failure == format!("{call:?}") && self.diverging(call, cleanup)).then_some(mac)
     }
 
     // A single branch-specific cut cannot stand for the whole dot.

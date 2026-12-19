@@ -445,7 +445,8 @@ pub(crate) struct Flow<'a, 'tcx> {
     made: BTreeMap<Location, Vec<usize>>,
     /// The call-return definition each call makes on its return edge.
     returns: BTreeMap<BasicBlock, usize>,
-    entry: BTreeMap<BasicBlock, BTreeSet<Reach>>,
+    /// Fixed-point definitions at block entry, grouped by MIR local.
+    entry: BTreeMap<BasicBlock, Vec<Reach>>,
     runs: BTreeSet<BasicBlock>,
     /// Memoized value queries (place, location, contents?) and those in progress.
     memo: RefCell<BTreeMap<(PlaceKey, Location, u64), Provenance<'tcx>>>,
@@ -594,12 +595,12 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let order: Vec<BasicBlock> = body.basic_blocks.reverse_postorder().iter().copied()
             .filter(|b| flow.runs.contains(b)).collect();
         let start: BTreeSet<Reach> = arguments.iter().map(|&d| (d, Vec::new())).collect();
-        flow.entry.insert(rustc_middle::mir::START_BLOCK, start);
+        let mut entries = BTreeMap::from([(rustc_middle::mir::START_BLOCK, start)]);
         let mut changed = true;
         while changed {
             changed = false;
             for &block in &order {
-                let Some(state) = flow.entry.get(&block).cloned() else { continue };
+                let Some(state) = entries.get(&block).cloned() else { continue };
                 let out = flow.through_statements(block, state, usize::MAX, None);
                 for next in successors(block) {
                     let mut out = out.clone();
@@ -611,13 +612,20 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                     for &def in flow.made.get(&body.terminator_loc(block)).into_iter().flatten() {
                         flow.apply(&mut out, def);
                     }
-                    let entry = flow.entry.entry(next).or_default();
+                    let entry = entries.entry(next).or_default();
                     let before = entry.len();
                     entry.extend(out);
                     changed |= entry.len() != before;
                 }
             }
         }
+        // Queries replay one local at a time. Index the same sets once
+        // after convergence, including every definition's holes.
+        flow.entry = entries.into_iter().map(|(block, set)| {
+            let mut defs: Vec<_> = set.into_iter().collect();
+            defs.sort_unstable_by_key(|(d, _)| flow.defs[*d].place.local);
+            (block, defs)
+        }).collect();
         flow
     }
 
@@ -714,7 +722,8 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     // fixed point before replay, including the holes of each definition.
     fn state_before(&self, at: Location, local: Local) -> Result<BTreeSet<Reach>, Unknown> {
         let entry = self.entry.get(&at.block).ok_or(Unknown::NoDefinition)?;
-        let state = entry.iter().filter(|(d, _)| self.defs[*d].place.local == local).cloned().collect();
+        let start = entry.partition_point(|(d, _)| self.defs[*d].place.local < local);
+        let state = entry[start..].iter().take_while(|(d, _)| self.defs[*d].place.local == local).cloned().collect();
         Ok(self.through_statements(at.block, state, at.statement_index, Some(local)))
     }
 

@@ -6,8 +6,13 @@ use super::*;
 use crate::row_space::RowOf;
 use rustc_middle::hir::place::ProjectionKind;
 
-fn captured_name<'tcx>(tcx: TyCtxt<'tcx>, cap: &ty::CapturedPlace<'tcx>) -> Option<String> {
-    let mut name = tcx.hir_name(cap.get_root_variable()).to_string();
+fn captured_name<'tcx>(
+    c: &Compiler<'_, 'tcx>, cap: &ty::CapturedPlace<'tcx>,
+) -> Option<String> {
+    // An upvar is a binding in its declaring body. A later shadow
+    // must carry the same subscript before and after the capture.
+    let column = c.binding_names.binding_name(&c.tcx, cap.get_root_variable());
+    let mut name = crate::expr_visitor_utils::display_text(&column);
     for (i, elem) in cap.place.projections.iter().enumerate() {
         match elem.kind {
             ProjectionKind::Deref => name.insert(0, '*'),
@@ -77,7 +82,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         Some((
             skip,
-            captured_name(self.tcx, cap)?,
+            captured_name(self, cap)?,
             slot.index(),
             mode,
             env.kind(),
@@ -86,13 +91,91 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // One definition, one path to its first use, one occurrence of the
     // complete value in a source-level function argument. No ABI tuple.
-    pub(super) fn passed_value(&self, at: Location, p: Place<'tcx>) -> Option<Passed> {
+    fn argument_destination(&self, at: Location, p: Place<'tcx>) -> Option<(Location, Destination)> {
         let end = self.consumer(at, p)?;
         let TerminatorKind::Call { args, func, .. } = self.term(end)? else { return None };
         if self.mir.source_info(end).span.from_expansion() { return None; }
         let i = args.iter().position(|a| matches!(a.node,Operand::Move(q) if q==p))?;
-        let Destination::Call{at,argument,callee,..}=self.call_input(end,func,i)? else {return None};
+        let to @ Destination::Call { .. } = self.call_input(end,func,i)? else {return None};
+        Some((end, to))
+    }
+
+    pub(super) fn passed_value(&self, at: Location, p: Place<'tcx>) -> Option<Passed> {
+        let (_,Destination::Call{at,argument,callee,..})=self.argument_destination(at,p)? else {return None};
         Some(Passed{at,argument,callee})
+    }
+
+    // The capture receipt identifies an environment FIELD in this body.
+    // The scratch place on the assignment is not the ultimate recipient.
+    // Require the same operand in the argument list of the consuming call.
+    pub(super) fn captured_inputs(&self, proofs: &mut [Proven]) {
+        if !self.raw.mir.closure_body { return }
+        for p in proofs {
+            let Some(cap) = &p.capture else { continue };
+            let MarkWitness::Point(Cut::At(read)) = p.domain.witness else { continue };
+            let (source, to, moved) = match &mut p.fact {
+                Fact::Move { source, to, operand: 0 } => (source, to, true),
+                Fact::Copy { source, to, operand: 0 } => (source, to, false),
+                _ => continue,
+            };
+            if !matches!(to, Destination::Unspecified) || p.route != [read]
+                || p.expansion.is_some() || p.contrast.is_some() || p.both.is_some()
+                || p.approach.is_some() || p.departure.is_some()
+            { continue }
+            let Some((tmp, Rvalue::Use(op))) = self.assignment(read) else { continue };
+            let Some(place) = op.place() else { continue };
+            let Some((depth, _, field, ..)) = self.environment(place) else { continue };
+            if cap.field != field || depth != place.projection.len()
+                || PlaceId::new(self.tcx, place) != source.id || cap.source.id != source.id
+                || moved != matches!(op, Operand::Move(_))
+            { continue }
+            let Some((at, dest)) = self.argument_destination(read, *tmp) else { continue };
+            let Destination::Call { argument, .. } = &dest else { continue };
+            let Some(TerminatorKind::Call { args, func, call_source: CallSource::Normal, .. }) = self.term(at)
+                else { continue };
+            let Some((id, _)) = func.const_fn_def() else { continue };
+            if !matches!(self.tcx.def_kind(id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) {
+                continue
+            }
+            let span = self.mir.source_info(read).span;
+            if span.is_dummy() || span.from_expansion() || !span.source_equal(args[*argument - 1].span)
+                || !self.mir.source_info(at).span.contains(span) || !self.reachable.contains(&at)
+                || self.mir[at.block].is_cleanup
+            { continue }
+            *to = dest;
+            p.route.push(at);
+            p.evidence.push_str(&format!("; captured argument {at:?} {}", self.raw.mir.steps[&loc(at)].stmt));
+        }
+    }
+
+    // A checked but empty closure drop belongs at the end of the
+    // invocation. It says nothing about destructors run by an earlier
+    // call, e.g. drop(s). Identify the move of the whole capture, not
+    // just a move of one of its subfields.
+    pub(super) fn empty_capture(&self, p: &Proven, md: &MoveData<'tcx>) -> Option<Location> {
+        let cap = p.capture.as_ref()?;
+        let Fact::CheckedUse { place, cleanup: None, .. } = p.fact() else { return None };
+        let MarkWitness::Point(Cut::At(end)) = p.domain.witness else { return None };
+        let TerminatorKind::Drop { place: env, replace: false, target, .. } = self.term(end)? else {
+            return None;
+        };
+        if !self.raw.mir.closure_body || p.arm.is_some() || !p.execution.early_exits.is_empty()
+            || p.departure.is_some() || p.expansion.is_some() || p.execution.poll.is_some()
+            || env.as_local()?.index() != 1 || place.id != PlaceId::new(self.tcx, *env)
+            || !matches!(self.mir[*target].terminator().kind, TerminatorKind::Return)
+        { return None }
+        let ty::Closure(_, args) = env.ty(self.mir, self.tcx).ty.kind() else { return None };
+        if args.as_closure().upvar_tys().len() != 1 || cap.field != 0 { return None }
+        let mut transfers = md.moves.iter().filter_map(|m| {
+            let q = md.move_paths[m.path].place;
+            (q.local == env.local && self.reachable.contains(&m.source)).then_some((q, m.source))
+        });
+        let (field, read) = transfers.next()?;
+        let (depth, _, id, ty::UpvarCapture::ByValue, _) = self.environment(field)? else { return None };
+        if id != cap.field || depth != field.projection.len() || transfers.next().is_some()
+            || PlaceId::new(self.tcx, field) != cap.source.id || self.run(read, end).is_none()
+        { return None }
+        Some(read)
     }
 
     // Name an owning anonymous argument at the call that receives it.
