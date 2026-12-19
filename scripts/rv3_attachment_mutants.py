@@ -83,10 +83,10 @@ sub(
 )
 sub(
     "verify/recheck",
-    "if self.condition_chain(last,cue,&switches).is_some(){return true}",
+    "if self.condition_chain(p,last,cue,&switches).is_some(){return true}",
     "if "
     + fault(16)
-    + " || self.condition_chain(last,cue,&switches).is_some(){return true}",
+    + " || self.condition_chain(p,last,cue,&switches).is_some(){return true}",
 )
 sub(
     "verify/runtime",
@@ -100,12 +100,44 @@ sub(
     "let stop=BasicBlock::from_u32(block);",
     "if " + fault(14) + "{return Some(true)} let stop=BasicBlock::from_u32(block);",
 )
+# The other review edits exercise the predicate itself on rustc MIR.
+# Do not substitute a failed pin, a crash, or an empty output.
+sub("verify", "&& k.is_some_and(|i| self.raw.killed.contains(&(i as u32, loc(prev))))",
+    f"&& !({fault(2)}) && k.is_some_and(|i| self.raw.killed.contains(&(i as u32, loc(prev))))")
+sub("verify", "if p == START_BLOCK.start_location() || !region.contains(&loc(p)) {",
+    "if p == START_BLOCK.start_location() || (!(" + fault(10) + ") && !region.contains(&loc(p))) {")
+sub("verify", "if self.live.get().contains(l) {\n            return None;\n        }\n        Some(Fact::LastUse",
+    "if !(" + fault(3) + ") && self.live.get().contains(l) {\n            return None;\n        }\n        Some(Fact::LastUse")
+sub("verify", "// Backwards analysis. Before applying the use is the live-out set.\n        self.live.seek_before_primary_effect(at);",
+    "if " + fault(4) + "{self.live.seek_after_primary_effect(at)}else{self.live.seek_before_primary_effect(at)}")
+sub("verify", "ty::Ref(_, _, m) if m.is_mut() => Category::MutRef,",
+    "ty::Ref(_, _, m) if m.is_mut() ^ (" + fault(5) + ") => Category::MutRef,")
+sub("verify", "&& self.next.get(pred)?.len() > 1",
+    "&& (" + fault(6) + " || self.next.get(pred)?.len() > 1)")
+sub("verify", "&& !matches!(self.term(a),Some(TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..}) if real_target.start_location()!=b)",
+    "&& (" + fault(7) + " || !matches!(self.term(a),Some(TerminatorKind::FalseEdge{real_target,..}|TerminatorKind::FalseUnwind{real_target,..}) if real_target.start_location()!=b))")
+sub("verify", "BorrowKind::Shared => LoanKind::Shared,",
+    "BorrowKind::Shared => if " + fault(9) + "{LoanKind::Mutable}else{LoanKind::Shared},")
+sub("verify", "[d] if *d != at => format!(" + '"{d:?}"),',
+    '[d] if *d != at => format!("{d:?}"), [d,..] if ' + fault(19) + '=>format!("{d:?}"),')
+sub("verify", "if self.exposed.contains(&l) || self.mir.local_decls[l].mutability.is_mut() {",
+    "if !(" + fault(20) + ") && (self.exposed.contains(&l) || self.mir.local_decls[l].mutability.is_mut()) {")
+# M21 classifies every fact as cleanup-only. The cleanup classifier
+# now returns the origin of that path when present.
+sub("verify", "fn cleanup_origin(&self,p:&Proven)->Option<Location>{",
+    "fn cleanup_origin(&self,p:&Proven)->Option<Location>{if " + fault(21)
+    + "{return Some(START_BLOCK.start_location())}")
+sub("verify", "let pred = incoming.next()?;\n            if incoming.next().is_some() {",
+    "let pred = incoming.next()?;\n            if !(" + fault(22) + ") && incoming.next().is_some() {")
+with (v / "verify.rs").open("a") as dst:
+    dst.write(Path(__file__).with_name("rv3_attachment_challenges.rs").read_text())
 anchor = "    c.check_conditions(&mut out,gaps);"
 sub(
     "verify",
     anchor,
     r"""
     if let Ok(test)=std::env::var("RV_ATTACHMENT_CHALLENGE"){
+        challenge_review(&mut c,&out,&test);
         if test=="M08"{
             for (&a,targets) in &c.next{
                 let [z]=targets.as_slice() else{continue};
@@ -161,6 +193,6 @@ subprocess.run(
     env=dict(
         os.environ,
         CARGO_PROFILE_DEV_DEBUG="0",
-        CARGO_TARGET_DIR=str(scratch / "target"),
+        CARGO_TARGET_DIR=os.getenv("CARGO_TARGET_DIR", str(scratch / "target")),
     ),
 )

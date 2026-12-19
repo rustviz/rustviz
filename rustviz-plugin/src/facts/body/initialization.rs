@@ -224,11 +224,12 @@ impl<'a, 'mir: 'a, 'tcx> Flow<'a, 'mir, 'tcx> {
                     sub_init.insert(*d);
                 }
             }
-            for i in self.ever.get().iter() {
-                let p = self.md.inits[i].path;
-                if anc.contains(&p) || desc.contains(&p) {
-                    s.ever_init = true;
-                }
+            // rustc indexes each Init by its MovePath, including
+            // arguments. Probe those indices in the current cut's
+            // EverInitializedPlaces. Both lists start with mpi.
+            if !s.ever_init {
+                s.ever_init = anc.iter().chain(desc.iter().skip(1)).any(|&path|
+                    self.md.init_path_map[path].iter().any(|&init| self.ever.get().contains(init)));
             }
         }
         s.part_may_init = !sub_init.is_empty();
