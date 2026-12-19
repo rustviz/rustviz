@@ -1,0 +1,65 @@
+C004	R	84,85	iterator-exit	On break at L5 and loop close L6, This iterator dropped covers the common bb20[3] with a real drop bb83[5]. It is already stated including the break. No need to exempt that effect.
+C008	S	169,243	duplicate-end	Target 169 repeats one unqualified end for two loans. Target 174 is a separate path. Neither identifies loan 5 from local_view ending at bb19[7], unlike loan 6 for values[1].
+C011	S	17,19,23	nested-variant	Box::new moves to the Some in cur. This is downstream of the move of _4 None to Node.next. Node { … } never mentions the field or what was put there.
+C013	S	71,88	coerced-borrow	Both gn hovers repeat a borrow of gn through add. The separate mutable borrow of **_5 for the converted argument, activated at bb1[9], remains unnamed.
+C033	S	55,73	indexed-reborrow	The two hovers describe borrowing v for access to v[0]. Neither states _59 = &*_60, borrowing the element for the match after Index.
+C050	S	1012	none-result	In the None arm specifies the test of o. It says only that g holds an Option, failing to say g itself gets None at bb4[0].
+C056	S	156,159	iteration-binding	e gets a mutable reference gives its type, but no move from the second component at bb10[3] alongside i’s first-component copy.
+C069	C	98,99	C10	_149 contains Option<&(i32,String)>. R80 reborrows the pair field into c without a loan index. The hover on c is for println!’s later loan, not this endpoint.
+C077	S	425	path-scope	The same hover includes both an unqualified and an On this path scope exit for x. No way to tell bb17[6] on two matches from bb20[0] on the later failure.
+C079	R	65	call-input	bb2[2] constructs _5 by reborrowing the as_str result reached via _3. Immutable reborrow of as_str’s result for eq matches argument 1. The literal is the other side of eq.
+C083	C	15	C10	bb7[1] takes R9 from the first tuple field &Option<String> through a shared reference with no loan index. clone’s later reborrow through x is distinct.
+C092	C	121	C8	_18 is ControlFlow<Result<Infallible, String>, u32>. Its Break payload moves to _25:residual at bb16[1] in ? lowering. The actual Err return is stated. Failure here is an early return, outside C6.
+C108	S	197,201,205,206	tuple-input	The wildcard moves r and sends s to b. Which field receives r in _7 and loses it at drop is never identified.
+C109	C	85	C8	_7 is ControlFlow<Result<Infallible, ParseIntError>, i32>. Its Break payload at bb7[1] is the internal residual of ?. Target 85 states the user-facing error return.
+C113	S	111,138	conditional-move	The f>push mark invoked as evidence returns only push. The join and On this path clauses on f do not tell the student that the !c leg sends f to push.
+C115	S	657	replacement	p.h now holds a H, then Rust drops p.h here, reads as destruction of the new H. bb6[1] drops the old one before writing the replacement that L88 reads.
+C116	S	338,610	tuple-input	The trace loan and the later borrow of the temporary tuple’s first field omit that _12, the newly built Guard, moves into field zero at bb4[9].
+C119	I	242,280	partial-shell	The transfer to x leaves _7.Some.0 absent at bb5[2]. The root still counts live but no destructor runs there. I see no separate student effect for the shell. This stays open under C7.
+C124	S	147,150,166	indexed-store	147 names replacement and the borrow for values[0], 150 says value moved. No target identifies value as the element installed by this write.
+C135	S	89,98	iteration-binding	On each pass, s now owns a String gives no move from it3’s next item into s at bb37[1], even though the loop’s consumption of it3 is stated.
+C136	S	30,44	boxed-move	The *b to drop arrow is real. There is no restriction on whole use after moving the contents and L20 places the new Box before the previous drop. This is misleading despite the arrow.
+C160	S	53,54,79,86	break-result	Both a hovers describe starting its borrow. Neither says that the true labelled break supplies &a to z via _4 and the bb3 reborrow. z’s type alone does not identify that path.
+C174	I	55,74	matched-shell	bb10 follows the alternative to the Some transfer at bb9. The temporary check has no runtime drop. No payload disappears here and C7 excludes a live root.
+C176	S	13,16,18	question-copy	In full, 16 contains b moving to ?, dropping on the earlier exit, and the second Err. Only 13 on a mentions a success copy. The b? copy at bb10[1] is distinct.
+C177	S	11,13	nested-variant	The ellipsis in Box::new receives Node { … } omits the new None value _3 for next. Neither n’s Box nor the constructor identifies this nested variant.
+C183	S	441,442,443,532	pattern-reborrow	The lenders a6 and b6 and the push reborrow have their ends. The separate loan 7 through the Some payload for s6 at L76 ends at bb7[5] without its own identification.
+C185	R	4	let-else	bb8[1] is retained in the compiler flow. Target 4 describes the move into x on both false and Some. Proving it dead by evaluating None would violate the C4 rule.
+C192	S	52,107	index-result	Both marks specify borrowing v for v[2] then a write to an element of v. They do not state that indexing returns a mutable reference to element 2 used for this store.
+C195	S	792,864,1057	index-reborrow	The copies of the v hover name its indexing loan, leaving **_13 reborrowed into _12 for push and the reference stored in element 0 indistinguishable.
+C196	S	154,220,225	lane-certainty	The true arm’s b.0 transfer is explicit at 220. The lane still claims only a possible move of an unspecified part of b despite the definite transfer at bb6[2].
+C198	S	114,117,143	conditional-move	h is passed into Some in take_opt, but the merge assigns both g and h the same On this path condition. Target 143 says only take_opt receives Some(…).
+C206	S	32	none-result	The else statement names Option for h. bb4[0] allocates its None variant, which is omitted, unlike the Some variant on the other arm.
+C216	S	89,139,141	return-reborrow	Deref of self.s yields &str. Neither that conversion nor the last use of self states the reborrow of its result actually returned through _0 on this branch.
+C219	S	14,22	index-result	The receiver borrow for v[1] is present twice. Missing the returned reference pointing at that element and the copy of its contents into insert’s argument.
+C224	I	-	coercion	bb1[23] is a Cast of the byte literal reference to &[u8]. The cast is distinct from borrowing or copying a literal. I have no approval to extend C3.
+C228	S	303,307,311,314	replacement	Target 303 states both no destructor and old value dropped without assigning them to writes. Executing repeated prints drop b then drop untouched: a moved out, the first write receives b, the next drops it for c. Target 314 omits the new d source.
+C231	I	26,29,31	partial-shell	bb7 extracts both d and n, no runtime drop at bb16[1]. The None-arm field drop cited by the other reader belongs to bb12 instead. C7 excludes the live discriminant.
+C246	S	91	none-result	On each pass only the Option type is given for y. Neither style identifies None from the explicit y = None replacing the old value.
+C248	I	55,89,160	reborrow-end	At bb1[10] the intermediate **_4 loan 1 ceases, then q.1 still mutates *e at bb2[0]. The later end for e is a different loan. C10 excludes indexed loan 1.
+C254	S	91,94,110	sequential-test	The transfer into a is visible. Target 91 itself conditions it on n == 3 and n == 6 with no intervening write indicated. These are breaks in separate loops with increments in between.
+C262	S	147	closure-drop	A transfer from captured v is stated but the destination drop is missing. Coupled with no destructor here for v, this can mislead about whether the moved value ever gets dropped.
+C265	C	194	C8	The _26.Break.0 copy into _31:residual at bb20[1] is Option<Infallible> inside ? lowering. The resulting None return is stated. Same reasoning as C233 and C250.
+C284	I	11,15	reborrow-end	Loan 2 through *_5 stops at bb4[5] with the deref_mut temporary. The outer lender v remains borrowed through slice. The later end for v does not cover loan 2.
+C297	R	66	destructuring	_11 carries the staged copy from _5 to k at bb8[3]. _5 is tagged user and lhs at the k span, so scratch-to-scratch is unsafe. The closing hover shows k getting the i32.
+C302	S	555,563,616	receiver-slice	The last_mut loan of v and q’s type do not state the intervening return of a mutable slice by DerefMut or the reborrow of that slice at bb22.
+C313	S	394	result-owner	The assignment to _0 constructs Result<(),String> with drop glue at bb14[4]. Row 37 for the () input already has C9. No Ok return counterpart to the Err at 394.
+C315	R	174,175	iterator-exit	bb13[3] is the runtime iterator drop shared by break and exhaustion. The break for x > 2 and normal close each show it, so it is already stated.
+C339	S	21,24,45	indirect-call	The move of s and return into w are separate facts. No statement sends the String from _5 to the argument of f at bb1[9].
+C364	S	-	const-owner	No pointer states the Vec::new result in EMPTY. The initializer constructs a drop-bearing value. C3 covers copies and borrows of constants.
+C368	S	29	replacement	Target 29 reports a new write then Rust drops **b here. The drop at bb6[0] is of the old String and precedes installation of String::new.
+C379	S	291,443	repeated-call	Both targets repeat loan ends and reborrows through r twice. Neither identifies which read uses the pick result and which uses &c at bb5[11].
+C382	S	65,78,82	receiver-slice	The mutable borrow of v through push_str omits the DerefMut result _8 and the reborrowed mutable slice for last_mut. The later unwrap result is distinct.
+C393	S	6,8	index-result	Both targets say v is borrowed for v[0]. There is no reference from the indexing result _15 to field n for println!.
+X002	I	14,23	matched-shell	The bb4 None edge has no Box and no destructor. The temporary’s drop check still counts live. No new visible effect, C7 would be too broad here.
+X006	S	7,8,13	short-circuit	The last direct use is labelled On this path without saying the right operand was skipped. On the other edge v is needed again for push.
+X010	S	16	aggregate-owner	The two inner constant stores do not establish that Guard(1) and Guard(2) are owned by fields a and b of the returned Pair at bb0[4].
+X053	S	16,25,8,9	tuple-input	tup becomes unusable. The temporary has two fields and supplies t later. No target describes the move of tup into its second slot for the match.
+X062	S	-	const-owner	The non-Copy Flag(1) moves into tuple slot 0 in INIT at bb0[2]. There is no hover in that body and this move falls outside C3.
+X063	S	28	aggregate-owner	This is fn make() returning Pair. The constants stored inside two Guards at 28 do not cover transferring the Guard with Drop into field a.
+X064	S	6,31,32,22	pattern-end	The stated edit_first end is for the outer arr borrow at L7. The separate index 1 loan 2 ends at bb4[9] on L4. push has yet another reborrow.
+X068	R	45	named-copy	The a read is for a tuple, outside operators in C2. The text explicitly states Copy from a.
+X069	S	9,41	or-condition	The first field cited by the second reader is the true alternative, whereas bb3[1] receives the third on false. On t, both say On this path without a distinguishing test.
+X071	I	35,45	matched-shell	The bb9[1] check after b takes the Box has no runtime destructor. The root and discriminant are live with Some.0 absent, excluding C7. Only the payload move has a separate visible effect.
+X073	R	49	closure-input	The shared borrow of captured s for len is stated at 49, exactly the reference in _2 supplied at bb0[2]. This is a call argument, outside C2.
+X086	S	26,17	conditional-write	The full target states both After two ? operations succeed and When ? succeeds for the write to a. The first success only stages the value, which drops at 17 if ob fails.

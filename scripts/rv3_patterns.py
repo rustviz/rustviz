@@ -53,8 +53,9 @@ def read_through(b,i,n,l,origin):
         for u,base in anchors(b,place["local"]):
             if not on_site(b,lender,u.m):
                 continue
-            source = u.match(quote(b.source(i)+" borrows "+base+" immutably for "+name+"."),
-                             quote(b.source(i)+" borrows "+base+" immutably for "+name+"."),
+            purpose = " for "+b.source(i)+" to supply "+name+"."
+            source = u.match(quote("Rust borrows "+base+" immutably"+purpose),
+                             "[Ii]mmutable borrow of "+quote(base+purpose),
                              context=qualifier(b,lender))
             dest = t.match(quote(name+" now holds a copy of the value selected by indexing "+base+"."),
                            quote(name+" gets a copy from indexing "+base+"."),context=qualifier(b,i))

@@ -1,0 +1,141 @@
+C004	RC	84,85	85	iterator-drop	for_iterator_drop.rs
+C008	SR	169,243	169,174	competing-ends	rv3_v2_iterator_contents.rs
+C011	SR	19,23	17,19	unit-variant	box_list_while_let_link_only_2018.rs
+C013	SR	71	71,88	coerced-reborrow	coerced_reborrow_arrow_926.rs
+C025	disjoint	205	207	closure-consumption	rv3_closure_call_results.rs
+C033	SR	55,73	73,55	index-result	match_on_borrow_binding_1235.rs
+C050	SR	1012	1012	unit-variant	branch_holder_1435.rs
+C056	SR	156,159	159	loop-field	adapter_loops_on_mut_1066.rs
+C064	disjoint	2831	3020	slice-argument	cr_p27_big.rs
+C067	disjoint	16,17	18	try-drop	1726_try_block_scope_end.rs
+C069	CR	98,99	99,118	projected-C10	for_pattern_rest_drop_1434.rs
+C077	SR	425	425	conditional-scope	rv3_1907_2711_15_arrow_along_leg.rs
+C079	RC	65	11	match-eq	cr_p01_strlit_arm.rs
+C079	invalid	RC	11	[[11, 'missing', '']]
+C083	CR	15	15,16	projected-C10	v13b_f07min_m1.rs
+C092	RC	121	63	try-residual	for_iterator_try_panic.rs
+C096	disjoint	777	697,775	failed-pattern	rv3_1957_shared_payload_swap.rs
+C108	SR	197,201,205,206	197,201	tuple-construction	let_tuple_wild_branch_1011.rs
+C109	RC	85	42	try-residual	fub3_reserved_end.rs
+C109	invalid	RC	42	[[42, 'missing', '']]
+C113	SR	111,137	111,138	conditional-argument	call_arg_branch_value_1174.rs
+C115	SR	657	657	replacement-order	1677_drop_holder_rhs.rs
+C116	SR	338,610	610,338	tuple-construction	straight_display_windows_1966.rs
+C119	IS	242,280	242,280	enum-drop-check	struct_update_after_return_1530.rs
+C124	SR	147,150,166	150,147	indexed-receipt	1642_projected_branch_writes.rs
+C135	SR	89,98	89	loop-item	for_iterator_drop.rs
+C136	SR	30,44	30	box-move	p4_box_join.rs
+C160	SR	53,54,86	53,79	break-reference	issue_1909_review_exits.rs
+C174	IS	-	55,74	enum-drop-check	progen_1906_2711_12_oracle_usable.rs
+C176	SR	13,16,18	16	question-success	try_two_operands_on_a_line.rs
+C177	SR	11,13	13	unit-variant	cr_p11c_rec_move_field.rs
+C183	SR	441,442,443,532	442,443	pattern-end	pattern_ref_into_call_lenders_1368.rs
+C185	RC	4	15	delayed-some	unreachable_let_else_1935.rs
+C190	disjoint	58	87	indexed-reborrow	index_reborrow_through_ref.rs
+C192	SR	52	52,107	index-result	index_assign.rs
+C195	SR	792,864	864,1057	indexed-reborrow	assign_branch_reborrow_holder_1482.rs
+C196	SR	154,220,225	220	boxed-field	rv3_owner_lines_1852.rs
+C198	SR	114,117	117,143	branch-cue	call_arg_branch_value_1174.rs
+C206	SR	32	32	unit-variant	1750_if_arms_mixed_kinds.rs
+C216	SR	89,141	141,139	return-coercion	fn_ret_ref_arg_lists.rs
+C219	SR	14	14,22	index-result	v13_s05_twophase_vec.rs
+C224	IC	-	20	literal-unsizing	shared_coerced_reborrow_939.rs
+C224	invalid	IC	20	[[20, 'not in packet', 'c@L9-10:line:full_privilege']]
+C228	SR	303,307,311,314	311,307,314	tuple-overwrite	assignment_review_p4.rs
+C231	IR	26,29,31	34,31	empty-drop	tuple_scrutinee_field_bind_976.rs
+C246	SR	91	91	unit-variant	while_let_binding_kinds.rs
+C248	IR	55,89,160	89,159	temporary-kill	box_deref_reborrow_holders.rs
+C254	SR	93,94,110	91,94	sequential-tests	loop_break_value_cond_receivers.rs
+C262	SR	147	147	capture-drop	try_after_fnonce_call_1136.rs
+C265	RC	194	79	try-residual	progen_1906_2711_44_oracle_usable.rs
+C284	IR	11,15	9,12	temporary-kill	1123_self_reslice.rs
+C297	RC	66	66	loop-receipt	loop_break_destructure_init_1396.rs
+C302	SR	555,563	563,616	receiver-slice	same_name_bindings_1400.rs
+C313	SC	394	37	unit-variant	1699_try_projected_place.rs
+C313	invalid	SC	37	[[37, 'not in packet', 'hdr:(temporary)@b14_p1']]
+C315	RC	174,175	55	loop-drop	copy_local_exit_scope_1348.rs
+C339	SR	21,24,45	21,45	indirect-call	cr_n11_ctor_call.rs
+C364	SC	-	0	constant-result	const_static_read.rs
+C364	invalid	SC	0	[[0, 'not in packet', 'hdr:GREETING@b5_p0']]
+C368	SR	29	29	replacement-order	1735_deref_deref_write.rs
+C375	disjoint	52,53	54	flagged-drop	call_arg_before_try_1195.rs
+C379	SR	291	291,443	repeated-call	repoint_review.rs
+C382	SR	65,82	65,78	deref-result	nfix1_argument_owner.rs
+C393	SR	6	6,8	index-result	assign_field_of_method_result.rs
+X002	IS	14,23	14,23	none-drop	temp_scrutinee_option_box_let_else_moves_box_drops_none.rs
+X006	SR	7,8	7,13	short-circuit	bool_short_circuit_with_two_phase_push_on_rhs.rs
+X010	SR	16	16	aggregate-owners	struct_update_from_temp_drops_overridden_field_at_semicolon.rs
+X028	disjoint	56	55	early-drop	closure_returning_option_uses_try_op_independently.rs
+X038	disjoint	26	25	guard-scope	guard_borrows_one_field_body_mutates_disjoint.rs
+X042	disjoint	58,48	55,47	boxed-break	labeled_loop_unwraps_option_box_chain_with_break_value.rs
+X053	SR	16,25,8,9	25,16	tuple-input	or_pat_tuple_rest_drops_different_positions.rs
+X055	disjoint	15	16	early-drop	try_op_in_destr_assign_rhs_preserves_old_lhs_on_none.rs
+X057	disjoint	79	154,156	BorrowGuard	labeled_loop_break_drops_inner_refcell_guard_before_outer_mut.rs
+X057	invalid	RR	154,156	[[154, 'missing', ''], [156, 'missing', '']]
+X058	disjoint	59,78	46	copy-some	ed2024_let_chain_drops_refcell_before_else.rs
+X060	disjoint	18	5	call-aggregate	ed2024_move_closure_copy_field_leaves_noncopy_sibling.rs
+X060	invalid	RR	5	[[5, 'not in packet', 'get_tag@L10-11:line:full_privilege']]
+X061	disjoint	191,195	8	guard	option_box_or_pat_with_guard_on_pair.rs
+X061	invalid	RR	8	[[8, 'not in packet', '(temporary)@L11:dot:acquire+temporary_drop']]
+X062	SC	-	2	const-owner	const_drop_in_match_scrutinee_drops_at_match_end.rs
+X062	invalid	SC	2	[[2, 'not in packet', 'hdr:(temporary)']]
+X063	SC	28	3	aggregate-owner	rest_pat_on_temp_drops_skipped_before_stmt.rs
+X063	invalid	SC	3	[[3, 'not in packet', '(temporary)@L20-21:line:full_privilege']]
+X064	SR	6,31,32,22	15	pattern-end	closure_captures_whole_array_even_when_indexing_one.rs
+X065	disjoint	172	2,5	call-input	cond_init_generic_param_used_twice_only_if_copy.rs
+X065	invalid	RR	2,5	[[2, 'not in packet', 'hdr:b@b3_p0'], [5, 'not in packet', 'hdr:a@b5_p1']]
+X066	disjoint	20	4	borrow-start	ref_in_struct_reassigned_in_loop_holds_both_lenders.rs
+X067	disjoint	54	20	capture-write	closure_captures_field_by_mut_for_destr_assign.rs
+X067	invalid	RR	20	[[20, 'not in packet', 'p@L9-10:line:full_privilege']]
+X068	RC	45	37	copy	closure_returning_option_uses_try_op_independently.rs
+X069	SR	9,41	11,12	or-condition	or_pat_tuple_rest_drops_different_positions.rs
+X069	invalid	SR	11,12	[[11, 'not in packet', 'pick_tag>(temporary)@b9_p1@L14:arrow:move'], [12, 'not in packet', 'self@L4:dot:init_ref_param+ref_go_out_of_scope']]
+X070	disjoint	45	63	field-reborrow	disjoint_fields_through_nested_box_vs_custom_deref.rs
+X070	invalid	RR	63	[[63, 'not in packet', 'hdr:mb.0.b']]
+X071	IC	35,45	48	matched-shell	two_phase_vec_push_option_box_take_from_sibling.rs
+X071	invalid	IC	48	[[48, 'not in packet', 'v@b4_p1@L9:dot:acquire']]
+X072	disjoint	7	11	nested-call	two_phase_through_nested_box_vec.rs
+X073	RC	49	7	closure-call	generic_fn_once_vs_fn_mut_closure_dispatch.rs
+X073	invalid	RC	7	[[7, 'not in packet', 'hdr:s']]
+X074	disjoint	50	41,42,43	part-drop	slice_pat_range_at_bind_with_move.rs
+X075	disjoint	22,31	11,12	call-result	disjoint_fields_through_nested_box_vs_custom_deref.rs
+X076	disjoint	20	8	aggregate-input	disjoint_tuple_fields_borrow_and_move_separately.rs
+X076	invalid	RR	8	[[8, 'not in packet', 'r1>tup.1@L5:arrow:mutable_die']]
+X077	disjoint	71	17,19	autoref	slice_pat_at_rest_mut_split.rs
+X077	invalid	RR	17,19	[[17, 'missing', ''], [19, 'not in packet', 'items@L3:branch_line:full_privilege']]
+X078	disjoint	33	0	closure-return	ed2024_closure_moves_one_field_outer_reinits_it.rs
+X079	disjoint	101	3	constructor	expr_closure_captures_enum_field.rs
+X079	invalid	RR	3	[[3, 'not in packet', 'hdr:rhs']]
+X080	disjoint	38	14	borrow-start	assign_generic_emits_drop_only_when_not_copy.rs
+X081	disjoint	168	35,37	guard-view	guard_with_at_binding_copy_range.rs
+X082	disjoint	70	86	caller-boundary	ed2024_let_chain_drops_refcell_before_else.rs
+X083	disjoint	45	7	constructor	list_iterative_drop_mem_replace.rs
+X083	invalid	RR	7	[[7, 'missing', '']]
+X084	disjoint	40	98	temp-end	temp_ext_through_box_deref_vs_as_ref.rs
+X084	invalid	RR	98	[[98, 'missing', '']]
+X085	disjoint	81	5	call-aggregate	closure_inside_match_guard_borrows_pattern_binding.rs
+X085	invalid	RR	5	[[5, 'not in packet', 'opt@L7-8:line:full_privilege_uninit']]
+X086	SR	26	58	conditional-write	try_op_in_destr_assign_rhs_preserves_old_lhs_on_none.rs
+X086	invalid	SR	58	[[58, 'missing', '']]
+X087	disjoint	27	9,0,10	call-ref	mut_ref_moves_into_generic_vs_reborrows_concrete.rs
+X087	invalid	RR	9,0,10	[[0, 'not in packet', 'hdr:s@b3_p0']]
+X088	disjoint	19	5	call-aggregate	partial_move_generic_field_copies_when_copy_bound.rs
+X088	invalid	RR	5	[[5, 'not in packet', 'v@b7_p0@L9-10:line:full_privilege']]
+X089	disjoint	14	75	index-write	two_phase_compound_assign_index_in_loop.rs
+X089	invalid	RR	75	[[75, 'missing', '']]
+X090	disjoint	25	13	field-borrow	disjoint_fields_through_nested_box_vs_custom_deref.rs
+X091	disjoint	33	14	aggregate-input	generic_array_slice_pat_copy_vs_move.rs
+X091	invalid	RR	14	[[14, 'not in packet', 'arr@b3_p0>first@b3_p0@L3:arrow:copy']]
+X092	disjoint	33	7,8,9,14	aggregate-fields	generic_array_slice_pat_copy_vs_move.rs
+X092	invalid	RR	7,8,9,14	[[7, 'not in packet', 'arr@b3_p0@L4-5:line:full_privilege'], [8, 'not in packet', 'first@b3_p0@L3-4:line:full_privilege'], [9, 'not in packet', 'first@b3_p0@L4-5:line:full_privilege'], [14, 'not in packet', 'arr@b3_p0>first@b3_p0@L3:arrow:copy']]
+X093	disjoint	14	9,10	aggregate-option	nested_match_inside_guard_expr.rs
+X093	invalid	RR	9,10	[[9, 'not in packet', 'a@L5:dot:acquire+move+owner_go_out_of_scope'], [10, 'not in packet', 'b@L4:dot:acquire+owner_go_out_of_scope']]
+X094	disjoint	17	13	question-value	try_op_in_destr_assign_rhs_preserves_old_lhs_on_none.rs
+X095	disjoint	121,78,117	20,21	aggregate-option	range_or_pat_arm_move_split.rs
+X095	invalid	RR	20,21	[[20, 'missing', '']]
+X096	disjoint	29	6	temp-stage	destr_assign_into_moved_struct_fields.rs
+X097	disjoint	79	37	flag-drop	try_op_on_rhs_of_short_circuit_and_runs_conditionally.rs
+X098	disjoint	49	34	break-drop	break_value_from_labeled_block_drops_extended_temp_after_eval.rs
+X098	invalid	RR	34	[[34, 'not in packet', 'self@L4:dot:init_ref_param+ref_go_out_of_scope']]
+X099	disjoint	15	24	question-move	try_op_in_destr_assign_rhs_preserves_old_lhs_on_none.rs
+X100	disjoint	54	28	tuple-copy	closure_captures_field_then_struct_update_overrides_it.rs

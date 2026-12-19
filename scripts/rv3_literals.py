@@ -30,12 +30,18 @@ class Product:
 
 def written(b,i):
     e=b.events[i]
+    if e.get("aggregate") and b.v[e["place"]["local"]]["needs_drop"] and e["repr"]["glue"]:
+        return literal(b,i)
+
+
+def literal(b,i):
+    """Check the syntax and input slots independently of the need for drop glue."""
+    e=b.events[i]
     p=e["place"]
     l=p["local"]
     shape=e.get("aggregate")
     if (not shape or not shape["arity"] or not b.scratch(l) or p["projection"]
-            or only(b.defs[l])!=i or e["k"]!="Assignment" or not b.v[l]["needs_drop"]
-            or not e["repr"]["glue"] or b.site(i)["macros"]):
+            or only(b.defs[l])!=i or e["k"]!="Assignment" or b.site(i)["macros"]):
         return
     # Local declarations erase the borrow checker's region numbers.
     # Only product shape and field positions are at issue here.

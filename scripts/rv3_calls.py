@@ -20,6 +20,41 @@ class Call:
         return only(r for r in self.body.d.hir["argument"]
                     if r[4:7] == (self.body.owner,self.written[5],pos))
 
+    def written_position(self, ordinal):
+        """Map a MIR argument to the written number and arity.
+
+        Check the HIR argument sequence against the MIR slots. In
+        receiver syntax, the expression before the method is outside
+        the numbered list. A UFCS call writes that argument explicitly.
+        """
+        app = self.written
+        args = self.block["arguments"]
+        sent = self.args.get(ordinal)
+        if (not app or sent is None or app[-1] not in ("method", "call")
+                or app[-2] != len(args) or not 1 <= ordinal <= len(args)
+                or self.target() not in self.names() or self.block.get("call_source") != "Normal"
+                or self.body.events[self.result].get("callable")):
+            return
+        e = self.body.events[sent]
+        if e["k"] == "Move" and not e["move_out"]:
+            return
+        if not self.block.get("method"):
+            arg = self.argument(ordinal - 1)
+            if app[-1] == "call" and arg and list(arg[:2]) == args[ordinal - 1]["span"]:
+                return ordinal, len(args)
+            return
+        # The checker for written positions was introduced with the
+        # new captions. Older checkouts cannot prove this mapping.
+        try:
+            from rv3_positions import inputs
+        except ModuleNotFoundError as error:
+            if error.name != "rv3_positions":
+                raise
+            return
+        position = (inputs(self) or {}).get(sent)
+        if position and position[0] is not None and position[1] == self.argument(ordinal - 1):
+            return position[0], len(args) - int(app[-1] == "method")
+
     def target(self):
         if not self.written:
             return
@@ -79,7 +114,7 @@ def call(b, n):
             return
         operands[p] = m
     src = b.site(j)
-    app = only(r for r in b.d.hir["application"] if r[4] == b.owner and list(r[:2])==src["span"])
+    app = only(b.applications.get(tuple(src["span"]), ()))
     if app and not result.get("callable") and app[-2] != result["arity"]:
         app = None
     return Call(b,j,src,block,operands,app,block["callee"].split("::")[-1])

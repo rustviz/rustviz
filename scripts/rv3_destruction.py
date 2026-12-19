@@ -384,8 +384,16 @@ def box_drop(b, site, label, read, pieces, runs, allocations):
     if not pieces:
         if inside not in e["absent"] or inside in e["initialized"]:
             return
-        full.append("Rust frees the Box allocation for " + name + r" without dropping its contents\.")
-        brief.append("Only the Box allocation for " + name + r" is freed\.")
+        from rv3_box_layout import payload_size
+        size = payload_size(b, p)
+        if size is None:
+            return
+        if size in (0, "unknown"):
+            full.append("The contents of " + name + r" aren’t dropped\.")
+            brief.append("No drop of " + name + r"’s contents\.")
+        else:
+            full.append("Rust frees the Box allocation for " + name + r" without dropping its contents\.")
+            brief.append("Only the Box allocation for " + name + r" is freed\.")
     elif pieces == [inside] and b.events[runs[0]]["guard"]:
         full.append(r"Rust checks a drop flag and drops \*" + name + r" only if it still holds a value\.")
         brief.append(r"\*" + name + r" dropped if initialized\.")
@@ -704,6 +712,10 @@ def drops(b):
                 m = b.by_target[target].m
                 if m.lane and failed_binding(b,i,m):
                     rows[m.line] = "failed let-else"
+            if shape == "allocation" and not places:
+                from rv3_box_layout import payload_size
+                if payload_size(b, q) in (0, "unknown"):
+                    shape = "Box after a payload move"
             b.record([i, *runs], citations, "drop " + shape + (" with flag" if guarded else ""),rows=rows)
 
 

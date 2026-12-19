@@ -1,0 +1,200 @@
+001	vfix14a2_nc5_break_if_value.rs	9	9	15	CallResult	temporary	ref	8	[5, 5]	&str
+002	cursor_take_2023.rs	6	25	9	Assignment	temporary	ref	12	[6, 4]	&mut std::option::Option<std::boxed::Box<Node>>
+003	fubatch1_rt38_shared_of_mut_vs_mut_of_shared.rs	3	4	9	Borrow	binding	named	3	[2, 6]	&mut std::string::String
+004	or_pattern_nested_if_let.rs	3	2	2	Move	temporary	own	4	[1, 0]	std::string::String
+005	exit_path_dependent_drops.rs	6	21	45	ScopeEnd	binding	named	3	[11, 0]	std::string::String
+006	for_var_range.rs	4	2	8	Assignment	temporary	other	5	[0, 7]	i32
+007	index_assign.rs	5	41	14	Copy	temporary	ref	12	[7, 0]	&i32
+008	field_write_through_ref_column.rs	11	82	37	Borrow	binding	named	17	[21, 5]	&mut S
+009	closure_capture_arm_tail_1523.rs	3	6	7	Assignment	temporary	ref	6	[1, 2]	&mut std::string::String
+010	box_rebox_branch_1220.rs	5	25	33	Move	temporary	own	10	[14, 0]	std::string::String
+011	assign_branch_reborrow_holder_1482.rs	12	15	142	Move	temporary	ref	9	[4, 2]	&mut std::string::String
+012	borrow_wording_review_1909.rs	43	13	80	CallerBoundary	argument	named	1	[1, 1]	&std::string::String
+013	one_line_join_below_1392.rs	4	41	14	LoanEnd	binding	named	1	[10, 5]	std::string::String
+014	rv3_stacked_owner_title_1875.rs	8	7	10	Assignment	temporary	ref	4	[0, 5]	&Pair
+015	edition2024/progen_1906_2711_42_oracle_borrowed.rs	11	114	30	ScopeEnd	binding	named	18	[30, 1]	&std::string::String
+016	for_break_drops.rs	3	91	11	ScopeEnd	binding	named	16	[20, 0]	std::string::String
+017	known_bugs/1750_mixed_arm_holder.rs	3	10	6	Assignment	temporary	other	6	[1, 5]	(&i32, &mut i32)
+018	known_bugs/1689_kept_field_loans.rs	45	6	98	Borrow	binding	named	2	[1, 2]	i32
+019	known_bugs/1711_struct_inner_moves.rs	11	4	28	Assignment	temporary	own	5	[0, 5]	std::string::String
+020	p4_indexed_holders.rs	5	40	9	Assignment	binding	named	4	[4, 0]	[&std::string::String; 2]
+021	nfix1_mixed_mut_header.rs	3	25	13	Move	binding	named	8	[8, 2]	std::string::String
+022	p4_note_review.rs	10	5	36	Assignment	temporary	other	4	[0, 7]	bool
+023	geometry_1907/rv3_1907_1127_27_arrow_along_leg.rs	3	21	3	LoanEnd	argument	named	2	[2, 6]	std::option::Option<std::string::String>
+024	loop_break_destructure_init_1396.rs	10	3	51	Move	temporary	own	8	[3, 0]	std::string::String
+025	borrow_end_nll.rs	6	32	19	Move	temporary	other	7	[2, 20]	H<'_>
+026	pattern_fixes_1169_1181_1177.rs	25	14	62	Move	temporary	own	14	[8, 0]	std::string::String
+027	rv3_projection_identity.rs	13	0	7	CallResult	temporary	own	3	[0, 3]	std::string::String
+028	shapes/v13b_f13_mem_take_field.rs	7	4	9	Assignment	temporary	ref	4	[0, 3]	&mut std::string::String
+029	known_bugs/1732_stored_loan_kinds.rs	3	11	4	Assignment	return	return	0	[1, 0]	&std::string::String
+030	geometry_1907/rv3_1907_1127_32_arrow_along_leg.rs	7	2	7	Assignment	return	return	0	[0, 0]	&std::string::String
+031	labeled_block_pattern_1226.rs	7	17	26	Assignment	binding	named	4	[7, 2]	std::string::String
+032	rv3_1935_17.rs	3	29	4	Assignment	temporary	ref	9	[9, 0]	&mut std::slice::IterMut<'_, std::string::String>
+033	rv3_table_titles_1848.rs	27	40	92	Move	temporary	own	19	[24, 0]	std::boxed::Box<std::string::String>
+034	vfix1_closure_question_owned.rs	4	8	5	Move	temporary	own	6	[1, 5]	std::vec::Vec<std::string::String>
+035	same_name_bindings_1400.rs	3	44	12	Borrow	binding	named	1	[12, 5]	std::vec::Vec<std::string::String>
+036	geometry_1907/rv3_1907_1127_23_arrow_along_leg.rs	3	32	6	Move	binding	named	18	[9, 2]	std::string::String
+037	edition2024/let_chain_join_before_if_1460.rs	8	22	53	Assignment	temporary	own	8	[14, 0]	std::option::Option<std::string::String>
+038	nested_loop_entry_1019.rs	4	14	34	Copy	argument	named	2	[5, 5]	usize
+039	cn1_census_producers.rs	8	5	31	Assignment	temporary	ref	6	[0, 5]	&std::string::String
+040	operator_result_destination_1351.rs	15	20	30	Move	binding	named	2	[5, 2]	std::string::String
+041	known_bugs/1588_field_repoint_in_arm.rs	12	34	61	LoanEnd	argument	named	2	[3, 2]	std::string::String
+042	branch_destructure_lenders_1405.rs	6	22	11	CallResult	temporary	ref	10	[4, 6]	&str
+043	mut_ref_moved_in_arm_1416.rs	10	18	67	GuardView	binding	named	7	[6, 1]	&std::string::String
+044	ctor_cond_assign_holder_1470.rs	11	119	99	LoanEnd	binding	named	1	[11, 4]	std::string::String
+045	closure_never_call_1562.rs	14	2	49	Move	argument	named	1	[0, 2]	{closure@src/lib.rs:49:13: 49:20}
+046	boxed_closure_drop_1107.rs	8	14	21	Move	temporary-copy-type	other	5	[1, 11]	{closure@src/lib.rs:21:51: 21:53}
+047	field_arms_lenders_siblings_1402.rs	13	32	15	Assignment	temporary	ref	10	[10, 4]	&std::string::String
+048	typed_table_columns.rs	3	55	8	ScopeEnd	binding	named	2	[9, 0]	(std::string::String, std::string::String)
+049	join_below_arm_on_closing_row_1374.rs	6	107	15	LoanEnd	binding	named	1	[10, 4]	std::string::String
+050	rv3_issues/1665_branch_downgrade_in_some.rs	3	1	1	Borrow	argument	named	1	[0, 0]	&mut std::string::String
+051	shapes/cr_p27_big.rs	3	1829	118	Assignment	temporary	ref	488	[298, 8]	&std::string::String
+052	edition2024/chain_block_moves_ref_1262.rs	4	13	12	Move	binding	named	3	[3, 4]	&mut std::string::String
+053	rv3_1921_drop_holder_short_circuit.rs	9	30	10	Borrow	binding	named	2	[5, 5]	std::string::String
+054	scrutinee_temp_split_1386.rs	19	39	84	Move	temporary	own	1	[8, 10]	((std::string::String, i32), std::string::String)
+055	field_reborrow_param_1538.rs	10	11	39	Borrow	binding	named	2	[2, 8]	std::string::String
+056	rv3_closure_call_results.rs	23	12	95	Move	temporary	own	6	[1, 2]	std::result::Result<std::result::Result<std::string::String, ()>, ()>
+057	rv3_issues/1765_two_phase_multiline_insert.rs	7	22	5	LoanEnd	temporary	other	12	[2, 2]	i32
+058	field_reborrow_param_1538.rs	10	25	40	Assignment	temporary	ref	10	[3, 8]	&std::string::String
+059	fubatch1_closure_capture_drops.rs	5	4	8	CallResult	return	return	0	[0, 4]	std::string::String
+060	chained_field_assign_move.rs	7	68	14	RuntimeDrop	binding	named	1	[4, 3]	Person
+061	rv3_v2_iterator_contents.rs	4	347	25	LoanEnd	binding	named	1	[43, 2]	std::vec::Vec<i32>
+062	move_evaluation_review.rs	10	19	18	Move	temporary	own	6	[3, 1]	std::string::String
+063	rv3_issues/1622_run_move_closure_returns_capture.rs	5	2	4	Move	binding	named	1	[1, 3]	std::string::String
+064	p4_join_review.rs	16	57	105	RuntimeDrop	argument	named	4	[17, 0]	std::string::String
+065	p4_arm_review.rs	8	17	21	CallResult	temporary	ref	10	[2, 6]	&mut [u32]
+066	geometry_1907/rv3_1907_1127_30_arrow_along_leg.rs	5	13	7	CallResult	temporary	other	4	[2, 2]	std::option::Option<&std::string::String>
+067	issue_1909_true_assignment.rs	3	32	7	RuntimeDrop	binding	named	2	[7, 0]	std::string::String
+068	shapes/cr_p27_big.rs	3	1338	85	Assignment	temporary	ref	350	[212, 7]	&std::string::String
+069	borrow_struct_field_overwrite_call.rs	26	3	28	Borrow	binding	named	1	[2, 5]	std::string::String
+070	rv3_review_value_results.rs	28	1	41	Assignment	temporary	own	5	[0, 7]	std::result::Result<Observed, ()>
+071	rv3_issues/1715_nested_call_downgrade_push.rs	5	10	6	CallResult	temporary	ref	8	[1, 13]	&i32
+072	ref_reassigned_other_ref_dead_1439.rs	9	129	98	LoanEnd	binding	named	2	[8, 4]	std::string::String
+073	shapes/cr_p27_big30.rs	3	818	55	Assignment	temporary	ref	220	[132, 7]	&std::string::String
+074	loop_break_borrow_alt.rs	4	14	24	Assignment	temporary	ref	7	[5, 0]	&std::string::String
+075	place_without_column.rs	5	79	21	Assignment	temporary	ref	29	[25, 12]	&std::vec::Vec<Q>
+076	shapes/cr_p27_big.rs	3	2464	157	LoanEnd	binding	named	1	[407, 4]	std::string::String
+077	borrow_end_same_display_successors_1869.rs	4	7	14	LoanEnd	argument	named	1	[0, 5]	u32
+078	if_let_copy_and_move_out_of_scrutinee.rs	12	24	22	Assignment	temporary	own	12	[10, 2]	Msg
+079	for_iterator_continue_outer.rs	5	161	34	RuntimeDrop	binding	named	28	[31, 8]	std::string::String
+080	closure_in_one_line_arm_1420.rs	3	32	8	Assignment	temporary	ref	12	[9, 4]	&std::vec::Vec<std::string::String>
+081	holder_moved_borrow_1198_1199.rs	13	1	12	Borrow	binding	named	1	[1, 7]	std::string::String
+082	shapes/v13_s39_big150.rs	12	38	46	Move	temporary-copy-type	other	22	[9, 5]	std::option::Option<&Item>
+083	geometry_1907/rv3_1907_1127_48_line_through_fork.rs	3	2	2	Move	argument	named	1	[0, 1]	std::string::String
+084	edition2024/chain_field_write_returns_1349.rs	5	36	9	ReferenceBranch	binding	named	4	[9, 3]	&mut std::string::String
+085	macro_dbg.rs	7	355	20	Assignment	temporary	other	102	[15, 20]	i32
+086	return_elem_reborrow.rs	3	1	7	Borrow	argument	named	1	[0, 4]	&mut std::vec::Vec<i32>
+087	borrow_through_aggregate_1340.rs	52	455	135	LoanEnd	binding	named	1	[30, 5]	std::string::String
+088	known_bugs/projected_receiver_loans_1898.rs	10	74	66	Assignment	temporary	ref	36	[6, 11]	&mut std::vec::Vec<(&i32, &mut i32)>
+089	iter_next_into_holder_1395.rs	4	152	26	LoanEnd	binding	named	1	[15, 4]	std::string::String
+090	ref_subpattern_copy_874.rs	6	244	26	LoanEnd	binding	named	64	[31, 3]	std::vec::Vec<i32>
+091	rv3_closure_call_results.rs	24	1	92	Assignment	temporary	own	3	[0, 2]	std::string::String
+092	field_write_through_ref_column.rs	11	2	19	CallResult	temporary	own	4	[1, 2]	std::string::String
+093	known_bugs/1732_stored_loan_kinds.rs	10	8	31	LoanEnd	temporary	ref	5	[2, 7]	&mut std::string::String
+094	let_literal_call_temp_1376.rs	9	1	15	Assignment	temporary	own	2	[1, 0]	(i32, Q)
+095	for_ref_pattern_borrow.rs	3	91	10	Move	temporary-copy-type	other	31	[15, 4]	(i32, i32)
+096	rv3_issues/1779_vec_macro_loop_and_closure_elements.rs	3	12	3	Move	temporary	own	6	[7, 0]	std::string::String
+097	shapes/cr_p27_big30.rs	3	1042	70	Reservation	binding	named	1	[172, 3]	std::string::String
+098	rv3_issues/1766_overwrite_sibling_field_same_row.rs	7	19	5	Assignment	temporary	ref	9	[4, 16]	&mut std::string::String
+099	iter_next_into_holder_1395.rs	6	40	49	CallResult	temporary	other	8	[8, 1]	std::option::Option<&std::string::String>
+100	loop_break_borrow_alt.rs	4	28	23	Assignment	binding	named	6	[7, 1]	&std::string::String
+101	loop_break_value_outer_var.rs	3	13	11	Assignment	binding	named	3	[5, 1]	std::string::String
+102	try_moves_operand.rs	5	2	19	Move	argument	named	1	[0, 3]	std::option::Option<std::string::String>
+103	rv3_closure_call_results.rs	13	7	46	Move	temporary	own	4	[0, 8]	{closure@src/lib.rs:42:13: 42:20}
+104	exit_maybe_moved_1194.rs	10	23	86	Move	temporary	own	12	[15, 1]	std::ops::ControlFlow<std::result::Result<std::convert::Infallible, ()>, std::string::String>
+105	identity_swap.rs	6	47	9	Move	temporary-copy-type	other	15	[1, 16]	*const i32
+106	p4_arm_review.rs	15	2	31	Move	argument	named	1	[0, 4]	impl FnOnce() -> &'a i32
+107	assign_branch_holder_1455.rs	3	193	26	CallResult	temporary	own	50	[19, 1]	std::vec::Vec<&std::string::String>
+108	vfix6_stored_reference_alternatives.rs	6	88	52	Move	temporary-copy-type	ref	32	[12, 13]	&[&mut i32; 2]
+109	for_iterator_continue_outer.rs	4	141	20	RuntimeDrop	binding	named	21	[26, 8]	std::string::String
+110	downgrade_ends_1414.rs	19	110	67	Move	temporary-copy-type	ref	28	[12, 2]	&std::string::String
+111	rv3_issues/1662_cond_tuple_element_lenders.rs	3	30	8	Borrow	binding	named	2	[8, 1]	std::string::String
+112	param_ref_value_column.rs	4	6	10	LoanEnd	argument	arg	1	[0, 2]	i32
+113	or_pattern_let_reassign_holds.rs	6	65	8	Move	temporary	own	19	[15, 0]	std::option::Option<std::string::String>
+114	one_line_arm_overlap_1264.rs	5	10	19	Assignment	temporary	ref	6	[2, 1]	&mut std::string::String
+115	known_bugs/1632_extend_field_loan.rs	7	7	21	Borrow	binding	named	1	[2, 1]	Q
+116	borrow_wording_review_1909.rs	40	496	69	Move	temporary	other	122	[30, 19]	{closure@src/lib.rs:69:11: 69:13}
+117	let_else_borrow_ends_in_else_1573.rs	6	77	36	Assignment	binding	named	30	[19, 1]	std::string::String
+118	union_maybe_uninit_drops_1146.rs	21	98	64	ScopeEnd	binding	named	4	[27, 1]	std::mem::MaybeUninit<std::string::String>
+119	shapes/cr_p27_big.rs	3	878	55	Assignment	temporary	ref	220	[132, 7]	&std::string::String
+120	rv3_write_targets.rs	13	2	36	Borrow	argument	named	1	[0, 1]	&mut &mut i32
+121	edition2024/chain_assigns_ref_from_literal_1068.rs	3	43	5	Move	temporary-copy-type	ref	8	[4, 2]	&str
+122	iter_mut_holder_1399.rs	4	153	27	CallResult	temporary	other	29	[17, 1]	std::iter::Skip<std::slice::IterMut<'_, &std::string::String>>
+123	compound_assign.rs	6	9	10	Move	temporary	ref	5	[0, 5]	&mut std::vec::Vec<i32>
+124	vfix7_unreachable_in_dead_region.rs	9	9	74	LoanEnd	binding	named	2	[2, 6]	std::string::String
+125	element_box_field_borrow_1176.rs	7	241	19	CallResult	temporary	ref	67	[31, 6]	&mut i32
+126	shapes/v13_s42_question_closure_option.rs	4	31	6	Move	temporary-copy-type	other	5	[2, 1]	std::option::Option<&std::string::String>
+127	known_bugs/1595_struct_arm_parts_moved.rs	61	303	344	CallResult	temporary	own	124	[77, 8]	Pair
+128	shapes/cr_p27_big30.rs	3	76	7	Reservation	binding	named	1	[4, 3]	std::string::String
+129	value_not_resource_1163.rs	20	20	54	Move	temporary-copy-type	ref	6	[1, 8]	&i32
+130	pointer_into_holder_1382.rs	5	4	24	Assignment	temporary	ref	5	[2, 1]	&std::string::String
+131	fubatch4_cond_assign_ref_loop_slant.rs	3	31	9	LoanEnd	binding	named	1	[8, 0]	std::string::String
+132	shapes/cr_p27_big30.rs	3	1281	85	Move	temporary-copy-type	ref	350	[212, 8]	&std::string::String
+133	let_tuple_branch_value_1007.rs	5	15	33	DropSite	temporary	own	4	[5, 6]	(std::string::String, std::string::String)
+134	rv3_v2_iterator_contents.rs	4	332	24	CallResult	binding	named	97	[41, 1]	&i32
+135	boxed_closure_borrow_1104.rs	15	10	36	Assignment	temporary	other	6	[1, 3]	i32
+136	known_bugs/1736_try_call_arguments.rs	6	44	24	CallResult	temporary	own	18	[4, 10]	std::string::String
+137	struct_reassign_from_self_1508.rs	12	21	45	Move	temporary	own	7	[9, 0]	Pair
+138	known_bugs/1689_kept_field_loans.rs	64	4	134	Assignment	return	return	0	[0, 2]	&mut i32
+139	assign_branch_ref_arms_1393.rs	4	190	19	Borrow	binding	named	2	[25, 1]	std::string::String
+140	drop_flag_payload_1904.rs	5	36	18	Copy	temporary	other	12	[12, 1]	std::ops::ControlFlow<std::option::Option<std::convert::Infallible>>
+141	p4_reference_segments.rs	17	15	67	Borrow	argument	named	2	[2, 1]	&mut Pair
+142	guard_arm_pairing_row_1441.rs	3	20	13	LoanEnd	argument	named	1	[5, 3]	std::option::Option<i32>
+143	edition2024/cn2w2_producers_batch_b.rs	22	45	52	Move	temporary	own	13	[15, 1]	std::string::String
+144	mutref_call_through_812.rs	3	5	4	Reservation	binding	named	2	[1, 6]	&mut std::string::String
+145	branch_legs_table_review_1866.rs	7	4	58	Borrow	binding	named	3	[1, 5]	&mut std::string::String
+146	for_element_move_forms.rs	4	194	18	LoanEnd	binding	named	52	[62, 3]	std::vec::Vec<std::string::String>
+147	shapes/cr_p27_big30.rs	3	1246	82	LoanEnd	binding	named	1	[205, 2]	std::string::String
+148	loop_break_destructure_init_1396.rs	14	19	94	Copy	binding	other	7	[8, 2]	i32
+149	known_bugs/1623_fn_once_param_call.rs	8	50	24	CallResult	temporary	own	20	[7, 10]	std::boxed::Box<fn() -> std::string::String {std::string::String::new}>
+150	known_bugs/1699_try_projected_place.rs	6	20	19	CallResult	return	return	0	[6, 4]	std::task::Poll<std::result::Result<usize, std::string::String>>
+151	txfix4_unwind_drops.rs	5	16	19	DropSite	argument	named	1	[11, 0]	std::result::Result<std::string::String, std::string::String>
+152	dyn_unsize_ref_var_947.rs	6	5	18	Assignment	temporary	ref	5	[1, 7]	&mut &mut std::vec::Vec<u8>
+153	destructuring_assign_branches_1253.rs	5	24	30	Move	binding	named	3	[9, 3]	std::string::String
+154	rv3_projection_identity.rs	12	2	6	Assignment	return	return	0	[2, 0]	Packet
+155	nested_arm_lender_end_1418.rs	3	28	14	CallResult	temporary	other	9	[8, 2]	std::option::Option<&std::string::String>
+156	shapes/cr_p27_big.rs	3	1468	94	LoanEnd	binding	named	379	[235, 2]	std::string::String
+157	p4_indexed_review.rs	13	16	31	Assignment	temporary	ref	8	[2, 15]	&std::string::String
+158	edition2024/progen_1906_2711_12_oracle_usable.rs	4	64	21	ScopeEnd	binding	named	1	[23, 0]	std::string::String
+159	rv3_v2_reference_contents.rs	14	186	30	LoanEnd	binding	named	1	[31, 0]	i32
+160	loop_value_returned_1171.rs	11	231	72	CallResult	temporary	own	78	[31, 1]	std::string::String
+161	for_head_temp_in_arm_1535.rs	5	13	29	Move	binding	named	2	[4, 3]	std::vec::Vec<i32>
+162	try_two_operands_on_a_line.rs	4	4	11	Move	temporary	own	3	[0, 5]	std::result::Result<usize, std::string::String>
+163	aggregate_reborrow_1657.rs	8	27	17	Assignment	temporary	ref	11	[1, 1]	&i32
+164	nfix1_opened_drop.rs	15	23	34	Assignment	temporary	own	11	[8, 1]	std::string::String
+165	rv3_table_titles_1848.rs	20	79	60	RuntimeDrop	argument	named	1	[6, 1]	Arr
+166	branch_destructure_lenders_1405.rs	6	359	37	Copy	temporary	other	97	[46, 5]	(std::option::Option<&std::string::String>, i32)
+167	holder_tuple_literal_1459.rs	4	3	20	Assignment	temporary	ref	5	[2, 4]	&std::string::String
+168	p4_iterator_storage.rs	17	35	38	Move	temporary	own	19	[10, 8]	Trace
+169	edition2024/chain_block_if_1287.rs	5	27	24	ScopeEnd	binding	named	4	[10, 5]	i32
+170	or_pattern_let_shadowed_name.rs	3	155	11	ScopeEnd	binding	named	34	[29, 0]	std::string::String
+171	p4_indexed_holders.rs	5	82	12	CallResult	temporary	ref	24	[7, 4]	&str
+172	return_reborrow_tail_784.rs	14	15	39	Borrow	temporary-no-index	ref	6	[2, 0]	&str
+173	known_bugs/1686_nested_chain.rs	3	99	7	Copy	temporary	other	28	[26, 1]	std::option::Option<&std::string::String>
+174	struct_from_call_unread_field_1355.rs	11	7	8	Assignment	temporary	other	2	[0, 5]	Two<'_>
+175	known_bugs/1823_shared_ref_of_mut_siblings.rs	16	164	58	Borrow	binding	named	38	[12, 17]	i32
+176	known_bugs/1677_drop_holder_rhs.rs	23	11	82	Assignment	temporary	own	5	[2, 7]	H<'_>
+177	plain_struct_fields_move_1284.rs	10	10	27	Assignment	binding	named	6	[1, 3]	std::string::String
+178	shapes/cr_p27_big30.rs	3	711	49	Assignment	temporary	ref	189	[114, 8]	&std::string::String
+179	rv3_issues/1724_try_in_if_cond_assign_in_body.rs	3	14	3	Copy	temporary	other	9	[6, 1]	std::ops::ControlFlow<std::option::Option<std::convert::Infallible>, u8>
+180	tuple_scrutinee_nested.rs	6	7	32	Assignment	temporary	own	7	[3, 7]	std::string::String
+181	known_bugs/1626_repoint_return_let_else.rs	4	8	20	ReferenceBranch	binding	named	5	[3, 6]	&mut std::string::String
+182	edition2024/progen_1906_1127_remaining_01.rs	6	29	11	CallResult	temporary	own	13	[10, 5]	std::string::String
+183	dead_loan_note_sibling_branch_1153.rs	3	29	16	LoanEnd	binding	named	1	[4, 5]	std::string::String
+184	borrow_through_aggregate_1340.rs	32	2	44	Assignment	temporary	ref	2	[0, 1]	&mut std::string::String
+185	fnmut_call_unchanged.rs	4	6	6	Move	temporary	ref	2	[0, 2]	&mut std::string::String
+186	geometry_1907/rv3_1907_2711_25_arrow_along_leg.rs	9	73	29	Assignment	temporary	ref	22	[13, 2]	&Pair
+187	shapes/cr_p27_big.rs	3	485	28	Move	temporary	ref	105	[63, 4]	&mut std::string::String
+188	rv3_issues/1706_reborrow_stored_in_holder.rs	6	4	2	Assignment	temporary	ref	4	[0, 2]	&mut std::string::String
+189	edition2024/if_let_chain_else_try_moved.rs	5	2	21	Move	temporary	own	3	[1, 0]	std::string::String
+190	known_bugs/1580_repoint_nested_arm_dead_loan.rs	7	9	57	LoanEnd	argument	named	1	[0, 5]	std::string::String
+191	rv3_call_relationships.rs	10	56	38	Assignment	temporary	own	23	[9, 6]	{closure@src/lib.rs:37:16: 37:23}
+192	shapes/cr_p27_big30.rs	3	12	43	Activation	binding	named	1	[101, 2]	std::string::String
+193	aggregate_hold_end_1941.rs	20	33	154	Copy	binding	named	15	[7, 10]	[&std::string::String; 1]
+194	vfix1_closure_question_in_map.rs	3	33	3	Move	temporary	other	7	[10, 2]	std::iter::Map<std::slice::Iter<'_, std::string::String>, {closure@src/lib.rs:3:83: 3:86}>
+195	p4_result_loans.rs	7	66	9	Assignment	temporary	ref	23	[6, 5]	&mut std::string::String
+196	deferred_init_maybe.rs	3	264	35	RuntimeDrop	binding	named	2	[45, 0]	std::string::String
+197	exit_if_let_scrutinee_move_return.rs	4	11	15	Move	temporary	own	7	[5, 1]	std::vec::Vec<std::string::String>
+198	user_macro_forwards.rs	6	44	20	LoanEnd	binding	named	1	[6, 4]	std::string::String
+199	self_field_reassign_1411.rs	9	19	22	Move	temporary	own	4	[7, 0]	Pair
+200	two_field_borrow_through_ref_1080.rs	17	3	58	Borrow	argument	named	1	[0, 3]	&mut Bag

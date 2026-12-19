@@ -1,0 +1,16 @@
+n1_lane 25.0 (9, 13)
+n1_lane-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_lane-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+n1_loop 26.0 (11,)
+n1_loop-on-arm 'let _ = &v; let _m = v;' 0 []
+n1_loop-post-join 'let _ = &v;' 1 [('E0382', 'borrow of moved value: `v`')]
+seed97001_000885 153.1 (37,)
+seed97001_000885-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_000885-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_001647 44.1 (45,)
+seed97001_001647-on-arm 'let _ = &o; let _m = o;' 0 []
+seed97001_001647-post-join 'let _ = &o;' 1 [('E0382', 'borrow of partially moved value: `o`')]
+seed97001_003067 107.2 (37,)
+seed97001_003067-on-arm 'let _ = &s2; let _m = s2;' 0 []
+seed97001_003067-post-join 'let _ = &s2;' 1 [('E0382', 'borrow of moved value: `s2`')]
+Default changes {'n1_lane': [9, 13], 'n1_loop': [11], 'seed97001_000885': [37], 'seed97001_001647': [45], 'seed97001_003067': [37]}

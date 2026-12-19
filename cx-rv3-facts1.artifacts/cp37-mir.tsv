@@ -1,0 +1,189 @@
+scrutinee_literal_temps_954
+11	124	33	bb38[5]	Assignment	{'local': 52, 'projection': []}	std::option::Option<std::string::String>	Use	-	-	-
+11	125	33	bb38[5]	Move	{'local': 48, 'projection': []}	std::option::Option<std::string::String>	Use	0	[75]	-
+11	126	33	bb38[8]	CallResult	{'local': 54, 'projection': []}	Q	Call	-	-	make_q
+11	127	33	bb39[0]	Assignment	{'local': 53, 'projection': []}	std::string::String	Use	-	-	-
+11	128	33	bb39[0]	Move	{'local': 54, 'projection': [{'field': 0}]}	std::string::String	Use	0	[76]	-
+11	129	33	bb39[1]	Assignment	{'local': 51, 'projection': []}	(std::option::Option<std::string::String>, std::string::String)	Aggregate	-	-	{'arity': 2, 'constants': [], 'kind': 'tuple'}
+11	130	33	bb39[1]	Move	{'local': 52, 'projection': []}	std::option::Option<std::string::String>	Aggregate	0	[77]	-
+11	131	33	bb39[1]	Move	{'local': 53, 'projection': []}	std::string::String	Aggregate	1	[78]	-
+11	132	33	bb39[2]	DropSite	{'local': 53, 'projection': []}	-	-	-	-	-
+11	133	33	bb40[1]	DropSite	{'local': 52, 'projection': []}	-	-	-	-	-
+11	134	33	bb41[2]	Assignment	{'local': 55, 'projection': []}	isize	Discriminant	-	-	-
+11	135	33	bb41[3]	Move	{'local': 55, 'projection': []}	isize	SwitchInt	0	[81]	-
+11	137	34	bb44[1]	Assignment	{'local': 56, 'projection': []}	std::string::String	Use	-	-	-
+11	138	34	bb44[1]	Move	{'local': 51, 'projection': [{'field': 0}, {'downcast': 1}, {'field': 0}]}	std::string::String	Use	0	[82]	-
+11	171	34	bb47[5]	DropSite	{'local': 56, 'projection': []}	-	-	-	-	-
+struct_reassign_from_self_1508
+15	8	74	bb5[3]	Assignment	{'local': 6, 'projection': []}	std::string::String	Use	-	-	-
+15	9	74	bb5[3]	Move	{'local': 4, 'projection': []}	std::string::String	Use	0	[4]	-
+15	10	74	bb5[6]	Assignment	{'local': 8, 'projection': []}	Pair	Use	-	-	-
+15	11	74	bb5[6]	Move	{'local': 1, 'projection': []}	Pair	Use	0	[5]	-
+15	12	74	bb5[7]	CallResult	{'local': 7, 'projection': []}	std::string::String	Call	-	-	Pair::into_a
+15	13	74	bb5[7]	Move	{'local': 8, 'projection': []}	Pair	Call	1	[6]	-
+15	14	74	bb6[1]	Assignment	{'local': 5, 'projection': []}	Pair	Aggregate	-	-	{'adt': 'Pair', 'arity': 2, 'constants': [], 'destructor': False, 'fields': ['a', 'b'], 'kind': 'struct', 'name': 'Pair', 'variant': 0}
+15	15	74	bb6[1]	Move	{'local': 6, 'projection': []}	std::string::String	Aggregate	0	[8]	-
+15	16	74	bb6[1]	Move	{'local': 7, 'projection': []}	std::string::String	Aggregate	1	[9]	-
+15	17	74	bb6[2]	DropSite	{'local': 7, 'projection': []}	-	-	-	-	-
+15	18	74	bb7[1]	DropSite	{'local': 6, 'projection': []}	-	-	-	-	-
+15	19	74	bb8[1]	DropSite	{'local': 1, 'projection': []}	-	-	-	-	-
+15	20	74	bb9[0]	Assignment	{'local': 1, 'projection': []}	Pair	Use	-	-	-
+15	21	74	bb9[0]	Move	{'local': 5, 'projection': []}	Pair	Use	0	[12]	-
+15	22	74	bb9[1]	DropSite	{'local': 5, 'projection': []}	-	-	-	-	-
+16	8	81	bb5[4]	Assignment	{'local': 7, 'projection': []}	Pair	Use	-	-	-
+16	9	81	bb5[4]	Move	{'local': 1, 'projection': []}	Pair	Use	0	[4]	-
+16	10	81	bb5[5]	CallResult	{'local': 6, 'projection': []}	std::string::String	Call	-	-	Pair::into_a
+16	11	81	bb5[5]	Move	{'local': 7, 'projection': []}	Pair	Call	1	[5]	-
+16	12	81	bb6[2]	Assignment	{'local': 8, 'projection': []}	std::string::String	Use	-	-	-
+16	13	81	bb6[2]	Move	{'local': 4, 'projection': []}	std::string::String	Use	0	[7]	-
+16	14	81	bb6[3]	Assignment	{'local': 5, 'projection': []}	Pair	Aggregate	-	-	{'adt': 'Pair', 'arity': 2, 'constants': [], 'destructor': False, 'fields': ['a', 'b'], 'kind': 'struct', 'name': 'Pair', 'variant': 0}
+16	15	81	bb6[3]	Move	{'local': 8, 'projection': []}	std::string::String	Aggregate	0	[8]	-
+16	16	81	bb6[3]	Move	{'local': 6, 'projection': []}	std::string::String	Aggregate	1	[9]	-
+16	17	81	bb6[4]	DropSite	{'local': 8, 'projection': []}	-	-	-	-	-
+16	18	81	bb7[1]	DropSite	{'local': 6, 'projection': []}	-	-	-	-	-
+16	19	81	bb8[1]	DropSite	{'local': 1, 'projection': []}	-	-	-	-	-
+16	20	81	bb9[0]	Assignment	{'local': 1, 'projection': []}	Pair	Use	-	-	-
+16	21	81	bb9[0]	Move	{'local': 5, 'projection': []}	Pair	Use	0	[12]	-
+16	22	81	bb9[1]	DropSite	{'local': 5, 'projection': []}	-	-	-	-	-
+17	8	88	bb5[4]	Assignment	{'local': 6, 'projection': []}	std::string::String	Use	-	-	-
+17	9	88	bb5[4]	Move	{'local': 1, 'projection': []}	std::string::String	Use	0	[4]	-
+17	10	88	bb5[7]	Assignment	{'local': 8, 'projection': []}	Pair	Use	-	-	-
+17	11	88	bb5[7]	Move	{'local': 2, 'projection': []}	Pair	Use	0	[5]	-
+17	12	88	bb5[8]	CallResult	{'local': 7, 'projection': []}	std::string::String	Call	-	-	take
+17	13	88	bb5[8]	Move	{'local': 8, 'projection': []}	Pair	Call	1	[6]	-
+17	14	88	bb6[1]	Assignment	{'local': 5, 'projection': []}	Pair	Aggregate	-	-	{'adt': 'Pair', 'arity': 2, 'constants': [], 'destructor': False, 'fields': ['a', 'b'], 'kind': 'struct', 'name': 'Pair', 'variant': 0}
+17	15	88	bb6[1]	Move	{'local': 6, 'projection': []}	std::string::String	Aggregate	0	[8]	-
+17	16	88	bb6[1]	Move	{'local': 7, 'projection': []}	std::string::String	Aggregate	1	[9]	-
+17	17	88	bb6[2]	DropSite	{'local': 7, 'projection': []}	-	-	-	-	-
+17	18	88	bb7[1]	DropSite	{'local': 6, 'projection': []}	-	-	-	-	-
+17	19	88	bb8[1]	DropSite	{'local': 2, 'projection': []}	-	-	-	-	-
+17	20	88	bb9[0]	Assignment	{'local': 2, 'projection': []}	Pair	Use	-	-	-
+17	21	88	bb9[0]	Move	{'local': 5, 'projection': []}	Pair	Use	0	[12]	-
+17	22	88	bb9[1]	DropSite	{'local': 5, 'projection': []}	-	-	-	-	-
+18	8	95	bb5[3]	Assignment	{'local': 5, 'projection': []}	std::string::String	Use	-	-	-
+18	9	95	bb5[3]	Move	{'local': 1, 'projection': []}	std::string::String	Use	0	[4]	-
+18	10	95	bb5[6]	Assignment	{'local': 7, 'projection': []}	(std::string::String, std::string::String)	Use	-	-	-
+18	11	95	bb5[6]	Move	{'local': 2, 'projection': []}	(std::string::String, std::string::String)	Use	0	[5]	-
+18	12	95	bb5[7]	CallResult	{'local': 6, 'projection': []}	std::string::String	Call	-	-	first
+18	13	95	bb5[7]	Move	{'local': 7, 'projection': []}	(std::string::String, std::string::String)	Call	1	[6]	-
+18	14	95	bb6[1]	DropSite	{'local': 2, 'projection': []}	-	-	-	-	-
+18	15	95	bb7[0]	Assignment	{'local': 2, 'projection': []}	(std::string::String, std::string::String)	Aggregate	-	-	{'arity': 2, 'constants': [], 'kind': 'tuple'}
+18	16	95	bb7[0]	Move	{'local': 5, 'projection': []}	std::string::String	Aggregate	0	[8]	-
+18	17	95	bb7[0]	Move	{'local': 6, 'projection': []}	std::string::String	Aggregate	1	[9]	-
+18	18	95	bb7[1]	DropSite	{'local': 6, 'projection': []}	-	-	-	-	-
+18	23	95	bb9[1]	DropSite	{'local': 5, 'projection': []}	-	-	-	-	-
+edition2024/progen_1906_1127_remaining_01
+6	27	11	bb10[3]	Assignment	{'local': 12, 'projection': []}	std::string::String	Use	-	-	-
+6	28	11	bb10[3]	Move	{'local': 1, 'projection': []}	std::string::String	Use	0	[15]	-
+6	29	11	bb10[5]	CallResult	{'local': 13, 'projection': []}	std::string::String	Call	-	-	std::convert::From::from
+6	30	11	bb11[0]	Assignment	{'local': 11, 'projection': []}	Pair	Aggregate	-	-	{'adt': 'Pair', 'arity': 2, 'constants': [], 'destructor': False, 'fields': ['a', 'b'], 'kind': 'struct', 'name': 'Pair', 'variant': 0}
+6	31	11	bb11[0]	Move	{'local': 12, 'projection': []}	std::string::String	Aggregate	0	[16]	-
+6	32	11	bb11[0]	Move	{'local': 13, 'projection': []}	std::string::String	Aggregate	1	[17]	-
+6	33	11	bb11[1]	DropSite	{'local': 13, 'projection': []}	-	-	-	-	-
+6	34	11	bb12[1]	DropSite	{'local': 12, 'projection': []}	-	-	-	-	-
+6	35	11	bb13[1]	DropSite	{'local': 2, 'projection': []}	-	-	-	-	-
+6	36	11	bb14[0]	Assignment	{'local': 2, 'projection': []}	Pair	Use	-	-	-
+6	37	11	bb14[0]	Move	{'local': 11, 'projection': []}	Pair	Use	0	[20]	-
+6	38	11	bb14[1]	DropSite	{'local': 11, 'projection': []}	-	-	-	-	-
+generated/places
+8	4	6	bb2[5]	Assignment	{'local': 5, 'projection': []}	std::option::Option<std::string::String>	Use	-	-	-
+8	5	6	bb2[5]	Move	{'local': 1, 'projection': []}	std::option::Option<std::string::String>	Use	0	[2]	-
+8	6	6	bb2[7]	CallResult	{'local': 6, 'projection': []}	std::string::String	Call	-	-	make
+8	7	6	bb3[0]	Assignment	{'local': 4, 'projection': []}	Record	Aggregate	-	-	{'adt': 'Record', 'arity': 2, 'constants': [], 'destructor': False, 'fields': ['left', 'right'], 'kind': 'struct', 'name': 'Record', 'variant': 0}
+8	8	6	bb3[0]	Move	{'local': 5, 'projection': []}	std::option::Option<std::string::String>	Aggregate	0	[3]	-
+8	9	6	bb3[0]	Move	{'local': 6, 'projection': []}	std::string::String	Aggregate	1	[4]	-
+8	10	6	bb3[1]	DropSite	{'local': 6, 'projection': []}	-	-	-	-	-
+8	11	6	bb4[1]	DropSite	{'local': 5, 'projection': []}	-	-	-	-	-
+8	12	6	bb5[2]	Assignment	{'local': 7, 'projection': []}	isize	Discriminant	-	-	-
+8	13	6	bb5[3]	Move	{'local': 7, 'projection': []}	isize	SwitchInt	0	[7]	-
+8	14	6	bb7[1]	Assignment	{'local': 8, 'projection': []}	std::string::String	Use	-	-	-
+8	15	6	bb7[1]	Move	{'local': 4, 'projection': [{'field': 0}, {'downcast': 1}, {'field': 0}]}	std::string::String	Use	0	[8]	-
+8	20	6	bb8[2]	Assignment	{'local': 3, 'projection': []}	()	Use	-	-	-
+8	30	10	bb15[5]	Assignment	{'local': 15, 'projection': []}	std::option::Option<std::string::String>	Use	-	-	-
+8	31	10	bb15[5]	Move	{'local': 11, 'projection': []}	std::option::Option<std::string::String>	Use	0	[19]	-
+8	32	10	bb15[8]	CallResult	{'local': 17, 'projection': []}	Record	Call	-	-	record
+8	33	10	bb16[0]	Assignment	{'local': 16, 'projection': []}	std::string::String	Use	-	-	-
+8	34	10	bb16[0]	Move	{'local': 17, 'projection': [{'field': 1}]}	std::string::String	Use	0	[20]	-
+8	35	10	bb16[1]	Assignment	{'local': 14, 'projection': []}	(std::option::Option<std::string::String>, std::string::String)	Aggregate	-	-	{'arity': 2, 'constants': [], 'kind': 'tuple'}
+8	36	10	bb16[1]	Move	{'local': 15, 'projection': []}	std::option::Option<std::string::String>	Aggregate	0	[21]	-
+8	37	10	bb16[1]	Move	{'local': 16, 'projection': []}	std::string::String	Aggregate	1	[22]	-
+8	38	10	bb16[2]	DropSite	{'local': 16, 'projection': []}	-	-	-	-	-
+8	39	10	bb17[1]	DropSite	{'local': 15, 'projection': []}	-	-	-	-	-
+8	40	10	bb18[2]	Assignment	{'local': 18, 'projection': []}	isize	Discriminant	-	-	-
+8	41	10	bb18[3]	Move	{'local': 18, 'projection': []}	isize	SwitchInt	0	[25]	-
+8	42	12	bb21[1]	Assignment	{'local': 21, 'projection': []}	std::string::String	Use	-	-	-
+8	43	12	bb21[1]	Move	{'local': 14, 'projection': [{'field': 1}]}	std::string::String	Use	0	[26]	-
+8	44	12	bb21[3]	Assignment	{'local': 22, 'projection': []}	std::string::String	Use	-	-	-
+8	45	12	bb21[3]	Move	{'local': 21, 'projection': []}	std::string::String	Use	0	[27]	-
+8	46	12	bb21[4]	CallResult	{'local': 13, 'projection': []}	()	Call	-	-	std::mem::drop
+8	47	12	bb21[4]	Move	{'local': 22, 'projection': []}	std::string::String	Call	1	[28]	-
+8	48	11	bb22[1]	Assignment	{'local': 19, 'projection': []}	std::string::String	Use	-	-	-
+8	49	11	bb22[1]	Move	{'local': 14, 'projection': [{'field': 0}, {'downcast': 1}, {'field': 0}]}	std::string::String	Use	0	[29]	-
+8	50	11	bb22[3]	Assignment	{'local': 20, 'projection': []}	std::string::String	Use	-	-	-
+8	51	11	bb22[3]	Move	{'local': 19, 'projection': []}	std::string::String	Use	0	[30]	-
+8	52	11	bb22[4]	CallResult	{'local': 13, 'projection': []}	()	Call	-	-	std::mem::drop
+8	53	11	bb22[4]	Move	{'local': 20, 'projection': []}	std::string::String	Call	1	[31]	-
+8	54	11	bb23[1]	DropSite	{'local': 19, 'projection': []}	-	-	-	-	-
+8	56	12	bb25[1]	DropSite	{'local': 21, 'projection': []}	-	-	-	-	-
+generated/arms
+4	9	5	bb4[4]	Assignment	{'local': 7, 'projection': []}	std::option::Option<std::string::String>	Use	-	-	-
+4	10	5	bb4[4]	Move	{'local': 2, 'projection': []}	std::option::Option<std::string::String>	Use	0	[4]	-
+4	11	5	bb4[6]	Assignment	{'local': 8, 'projection': []}	std::option::Option<std::string::String>	Use	-	-	-
+4	12	5	bb4[6]	Move	{'local': 4, 'projection': []}	std::option::Option<std::string::String>	Use	0	[5]	-
+4	13	5	bb4[8]	CallResult	{'local': 9, 'projection': []}	std::string::String	Call	-	-	make
+4	14	5	bb5[0]	Assignment	{'local': 6, 'projection': []}	(std::option::Option<std::string::String>, std::option::Option<std::string::String>, std::string::String)	Aggregate	-	-	{'arity': 3, 'constants': [], 'kind': 'tuple'}
+4	15	5	bb5[0]	Move	{'local': 7, 'projection': []}	std::option::Option<std::string::String>	Aggregate	0	[6]	-
+4	16	5	bb5[0]	Move	{'local': 8, 'projection': []}	std::option::Option<std::string::String>	Aggregate	1	[7]	-
+4	17	5	bb5[0]	Move	{'local': 9, 'projection': []}	std::string::String	Aggregate	2	[8]	-
+4	18	5	bb5[1]	DropSite	{'local': 9, 'projection': []}	-	-	-	-	-
+4	19	5	bb6[1]	DropSite	{'local': 8, 'projection': []}	-	-	-	-	-
+4	20	5	bb7[1]	DropSite	{'local': 7, 'projection': []}	-	-	-	-	-
+4	21	5	bb8[2]	Assignment	{'local': 12, 'projection': []}	isize	Discriminant	-	-	-
+4	22	5	bb8[3]	Move	{'local': 12, 'projection': []}	isize	SwitchInt	0	[12]	-
+4	23	5	bb9[0]	Assignment	{'local': 13, 'projection': []}	isize	Discriminant	-	-	-
+4	24	5	bb9[1]	Move	{'local': 13, 'projection': []}	isize	SwitchInt	0	[13]	-
+4	25	8	bb11[1]	Assignment	{'local': 21, 'projection': []}	std::string::String	Use	-	-	-
+4	26	8	bb11[1]	Move	{'local': 6, 'projection': [{'field': 2}]}	std::string::String	Use	0	[14]	-
+4	27	8	bb11[3]	Assignment	{'local': 22, 'projection': []}	std::string::String	Use	-	-	-
+4	28	8	bb11[3]	Move	{'local': 21, 'projection': []}	std::string::String	Use	0	[15]	-
+4	29	8	bb11[4]	CallResult	{'local': 0, 'projection': []}	()	Call	-	-	std::mem::drop
+4	30	8	bb11[4]	Move	{'local': 22, 'projection': []}	std::string::String	Call	1	[16]	-
+4	40	5	bb14[2]	Assignment	{'local': 10, 'projection': []}	&'?5 std::option::Option<std::string::String>	Ref	-	-	-
+4	42	5	bb14[3]	Assignment	{'local': 11, 'projection': []}	&'?6 std::option::Option<std::string::String>	Ref	-	-	-
+4	67	8	bb21[1]	DropSite	{'local': 21, 'projection': []}	-	-	-	-	-
+generated/slots
+4	3	6	bb3[6]	Assignment	{'local': 8, 'projection': []}	std::string::String	Use	-	-	-
+4	4	6	bb3[6]	Move	{'local': 1, 'projection': []}	std::string::String	Use	0	[0]	-
+4	5	6	bb3[8]	Assignment	{'local': 9, 'projection': []}	std::string::String	Use	-	-	-
+4	6	6	bb3[8]	Move	{'local': 2, 'projection': []}	std::string::String	Use	0	[1]	-
+4	7	6	bb3[10]	Assignment	{'local': 10, 'projection': []}	std::string::String	Use	-	-	-
+4	8	6	bb3[10]	Move	{'local': 3, 'projection': []}	std::string::String	Use	0	[2]	-
+4	9	6	bb3[11]	Assignment	{'local': 7, 'projection': []}	[std::string::String; 3]	Aggregate	-	-	{'arity': 3, 'constants': [], 'kind': 'array'}
+4	10	6	bb3[11]	Move	{'local': 8, 'projection': []}	std::string::String	Aggregate	0	[3]	-
+4	11	6	bb3[11]	Move	{'local': 9, 'projection': []}	std::string::String	Aggregate	1	[4]	-
+4	12	6	bb3[11]	Move	{'local': 10, 'projection': []}	std::string::String	Aggregate	2	[5]	-
+4	14	6	bb3[12]	Assignment	{'local': 6, 'projection': []}	&'?19 [std::string::String; 3]	Ref	-	-	-
+4	15	6	bb3[13]	Assignment	{'local': 5, 'projection': []}	&'?18 [std::string::String]	Cast	-	-	-
+4	16	6	bb3[13]	Move	{'local': 6, 'projection': []}	&'?19 [std::string::String; 3]	Cast	0	[6]	-
+4	17	6	bb3[14]	DropSite	{'local': 10, 'projection': []}	-	-	-	-	-
+4	19	6	bb4[1]	DropSite	{'local': 9, 'projection': []}	-	-	-	-	-
+4	21	6	bb5[1]	DropSite	{'local': 8, 'projection': []}	-	-	-	-	-
+4	23	6	bb6[2]	CallResult	{'local': 4, 'projection': []}	usize	Call	-	-	core::slice::<impl [T]>::len
+4	24	6	bb6[2]	Move	{'local': 5, 'projection': []}	&'?18 [std::string::String]	Call	1	[11]	-
+4	27	6	bb7[2]	DropSite	{'local': 7, 'projection': []}	-	-	-	-	-
+4	31	10	bb11[4]	Assignment	{'local': 16, 'projection': []}	std::string::String	Use	-	-	-
+4	32	10	bb11[4]	Move	{'local': 12, 'projection': []}	std::string::String	Use	0	[14]	-
+4	33	10	bb11[6]	Assignment	{'local': 17, 'projection': []}	std::string::String	Use	-	-	-
+4	34	10	bb11[6]	Move	{'local': 11, 'projection': []}	std::string::String	Use	0	[15]	-
+4	35	10	bb11[8]	Assignment	{'local': 18, 'projection': []}	std::string::String	Use	-	-	-
+4	36	10	bb11[8]	Move	{'local': 13, 'projection': []}	std::string::String	Use	0	[16]	-
+4	37	10	bb11[9]	Assignment	{'local': 15, 'projection': []}	(std::string::String, std::string::String, std::string::String)	Aggregate	-	-	{'arity': 3, 'constants': [], 'kind': 'tuple'}
+4	38	10	bb11[9]	Move	{'local': 16, 'projection': []}	std::string::String	Aggregate	0	[17]	-
+4	39	10	bb11[9]	Move	{'local': 17, 'projection': []}	std::string::String	Aggregate	1	[18]	-
+4	40	10	bb11[9]	Move	{'local': 18, 'projection': []}	std::string::String	Aggregate	2	[19]	-
+4	41	10	bb11[10]	DropSite	{'local': 18, 'projection': []}	-	-	-	-	-
+4	42	10	bb12[1]	DropSite	{'local': 17, 'projection': []}	-	-	-	-	-
+4	43	10	bb13[1]	DropSite	{'local': 16, 'projection': []}	-	-	-	-	-
+4	44	10	bb14[1]	Assignment	{'local': 14, 'projection': []}	std::string::String	Use	-	-	-
+4	45	10	bb14[1]	Move	{'local': 15, 'projection': [{'field': 1}]}	std::string::String	Use	0	[23]	-
+4	46	10	bb14[3]	DropSite	{'local': 15, 'projection': []}	-	-	-	-	-

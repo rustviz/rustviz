@@ -157,6 +157,12 @@ def replacement(b, site):
                 return True
             if not leg:
                 return False
+            if guard and leg[-1] == "if" and prefix.startswith("When ") and prefix.endswith(" is true, "):
+                from rv3_paths import check_path
+                through = only(b.peers(writes, "ReferentWrite", p))
+                return through is not None and all(
+                    check_path(b, event, mark, prefix)
+                    for event in (site, run, store, through, mv, *inputs))
             if prefix == "On this path, ":
                 return True
             tag = re.fullmatch(r"In the (\w+) arm, ", prefix)

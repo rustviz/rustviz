@@ -91,7 +91,9 @@ def initial(b, i):
     if ty.startswith("&[") and ty.endswith("]") and ";" not in ty and v["immutable_ref"]:
         return "an immutable reference to a slice"
     if e["op"]=="Use" and e["constant"] and ty==e["type"]:
-        if re.fullmatch(r"(?:i|f)(?:8|16|32|64|128|size)",ty):
+        if re.fullmatch(r"i(?:8|16|32|64|128|size)",ty):
+            return "an "+ty
+        if re.fullmatch(r"f(?:8|16|32|64|128|size)",ty):
             return "a value of type "+ty
         if re.fullmatch(r"(?:u(?:8|16|32|64|128|size)|bool|char)",ty):
             return "a "+ty

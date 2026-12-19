@@ -280,6 +280,20 @@ def endpoint(b,i,n,related):
     for t in b.participants[l]:
         if t.m.role!="dot":
             continue
+        # A stroke into a drawn arm at its pattern cannot describe
+        # an ordinary statement end outside that arm. Some bindings
+        # are by reference and have no payload move to follow.
+        stroke = b.d.stroke_lanes.get(t.m.id)
+        if stroke and stroke != t.m.lane:
+            leg = b.d.legs.get((b.owner, stroke.split("/")[-1]))
+            x, y = b.site(n)["span"]
+            if (leg and leg[-1] in ("if", "match") and leg[2] == t.m.line
+                    and leg[8] <= x < y <= leg[9]
+                    and any(u[4] == b.owner and x <= u[0] < u[1] <= y for u in b.d.hir["definition"])
+                    and (leg[-1] == "match" or any(
+                        test[4] == b.owner and leg[8] <= test[0] < test[1] <= leg[9]
+                        and test[6] <= x < y <= test[7] for test in b.d.hir["test"]))):
+                continue
         if not on_site(b,n,t.m):
             c = call(b,n)
             if (not c or not c.written or t.m.lane or t.m.line!=c.written[3]

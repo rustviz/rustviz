@@ -58,7 +58,13 @@ def container(b, c, ordinal, packed):
             else:
                 yield fn+"’s argument"
         else:
-            yield "argument %d of %s" % (ordinal, fn)
+            number = ordinal
+            if method or c.written and c.written[-1] == "method":
+                position = c.written_position(ordinal)
+                if not position:
+                    continue
+                number = position[0]
+            yield "argument %d of %s" % (number, fn)
 
 
 def output_column(b, c, m):
@@ -123,6 +129,9 @@ def received(b, start, n, goal):
         phrase = what+label
         hit = t.match("[Tt]his provides "+quote(phrase+" for "+goal+"."),
                       quote(phrase+" supplies "+goal+"."), context=qualifier(b,read))
+        if not hit and e["op"] == "Use" and noncopy(b.events[read]):
+            from rv3_link_offers import provided
+            hit = provided(b, t, start, read, label, goal, argument=True)
         if not hit:
             continue
         refs = [hit]

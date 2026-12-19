@@ -182,6 +182,9 @@ def identify(b, received, src, target, site):
     full = site.given+src
     give = received.match("[Tt]his provides "+quote(full+" for "+target+"."),
                           quote(full+" supplies "+target+"."),context=context)
+    if not give and site.what == "move":
+        from rv3_link_offers import provided
+        give = provided(b, received, site.start, site.read, src, target)
     if give:
         return give
     if site.what=="move" or site.what=="copy":

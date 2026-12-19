@@ -150,8 +150,9 @@ def finish(b,i,steps,dest,outer,expr):
                 name = column(b,dest,u.m,1)
                 if not name:
                     continue
-                text = quote(expr+" borrows "+source+" immutably for "+name+".")
-                hit = t.match(text,text,context=context)
+                purpose = f" for {expr} to supply {name}."
+                hit = t.match(quote(f"Rust borrows {source} immutably" + purpose),
+                              "[Ii]mmutable borrow of " + quote(source + purpose), context=context)
                 text = quote(" an immutable reference into "+base+".")
                 receipt = u.match(quote(name)+" now holds"+text,quote(name)+" gets"+text,context=context)
             if hit and receipt:

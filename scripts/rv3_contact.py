@@ -112,9 +112,38 @@ def anchors(b, l, roles=("dot",), ends=()):
                 yield t, name
 
 
+def header_stroke(b, n, m):
+    """A write inside a guard or condition precedes the body of its arm.
+
+    The branch stroke covers this row even though the arm body does
+    not contain the write. A stripped leg must not turn the same dot
+    into a receipt on the unbranched column.
+    """
+    e = b.events[n]
+    if (m.role != "dot" or e["k"] not in ("Assignment", "Move") or e["op"] != "Use"
+            or not m.binding or m.binding.local != e["place"]["local"]
+            or e["place"]["projection"]):
+        return False
+    x, y = b.site(n)["callsite"]
+    if e["k"] != "Assignment" or not b.v[m.binding.local]["ref"]:
+        # Both ends of a written assignment can have a branch
+        # stroke in the condition, even if the temporary is moved
+        # between different basic blocks on the way to the store.
+        if not any(h[4] == b.owner and h[-1] == "assign" and
+                   ((x, y) == h[10:12] if e["k"] == "Move" else (x, y) in (h[6:8], h[:2]))
+                   for h in b.d.hir["operation"]):
+            return False
+    guards = {f"{h[5]}.{h[6]}" for h in b.d.hir["guard"] if h[4] == b.owner and h[0] <= x < y <= h[1]}
+    guards.update(f"{h[5]}.0" for h in b.d.hir["leg"] if h[4] == b.owner and h[-1] == "if"
+                  and h[6] == 0 and h[11] <= x < y <= h[12])
+    return bool(guards) and any(s.role == "branch_line" and s.handle == m.handle
+                                and s.lane in guards and s.line <= m.line <= s.end
+                                for s, _ in b.d.strokes)
+
+
 def lane(b, n, m, *, anchor=True):
     if not m.lane:
-        return True
+        return not (anchor and header_stroke(b, n, m))
     span = b.site(n)["callsite"] if anchor else None
     return routes(b.d, b.raw).lane(m, span)
 

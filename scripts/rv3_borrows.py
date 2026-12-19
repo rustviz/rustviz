@@ -257,6 +257,18 @@ def receiver(b, i, j, ends):
                     receipt = t.match(full+r"\.", short+r"\.",context=context)
             if not receipt:
                 continue
+            if (activation is not None and issue["place"]["projection"] == ["deref"]
+                    and m.handle not in b.d.chosen and len(b.d.declared.get(m.handle, ())) > 1):
+                from rv3_receipt_order import paired_receiver
+                pair = paired_receiver(b, i, t, receipt, returning)
+                if not pair or not duration:
+                    continue
+                refs, dedicated = pair
+                if not dedicated:
+                    b.record([i,j],refs,"mutable receiver reserved for this method")
+                    b.record([activation,arg],refs,"receiver borrow activated as first method input")
+                b.record([returning],refs,"NLL end at normal method return")
+                return
             if activation is not None:
                 b.record([i,j],[receipt],"mutable receiver reserved for this method")
                 b.record([activation,arg],[receipt],"receiver borrow activated as first method input")

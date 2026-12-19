@@ -6,6 +6,7 @@ from rv3_calls import call
 from rv3_contact import column, on_site, qualifier, indefinite
 from rv3_destruction import single_runtime
 from rv3_observe import only, quote, READS
+from rv3_paths import outcomes
 from rv3_receipts import inputs
 from rv3_transfers import using, noncopy, consequence
 from rv3_writes import checked
@@ -57,7 +58,8 @@ def capture(b,closure,read,key):
         if init is None:
             return
         borrow = only(j for j in b.peers(b.events[init]["at"],"Borrow") if issue_store(b,j)==init)
-        if borrow is None or b.events[borrow]["place"]!=dict(local=bind.local,projection=[]):
+        if (borrow is None or b.events[borrow]["place"]!=dict(local=bind.local,projection=[])
+                or b.events[borrow]["kind"] not in ("Shared","Mut { kind: Default }")):
             return
         v = b.v[part["place"]["local"]]
         if not v["ref"] or v["immutable_ref"]!=(b.events[borrow]["kind"]=="Shared"):
@@ -141,6 +143,7 @@ def in_body(b,field,key):
             mac = macro_call(b,i)
             j = issue_store(b,i)
             if (q["place"]!=place or q["kind"]!="Shared" or not mac or mac[1]!="println"
+                    or b.d.stroke_lanes.get(m.id, "") != m.lane
                     or not on_site(b,i,m) or j is None
                     or not any("FormatLiteral" in k for k in b.site(i)["lowering"])):
                 continue
@@ -179,6 +182,8 @@ def in_body(b,field,key):
         for i in b.defs[0]:
             n = using(b,i)
             if (n is None or b.events[n]["place"]!=place or not noncopy(b.events[n])
+                    or b.d.stroke_lanes.get(m.id, "") != m.lane
+                    or outcomes(b, b.events[i]["at"][0])
                     or b.events[i]["place"]["projection"] or not on_site(b,i,m)):
                 continue
             term = "move from the captured "+name+" to the return value."

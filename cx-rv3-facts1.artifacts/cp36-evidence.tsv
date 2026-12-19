@@ -1,0 +1,2 @@
+program	body	keys	MIR	source	reason	target	explain	brief
+temporary_field_moved_out.rs	13	19,20,22,23	bb10[0] Borrow _12  [{'field': 0}] | bb10[0] Assignment _11  [] | bb10[1] Move _11  [] | bb10[1] LoanEnd _12  [{'field': 0}] → bb11[0]	L34 let n = make_q().a.len();	method borrows a field of a temporary until return	make_q>(temporary_4)@L34:arrow:move	This temporary receives the value returned by make_q. len borrows this temporary’s a field immutably until the call returns.	This temporary holds make_q’s result. len borrows this temporary’s a field immutably for the call.
