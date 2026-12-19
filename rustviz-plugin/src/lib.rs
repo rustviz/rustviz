@@ -227,7 +227,7 @@ impl From<BodyFailure> for String {
 impl BodyFailure {
   /// After a caught panic in `func`'s body: the panic the hook recorded.
   pub fn caught(func: &str, payload: &(dyn std::any::Any + Send)) -> Self {
-    let recorded = LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let recorded = LAST_PANIC.take();
     let detail = recorded.unwrap_or_else(|| payload.downcast_ref::<String>().cloned()
       .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
       .unwrap_or_else(|| "panic".into()));
@@ -254,13 +254,17 @@ pub(crate) fn maybe_fail(_phase: &'static str, _func: &str) {
   }
 }
 
-/// Panic message and location captured by the hook in `catch_plugin_panic`.
-static LAST_PANIC: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+thread_local! {
+  // catch_unwind and the body catchers consume the panic raised on
+  // their own thread. A process-wide slot could report an unrelated
+  // thread's assertion as the reason this render failed.
+  static LAST_PANIC: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
 
 /// Forget a panic that was caught and handled inside the plugin run (a
 /// fact-layer body), so a later panic is the one reported.
 pub fn forget_last_panic() {
-  LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+  LAST_PANIC.take();
 }
 
 /// Developers get the stock panic output (and a backtrace, with
@@ -294,10 +298,20 @@ fn friendly_reason(msg: &str) -> String {
 fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
   use std::{panic, sync::Arc};
 
+  // Rust's hook belongs to the process. Two in-process renders must
+  // install and restore it in pairs. Leave all other threads with
+  // the hook they had before this render started.
+  static HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+  let _guard = HOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+  let owner = std::thread::current().id();
+  forget_last_panic();
   let verbose = want_full_panic_output();
   let prev: Arc<dyn Fn(&panic::PanicHookInfo<'_>) + Send + Sync> = Arc::from(panic::take_hook());
   let prev_in_hook = Arc::clone(&prev);
   panic::set_hook(Box::new(move |info| {
+    if std::thread::current().id() != owner {
+      return prev_in_hook(info);
+    }
     let msg = info
       .payload()
       .downcast_ref::<&str>()
@@ -312,14 +326,11 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     });
     // (Without the marks of a same-named variable's column, #598.)
     let msg = crate::expr_visitor_utils::display_text(&friendly_reason(&msg));
-    let mut slot = LAST_PANIC.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if slot.is_none() {
-      *slot = Some(match loc {
-        Some(loc) => format!("{}: {}", loc, msg),
-        None => msg,
-      });
-    }
-    drop(slot);
+    let detail = LAST_PANIC.take().unwrap_or_else(|| match loc {
+      Some(loc) => format!("{}: {}", loc, msg),
+      None => msg,
+    });
+    LAST_PANIC.set(Some(detail));
     if verbose {
       prev_in_hook(info);
     }
@@ -350,11 +361,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
         UNSUPPORTED_PREFIX, failure.func, one_line(&failure.detail), ISSUES_URL
       );
     }
-    let detail = LAST_PANIC
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .take()
-      .unwrap_or_else(|| "unknown panic".to_string());
+    let detail = LAST_PANIC.take().unwrap_or_else(|| "unknown panic".to_string());
     let detail = one_line(&detail);
     format!(
       "{}RustViz can't visualize this program yet (internal error at {}). \
@@ -425,6 +432,19 @@ mod body_failure_tests {
     let crash = catch_plugin_panic(|| panic!("internal state: no column for x")).expect_err("a panic fails");
     assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
     assert!(crash.ends_with(": no column for x). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
+  }
+
+  #[test]
+  fn render_crash_keeps_its_own_panic_detail() {
+    // A simultaneous #[should_panic] can invoke the process hook
+    // first. Make the ordering deterministic, without a timer.
+    let crash = catch_plugin_panic(|| {
+      let other = std::thread::spawn(|| panic!("other thread's assertion"));
+      assert!(other.join().is_err());
+      panic!("internal state: current render");
+    }).expect_err("the render failed");
+    assert!(crash.starts_with(&format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet (internal error at lib.rs:")), "{crash}");
+    assert!(crash.ends_with(": current render). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."), "{crash}");
   }
 }
 
