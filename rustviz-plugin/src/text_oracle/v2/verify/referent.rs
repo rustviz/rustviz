@@ -34,7 +34,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // MIR commonly lowers &u to t = &u; q = &*t; *w = move q.
     // Each relay must be the same reference, with no conversion.
-    fn stored_borrow(&self,at:Location,path:&mut Vec<Location>)->Option<Named>{
+    pub(super) fn stored_borrow(&self,at:Location,path:&mut Vec<Location>)->Option<Named>{
         let mut x=at;
         let mut seen=BTreeSet::new();
         loop{
@@ -143,7 +143,25 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // no unique loan identifies the referent. Do not infer an alias,
     // validity of a raw pointer, or an end to an outstanding loan.
     pub(super) fn indirect_write(&self,at:Location)->Option<(Fact,Vec<Location>,Option<Location>)>{
-        if let Some(proof)=self.derived_write(at){return Some(proof)}
+        let derived=self.derived_write(at);
+        // Keep any proven guard route. A write via a guard or an
+        // anonymous method result can also destroy the previous value.
+        if matches!(&derived,None|Some((Fact::IndirectWrite{via:WriteRoute::Guard(_),..},..))) {
+            if let Some((anchor,replaced,mut route))=self.replaced_value(at) {
+                let (via,anchor)=if let Some((Fact::IndirectWrite{anchor:owner,via,..},mut guard,_))=derived {
+                    if owner.id.local!=anchor.id.local{return None}
+                    guard.pop();
+                    for x in guard {if !route.contains(&x){route.push(x)}}
+                    (via,owner)
+                }else{(WriteRoute::Assignment,anchor)};
+                route.push(replaced.drop);
+                route.push(at);
+                let (target,_)=self.assignment(at)?;
+                return Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*target),anchor,
+                    via,replaced:Some(Box::new(replaced))},route,None))
+            }
+        }
+        if let Some(proof)=derived{return Some(proof)}
         let (p,_)=self.assignment(at)?;
         let [ProjectionElem::Deref,tail @ ..]=&p.projection[..] else{return None};
         let raw=match self.mir.local_decls[p.local].ty.kind(){
@@ -165,7 +183,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         if !self.names.contains_key(&p.local) || !self.mir.local_decls[p.local].is_user_variable(){return None}
         let anchor=self.named(Place::from(p.local))?;
         let via=if raw{WriteRoute::RawPointer}else{WriteRoute::Pointer(self.named(*p)?)};
-        Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via},vec![at],None))
+        Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via,replaced:None},vec![at],None))
     }
 
     fn index_write(&self,at:Location,slot:Place<'tcx>)->Option<(Named,WriteRoute,Vec<Location>)>{
@@ -237,7 +255,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let (p,_)=self.assignment(at)?;
         if let Some((anchor,via,mut route))=self.index_write(at,*p){
             route.push(at);
-            return Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via},route,None))
+            return Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via,replaced:None},route,None))
         }
         if p.projection.as_slice()!=[ProjectionElem::Deref] ||
             !matches!(self.mir.local_decls[p.local].ty.kind(),ty::Ref(_,_,m) if m.is_mut()){return None}
@@ -245,7 +263,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let (anchor,via,mut route)=self.guard_write(issue,*p)
             .or_else(||self.item_write(issue,*p)).or_else(||self.paired_write(issue,*p))?;
         route.push(at);
-        Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via},route,None))
+        Some((Fact::IndirectWrite{slot:PlaceId::new(self.tcx,*p),anchor,via,replaced:None},route,None))
     }
 
     pub(super) fn referent_writes(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){

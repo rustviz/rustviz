@@ -2333,7 +2333,9 @@ pub(super) fn judge(g: &Graph<'_>, c: &Claim, obs: &[Obs], r: &surface::Record, 
             (preds.next().is_none() && g.switches.contains_key(&term) && scope.tests.iter().all(|&(at, _)| at != term))
                 .then_some((term, from))
         });
-        let mut seen = HashSet::new();
+        // Only membership matters, never hash iteration order. Keep the
+        // full visit (including path choices) in the equality check.
+        let mut seen = rustc_data_structures::fx::FxHashSet::default();
         let mut todo = VecDeque::from([(
             0,
             None,
