@@ -1,10 +1,13 @@
 use super::*;
 mod arrivals;
+mod cleanup;
 mod components;
 mod condition;
 mod crossing;
 pub(super) mod iterators;
+mod loop_exits;
 mod occupancy;
+mod pattern_loan;
 use rustc_mir_dataflow::impls::{always_storage_live_locals, MaybeStorageDead};
 use rustc_mir_dataflow::move_paths::LookupResult;
 
@@ -171,11 +174,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             self.loans.seek_before_primary_effect(at);
         }
     }
+    // Keep the exact typed place whose initialization we checked.
     // The bool describes a return suffix. None leaves the flag test
     // conditional. Work forward from this exit's post-state, not the
     // merged state at Drop. The only intervening operations allowed
     // by destruction_route are gotos, drops, Nops and StorageDead.
-    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<bool>{
+    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{place,decision,flag,..}=&p.fact else{return None};
         let field=match decision{
             DropDecision::Direct if *flag=>&place.id,
@@ -184,7 +188,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         };
         self.field_drop(c,p,field,empty)
     }
-    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<bool>{
+    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{exit:Some(exit),leg,..}=&p.fact else{return None};
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
         let TerminatorKind::Drop{place:root,replace:false,target,..}=*c.term(at)? else{return None};
@@ -223,12 +227,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 break
             }
             match block.terminator().kind {
-                TerminatorKind::Return=>return Some(true),
+                TerminatorKind::Return=>return Some((true,checked)),
                 TerminatorKind::Drop{target,replace:false,..}|TerminatorKind::Goto{target}=>next=target,
                 _=>break,
             }
         }
-        Some(false)
+        Some((false,checked))
     }
 
     // Rebuild a product projection from the compiler's field types.
@@ -2212,6 +2216,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 self.field_at_gap(c,p,lo,hi,rows,&cuts);
                 self.field_group(c,p,lo,hi,rows,&cuts);
                 if trunk {
+                    self.closing_move(c, p, lo, hi, rows);
                     if let Some((mut run,_))=Self::sampling_points(c,&p.domain.witness){
                         // A stroke may have an earlier MIR start
                         // before the conditional. Require every
@@ -2866,9 +2871,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 let specific=Self::specific_restriction(c,k,&entries,&run,a..z,&cuts);
                 let holder=holder.filter(|_|specific);
                 let capture_loan=if mutable && specific{c.captured_borrow(k,&target)}else{None};
+                let pattern_loan = if mutable && entire && !specific && !guarded && !through && !shadowed {
+                    self.pattern_loan(c, exact, k, &run, &sites)
+                } else { None };
                 let fact=Fact::Access{place,access:Access::Constraint{target,specific,mutable,line,loan:k,guarded,through,entire},
                     span,copy,owned_type:None,holder,readable_fields:vec![],gap:None,iterator:false,cleanup_holder:None};
-                proofs.push(Proven{execution:Execution{capture_loan,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
+                proofs.push(Proven{execution:Execution{capture_loan,pattern_loan,..Default::default()},last_read:None,contrast:None,both:None,approach:None,
                     node:r.node,domain,departure:None,route:vec![],arm:None,cue:None,expansion:None,capture:None,
                     fact,evidence:format!("bw{k} at {issue:?}, {:?}, checked borrow on every row cut = {}, every interval point = {entire}, corridor {run:?}, row cuts {sites:?}",bd.activation_location(),!guarded),
                     order:(0,0,0),context:r.folded.clone()});

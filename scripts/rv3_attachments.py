@@ -16,7 +16,101 @@ from xml.etree import ElementTree as ET
 from rv3_borrow_intervals import inspect as inspect_intervals
 from rv3_component_moves import array_match, slot_reading
 from rv3_attachment_identity import inspect as verify_elements
+import rv3_loop_exits as loop_exits
 from rv3_outcome_claims import edited_read, inspect_chain_exits, inspect_returns
+
+
+def expression_join(body, record, root, line, rows, raw, resolved, nodes, records):
+    """Test the actual merge before a shadow is installed or a break
+    leaves the block. Require both MIR predecessors to end on the same
+    HIR if-expression and a primary E0382 on the inserted old read.
+    """
+    from rv3_attachment_words import local_state
+
+    fact = record["fact"]
+    place = fact["place"]["id"]
+    old, stop = root["source"]["callsite"]
+    symbol = root["name"]
+    name = fact["place"]["name"]
+    if (place["projection"] or root["place"] != place or fact["moved"] != fact["place"]
+            or not body["vars"][place["local"]]["arg"] or name not in (symbol, "r#" + symbol)
+            or raw[old:stop] != name.encode() or root["source"]["span"] != [old, stop]
+            or root["source"]["lowering"] or root["source"]["macros"]
+            or record["body"] != body["body"] or record["mark"] != nodes[record["id"]].get("data-rv-id")):
+        return False
+    point = re.fullmatch(r"Point\(Before\(bb(\d+)\[0\]\)\)", record["witness"])
+    if not point:
+        return False
+    if (record["explain"] != f"At the join, {name} may have been moved out. "
+            "Only some incoming paths leave it initialized, so you can’t read it."
+            or record["brief"] != f"At the join, {name} isn’t initialized on every path because of a possible move."):
+        return False
+    # The denial must be on the original parameter column. A shadow
+    # carrying the same source name cannot use that column's evidence.
+    def on_column(x):
+        return (nodes[x["id"]].get("data-hash") == nodes[record["id"]].get("data-hash")
+                and x["body"] == body["body"])
+    headings = [x["fact"]["label"]["Column"]["place"]["id"] for x in records
+                if x["fact"]["kind"] == "Caption" and "Column" in x["fact"]["label"]
+                and x["id"] in nodes and on_column(x)]
+    if headings != [place] or not nodes[record["id"]].get("data-hash"):
+        return False
+    defs = {(lo, hi) for lo, hi, _, _, owner, _, ident in rows["definition"]
+            if owner == str(body["body"]) and symbol == ident}
+    if (old, stop) not in defs:
+        return False
+    target = int(point[1]), 0
+    inputs = [tuple(block["end"]) for block in body["blocks"]
+              if block["real"] and not block["cleanup"] and list(target) in block["targets"]]
+    if len(inputs) != 2:
+        return False
+    earlier = local_state(body, place, checked=False)
+    if (earlier.get(target) != 3 or {earlier.get(i) for i in inputs} != {1, 2}
+            or any(tuple(e["at"]) in inputs and e.get("place") == place for e in body["events"])):
+        return False
+    expected = [[f"bb{b}[{j}] -> bb{target[0]}[0]", earlier[b, j] == 1] for b, j in inputs]
+    if sorted(fact["incoming"]) != sorted(expected):
+        return False
+    sites = [body["sites"][f"bb{b}[{j}]"] for b, j in inputs]
+    if any(s["macros"] or s["lowering"] or s["span"] != s["callsite"] for s in sites):
+        return False
+    matches = [(lo, hi) for lo, hi, _, last, *_ in rows["if"]
+               if last == line and all([lo, hi] == s["span"] for s in sites)]
+    if len(matches) != 1:
+        return False
+    start_if, end_if = matches[0]
+    departures = [(lo, hi) for lo, hi, *_ in rows["break"] if lo < start_if < end_if <= hi]
+    if departures:
+        # A probe after this statement can fall on the path that did
+        # not break. Keep the result of the inner expression in a
+        # temporary and read at the join before supplying the break.
+        return len(departures) == 1 and resolved(start_if, end_if, name, old) == "E0382"
+    physical = sum(map(len, raw.splitlines(keepends=True)[:line]))
+    bindings = []
+    for lo, hi, _, last, owner, _, _, stmt_end, _, stmt_last, start, finish, *_ in rows["initializer"]:
+        span = int(start), int(finish)
+        if (owner != str(body["body"]) or last != line or int(stmt_last) != line
+                or (lo, hi) != (start_if, end_if) or raw[slice(*span)] != name.encode()
+                or not old < span[0] < lo or span not in defs
+                or not hi <= int(stmt_end) <= physical):
+            continue
+        for idx, var in enumerate(body["vars"]):
+            dest = dict(local=idx, projection=[])
+            if any(n["place"] == dest and n["name"] == symbol and tuple(n["source"]["callsite"]) == span
+                   for n in var.get("names", ())):
+                bindings.append((lo, hi, span[0], dest))
+    if len(bindings) != 1:
+        return False
+    lo, hi, new, dest = bindings[0]
+    later = local_state(body, dest, checked=False)
+    if (dest == place or later.get(target) != 1 or any(later.get(i) != 1 for i in inputs)
+            or any(tuple(e["at"]) in inputs and e.get("place") == dest for e in body["events"])):
+        return False
+    # The hidden value of the initializer is retained, preserving
+    # its type. E0382 must be primary exactly on the inserted read.
+    return (resolved(physical, physical, name, old) == "other binding"
+            and resolved(physical, physical, name, new) == "ok"
+            and resolved(lo, hi, name, old) == "E0382")
 
 
 def guard_gap(rows, raw, line, physical):
@@ -89,7 +183,96 @@ def controls(body, checked=False):
     return graph, reach
 
 
-def assignment_field(body, root, ident, loan, issued, explain, brief):
+def direct_holder(body, record, holder, target, index, line, end, rows, raw, resolved, nodes, records):
+    """Prove the displayed holder is the loan's actual destination and
+    that a read still resolves to that particular binding in each gap.
+    A repeated shadow caption has a disambiguating declaration line.
+    """
+    if (not holder or holder["id"]["projection"] or holder["ty"] != "SharedRef"
+            or record["body"] != body["body"] or record["fact"].get("holder") != holder
+            or line >= end or record["id"] not in nodes
+            or record["mark"] != nodes[record["id"]].get("data-rv-id")):
+        return
+    loans = [v for v in body["loans"] if v["place"] == target and v["store"] == holder["id"]
+             and v["kind"] == "Shared" and (index is None or v["loan"] == index)]
+    if len(loans) != 1:
+        return
+    loan = loans[0]
+    issues = [e for e in body["events"] if e["k"] == "Borrow" and e.get("loan") == loan["loan"]]
+    if len(issues) != 1 or any(issues[0].get(k) != loan[k] for k in ("at", "place", "kind", "store")):
+        return
+    var = body["vars"][holder["id"]["local"]]
+    names = [v for v in var.get("names", ()) if v["place"] == holder["id"]]
+    if not var.get("immutable_ref") or len(names) != 1:
+        return
+    name, src = names[0]["name"], names[0]["source"]
+    lo, hi = src["callsite"]
+    declared = src["line"]
+    if (src["span"] != [lo, hi] or src["lowering"] or src["macros"]
+            or raw[lo:hi] != name.encode() or declared > line
+            or not any((a, b, l, h, owner, ident) == (lo, hi, declared, declared, str(body["body"]), name)
+                       for a, b, l, h, owner, _, ident in rows["definition"])):
+        return
+    # Each reference can have a column heading AND an extent
+    # bracket. Account for all displays of the binding. Only a real
+    # heading can establish the shadow name. A bracket with a source
+    # has to name the lender of this same loan.
+    heads, extents = [], []
+    for v in records:
+        if v["body"] != body["body"] or v["id"] not in nodes or v["fact"]["kind"] != "Caption":
+            continue
+        column = v["fact"]["label"].get("Column") if isinstance(v["fact"]["label"], dict) else None
+        if not column or column["place"] != holder:
+            continue
+        painted = nodes[v["id"]]
+        if painted.get("data-rv-id") != v["mark"] or column["arg"] or column["mutable"]:
+            return
+        if column["bracket"]:
+            if (painted.get("data-rv-kind") != "bracket" or column["shadow"]
+                    or column["source"] and column["source"]["id"] != target):
+                return
+            extents.append(column)
+        elif painted.get("data-rv-kind") == "header":
+            heads.append((v, column))
+        else:
+            return
+    if len(heads) != 1:
+        return
+    head, column = heads[0]
+    if any(part["hash"] != column["hash"] for part in extents):
+        return
+    if holder["name"] == name:
+        if column["shadow"] or head["mark"] != "hdr:" + name:
+            return
+    else:
+        # A new first shadow of an argument in each sibling block.
+        # Check the incoming binding too, before the new let statement.
+        shadow = column["shadow"]
+        if (not shadow or shadow[1:] != [name, declared] or shadow[0]["name"] != name
+                or shadow[0]["id"]["projection"] or not body["vars"][shadow[0]["id"]["local"]]["arg"]
+                or (column.get("declaration") or {}).get("line") != declared
+                or head["mark"] != f"hdr:{name}₂" or holder["name"] != f"{name}₂(L{declared})"):
+            return
+        title = f"{holder['name']} shadows {name}. It’s a new immutable variable named {name}."
+        if head["brief"] != title or head["explain"] != title:
+            return
+        before = [a for a, b, l, h, *_ in rows["stmt"] if l == declared == h and a < lo < hi <= b]
+        prior = [v["source"]["callsite"][0] for v in body["vars"][shadow[0]["id"]["local"]]["names"]
+                 if v["name"] == name and v["place"] == shadow[0]["id"]]
+        if (len(before) != 1 or len(prior) != 1 or resolved(before[0], before[0], name, prior[0]) != "ok"
+                or any(f"through {holder['name']}." not in record[k] for k in ("brief", "explain"))):
+            return
+    lines = raw.splitlines(keepends=True)
+    for row in range(line, end):
+        at = sum(map(len, lines[:row]))
+        if not any(h == row and b <= at for a, b, l, h, *_ in rows["stmt"]):
+            return
+        if resolved(at, at, name, lo) != "ok":
+            return
+    return name
+
+
+def assignment_field(body, root, ident, loan, issued, explain, brief, holder=None):
     """Return the exact place to probe for the 'assign to' restriction.
 
     Use the compiler's issued loan and typed fields. An elided index is
@@ -157,8 +340,9 @@ def assignment_field(body, root, ident, loan, issued, explain, brief):
         return
     action = "replace" if body["vars"][dst["local"]]["copy_type"] else "move"
     tail = f"assign to {display} or borrow {display} mutably."
+    via = f" through {holder}" if holder else ""
     if (explain, brief) == (
-        f"While {display} is borrowed immutably, you can’t {action} {owner} as a whole, {tail}",
+        f"While {display} is borrowed immutably{via}, you can’t {action} {owner} as a whole, {tail}",
         f"During {display}’s immutable borrow, you can’t {action} all of {owner}, {tail}",
     ):
         return written, action
@@ -455,7 +639,11 @@ def program(item):
             originals = {v["name"] for v in names if v["place"] == h["id"]}
             for original in originals:
                 if not re.fullmatch(re.escape(original) + r"[₀-₉]*", h["name"]):
-                    continue
+                    verified = direct_holder(r, x, h, fact["place"]["id"], idx,
+                                             line, end, rows, raw, resolved, nodes, records)
+                    if verified != original:
+                        continue
+                    stats["resolved shadow holders"] += 1
                 for row in range(line, end):
                     outcome = probe("read", original, row)
                     stats["holder checks"] += 1
@@ -464,7 +652,13 @@ def program(item):
                 break
             else:
                 flag("holder", [idx, h, "no corresponding rustc binding"])
-        if "After the loop," in text or "After the loop," in x["brief"]:
+        if loop_exits.claimed([text, x["brief"]]):
+            proof = loop_exits.locate(r, rows, raw, n, fact, nodes, records, line, end)
+            if not proof or not loop_exits.substantiated(proof, fact["place"]["name"], resolved):
+                flag("F3", ["unproven state after loop", proof])
+            else:
+                stats["loop postconditions"] += 1
+        elif "After the loop," in text or "After the loop," in x["brief"]:
             cue = (x.get("cue") or {}).get("LoopExit")
             if cue:
                 # Locate the repeated leg, then a break targeting *that*
@@ -613,7 +807,11 @@ def program(item):
                         cursor = g[cursor][0]
                     if not before:
                         flag("F1", ["no matching store", x["witness"]])
-                if (val == "ok" and not before) or "E0425" in val:
+                if val == "ok" and not before and expression_join(
+                    r, x, root, line, rows, raw, resolved, nodes, records
+                ):
+                    stats["verified expression join reads"] += 1
+                elif (val == "ok" and not before) or "E0425" in val:
                     flag("F1", [val, x["witness"]])
             continue
         a = fact["access"]
@@ -780,7 +978,11 @@ def program(item):
                 }
                 if any("E0425" in answer for ops in results.values() for answer in ops.values()):
                     flag("scope", results)
-                concrete = assignment_field(r, p, ident, loan, ref, text, x["brief"])
+                holder = None
+                if "assign to " in text and " through " in text:
+                    holder = direct_holder(r, x, fact.get("holder"), ref["place"], ref["loan"],
+                                           line, end, rows, raw, resolved, nodes, records)
+                concrete = assignment_field(r, p, ident, loan, ref, text, x["brief"], holder)
                 if concrete:
                     written, action = concrete
                     ops = {op: probe(op, written, line, literal_index=True) for op in ("assign", "mut")}
