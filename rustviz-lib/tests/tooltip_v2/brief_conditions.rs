@@ -137,7 +137,7 @@ fn f(c: Cell<i32>) -> i32 {
         check_mark(
             &svg,
             mark,
-            "can’t move it, assign to it or borrow it mutably",
+            "This borrow allows reads and calls through &amp;c. You can’t move c, assign to it or borrow it mutably.",
             "c is borrowed immutably through r. No move, assignment or mutable borrow.",
             &["read-only", "Read-only", "can’t change"],
         );
@@ -442,6 +442,13 @@ fn example() {
     f(Handle(&Cell::new(0)), |alias| alias.0.set(1));
 }"#;
     edit(src, "work(h);", "let duplicate = h; work(duplicate);", None);
+    edit(src, "work(h);", "work(*r); work(h);", None);
+    edit(
+        &src.replace("(h: T", "(mut h: T"),
+        "work(h);",
+        "h = *r; work(h);",
+        Some("E0506"),
+    );
     edit(
         &src.replace("(h: T", "(mut h: T"),
         "work(h);",
@@ -452,7 +459,7 @@ fn example() {
     check_mark(
         &svg,
         "h@L5-",
-        "You can read or copy h",
+        "This borrow allows reads, copies and calls through &amp;h. You can’t assign to h or borrow it mutably.",
         "Copies allowed. No assignment or mutable borrow.",
         &["read-only", "Read-only", "No move,"],
     );
@@ -471,11 +478,20 @@ fn example() {
 }"#;
     edit(src, "update(&value);", "update(r); update(&value);", None);
     edit(src, "update(&value);", "drop(value);", Some("E0505"));
+    let writable = src.replace("(value: T", "(mut value: T");
+    edit(&writable, "update(&value);", "let _ = &mut value;", Some("E0502"));
+    edit(
+        &writable.replace("mut value: T", "mut value: T, other: T")
+            .replace("let _ = f(", "let _ = f(std::cell::Cell::new(1), "),
+        "update(&value);",
+        "value = other;",
+        Some("E0506"),
+    );
     let svg = draw("opaque_shared_borrow", src);
     check_mark(
         &svg,
         "value@L2-",
-        "can’t move it, assign to it or borrow it mutably",
+        "This borrow allows reads and calls through &amp;value. You can’t move value, assign to it or borrow it mutably.",
         "No move, assignment or mutable borrow.",
         &["read-only", "Read-only"],
     );
@@ -933,5 +949,29 @@ fn f(h: Handle<'_>) -> i32 {
         "you can’t assign to h or borrow it mutably.",
         "you can’t assign to h or borrow it mutably.",
         &["change h", "read-only", "move h"],
+    );
+}
+
+#[test]
+fn shared_cell_access_allows_calls_but_blocks_move_assignment_and_mutable_borrow() {
+    let src = r#"use std::cell::Cell;
+pub fn example() {
+    let mut c = Cell::new(1);
+    let r = &c;
+    r.set(2);
+    println!("{}", c.get());
+    println!("{}", r.get());
+}"#;
+    edit(src, "r.set(2);", "c.set(5); r.set(2);", None);
+    edit(src, "r.set(2);", "drop(c); r.set(2);", Some("E0505"));
+    edit(src, "r.set(2);", "c = Cell::new(5); r.set(2);", Some("E0506"));
+    edit(src, "r.set(2);", "let _ = &mut c; r.set(2);", Some("E0502"));
+    let svg = draw("cell_access", src);
+    check_mark(
+        &svg,
+        "c@L4-",
+        "c is borrowed immutably through r. This borrow allows reads and calls through &amp;c. You can’t move c, assign to it or borrow it mutably.",
+        "c is borrowed immutably through r. No move, assignment or mutable borrow.",
+        &["read-only", "Read-only", "can’t change", "You can read c, but"],
     );
 }

@@ -202,12 +202,26 @@ fn two_question_marks_on_one_line_use_the_initializer() {
 }
 
 fn enum_dot(svg: &str, mark: &str, subject: &str, detail: &str) {
+    let words = format!("{subject} goes out of scope. {detail}");
     on_dot(
         svg,
         mark,
-        &format!("{subject} goes out of scope. Its value is dropped. {detail}"),
-        &format!("{subject} goes out of scope. Value dropped. {detail}"),
-        &["resource", "Resource", "Nothing to drop", "Rust skips"],
+        &words,
+        &words,
+        &[
+            "Its value", "Value dropped", "Nothing to drop", "Rust skips",
+            "Its resource is dropped.", "Resource dropped.",
+        ],
+    );
+}
+
+fn custom_dot(svg: &str, mark: &str, subject: &str, detail: &str) {
+    on_dot(
+        svg,
+        mark,
+        &format!("{subject} goes out of scope. Its resource is dropped. {detail}"),
+        &format!("{subject} goes out of scope. Resource dropped. {detail}"),
+        &["Its value", "Value dropped", "Nothing to drop", "Rust skips"],
     );
 }
 
@@ -361,7 +375,7 @@ fn test(v: Task) {
 }
 
 #[test]
-fn no_resource_inference_from_outer_some_or_a_join() {
+fn the_drop_type_does_not_identify_an_inner_variant() {
     let src = r#"fn f(b: bool) {
     let a = Some(None::<String>);
     let t = if b { None } else { Some(String::from("go")) };
@@ -377,9 +391,9 @@ fn no_resource_inference_from_outer_some_or_a_join() {
         on_dot(
             &svg,
             &format!("{name}@L4:dot:"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["resource", "Resource", "no fields to drop"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["Its value", "Value dropped", "no fields to drop"],
         );
     }
 }
@@ -433,7 +447,7 @@ fn indirect(mut o: Option<String>) {
     // used for two different functions' parameters.
     for (line, full, brief) in [
         (4, "Its resource is dropped.", "Resource dropped."),
-        (12, "Its value is dropped.", "Value dropped."),
+        (12, "Its resource is dropped.", "Resource dropped."),
     ] {
         let doc = Document::parse(&svg).unwrap();
         let dot = doc
@@ -468,7 +482,7 @@ fn cleanup() {
     probe(src, None);
     let d = tempfile::tempdir().unwrap();
     let (svg, _) = render_source(d.path(), "actor", src, false);
-    enum_dot(&svg, "x@L7:dot:", "x", "Rust runs its Drop implementation.");
+    custom_dot(&svg, "x@L7:dot:", "x", "Rust runs its Drop implementation.");
 }
 
 #[test]
@@ -496,9 +510,9 @@ fn fallback(t: Job) {
     on_dot(
         &svg,
         "t@L5:dot:",
-        "t goes out of scope. Its value is dropped.",
-        "t goes out of scope. Value dropped.",
-        &["resource", "Resource", "has no fields", "No field of"],
+        "t goes out of scope. Its resource is dropped.",
+        "t goes out of scope. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields", "No field of"],
     );
 }
 
@@ -510,9 +524,9 @@ fn method_boolean_is_not_a_direct_discriminant() {
     on_dot(
         &svg,
         "o@L3:dot:",
-        "When o.is_none() is true, o goes out of scope. Its value is dropped.",
-        "When o.is_none() is true, o goes out of scope. Value dropped.",
-        &["resource", "Resource", "has no fields"],
+        "When o.is_none() is true, o goes out of scope. Its resource is dropped.",
+        "When o.is_none() is true, o goes out of scope. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields"],
     );
 }
 
@@ -535,9 +549,9 @@ fn definite_drop_on_return_only_proves_the_option() {
     on_dot(
         &svg,
         "b@L2:dot:",
-        "When ? takes the early exit, b’s value is dropped when the function returns.",
+        "When ? takes the early exit, b’s resource is dropped when the function returns.",
         "When ? takes the early exit, b dropped on return.",
-        &["resource", "Resource", "has no fields"],
+        &["value is dropped", "Value dropped", "has no fields"],
     );
     let b = side["records"]
         .as_array()
@@ -578,14 +592,14 @@ fn common_drop_on_both_paths_keeps_the_inner_variant_open() {
     on_dot(
         &svg,
         "x@L4:dot:",
-        "x goes out of scope on both paths. Its value is dropped.",
-        "x goes out of scope on both paths. Value dropped.",
-        &["resource", "Resource", "has no fields"],
+        "x goes out of scope on both paths. Its resource is dropped.",
+        "x goes out of scope on both paths. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields"],
     );
 }
 
 #[test]
-fn optional_field_is_not_a_guaranteed_resource() {
+fn optional_field_needs_drop_without_proving_a_payload() {
     let src = r#"struct Buffer(Option<String>);
 fn f() {
     let data = Buffer(None);
@@ -602,9 +616,9 @@ fn f() {
         on_dot(
             &svg,
             &format!("{name}@L5:dot:"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["resource", "Resource", "has no fields"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["Its value", "Value dropped", "has no fields"],
         );
     }
 }
@@ -1011,7 +1025,7 @@ fn replace_both(mut a: Guard, mut b: Guard, oa: Option<Guard>, ob: Option<Guard>
         "ob?",
         "ob",
         "ob@L7:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1050,7 +1064,7 @@ fn first_exit_before_constructing_the_pair() {
         "b?",
         "b",
         "b@L38:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1063,7 +1077,7 @@ fn first_error_drops_the_right_operand() {
         "b?",
         "b",
         "b@L6:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1185,9 +1199,9 @@ fn fields_after_matching_a_borrow_of_the_owner() {
         on_dot(
             &svg,
             &format!("{name}@L3:dot:exit_path_drop"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["has no fields", "Its resource", "Resource dropped"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["has no fields", "Its value", "Value dropped"],
         );
     }
 }
@@ -1251,10 +1265,10 @@ fn definite_return_keeps_the_custom_drop_for_a_fieldless_enum() {
     let dir = tempfile::tempdir().unwrap();
     let (svg, _) = render(dir.path(), "scope_drop_edges");
     on_dot(&svg,"spare@L12:dot:",
-        "In the 0 arm, spare’s value is dropped when the function returns. Rust runs its Drop implementation.",
+        "In the 0 arm, spare’s resource is dropped when the function returns. Rust runs its Drop implementation.",
         "In the 0 arm, spare dropped on return. Rust runs its Drop implementation.",
-        &["field","resource","Resource","Rust skips"]);
-    enum_dot(
+        &["field","value is dropped","Value dropped","Rust skips"]);
+    custom_dot(
         &svg,
         "spare@L18:dot:",
         "When the _ arm runs, spare",
@@ -1444,4 +1458,406 @@ fn repeated_question_spelling_cannot_label_the_first_arm() {
     // A call that borrows the same input has a different HIR
     // spelling. It can identify the first branch without ambiguity.
     conditional_replacement("first.as_ref()?", "first?");
+}
+
+// A residual and the two outcomes of a test in the success branch
+// end one binding in three mutually exclusive places.
+mod after_question {
+    use super::*;
+
+    fn outcomes(
+        svg: &str,
+        records: &[Value],
+        name: &str,
+        line: usize,
+        exit: usize,
+        variant: Option<&str>,
+    ) {
+        let doc = Document::parse(svg).unwrap();
+        let target = |row| {
+            let id = format!("{name}@L{row}:dot:");
+            doc.descendants()
+                .find(|n| {
+                    n.attribute("data-rv-id")
+                        .is_some_and(|m| m.starts_with(&id) && m.contains("go_out_of_scope"))
+                })
+                .unwrap_or_else(|| panic!("missing {id}"))
+        };
+        let dot = target(line);
+        let success = format!("When ? succeeds, {name} goes out of scope on both paths.");
+        for (attr, end, drop) in [
+            (
+                replay::TEXT,
+                "goes out of scope",
+                "Its resource is dropped.",
+            ),
+            (replay::BRIEF, "leaves scope", "Resource dropped."),
+        ] {
+            let expected = if let Some(tag) = variant {
+                let early =
+                    format!("When matching {tag} and ? fails, {name} goes out of scope. {drop}");
+                assert_eq!(target(exit).attribute(attr), Some(early.as_str()));
+                format!("{success} {drop}")
+            } else {
+                format!("When ? returns early on L{exit}, {name} {end}. {success}")
+            };
+            assert_eq!(
+                dot.attribute(attr),
+                Some(expected.as_str()),
+                "{name} L{line}"
+            );
+        }
+
+        let mark = dot.attribute("data-rv-id").unwrap();
+        let i = records
+            .iter()
+            .position(|r| r["mark"] == mark && r["phrase"]["ScopeAfterQuestion"].is_object())
+            .unwrap();
+        let first = &records[i];
+        let path = &first["phrase"]["ScopeAfterQuestion"];
+        let j = records
+            .iter()
+            .position(|r| r["mark"] == mark && r["phrase"] == "EitherOutcome")
+            .unwrap();
+        let last = &records[j];
+        let k = records
+            .iter()
+            .position(|r| {
+                r["body"] == first["body"]
+                    && r["fact"]["place"] == first["fact"]["place"]
+                    && r["early_exits"][0][2] == path["write"]
+            })
+            .unwrap();
+        let residual = &records[k];
+        assert_eq!(residual["early_exits"][0][0], exit);
+        assert_eq!(residual["early_exits"][0][1], true);
+        assert_eq!(
+            residual["fact"]["kind"],
+            if variant.is_some() {
+                "Drop"
+            } else {
+                "StorageEnd"
+            }
+        );
+        assert_eq!(residual["fact"]["place"], last["fact"]["place"]);
+        assert_ne!(first["arm"], last["arm"]);
+        assert_ne!(first["witness"], last["witness"]);
+        assert_ne!(first["witness"], residual["witness"]);
+        assert_eq!(replay::audit(&doc, svg, records, records), Ok(()));
+        // Changing the accepted and submitted copies identically still has
+        // to fail. Merely retaining two unrelated ends is not enough.
+        for (idx, field, bad) in [
+            (i, "/phrase", json!("EitherScope")),
+            (i, "/phrase/ScopeAfterQuestion/write", json!("bb999[0]")),
+            (i, "/phrase/ScopeAfterQuestion/failure", json!("bb999[0]")),
+            (k, "/early_exits/0/1", json!(false)),
+            (k, "/cue", Value::Null),
+            (k, "/arm", first["arm"].clone()),
+            (k, "/fact/place/id/local", json!(0)),
+            (j, "/arm", first["arm"].clone()),
+            (j, "/witness", first["witness"].clone()),
+            (
+                j,
+                if variant.is_some() {
+                    "/fact/flag"
+                } else {
+                    "/fact/initialized"
+                },
+                json!(variant.is_some()),
+            ),
+        ] {
+            let mut altered = records.to_vec();
+            *altered[idx].pointer_mut(field).unwrap() = bad;
+            assert!(
+                replay::audit(&doc, svg, &altered, &altered).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn owner_checked_through_a_call() {
+        // _5 receives the String in bb3. bb6 selects a residual (bb11
+        // drop) or bb9. Its two successors force bb13 and bb17 drops.
+        let d = tempfile::tempdir().unwrap();
+        let (svg, r) = render(d.path(), "edition2024/if_let_chain_else_try_moved");
+        outcomes(&svg, &r, "a", 14, 12, Some("Some"));
+    }
+
+    #[test]
+    fn reference_checked_through_a_call() {
+        // The same shape with &x binds _6. StorageDead in bb11, bb13
+        // and bb17 is not destruction of the String borrowed through a.
+        let d = tempfile::tempdir().unwrap();
+        let (svg, r) = render(d.path(), "edition2024/if_let_chain_else_try");
+        outcomes(&svg, &r, "a", 17, 15, None);
+    }
+
+    fn check_source(src: &str, name: &str, line: usize, exit: usize, tag: Option<&str>) {
+        let d = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(d.path(), name, src, true);
+        outcomes(
+            &svg,
+            log["records"].as_array().unwrap(),
+            "s",
+            line,
+            exit,
+            tag,
+        );
+    }
+
+    #[test]
+    fn comparison_on_the_continuation() {
+        // bb3 selects bb5 -> bb7 -> bb8 (return) or bb6 -> bb9.
+        // bb9's two targets drop _4 at bb12 and bb11 respectively.
+        check_source(
+            r#"// combo: let_chain + try_op: using ? inside the second leg of an if-let chain drops the binding moved in the first leg on early return
+fn parse_both(a: Option<String>, b: Option<&str>) -> Option<usize> {
+    if let Some(s) = a && b?.len() > 0 {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+
+fn main() {
+    let _ = parse_both(Some(String::from("hi")), None);
+}
+"#,
+            "compare",
+            5,
+            3,
+            Some("Some"),
+        );
+    }
+
+    #[test]
+    fn ok_payload_on_the_continuation() {
+        check_source(
+            r#"fn test(a: Result<String, ()>, b: Result<bool, ()>) -> Result<usize, ()> {
+    if let Ok(s) = a && b? {
+        Ok(s.len())
+    } else {
+        Err(())
+    }
+}
+"#,
+            "result",
+            4,
+            2,
+            Some("Ok"),
+        );
+    }
+
+    #[test]
+    fn tail_value_borrows_a_shared_reference() {
+        check_source(
+            r#"fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = &a && b? {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "shared",
+            4,
+            2,
+            None,
+        );
+    }
+
+    #[test]
+    fn tail_value_borrows_a_mutable_reference() {
+        check_source(
+            r#"fn test(mut a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = &mut a && b? {
+        s.push('x');
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "unique",
+            5,
+            2,
+            None,
+        );
+    }
+
+    #[test]
+    fn tail_value_copies_its_binding() {
+        check_source(
+            r#"fn test(a: Option<u32>, b: Option<bool>) -> Option<u32> {
+    if let Some(s) = a && b? {
+        Some(s)
+    } else {
+        None
+    }
+}
+"#,
+            "copied",
+            4,
+            2,
+            None,
+        );
+    }
+
+    fn distinct(src: &str, label: &str) {
+        let d = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(d.path(), label, src, true);
+        assert!(log["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["fact"]["place"]["name"] == "s"));
+        assert!(!svg.contains("When ? succeeds, s goes out of scope on both paths."));
+        assert!(log["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| { r["phrase"]["ScopeAfterQuestion"].is_null() }));
+    }
+
+    #[test]
+    fn old_value_at_reassignment_has_a_different_drop() {
+        let d = tempfile::tempdir().unwrap();
+        let (svg, log) = render_source(
+            d.path(),
+            "replaced",
+            r#"fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(mut s) = a && b? {
+        s = String::from("replacement");
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            true,
+        );
+        outcomes(
+            &svg,
+            log["records"].as_array().unwrap(),
+            "s",
+            5,
+            2,
+            Some("Some"),
+        );
+        on_dot(
+            &svg,
+            "s@L3:dot:",
+            "Rust drops the old value in s before replacing it.",
+            "old value in s dropped.",
+            &["on both paths."],
+        );
+    }
+
+    #[test]
+    fn operator_in_a_macro_is_not_a_written_condition() {
+        distinct(
+            r#"macro_rules! check { ($x:expr) => { $x? }; }
+fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && check!(b) {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "expanded",
+        );
+    }
+
+    #[test]
+    fn one_arm_moves_the_string_instead() {
+        distinct(
+            r#"fn test(a: Option<String>, b: Option<bool>) -> Option<String> {
+    if let Some(s) = a && b? {
+        Some(s)
+    } else {
+        None
+    }
+}
+"#,
+            "move",
+        );
+    }
+
+    #[test]
+    fn only_the_remaining_field_drops() {
+        distinct(
+            r#"fn test(a: Option<(String,String)>, b: Option<bool>) -> Option<String> {
+    if let Some(s) = a && b? {
+        Some(s.0)
+    } else {
+        None
+    }
+}
+"#,
+            "partial",
+        );
+    }
+
+    #[test]
+    fn one_end_has_a_drop_flag() {
+        distinct(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: bool) -> Option<usize> {
+    if let Some(s) = a && b? {
+        if c { drop(s); }
+        Some(1)
+    } else {
+        None
+    }
+}
+"#,
+            "conditional",
+        );
+    }
+
+    #[test]
+    fn guard_tests_before_binding() {
+        distinct(
+            r#"fn test(a: Option<String>, b: Option<bool>) -> Option<usize> {
+    match a {
+        Some(s) if b? => Some(s.len()),
+        _ => None,
+    }
+}
+"#,
+            "guard",
+        );
+    }
+
+    #[test]
+    fn an_earlier_question_would_make_the_condition_ambiguous() {
+        distinct(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
+    let _ = c?;
+    if let Some(s) = a && b? {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "earlier",
+        );
+    }
+
+    #[test]
+    fn two_questions_cannot_share_the_same_exit() {
+        distinct(
+            r#"fn test(a: Option<String>, b: Option<bool>, c: Option<bool>) -> Option<usize> {
+    if let Some(s) = a && b? && c? {
+        Some(s.len())
+    } else {
+        None
+    }
+}
+"#,
+            "two",
+        );
+    }
 }

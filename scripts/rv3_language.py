@@ -33,6 +33,8 @@ rules("calls",
     r"Coercion from &String to &str via Deref",
     r"Rust reborrows @obj @how for (?:field @id of )?element \d+ of the new vector",
     r"@perm reborrow of @obj for (?:field @id of )?vector element \d+",
+    r"(?:Element|Field @id of element) \d+ of the new vector holds this reference",
+    r"(?:Vector|Field @id of vector) element \d+ holds this reference",
     r"(?:Move|Copy) from (?:the @perm reference in )?@obj to \+",
     r"The (?:closure|function) returns the result of \+",
     r"@obj gets the result of \+@timing",
@@ -135,8 +137,9 @@ rules("drop",
     r"@id\.@id was moved out, so only @id\.@id is dropped",
     r"@id\.@id dropped \(@id\.@id moved out\)",
     r"Nothing is left to drop: @id\.@id moved to @id, and @id\.@id is an? (?:bool|char|[iu](?:size|8|16|32|64|128)|f(?:16|32|64|128))",
-    r"Nothing is left to drop: if @id matches Some\(@id\), its String moved to @id; if not, the function returned at @line and @id held no String",
-    r"Nothing to drop: Some’s String moved to @id; None returned at @line",
+    r"Nothing to drop",
+    r"Some’s String moved to @id",
+    r"On None, the function returned at @line",
     r"(?:The value in )?@obj (?:is )?dropped(?: here)?",
     r"Rust drops @list(?: here)?",
     r"Rust drops @obj(?: here)?",
@@ -229,6 +232,10 @@ rules("permission",
     r"You can read @obj, but can’t (?:move it, )?(?:assign to it|change it) or borrow it mutably",
     r"(?:While|During) (?:the |an? )?@kind of @obj(?: from @line)?(?: lasts)?, you can’t (?:move @obj, )?(?:change it|assign to it) or borrow it mutably",
     r"@obj is read-only (?:while borrowed through @list|during the immutable borrow)",
+    r"This borrow allows (?:reads and calls|reads, copies and calls) through &@obj",
+    r"(?:Reads and calls|Reads, copies and calls) through &@obj (?:are )?allowed",
+    r"You can’t move @obj, assign to it or borrow it mutably",
+    r"You can’t assign to @obj or borrow it mutably",
     r"No move, assignment or mutable borrow",
     r"Copies allowed", r"No assignment or mutable borrow",
 )
@@ -405,6 +412,8 @@ rules("end",
     r"A possible @kind of @obj(?: created for @item)? ends",
     r"(?:The )?@kind of @obj(?: (?:created|used) for @item)? ends(?: here| on return in @call| when @call returns)?(?: on both paths)?",
     r"The @kind of @obj ends for @id and continues for @id",
+    r"At the test on @line, the @kind of @obj ends for None",
+    r"For Some it lasts past that test",
     r"The @kind of @obj ends when the comparison @item [=<>!]+ @item finishes",
 )
 rules("permission",
@@ -538,6 +547,7 @@ rules("move",
     r"Move from a call in @id!’s result to argument \d+ of @id",
     r"The value extracted by \? moves to @obj, leaving its old location empty",
     r"@obj receives ownership of the payload from @call’s result",
+    r"@obj (?:receives|gets) the @perm reference moved from (?:the @ord field of |field @id of ){0,3}(?:the payload|field @id|the @ord field) of @call’s result",
     r"@fn takes ownership of @fn’s result for @obj",
 )
 rules("permission",
@@ -1677,7 +1687,7 @@ def returned_write_forms():
     ref = r"through the reference in @fn’s result"
     question = pair(rf"{start} in {slot} reached {ref}{take}",
                     rf"{end} in {slot} {ref}{moved}")
-    field = rf"@fn\(\)\.{member}"
+    field = rf"(?:@fn\(\)\.{member}|{ident}(?:\.{member})*)"
     saved = pair(rf"{start} in {slot} {via}(?: if needed)?, then stores the value moved from {field}",
                  rf"{end} in {slot} {via}, then the value from {field} moved there")
     return plain,question,saved
@@ -1714,8 +1724,22 @@ def recognize(role,s):
     if prefix.startswith("If ") and ((re.fullmatch(pattern(r"If Rust binds @item, "),prefix) and body=="it gets that value")
             or (prefix=="If bound, " and re.fullmatch(pattern(r"@item gets that value"),body))):
         return "move",prefix,body
+    if role=="dot" and prefix.startswith("If "):
+        # Keep the binding in the conditional and the destination paired.
+        present = re.fullmatch(pattern(r"If @id matches Some\((@id)\), "),prefix)
+        if present and body==f"its String moved to {present[1]}":
+            return "drop",prefix,body
+        if (re.fullmatch(pattern(r"If @id was None, "),prefix)
+                and re.fullmatch(pattern(r"it held no String and the function returned at @line"),body)):
+            return "drop",prefix,body
     if returned_predicate(role,prefix,body):
         return "drop",prefix,body
+    if role=="line" and not prefix and re.fullmatch(r"Parameter [1-9]\d* owns its String",body):
+        return "state",prefix,body
+    if role=="dot" and body in ("Rust moves the Vec that vec! creates into the for loop",
+                                "Move from the vec! result to the for loop",
+                                "move from the vec! result to the for loop"):
+        return "move",prefix,body
     for kind,productions in grammar.items():
         if any(rule.fullmatch(body) for rule in productions):
             return kind,prefix,body

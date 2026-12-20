@@ -53,7 +53,7 @@ def method_result(b,maker,use,indices):
             b.record([*indices,use.result],[hit],"method borrows a preceding result until return")
 
 
-def iterator_loan(b,maker):
+def iterator_loan(b,maker,method="next"):
     """Name the ADT in rustc's type, even if a method returns a different name."""
     v=b.events[maker.result]
     ty=v["type"].partition("<")[0].split("::")[-1]
@@ -61,13 +61,14 @@ def iterator_loan(b,maker):
     if ty!=local["ty"].partition("<")[0].split("::")[-1]:
         return
     label="the "+ty if ty.isidentifier() else maker.target()+"’s"
-    return quote("next borrows "+label+" iterator mutably until it returns.")
+    return quote(method+" borrows "+label+" iterator mutably until it returns.")
 
 
 def iterator_receipt(b,maker,use,indices,outer,moved):
-    """The reservation for next ends before the named binding is initialized."""
+    """The iterator loan ends before the named binding is initialized."""
     from rv3_results import nested
-    pos=only(x for x in nested(b,outer) if x[:4]==(1,use.result,moved,"next"))
+    method=use.function
+    pos=only(x for x in nested(b,outer) if x[:4]==(1,use.result,moved,method))
     if (pos is None or outer.target()!=outer.function or not outer.block.get("method")
             or outer.block.get("call_source")!="Normal" or outer.written[2]!=outer.written[3]
             or b.events[outer.result]["place"]["projection"]):
@@ -84,16 +85,16 @@ def iterator_receipt(b,maker,use,indices,outer,moved):
         if (m.role!="arrow" or m.line!=m.end or not label or m.symbols[0]!=fn or m.symbols[1].split("@")[0]!=label
                 or not origin(b,outer,m) or not all(on_site(b,i,m) for i in ids)):
             continue
-        loan=iterator_loan(b,maker)
+        loan=iterator_loan(b,maker,method)
         if not loan:
             return
         hit=t.match([loan,
-                     quote(f"{label} receives {fn}’s {what}, with next’s result {verb} {fn}.")],
+                     quote(f"{label} receives {fn}’s {what}, with {method}’s result {verb} {fn}.")],
                     [loan,
-                     quote(f"{label} gets {fn}’s result ({act} next’s result to {fn}).")],
+                     quote(f"{label} gets {fn}’s result ({act} {method}’s result to {fn}).")],
                     context=qualifier(b,outer.result))
         if hit:
-            b.record(ids,[hit],"iterator borrowed by next before named receipt")
+            yield ids,hit
 
 
 def iterator_chain(b,maker,use,indices):
@@ -118,7 +119,8 @@ def iterator_chain(b,maker,use,indices):
         action,brief = "The result of next goes to ","next’s result goes to "
     else:
         return
-    iterator_receipt(b,maker,use,indices,outer,moved)
+    for ids,hit in iterator_receipt(b,maker,use,indices,outer,moved):
+        b.record(ids,[hit],"iterator borrowed by next before named receipt")
     loan=iterator_loan(b,maker)
     if not loan:
         return
@@ -317,9 +319,13 @@ def inspect(d):
     if not claims:
         return
     targets = list(pointer_targets(d))
+    checked = {}
     for raw in d.bodies.values():
         b = Body(d,raw,targets)
         receivers(b)
+        from rv3_receiver_reads import iterator_results
+        for i, evidence in iterator_results(b):
+            checked.setdefault(i, []).append((b.body, evidence))
         # Unnamed input loans can be on a drop mark or the call's
         # result, not just a receipt arrow. Rerun the independent
         # issuer, return edge and final placement checks on this SVG.
@@ -331,6 +337,9 @@ def inspect(d):
                     d.stats["verified temporary receivers"]+=1
                     claims.remove(i)
     for i in sorted(claims):
+        if only(checked.get(i, ())):
+            d.stats["verified iterator receiver and result"] += 1
+            continue
         m=d.marks[i]
         d.stats["!receiver"]+=1
         d.issues.append(dict(file=d.name,issue="receiver",line=m.line,column=m.id,words=m.words))

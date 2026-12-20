@@ -933,7 +933,15 @@ impl<'tcx> State<'_, 'tcx> {
         entries: &BTreeSet<Location>,
         source: String,
     ) -> Option<(Fact, String, MarkWitness, Vec<Named>)> {
-        if entries.is_empty() || c.shadowed.contains(&slot.local) || !slot.projection.is_empty() {
+        if entries.is_empty() || c.shadowed.contains(&slot.local) {
+            return None;
+        }
+        // A tuple or struct field has its own MovePath. At a shared
+        // entry that field can look only possibly moved even when its
+        // payload was taken on every normal exit from this very arm.
+        // Never substitute the ancestor's initialization or a sibling.
+        let field = !slot.projection.is_empty();
+        if !slot.projection.iter().all(|x| matches!(x, crate::facts::EndProjection::Field(_))) {
             return None;
         }
         let exact = Self::product_place(c, slot)?;
@@ -941,6 +949,9 @@ impl<'tcx> State<'_, 'tcx> {
         let paths = self.field_paths(exact)?;
         let root = *paths.first()?;
         if paths.len() < 2 || place.ty != Category::Value {
+            return None;
+        }
+        if field && (place.id != *slot || self.md.move_paths[root].place != exact) {
             return None;
         }
         let mut all = BTreeSet::new();
@@ -976,6 +987,11 @@ impl<'tcx> State<'_, 'tcx> {
         }
         let certain = definite?;
         let possible = certain.is_empty();
+        // A field with different moves on the alternatives retains
+        // its original conditional proof. There is no universal move.
+        if field && (possible || all != certain) {
+            return None;
+        }
         // Separate possible moves do not establish co-occurrence.
         if possible && all.len() != 1 {
             return None;
@@ -1160,6 +1176,9 @@ impl<'tcx> State<'_, 'tcx> {
         let MarkWitness::Span { from, to } = &r.domain.witness else {
             return None;
         };
+        if !slot.projection.is_empty() {
+            return None;
+        }
         let ([Cut::OnEdge(exit, at)], [Cut::Before(stop)]) = (from.as_slice(), to.as_slice())
         else {
             return None;

@@ -224,11 +224,10 @@ fn active<'tcx>(
     Some((variant?, evidence))
 }
 
-// A nested enum, such as the field of Some(None::<String>), may
-// itself have no active field to drop. Only keep the stronger wording
-// when at least one field needs cleanup for every nested variant.
-// Bound work on deeply nested types. Exhaustion only withholds the
-// resource wording. The independent no-glue check below uses rustc.
+// A nested enum such as Some(None::<String>) need not have an
+// active field to drop. Bound the walk that justifies additional
+// field detail. Exhaustion leaves that detail unknown. The scope
+// noun always follows the drop requirement of the whole type.
 const FIELD_DEPTH: u8 = 8;
 
 fn guaranteed<'tcx>(c: &Compiler<'_, 'tcx>, t: Ty<'tcx>, fuel: u8) -> bool {

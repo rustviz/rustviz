@@ -171,11 +171,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
             self.loans.seek_before_primary_effect(at);
         }
     }
+    // Keep the exact typed place whose initialization we checked.
     // The bool describes a return suffix. None leaves the flag test
     // conditional. Work forward from this exit's post-state, not the
     // merged state at Drop. The only intervening operations allowed
     // by destruction_route are gotos, drops, Nops and StorageDead.
-    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<bool>{
+    pub(super) fn definite_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{place,decision,flag,..}=&p.fact else{return None};
         let field=match decision{
             DropDecision::Direct if *flag=>&place.id,
@@ -184,7 +185,7 @@ impl<'a, 'tcx> State<'a, 'tcx> {
         };
         self.field_drop(c,p,field,empty)
     }
-    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<bool>{
+    pub(super) fn field_drop(&mut self,c:&Compiler<'_, 'tcx>,p:&Proven,field:&PlaceId,empty:&mut bool)->Option<(bool, Place<'tcx>)>{
         let Fact::Drop{exit:Some(exit),leg,..}=&p.fact else{return None};
         let MarkWitness::Point(Cut::At(at))=p.domain.witness else{return None};
         let TerminatorKind::Drop{place:root,replace:false,target,..}=*c.term(at)? else{return None};
@@ -223,12 +224,12 @@ impl<'a, 'tcx> State<'a, 'tcx> {
                 break
             }
             match block.terminator().kind {
-                TerminatorKind::Return=>return Some(true),
+                TerminatorKind::Return=>return Some((true,checked)),
                 TerminatorKind::Drop{target,replace:false,..}|TerminatorKind::Goto{target}=>next=target,
                 _=>break,
             }
         }
-        Some(false)
+        Some((false,checked))
     }
 
     // Rebuild a product projection from the compiler's field types.

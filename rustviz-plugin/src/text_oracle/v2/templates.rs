@@ -233,7 +233,7 @@ pub(super) fn prefix(proof: &verify::Proven) -> Option<String> {
     // so replay can still require the exact same transfer.
     if matches!(proof.fact(),Fact::CopyBehavior{..}|Fact::ReferenceType{..}){return None}
     if matches!(proof.execution.phrase,Some(Phrase::CommonScope|Phrase::CommonEmpty|Phrase::GuardLoan{..}|Phrase::GuardExits|
-        Phrase::EitherScope|Phrase::EitherOutcome|
+        Phrase::EitherScope|Phrase::ScopeAfterQuestion{..}|Phrase::EitherOutcome|
         Phrase::TrueMove|Phrase::FalseMove|Phrase::Unavailable|Phrase::EitherMove)){return None}
     let path=match proof.execution.binding_case{
         Some(true)=>Some("After initialization, ".to_owned()),
@@ -430,6 +430,14 @@ pub(super) fn alternative(cue: &Cue) -> Option<String> {
     }
 }
 
+fn item_heading(proof: &verify::Proven) -> String {
+    if proof.execution.terminal_pass {
+        "If the loop gets an item, ".into()
+    } else {
+        "On each pass, ".into()
+    }
+}
+
 // Keep the full conjunction for rechecking. Assertion success by
 // itself does not distinguish two continuing paths.
 fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
@@ -467,8 +475,11 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::SourceArm{label,inside:true,..})=>format!("In {label}, "),
         Some(Cue::SourceArm{label,inside:false,..})=>format!("When {label} runs, "),
         Some(Cue::ForPass{item:false,..})=>exhaustion(proof.execution.exhausted_loop),
-        Some(Cue::ForPass{item:true,condition:None,..})=>"On each pass, ".into(),
+        Some(Cue::ForPass{item:true,condition:None,..}) => item_heading(proof),
         Some(Cue::ForPass{item:true,condition:Some(c),..} | Cue::LoopPass{condition:c,..})=>{
+            if proof.execution.terminal_pass {
+                return displayed_path(proof, Some(c));
+            }
             if let Cue::All(terms)=c.as_ref(){
                 let [(_,_,a),(_,_,b)]=terms.as_slice() else {return None};
                 return Some(format!("On each pass where {} and {}, ",alternative(a)?,alternative(b)?))
@@ -586,7 +597,7 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::Enum {
             choice: Choice::Next(v),
             ..
-        }) if v=="Some" => "On each pass, ".into(),
+        }) if v=="Some" => item_heading(proof),
         Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None" =>
             if proof.execution.exhaustion_only && proof.execution.exhausted_loop.is_none() {"After the loop, ".into()}
             else {exhaustion(proof.execution.exhausted_loop)},
@@ -1101,7 +1112,9 @@ pub(super) fn standalone(proof:&verify::Proven,under_arm:bool)->(String,String){
             }
             Access::SharedLoan=>{
                 let verb=if *copy{""}else{"move, "};
-                explain=format!("{why} You can read {x}, but can’t {verb}assign to or mutably borrow it.");
+                explain=if proof.execution.brief_read_only{
+                    format!("{why} You can read {x}, but can’t {verb}assign to or mutably borrow it.")
+                }else{shared_calls(proof,&why,x,*copy)};
                 let limits=if proof.execution.brief_read_only{"Read-only access."}else{shared_limits(*copy)};
                 brief=format!("{short} {limits}");
             }
@@ -1646,6 +1659,33 @@ fn shared_limits(copy: bool) -> &'static str {
         "Copies allowed. No assignment or mutable borrow."
     } else {
         "No move, assignment or mutable borrow."
+    }
+}
+
+// A shared borrow still permits calls that only need a shared receiver.
+// Keep the holder and the restrictions in both lengths. Never imply
+// that calling such a method leaves the contents unchanged.
+fn shared_calls(proof: &verify::Proven, start: &str, name: &str, copy: bool) -> String {
+    let long = if copy {
+        format!("This borrow allows reads, copies and calls through &{name}. You can’t assign to {name} or borrow it mutably.")
+    } else {
+        format!("This borrow allows reads and calls through &{name}. You can’t move {name}, assign to it or borrow it mutably.")
+    };
+    let heading = prefix(proof).map_or(0, |s| s.split_whitespace().count());
+    let taken = heading + start.split_whitespace().count();
+    if taken + long.split_whitespace().count() <= 25 {
+        return format!("{start} {long}");
+    }
+    let (rights, limits) = if copy {
+        ("Reads, copies and calls", "No assignment or mutable borrow.")
+    } else {
+        ("Reads and calls", "No move, assignment or mutable borrow.")
+    };
+    let short = format!("{rights} through &{name} are allowed. {limits}");
+    if !copy && taken + short.split_whitespace().count() <= 25 {
+        format!("{start} {short}")
+    } else {
+        format!("{start} {rights} through &{name} allowed. {limits}")
     }
 }
 
@@ -2233,6 +2273,8 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             }
             let (taken,action)=match mode {
                 Extraction::Borrow=>(format!("{} to",with_article(what(dest.ty))),"Borrow of"),
+                Extraction::Move if dest.ty != Category::Value =>
+                    (format!("the {} moved from",what(dest.ty)),"Move from"),
                 Extraction::Move=>("ownership of".to_owned(),"Move from"),
                 Extraction::Copy=>("a copy of".to_owned(),"Copy from"),
             };
@@ -2243,8 +2285,14 @@ fn pair(proof: &verify::Proven) -> (String, String) {
         Result{dest,callee,via:ResultPath::Payload{field,arity,copy,inner,..}}=>{
             let mut payload=if *arity==1 {"the payload".to_owned()}else{format!("field {field}")};
             for f in inner {payload=component_label(f,&payload)}
-            let (verb,action)=if *copy {("a copy of ","Copy")}else{("ownership of ","Move")};
-            (format!("{} receives {verb}{payload} from {callee}’s result.",dest.name),
+            let (receipt,action)=if *copy {
+                (format!("a copy of {payload} from"),"Copy")
+            }else if dest.ty!=Category::Value {
+                (format!("the {} moved from {payload} of",what(dest.ty)),"Move")
+            }else{
+                (format!("ownership of {payload} from"),"Move")
+            };
+            (format!("{} receives {receipt} {callee}’s result.",dest.name),
                 format!("{action} from {payload} in {callee}’s result to {}.",dest.name))
         }
         Result{dest,via:ResultPath::Selection(_),..} if proof.execution.indexed_owner.is_some()=>{
@@ -2605,8 +2653,12 @@ fn pair(proof: &verify::Proven) -> (String, String) {
             let c=proof.contrast.as_ref().unwrap();
             let (a,b)=(outcome(&c.ended),outcome(&c.continues));
             let (k,p)=(noun(loan.kind),&loan.source.name);
-            (format!("The {k} borrow of {p} ends {a} and continues {b}."),
-                format!("The {k} borrow of {p} ends {a} and continues {b}."))
+            let text=if let Some(line)=c.chain_test_line {
+                format!("At the test on L{line}, the {k} borrow of {p} ends for None. For Some it lasts past that test.")
+            }else{
+                format!("The {k} borrow of {p} ends {a} and continues {b}.")
+            };
+            (text.clone(),text)
         }
         CallerBoundary{holder,..} if proof.contrast.is_some()=>{
             let c=proof.contrast.as_ref().unwrap();
@@ -3415,7 +3467,11 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                 Lowering::Discriminant=>(format!("Rust must check the variant before dropping {p}."),format!("Dropping {p} requires a variant check.")),
                 Lowering::Parts=>(format!("Rust drops the remaining initialized parts of {p} separately."),format!("Initialized parts of {p} dropped.")),
                 Lowering::ConditionalParts=>(format!("Rust checks which parts of {p} still need dropping."),format!("Only initialized parts of {p} are dropped.")),
-                Lowering::Allocation=>(format!("Rust runs the Box destructor for {p} here."),format!("Box destructor for {p} runs.")),
+                Lowering::Allocation=>{
+                    let parts=proof.execution.drop_step.as_ref()
+                        .map_or(&[][..], |step| step.payload.as_slice());
+                    box_payload_order(place,parts,false)
+                },
                 Lowering::ConditionalAllocation=>(format!("Rust checks a drop flag before running the Box destructor for {p}."),format!("The Box in {p} is dropped if its flag is set.")),
             }
         }
@@ -4099,6 +4155,9 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                     if exclusive {
                         (format!("{state} You can’t use {p} directly here."),format!("{short} No direct use."))
                     }else{
+                        if !proof.execution.brief_read_only {
+                            return (shared_calls(proof,&state,p,*copy),short);
+                        }
                         let right=if *copy{format!("You can read or copy {p}. No reassignment or mutable borrow.")}
                             else{format!("You can read {p}, but can’t move, reassign or mutably borrow it.")};
                         (format!("{state} {right}"),short)
@@ -4135,33 +4194,42 @@ fn pair(proof: &verify::Proven) -> (String, String) {
                         (format!("{p} is mutably borrowed through {through}. You can’t use {p} directly here."),
                          format!("{p} is mutably borrowed through {through}. No direct use."))
                     }else{
-                        let right=if *copy{format!("You can read or copy {p}, but can’t assign to it or borrow it mutably.")}
-                            else{format!("You can read {p}, but can’t move it, assign to it or borrow it mutably.")};
                         let start=format!("{p} is borrowed {IMMUTABLY} through {through}.");
-                        (format!("{start} {right}"),
-                         if proof.execution.brief_read_only{format!("{p} is read-only while borrowed through {through}.")}
-                         else{format!("{start} {}",shared_limits(*copy))})
+                        if proof.execution.brief_read_only {
+                            let right=if *copy{format!("You can read or copy {p}, but can’t assign to it or borrow it mutably.")}
+                                else{format!("You can read {p}, but can’t move it, assign to it or borrow it mutably.")};
+                            (format!("{start} {right}"),format!("{p} is read-only while borrowed through {through}."))
+                        } else {
+                            (shared_calls(proof,&start,p,*copy),format!("{start} {}",shared_limits(*copy)))
+                        }
                     }
+                }
+                super::Access::SharedLoan if !proof.execution.brief_read_only=>{
+                    let start=if let Some(who)=borrower {
+                        format!("{p} is borrowed {IMMUTABLY} through {}.",who.name)
+                    }else if *copy{
+                        format!("{p} is {IMMUTABLY} borrowed.")
+                    }else{
+                        format!("{p} is borrowed {IMMUTABLY}.")
+                    };
+                    (shared_calls(proof,&start,p,*copy),format!("{start} {}",shared_limits(*copy)))
                 }
                 super::Access::SharedLoan if borrower.is_some() && *copy=>{
                     let who=&borrower.as_ref().unwrap().name;
                     (format!("{p} is borrowed immutably through {who}. You can read or copy {p}, but can’t assign to it or borrow it mutably."),
-                     if proof.execution.brief_read_only{format!("{p} is read-only through the immutable borrow in {who}.")}
-                     else{format!("{p} is borrowed {IMMUTABLY} through {who}. {}",shared_limits(*copy))})
+                     format!("{p} is read-only through the immutable borrow in {who}."))
                 }
                 super::Access::SharedLoan if borrower.is_some() && !*copy=>{
                     let who=&borrower.as_ref().unwrap().name;
                     (format!("{p} is borrowed immutably through {who}. You can read {p}, but can’t move it, assign to it or borrow it mutably."),
-                     if proof.execution.brief_read_only{format!("{p} is borrowed through {who}. Read-only here.")}
-                     else{format!("{p} is borrowed {IMMUTABLY} through {who}. {}",shared_limits(*copy))})
+                     format!("{p} is borrowed through {who}. Read-only here."))
                 }
                 super::Access::SharedLoan if *copy=>(
                     format!("{p} is {IMMUTABLY} borrowed. You can read or copy {p}, but you can’t assign to it or borrow it mutably."),
-                    format!("{p} is {IMMUTABLY} borrowed. {}",if proof.execution.brief_read_only{"Read-only here."}else{shared_limits(*copy)})),
+                    format!("{p} is {IMMUTABLY} borrowed. Read-only here.")),
                 super::Access::SharedLoan=>(
                     format!("{p} is borrowed {IMMUTABLY}. You can read {p}, but you can’t move it, assign to it or borrow it mutably."),
-                    if proof.execution.brief_read_only{format!("{p} is read-only during the {IMMUTABLE} borrow.")}
-                    else{format!("{p} is borrowed {IMMUTABLY}. {}",shared_limits(*copy))}),
+                    format!("{p} is read-only during the {IMMUTABLE} borrow.")),
                 super::Access::ExclusiveLoan if proof.execution.capture_loan.is_some()=>{
                     let target=proof.execution.exclusive.as_ref().unwrap();
                     if matches!(proof.execution.capture_loan,Some((_,LoanKind::Unique))){
@@ -4835,9 +4903,17 @@ pub(super) enum Phrase{
     GuardLoan{binding:String},
     GuardExits,
     EitherScope,
+    ScopeAfterQuestion {
+        #[serde(serialize_with="location")]
+        failure: Location,
+        #[serde(serialize_with="location")]
+        write: Location,
+    },
     EitherOutcome,
     VectorReborrow,
     VectorElement,
+    VectorPosition,
+    VectorHolds,
     MethodResult,
     PatternReference,
     PatternUse { mac: String },
@@ -4900,6 +4976,10 @@ impl Phrase{
                 (s.clone(),s)
             }
             (Self::GuardExits,Fact::End{..})=>("ends here on both paths.".into(),"ends on both paths.".into()),
+            (Self::ScopeAfterQuestion{..},Fact::Drop{place,..}|Fact::StorageEnd{place,..})=>{
+                let s=format!("When ? succeeds, {} goes out of scope",place.name);
+                (s.clone(),s)
+            }
             (Self::EitherScope,Fact::Drop{place,..}|Fact::StorageEnd{place,..})=>{
                 let s=format!("{} goes out of scope",place.name);
                 (s.clone(),s)
@@ -4911,6 +4991,19 @@ impl Phrase{
             (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..})=>(
                 "on both paths. Its resource is dropped.".into(),"on both paths. Resource dropped.".into()),
             (Self::EitherOutcome,Fact::StorageEnd{..})=>("on both paths.".into(),"on both paths.".into()),
+            (Self::VectorPosition, Fact::Handoff { delivery }) => {
+                let Some(Parcel::Vector { index, .. }) = delivery.parcel else { unreachable!() };
+                let part = |name| {
+                    let mut text = argument_component(p, "vec!", name, &delivery.components);
+                    if lead.is_none() {
+                        text[..1].make_ascii_uppercase();
+                    }
+                    format!("{head}{text}")
+                };
+                (part(format!("element {index} of the new vector")), part(format!("vector element {index}")))
+            }
+            (Self::VectorHolds, Fact::Handoff { .. }) =>
+                ("holds this reference.".into(), "holds this reference.".into()),
             (Self::VectorReborrow, Fact::Handoff { delivery }) => {
                 let ItemOrigin::Borrow { kind, source, .. } = &delivery.origin else { unreachable!() };
                 let (how, permission) = match kind {
@@ -5251,6 +5344,29 @@ fn vector_loan(a: &verify::Proven, b: &verify::Proven) -> bool {
             && p.departure.is_none() && p.capture().is_none() && p.both.is_none())
 }
 
+// “This reference” needs the actual loan just introduced on this
+// mark. Two references to the same lender can have different issues.
+fn introduced_reference(start: &verify::Proven, handoff: &verify::Proven) -> bool {
+    let Fact::Borrow { loan, to: None, usage: None, formatting: None } = start.fact() else {
+        return false;
+    };
+    let Fact::Handoff { delivery } = handoff.fact() else { return false };
+    let ItemOrigin::Borrow { issue, kind, source, .. } = &delivery.origin else { return false };
+    loan.index.is_some() && loan.issue == format!("{issue:?}")
+        && loan.kind == *kind && &loan.source == source
+        && start.domain().witness == handoff.domain().witness
+        && start.domain().body == handoff.domain().body
+        && start.cue() == handoff.cue() && start.arm() == handoff.arm()
+        && prefix(start) == prefix(handoff) && start.execution.phrase.is_none()
+        && start.contrast.is_none() && start.departure.is_none()
+        && start.both.is_none() && start.capture().is_none()
+        && source.id.projection.is_empty() && loan.reborrow_through.is_none()
+        && loan.via.is_none() && loan.receiver.is_none()
+        && (delivery.components.is_empty()
+            || matches!(delivery.components.as_slice(), [Component::Field { field, .. }]
+                if field.parse::<usize>().is_err()))
+}
+
 pub(super) fn combine(lines:&mut [verify::Proven]){
     let mut marks=BTreeMap::<usize,Vec<usize>>::new();
     for (i,p) in lines.iter().enumerate(){marks.entry(p.node()).or_default().push(i)}
@@ -5275,8 +5391,14 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
         for pair in ids.windows(2) {
             let (i,j) = (pair[0],pair[1]);
             if vector_loan(&lines[i], &lines[j]) {
-                lines[i].execution.phrase = Some(Phrase::VectorReborrow);
-                lines[j].execution.phrase = Some(Phrase::VectorElement);
+                let (first, last) = match ids.as_slice() {
+                    &[start, a, b] if (a, b) == (i, j)
+                        && introduced_reference(&lines[start], &lines[i]) =>
+                        (Phrase::VectorPosition, Phrase::VectorHolds),
+                    _ => (Phrase::VectorReborrow, Phrase::VectorElement),
+                };
+                lines[i].execution.phrase = Some(first);
+                lines[j].execution.phrase = Some(last);
             }
         }
     }
@@ -5649,9 +5771,11 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
     }
 }
 
-// Dropping the enum itself does not imply that it owns a payload.
-// Use the same evidence at a lexical end and a definite early return.
-fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,String){
+// A fieldless or drop-free active variant explains a lexical end on
+// its own. Keep the type noun for unknown variants and custom Drop.
+// A separate early-return clause also identifies the place and exit.
+fn drop_detail(p:&verify::Proven,scope:bool,full:String,short:String)->(String,String){
+    let lead=if scope {5}else{0};
     use verify::scope_exit::Contents;
     let suffix=match p.execution.scope_contents.as_deref(){
         Some(Contents::Unit(v))=>format!("{v} has no fields to drop."),
@@ -5663,16 +5787,20 @@ fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,S
     if context+lead+full.split_whitespace().count()+suffix.split_whitespace().count()>25 {
         return (full,short)
     }
+    if scope && matches!(p.execution.scope_contents.as_deref(),
+        Some(Contents::Unit(_)|Contents::Plain(_))) {
+        return (suffix.clone(),suffix)
+    }
     (format!("{full} {suffix}"),format!("{short} {suffix}"))
 }
 
 fn drop_contents(p:&verify::Proven)->(String,String){
-    drop_detail(p,5,"Its value is dropped.".into(),"Value dropped.".into())
+    drop_detail(p,true,"Its resource is dropped.".into(),"Resource dropped.".into())
 }
 
 fn drop_on_return(p:&verify::Proven,name:&str)->(String,String){
-    let noun=if p.execution.scope_contents.is_some(){"value"}else{"resource"};
-    drop_detail(p,0,format!("{name}’s {noun} is dropped when the function returns."),
+    let noun=if p.execution.return_resource{"resource"}else{"value"};
+    drop_detail(p,false,format!("{name}’s {noun} is dropped when the function returns."),
         format!("{name} dropped on return."))
 }
 

@@ -98,6 +98,30 @@ impl<'a> Visitor<'a> for Matches<'a> {
 }
 
 impl Compiler<'_, '_> {
+    // The switch for a let-chain is not the decision for the whole
+    // if. Its successful successor can still lead into the else arm.
+    // Locate the exact pattern tested by this switch inside an HIR
+    // conjunction. The row is for display, never for deciding liveness.
+    pub(super) fn chain_test_line(&self, split: Location) -> Option<usize> {
+        use crate::row_space::RowOf;
+        let test = self.mir.source_info(split).span;
+        if test.is_dummy() || test.from_expansion() {
+            return None;
+        }
+        let id = self.mir.source.def_id().as_local()?;
+        let mut search = Matches::default();
+        search.visit_body(self.tcx.hir_maybe_body_owned_by(id)?);
+        for expr in search.binary {
+            let ExprKind::Binary(op, left, right) = expr.kind else { continue };
+            if op.node == hir::BinOpKind::And && [left, right].into_iter().any(|side| {
+                matches!(side.kind, ExprKind::Let(binding) if binding.pat.span == test)
+            }) {
+                return self.rows.get(&self.tcx.row_of(test).0).map(|(line, _)| *line);
+            }
+        }
+        None
+    }
+
     // Two break expressions may share a single scope end on the
     // same brace as the loop backedge. Retain the separate backedge
     // proof. Use "either break" only if both writes to the result
