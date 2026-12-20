@@ -310,9 +310,9 @@ def inspect(d):
                     if m.handle not in homes or m.column!=name:
                         continue
                     if " goes out of scope on both paths." in m.words[s]:
-                        from rv3_scope_exits import receipt
+                        from rv3_scope_exits import receipt, after_question
                         proof=receipt(b,t)
-                        if proof and i in proof[0]:
+                        if (proof and i in proof[0]) or i in (after_question(b,t) or ()):
                             matches.append((m,"both",False))
                     from rv3_contact import declaration_name
                     display=declaration_name(b,key,m.handle,name)

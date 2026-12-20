@@ -710,6 +710,196 @@ class Drawing:
                                       for p in tests for cases in paths)
         return refs | other, verified
 
+    def check_receipt_type(self,m):
+        """Does the result arrow deliver the referent or a reference?
+
+        The header linked to the destination must name a particular
+        rustc binding. Neither matching the caption to another same-named
+        binding nor reading the producer's proof can settle this question.
+        """
+        if (m.role!="arrow" or not m.endpoints or not all(m.words)
+                or not re.search(r"\b(?:receives|gets) (?:ownership of|the (?:im)?mutable reference moved from) ",m.words[0])):
+            return
+        h=m.endpoints[1]
+        b=self.chosen.get(h)
+        repeated = b is None
+        if repeated and h and m.line == m.end:
+            # A reused header must be linked to both declarations.
+            # Only the exact MIR assignment to this HIR binding may
+            # identify the destination of the arrow on its own row.
+            from rv3_observe import shared_columns
+            b=shared_columns(self).get((h,m.line))
+            if (not b or b.line!=m.line or (b.start,b.stop) not in self.tokens[h]
+                    or self.symbol_handles.get(m.symbols[1])!=h):
+                return
+        if not b or "." in self.columns.get(h,""):
+            return
+        body=self.bodies[b.body]
+        var=body["vars"][b.local]
+        if var.get("guard_ref") or not var.get("user"):
+            return
+        writes={tuple(e["at"]) for e in self.events(b,("Assignment",))
+                if not e["place"]["projection"] and e["op"]=="Use"
+                and (not repeated or body["sites"]["bb%d[%d]"%tuple(e["at"])]["span"]==[b.start,b.stop])
+                and body["blocks"][e["at"][0]]["real"]
+                and not body["blocks"][e["at"][0]]["cleanup"]}
+        inputs=[(e["at"],e["place"]) for e in body["events"]
+                if e["k"]=="Move" and e.get("move_out") and not e.get("copy_type")
+                and tuple(e["at"]) in writes and e["place"]["projection"]]
+        if not inputs:
+            return
+        mode="ownership of"
+        if var["ref"]:
+            mode="the "+("immutable" if var["immutable_ref"] else "mutable")+" reference moved from"
+        evidence=dict(destination=b.name,local=b.local,body=b.body,declaration=[b.start,b.stop],
+                      ty=var["ty"],ref=var["ref"],immutable=var["immutable_ref"],operands=inputs)
+        self.stats["typed reference result" if var["ref"] else "typed owned result"]+=1
+        if not re.search(r"(?<![\w.])"+re.escape(b.name)+r"(?:[₀-₉]*) (?:receives|gets) "+mode+r" ",m.words[0]):
+            self.flag(m,"result receipt type",evidence,0)
+        return evidence
+
+    def check_parameters_and_loops(self):
+        """Resolve two captions with no source variable at the owned value."""
+        from rv3_observe import Body, only, pointer_targets
+        from rv3_link_iterable_expressions import vector_inputs
+        from rv3_link_numbered import column, pattern
+        from rv3_borrows import edge_matches
+        from rv3_paths import written_row
+
+        params = {i for i, m in enumerate(self.marks)
+                  if any(re.search(r"\bParameter \d+ owns its ", s) for s in m.words)}
+        vectors = {i for i, m in enumerate(self.marks)
+                   if any("vec! creates into the for loop" in s or "vec! result to the for loop" in s
+                          for s in m.words)}
+        if not params and not vectors:
+            return
+        targets = list(pointer_targets(self))
+        matches = defaultdict(list)
+        for raw in self.bodies.values():
+            b = Body(self, raw, targets)
+            if vectors:
+                vector_inputs(b)
+                for ids, hits, _ in b.conclusions:
+                    for i, *spans in hits:
+                        if i in vectors and all(len(seq) == 2 for seq in b.by_target[i].words):
+                            matches[i].append((b.body, ids))
+            if not params or raw["kind"] not in ("Fn", "AssocFn"):
+                continue
+            # A ref pattern borrows the String passed by value. The
+            # binding is a reference. The numbered argument owns it.
+            for i in b.kind["Parameter"]:
+                slot = pattern(b, i)
+                if not slot:
+                    continue
+                pos, row, _ = slot
+                v = b.v[pos]
+                if v["ty"] != "std::string::String" or v["ref"] or v["copy_type"] or not v["needs_drop"]:
+                    continue
+                ids = [n for n, e in enumerate(b.events) if e["place"]["local"] == pos
+                       and not b.blocks[e["at"][0]]["cleanup"]]
+                if any(b.events[n]["k"] in ("Move", "Assignment", "CallResult") for n in ids):
+                    continue
+                start = only(n for n in ids if b.events[n]["k"] == "Borrow"
+                             and b.events[n]["place"] == b.events[i]["place"]
+                             and b.site(n)["span"] == v["source"]["span"])
+                drop = only(n for n in ids if b.events[n]["k"] == "DropSite")
+                if start is None or drop is None:
+                    continue
+                loss = b.events[drop]
+                if (loss["place"] != b.events[i]["place"] or loss["absent"] or not loss["arrivals"]
+                        or any(not a["whole"] or a["absent"] or a["parts"] for a in loss["arrivals"])):
+                    continue
+                end = only(n for n in ids if b.events[n]["k"] == "LoanEnd" and edge_matches(b, start, n)
+                           and b.events[n]["successor"] and not b.blocks[b.events[n]["successor"][0]]["cleanup"])
+                if end is None:
+                    continue
+                handle = only({h for t in b.lines[row] if (h := column(b, t.m, pos))})
+                for j in params:
+                    m = self.marks[j]
+                    if (handle and j in b.by_target and m.role == "line" and not m.lane
+                            and m.handle == handle and m.endpoints == (handle, None)
+                            and m.column == f"(parameter {pos})"
+                            and (m.line, m.end) == (written_row(b, end), written_row(b, drop))
+                            and m.words == [f"Parameter {pos} owns its String."] * 2):
+                        matches[j].append((b.body, [i, start, end, drop]))
+        for j in sorted(params | vectors):
+            name = "numbered parameter ownership" if j in params else "vector loop acquisition"
+            if only(matches[j]):
+                self.stats["verified " + name] += 1
+            else:
+                self.flag(self.marks[j], name, "no unique typed origin, transfer or interval")
+
+    def drop_subject(self, binding, column):
+        var = self.bodies[binding.body]["vars"][binding.local]
+        _, dot, member = column.partition(".")
+        if not dot:
+            return var
+        # Resolve the actual projection through the binding's member
+        # table and MIR operands. A suffix match on 'name' in 'e.name'
+        # would silently check the wrong local.
+        paths = {path for path, label in self.members[binding].items() if label == member}
+        events = list(self.events(binding, ("Assignment", "CallResult", "Move", "Copy", "Operand")))
+        for e in events:
+            p = e["place"]["projection"]
+            fields = e.get("fields") or []
+            if (p and all(isinstance(q, dict) and "field" in q for q in p)
+                    and len(fields) == len(p) and all(x is not None for x in fields)
+                    and ".".join(fields) == member):
+                paths.add(tuple(q["field"] for q in p))
+        if len(paths) != 1:
+            return None
+        indices, = paths
+        place = dict(local=binding.local, projection=[{"field": n} for n in indices])
+        operands = {(e["type"], e["repr"]["glue"]) for e in events if e["place"] == place}
+        if len(operands) != 1:
+            return None
+        (ty, needs), = operands
+        if var.get("has_param"):
+            matched = [q for q in var.get("generic_fields", ()) if q["place"] == place]
+            if len(matched) != 1 or matched[0]["needs_drop"] != needs:
+                return None
+            return matched[0]
+        if var.get("has_param") is None and var["needs_drop"]:
+            return dict(ty=ty, needs_drop=needs)
+        return dict(ty=ty, needs_drop=needs, has_param=False)
+
+    def check_drop_nouns(self):
+        # Resolve the column through HIR. The active variant alone
+        # cannot say whether the binding's type needs drop. Equally,
+        # generic drop glue may become a no-op after substitution.
+        for m in self.marks:
+            if not m.hit or m.role != "dot":
+                continue
+            for style, words in enumerate(m.words):
+                if re.search(r"(?:Its (?:resource|value) is dropped|(?:Resource|Value) dropped)\. "
+                             r"(?:\w+ has no fields to drop|No field of \w+ needs dropping)\.", words):
+                    self.flag(m, "variant drop wording", "redundant drop before variant", style)
+                for match in re.finditer(
+                    r"(?<![\w.])(?:Its (value|resource) is dropped\.|(Value|Resource) dropped\."
+                    r"|(\w+(?:\.\w+)*)’s (value|resource) is dropped when the function returns\.)",
+                    words,
+                ):
+                    noun = (match[1] or match[2] or match[4]).lower()
+                    binding = m.binding
+                    if not binding or (match[3] and match[3] != m.column):
+                        self.flag(m, "drop subject", match[0], style)
+                        continue
+                    var = self.drop_subject(binding, m.column)
+                    if var is None:
+                        self.flag(m, "drop projection", match[0], style)
+                        continue
+                    if var["needs_drop"] and "has_param" not in var:
+                        # Legacy compiler dump. Do not infer type parameters
+                        # from an identifier like T or from the caption.
+                        self.stats["drop noun without type parameter data"] += 1
+                        continue
+                    resource = var["needs_drop"] and not var["has_param"]
+                    if resource != (noun == "resource"):
+                        self.flag(m, "drop noun", [match[0], var["ty"],
+                                  var["needs_drop"], var.get("has_param")], style)
+                    else:
+                        self.stats["drop noun " + noun] += 1
+
     def check_exits(self):
         by_origin = self.early_paths()
         marks=defaultdict(list)
@@ -1029,6 +1219,10 @@ class Drawing:
                 if not self.on_branch(m):
                     self.flag(m, "dot off its branch", self.tips[m.id])
         self.check_exits()
+        self.check_parameters_and_loops()
+        self.check_drop_nouns()
+        from rv3_paths import inspect_epilogues
+        inspect_epilogues(self)
         from rv3_outcome_claims import inspect_live
         inspect_live(self)
         from rv3_joint_receivers import inspect as inspect_joint_receivers
@@ -1133,6 +1327,7 @@ class Drawing:
             self.check_move(m)
             self.check_store(m)
             self.check_holder(m)
+            self.check_receipt_type(m)
             self.check_field_subject(m)
             self.check_parts(m)
             from rv3_component_histories import components

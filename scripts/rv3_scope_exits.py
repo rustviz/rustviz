@@ -211,6 +211,82 @@ def loop_exits(b, t):
     return expected
 
 
+def after_question(b, t):
+    """Verify the two outcomes *after* one ?, keeping its third end separate.
+
+    Truth screen only. Do not give the unconditional two-endpoint rule a
+    third occurrence, or use this reading to close a missing event.
+    """
+    from rv3_question_paths import branches
+    from rv3_departures import routes
+    m = t.m
+    key = m.binding
+    if (not key or key.body != b.body or m.role != "dot" or m.lane or m.line != m.end
+            or m.endpoints != (m.handle, None) or key != b.d.chosen.get(m.handle)
+            or (key.start, key.stop) not in b.d.tokens[m.handle]):
+        return
+    l = key.local
+    name = column(b, l, m)
+    if not name or b.root(l) != key.name or not b.v[l].get("pattern"):
+        return
+    ends = [n for n in b.users[l] if b.events[n]["k"] == "ScopeEnd"]
+    if (len(ends) != 3 or not all(endpoint(b, n) for n in ends)
+            or any(b.site(n)["span"] != b.site(ends[0])["span"] for n in ends)):
+        return
+    # Recover the desugaring using HIR, Try::branch and its typed
+    # discriminant, independent of the displayed order of the clauses.
+    arms = list(branches(b))
+    yes = only(a for a in arms if a.success)
+    no = only(a for a in arms if not a.success)
+    if (not yes or not no or yes.call != no.call or yes.split != no.split
+            or yes.span != no.span or yes.leg == no.leg
+            or only(q[:2] for q in b.d.hir["question"] if q[4] == b.owner) != yes.span):
+        return
+    def on(n, branch):
+        return any((k, leg) == (branch.split, branch.leg)
+                   for _, _, k, leg, _ in outcomes(b, b.events[n]["at"][0]))
+    failure = only(n for n in ends if on(n, no))
+    normal = [n for n in ends if on(n, yes)]
+    if (failure is None or len(normal) != 2 or failure in normal
+            or any(written_row(b, n) != m.line for n in normal)):
+        return
+    source = only(routes(b.d, b.raw).origins(b.events[failure]["at"]))
+    split = both(b, normal)
+    if (not source or not source.residual or source.span != no.span
+            or split is None or not forced(b, yes.leg, split)
+            or not forced(b, no.leg, source.write[0])
+            or not forced(b, source.write[0], b.events[failure]["at"][0])):
+        return
+    # The same pattern write must establish the displayed binding before
+    # the question. Subsequent end sites are local to the selected arms.
+    write = only(i for i in b.defs[l] if b.site(i)["span"] == b.v[l]["source"]["span"])
+    if (write is None or b.events[write]["k"] != "Assignment" or b.events[write]["place"]["projection"]
+            or not forced(b, b.events[write]["at"][0], yes.split)):
+        return
+    drops = [n for n in b.users[l] if b.events[n]["k"] == "DropSite" and not b.events[n]["replace"]
+             and not b.blocks[b.events[n]["at"][0]]["cleanup"]]
+    resource = b.v[l]["needs_drop"]
+    if resource:
+        if len(drops) != 3:
+            return
+        for n in ends:
+            end = b.events[n]
+            site = only(i for i in drops if b.events[i]["place"] == end["place"]
+                        and b.events[i]["normal"] == end["at"] and b.site(i)["span"] == b.site(n)["span"])
+            if site is None or single_runtime(b, site) is None:
+                return
+    elif drops:
+        return
+    for seq, effect in zip(t.words, ("Its resource is dropped.", "Resource dropped."), strict=True):
+        index = only(i for i, (_, body) in enumerate(seq) if body.endswith(ENDING))
+        if index is None or seq[index] != ("When ? succeeds, ", name + ENDING):
+            return
+        tail = seq[index+1:]
+        if tail != ([("", effect)] if resource else []):
+            return
+    return normal
+
+
 def inspect(d):
     slots = [i for i, m in enumerate(d.marks)
              if any(ENDING in text or ("On each pass where " in text and text.count("scope") >= 2
@@ -230,7 +306,9 @@ def inspect(d):
         b = bodies[owner]
         if any(ENDING in text for text in t.m.words):
             failed = []
-            if receipt(b, t, failed):
+            if after_question(b, t):
+                d.stats["paired scope ends after ?"] += 1
+            elif receipt(b, t, failed):
                 d.stats["paired scope ends"] += 1
             else:
                 for j in failed or [0, 1]:

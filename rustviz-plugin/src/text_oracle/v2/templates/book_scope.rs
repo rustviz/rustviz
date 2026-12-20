@@ -85,15 +85,19 @@ pub(super) fn words(proof: &Detail, fact: &Fact) -> (String, String) {
         }
         (Detail::Present { binding }, Fact::NoPayload { place, .. }) => {
             let (owner, x) = (&place.name, &binding.name);
-            (format!("Nothing is left to drop: if {owner} matches Some({x}), its String moved to {x};"),
-             format!("Nothing to drop: Some’s String moved to {x};"))
+            (
+                format!(
+                    "Nothing is left to drop. If {owner} matches Some({x}), its String moved to {x}."
+                ),
+                format!("Nothing to drop. Some’s String moved to {x}."),
+            )
         }
         (Detail::Absent { line }, Fact::NoPayload { place, .. }) => (
             format!(
-                "if not, the function returned at L{line} and {} held no String.",
+                "If {} was None, it held no String and the function returned at L{line}.",
                 place.name
             ),
-            format!("None returned at L{line}."),
+            format!("On None, the function returned at L{line}."),
         ),
         _ => unreachable!(),
     }

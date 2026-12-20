@@ -166,7 +166,9 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
     let Some(components) = a["components"].as_array() else { return false };
     let Some(offset) = route.len().checked_sub(components.len() + 5) else { return false };
     let [initial, again, .., array, pass, call] = &route[offset..] else { return false };
-    s["phrase"] == "VectorElement" && index < n && initial != again
+    matches!((r["phrase"].as_str(), s["phrase"].as_str()),
+        (Some("VectorReborrow"), Some("VectorElement")) |
+        (Some("VectorPosition"), Some("VectorHolds"))) && index < n && initial != again
         && ["body","arm","cue","label","route","delivery"].iter().all(|&k| r[k] == s[k])
         && r["fact"]["kind"] == "Handoff" && s["fact"]["kind"] == "Handoff"
         && r["witness"] != s["witness"] && r["delivery"] == *call
@@ -183,6 +185,34 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
         && a["components"] == b["components"]
         && [a,b].iter().all(|d| d["source_side"] == true && d["receipt"] == false
             && d["read"] == d["origin"]["Borrow"]["issue"])
+}
+
+fn vector_reference(lines: &[&Value]) -> Option<()> {
+    let &[start, position, holds] = lines else { return None };
+    let fact = &start["fact"];
+    let loan = &fact["loan"];
+    let delivery = &position["fact"]["delivery"];
+    let original = &delivery["origin"]["Borrow"];
+    if fact["kind"] != "Borrow" || !start["phrase"].is_null()
+        || !["usage", "to", "formatting"].iter().all(|&k| fact[k].is_null())
+        || !["body", "arm", "cue", "label", "witness"].iter().all(|&k| start[k] == position[k])
+        || !loan["index"].is_u64() || !["issue", "source", "kind"].iter().all(|&k| loan[k] == original[k])
+        || start["witness"] != format!("Point(At({}))", loan["issue"].as_str()?)
+        || holds["explain"] != "holds this reference." || holds["brief"] != holds["explain"]
+    {
+        return None;
+    }
+    let index = delivery["parcel"]["Vector"]["index"].as_u64()?;
+    let (full, short) = match delivery["components"].as_array()?.as_slice() {
+        [] => (format!("Element {index} of the new vector"), format!("Vector element {index}")),
+        [part] => {
+            let field = part["Field"]["field"].as_str()?;
+            (format!("Field {field} of element {index} of the new vector"),
+                format!("Field {field} of vector element {index}"))
+        }
+        _ => return None,
+    };
+    (position["explain"] == full && position["brief"] == short).then_some(())
 }
 
 // A single guard message has three proof ranges. One edge can
@@ -658,9 +688,12 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
-        if r["phrase"]=="VectorReborrow" {
+        if r["phrase"]=="VectorReborrow" || r["phrase"]=="VectorPosition" {
             if !lines.get(i+1).is_some_and(|q|vector_loan(r,q)) {
                 return Err("different vector element or reborrow")
+            }
+            if r["phrase"]=="VectorPosition" && (i != 1 || vector_reference(lines).is_none()) {
+                return Err("different reference or vector position")
             }
             i+=2;
             continue
@@ -745,7 +778,8 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             }
             i+=1;continue
         }
-        if r["phrase"]=="EitherScope" {
+        let after = &r["phrase"]["ScopeAfterQuestion"];
+        if r["phrase"]=="EitherScope" || after.is_object() {
             let q=*lines.get(i+1).ok_or("missing other path at scope end")?;
             let arm=|x: &Value| x["arm"].as_str()?.split_once(" -> ")
                 .map(|(split,leg)|(split.to_owned(),leg.to_owned()));
@@ -766,6 +800,41 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                             f["scope_resource"]==true)
                 }){
                 return Err("incompatible paths or outcomes at scope end")
+            }
+            if ["explain", "brief"].iter().any(|&style| {
+                r[style].as_str().is_some_and(|s| s.starts_with("When ? succeeds, ")) != after.is_object()
+            }) {
+                return Err("wrong question qualifier at scope end")
+            }
+            if after.is_object() {
+                let early = after["failure"].as_str().ok_or("missing residual scope end")?;
+                let write = after["write"].as_str().ok_or("missing residual write")?;
+                let mut matching = all.iter().filter(|e| {
+                    let f = &e["fact"];
+                    let exits = &e["early_exits"];
+                    let arm = e["cue"]["All"].as_array().and_then(|parts| parts.last());
+                    let residual = match arm {
+                        Some(last) => {
+                            let from = last[0].as_str().unwrap_or_default();
+                            let to = last[1].as_str().unwrap_or_default();
+                            last[2]["Enum"]["choice"] == "Residual" && e["arm"] == format!("{from} -> {to}")
+                        }
+                        None => e["cue"]["Enum"]["choice"] == "Residual" && e["arm"].is_string(),
+                    };
+                    residual && e["body"] == r["body"] && e["panel"] == r["panel"]
+                        && same.iter().all(|&k| f[k] == r["fact"][k])
+                        && e["witness"] == format!("Point(At({early}))")
+                        && e["witness"] != r["witness"] && e["witness"] != q["witness"]
+                        && exits.as_array().is_some_and(|v| v.len() == 1)
+                        && exits[0][1] == true && exits[0][2] == write
+                        && (f["kind"] == "StorageEnd" && f["parameter"] != true
+                            || f["kind"] == "Drop" && f["temporary"] == false
+                                && f["flag"] == false && f["exit"].is_array() && f["leg"].is_null()
+                                && write == format!("bb{}[{}]", f["exit"][0], f["exit"][1]))
+                });
+                if matching.next().is_none() || matching.next().is_some() {
+                    return Err("unmatched residual at scope end")
+                }
             }
             i+=2;
             continue

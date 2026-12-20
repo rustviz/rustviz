@@ -2,6 +2,7 @@
 //! their words only if the switch accounts for both and the effect
 //! is identical. Both occurrences keep their original certificates.
 use super::*;
+mod after_question;
 mod contents;
 mod questions;
 pub(super) use questions::name_operands;
@@ -95,7 +96,41 @@ fn exit(p: &Proven) -> Option<(&Named, Location, bool)> {
         .then_some((place, at, resource))
 }
 
-fn common(mir: &Body<'_>, p: &Proven, q: &Proven) -> Option<()> {
+struct Ends<'a> {
+    place: &'a Named,
+    resource: bool,
+    switch: Location,
+    points: [Location; 2],
+}
+
+impl Ends<'_> {
+    // Check the entire set, including any separately proved residual.
+    // A resource needs one distinct StorageDead after each direct drop.
+    fn complete(&self, mir: &Body<'_>, residual: Option<Location>) -> bool {
+        let local = self.place.id.local;
+        let ends = storage_ends(mir, local);
+        let mut points = BTreeSet::from(self.points);
+        if residual.is_some_and(|at| !points.insert(at)) {
+            return false;
+        }
+        if !self.resource {
+            return ends == points;
+        }
+        if direct_drops(mir, local) != points || ends.len() != points.len() {
+            return false;
+        }
+        let mut after = BTreeSet::new();
+        for at in points {
+            let TerminatorKind::Drop { target, .. } = mir[at.block].terminator().kind else {
+                return false;
+            };
+            after.insert(target.start_location());
+        }
+        after == ends
+    }
+}
+
+fn shared_switch<'a>(mir: &Body<'_>, p: &'a Proven, q: &Proven) -> Option<Ends<'a>> {
     let (l, a, left) = exit(p)?;
     let (r, b, right) = exit(q)?;
     let (switch, x) = p.arm()?;
@@ -130,27 +165,12 @@ fn common(mir: &Body<'_>, p: &Proven, q: &Proven) -> Option<()> {
     {
         return None;
     }
-    let local = l.id.local;
-    let ends = storage_ends(mir, local);
-    let points = BTreeSet::from([a, b]);
-    if left {
-        if direct_drops(mir, local) != points {
-            return None;
-        }
-        let mut after = BTreeSet::new();
-        for at in points {
-            let TerminatorKind::Drop { target, .. } = mir[at.block].terminator().kind else {
-                return None;
-            };
-            after.insert(target.start_location());
-        }
-        if after.len() != 2 || after != ends {
-            return None;
-        }
-    } else if ends != points {
-        return None;
-    }
-    Some(())
+    Some(Ends {
+        place: l,
+        resource: left,
+        switch,
+        points: [a, b],
+    })
 }
 
 // Preserve a stronger joint result when choosing short local
@@ -164,7 +184,7 @@ pub(super) fn joint_ends(mir: &Body<'_>, proofs: &[Proven]) -> BTreeSet<usize> {
         let Some((place,_,drop))=exit(p) else {continue};
         let Some((split,_))=p.arm() else {continue};
         if let Some(j)=candidates.insert((place.id.local,drop,split),i) {
-            if common(mir,&proofs[j],p).is_some() {
+            if shared_switch(mir,&proofs[j],p).is_some_and(|ends| ends.complete(mir, None)) {
                 paired.extend([j,i]);
             }
         }
@@ -192,14 +212,27 @@ pub(in super::super) fn pair(
             continue;
         };
         let mir = &crate::portable::get_body_with_borrowck_facts(tcx, id).body;
-        if common(mir, left, right).is_none() {
+        let Some(ends) = shared_switch(mir, left, right) else {
             continue;
-        }
+        };
+        let phrase = if ends.complete(mir, None) {
+            templates::Phrase::EitherScope
+        } else {
+            // The earlier return has its own words. Under a qualified
+            // heading keep any variant detail identical on both sides.
+            if left.execution.scope_contents != right.execution.scope_contents {
+                continue;
+            }
+            let Some(phrase) = after_question::phrase(tcx, mir, &ends, left, proofs) else {
+                continue;
+            };
+            phrase
+        };
         // One sentence for two paths cannot identify only one variant.
         if left.execution.scope_contents != right.execution.scope_contents {
             proofs[j].execution.scope_contents = Some(Box::new(Contents::Unknown));
         }
-        proofs[i].execution.phrase = Some(templates::Phrase::EitherScope);
+        proofs[i].execution.phrase = Some(phrase);
         proofs[j].execution.phrase = Some(templates::Phrase::EitherOutcome);
     }
 }

@@ -101,6 +101,8 @@ pub(super) struct Contrast {
     pub other: Location,
     pub ended: Cue,
     pub continues: Cue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain_test_line: Option<usize>,
     pub use_at: Option<String>,
     pub recipient: Option<(Named, String)>,
 }
@@ -307,6 +309,7 @@ pub(super) struct Execution {
     // unconditional on this particular incoming path.
     pub parts:Vec<RetainedPart>,
     pub definite_drop:Option<bool>,
+    pub return_resource: bool,
     pub scope_contents: Option<Box<scope_exit::Contents>>,
     pub dispatch:Option<TagDispatch>,
     pub retained_slice:Option<RetainedPart>,
@@ -995,7 +998,7 @@ pub(super) fn prove<'tcx>(
                     order: (r.folded.len() + 1, 5, slot),
                     context: r.folded.iter().chain(&r.anchors).copied().collect(),
                 });
-            } else if let Some(pair) = c.contrast(r) {
+            } else if let Some(pair) = c.contrast(r, nodes) {
                 out.push(pair)
             } else {
                 omit(r, "no common normal path", None);
@@ -1827,7 +1830,10 @@ pub(super) fn prove<'tcx>(
                 if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{p.execution.parts.clear()}
             }
         }else{
-            p.execution.definite_drop=definite;
+            p.execution.return_resource = matches!(p.fact(),
+                Fact::Drop { decision: DropDecision::Direct, flag: true, temporary: false, .. })
+                && definite.is_some_and(|(returns,q)|returns && c.resource_type(q));
+            p.execution.definite_drop=definite.map(|(returns,_)|returns);
             p.execution.empty_drop=empty;
         }
         if p.execution.parts.is_empty() && matches!(p.fact,
