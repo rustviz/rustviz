@@ -166,7 +166,9 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
     let Some(components) = a["components"].as_array() else { return false };
     let Some(offset) = route.len().checked_sub(components.len() + 5) else { return false };
     let [initial, again, .., array, pass, call] = &route[offset..] else { return false };
-    s["phrase"] == "VectorElement" && index < n && initial != again
+    matches!((r["phrase"].as_str(), s["phrase"].as_str()),
+        (Some("VectorReborrow"), Some("VectorElement")) |
+        (Some("VectorPosition"), Some("VectorHolds"))) && index < n && initial != again
         && ["body","arm","cue","label","route","delivery"].iter().all(|&k| r[k] == s[k])
         && r["fact"]["kind"] == "Handoff" && s["fact"]["kind"] == "Handoff"
         && r["witness"] != s["witness"] && r["delivery"] == *call
@@ -183,6 +185,34 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
         && a["components"] == b["components"]
         && [a,b].iter().all(|d| d["source_side"] == true && d["receipt"] == false
             && d["read"] == d["origin"]["Borrow"]["issue"])
+}
+
+fn vector_reference(lines: &[&Value]) -> Option<()> {
+    let &[start, position, holds] = lines else { return None };
+    let fact = &start["fact"];
+    let loan = &fact["loan"];
+    let delivery = &position["fact"]["delivery"];
+    let original = &delivery["origin"]["Borrow"];
+    if fact["kind"] != "Borrow" || !start["phrase"].is_null()
+        || !["usage", "to", "formatting"].iter().all(|&k| fact[k].is_null())
+        || !["body", "arm", "cue", "label", "witness"].iter().all(|&k| start[k] == position[k])
+        || !loan["index"].is_u64() || !["issue", "source", "kind"].iter().all(|&k| loan[k] == original[k])
+        || start["witness"] != format!("Point(At({}))", loan["issue"].as_str()?)
+        || holds["explain"] != "holds this reference." || holds["brief"] != holds["explain"]
+    {
+        return None;
+    }
+    let index = delivery["parcel"]["Vector"]["index"].as_u64()?;
+    let (full, short) = match delivery["components"].as_array()?.as_slice() {
+        [] => (format!("Element {index} of the new vector"), format!("Vector element {index}")),
+        [part] => {
+            let field = part["Field"]["field"].as_str()?;
+            (format!("Field {field} of element {index} of the new vector"),
+                format!("Field {field} of vector element {index}"))
+        }
+        _ => return None,
+    };
+    (position["explain"] == full && position["brief"] == short).then_some(())
 }
 
 // A single guard message has three proof ranges. One edge can
@@ -658,9 +688,12 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
-        if r["phrase"]=="VectorReborrow" {
+        if r["phrase"]=="VectorReborrow" || r["phrase"]=="VectorPosition" {
             if !lines.get(i+1).is_some_and(|q|vector_loan(r,q)) {
                 return Err("different vector element or reborrow")
+            }
+            if r["phrase"]=="VectorPosition" && (i != 1 || vector_reference(lines).is_none()) {
+                return Err("different reference or vector position")
             }
             i+=2;
             continue

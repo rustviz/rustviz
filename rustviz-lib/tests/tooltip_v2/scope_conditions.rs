@@ -205,9 +205,9 @@ fn enum_dot(svg: &str, mark: &str, subject: &str, detail: &str) {
     on_dot(
         svg,
         mark,
-        &format!("{subject} goes out of scope. Its value is dropped. {detail}"),
-        &format!("{subject} goes out of scope. Value dropped. {detail}"),
-        &["resource", "Resource", "Nothing to drop", "Rust skips"],
+        &format!("{subject} goes out of scope. Its resource is dropped. {detail}"),
+        &format!("{subject} goes out of scope. Resource dropped. {detail}"),
+        &["Its value", "Value dropped", "Nothing to drop", "Rust skips"],
     );
 }
 
@@ -361,7 +361,7 @@ fn test(v: Task) {
 }
 
 #[test]
-fn no_resource_inference_from_outer_some_or_a_join() {
+fn the_drop_type_does_not_identify_an_inner_variant() {
     let src = r#"fn f(b: bool) {
     let a = Some(None::<String>);
     let t = if b { None } else { Some(String::from("go")) };
@@ -377,9 +377,9 @@ fn no_resource_inference_from_outer_some_or_a_join() {
         on_dot(
             &svg,
             &format!("{name}@L4:dot:"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["resource", "Resource", "no fields to drop"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["Its value", "Value dropped", "no fields to drop"],
         );
     }
 }
@@ -433,7 +433,7 @@ fn indirect(mut o: Option<String>) {
     // used for two different functions' parameters.
     for (line, full, brief) in [
         (4, "Its resource is dropped.", "Resource dropped."),
-        (12, "Its value is dropped.", "Value dropped."),
+        (12, "Its resource is dropped.", "Resource dropped."),
     ] {
         let doc = Document::parse(&svg).unwrap();
         let dot = doc
@@ -496,9 +496,9 @@ fn fallback(t: Job) {
     on_dot(
         &svg,
         "t@L5:dot:",
-        "t goes out of scope. Its value is dropped.",
-        "t goes out of scope. Value dropped.",
-        &["resource", "Resource", "has no fields", "No field of"],
+        "t goes out of scope. Its resource is dropped.",
+        "t goes out of scope. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields", "No field of"],
     );
 }
 
@@ -510,9 +510,9 @@ fn method_boolean_is_not_a_direct_discriminant() {
     on_dot(
         &svg,
         "o@L3:dot:",
-        "When o.is_none() is true, o goes out of scope. Its value is dropped.",
-        "When o.is_none() is true, o goes out of scope. Value dropped.",
-        &["resource", "Resource", "has no fields"],
+        "When o.is_none() is true, o goes out of scope. Its resource is dropped.",
+        "When o.is_none() is true, o goes out of scope. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields"],
     );
 }
 
@@ -535,9 +535,9 @@ fn definite_drop_on_return_only_proves_the_option() {
     on_dot(
         &svg,
         "b@L2:dot:",
-        "When ? takes the early exit, b’s value is dropped when the function returns.",
+        "When ? takes the early exit, b’s resource is dropped when the function returns.",
         "When ? takes the early exit, b dropped on return.",
-        &["resource", "Resource", "has no fields"],
+        &["value is dropped", "Value dropped", "has no fields"],
     );
     let b = side["records"]
         .as_array()
@@ -578,14 +578,14 @@ fn common_drop_on_both_paths_keeps_the_inner_variant_open() {
     on_dot(
         &svg,
         "x@L4:dot:",
-        "x goes out of scope on both paths. Its value is dropped.",
-        "x goes out of scope on both paths. Value dropped.",
-        &["resource", "Resource", "has no fields"],
+        "x goes out of scope on both paths. Its resource is dropped.",
+        "x goes out of scope on both paths. Resource dropped.",
+        &["Its value", "Value dropped", "has no fields"],
     );
 }
 
 #[test]
-fn optional_field_is_not_a_guaranteed_resource() {
+fn optional_field_needs_drop_without_proving_a_payload() {
     let src = r#"struct Buffer(Option<String>);
 fn f() {
     let data = Buffer(None);
@@ -602,9 +602,9 @@ fn f() {
         on_dot(
             &svg,
             &format!("{name}@L5:dot:"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["resource", "Resource", "has no fields"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["Its value", "Value dropped", "has no fields"],
         );
     }
 }
@@ -1011,7 +1011,7 @@ fn replace_both(mut a: Guard, mut b: Guard, oa: Option<Guard>, ob: Option<Guard>
         "ob?",
         "ob",
         "ob@L7:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1050,7 +1050,7 @@ fn first_exit_before_constructing_the_pair() {
         "b?",
         "b",
         "b@L38:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1063,7 +1063,7 @@ fn first_error_drops_the_right_operand() {
         "b?",
         "b",
         "b@L6:dot:",
-        "value",
+        "resource",
     );
 }
 
@@ -1185,9 +1185,9 @@ fn fields_after_matching_a_borrow_of_the_owner() {
         on_dot(
             &svg,
             &format!("{name}@L3:dot:exit_path_drop"),
-            &format!("{name} goes out of scope. Its value is dropped."),
-            &format!("{name} goes out of scope. Value dropped."),
-            &["has no fields", "Its resource", "Resource dropped"],
+            &format!("{name} goes out of scope. Its resource is dropped."),
+            &format!("{name} goes out of scope. Resource dropped."),
+            &["has no fields", "Its value", "Value dropped"],
         );
     }
 }
@@ -1251,9 +1251,9 @@ fn definite_return_keeps_the_custom_drop_for_a_fieldless_enum() {
     let dir = tempfile::tempdir().unwrap();
     let (svg, _) = render(dir.path(), "scope_drop_edges");
     on_dot(&svg,"spare@L12:dot:",
-        "In the 0 arm, spare’s value is dropped when the function returns. Rust runs its Drop implementation.",
+        "In the 0 arm, spare’s resource is dropped when the function returns. Rust runs its Drop implementation.",
         "In the 0 arm, spare dropped on return. Rust runs its Drop implementation.",
-        &["field","resource","Resource","Rust skips"]);
+        &["field","value is dropped","Value dropped","Rust skips"]);
     enum_dot(
         &svg,
         "spare@L18:dot:",

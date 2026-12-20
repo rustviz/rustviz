@@ -1241,3 +1241,133 @@ def written_row(b, n):
         if x <= a < z <= y:
             return bisect_right(b.d.offs, a)
     return site["line"]
+
+
+def paired_epilogues(b, m):
+    """Find two different whole drops, exactly one with an actual flag.
+
+    A nested switch can feed the same epilogue from two sides. Recover
+    the single enclosing test for each destructor from rustc's normal
+    graph. The flag must also select this exact place in elaborated MIR.
+    """
+    from rv3_destruction import single_runtime, verify_retained
+    from rv3_observe import only
+    from rv3_scope_exits import both
+
+    if (not m.binding or m.binding.body != b.body or m.lane or m.role != "dot"
+            or m.endpoints != (m.handle, None) or m.line != m.end or not b.d.on_branch(m)):
+        return
+    local = m.binding.local
+    name = b.root(local)
+    place = dict(local=local, projection=[])
+    if name != m.column or not b.v[local]["needs_drop"]:
+        return
+    sites = [i for i in b.users[local] if b.events[i]["k"] == "DropSite"
+             and b.rows[i]["lane"] == "normal" and b.events[i]["place"] == place
+             and not b.events[i]["replace"]]
+    if len(sites) != 2 or any(written_row(b, i) != m.line for i in sites):
+        return
+    switch = both(b, sites)
+    if switch is None:
+        return
+    expr = spelling(b, switch)
+    seen = {}
+    graph = {block["bb"]: block for block in b.raw["runtime_graph"]}
+    for i in sites:
+        event = b.events[i]
+        case = only(outcomes(b, event["at"][0]))
+        if not case or case[0] != "bool" or case[2] != switch:
+            return
+        condition = f"{expr} is {str(case[1]).lower()}"
+        if not fits(b, condition, case):
+            return
+        run = only(b.peers(event["at"], "RuntimeDrop", place))
+        if run is None:
+            return
+        drop = b.events[run]
+        conditional = bool(drop.get("guard"))
+        if conditional:
+            if (place not in event["absent"] or place not in event["initialized"]
+                    or drop["variant_gate"] or verify_retained(b, event, drop, graph) != place):
+                return
+        elif single_runtime(b, i) != run:
+            return
+        end = only(b.peers(event["normal"], "ScopeEnd", place))
+        if end is not None and (written_row(b, end) != m.line
+                                or outcomes(b, event["normal"][0]) != [case]):
+            return
+        seen[conditional] = (f"When {condition}, ", end, i, run)
+    if len(seen) == 2:
+        return name, seen[False], seen[True]
+
+
+def return_receipt(b, end, m):
+    """A separate return dot can already carry the guarded StorageDead.
+
+    Require a single source return accounting for every arrival at the
+    end, both visible readings there and the very same declaration.
+    """
+    from rv3_departures import routes
+    from rv3_link_exits import subject
+    from rv3_observe import only
+    exits = routes(b.d, b.raw).origins(b.events[end]["at"])
+    if not exits or any(not item or item.residual for item in exits):
+        return False
+    row = only({item.line for item in exits})
+    if row is None or row == m.line:
+        return False
+    for t in b.participants[m.binding.local]:
+        if (t.m.line != row or t.m.binding != m.binding or not t.m.hit
+                or subject(b, end, t.m) != m.column):
+            continue
+        long, short = scope_headings(t.m)
+        if long != short or len(long) != 1:
+            continue
+        prefix, suffix = long[0]
+        if (not suffix and prefix.startswith("On the return at ")
+                and all(check_path(b, end, t.m, prefix, item) for item in exits)):
+            return True
+    return False
+
+
+def inspect_epilogues(d):
+    """Check both visible labels, including the separate storage end.
+
+    An earlier heading on a single mark is safe only for its own path.
+    Search both styles so damage in one cannot hide the other.
+    """
+    from rv3_observe import Body, pointer_targets
+
+    def paired(m):
+        return any(("drop flag" in text or "dropped if initialized" in text)
+                   and "goes out of scope." in text and "dropped." in text for text in m.words)
+
+    if not any(paired(m) for m in d.marks):
+        return
+    targets = list(pointer_targets(d))
+    bodies = {}
+    for target in targets:
+        m = target.m
+        if not paired(m) or m.role != "dot":
+            continue
+        owner = m.binding and m.binding.body
+        if owner not in d.bodies:
+            d.flag(m, "unbound guarded exit", "no unique compiler binding")
+            continue
+        if owner not in bodies:
+            bodies[owner] = Body(d, d.bodies[owner], targets)
+        evidence = paired_epilogues(bodies[owner], m)
+        if not evidence:
+            continue
+        name, direct, guarded = evidence
+        for style, seq in enumerate(target.words):
+            expected = [(direct[0], name + " goes out of scope."),
+                        ("", "Resource dropped." if style else "Its resource is dropped."),
+                        (guarded[0], name + " dropped if initialized." if style else
+                         f"Rust checks a drop flag and drops {name} only if it still holds a value.")]
+            if guarded[1] is not None and not return_receipt(bodies[owner], guarded[1], m):
+                expected.append((guarded[0], name + (" leaves scope." if style else " goes out of scope.")))
+            if seq != expected:
+                d.flag(m, "guarded exit paths", [direct, guarded, expected], style)
+            else:
+                d.stats["guarded exit paths"] += 1

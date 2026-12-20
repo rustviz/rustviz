@@ -41,6 +41,8 @@ use roxmltree::Document;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
+#[path = "tooltip_v2/guarded_exits.rs"]
+mod guarded_exits;
 #[path = "tooltip_v2/scope_conditions.rs"]
 mod scope_conditions;
 #[path = "tooltip_v2/book_scope.rs"]
@@ -11379,8 +11381,8 @@ fn source_path_several_break_values() {
 fn source_path_direct_method_condition_and_prerequisite() {
     paired_wording(include_str!("../../scripts/attachment-tests/routes/r2_test.rs"), &[
         ("o@L3:dot:exit_path_drop",
-         "When o.is_none() is true, o goes out of scope. Its value is dropped.",
-         "When o.is_none() is true, o goes out of scope. Value dropped."),
+         "When o.is_none() is true, o goes out of scope. Its resource is dropped.",
+         "When o.is_none() is true, o goes out of scope. Resource dropped."),
         ("make>(temporary)@L4:arrow:",
          "When o.is_none() is false, this temporary receives the value returned by make.",
          "When o.is_none() is false, this temporary holds make’s result."),
@@ -11969,8 +11971,8 @@ fn vector_loan_single_element_keeps_both_issuances() {
     // bb1[2] _6 = &mut _1, bb1[3] _5 = &mut (*_6). Only _5
     // is moved into the array at bb1[4]. bb2[1] builds slots.
     check("approx_element_ref_689", &[
-        ("x@L8:dot:", "The mutable borrow of x starts here (requires mut on x). Rust reborrows x mutably for element 0 of the new vector.",
-            "x borrowed (mutable, requires mut on x). Mutable reborrow of x for vector element 0."),
+        ("x@L8:dot:", "The mutable borrow of x starts here (requires mut on x). Element 0 of the new vector holds this reference.",
+            "x borrowed (mutable, requires mut on x). Vector element 0 holds this reference."),
         ("slots@L8:dot:", "slots[0] receives a mutable reference to x.", "Store a mutable reference to x in slots[0]."),
     ], &["This provides a mutable reference to x for element", "reference to x supplies element"]);
 }
@@ -11982,10 +11984,10 @@ fn vector_loan_second_element_is_not_the_first() {
     check("for_ref_holder_1389", &[
         ("a@L9:dot:", "This provides a mutable reference to a for element 0 of the new vector.",
             "a mutable reference to a supplies element 0 of the new vector."),
-        ("b@L9:dot:", "Rust reborrows b mutably for element 1 of the new vector.",
-            "Mutable reborrow of b for vector element 1."),
-        ("d@L16:dot:", "Rust reborrows d immutably for element 1 of the new vector.",
-            "Immutable reborrow of d for vector element 1."),
+        ("b@L9:dot:", "Element 1 of the new vector holds this reference.",
+            "Vector element 1 holds this reference."),
+        ("d@L16:dot:", "Element 1 of the new vector holds this reference.",
+            "Vector element 1 holds this reference."),
     ], &["reborrows a mutably for element", "reborrows c immutably for element"]);
 }
 
@@ -12003,8 +12005,8 @@ fn vector_loan_repeated_source_has_two_independent_elements() {
 fn vector_loan_both_steps_on_one_arm() {
     // bb22[2] &_2 then bb22[3] &(*_59), inside the else arm.
     check("assign_branch_holder_1455", &[
-        ("b@L28:dot:", "In the else branch, the immutable borrow of b starts here. Rust reborrows b immutably for element 0 of the new vector.",
-            "In the else branch, b borrowed (immutable). Immutable reborrow of b for vector element 0."),
+        ("b@L28:dot:", "In the else branch, the immutable borrow of b starts here. Element 0 of the new vector holds this reference.",
+            "In the else branch, b borrowed (immutable). Vector element 0 holds this reference."),
     ], &["immutable reference to b supplies element 0"]);
 }
 
@@ -12023,14 +12025,14 @@ fn vector_loan_fields_keep_both_component_ordinals() {
     // bb5[3..4] &_9 then &(*_15). _14 moves into Holder.r at
     // bb5[5] before the whole Holder moves into the array at bb5[7].
     check("read_through_element_ref", &[("a@L16:dot:",
-        "Rust reborrows a immutably for field r of element 0 of the new vector.",
-        "Immutable reborrow of a for field r of vector element 0.")],
+        "Field r of element 0 of the new vector holds this reference.",
+        "Field r of vector element 0 holds this reference.")],
         &["This provides an immutable reference to a for field r of element"]);
     // bb28[3..4] &mut _54 then &mut (*_60). _59 goes into
     // Holder.r at bb28[5] and the Holder enters slot zero at bb28[7].
     check("write_through_element_ref", &[("z@L27:dot:",
-        "Rust reborrows z mutably for field r of element 0 of the new vector.",
-        "Mutable reborrow of z for field r of vector element 0.")],
+        "Field r of element 0 of the new vector holds this reference.",
+        "Field r of vector element 0 holds this reference.")],
         &["This provides a mutable reference to z for field r of element"]);
 }
 
@@ -12038,9 +12040,22 @@ fn vector_loan_fields_keep_both_component_ordinals() {
 fn vector_loan_replay_requires_one_exact_reborrow_and_allocation() {
     let dir = tempfile::tempdir().unwrap();
     let (svg, rows) = render(dir.path(), "approx_element_ref_689");
-    let a = rows.iter().position(|r|r["phrase"]=="VectorReborrow").unwrap();
+    let a = rows.iter().position(|r|r["phrase"]=="VectorPosition").unwrap();
     let b = a+1;
-    assert_eq!(rows[b]["phrase"],"VectorElement");
+    assert_eq!(rows[b]["phrase"],"VectorHolds");
+    let start=rows.iter().position(|r|r["mark"]==rows[a]["mark"] && r["fact"]["kind"]=="Borrow").unwrap();
+    let doc=Document::parse(&svg).unwrap();
+    for (id, key, bad) in [
+        (start, "/fact/loan/issue", json!("bb1[3]")),
+        (start, "/fact/loan/source/id/local", json!(2)),
+        (start, "/fact/loan/kind", json!("Shared")),
+        (a, "/explain", json!("Element 1 of the new vector")),
+        (b, "/brief", json!("holds a copy.")),
+    ] {
+        let mut edited=rows.clone();
+        *edited[id].pointer_mut(key).unwrap()=bad;
+        assert!(replay::audit(&doc,&svg,&edited,&edited).is_err(),"{key}");
+    }
     assert_eq!(rows[a]["route"],json!(["bb1[2]","bb1[3]","bb1[4]","bb1[6]","bb2[1]"]));
     assert_eq!(rows[a]["fact"]["delivery"]["reborrow"],"bb1[3]");
     assert_eq!(rows[b]["fact"]["delivery"]["input"],json!({"local":6,"projection":["deref"]}));

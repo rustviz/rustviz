@@ -307,6 +307,7 @@ pub(super) struct Execution {
     // unconditional on this particular incoming path.
     pub parts:Vec<RetainedPart>,
     pub definite_drop:Option<bool>,
+    pub return_resource: bool,
     pub scope_contents: Option<Box<scope_exit::Contents>>,
     pub dispatch:Option<TagDispatch>,
     pub retained_slice:Option<RetainedPart>,
@@ -1827,6 +1828,9 @@ pub(super) fn prove<'tcx>(
                 if a.split_whitespace().count()>25 || b.split_whitespace().count()>25{p.execution.parts.clear()}
             }
         }else{
+            p.execution.return_resource = definite == Some(true) && matches!(p.fact(),
+                Fact::Drop { place, decision: DropDecision::Direct, flag: true, temporary: false, .. }
+                    if place.id.projection.is_empty() && c.resource_type(place.id.local));
             p.execution.definite_drop=definite;
             p.execution.empty_drop=empty;
         }
