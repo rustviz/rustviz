@@ -483,8 +483,12 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let poll=matches!(tcx.coroutine_kind(id.expect_local()),
         Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_)));
     let vars:Vec<_>=b.local_decls.iter_enumerated().map(|(l,d)|{
+        use ty::TypeVisitableExt;
         let mut v=json!({"immutable_ref":matches!(d.ty.kind(),ty::Ref(_,_,m) if !m.is_mut()),"user":d.is_user_variable(),"arg":b.args_iter().any(|a|a==l),"ty":tcx.erase_and_anonymize_regions(d.ty).to_string(),
             "needs_drop":tcx.erase_and_anonymize_regions(d.ty).needs_drop(tcx,b.typing_env(tcx)),"source":source(tcx,d.source_info.span)});
+        if v["needs_drop"] == true {
+            v["has_param"] = json!(d.ty.has_param());
+        }
         if l.index()>1 && b.args_iter().any(|a|a==l) &&
             matches!(tcx.def_kind(id),rustc_hir::def::DefKind::Closure) &&
             tcx.hir_maybe_body_owned_by(id.expect_local()).is_some_and(|h|

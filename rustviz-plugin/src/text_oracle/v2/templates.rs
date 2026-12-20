@@ -469,6 +469,9 @@ fn displayed_path(proof:&verify::Proven,cue:Option<&Cue>)->Option<String>{
         Some(Cue::ForPass{item:false,..})=>exhaustion(proof.execution.exhausted_loop),
         Some(Cue::ForPass{item:true,condition:None,..})=>"On each pass, ".into(),
         Some(Cue::ForPass{item:true,condition:Some(c),..} | Cue::LoopPass{condition:c,..})=>{
+            if proof.execution.terminal_pass {
+                return displayed_path(proof, Some(c));
+            }
             if let Cue::All(terms)=c.as_ref(){
                 let [(_,_,a),(_,_,b)]=terms.as_slice() else {return None};
                 return Some(format!("On each pass where {} and {}, ",alternative(a)?,alternative(b)?))
@@ -4838,6 +4841,8 @@ pub(super) enum Phrase{
     EitherOutcome,
     VectorReborrow,
     VectorElement,
+    VectorPosition,
+    VectorHolds,
     MethodResult,
     PatternReference,
     PatternUse { mac: String },
@@ -4911,6 +4916,19 @@ impl Phrase{
             (Self::EitherOutcome,Fact::Drop{scope_resource:Some(true),..})=>(
                 "on both paths. Its resource is dropped.".into(),"on both paths. Resource dropped.".into()),
             (Self::EitherOutcome,Fact::StorageEnd{..})=>("on both paths.".into(),"on both paths.".into()),
+            (Self::VectorPosition, Fact::Handoff { delivery }) => {
+                let Some(Parcel::Vector { index, .. }) = delivery.parcel else { unreachable!() };
+                let part = |name| {
+                    let mut text = argument_component(p, "vec!", name, &delivery.components);
+                    if lead.is_none() {
+                        text[..1].make_ascii_uppercase();
+                    }
+                    format!("{head}{text}")
+                };
+                (part(format!("element {index} of the new vector")), part(format!("vector element {index}")))
+            }
+            (Self::VectorHolds, Fact::Handoff { .. }) =>
+                ("holds this reference.".into(), "holds this reference.".into()),
             (Self::VectorReborrow, Fact::Handoff { delivery }) => {
                 let ItemOrigin::Borrow { kind, source, .. } = &delivery.origin else { unreachable!() };
                 let (how, permission) = match kind {
@@ -5251,6 +5269,29 @@ fn vector_loan(a: &verify::Proven, b: &verify::Proven) -> bool {
             && p.departure.is_none() && p.capture().is_none() && p.both.is_none())
 }
 
+// “This reference” needs the actual loan just introduced on this
+// mark. Two references to the same lender can have different issues.
+fn introduced_reference(start: &verify::Proven, handoff: &verify::Proven) -> bool {
+    let Fact::Borrow { loan, to: None, usage: None, formatting: None } = start.fact() else {
+        return false;
+    };
+    let Fact::Handoff { delivery } = handoff.fact() else { return false };
+    let ItemOrigin::Borrow { issue, kind, source, .. } = &delivery.origin else { return false };
+    loan.index.is_some() && loan.issue == format!("{issue:?}")
+        && loan.kind == *kind && &loan.source == source
+        && start.domain().witness == handoff.domain().witness
+        && start.domain().body == handoff.domain().body
+        && start.cue() == handoff.cue() && start.arm() == handoff.arm()
+        && prefix(start) == prefix(handoff) && start.execution.phrase.is_none()
+        && start.contrast.is_none() && start.departure.is_none()
+        && start.both.is_none() && start.capture().is_none()
+        && source.id.projection.is_empty() && loan.reborrow_through.is_none()
+        && loan.via.is_none() && loan.receiver.is_none()
+        && (delivery.components.is_empty()
+            || matches!(delivery.components.as_slice(), [Component::Field { field, .. }]
+                if field.parse::<usize>().is_err()))
+}
+
 pub(super) fn combine(lines:&mut [verify::Proven]){
     let mut marks=BTreeMap::<usize,Vec<usize>>::new();
     for (i,p) in lines.iter().enumerate(){marks.entry(p.node()).or_default().push(i)}
@@ -5275,8 +5316,14 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
         for pair in ids.windows(2) {
             let (i,j) = (pair[0],pair[1]);
             if vector_loan(&lines[i], &lines[j]) {
-                lines[i].execution.phrase = Some(Phrase::VectorReborrow);
-                lines[j].execution.phrase = Some(Phrase::VectorElement);
+                let (first, last) = match ids.as_slice() {
+                    &[start, a, b] if (a, b) == (i, j)
+                        && introduced_reference(&lines[start], &lines[i]) =>
+                        (Phrase::VectorPosition, Phrase::VectorHolds),
+                    _ => (Phrase::VectorReborrow, Phrase::VectorElement),
+                };
+                lines[i].execution.phrase = Some(first);
+                lines[j].execution.phrase = Some(last);
             }
         }
     }
@@ -5649,8 +5696,8 @@ pub(super) fn combine(lines:&mut [verify::Proven]){
     }
 }
 
-// Dropping the enum itself does not imply that it owns a payload.
-// Use the same evidence at a lexical end and a definite early return.
+// The type determines the noun. A known variant only adds detail
+// about its fields, at a lexical end or a definite early return.
 fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,String){
     use verify::scope_exit::Contents;
     let suffix=match p.execution.scope_contents.as_deref(){
@@ -5667,11 +5714,11 @@ fn drop_detail(p:&verify::Proven,lead:usize,full:String,short:String)->(String,S
 }
 
 fn drop_contents(p:&verify::Proven)->(String,String){
-    drop_detail(p,5,"Its value is dropped.".into(),"Value dropped.".into())
+    drop_detail(p,5,"Its resource is dropped.".into(),"Resource dropped.".into())
 }
 
 fn drop_on_return(p:&verify::Proven,name:&str)->(String,String){
-    let noun=if p.execution.scope_contents.is_some(){"value"}else{"resource"};
+    let noun=if p.execution.return_resource{"resource"}else{"value"};
     drop_detail(p,0,format!("{name}’s {noun} is dropped when the function returns."),
         format!("{name} dropped on return."))
 }

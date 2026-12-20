@@ -272,20 +272,65 @@ impl Compiler<'_, '_> {
         }
     }
 
-    // Several normal predecessors can close the same block inside
-    // the success arm of a ?. Identify the last necessary choice
-    // *before* that completed diamond. A second entrance (including
-    // a different return) prevents attributing this end to the arm.
-    fn scope_choice(&self, p:&Proven) -> Option<Edge> {
-        let Fact::StorageEnd {parameter:false, ..} = &p.fact else { return None };
+    // A break or return can select its value in a nested conditional.
+    // The inner choice controls which slot is still initialized. The
+    // outer choice controls *when* we check it and leave the scope.
+    // Require the same local on two distinct normal epilogues, one
+    // forced by each leg, before qualifying a drop or its StorageDead.
+    fn paired_exit(&self, p: &Proven, at: Location, (split, leg): Edge) -> Option<()> {
+        let (place, storage) = match &p.fact {
+            Fact::StorageEnd { place, parameter: false, .. } => (place, true),
+            Fact::Drop {
+                place, decision: DropDecision::Direct, flag: true,
+                temporary: false, exit: None, leg: None, ..
+            } => (place, false),
+            _ => return None,
+        };
+        if !place.id.projection.is_empty() {
+            return None;
+        }
+        let local = place.id.local;
+        let drops = scope_exit::direct_drops(self.mir, local);
+        if drops.len() != 2 {
+            return None;
+        }
+        let mut selected = false;
+        let mut opposite = false;
+        for drop in drops {
+            let end = self.scope_after_drop(local, drop)?;
+            if (if storage { end } else { drop }) == at {
+                selected = self.forces_test(leg.block, drop.block);
+            } else {
+                let (test, other) = self.branch(drop)?;
+                opposite = test == split && other != leg && self.real_edge(test, other)
+                    && self.forces_test(other.block, drop.block);
+            }
+        }
+        (selected && opposite).then_some(())
+    }
+
+    // Identify the last necessary choice before a completed diamond.
+    // A second entrance prevents attributing the exit to just one arm.
+    fn scope_choice(&self, p: &Proven) -> Option<Edge> {
+        let storage = matches!(p.fact, Fact::StorageEnd { parameter: false, .. });
+        if !storage && !matches!(p.fact, Fact::Drop { flag: true, .. }) {
+            return None;
+        }
         let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
-        if self.mir[at.block].is_cleanup || p.departure.is_some() || p.contrast.is_some() ||
-            p.both.is_some() || p.capture.is_some() || p.approach.is_some() { return None }
-        let (split,leg) = self.incoming_choice(at.block)??;
-        if !self.forces_test(leg.block,at.block) { return None }
-        matches!(self.cue(split,leg)?,Cue::Enum {
-            choice:Choice::Continue|Choice::Residual,..
-        }).then_some((split,leg))
+        if self.mir[at.block].is_cleanup || p.departure.is_some() || p.contrast.is_some()
+            || p.both.is_some() || p.capture.is_some() || p.approach.is_some() {
+            return None;
+        }
+        let edge @ (split, leg) = self.incoming_choice(at.block)??;
+        if !self.forces_test(leg.block, at.block) {
+            return None;
+        }
+        match self.cue(split, leg)? {
+            Cue::Enum { choice: Choice::Continue | Choice::Residual, .. } if storage => {}
+            Cue::Boolean { .. } => self.paired_exit(p, at, edge)?,
+            _ => return None,
+        }
+        Some(edge)
     }
 
     pub(super) fn selected_operation(&self, p:&Proven, (split,leg):Edge)->Option<Location>{
@@ -340,11 +385,29 @@ impl Compiler<'_, '_> {
         if let Some(id) = self.mir.source.def_id().as_local() {
             wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
         }
+        // A return can already have its own exit dot. Only inherit a
+        // guarded drop's condition on a StorageDead at the same mark.
+        let guarded_ends: BTreeSet<_> = facts.iter().filter_map(|p| {
+            let Fact::Drop {
+                place, decision: DropDecision::Direct, flag: true,
+                temporary: false, exit: None, leg: None, ..
+            } = &p.fact else { return None };
+            let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
+            let local = place.id.local;
+            Some((p.node, local, self.scope_after_drop(local, at)?))
+        }).collect();
         for p in facts {
             if p.arm.is_none() && p.cue.is_none() {
                 if let Some(edge) = self.scope_choice(p) {
+                    let cue = self.cue(edge.0, edge.1);
+                    if let (Some(Cue::Boolean { .. }), Fact::StorageEnd { place, .. },
+                            MarkWitness::Point(Cut::At(at))) = (&cue, &p.fact, &p.domain.witness) {
+                        if !guarded_ends.contains(&(p.node, place.id.local, *at)) {
+                            continue;
+                        }
+                    }
                     p.arm = Some(edge);
-                    p.cue = self.cue(edge.0,edge.1);
+                    p.cue = cue;
                 }
             }
             let Some((split, leg)) = p.arm else { continue };
@@ -1265,6 +1328,12 @@ impl Compiler<'_, '_>{
         let mut endings = BTreeMap::new();
         for p in proofs {
             let Some((split,leg))=p.arm else{continue};
+            if let Some(Cue::ForPass { test, arrival, item: true, condition: Some(_), .. }) = &p.cue {
+                if let Some(into) = self.option_iteration((*test, *arrival)) {
+                    p.execution.terminal_pass = true;
+                    p.evidence.push_str(&format!(" | Option input at {into:?}, at most one item"));
+                }
+            }
             // Keep the two choices in the proof. Only the actual final
             // test edge can rule out another pass through this test.
             if matches!(&p.cue, Some(Cue::All(terms)) if matches!(terms.as_slice(),

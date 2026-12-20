@@ -890,12 +890,19 @@ impl Compiler<'_, '_> {
 }
 
 impl Compiler<'_, '_> {
+    // An unresolved type parameter may be instantiated with a type
+    // that needs no drop. Keep its noun conservative on every exit.
+    pub(super) fn resource_type(&self, local: Local) -> bool {
+        use rustc_middle::ty::TypeVisitableExt;
+        let ty = self.mir.local_decls[local].ty;
+        ty.needs_drop(self.tcx, self.mir.typing_env(self.tcx)) && !ty.has_param()
+    }
+
     // A retained destructor is not necessarily a lexical scope end.
     // Never label a replacement, projection or unwind as one. Starting
     // at the successful drop, require every continuation to end the
     // slot without any intervening access (arguments have no StorageDead).
     pub(super) fn scope_drops(&self, proofs: &mut [Proven]) {
-        use rustc_middle::ty::TypeVisitableExt;
         for p in proofs {
             let Fact::Drop {
                 place,
@@ -950,9 +957,7 @@ impl Compiler<'_, '_> {
                 cursor = *next;
             }
             if checked {
-                let ty = self.mir.local_decls[l].ty;
-                *scope_resource =
-                    Some(ty.needs_drop(self.tcx, self.mir.typing_env(self.tcx)) && !ty.has_param());
+                *scope_resource = Some(self.resource_type(l));
                 p.evidence
                     .push_str(&format!("; no later access before {cursor:?}"));
             }

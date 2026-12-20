@@ -60,6 +60,30 @@ impl<'tcx> Compiler<'_, 'tcx> {
     // checking the actual receiver type, never the yielded type alone.
     pub(super) fn reference_iteration(&self, at: Location, p: Place<'tcx>) -> Option<Location> {
         let (iter, _, next) = self.item(at, p)?;
+        let (call, input) = self.iteration_origin(iter, next)?;
+        matches!(input.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
+            .then_some(call)
+    }
+
+    // Iterator::next itself always returns an Option. Only the type
+    // passed to IntoIterator proves that this loop has at most one item.
+    pub(super) fn option_iteration(&self, head: (Location, Location)) -> Option<Location> {
+        let next = self.checked_next(head, true)?;
+        let TerminatorKind::Call { args, .. } = self.term(next)? else {
+            return None;
+        };
+        let iter = transfer::iterator(self.mir, next, args.first()?.node.place()?.as_local()?)?;
+        let (call, input) = self.iteration_origin(iter, next)?;
+        let ty = input.ty(self.mir, self.tcx).ty;
+        let ty = match *ty.kind() {
+            ty::Ref(_, inner, _) => inner,
+            _ => ty,
+        };
+        let ty::Adt(adt, _) = ty.kind() else { return None };
+        self.tcx.is_lang_item(adt.did(), rustc_hir::LangItem::Option).then_some(call)
+    }
+
+    fn iteration_origin(&self, iter: Local, next: Location) -> Option<(Location, Place<'tcx>)> {
         let &[store] = self.definitions.get(&iter)?.as_slice() else {
             return None;
         };
@@ -74,12 +98,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             return None;
         };
         let input = args.first()?.node.place()?;
-        if !matches!(input.ty(self.mir,self.tcx).ty.kind(),ty::Ref(_,_,m) if !m.is_mut())
-            || self.for_input(call, input)? != *product
-        {
-            return None;
-        }
-        Some(call)
+        (self.for_input(call, input)? == *product).then_some((call, input))
     }
 
     pub(super) fn loop_input(&self, at: Location, temp: Place<'tcx>) -> Option<BorrowUse> {

@@ -710,6 +710,37 @@ class Drawing:
                                       for p in tests for cases in paths)
         return refs | other, verified
 
+    def check_drop_nouns(self):
+        # Resolve the column through HIR. The active variant alone
+        # cannot say whether the binding's type needs drop. Equally,
+        # generic drop glue may become a no-op after substitution.
+        for m in self.marks:
+            if not m.hit or m.role != "dot":
+                continue
+            for style, words in enumerate(m.words):
+                for match in re.finditer(
+                    r"\b(?:Its (value|resource) is dropped\.|(Value|Resource) dropped\."
+                    r"|(\w+)’s (value|resource) is dropped when the function returns\.)",
+                    words,
+                ):
+                    noun = (match[1] or match[2] or match[4]).lower()
+                    binding = m.binding
+                    if not binding or (match[3] and match[3] != m.column):
+                        self.flag(m, "drop subject", match[0], style)
+                        continue
+                    var = self.bodies[binding.body]["vars"][binding.local]
+                    if var["needs_drop"] and "has_param" not in var:
+                        # Legacy compiler dump. Do not infer type parameters
+                        # from an identifier like T or from the caption.
+                        self.stats["drop noun without type parameter data"] += 1
+                        continue
+                    resource = var["needs_drop"] and not var["has_param"]
+                    if resource != (noun == "resource"):
+                        self.flag(m, "drop noun", [match[0], var["ty"],
+                                  var["needs_drop"], var.get("has_param")], style)
+                    else:
+                        self.stats["drop noun " + noun] += 1
+
     def check_exits(self):
         by_origin = self.early_paths()
         marks=defaultdict(list)
@@ -1029,6 +1060,9 @@ class Drawing:
                 if not self.on_branch(m):
                     self.flag(m, "dot off its branch", self.tips[m.id])
         self.check_exits()
+        self.check_drop_nouns()
+        from rv3_paths import inspect_epilogues
+        inspect_epilogues(self)
         from rv3_outcome_claims import inspect_live
         inspect_live(self)
         from rv3_joint_receivers import inspect as inspect_joint_receivers
