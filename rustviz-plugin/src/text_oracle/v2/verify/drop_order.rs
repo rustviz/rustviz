@@ -165,6 +165,12 @@ pub(super) fn certify<'tcx>(
                     ));
                     s.payload = parts;
                 }
+            } else if let Some(parts) = payload::nested(c, rt, p, at, &graph, proofs) {
+                proofs[i].evidence.push_str(&format!(
+                    " | {at:?} retained {parts:?} before inner Box {:?}",
+                    s.blocks
+                ));
+                s.payload = parts;
             }
             let p = &mut proofs[i];
             p.evidence.push_str(&format!(

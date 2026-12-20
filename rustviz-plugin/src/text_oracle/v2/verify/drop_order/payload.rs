@@ -45,11 +45,20 @@ fn label<'tcx>(
     id: &PlaceId,
     inner: Ty<'tcx>,
 ) -> Option<String> {
-    use EndProjection::*;
     if id.local != owner.id.local {
         return None;
     }
-    let (ty, suffix) = match (id.projection.as_slice(), inner.kind()) {
+    member(c, &owner.name, &id.projection, inner)
+}
+
+fn member<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    name: &str,
+    path: &[EndProjection],
+    inner: Ty<'tcx>,
+) -> Option<String> {
+    use EndProjection::*;
+    let (ty, suffix) = match (path, inner.kind()) {
         ([Deref, Field(i)], ty::Adt(adt, args)) if adt.is_struct() => {
             let f = adt.non_enum_variant().fields.iter().nth(*i)?;
             (f.ty(c.tcx, args), format!(".{}", f.name))
@@ -82,7 +91,7 @@ fn label<'tcx>(
     if ty.has_param() || ty.has_aliases() || !ty.needs_drop(c.tcx, c.mir.typing_env(c.tcx)) {
         return None;
     }
-    Some(format!("{}{suffix}", owner.name))
+    Some(format!("{name}{suffix}"))
 }
 
 pub(super) fn retained<'tcx>(
@@ -279,5 +288,152 @@ pub(super) fn alongside<'tcx>(
         owner,
         missing.into_iter().map(|(_, part)| part).collect(),
         replace,
+    )
+}
+
+/// An inner Box has a Runtime allocation receipt of its own. If the only
+/// existing receipts are those destructors, describe omitted payload
+/// operations on the first one. Reject a conditional, split or partial
+/// account instead of combining it with an unconditional sequence.
+pub(super) fn nested<'tcx>(
+    c: &Compiler<'_, 'tcx>,
+    rt: &runtime::Replay<'tcx>,
+    p: &Proven,
+    at: Location,
+    graph: &BTreeMap<u32, Part>,
+    proofs: &[Proven],
+) -> Option<Vec<RetainedPart>> {
+    let Fact::Drop {
+        decision:
+            DropDecision::Runtime {
+                how: Lowering::Allocation,
+                cleanup: None,
+                ..
+            },
+        place,
+        block,
+        temporary: false,
+        flag: false,
+        exit: None,
+        leg: None,
+        ..
+    } = p.fact()
+    else {
+        return None;
+    };
+    let TerminatorKind::Drop {
+        place: root,
+        replace: false,
+        ..
+    } = *c.term(at)?
+    else {
+        return None;
+    };
+    let base = root.as_local()?;
+    let name = c.names.get(&base)?;
+    let depth = place.id.projection.len();
+    if depth == 0
+        || base != place.id.local
+        || place
+            .id
+            .projection
+            .iter()
+            .any(|e| *e != EndProjection::Deref)
+        || place.name != format!("{}{name}", "*".repeat(depth))
+        || c.mir
+            .var_debug_info
+            .iter()
+            .filter(|d| d.name.as_str() == name)
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let mut inner = root.ty(c.mir, c.tcx).ty;
+    for _ in 0..=depth {
+        inner = inner.boxed_ty()?;
+    }
+    let mut boxes = BTreeSet::new();
+    for q in proofs
+        .iter()
+        .filter(|q| q.domain.witness == p.domain.witness)
+    {
+        let bb = match q.fact() {
+            Fact::Drop {
+                block,
+                exit: None,
+                leg: None,
+                temporary: false,
+                flag: false,
+                ..
+            } if operation(q) == Some((at, true)) => *block,
+            Fact::Drop { .. } | Fact::NoPayload { .. } => return None,
+            _ => continue,
+        };
+        if q.node != p.node
+            || q.arm.is_some()
+            || q.cue.is_some()
+            || q.capture.is_some()
+            || q.execution.cleanup_only
+            || q.execution.empty_drop
+            || q.execution.phrase.is_some()
+            || templates::prefix(q).is_some()
+        {
+            return None;
+        }
+        let (id, true) = graph.get(&bb)?.action.as_ref()? else {
+            return None;
+        };
+        if !id.contains(&place.id) {
+            return None;
+        }
+        boxes.insert(bb);
+    }
+    if boxes.len() != depth + 1 || !boxes.contains(block) {
+        return None;
+    }
+    let mut missing = Vec::new();
+    for (&bb, part) in graph {
+        let Some((id, allocation)) = &part.action else {
+            if part.next.len() != 1 {
+                return None;
+            }
+            continue;
+        };
+        if *allocation {
+            if !boxes.contains(&bb)
+                || !rt.check_strength(at, bb, &Lowering::Allocation, &[], false)?
+            {
+                return None;
+            }
+            continue;
+        }
+        let later = successors(graph, bb)?;
+        if id.local != base
+            || !boxes.is_subset(&later)
+            || !rt.check_strength(at, bb, &Lowering::Whole, &[], false)?
+        {
+            return None;
+        }
+        let path = id.projection.strip_prefix(place.id.projection.as_slice())?;
+        missing.push((
+            later,
+            RetainedPart {
+                name: member(c, name, path, inner)?,
+                place: id.clone(),
+                block: bb,
+                guard: None,
+                action: PartAction::Drop,
+            },
+        ));
+    }
+    missing.sort_by_key(|(later, _)| std::cmp::Reverse(later.len()));
+    if missing.is_empty() || !missing.windows(2).all(|w| w[0].0.contains(&w[1].1.block)) {
+        return None;
+    }
+    fits(
+        place,
+        missing.into_iter().map(|(_, part)| part).collect(),
+        false,
     )
 }
