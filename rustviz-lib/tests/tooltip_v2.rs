@@ -6,6 +6,8 @@ mod shadow_identity;
 mod constructed_members;
 #[path = "../../rustviz-plugin/src/text_oracle/v2/replay.rs"]
 mod replay;
+#[path = "tooltip_v2/argument_read.rs"]
+mod argument_read;
 #[path = "tooltip_v2/brief_conditions.rs"]
 mod brief_conditions;
 
@@ -43,6 +45,20 @@ use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 #[path = "tooltip_v2/guarded_exits.rs"]
 mod guarded_exits;
+#[path = "tooltip_v2/field_nouns.rs"]
+mod field_nouns;
+#[path = "tooltip_v2/guarded_moves.rs"]
+mod guarded_moves;
+#[path = "tooltip_v2/iterator_cardinality.rs"]
+mod iterator_cardinality;
+#[path = "tooltip_v2/reference_payload.rs"]
+mod reference_payload;
+#[path = "tooltip_v2/contrast.rs"]
+mod contrast;
+#[path = "tooltip_v2/historical_claims.rs"]
+mod historical_claims;
+#[path = "tooltip_v2/conditional_exits.rs"]
+mod conditional_exits;
 #[path = "tooltip_v2/scope_conditions.rs"]
 mod scope_conditions;
 #[path = "tooltip_v2/book_scope.rs"]
@@ -8013,15 +8029,16 @@ fn a_nested_read_requires_the_reservation_explanation(){
     let to=phases.iter().find(|p|p["fact"]["kind"]=="Activate").unwrap();
     assert_eq!(from["node"],to["node"]);
     assert!(from["phrase"].is_null() && to["phrase"].is_null());
-    assert!(from["explain"].as_str().unwrap().contains("read s.n first because set borrows s mutably only when called"));
+    assert_eq!(from["explain"],"set reserves a mutable borrow of s. Until the call starts, you can read s.n, but another mutable borrow is blocked (requires mut on s).");
+    assert_eq!(from["brief"],"set reserves a mutable borrow of s. You can still read s.n (requires mut on s).");
     let (_,a)=render_source(d.path(),"reservation_read",
         "fn f(mut v: Vec<usize>){ v.push(v.len()); }",true);
     let ps=a["records"].as_array().unwrap();
     let r=ps.iter().find(|p|p["fact"]["kind"]=="Reserve").unwrap();
-    assert!(r["explain"].as_str().unwrap().contains("v.len() can read v because push borrows v mutably only when called"));
+    assert_eq!(r["explain"],"push reserves a mutable borrow of v. Until the call starts, v.len() can read v, but another mutable borrow is blocked (requires mut on v).");
     let call=ps.iter().find(|p|p["fact"]["kind"]=="Activate" && p["fact"]["loan"]==r["fact"]["loan"]).unwrap();
     assert!(call["phrase"].is_null());
-    assert_eq!(r["brief"],"v.len() reads v before push borrows it mutably (requires mut on v).");
+    assert_eq!(r["brief"],"push reserves a mutable borrow of v. v.len() can still read v (requires mut on v).");
     assert!(r["evidence"].as_str().unwrap().contains("argument read"));
     let (_,other)=render_source(d.path(),"different_receiver",
         "fn f(mut v:Vec<usize>, other:Vec<usize>){ v.push(other.len()); }",true);
@@ -8311,15 +8328,15 @@ fn both_outcomes_of_a_let_else_account_for_the_drop_of_the_input() {
     assert_eq!(some["witness"], "Point(At(bb4[1]))");
     assert_eq!(some["moved_string"], true);
     assert_eq!(some["phrase"]["Scope"]["Present"]["binding"]["id"]["local"], 3);
-    assert_eq!(some["explain"], "Nothing is left to drop: if s matches Some(x), its String moved to x;");
-    assert_eq!(some["brief"], "Nothing to drop: Some’s String moved to x;");
+    assert_eq!(some["explain"], "Nothing is left to drop. If s matches Some(x), its String moved to x.");
+    assert_eq!(some["brief"], "Nothing to drop. Some’s String moved to x.");
     let none=ends.iter().find(|r|r["arm"]=="bb0[2] -> bb1[0]").unwrap();
     assert_eq!(none["cue"]["Enum"]["choice"]["Variant"], "None");
     assert_eq!(none["witness"], "Point(At(bb5[0]))");
     assert_eq!(none["early_exits"], serde_json::json!([[3, false, "bb1[0]"]]));
     assert!(none["evidence"].as_str().unwrap().contains("fieldless None input"));
-    assert_eq!(none["explain"], "if not, the function returned at L3 and s held no String.");
-    assert_eq!(none["brief"], "None returned at L3.");
+    assert_eq!(none["explain"], "If s was None, it held no String and the function returned at L3.");
+    assert_eq!(none["brief"], "On None, the function returned at L3.");
     assert!(audit["records"].as_array().unwrap().iter().any(|r|
         r["mark"]==some["mark"] && r["body"]==some["body"] &&
         r["fact"]["kind"]=="StorageEnd" && r["witness"]=="Point(At(bb6[0]))" &&
@@ -9421,8 +9438,8 @@ fn two_phase_read_through_parameter_names_receiver_and_referent() {
     let (_,audit)=render_source(d.path(),"reborrow_receiver",
         "fn f(v: &mut Vec<usize>){ v.push(v.len()); }",true);
     let r=audit["records"].as_array().unwrap().iter().find(|p|p["fact"]["kind"]=="Reserve").unwrap();
-    assert_eq!(r["explain"],"v.len() can read *v because push borrows *v mutably only when called.");
-    assert_eq!(r["brief"],"v.len() reads *v before push borrows it mutably.");
+    assert_eq!(r["explain"],"push reserves a mutable borrow of *v. Until the call starts, v.len() can read *v, but another mutable borrow is blocked.");
+    assert_eq!(r["brief"],"push reserves a mutable borrow of *v. v.len() can still read *v.");
 }
 
 #[test]

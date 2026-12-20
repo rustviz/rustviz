@@ -146,7 +146,7 @@ fn the_result_of_next_alone_does_not_limit_a_loop_to_one_item() {
 }
 
 #[test]
-fn enum_noun_depends_on_the_whole_type() {
+fn active_variant_explains_its_own_drop_free_fields() {
     // _4 takes home = IpAddr::V4(...). V4 consists of u8s. IpAddr
     // as a type needs drop because V6 contains a String.
     check(
@@ -154,8 +154,8 @@ fn enum_noun_depends_on_the_whole_type() {
         &[
             (
                 "_a@L11:dot:",
-                "_a goes out of scope. Its resource is dropped. No field of V4 needs dropping.",
-                "_a goes out of scope. Resource dropped. No field of V4 needs dropping.",
+                "_a goes out of scope. No field of V4 needs dropping.",
+                "_a goes out of scope. No field of V4 needs dropping.",
             ),
             (
                 "_b@L11:dot:",
@@ -163,7 +163,11 @@ fn enum_noun_depends_on_the_whole_type() {
                 "_b goes out of scope. Resource dropped.",
             ),
         ],
-        &["Its value is dropped.", "Value dropped."],
+        &[
+            "Its value is dropped.", "Value dropped.",
+            "_a goes out of scope. Its resource is dropped.",
+            "_a goes out of scope. Resource dropped.",
+        ],
     );
 }
 
@@ -202,4 +206,55 @@ fn a_generic_operand_need_not_own_a_resource() {
         "{short}"
     );
     assert!(!full.contains("resource") && !short.contains("resource"));
+}
+
+#[test]
+fn a_guard_start_must_not_sit_on_the_none_arm() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = r#"struct Guard(u8);
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
+fn check(boom: bool) -> bool {
+    if boom { panic!() }
+    true
+}
+fn run(opt: Option<Guard>, boom: bool) -> u8 {
+    match opt {
+        Some(g) if check(boom) => g.0,
+        None => { let _ = &opt; 0 }, _ => 0,
+    }
+}
+fn main() { let _ = run(Some(Guard(1)), false); }
+"#;
+    let (svg, records) = render_source(dir.path(), "guard_attempt_axis", src, false);
+    let doc = Document::parse(&svg).unwrap();
+    let dots: Vec<_> = doc
+        .descendants()
+        .filter(|n| {
+            n.attribute("data-rv-kind") == Some("dot")
+                && n.attribute("data-rv-var") == Some("opt")
+                && n.attribute("data-rv-line") == Some("11")
+        })
+        .collect();
+    let success = dots
+        .iter()
+        .find(|n| n.attribute(replay::TEXT).is_some_and(|s| s.contains("If the guard succeeds")))
+        .unwrap();
+    let full = success.attribute(replay::TEXT).unwrap();
+    let brief = success.attribute(replay::BRIEF).unwrap();
+    assert!(full.starts_with("In the Some arm, the guard’s immutable borrow of the Some part of opt for g prevents reassignment. If the guard succeeds, the immutable borrow of the Some part of opt ends here."), "{full}");
+    assert!(brief.starts_with("In the Some arm, the guard borrows the Some part of opt immutably for g, preventing reassignment. If the guard succeeds, the immutable borrow of the Some part of opt ends."), "{brief}");
+    assert!(full.ends_with("Moving the Some part of opt out means you can’t use opt as a whole."));
+    assert!(brief.ends_with("The Some part of opt moved out. You can’t use opt as a whole."));
+    assert_eq!(dots.len(), 2, "{svg}");
+    let id = success.attribute("data-rv-id").unwrap();
+    let placed: Vec<_> = records["records"].as_array().unwrap().iter().filter(|r| r["mark"] == id).collect();
+    assert_eq!(placed.len(), 3);
+    assert_eq!(placed[0]["fact"]["kind"], "Borrow");
+    assert_eq!(placed[1]["fact"]["kind"], "End");
+    let loan = &placed[0]["fact"]["loan"];
+    assert!(loan["index"].is_number());
+    assert_eq!(loan["index"], placed[1]["fact"]["loan"]["index"]);
+    assert_eq!(placed[2]["fact"]["part"]["id"], loan["source"]["id"]);
 }

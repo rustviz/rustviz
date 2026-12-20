@@ -249,10 +249,20 @@ def inspect_live(d):
                 else:
                     options[0].add(f"The closure borrows {subject} mutably.")
                     options[1].add(f"Closure borrows {subject} mutably.")
-                    verb = "reborrows" if count == 1 and not fields else "borrows"
+                    # Built-in dereference can be through an owned Box.
+                    # Its precise capture borrows the pointee. Only a
+                    # reference base can supply the stated reborrow.
+                    base = body["vars"][b.local]
+                    boxed = (count==1 and not fields and not base["ref"]
+                             and base["ty"].startswith("std::boxed::Box<")
+                             and ref["place"]==dict(local=b.local,projection=["deref"])
+                             and mode[1]=="Mutable" and ref["kind"].startswith("Mut {"))
+                    verb = "reborrows" if count == 1 and not fields and not boxed else "borrows"
                     long = f"The closure {verb} {subject} mutably on L{at}. During this borrow,"
                     short = f"Closure {verb} {subject} mutably on L{at}."
-                if count:
+                if mode[1]=="Mutable" and boxed and m.column==b.name:
+                    action = f"use {b.name} as a whole"
+                elif count:
                     action = f"use {subject} through " + "*"*(count-1) + b.name
                 elif fields and m.column == b.name:
                     action = f"use {b.name} as a whole"

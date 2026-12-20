@@ -65,22 +65,54 @@ impl<'tcx> Compiler<'_, 'tcx> {
             .then_some(call)
     }
 
-    // Iterator::next itself always returns an Option. Only the type
-    // passed to IntoIterator proves that this loop has at most one item.
-    pub(super) fn option_iteration(&self, head: (Location, Location)) -> Option<Location> {
+    // next() returns Option for *every* iterator. Identify the actual
+    // iterator that feeds this test, including an IntoIterator impl
+    // on a user type whose associated iterator is from the library.
+    pub(super) fn single_item_iteration(&self, head: (Location, Location)) -> Option<Location> {
         let next = self.checked_next(head, true)?;
         let TerminatorKind::Call { args, .. } = self.term(next)? else {
             return None;
         };
         let iter = transfer::iterator(self.mir, next, args.first()?.node.place()?.as_local()?)?;
-        let (call, input) = self.iteration_origin(iter, next)?;
-        let ty = input.ty(self.mir, self.tcx).ty;
-        let ty = match *ty.kind() {
-            ty::Ref(_, inner, _) => inner,
-            _ => ty,
-        };
-        let ty::Adt(adt, _) = ty.kind() else { return None };
-        self.tcx.is_lang_item(adt.did(), rustc_hir::LangItem::Option).then_some(call)
+        let (call, _) = self.iteration_origin(iter, next)?;
+        let tcx = self.tcx;
+        let actual = self.mir.local_decls[iter].ty.peel_refs().ty_adt_def()?;
+        if actual.did().is_local() {
+            return None;
+        }
+        if ["IterOnce", "IterEmpty"].iter().any(|item|
+            tcx.is_diagnostic_item(rustc_span::Symbol::intern(item), actual.did()))
+        {
+            return Some(call);
+        }
+
+        // The six library iterator ADTs have no diagnostic items.
+        // Resolve the standard trait method at concrete witness types
+        // and compare DefIds, never the source or display name of a type.
+        let method = tcx.lang_items().into_iter_fn()?;
+        let unit = tcx.types.unit;
+        let option = Ty::new_option(tcx, unit);
+        let result = tcx.get_diagnostic_item(rustc_span::sym::Result).map(|def| {
+            Ty::new_adt(tcx, tcx.adt_def(def), tcx.mk_args(&[unit.into(), unit.into()]))
+        });
+        let region = tcx.lifetimes.re_erased;
+        for source in std::iter::once(option).chain(result) {
+            for input in [
+                source,
+                Ty::new_imm_ref(tcx, region, source),
+                Ty::new_mut_ref(tcx, region, source),
+            ] {
+                let sig = tcx.fn_sig(method).instantiate(tcx, &[input.into()]);
+                if let Ok(resolved) = tcx.try_normalize_erasing_regions(
+                    ty::TypingEnv::fully_monomorphized(), sig,
+                ) {
+                    if resolved.skip_binder().output().ty_adt_def() == Some(actual) {
+                        return Some(call);
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn iteration_origin(&self, iter: Local, next: Location) -> Option<(Location, Place<'tcx>)> {

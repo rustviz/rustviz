@@ -210,6 +210,54 @@ def earlier(b, n, q):
     return read, stage, arg, assign, action, jump, row, target["local"]
 
 
+def replacement_exit(b, n, jump, proof, style):
+    """A move can also overwrite an initialized destination. The old
+    value is dropped on the assignment row. Check the full transfer
+    there and require a *scope-only* exit for the now-absent source.
+    An extra move at the break cannot satisfy this reading.
+    """
+    read, _, _, assign, _, _, row, to = proof
+    source = b.events[n]["place"]["local"]
+    x, y = b.root(source), b.root(to)
+    dest = b.events[assign]
+    drop = only(i for i in b.kind["DropSite"] if b.events[i]["place"] == dest["place"]
+                and b.events[i]["normal"] == dest["at"])
+    if drop is None:
+        return False
+    old = b.events[drop]
+    if (not old["replace"] or not old["drop_live"] or not old["arrivals"]
+            or not all(a["whole"] and not a["absent"] for a in old["arrivals"])
+            or not b.reaches(read, drop) or written_row(b, drop) != row
+            or dest["type"] != b.events[read]["type"] or dest["type"] != "std::string::String"):
+        return False
+    ends = [t for t in dots(b, source) if t.m.line == jump[2] and visible_exit(b, n, jump, t.m)]
+    if len(ends) != 1 or len(ends[0].words[style]) != 1:
+        return False
+    lead, message = ends[0].words[style][0]
+    scope = x + (" leaves scope." if style else " goes out of scope.")
+    if not lead or message != scope or not branch(b, n, jump, ends[0].m, lead):
+        return False
+    moved = (f"{x} moved. Unusable." if style else
+             f"{x}’s resource has moved. You can’t use {x}.")
+    transfer = (f"old value in {y} dropped. Store the value moved from {x} in {y}. " if style else
+                f"Rust drops the old value in {y} before replacing it. {y} receives the value moved from {x}. ")
+    transfer += f"{y} " + ("" if style else "now ") + f"owns the replacement String (requires mut on {y})."
+    left = only(t for t in dots(b, source) if t.m.line == row and written(b, read, t.m.binding)
+                and t.m.words[style] == lead + moved and check_path(b, read, t.m, lead))
+    right = only(t for t in dots(b, to) if t.m.line == row and written(b, assign, t.m.binding)
+                 and t.m.words[style] == lead + transfer and check_path(b, assign, t.m, lead)
+                 and check_path(b, drop, t.m, lead))
+    if not left or not right:
+        return False
+    from rv3_departures import routes
+    path = routes(b.d, b.raw)
+    marks = [(left.m, read), (right.m, assign)]
+    return bool(ends[0].m.lane and all(
+        m.lane.split("/")[-1] == ends[0].m.lane.split("/")[-1]
+        and path.lane(m, tuple(b.site(i)["span"])) for m, i in marks
+    ))
+
+
 def leave(b):
     for n, jump in departures(b):
         if jump[-1] != "break" or not (proof := earlier(b, n, jump)):
@@ -224,7 +272,7 @@ def leave(b):
             scope = x + (" leaves scope." if style else " goes out of scope.")
             done = only((t, lead) for t in dots(b, l) if t.m.line == jump[2]
                         and visible_exit(b, n, jump, t.m) for lead, s in t.words[style]
-                        if s == claim and t.words[style] == [(lead, claim), ("", scope)]
+                        if s == claim and t.words[style] == [(lead, claim), (lead, scope)]
                         and lead and branch(b, n, jump, t.m, lead))
             ok = False
             if done:
@@ -237,6 +285,9 @@ def leave(b):
                 right = only(t for t in dots(b, to) if t.m.line == row and written(b, assign, t.m.binding)
                              and (lead, receipt) in t.words[style] and check_path(b, assign, t.m, lead))
                 ok = left and right
+            elif replacement_exit(b, n, jump, proof, style):
+                b.d.stats["verified move before replacement and scope-only break"] += 1
+                ok = True
             judge(b, l, style, "earlier move at written break", list(proof), ok)
 
 

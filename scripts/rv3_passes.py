@@ -584,6 +584,66 @@ def exact_field(b,i,m):
     return origin is not None and access_name(b,origin,m)==m.column
 
 
+def returned_field(b, i, m):
+    """A break can write the return place directly, bypassing any
+    let initializer. Tie the displayed jump to the field moved into
+    the result and follow the remaining drop to this storage end."""
+    from rv3_jump_ends import clean, jumps, visible_exit
+    from rv3_link_jumps import break_value, destination, normal
+    end=b.events[i]
+    slot=end["place"]
+    if (end["k"]!="ScopeEnd" or end["at"][1] or slot["projection"]
+            or not m.binding or m.binding.local!=slot["local"]
+            or b.site(i)["macros"] or not clean(b,end["at"][0])):
+        return False
+    jump=only(j for j,loop in jumps(b).items() if j[-1]=="break"
+              and j[2]==m.line and destination(b,i,j)==loop and visible_exit(b,i,j,m))
+    if not jump:
+        return False
+    write=break_value(b,i,jump)
+    if write is None:
+        return False
+    result=b.events[write]
+    k,pos=result["at"]
+    if (result["k"]!="Assignment" or result["place"]!={"local":0,"projection":[]}
+            or result["op"]!="Aggregate" or (result.get("aggregate") or {}).get("arity")!=1
+            or not pos or not clean(b,k)):
+        return False
+    arg=only(b.peers([k,pos],"Move"))
+    source=only(b.peers([k,pos-1],"Move"))
+    if arg is None or source is None:
+        return False
+    temp=b.events[arg]["place"]
+    part=b.events[source]
+    if (temp["projection"] or b.v[temp["local"]]["user"]
+            or part["place"]["local"]!=slot["local"] or not part["place"]["projection"]
+            or part["copy_type"] or not part["move_out"] or part["op"]!="Use"
+            or only(b.peers([k,pos-1],"Assignment",temp)) is None):
+        return False
+    site=b.site(source)
+    call=only(c for c in b.d.hir["application"] if c[4]==b.owner
+              and c[:2]==tuple(b.site(write)["span"]) and c[-2:]==(1,"call"))
+    field=only(f for f in b.d.hir["field"] if f[4]==b.owner and f[:2]==tuple(site["span"]))
+    if (not call or not field or site["macros"] or site["lowering"]
+            or site["callsite"]!=site["span"] or part["fields"]!=[field[-1]]
+            or not any(a[:2]==field[:2] and a[4:]==(b.owner,call[5],0)
+                       for a in b.d.hir["argument"])
+            or not any(u[:2]==field[6:8] and u[4:7]==(b.owner,m.binding.start,m.binding.stop)
+                       for u in b.d.hir["use"])):
+        return False
+    # Require unique normal edges in both directions. A merge at the
+    # cleanup of another exit cannot supply the condition for this one.
+    mid=only(normal(b,k))
+    if (not mid or mid[1] or not clean(b,mid[0])
+            or b.pred.get(tuple(mid))!={tuple(b.blocks[k]["end"])}
+            or normal(b,mid[0])!=[end["at"]]
+            or b.pred.get(tuple(end["at"]))!={tuple(b.blocks[mid[0]]["end"])}):
+        return False
+    drop=only(b.peers(b.blocks[mid[0]]["end"],"DropSite",slot))
+    return (drop is not None and b.events[drop]["normal"]==end["at"]
+            and b.events[drop]["drop_live"] and part["place"] in b.events[drop]["absent"])
+
+
 def events(b, m, kind, prefix=""):
     from rv3_contact import column, on_site
     from rv3_departures import routes
@@ -652,6 +712,8 @@ def events(b, m, kind, prefix=""):
             yield i
         elif kind=="ScopeEnd" and any(n==i and m.line==jump[2] and visible_exit(b,n,jump,m)
                                        for n,jump in departures(b)):
+            yield i
+        elif kind=="ScopeEnd" and returned_field(b,i,m):
             yield i
 
 

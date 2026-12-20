@@ -129,8 +129,15 @@ def clauses(b, ph, inputs, t, *, middle=None):
     if ph.method() and not indexed and len(c.block["arguments"]) == 1:
         # The displayed argument is the method of this very receiver.
         expr = f"{m.column}.{c.function}()"
-        first.append((f"{expr} can read {actor} because {name} borrows {actor} mutably only when called{why}.",
-                      f"{expr} reads {actor} before {name} borrows it mutably{why}."))
+        opening = f"{name} reserves a mutable borrow of {actor}."
+        brief = (opening, f"{expr} can still read {actor}{why}.")
+        full = (opening, f"Until the call starts, {expr} can read {actor}, but another mutable borrow is blocked{why}.")
+        cue = t.words[0][0][0] if t.words[0] else ""
+        if len((cue+" ".join(full)).split()) > 25:
+            full = (opening, f"{expr} can read {actor}.", f"Another mutable borrow is blocked{why}.")
+            if len((cue+" ".join(full)).split()) > 25:
+                full = brief
+        first.append((full, brief))
     required = [(i, first)]
     for (issue, _, _, end), c, indexed, release in inputs:
         start = [(f"{c.function} borrows {actor} immutably.",
@@ -177,14 +184,20 @@ def match(b, t, required):
             for index, (prefix,s) in enumerate(seq):
                 for k,pair in enumerate(choices):
                     text = pair[style]
+                    if isinstance(text, tuple):
+                        # The second sentence qualifies the very same reservation.
+                        # Cite the entire contiguous pair. No intervening heading.
+                        if (s == text[0] and seq[index+1:index+len(text)] == [("", q) for q in text[1:]]):
+                            yield index,k,prefix,len(text)
+                        continue
                     if prefix and text.startswith(("The ", "This ", "Immutable ", "Mutable ")):
                         text = text[0].lower() + text[1:]
                     if text == s:
-                        yield index,k,prefix
+                        yield index,k,prefix,1
         left, right = [only(positions(seq,style)) for style,seq in enumerate(t.words)]
-        if not left or not right or left[1:] != right[1:]:
+        if not left or not right or left[1:3] != right[1:3]:
             return
-        citations.append((t.target,[left[0],1],[right[0],1]))
+        citations.append((t.target,[left[0],left[3]],[right[0],right[3]]))
     return citations
 
 
@@ -333,7 +346,7 @@ def multiline(b, ph, inputs, inspect):
         return
     opening = match(b, start, need[:1])
     read = match(b, mid, need[1:3])
-    if not opening or not read or any(len(seq) != 1 for seq in start.words):
+    if not opening or not read or any(len(seq) != opening[0][s][1] for s,seq in enumerate(start.words, 1)):
         return
     if not overlay(b, mid) or any(read[0][s][0] >= read[1][s][0] for s in (1, 2)):
         if inspect:
@@ -376,7 +389,7 @@ def nested(b, inspect=False):
             result = match(b, t, required)
             if not result:
                 continue
-            ordered = all(x[s][0] < y[s][0] for x,y in zip(result, result[1:]) for s in (1,2))
+            ordered = all(sum(x[s]) <= y[s][0] for x,y in zip(result, result[1:]) for s in (1,2))
             joined = overlay(b, t)
             if inspect:
                 if not joined:
@@ -468,7 +481,7 @@ def candidate(text):
 
 
 def inspect(d):
-    if not any(candidate(m.words[0]) or "can read " in m.words[0] and "only when called" in m.words[0]
+    if not any(candidate(m.words[0]) or " reserves a mutable borrow of " in m.words[0]
                or "call needs a mutable reference" in m.words[0]
                for m in d.marks if m.role == "dot"):
         return

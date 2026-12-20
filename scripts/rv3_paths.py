@@ -444,6 +444,22 @@ def qualified_condition(b, case, expr):
     return predicate(b, case, expr)
 
 
+def equality_operator(b, info, result):
+    """An explicit == lowered to the comparison trait, distinct from a string pattern."""
+    if (info.get("call_source")!="OverloadedOperator" or len(info.get("arguments",()))!=2
+            or b.site(result)["macros"] or b.site(result)["lowering"]):
+        return False
+    left,right=info["arguments"]
+    if any(q["span"]!=q["callsite"] or q["macros"] or q["lowering"] for q in (left,right)):
+        return False
+    # Use both HIR children and both argument locations of this same
+    # typed call. No nearby source comparison suffices.
+    return sum(h[4]==b.owner and h[-1]=="binary" and list(h[:2])==b.site(result)["span"]
+               and list(h[6:8])==left["span"] and list(h[10:12])==right["span"]
+               and b.d.source[h[7]:h[10]].strip()==b"=="
+               for h in b.d.hir["operation"])==1
+
+
 def fits(b, cue, case):
     kind, val, k, to, j = case
     if kind == "variant":
@@ -512,9 +528,9 @@ def fits(b, cue, case):
     if len(ops) != 1:
         return False
     if ops[0]["op"]=="Call" and cue=="the comparison is "+str(val).lower():
-        # A string pattern tests the boolean returned by PartialEq.
-        # Only the compiler's MatchCmp, with its exact normal edge,
-        # establishes this cue. We never evaluate the pattern.
+        # For a string pattern use rustc's MatchCmp. An explicit
+        # comparison also needs the exact HIR operands of ==.
+        # Both consume the boolean returned on this normal edge.
         switch=b.blocks[k]
         users=[i for i in b.peers(switch["end"],"Move",tested)
                if b.events[i]["op"]=="SwitchInt" and b.events[i]["ordinal"]==0]
@@ -523,7 +539,8 @@ def fits(b, cue, case):
         return (j is not None and b.events[j]==ops[0]
                 and ops[0]["k"]=="CallResult" and ops[0]["type"]=="bool"
                 and ops[0]["successor"]==switch["end"]==[k,0]
-                and info.get("call_source")=="MatchCmp" and info["end"]==ops[0]["at"]
+                and (info.get("call_source")=="MatchCmp" or equality_operator(b,info,j))
+                and info["end"]==ops[0]["at"]
                 and info["callee"]==ops[0]["callee"]=="std::cmp::PartialEq::eq"
                 and b.site(j)["span"]==b.site(users[0])["span"])
     if ops[0]["op"] == "Use" and ops[0]["constant"] and type(ops[0].get("bool")) is bool:
@@ -1074,6 +1091,8 @@ def check_path(b, event, m, prefix, departure=None, *, edge=None):
                 return False
         return bool(cases)
     loops = [v for v in cases if lowered(b, v, "ForLoop")]
+    if prefix == "If the loop gets an item, ":
+        return any(v[1] == "Some" and loop_result(b, v) is not None for v in loops)
     if prefix == "On each pass, ":
         return cycle(b, bb) or any(v[1] == "Some" for v in loops)
     if prefix == "After the loop, ":

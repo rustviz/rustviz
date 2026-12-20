@@ -53,7 +53,7 @@ def method_result(b,maker,use,indices):
             b.record([*indices,use.result],[hit],"method borrows a preceding result until return")
 
 
-def iterator_loan(b,maker):
+def iterator_loan(b,maker,method="next"):
     """Name the ADT in rustc's type, even if a method returns a different name."""
     v=b.events[maker.result]
     ty=v["type"].partition("<")[0].split("::")[-1]
@@ -61,13 +61,14 @@ def iterator_loan(b,maker):
     if ty!=local["ty"].partition("<")[0].split("::")[-1]:
         return
     label="the "+ty if ty.isidentifier() else maker.target()+"’s"
-    return quote("next borrows "+label+" iterator mutably until it returns.")
+    return quote(method+" borrows "+label+" iterator mutably until it returns.")
 
 
 def iterator_receipt(b,maker,use,indices,outer,moved):
-    """The reservation for next ends before the named binding is initialized."""
+    """The iterator loan ends before the named binding is initialized."""
     from rv3_results import nested
-    pos=only(x for x in nested(b,outer) if x[:4]==(1,use.result,moved,"next"))
+    method=use.function
+    pos=only(x for x in nested(b,outer) if x[:4]==(1,use.result,moved,method))
     if (pos is None or outer.target()!=outer.function or not outer.block.get("method")
             or outer.block.get("call_source")!="Normal" or outer.written[2]!=outer.written[3]
             or b.events[outer.result]["place"]["projection"]):
@@ -84,16 +85,16 @@ def iterator_receipt(b,maker,use,indices,outer,moved):
         if (m.role!="arrow" or m.line!=m.end or not label or m.symbols[0]!=fn or m.symbols[1].split("@")[0]!=label
                 or not origin(b,outer,m) or not all(on_site(b,i,m) for i in ids)):
             continue
-        loan=iterator_loan(b,maker)
+        loan=iterator_loan(b,maker,method)
         if not loan:
             return
         hit=t.match([loan,
-                     quote(f"{label} receives {fn}’s {what}, with next’s result {verb} {fn}.")],
+                     quote(f"{label} receives {fn}’s {what}, with {method}’s result {verb} {fn}.")],
                     [loan,
-                     quote(f"{label} gets {fn}’s result ({act} next’s result to {fn}).")],
+                     quote(f"{label} gets {fn}’s result ({act} {method}’s result to {fn}).")],
                     context=qualifier(b,outer.result))
         if hit:
-            b.record(ids,[hit],"iterator borrowed by next before named receipt")
+            yield ids,hit
 
 
 def iterator_chain(b,maker,use,indices):
@@ -118,7 +119,8 @@ def iterator_chain(b,maker,use,indices):
         action,brief = "The result of next goes to ","next’s result goes to "
     else:
         return
-    iterator_receipt(b,maker,use,indices,outer,moved)
+    for ids,hit in iterator_receipt(b,maker,use,indices,outer,moved):
+        b.record(ids,[hit],"iterator borrowed by next before named receipt")
     loan=iterator_loan(b,maker)
     if not loan:
         return
@@ -235,12 +237,105 @@ def reference_argument(b,i,n,store):
                 break
 
 
-def receivers(b):
+def assertion_message(b, maker, use):
+    """The receiver is inside a student-written assertion message.
+    Follow the false edge through both calls to the same diverging
+    assertion reporter. A call on the successful path doesn't count.
+    """
+    from rv3_inventory import loc
+    from rv3_panic_paths import reporter
+    from rv3_paths import outcomes
+
+    start = b.events[maker.result]["at"][0]
+    end = b.events[use.result]["at"][0]
+    if not maker.written or not use.written or start == end:
+        return False
+    matches = []
+    for kind, value, test, leg, _ in outcomes(b, start):
+        if kind != "bool" or value or len(b.blocks[test]["targets"]) != 2:
+            continue
+        site = b.sites[loc(b.blocks[test]["end"])]
+        if site["macros"]:
+            continue
+        chain = []
+        k = leg
+        while k not in chain:
+            block = b.blocks[k]
+            if not block["real"] or block["cleanup"] or block.get("switch"):
+                break
+            chain.append(k)
+            if block.get("failure_macro") == "assert_macro":
+                span = reporter(b.raw, block)
+                if not span or start not in chain or end not in chain or chain.index(start) >= chain.index(end):
+                    break
+                a, z = span
+                lo, hi = site["span"]
+                x, y = maker.written[:2]
+                left, right = use.written[:2]
+                if (a < lo < hi <= x == left < y < right <= z
+                        and any(q[4] == b.owner and q[:2] == q[7:9] == q[11:13] == span
+                                and q[-1] == "if" for q in b.d.hir["leg"])):
+                    matches.append((test, leg, k))
+                break
+            targets = [(s, j) for s, j in block["targets"] if not b.blocks[s]["cleanup"]]
+            if len(targets) != 1 or targets[0][1] != 0:
+                break
+            k = targets[0][0]
+    return len(matches) == 1
+
+
+def written_temporary(b,maker):
+    """Identify one result when multiple unnamed values die on the
+    same line. A token-linked call produces this one. Every competing
+    slot has to be a different, independently identified value.
+    """
+    from rv3_surfaces import written_result
+    d=b.d
+    place=b.events[maker.result]["place"]
+    l=place["local"]
+    if place["projection"] or not b.scratch(l) or not maker.written or maker.site["macros"]:
+        return
+    for t in b.lines[maker.written[2]]:
+        m=t.m
+        if (m.role!="arrow" or not m.hit or m.lane or m.endpoints[0] or not m.endpoints[1]
+                or m.line!=m.end or m.symbols[0]!=maker.target()):
+            continue
+        h=m.endpoints[1]
+        choices=d.temp_options[h]
+        if (h in d.temp_bindings or len(choices)<2 or (b.body,l) not in choices
+                or not written_result(d,m,b.body,l) or d.columns[h]!=m.symbols[1]
+                or only(v for v in d.marks if v.role=="arrow" and v.endpoints[1]==h)!=m):
+            continue
+        # The competing assignment must store an already existing
+        # distinct operand. A second possible call result is unresolved.
+        def earlier(body,other):
+            if b.body!=body or not b.scratch(other):
+                return False
+            j=only(b.defs[other])
+            if j is None or b.events[j]["k"]!="Assignment" or b.events[j]["op"]!="Use":
+                return False
+            moved=only(b.peers(b.events[j]["at"],"Move"))
+            return (moved is not None and b.events[moved]["move_out"]
+                    and b.v[b.events[moved]["place"]["local"]]["arg"]
+                    and not b.events[moved]["place"]["projection"]
+                    and b.site(j)["span"][1]<=maker.site["span"][0])
+        if not all(earlier(*key) for key in choices if key!=(b.body,l)):
+            continue
+        dot=only(x for x in d.marks if x.handle==h and x.role=="dot" and x.hit)
+        if (dot and not dot.lane and dot.line==dot.end==m.line and dot.endpoints==(h,None)
+                and dot.symbols[0]==m.symbols[1]):
+            yield t
+
+
+def receivers(b, assertion_hits=None, unresolved=None):
     previous=any("’s result immutably for the call." in s for t in b.target for s in t.m.words)
     reserved={b.events[n]["place"]["local"] for n in b.kind["Reservation"]}
     for i in b.kind["CallResult"]:
         l = b.events[i]["place"]["local"]
-        if (not b.overlays[1,l] and l not in reserved and not previous) or b.v[l]["ref"]:
+        extra=[]
+        if unresolved is not None and not b.overlays[1,l] and (source:=call(b,i)):
+            extra=list(written_temporary(b,source))
+        if (not b.overlays[1,l] and l not in reserved and not previous and not extra) or b.v[l]["ref"]:
             continue
         n = sole(b,i,LEND)
         if n is None or b.definition(n)!=i:
@@ -286,10 +381,10 @@ def receivers(b):
             iterator_chain(b,maker,use,indices)
         elif previous:
             method_result(b,maker,use,indices)
-        for t in b.overlays[1,l]:
+        for t in [*b.overlays[1,l],*extra]:
             m = t.m
             if (m.role!="arrow" or m.end!=m.line or not origin(b,maker,m)
-                    or m.endpoints[1] not in b.d.temp_bindings or not on_site(b,i,m)
+                    or (m.endpoints[1] not in b.d.temp_bindings and t not in extra) or not on_site(b,i,m)
                     or not on_site(b,n,m) or not on_site(b,arg,m)):
                 continue
             for fn in result_names(b,maker):
@@ -298,9 +393,26 @@ def receivers(b):
                 brief = "[Tt]his temporary holds "+quote(fn+"’s result.")
                 explain = brief if phases else "[Tt]his temporary receives the value returned by "+quote(fn+".")
                 hit = t.match([explain,*map(quote,full)],[brief,*map(quote,short)],context=qualifier(b,i))
+                if t in extra:
+                    if hit and not phases and all(len(seq)==2 for seq in t.words):
+                        unresolved.setdefault(t.target,[]).append((b.body,indices,use.result))
+                        break
+                    continue
                 if hit:
                     b.record(indices,[hit],
                              "method borrows the temporary until return",via=[use.result])
+                    break
+                if assertion_hits is None or phases or not b.d.on_branch(m):
+                    continue
+                # This check is only for the truth screen. It establishes
+                # neither additional operation links nor a loan duration
+                # beyond the return edge proved above.
+                def message(_, seq, start, width):
+                    return (start == 0 and len(seq) == width == 2
+                            and seq[0][0] == "If this assert! fails, " and not seq[1][0])
+                if (t.match([explain,*map(quote,full)],[brief,*map(quote,short)],context=message)
+                        and assertion_message(b, maker, use)):
+                    assertion_hits.setdefault(t.target, []).append((b.body, i, n, end, use.result))
                     break
 
 
@@ -317,9 +429,15 @@ def inspect(d):
     if not claims:
         return
     targets = list(pointer_targets(d))
+    checked = {}
+    assertion_hits = {}
+    unresolved = {}
     for raw in d.bodies.values():
         b = Body(d,raw,targets)
-        receivers(b)
+        receivers(b, assertion_hits, unresolved)
+        from rv3_receiver_reads import iterator_results
+        for i, evidence in iterator_results(b):
+            checked.setdefault(i, []).append((b.body, evidence))
         # Unnamed input loans can be on a drop mark or the call's
         # result, not just a receipt arrow. Rerun the independent
         # issuer, return edge and final placement checks on this SVG.
@@ -331,6 +449,15 @@ def inspect(d):
                     d.stats["verified temporary receivers"]+=1
                     claims.remove(i)
     for i in sorted(claims):
+        if only(unresolved.get(i, ())):
+            d.stats["verified token-linked temporary receiver"] += 1
+            continue
+        if only(assertion_hits.get(i, ())):
+            d.stats["verified assertion message receiver"] += 1
+            continue
+        if only(checked.get(i, ())):
+            d.stats["verified iterator receiver and result"] += 1
+            continue
         m=d.marks[i]
         d.stats["!receiver"]+=1
         d.issues.append(dict(file=d.name,issue="receiver",line=m.line,column=m.id,words=m.words))

@@ -482,12 +482,34 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     }
     let poll=matches!(tcx.coroutine_kind(id.expect_local()),
         Some(rustc_hir::CoroutineKind::Desugared(rustc_hir::CoroutineDesugaring::Async,_)));
+    // A parameter on the parent need not occur in the projected field.
+    // Keep the substitutions of tracked product fields for the independent
+    // reader. A concrete parent's fields already have no free parameters.
+    let mut generic_fields = BTreeMap::<Local, Vec<Value>>::new();
+    for path in moves.move_paths.iter() {
+        use ty::TypeVisitableExt;
+        let p = path.place;
+        if p.projection.is_empty()
+            || !b.local_decls[p.local].ty.has_param()
+            || !p.projection.iter().all(|step| matches!(step, ProjectionElem::Field(..)))
+        {
+            continue;
+        }
+        let t = tcx.erase_and_anonymize_regions(p.ty(b, tcx).ty);
+        generic_fields.entry(p.local).or_default().push(json!({
+            "place": slot(p), "ty": t.to_string(), "has_param": t.has_param(),
+            "needs_drop": t.needs_drop(tcx, b.typing_env(tcx))
+        }));
+    }
     let vars:Vec<_>=b.local_decls.iter_enumerated().map(|(l,d)|{
         use ty::TypeVisitableExt;
         let mut v=json!({"immutable_ref":matches!(d.ty.kind(),ty::Ref(_,_,m) if !m.is_mut()),"user":d.is_user_variable(),"arg":b.args_iter().any(|a|a==l),"ty":tcx.erase_and_anonymize_regions(d.ty).to_string(),
             "needs_drop":tcx.erase_and_anonymize_regions(d.ty).needs_drop(tcx,b.typing_env(tcx)),"source":source(tcx,d.source_info.span)});
         if v["needs_drop"] == true {
             v["has_param"] = json!(d.ty.has_param());
+            if let Some(fields) = generic_fields.remove(&l) {
+                v["generic_fields"] = Value::Array(fields);
+            }
         }
         if l.index()>1 && b.args_iter().any(|a|a==l) &&
             matches!(tcx.def_kind(id),rustc_hir::def::DefKind::Closure) &&

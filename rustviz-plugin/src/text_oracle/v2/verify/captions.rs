@@ -624,6 +624,17 @@ fn restricted_bevel(
     let Fact::Access{place:q,access:other_access,..}=&other.fact else{return None};
     match (access,other_access) {
         (Access::PartMoved{..}|Access::Partial{..},Access::PartMoved{..}|Access::Partial{..})=>(),
+        // At a join the checker can deny the whole place because one
+        // arrival moved it. Another arrival can have moved just a
+        // field. Require the same selected edge, endpoint, and exact
+        // real-path field proof on both sides of this corner.
+        (Access::Moved{possible:true},Access::Moved{possible:true})
+            if p.fact==other.fact && p.domain.witness==other.domain.witness &&
+                matches!(&p.domain.witness,MarkWitness::DrawnSpan{from:Cut::OnEdge(_,end),to,..}
+                    if to.as_slice()==[Cut::Before(*end)]) &&
+                p.execution.real_partial.as_ref().is_some_and(|field|
+                    field.id!=place.id && place.id.contains(&field.id) &&
+                    other.execution.real_partial.as_ref()==Some(field))=>(),
         // For a Box whose contents moved, or a value retained on
         // the other arm, require identical MIR observations as well
         // as identical endpoints, facts and rendered sentences.
@@ -701,7 +712,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
     let mut taken=Vec::new();
     for (i,p) in proofs.iter().enumerate().skip(first){
         placed.insert(p.node);
-        if matches!(p.fact(),Fact::Caption{..}) || (!book_scope::component_parent(p) &&
+        if matches!(p.fact(),Fact::Caption{..}) || (!book_scope::component_parent(p) && !scope_exit::component_parent(p) &&
             !matches!(p.execution.phrase,None|Some(templates::Phrase::Input(_)|templates::Phrase::Coerced{..})) &&
             !matches!(p.fact,Fact::Activate{..}|Fact::End{..})) || p.capture().is_some(){continue}
         if matches!(p.fact,Fact::PartTaken{..}){taken.push(i)}
@@ -852,7 +863,7 @@ pub(in super::super) fn related(nodes:&[Node<'_, '_>],columns:&marks::Columns,pr
             };
             // The parent sentence is one part of a joined explanation.
             // Only a separately proved child caption can stand alone.
-            if (off_row || book_scope::component_parent(p)) && field_end.is_none() {
+            if (off_row || book_scope::component_parent(p) || scope_exit::component_parent(p)) && field_end.is_none() {
                 continue;
             }
             let terminal = field_end.and_then(|(child, _, _)| {

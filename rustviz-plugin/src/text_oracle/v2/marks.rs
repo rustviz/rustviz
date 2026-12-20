@@ -2,6 +2,7 @@
 //! Layout consumes sealed facts. Each added mark has a compiler body,
 //! occurrence, subject and role before geometry is assigned. Only the
 //! layout step sees the conversion to expanded panel coordinates.
+mod guard;
 use super::replay::escape;
 use super::*;
 use std::fmt::Write;
@@ -231,7 +232,10 @@ impl<'a> Extra<'a> {
                 }
             }
         }
-        for p in proofs.iter_mut() {
+        let guard_dots: BTreeMap<_,_> = proofs.iter().enumerate().filter_map(|(i,p)|
+            guard::target(tcx, &self, &nodes, proofs, p).map(|target|(i,target))).collect();
+        let mut pending_guards=Vec::new();
+        for (position,p) in proofs.iter_mut().enumerate() {
             // A fallible initializer may write the return place
             // and end the slot on the ? row. Reuse a single existing
             // dot of this binding there. Never create a mark for
@@ -520,6 +524,14 @@ impl<'a> Extra<'a> {
                 p.placed(i);
                 continue;
             }
+            if let (Some(target), Some(h))=(guard_dots.get(&position),column) {
+                if column_body==body && h.parse().ok()==Some(target.hash)
+                    && dots.get(&(body,h,line)).is_some_and(|v|v.contains(&target.dot))
+                {
+                    pending_guards.push((position,target,(column_body,x,cy)));
+                    continue;
+                }
+            }
             let index=*assigned.entry((column_body,x.clone(),cy)).or_insert_with(||{
                 let id=format!("{label}@L{line}:dot:{event}#occ-{body}-{next}");
                 writeln!(new,r#"<circle cx="{x}" cy="{cy}" r="5"{hash} class="tooltip-trigger" fill="var(--rv-code)" data-tooltip-text="" data-rv-id="{id}" data-rv-kind="dot" data-rv-event="{event}" data-rv-var="{label}" data-rv-line="{line}" data-underline="none"/>"#).unwrap();
@@ -527,6 +539,22 @@ impl<'a> Extra<'a> {
                 next-1
             });
             p.placed(index);
+        }
+        // Keep any shared auxiliary dot intact. A restriction alone
+        // at the wrong arm goes before the release and transfer, using
+        // only those three positions in the original proof order.
+        for (i,target,key) in pending_guards {
+            if let Some(&dot)=assigned.get(&key) {
+                proofs[i].placed(dot);
+            } else {
+                proofs[i].placed(target.dot);
+                if i>target.take {
+                    proofs.swap(i,target.take);
+                }
+                if i>target.end {
+                    proofs.swap(i.min(target.take),target.end);
+                }
+            }
         }
         // A failed test can end the loan on the next arm's dot. Place
         // the restriction on the attempted pattern, before placing ends.

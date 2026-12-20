@@ -145,6 +145,46 @@ def members(b,n,w,span,fields=()):
         yield from members(b,operand,child,part[:2],(name,*fields))
 
 
+def shared_field(b, operand, writer, span):
+    """A shared borrow through a shared reference can lack a BorrowSet
+    index. For a written field, prove both Ref assignments, their unique
+    uses, and the original parameter or binding. Do not infer a loan
+    interval or give the link reader an unindexed loan.
+    """
+    part = b.events[operand]
+    if (not part["copy_type"] or part["op"] != "Aggregate"
+            or not any(h[:2] == span and h[4] == b.owner for h in b.d.hir["address"])):
+        return
+    second = issued(b, writer)
+    if second is None:
+        return
+    use = b.events[second]
+    tmp = use["place"]["local"]
+    if (not b.scratch(tmp) or use["place"]["projection"] != ["deref"]
+            or use["kind"] != "Shared" or use["loan"] is not None
+            or use["store"] != part["place"] or part["place"]["projection"]):
+        return
+    store = only(b.defs[tmp])
+    if store is None or sole(b, store) != second:
+        return
+    first = issued(b, store)
+    if first is None:
+        return
+    start = b.events[first]
+    source = start["place"]["local"]
+    if (start["place"]["projection"] != ["deref"] or start["kind"] != "Shared"
+            or start["loan"] is not None or start["region"] == use["region"]
+            or start["store"] != dict(local=tmp, projection=[])
+            or not b.root(source) or not b.v[source]["immutable_ref"]
+            or b.v[source]["ty"] != b.v[tmp]["ty"] or b.v[tmp]["ty"] != erased(part["type"])
+            or not resolved_use(b, source, list(span), False)):
+        return
+    path = [first, store, second, writer]
+    if any(tuple(b.site(i)["span"]) != span or b.site(i)["macros"] for i in path):
+        return
+    return path, [], first, "immutable"
+
+
 def source_note(b,maker,idx,path,via,actor,kind,fields):
     root=b.events[actor]["place"]
     i=path[0]
@@ -220,6 +260,8 @@ def inspect(d):
             for _,idx,n,w,span in elements(b,c):
                 for operand,writer,part,fields in members(b,n,w,span):
                     route=loan(b,writer,part)
+                    if not route and fields:
+                        route=shared_field(b,operand,writer,part)
                     if not route:
                         continue
                     path,via,actor,kind=route
