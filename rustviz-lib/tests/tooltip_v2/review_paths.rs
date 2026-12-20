@@ -1,0 +1,161 @@
+//! MIR puts several outcomes on the same source brace. Keep the
+//! choice of edge visible on both styles of the actual pointer target.
+use super::*;
+
+pub(super) fn inspect(name: &str, source: &str, check: impl FnOnce(&Document<'_>)) {
+    let dir = tempfile::tempdir().unwrap();
+    let (svg, audit) = render_source(dir.path(), name, source, true);
+    let doc = Document::parse(&svg).unwrap();
+    let records = audit["records"].as_array().unwrap();
+    assert_eq!(replay::audit(&doc, &svg, records, records), Ok(()));
+    check(&doc);
+}
+
+pub(super) fn at<'a, 's>(doc: &'a Document<'s>, mark: &str) -> roxmltree::Node<'a, 's> {
+    let mut targets = doc
+        .descendants()
+        .filter(|n| n.attribute("data-rv-id") == Some(mark));
+    let node = targets.next().unwrap_or_else(|| panic!("missing {mark}"));
+    assert!(targets.next().is_none(), "ambiguous {mark}");
+    node
+}
+
+#[test]
+fn sibling_call_returns_before_the_join() {
+    // Nested labelled break, ordinary match result and this call all
+    // reach the same block. &s in the tail after String::new() succeeds.
+    // &s after the let fails E0382. Check the bevel-adjacent segment too.
+    inspect("nested", NESTED, |doc| {
+        for suffix in ["", "#2", "/side1", "/side2", "#2/side1", "#2/side2"] {
+            let mark = format!("s@L12-13:branch_line:full_privilege{suffix}");
+            let stroke = at(doc, &mark);
+            assert_eq!(stroke.attribute("data-rv-leg"), Some("9.1"));
+            assert_eq!(stroke.attribute("data-rv-state"), Some("full_privilege"));
+            for attr in [replay::TEXT, replay::BRIEF] {
+                let words = stroke.attribute(attr).unwrap();
+                assert!(
+                    words.starts_with("In the else branch, s still owns its String"),
+                    "{words}"
+                );
+                assert!(!words.contains("moved"), "{words}");
+            }
+        }
+        let common = at(doc, "s@L13-15:line:full_privilege_uninit");
+        assert!(common
+            .attribute(replay::TEXT)
+            .unwrap()
+            .contains("s may have been moved"));
+        assert!(common
+            .attribute(replay::BRIEF)
+            .unwrap()
+            .contains("s may have moved"));
+    });
+}
+
+fn check_exits(doc: &Document<'_>, binding: &str, moved: usize, brace: usize) {
+    let dot = at(
+        doc,
+        &format!("{binding}@L{brace}:dot:owner_go_out_of_scope"),
+    );
+    let transfer = at(doc, &format!("{binding}@L{moved}:dot:move"));
+    for (attr, consequence, after) in [
+        (
+            replay::TEXT,
+            "Its resource is dropped.",
+            "goes out of scope.",
+        ),
+        (replay::BRIEF, "Resource dropped.", "leaves scope."),
+    ] {
+        let failed = format!("If the condition fails after binding {binding}, {binding} goes out of scope. {consequence}");
+        let success = format!("After the move on L{moved}, {binding} {after}");
+        assert_eq!(dot.attribute(attr).unwrap(), format!("{failed} {success}"));
+        let moved_words = transfer.attribute(attr).unwrap();
+        assert!(
+            moved_words.starts_with("When ") && moved_words.contains(binding),
+            "{moved_words}"
+        );
+    }
+}
+
+#[test]
+fn condition_failed_before_drop_call() {
+    // Some then either false edge drops _6. Once L3 has moved _6
+    // into the argument, &x gives E0382 and no scope drop can run.
+    inspect("dropchain", DROPCHAIN, |doc| check_exits(doc, "x", 3, 4));
+}
+
+#[test]
+fn condition_failed_after_one_or_two_bindings() {
+    // _4 reaches its destructor through three failed tests. _8
+    // reaches its destructor only on the final false comparison.
+    // Moving both into the tuple makes &x fail with E0382.
+    inspect("chain", CHAIN, |doc| {
+        check_exits(doc, "x", 6, 7);
+        check_exits(doc, "y", 6, 7);
+    });
+}
+
+#[test]
+fn loop_condition_failed_or_body_moved() {
+    // A failed guard drops _8. L3 instead moves _8 to _13 on
+    // the body edge. &s after push gives E0382. Keep break distinct.
+    inspect("guardwhile", GUARDWHILE, |doc| {
+        check_exits(doc, "s", 3, 6);
+        let stop = at(doc, "s@L4:dot:exit_path_scope_end");
+        for attr in [replay::TEXT, replay::BRIEF] {
+            let words = stop.attribute(attr).unwrap();
+            assert!(
+                words.starts_with("In the if x.len() &gt; 1 branch, "),
+                "{words}"
+            );
+            assert!(!words.contains("dropped"), "{words}");
+        }
+    });
+}
+
+const NESTED: &str = r#"fn f(c: bool, k: u8, s: String) {
+    let result = if c {
+        match k {
+            0 => 'pick: {
+                if s.is_empty() { break 'pick s; }
+                s.clone()
+            },
+            1 => return,
+            _ => s,
+        }
+    } else {
+        String::new()
+    };
+    drop(result);
+}
+"#;
+
+const CHAIN: &str = r#"fn f(a: Option<String>, b: Option<String>) {
+    if let Some(x) = a
+        && !x.is_empty()
+        && let Some(y) = b
+        && x != y {
+        drop((x,y));
+    } else {
+        let k = 0;
+    }
+}
+"#;
+
+const GUARDWHILE: &str = r#"fn f(mut v: Vec<String>, c: bool) {
+    while let Some(s) = v.pop() && c && s.len() > 0 {
+        let x = s;
+        if x.len() > 1 { break; }
+        v.push(x);
+    }
+    v.clear();
+}
+"#;
+
+const DROPCHAIN: &str = r#"fn f(a: Option<String>, c: bool, k: bool) {
+    if let Some(x) = a && c && k {
+        drop(x);
+    }
+    let y = 0;
+}
+"#;

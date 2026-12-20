@@ -803,11 +803,11 @@ fn build_lane_spans(
                 else if joined { Arrival::Join }
                 else if !continues && ctx.carried.get(&leg).is_some_and(|c| c.iter().any(|c| c.row == row)) { Arrival::Carried }
                 else { Arrival::Seam };
-            spans.push(LaneSpan { from: row, to: row + 1, state, pieces: vec![(row, leg.clone(), sites.from, sites.to)], leg, arrival, jump: false, sites: SpanSites::of(sites),
+            spans.push(LaneSpan { before_latch: None, from: row, to: row + 1, state, pieces: vec![(row, leg.clone(), sites.from, sites.to)], leg, arrival, jump: false, sites: SpanSites::of(sites),
                 row_sites: sites.from.map(|s| vec![(row, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         for (from, to, state, leg, sites) in jumps.remove(&lane).unwrap_or_default().into_iter().filter(|(_, _, s, _, _)| live_value(s)) {
-            spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
+            spans.push(LaneSpan { before_latch: None, from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
                 pieces: vec![], row_sites: sites.from.map(|s| vec![(from, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         spans.sort_by_key(|sp| (sp.from, sp.to));
@@ -817,7 +817,7 @@ fn build_lane_spans(
     for (lane, list) in jumps {
         let Some(entry) = out.get_mut(&lane) else { continue };
         for (from, to, state, leg, sites) in list.into_iter().filter(|(_, _, s, _, _)| live_value(s)) {
-            entry.spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
+            entry.spans.push(LaneSpan { before_latch: None, from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
                 pieces: vec![], row_sites: sites.from.map(|s| vec![(from, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         entry.spans.sort_by_key(|sp| (sp.from, sp.to));
@@ -838,7 +838,7 @@ fn build_lane_spans(
             let Some((state, origin, end)) = held else { continue };
             let leg = arm.legs.first().cloned().unwrap_or_else(|| label.clone());
             let to = if b.why == cells::EDGE_FORK { arm.rows.map_or(b.join.unwrap_or(fork), |(first, _)| first).max(fork) } else { fork };
-            entry.spans.push(LaneSpan { from: fork, to, state, leg, arrival: Arrival::Fork, jump: false,
+            entry.spans.push(LaneSpan { before_latch: None, from: fork, to, state, leg, arrival: Arrival::Fork, jump: false,
                 sites: SpanSites { from: origin, to: end, rules: vec!["exit_stub"], ..SpanSites::default() }, pieces: vec![], row_sites: Vec::new(), cells: Vec::new() });
             entry.spans.sort_by_key(|sp| (sp.from, sp.to));
         }

@@ -14,6 +14,9 @@ mod surface;
 mod witness;
 include!("../../../rustviz-plugin/src/text_oracle/claims.rs");
 
+// This harness compiles the same path proof without rustc_private.
+type VisitSet<T> = std::collections::HashSet<T>;
+
 #[derive(Default)]
 pub struct Run {
     counts: BTreeMap<String, Counts>,

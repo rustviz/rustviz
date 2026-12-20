@@ -302,6 +302,26 @@ pub(super) fn delivered(
     if let Fact::Handoff { delivery } = p.fact() {
         return check_delivery(t, p, delivery);
     }
+    // A static initialized directly by a call already has the
+    // complete receipt. Reconstruct the exact handoff, including the
+    // normal edge, so a second sentence need not repeat the first.
+    if let Fact::StaticInit { dest, value:InitialContents::Produced{callee}, .. } = p.fact() {
+        let &[Cut::OnEdge(producer,normal)] = p.context() else { return false };
+        if p.route() != [producer] || dest.id != PlaceId::local(RETURN_PLACE)
+            || p.domain().witness != MarkWitness::Point(Cut::AfterNormal(producer))
+            || !dest.components.is_empty() || t.alternative || t.staged || t.source_side {
+            return false;
+        }
+        return check_delivery(t, p, &Delivery {
+            origin: ItemOrigin::Call{callee:callee.clone(),slot:dest.id.clone(),producer,normal},
+            mode: Pass::ByValue,
+            destination: Recipient::Binding{root:dest.id.clone(),dest:dest.clone()},
+            read:producer, receipt:true, source_side:false,
+            components:vec![], definitions:vec![], selection:vec![],
+            selector:None, reborrow:None, parcel:None, binding_read:None,
+            operand:None, input:None, or_pattern:None, same_arm:false, extracted:false,
+        });
+    }
     // A direct, selected move or copy is already stated on its
     // arrow. Reconstruct the same certificate from that fact instead
     // of adding a second source mark. It cannot cover a receipt.
@@ -1109,6 +1129,7 @@ pub(super) fn required(
                 .push((i, j, w));
         }
     }
+    let mut hidden = BTreeSet::new();
     for c in rows {
         match c["rule"].as_str() {
             Some("CENSUS.TRANSFER" | "CENSUS.RESULT") => {}
@@ -1200,8 +1221,16 @@ pub(super) fn required(
         }
         let member = id.map(|(_, j)| j);
         let id = id.map(|(i, _)| i);
+        let c6 = classes.c6(c);
+        // Audit hidden cleanup with the same occurrence check as a
+        // printed effect. A separate namespace prevents it from
+        // satisfying a normal-path obligation.
+        let internal = c6.as_ref().and_then(|_| log.cleanup.iter().find_map(|(n,p)| {
+            (!hidden.contains(n) && matches_effect(checked,p,&p.domain().witness,&issues)).then_some(*n)
+        }));
+        if let Some(n) = internal { hidden.insert(n); }
         out.push(json!({"resolved_site":classes.origin(c).map(|(body,at)|(body,at.block.as_u32(),at.statement_index)),
-            "restored_read":recovery,"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":role,"effect":c["effect"],"c1":classes.c1(c),"c5":classes.c5(c),"c6":classes.c6(c),"c8":classes.c8(c,&issues),
+            "restored_read":recovery,"result_arrow":arrow,"member":member,"rule":c["rule"],"stmt":c["stmt"],"role":role,"effect":c["effect"],"c1":classes.c1(c),"c5":classes.c5(c),"c6":c6,"internal_cleanup":internal,"c8":classes.c8(c,&issues),
             "source_only":id.is_some_and(|i|matches!(log.printed[i].fact(),Fact::Move{to:Destination::Unspecified,..}|Fact::Copy{to:Destination::Unspecified,..})),
             "roles":c["roles"],"disposition":c["disposition"],"proof":id}));
     }

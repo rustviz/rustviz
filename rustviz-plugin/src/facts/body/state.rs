@@ -1499,7 +1499,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
                         st.caller_reborrow.insert(*local);
                     }
                 }
-                for (o, untracked) in [(pol.as_ref(), false), (spol.as_ref(), true)] {
+                for (o, untracked) in [(pol.as_deref(), false), (spol.as_ref(), true)] {
                     let Some(o) = o else { continue };
                     // (Each run's own loans: the untracked run's
                     // placeholders share ids with tracked ones.)
