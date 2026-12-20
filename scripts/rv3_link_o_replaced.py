@@ -16,7 +16,7 @@ from rv3_overwrites import same_place
 from rv3_paths import written_row
 from rv3_receipts import article
 from rv3_transfers import type_label
-from rv3_writes import written
+from rv3_writes import field_in_test, written
 
 
 def writer(b, i):
@@ -181,6 +181,8 @@ def run(b):
                     or not on_site(b, i, m) or not on_site(b, a, m) or not (name := subject(b, a, m))):
                 continue
             if kept:
+                if field_in_test(b, i, written(b, a)):
+                    continue
                 old = quote("Rust drops the old value in " + name + " before replacing it.")
                 replace = quote("This assignment writes a new value to " + name + ".")
                 hit = t.match([old, replace], ["[Oo]ld value in " + quote(name + " dropped."),
@@ -188,7 +190,7 @@ def run(b):
             else:
                 hit = erased_receipt(b, i, a, t, name)
             path = agreement(t, hit)
-            if path in (None, "On this path, "):
+            if path in (None, "On this path, ") or kept and m.lane and not path:
                 continue
             x, y = b.site(i)["span"]
             if not path and any(owner == b.owner and leg[0] <= x < y <= leg[1]

@@ -53,6 +53,14 @@ def loop(b, i):
     if (not expr or not src or src.site["span"] != c.site["span"]
             or not expr[0] < src.written[0] < src.written[1] < expr[1]):
         return
+    via = iterator_use(b, c)
+    if via:
+        return src, c.args[1], via
+
+
+def iterator_use(b, c, *, local_type=erased):
+    """Trace a proven implicit IntoIterator result to this loop's next receiver."""
+    i = c.result
     sent = sole(b, i)
     if sent is None or not noncopy(b.events[sent]) or b.events[sent]["type"] != b.events[i]["type"]:
         return
@@ -62,7 +70,8 @@ def loop(b, i):
     dest = b.events[w]["place"]
     l = dest["local"]
     if (dest["projection"] or only(b.defs[l]) != w or b.v[l]["source"]["callsite"] != c.site["callsite"]
-            or not erased(b.events[w]["type"]) == erased(b.events[i]["type"]) == b.v[l]["ty"]):
+            or erased(b.events[w]["type"]) != erased(b.events[i]["type"])
+            or local_type(b.events[w]["type"]) != b.v[l]["ty"]):
         return
     nxt = only(k for k in b.kind["CallResult"] if b.blocks[b.events[k]["at"][0]].get("lang") == "IteratorNext"
                and b.site(k)["callsite"] == c.site["callsite"])
@@ -84,7 +93,7 @@ def loop(b, i):
     via = [i, sent, w, borrow, ref, res, receiver, arg, nxt]
     if all(b.site(n)["callsite"] == c.site["callsite"] and b.site(n)["lowering"] == c.site["lowering"]
            and not b.site(n)["macros"] for n in via):
-        return src, c.args[1], via
+        return via
 
 
 def attached(b, c, t):

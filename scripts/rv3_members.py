@@ -508,7 +508,7 @@ def staged_writes(b):
     """Follow the previous definition across the success of any
     replacement drop. The handoff never credits that drop itself.
     """
-    from rv3_writes import written
+    from rv3_writes import field_in_test, written
     for i in b.kind["Assignment"]:
         event = b.events[i]
         l = event["place"]["local"]
@@ -527,6 +527,7 @@ def staged_writes(b):
             continue
         edit = written(b,i)
         if (not edit or edit[-1]!="assign" or b.site(j)["span"]!=list(edit[10:12])
+                or field_in_test(b, i, edit)
                 or any(k!=i and b.events[k]["place"]==event["place"] and
                        written(b,k)==edit for k in b.defs[l])):
             continue

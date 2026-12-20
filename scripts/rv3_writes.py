@@ -13,6 +13,20 @@ def written(b,i):
                 and (a,z) in (op[:2],op[6:8]))
 
 
+def field_in_test(b, i, edit):
+    """A projected write in a let-chain test needs a dedicated lane proof.
+
+    Its right-hand block precedes the then body. In a lowered while the
+    synthetic else can contain the entire test. Neither that span nor a
+    missing lane proves the field update.
+    """
+    p = b.events[i]["place"]
+    if (edit and edit[-1] == "assign" and len(p["projection"]) > 1
+            and p["projection"][0] == "deref" and b.v[p["local"]]["ref"]):
+        from rv3_link_let_moves import chain
+        return chain(b, i, edit, "When Rust matches Some, ")
+
+
 def checked(b,i):
     """Recover the actual result moved out of a built-in checked operation.
 
@@ -163,6 +177,8 @@ def through(b,i,edit):
     if ref is not None:
         if (p["projection"][:1]!=["deref"] or b.v[l]["immutable_ref"]
                 or not b.v[l]["ref"] or b.events[ref]["successor"]!=e["successor"]):
+            return
+        if field_in_test(b, i, edit):
             return
     elif not p["projection"] or "deref" in p["projection"]:
         return

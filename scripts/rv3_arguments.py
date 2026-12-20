@@ -164,7 +164,9 @@ def forwarded(b,i,stage,n):
             from rv3_link_for_operands import for_operand
             for_operand(b, c, i, stage, n)
         if other=="loop" and read["k"]=="Copy" and read["copy_type"]:
-            from rv3_link_loop_copies import copied_reference
+            from rv3_link_loop_copies import copied_reference, loop_delivery
+            if loop_delivery(b, c, i, stage, n):
+                return
             receipt = copied_reference(b, c, i, stage, n)
             if receipt:
                 # Only the source Copy is spoken. A later argument is
