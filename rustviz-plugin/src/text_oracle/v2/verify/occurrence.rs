@@ -85,6 +85,11 @@ impl Spoken {
                 } => {
                     self.reads.insert((source.id.clone(), at, *operand));
                 }
+                Fact::PartTaken { temporary:true, part, .. } => {
+                    // This proof requires a single Move operand of a
+                    // Use assignment. Preserve a different occurrence.
+                    self.reads.insert((part.id.clone(), at, 0));
+                }
                 _ => (),
             }
         }
@@ -892,6 +897,16 @@ impl<'tcx> Compiler<'_, 'tcx> {
                     });
                 }
                 Question::Change(p, None, Some(slot)) if to.is_none() => {
+                    // Each alternative can have its own hole in the
+                    // very same temporary. Prove each one at its own
+                    // effect, never at the neighbouring arm's cut.
+                    if matches!(slot,SourceSlot::Place(root) if root==p) &&
+                        s.token.starts_with("Move@") {
+                        if let Some((fact,proof))=state.taken_part(self,p,p,at) {
+                            add(fact,2,1,proof);
+                            continue;
+                        }
+                    }
                     if let Some((f, index)) = self.outgoing(at, p, slot) {
                         let source = match &f {
                             Fact::Copy { source, .. } if s.token.starts_with("Copy@") => source,
@@ -1406,5 +1421,57 @@ impl<'tcx> Compiler<'_, 'tcx> {
             region: region.as_u32(),
             issue: format!("{at:?}"),
         })
+    }
+}
+
+
+impl Compiler<'_, '_> {
+    // A returned slice may keep a newer reborrow alive. Identify the
+    // older loan by its complete checked issue, never just its lender.
+    pub(super) fn byte_view_ends(&self, proofs: &mut [Proven]) {
+        let mut reads = Vec::new();
+        for p in proofs.iter() {
+            let Fact::Borrow { loan, to: Some(Destination::Call { callee, argument: 1, .. }), .. } =
+                p.fact() else { continue };
+            let [issue, call] = p.route() else { continue };
+            if callee != "as_bytes" || loan.kind != LoanKind::Shared || loan.reborrow_through.is_none()
+                || loan.issue != format!("{issue:?}") || loan.receiver.is_some()
+            {
+                continue;
+            }
+            let Some((tmp, Rvalue::Ref(_, BorrowKind::Shared, place))) = self.assignment(*issue)
+                else { continue };
+            let Some(TerminatorKind::Call { args, func, destination, .. }) = self.term(*call)
+                else { continue };
+            let [arg] = args.as_ref() else { continue };
+            if !matches!(arg.node, Operand::Move(q) | Operand::Copy(q) if q == *tmp)
+                || self.callee(*call, func).as_deref() != Some("as_bytes")
+                || PlaceId::new(self.tcx, *place) != loan.source.id
+                || !matches!(place.projection[..], [ProjectionElem::Deref])
+            {
+                continue;
+            }
+            match place.ty(self.mir, self.tcx).ty.kind() {
+                ty::Str => (),
+                ty::Adt(d, _) if self.tcx.is_lang_item(d.did(), rustc_hir::LangItem::String) => (),
+                _ => continue,
+            }
+            let ty::Ref(_, slice, mutability) = destination.ty(self.mir, self.tcx).ty.kind()
+                else { continue };
+            if !mutability.is_mut() && matches!(slice.kind(), ty::Slice(t) if *t == self.tcx.types.u8) {
+                reads.push((loan.clone(), *call));
+            }
+        }
+        if reads.is_empty() { return }
+        for p in proofs {
+            let Fact::End { loan, secondary: None, operand: None, returning: None, link: None,
+                possible: None, purpose: None, guard_end: None } = p.fact() else { continue };
+            let mut matches = reads.iter().filter_map(|(l, at)| (l == loan).then_some(*at));
+            let Some(call) = matches.next() else { continue };
+            if matches.all(|other| other == call) {
+                p.evidence.push_str(&format!(" | same reborrow issued at {} for as_bytes at {call:?}", loan.issue));
+                p.execution.byte_view = Some(call);
+            }
+        }
     }
 }

@@ -70,11 +70,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let (l,Rvalue::Ref(_,_,p))=self.assignment(*issue)? else{return None};
             if *l!=ptr || self.consumer(*issue,ptr)!=Some(*call){return None}
             let base=self.named(*p)?;
-            (format!("the indexed element of {}",base.name.trim_start_matches('*')),Some(base))
+            let label = self.indexed_deref_input(q, before, *call)
+                .unwrap_or_else(|| format!("the indexed element of {}", base.name.trim_start_matches('*')));
+            (label, Some(base))
         }else{
             q.as_local()?;
             let guard=self.guard_route(&PlaceId::local(q.local),before).map(|(_,_,g)|g.input);
-            (format!("the result of {callee}"),guard)
+            // The MIR callee remains in the certificate. Name the
+            // expression whose result is borrowed, just as on its
+            // receipt, including the verified format! and vec! builders.
+            let origin=self.result_name(*call,func)?;
+            (format!("the result of {origin}"),guard)
         };
         Some((Named{name,id:PlaceId::new(self.tcx,q),ty:self.category(q.ty(self.mir,self.tcx).ty),components:vec![]},
             DerefInput{callee,through,producer:format!("{call:?}")}))
@@ -138,14 +144,25 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
         self.propose(w, extra, state, out);
         self.constructed_inputs(w,extra,out);
+        let writes = out.len();
         self.referent_writes(w,extra,out);
+        let (earlier, replacements) = out.split_at_mut(writes);
+        let inputs: Vec<_> = replacements.iter_mut()
+            .filter_map(|write| self.element_delivery(write, earlier))
+            .collect();
+        out.extend(inputs);
+        self.indexed_writes(w,extra,out);
         self.temporary_guards(w,extra,out);
         self.direct_limits(w,extra,out);
         self.unstated_arrivals(w,extra,out);
         self.field_writes(w,extra,out);
         self.unread_references(w,extra,out);
+        self.element_ends(out);
         self.wildcard_places(w,extra,out);
         self.extra_activations(w, extra, out);
+        if w.detached.is_none() {
+            self.indexed_calls(out);
+        }
         let entry = START_BLOCK.start_location();
         for p in &w.params {
             if !p.projection.is_empty()
@@ -1040,9 +1057,17 @@ impl Compiler<'_, '_> {
             if span.is_dummy(){continue}
             let Some(node)=extra.reserve(w.base.body.def_index(),at,self.tcx.row_of(span).0,
                 "dot","last_use",holder.name.clone()) else{continue};
+            // This direct-use request can be the only one on a one-line
+            // if-let. Keep the precise defining assignment when the
+            // single-definition proof for a pattern reference succeeds.
+            let exact=if kind==ReferenceLimitKind::Current &&
+                matches!(self.definitions.get(&l).map(Vec::as_slice), Some([d])
+                    if self.payload_borrow(&holder,*d).is_some()){
+                self.last_use(at,&holder.id)
+            }else{None};
             out.push(Proven{execution:Default::default(),node,domain,context:vec![cut],route:vec![at],
                 arm,cue:arm.and_then(|(x,y)|self.cue(x,y)),evidence,
-                order:(0,1,l.index()),fact:Fact::DirectLimit{limit:kind,holder,exposed:self.exposed.contains(&l)},
+                order:(0,1,l.index()),fact:exact.unwrap_or(Fact::DirectLimit{limit:kind,holder,exposed:self.exposed.contains(&l)}),
                 both:None,expansion:None,capture:None,departure:None,last_read:None,approach:None,contrast:None});
         }
     }

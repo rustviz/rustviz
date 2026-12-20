@@ -1,0 +1,1339 @@
+//! Local path names when a prefix from function entry would be
+//! incomplete. A match arm names its own HIR region. A for-loop
+//! iteration starts at the successful next call, not at entry to
+//! this function (there can be other loops on the way).
+use super::*;
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind,
+};
+type Edge = (Location, Location);
+
+#[derive(Default)]
+struct Matches<'a> {
+    binary: Vec<&'a hir::Expr<'a>>,
+    questions: Vec<&'a hir::Expr<'a>>,
+    branches: Vec<&'a hir::Expr<'a>>,
+    conditionals: Vec<&'a hir::Expr<'a>>,
+    loops: Vec<&'a hir::Expr<'a>>,
+    tests: Vec<&'a hir::Expr<'a>>,
+    exits: Vec<&'a hir::Expr<'a>>,
+    breaks: Vec<(hir::HirId, &'a hir::Expr<'a>)>,
+}
+
+fn ends_with_jump(body: &hir::Expr<'_>) -> bool {
+    let ExprKind::Block(block, _) = body.kind else {
+        return false;
+    };
+    let tail = block.expr.or_else(|| match block.stmts.last()?.kind {
+        hir::StmtKind::Expr(e) | hir::StmtKind::Semi(e) => Some(e),
+        _ => None,
+    });
+    tail.is_some_and(|e| {
+        !e.span.from_expansion() && matches!(e.kind, ExprKind::Break(..) | ExprKind::Ret(..)
+            | ExprKind::Continue(..))
+    })
+}
+impl<'a> Visitor<'a> for Matches<'a> {
+    fn visit_expr(&mut self, e: &'a hir::Expr<'a>) {
+        if matches!(e.kind, ExprKind::Binary(..)) && !e.span.from_expansion() {
+            self.binary.push(e);
+        }
+        if matches!(e.kind, ExprKind::Match(_, _, hir::MatchSource::TryDesugar(_))) {
+            self.questions.push(e);
+        }
+        if matches!(e.kind, ExprKind::Match(_, _, hir::MatchSource::Normal))
+            && !e.span.from_expansion()
+        {
+            self.branches.push(e)
+        }
+        if matches!(e.kind, ExprKind::Loop(_, _, hir::LoopSource::Loop, _))
+            && !e.span.from_expansion()
+        {
+            self.loops.push(e)
+        }
+        if let ExprKind::If(test, then, _) = e.kind {
+            if !e.span.from_expansion() && !test.span.from_expansion() {
+                self.conditionals.push(e);
+            }
+            let test = match test.kind {
+                ExprKind::DropTemps(t) => t,
+                _ => test,
+            };
+            if ends_with_jump(then) && !e.span.from_expansion() && !test.span.from_expansion() {
+                self.exits.push(e);
+            }
+            // A built-in ! can reverse the two targets without ever
+            // writing a negated temporary. Name the actual input of
+            // SwitchInt. Its value, not the enclosing if's, is tested.
+            let test = match test.kind {
+                ExprKind::Unary(hir::UnOp::Not, arg) if !test.span.from_expansion() => arg,
+                _ => test,
+            };
+            if !test.span.from_expansion() && !e.span.from_expansion() {
+                let mut keep = |part: &'a hir::Expr<'a>| {
+                    if matches!(part.kind, ExprKind::MethodCall(..) | ExprKind::Call(..))
+                        && !part.span.from_expansion()
+                    {
+                        self.tests.push(part)
+                    }
+                };
+                match test.kind {
+                    ExprKind::Binary(op, a, b) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) => {
+                        keep(a);
+                        keep(b);
+                    }
+                    _ => keep(test),
+                }
+            }
+        }
+        if let ExprKind::Break(target, _) = e.kind {
+            if let Ok(id) = target.target_id {
+                self.breaks.push((id, e));
+            }
+        }
+        intravisit::walk_expr(self, e);
+    }
+}
+
+impl Compiler<'_, '_> {
+    // Two break expressions may share a single scope end on the
+    // same brace as the loop backedge. Retain the separate backedge
+    // proof. Use "either break" only if both writes to the result
+    // slot lead here and no other path can join this suffix.
+    pub(super) fn name_shared_breaks(&self, out: &mut [Proven]) {
+        let Some(body) = self
+            .mir
+            .source
+            .def_id()
+            .as_local()
+            .and_then(|id| self.tcx.hir_maybe_body_owned_by(id))
+        else {
+            return;
+        };
+        let mut source = None;
+        for p in out {
+            let Fact::StorageEnd {
+                place,
+                parameter: false,
+                initialized: Some(true),
+            } = &p.fact
+            else {
+                continue;
+            };
+            let MarkWitness::Point(Cut::At(end)) = p.domain.witness else {
+                continue;
+            };
+            if p.arm.is_some()
+                || p.cue.is_some()
+                || !p.execution.early_exits.is_empty()
+                || p.departure.is_some()
+                || p.capture.is_some()
+                || p.expansion.is_some()
+                || self.uses.storage.iter().all(|&(l, at)| {
+                    l != place.id.local
+                        || at == end
+                        || !self
+                            .mir
+                            .source_info(at)
+                            .span
+                            .source_equal(self.mir.source_info(end).span)
+                })
+            {
+                continue;
+            }
+            let index = source.get_or_insert_with(|| {
+                let mut index = Matches::default();
+                index.visit_body(body);
+                index
+            });
+            p.execution.break_values = self.shared_breaks(index, end);
+        }
+    }
+
+    fn shared_breaks(&self, source: &Matches<'_>, end: Location) -> Option<[Location; 2]> {
+        let span = self.mir.source_info(end).span;
+        if span.from_expansion() || self.tcx.sess.source_map().span_to_snippet(span).ok()? != "}" {
+            return None;
+        }
+        let scope = source.loops.iter().find(|e| e.span.hi() == span.hi())?;
+        let mut values = Vec::new();
+        for &(_, e) in source
+            .breaks
+            .iter()
+            .filter(|(dest, _)| *dest == scope.hir_id)
+        {
+            let ExprKind::Break(_, Some(v)) = e.kind else {
+                return None;
+            };
+            if e.span.from_expansion() || v.span.from_expansion() || v.span.is_empty() {
+                return None;
+            }
+            values.push(v.span);
+        }
+        let &[x, y] = values.as_slice() else {
+            return None;
+        };
+        let assignment = |value: rustc_span::Span| {
+            let mut sites = self.reachable.iter().copied().filter(|&q| {
+                !self.mir[q.block].is_cleanup
+                    && self.mir.source_info(q).span.source_equal(value)
+                    && self.assignment(q).is_some()
+            });
+            let q = sites.next()?;
+            (sites.next().is_none() && self.forces_test(q.block, end.block)).then_some(q)
+        };
+        let a = assignment(x)?;
+        let b = assignment(y)?;
+        let result = self.assignment(a)?.0.as_local()?;
+        if a == b || self.assignment(b)?.0.as_local() != Some(result) {
+            return None;
+        }
+        let mut todo = vec![end];
+        let mut seen = BTreeSet::new();
+        let mut found = BTreeSet::new();
+        while let Some(q) = todo.pop() {
+            if q == START_BLOCK.start_location() || !seen.insert(q) {
+                return None;
+            }
+            let mut incoming = 0;
+            for &u in self.prev.get(&q)? {
+                if !self.real_edge(u, q) || self.mir[u.block].is_cleanup {
+                    continue;
+                }
+                if !self.normal_step(u, q) {
+                    return None;
+                }
+                incoming += 1;
+                if u == a || u == b {
+                    found.insert(u);
+                } else if self.assignment(u).is_some()
+                    || !matches!(
+                        self.term(u),
+                        None | Some(TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. })
+                    )
+                {
+                    return None;
+                } else {
+                    todo.push(u)
+                }
+            }
+            if incoming == 0 {
+                return None;
+            }
+        }
+        (found.len() == 2).then_some([a, b])
+    }
+
+    // Do not infer an arm from a closing brace. On failure, rustc
+    // can locate cleanup at the end of an if-let's successful block.
+    // Compare HIR constructor identities with the MIR discriminant.
+    fn selected_pattern(&self, cue: &Cue, pat: &hir::Pat<'_>) -> bool {
+        use hir::def::{DefKind,Res};
+        use hir::{PatKind,PatExpr,PatExprKind};
+        let (path, node) = match pat.kind {
+            PatKind::Expr(PatExpr { kind: PatExprKind::Lit { lit, negated:false }, .. }) => {
+                return matches!((&lit.node,cue),
+                    (rustc_ast::LitKind::Int(value,_),Cue::Pattern{number,otherwise:false,..})
+                    if value.get().to_string()==*number)
+            }
+            PatKind::TupleStruct(ref q,..) | PatKind::Struct(ref q,..) => (q,pat.hir_id),
+            PatKind::Expr(PatExpr { kind: PatExprKind::Path(ref q),hir_id,.. }) => (q,*hir_id),
+            _ => return false,
+        };
+        let Cue::Enum { selected, .. } = cue else { return false };
+        match self.tcx.typeck(node.owner).qpath_res(path,node) {
+            Res::Def(DefKind::Ctor(..), id) => self.tcx.parent(id)==*selected,
+            Res::Def(DefKind::Variant, id) => id==*selected,
+            _ => false,
+        }
+    }
+
+    // A switch may select the sole surviving path of a match. The
+    // return value, later calls and scope ends on it can all lie
+    // outside the arm. A let-else has no written match arms at all.
+    fn in_arm(&self, p: &Proven, edge: Edge, choice: &Cue, source: &Matches<'_>) -> bool {
+        let Some(at) = self.selected_operation(p,edge) else { return false };
+        let test = self.mir.source_info(edge.0).span;
+        let site = self.mir.source_info(at).span.source_callsite();
+        if test.is_dummy() || test.is_empty() || test.from_expansion()
+            || site.is_dummy() || site.is_empty() || site.from_expansion() {
+            return false;
+        }
+        source.branches.iter().any(|e| {
+            let ExprKind::Match(value, arms, _) = e.kind else { return false };
+            e.span.contains(test) && test.contains(value.span)
+                && arms.iter().any(|arm| {
+                    (arm.pat.span.contains(site) || arm.body.span.source_callsite().contains(site))
+                        && self.selected_pattern(choice,arm.pat)
+                })
+        }) || source.conditionals.iter().any(|e| {
+            let ExprKind::If(value, yes, _) = e.kind else { return false };
+            let test_expr = match value.kind {
+                ExprKind::DropTemps(t) => t,
+                _ => value,
+            };
+            let ExprKind::Let(binding) = test_expr.kind else { return false };
+            binding.pat.span.contains(test) && (binding.pat.span.contains(site)
+                || yes.span.source_callsite().contains(site))
+                && self.selected_pattern(choice,binding.pat)
+        })
+    }
+
+    // Keep a complete existing path. Use a local label only where
+    // we previously had no conjunction that could reach back to
+    // entry. A previous failed prerequisite is never silently lost
+    // from a claim about the whole function.
+    pub(super) fn name_selected_paths(&self, out: &mut [Proven]) {
+        let mut matches = None;
+        let index = || {
+            let mut v = Matches::default();
+            if let Some(body) = self.mir.source.def_id().as_local()
+                .and_then(|b| self.tcx.hir_maybe_body_owned_by(b))
+            {
+                v.visit_body(body);
+            }
+            v
+        };
+        let joint = scope_exit::joint_ends(self.mir,out);
+        for (i,p) in out.iter_mut().enumerate() {
+            let Some(edge) = p.arm else { continue };
+            let choice = match p.cue.as_ref() {
+                Some(Cue::All(terms)) => terms.last().map(|(_,_,last)| last),
+                direct => direct,
+            };
+            if let Some(c @ (Cue::Pattern { otherwise: false, .. }
+                    | Cue::Enum { choice: Choice::Variant(_), .. })) = choice {
+                p.execution.in_arm = self.in_arm(p, edge, c, matches.get_or_insert_with(index));
+            }
+            let route = matches!(p.cue, Some(Cue::Route { .. }));
+            if p.contrast.is_some() || p.both.is_some() {
+                continue;
+            }
+            // A second bound tested after a failed bound on the
+            // same local can read as an impossible interval. Name
+            // the written exit branch. Keep both tests in the proof
+            // and never use their literal values to prune the CFG.
+            let retested = matches!(p.cue.as_ref(),Some(Cue::All(terms))
+                if matches!(terms.as_slice(), [..,(_,_,Cue::Comparison{
+                    condition:Some((a, "<" | "<=" | ">" | ">=",_)),value:false,..}),
+                    (_,_,Cue::Comparison{condition:Some((b, "<" | "<=" | ">" | ">=",_)),value:true,..})]
+                    if a.id==b.id));
+            let name_branch = retested || matches!(
+                p.cue,
+                Some(Cue::All(..) | Cue::Comparison { written: None, .. })
+            ) && matches!(
+                templates::prefix(p).as_deref(),
+                Some(
+                    "On this path, "
+                        | "When the comparison is true, "
+                        | "On each pass where the comparison is true, "
+                )
+            );
+            if p.cue.is_some() && !route && !name_branch {
+                continue;
+            }
+            let Some(at) = self.selected_operation(p, edge) else {
+                continue;
+            };
+            if !self.forces_test(edge.1.block, at.block) {
+                continue;
+            }
+            // A written exit still takes priority, but never split
+            // a common end into two evaluations of the same test.
+            // Apply this to both an old and a newly recovered chain.
+            let local=|index:&Matches<'_>, prior:Option<&Cue>| {
+                self.exit_condition(edge,index,prior).or_else(||{
+                    if joint.contains(&i) {return None}
+                    self.evaluated(edge,index,prior?)
+                })
+            };
+            let label = (p.cue.is_none())
+                .then(|| self.pass_condition(edge))
+                .flatten()
+                .or_else(|| {
+                    let arms = matches.get_or_insert_with(index);
+                    if self.mir.source_info(edge.0).span.from_expansion() {
+                        return self.question_condition(edge, arms, p.cue.as_ref());
+                    }
+                    if name_branch {
+                        return local(arms,p.cue.as_ref())
+                    }
+                    if route {
+                        return self
+                            .call_condition(edge, arms, p.cue.as_ref())
+                            .or_else(|| self.exit_condition(edge, arms, p.cue.as_ref()));
+                    }
+                    self.arm_condition(edge, at, arms)
+                        .or_else(|| self.loop_condition(edge, arms))
+                        .or_else(|| self.call_condition(edge, arms, None))
+                        .or_else(|| self.exit_condition(edge, arms, None))
+                });
+            let Some(label) = label else { continue };
+            // A successful lazy operand and a failed one can share
+            // exactly the same end. Extending just one caption would
+            // split the pair if the other conjunction is too long.
+            // Keep the stronger joint claim in that case. The final
+            // merge must still prove both occurrences on one mark.
+            if joint.contains(&i) && matches.as_ref().is_some_and(|source| {
+                let site=self.mir.source_info(edge.0).span;
+                source.binary.iter().any(|e| matches!(e.kind,
+                    ExprKind::Binary(op,a,b) if matches!(op.node,hir::BinOpKind::And|hir::BinOpKind::Or)
+                    && [a,b].iter().any(|arg|arg.span.source_equal(site) &&
+                        matches!(arg.kind,ExprKind::Call(..)|ExprKind::MethodCall(..)))))
+            }) {
+                continue;
+            }
+            let old = p.cue.replace(label);
+            // The full conjunction can exceed the length cap on a
+            // heading. Retain that proof and name the exact branch.
+            if matches!(p.cue, Some(Cue::All(..)))
+                && templates::prefix(p).as_deref() == Some("On this path, ")
+            {
+                if let Some(local) = matches
+                    .as_ref()
+                    .and_then(|index| local(index,p.cue.as_ref()))
+                {
+                    p.cue = Some(local);
+                } else {
+                    p.cue = old;
+                    continue;
+                }
+            }
+            let (a, b) = templates::render(p);
+            if [a, b].iter().any(|s| s.split_whitespace().count() > 25) {
+                p.cue = old
+            }
+        }
+    }
+
+    // Select a particular evaluation, not an expression that
+    // might have been skipped. Keep its prerequisites for replay.
+    fn evaluated(&self, edge: Edge, index:&Matches<'_>, chain:&Cue) -> Option<Cue> {
+        let Cue::All(terms) = chain else { return None };
+        let span = self.mir.source_info(edge.0).span;
+        let (text,sites) = match &terms.last()?.2 {
+            Cue::Comparison { written:Some(text), .. } => (&**text, &index.binary),
+            Cue::CallTest { written, value:false, .. } if index.exits.iter().any(|e|
+                matches!(e.kind,ExprKind::If(test,..) if test.span.source_equal(span))) =>
+                (&**written, &index.tests),
+            _ => return None,
+        };
+        if text.split_whitespace().count()>4 {return None}
+        let mut found = sites.iter().filter(|e| e.span.source_equal(span));
+        let expr = found.next()?;
+        if found.next().is_some() || self.tcx.sess.source_map().span_to_snippet(span).ok()?!=text {
+            return None
+        }
+        if matches!(expr.kind,ExprKind::Binary(..)) && !index.binary.iter().any(|e|
+            matches!(e.kind,ExprKind::Binary(op,_,r) if
+                matches!(op.node,hir::BinOpKind::And | hir::BinOpKind::Or) &&
+                r.hir_id == expr.hir_id)) {return None}
+        let line=self.distinguish(expr,sites,text)?;
+        if line.is_some() && matches!(terms.as_slice(),[..,(_,_,Cue::Boolean{..}),_]) {return None}
+        Some(Cue::Evaluated { expression:expr.hir_id.local_id.as_u32(), line, chain:Box::new(chain.clone()) })
+    }
+
+    // Printed line numbers belong to the panel, which can omit
+    // hidden lines. Two lookalikes on one row remain ambiguous.
+    fn distinguish(&self,site:&hir::Expr<'_>,sites:&[&hir::Expr<'_>],text:&str)->Option<Option<usize>>{
+        use crate::row_space::RowOf;
+        let span=site.span.source_callsite();
+        let mut line=None;
+        for other in sites {
+            if other.hir_id==site.hir_id { continue }
+            let at=other.span.source_callsite();
+            if self.tcx.sess.source_map().span_to_snippet(at).ok()?==text {
+                if self.tcx.row_of(at)==self.tcx.row_of(span) {return None}
+                line=Some(self.rows.get(&self.tcx.row_of(span).0)?.0);
+            }
+        }
+        Some(line)
+    }
+
+    // The full conjunction can be unavailable when alternative
+    // routes converge before a ?. Name a local outcome only if it
+    // *forces* this operation once execution reaches the expression.
+    // The type and the arm come from the ControlFlow discriminant.
+    fn question_condition(
+        &self,
+        edge: Edge,
+        arms: &Matches<'_>,
+        prior: Option<&Cue>,
+    ) -> Option<Cue> {
+        let Cue::Enum { source, choice, .. } = self.cue(edge.0, edge.1)? else { return None };
+        let success = match choice {
+            Choice::Continue => true,
+            Choice::Residual => false,
+            _ => return None,
+        };
+        let &[call] = self.definitions.get(&source.local)?.as_slice() else { return None };
+        let span = self.mir.source_info(call).span.source_callsite();
+        if span.is_dummy() || span.from_expansion() || !source.projection.is_empty() {
+            return None;
+        }
+        let mut sites = arms.questions.iter().filter(|e| e.span.source_callsite().source_equal(span));
+        let site = sites.next()?;
+        if sites.next().is_some() { return None }
+        let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        if text.len()>42 || !text.ends_with('?') || text.split_whitespace().count()>4
+            || !text.chars().all(|c| c.is_alphanumeric() || "_?*().:&<> ,\"".contains(c)) {
+            return None;
+        }
+        let line = self.distinguish(site,&arms.questions,&text)?;
+        Some(Cue::Question {
+            expression: site.hir_id.local_id.as_u32(),
+            call, written: text, line, success, prior: prior.cloned().map(Box::new),
+        })
+    }
+
+    // A call used directly as an if test can have a compiler
+    // temporary as its only MIR name. The source spelling is useful
+    // only if the *whole* condition is this exact invocation.
+    pub(super) fn tested_call(&self, edge: Edge) -> Option<Cue> {
+        let owner = self.mir.source.def_id().as_local()?;
+        let mut source = Matches::default();
+        source.visit_body(self.tcx.hir_maybe_body_owned_by(owner)?);
+        self.call_test(edge, &source)
+    }
+
+    fn call_test(&self, (split, leg): Edge, source: &Matches<'_>) -> Option<Cue> {
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
+            return None;
+        };
+        let local = discr.place()?.as_local()?;
+        let &[call] = self.definitions.get(&local)?.as_slice() else {
+            return None;
+        };
+        let TerminatorKind::Call {
+            destination,
+            func,
+            call_source: CallSource::Normal,
+            target: Some(target),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        let ty = &self.mir.local_decls[local];
+        let span = self.mir.source_info(call).span;
+        if ty.is_user_variable()
+            || !ty.ty.is_bool()
+            || self.exposed.contains(&local)
+            || destination.as_local() != Some(local)
+            || target.start_location() != split
+            || self.straight(call, split) != Some(1)
+            || targets.target_for_value(0) == targets.target_for_value(1)
+            || !self.real_edge(split, leg)
+            || span.is_dummy()
+            || span.from_expansion()
+            || !span.source_equal(self.mir.source_info(split).span)
+        {
+            return None;
+        }
+        let mut ifs = source.tests.iter().filter(|e| e.span.source_equal(span));
+        let test = ifs.next()?;
+        if ifs.next().is_some() {
+            return None;
+        }
+        let typeck = self.tcx.typeck(test.hir_id.owner);
+        let called = typeck.type_dependent_def_id(test.hir_id).or_else(|| {
+            let ExprKind::Call(f, _) = test.kind else {
+                return None;
+            };
+            let ty::FnDef(id, _) = typeck.expr_ty(f).kind() else {
+                return None;
+            };
+            Some(*id)
+        })?;
+        if called != func.const_fn_def()?.0 {
+            return None;
+        }
+        let written = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        let quoted = match test.kind {
+            ExprKind::MethodCall(_, _, [arg], _)
+                if written.contains('\'') && !arg.span.from_expansion() =>
+            {
+                let ExprKind::Lit(lit) = arg.kind else {
+                    return None;
+                };
+                let rustc_ast::LitKind::Char(ch) = lit.node else {
+                    return None;
+                };
+                let TerminatorKind::Call { args, .. } = self.term(call)? else {
+                    return None;
+                };
+                let [_, arg] = &args[..] else { return None };
+                let scalar = arg.node.constant()?;
+                ch.is_alphanumeric()
+                    && scalar.const_.ty() == self.tcx.types.char
+                    && scalar.const_.try_to_scalar_int()?.to_bits_unchecked()
+                        == u128::from(ch as u32)
+            }
+            _ => false,
+        };
+        // A qualified name can be part of the actual test. Allow
+        // separators only in the HIR callee path, never an argument,
+        // type annotation or expansion. Keep quoting the whole test.
+        let check = if written.contains(':') {
+            let ExprKind::Call(f, _) = test.kind else {
+                return None;
+            };
+            if !matches!(f.kind, ExprKind::Path(_)) || f.span.from_expansion() {
+                return None;
+            }
+            let path = self.tcx.sess.source_map().span_to_snippet(f.span).ok()?;
+            let tail = written.strip_prefix(&path)?;
+            if !tail.starts_with('(') || tail.contains(':') {
+                return None;
+            }
+            written.replace("::", "")
+        } else {
+            written.clone()
+        };
+        if written.len() > 45
+            || written.contains("..")
+            || !check
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._()".contains(c) || quoted && c=='\'')
+        {
+            return None;
+        }
+        Some(Cue::CallTest {
+            expression: test.hir_id.local_id.as_u32(),
+            call,
+            written,
+            value: targets.target_for_value(1) == leg.block,
+        })
+    }
+
+    fn call_condition(&self, last: Edge, source: &Matches<'_>, route: Option<&Cue>) -> Option<Cue> {
+        if source.tests.is_empty() {
+            return None;
+        }
+        let mut path = self.prerequisites(last.0)?;
+        path.push(last);
+        let mut terms = Vec::new();
+        for (from, to) in path {
+            let cue = self
+                .cue(from, to)
+                .or_else(|| self.call_test((from, to), source))?;
+            if matches!(&cue,Cue::Enum { choice:Choice::Next(v),.. } if v=="Some")
+                && terms.is_empty() && self.checked_next((from,to),true).is_some() {
+                terms.push((format!("{from:?}"),format!("{to:?}"),cue));
+                continue;
+            }
+            if !matches!(
+                cue,
+                Cue::Boolean { .. }
+                    | Cue::Comparison {
+                        written: Some(_),
+                        ..
+                    }
+                    | Cue::CallTest { .. }
+                    | Cue::Pattern {
+                        otherwise: false,
+                        ..
+                    }
+                    | Cue::Enum {
+                        choice: Choice::Variant(_),
+                        ..
+                    }
+            ) {
+                return None;
+            }
+            terms.push((format!("{from:?}"), format!("{to:?}"), cue));
+        }
+        if !terms
+            .iter()
+            .any(|(_, _, c)| matches!(c, Cue::CallTest { .. }))
+        {
+            return None;
+        }
+        if let Some(Cue::Route { choices }) = route {
+            if !choices
+                .iter()
+                .map(|(x, y)| (x, y))
+                .eq(terms.iter().map(|(x, y, _)| (x, y)))
+            {
+                return None;
+            }
+        }
+        if terms.len() == 1 {
+            return Some(terms.pop()?.2);
+        }
+        // A jump selected by just one written call has a more
+        // specific location than a general iteration condition.
+        // Keep the full chain as well as the name of the branch.
+        if matches!(terms.as_slice(), [(_,_,Cue::Enum { choice:Choice::Next(_), .. }),
+            (_,_,Cue::CallTest { .. })]) {
+            if let Some(label)=self.exit_condition(last,source,route) {
+                return Some(label);
+            }
+        }
+        Some(Cue::All(terms))
+    }
+
+    pub(super) fn check_call_test(
+        &self,
+        split: Location,
+        call: Location,
+        expression: u32,
+        written: &str,
+    ) -> Option<()> {
+        let TerminatorKind::SwitchInt { discr, .. } = self.term(split)? else {
+            return None;
+        };
+        let tested = discr.place()?;
+        let local = tested.as_local()?;
+        let TerminatorKind::Call {
+            func,
+            destination,
+            target: Some(block),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if tested != *destination
+            || block.start_location() != split
+            || self.prev.get(&split)?.as_slice() != [call]
+            || !tested.ty(self.mir, self.tcx).ty.is_bool()
+            || self.exposed.contains(&local)
+            || self.definitions.get(&local)?.as_slice() != [call]
+        {
+            return None;
+        }
+        let owner = self
+            .tcx
+            .local_def_id_to_hir_id(self.mir.source.def_id().as_local()?)
+            .owner;
+        let hir::Node::Expr(e) = self
+            .tcx
+            .hir_owner_nodes(owner)
+            .nodes
+            .get(hir::ItemLocalId::from_u32(expression))?
+            .node
+        else {
+            return None;
+        };
+        let typeck = self.tcx.typeck(e.hir_id.owner);
+        let actual = func.const_fn_def()?.0;
+        if !matches!(
+            self.term(call)?,
+            TerminatorKind::Call {
+                call_source: CallSource::Normal,
+                ..
+            }
+        ) || !matches!(e.kind, ExprKind::MethodCall(..) | ExprKind::Call(..))
+            || !(typeck.type_dependent_def_id(e.hir_id) == Some(actual)
+                || matches!(e.kind, ExprKind::Call(f, _) if matches!(typeck.expr_ty(f).kind(),ty::FnDef(id,_) if *id==actual)))
+        {
+            return None;
+        }
+        let mut parents = self.tcx.hir_parent_iter(e.hir_id);
+        let mut id = e.hir_id;
+        let (mut parent, mut node) = parents.next()?;
+        if let hir::Node::Expr(hir::Expr {
+            kind: ExprKind::Unary(hir::UnOp::Not, arg), span, ..
+        }) = node {
+            if arg.hir_id != id || span.from_expansion()
+                || typeck.type_dependent_def_id(parent).is_some()
+                || !typeck.expr_ty(arg).is_bool()
+            {
+                return None;
+            }
+            id = parent;
+            (parent, node) = parents.next()?;
+        }
+        if let hir::Node::Expr(hir::Expr { kind: ExprKind::Binary(op, left, right), span, .. }) = node {
+            // A direct operand of a short-circuit test has its own
+            // switch. Only claim the value of this invocation, and
+            // retain the earlier selected edges in the proof.
+            if span.from_expansion()
+                || !matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or)
+                || (id != left.hir_id && id != right.hir_id)
+                || !typeck.expr_ty(left).is_bool() || !typeck.expr_ty(right).is_bool()
+            {
+                return None;
+            }
+            id = parent;
+            (parent, node) = parents.next()?;
+        }
+        if matches!(node,hir::Node::Expr(p) if matches!(p.kind,ExprKind::DropTemps(_))) {
+            id = parent;
+            (parent, node) = parents.next()?;
+        }
+        let hir::Node::Expr(p) = node else {
+            return None;
+        };
+        let ExprKind::If(test, ..) = p.kind else {
+            return None;
+        };
+        if test.hir_id != id
+            || p.hir_id != parent
+            || e.span.from_expansion()
+            || p.span.from_expansion()
+            || !self.mir.source_info(call).span.source_equal(e.span)
+            || !self.mir.source_info(split).span.source_equal(e.span)
+            || self.tcx.sess.source_map().span_to_snippet(e.span).ok()? != written
+        {
+            return None;
+        }
+        Some(())
+    }
+
+    // Give a name to the *local* branch. A conjunction reaching all
+    // the way to entry might need a disjunction, or several previous
+    // iterations. The branch itself must end in a transfer of control
+    // and lead to this very occurrence. Never do this for the other
+    // side of the same test.
+    fn exit_condition(&self, edge: Edge, source: &Matches<'_>, chain: Option<&Cue>) -> Option<Cue> {
+        let span = self.mir.source_info(edge.0).span;
+        let mut candidates = source.exits.iter().filter(
+            |expr| matches!(expr.kind,ExprKind::If(test,..) if test.span.source_equal(span)),
+        );
+        let selected = candidates.next()?;
+        if candidates.next().is_some() || span.is_dummy() || span.is_empty() {
+            return None;
+        }
+        let condition = self
+            .single_cue(edge.0, edge.1)
+            .or_else(|| self.call_test(edge, source))?;
+        if !matches!(
+            condition,
+            Cue::Boolean { value: true, .. }
+                | Cue::Comparison { value: true, .. }
+                | Cue::CallTest { value: true, .. }
+        ) {
+            return None;
+        }
+        let written = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        if written.len() > 52
+            || written.split_whitespace().count() > 6
+            || written.contains("..")
+            || !written
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._: \"()&<>!=-*+".contains(c)
+                    || c=='\'' && matches!(&condition,Cue::CallTest{written:q,..} if *q==written))
+        {
+            return None;
+        }
+        Some(Cue::ExitBranch {
+            branch: selected.hir_id.local_id.as_u32(),
+            written,
+            condition: Box::new(condition),
+            chain: chain.cloned().map(Box::new),
+        })
+    }
+
+    pub(super) fn check_exit_branch(
+        &self,
+        (split, leg): Edge,
+        branch: u32,
+        written: &str,
+        operation: Location,
+    ) -> Option<()> {
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(split)? else {
+            return None;
+        };
+        let local = discr.place()?.as_local()?;
+        if !self.mir.local_decls[local].ty.is_bool()
+            || !self.real_edge(split, leg)
+            || targets.target_for_value(1).start_location() != leg
+            || targets.target_for_value(0) == leg.block
+            || !self.forces_test(leg.block, operation.block)
+        {
+            return None;
+        }
+        let owner = self
+            .tcx
+            .local_def_id_to_hir_id(self.mir.source.def_id().as_local()?)
+            .owner;
+        let hir::Node::Expr(e) = self
+            .tcx
+            .hir_owner_nodes(owner)
+            .nodes
+            .get(hir::ItemLocalId::from_u32(branch))?
+            .node
+        else {
+            return None;
+        };
+        let ExprKind::If(test, then, _) = e.kind else {
+            return None;
+        };
+        let expr = match test.kind {
+            ExprKind::DropTemps(t) => t,
+            _ => test,
+        };
+        let span = self.mir.source_info(split).span;
+        if span.is_dummy()
+            || span.from_expansion()
+            || expr.span.from_expansion()
+            || !expr.span.source_equal(span)
+            || !ends_with_jump(then)
+            || self.tcx.sess.source_map().span_to_snippet(expr.span).ok()? != written
+        {
+            return None;
+        }
+        if let ExprKind::Path(..) = expr.kind {
+            let source = if let Some(named) = self.named(Place::from(local)) {
+                named
+            } else {
+                let &[definition] = self.definitions.get(&local)?.as_slice() else {
+                    return None;
+                };
+                let (slot, Rvalue::Use(Operand::Copy(source))) = self.assignment(definition)?
+                else {
+                    return None;
+                };
+                if slot.as_local() != Some(local)
+                    || self.straight(definition, split) != Some(1)
+                    || self.exposed.contains(&local)
+                    || !self.mir.source_info(definition).span.source_equal(span)
+                {
+                    return None;
+                }
+                self.named(*source)?
+            };
+            if source.name != written {
+                return None;
+            }
+        } else {
+            let &[def] = self.definitions.get(&local)?.as_slice() else {
+                return None;
+            };
+            if self.exposed.contains(&local)
+                || self.straight(def, split) != Some(1)
+                || !self.mir.source_info(def).span.source_equal(expr.span)
+                || !matches!(
+                    expr.kind,
+                    ExprKind::Binary(..) | ExprKind::MethodCall(..) | ExprKind::Call(..)
+                )
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// A guarded or-pattern can run one written operation for
+    /// several alternatives. The real guard entry carries the HIR
+    /// pattern span even when the switch tests a lowered comparison.
+    pub(super) fn guard_alternative(&self, (test, entry): Edge, at: Location) -> Option<usize> {
+        if !self.real_edge(test, entry)
+            || !matches!(self.term(test), Some(TerminatorKind::SwitchInt { .. }))
+            || !matches!(self.term(entry), Some(TerminatorKind::FalseEdge { .. }))
+            || self.run(entry, at).is_none()
+        {
+            return None;
+        }
+        let pattern = self.mir.source_info(entry).span;
+        let op = self.mir.source_info(at).span;
+        if [pattern, op]
+            .iter()
+            .any(|s| s.is_dummy() || s.is_empty() || s.from_expansion())
+        {
+            return None;
+        }
+        let body = self
+            .tcx
+            .hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?;
+        let mut index = Matches::default();
+        index.visit_body(body);
+        let mut found = None;
+        for e in index.branches {
+            let ExprKind::Match(_, arms, hir::MatchSource::Normal) = e.kind else {
+                continue;
+            };
+            for arm in arms {
+                let Some(guard) = arm.guard else { continue };
+                let hir::PatKind::Or(parts) = arm.pat.kind else {
+                    continue;
+                };
+                if !guard.span.contains(op)
+                    || guard.span.from_expansion()
+                    || !arm.pat.span.contains(pattern)
+                    || arm.pat.span.from_expansion()
+                    || parts.len() < 2
+                    || parts.iter().any(|p| p.span.from_expansion() || p.span.is_dummy())
+                    || parts.windows(2).any(|s| s[0].span.hi() > s[1].span.lo())
+                {
+                    continue;
+                }
+                for (i, p) in parts.iter().enumerate() {
+                    if p.span.source_equal(pattern) {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(i + 1);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn arm_condition(
+        &self,
+        (test, entry): Edge,
+        operation: Location,
+        matches: &Matches<'_>,
+    ) -> Option<Cue> {
+        let split = self.mir.source_info(test).span;
+        if split.is_dummy() || split.from_expansion() || split.is_empty() {
+            return None;
+        }
+        for anchor in [entry, operation] {
+            // A nested expansion (e.g. formatting) can use a span in
+            // the macro definition. Require its entire invocation to
+            // be inside one written arm, with a real MIR entry.
+            let here = self.mir.source_info(anchor).span.source_callsite();
+            if here.is_dummy() || here.from_expansion() || here.is_empty() {
+                continue;
+            }
+            let mut chosen = None;
+            for &expr in &matches.branches {
+                let ExprKind::Match(scrutinee, arms, _) = expr.kind else {
+                    continue;
+                };
+                if !expr.span.contains(split)
+                    || !split.overlaps(scrutinee.span)
+                    || split.hi() > arms.first()?.pat.span.lo()
+                {
+                    continue;
+                }
+                for (index, a) in arms.iter().enumerate() {
+                    let body = a.body.span.source_callsite();
+                    if a.guard.is_some()
+                        || a.pat.span.from_expansion()
+                        || !expr.span.contains(body)
+                        || !(body.contains(here) || a.pat.span.contains(here))
+                    {
+                        continue;
+                    }
+                    if chosen.is_some() {
+                        return None;
+                    }
+                    let label = self.leg_name(hir::Node::Expr(expr), index)?;
+                    if !label.starts_with("the ") || !label.ends_with(" arm") {
+                        return None;
+                    }
+                    // The first operation on this leg can be inside
+                    // the arm even when the event being described is
+                    // beyond the entire match (e.g. the other arms
+                    // returned). Claim a location only for this event.
+                    let actual = self.mir.source_info(operation).span.source_callsite();
+                    let inside = !actual.is_dummy() && !actual.is_empty()
+                        && (body.contains(actual) || a.pat.span.contains(actual));
+                    chosen = Some(Cue::SourceArm {
+                        inside,
+                        label,
+                        branch: expr.hir_id.local_id.as_u32(),
+                        arm: index,
+                        anchor,
+                    });
+                }
+            }
+            if chosen.is_some() {
+                return chosen;
+            }
+        }
+        None
+    }
+
+    // A plain loop can have a conditional entry and an exit with a
+    // value. Its head, rather than a return or an outer condition, is
+    // the point from which to establish a fact about each iteration.
+    fn loop_condition(&self, edge: Edge, source: &Matches<'_>) -> Option<Cue> {
+        if source.loops.is_empty() {
+            return None;
+        }
+        let condition = self
+            .cue(edge.0, edge.1)
+            .or_else(|| self.call_test(edge, source))?;
+        if !matches!(
+            condition,
+            Cue::Comparison {
+                written: Some(_),
+                ..
+            } | Cue::Boolean { .. }
+                | Cue::CallTest { .. }
+        ) {
+            return None;
+        }
+        let site = self.mir.source_info(edge.0).span;
+        let scope = source
+            .loops
+            .iter()
+            .filter(|e| e.span.contains(site))
+            .min_by_key(|e| e.span.hi() - e.span.lo())?;
+        let dom = self.mir.basic_blocks.dominators();
+        for (bb, data) in self.mir.basic_blocks.iter_enumerated() {
+            let header = bb.start_location();
+            if !matches!(data.terminator().kind, TerminatorKind::FalseUnwind { .. })
+                || !scope.span.source_equal(data.terminator().source_info.span)
+                || !self.reachable.contains(&header)
+                || !dom.dominates(bb, edge.0.block)
+                || !self
+                    .prev
+                    .get(&header)?
+                    .iter()
+                    .any(|&p| self.real_edge(p, header) && dom.dominates(bb, p.block))
+                || !self.forces_test(bb, edge.0.block)
+            {
+                continue;
+            }
+            return Some(Cue::LoopPass {
+                header,
+                branch: scope.hir_id.local_id.as_u32(),
+                condition: Box::new(condition),
+            });
+        }
+        None
+    }
+
+    pub(super) fn check_loop_pass(
+        &self,
+        (split, leg): Edge,
+        head: Location,
+        branch: u32,
+        operation: Location,
+    ) -> Option<()> {
+        let owner = self
+            .tcx
+            .local_def_id_to_hir_id(self.mir.source.def_id().as_local()?)
+            .owner;
+        let node = self
+            .tcx
+            .hir_owner_nodes(owner)
+            .nodes
+            .get(hir::ItemLocalId::from_u32(branch))?
+            .node;
+        let hir::Node::Expr(e) = node else {
+            return None;
+        };
+        let ExprKind::Loop(block, _, hir::LoopSource::Loop, _) = e.kind else {
+            return None;
+        };
+        if head.statement_index != 0
+            || !block.span.contains(self.mir.source_info(split).span)
+            || !e
+                .span
+                .source_equal(self.mir[head.block].terminator().source_info.span)
+            || !self.setup_dominates(head, split)
+            || !self.forces_test(head.block, split.block)
+            || !self.forces_test(leg.block, operation.block)
+        {
+            return None;
+        }
+        Some(())
+    }
+
+    pub(super) fn pass_condition(&self, edge: Edge) -> Option<Cue> {
+        let last = self.cue(edge.0, edge.1)?;
+        let ((test, arrival), item, condition) = match last {
+            Cue::Enum {
+                choice: Choice::Next(v),
+                ..
+            } => (edge, v == "Some", None),
+            Cue::Comparison {
+                written: Some(_), ..
+            }
+            | Cue::Boolean { .. } => {
+                let head = self.branch(edge.0)?;
+                if !self.forces_test(head.1.block, edge.0.block) { return None }
+                match self.single_cue(head.0,head.1)? {
+                    Cue::Enum{choice: Choice::Next(v),..} if v=="Some" =>
+                        (head,true,Some(Box::new(last))),
+                    prior @ (Cue::Comparison{written:Some(_),..}|Cue::Boolean{..}) => {
+                        let start=self.branch(head.0)?;
+                        self.checked_next(start,true)?;
+                        if !self.forces_test(start.1.block,head.0.block) {return None}
+                        templates::alternative(&prior)?;
+                        templates::alternative(&last)?;
+                        let pair=self.full_cue(&[head],edge,last)?;
+                        (start,true,Some(Box::new(pair)))
+                    }
+                    _=>return None,
+                }
+            }
+            _ => return None,
+        };
+        if !self
+            .mir
+            .source_info(test)
+            .span
+            .is_desugaring(rustc_span::DesugaringKind::ForLoop)
+        {
+            return None;
+        }
+        Some(Cue::ForPass {
+            test,
+            arrival,
+            item,
+            condition,
+        })
+    }
+
+    // Replay from the indicated local header. Read the Option
+    // discriminants and next's actual destination independently of
+    // the cue classifier. Return the exact next() that fed the test.
+    pub(super) fn checked_next(&self, head: Edge, item: bool) -> Option<Location> {
+        let (test, to) = head;
+        let TerminatorKind::SwitchInt { discr, targets } = self.term(test)? else {
+            return None;
+        };
+        let &[d] = self
+            .definitions
+            .get(&discr.place()?.as_local()?)?
+            .as_slice()
+        else {
+            return None;
+        };
+        let (slot, Rvalue::Discriminant(opt)) = self.assignment(d)? else {
+            return None;
+        };
+        if *slot != discr.place()? || self.straight(d, test).is_none() {
+            return None;
+        }
+        let &[call] = self.definitions.get(&opt.as_local()?)?.as_slice() else {
+            return None;
+        };
+        let TerminatorKind::Call {
+            func, destination, ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if destination != opt
+            || !self
+                .tcx
+                .is_lang_item(func.const_fn_def()?.0, hir::LangItem::IteratorNext)
+            || !self
+                .mir
+                .source_info(call)
+                .span
+                .is_desugaring(rustc_span::DesugaringKind::ForLoop)
+            || self.straight(call, d).is_none()
+        {
+            return None;
+        }
+        let ty::Adt(adt, _) = opt.ty(self.mir, self.tcx).ty.kind() else {
+            return None;
+        };
+        if !self.tcx.is_lang_item(adt.did(), hir::LangItem::Option) {
+            return None;
+        }
+        let mut seen = false;
+        for (id, v) in adt.discriminants(self.tcx) {
+            let selected = targets.target_for_value(v.val).start_location() == to;
+            let some = self
+                .tcx
+                .is_lang_item(adt.variant(id).def_id, hir::LangItem::OptionSome);
+            if selected != (some == item) {
+                return None;
+            }
+            seen |= selected;
+        }
+        (seen && self.real_edge(test, to)).then_some(call)
+    }
+
+    // No forced path may have a second decision which can bypass
+    // the stated comparison or the operation.
+    pub(super) fn check_pass(
+        &self,
+        last: Edge,
+        operation: Location,
+        head: Edge,
+        item: bool,
+        condition: Option<&Cue>,
+    ) -> Option<()> {
+        self.checked_next(head, item)?;
+        let (_, to) = head;
+        if !self.forces_test(last.1.block, operation.block) {
+            return None;
+        }
+        if let Some(c) = condition {
+            if !item
+                || head == last
+                || !self.forces_test(to.block, last.0.block)
+                || !matches!(
+                    c,
+                    Cue::Comparison {
+                        written: Some(_),
+                        ..
+                    } | Cue::Boolean { .. }
+                )
+            {
+                return None;
+            }
+        } else if head != last {
+            return None;
+        }
+        Some(())
+    }
+
+    pub(super) fn check_source_arm(
+        &self,
+        (test, entry): Edge,
+        op: Location,
+        anchor: Location,
+        (branch, index): (u32, usize),
+        inside: bool,
+        label: &str,
+    ) -> Option<()> {
+        let owner = self
+            .tcx
+            .local_def_id_to_hir_id(self.mir.source.def_id().as_local()?)
+            .owner;
+        let node = self
+            .tcx
+            .hir_owner_nodes(owner)
+            .nodes
+            .get(hir::ItemLocalId::from_u32(branch))?
+            .node;
+        let hir::Node::Expr(expr) = node else {
+            return None;
+        };
+        let ExprKind::Match(scrutinee, arms, hir::MatchSource::Normal) = expr.kind else {
+            return None;
+        };
+        let a = arms.get(index)?;
+        let split = self.mir.source_info(test).span;
+        let here = self.mir.source_info(anchor).span.source_callsite();
+        let body = a.body.span.source_callsite();
+        let event = self.mir.source_info(op).span.source_callsite();
+        let local = !event.is_dummy() && event.lo() < event.hi() &&
+            [a.pat.span,body].iter().any(|s|s.lo()<=event.lo() && event.hi()<=s.hi());
+        if !matches!(self.term(test), Some(TerminatorKind::SwitchInt { .. }))
+            || inside != local
+            || !self.real_edge(test, entry)
+            || !self.forces_test(entry.block, op.block)
+            || (anchor != entry && anchor != op)
+            || a.guard.is_some()
+            || split.is_dummy()
+            || split.from_expansion()
+            || !expr.span.contains(split)
+            || !split.overlaps(scrutinee.span)
+            || here.is_dummy()
+            || here.is_empty()
+            || here.from_expansion()
+            || a.pat.span.from_expansion()
+            || !expr.span.contains(body)
+            || !(body.contains(here) || a.pat.span.contains(here))
+            || arms.iter().enumerate().any(|(i, other)| i != index && (
+                other.pat.span.contains(here) || other.body.span.source_callsite().contains(here)))
+        {
+            return None;
+        }
+        let text = self
+            .tcx
+            .sess
+            .source_map()
+            .span_to_snippet(a.pat.span)
+            .ok()?;
+        (label == format!("the {text} arm")).then_some(())
+    }
+}

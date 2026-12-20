@@ -155,6 +155,12 @@ pub fn annotate_body<'tcx>(
         dead_code,
         bindings,
     };
+    let owner = hir_body.value.hir_id.owner.def_id;
+    if let Some(ident) = crate::facts::declared_static(tcx, owner) {
+        if let Some((hash, name)) = cols.by_static.get(&owner.to_def_id()) {
+            annotator.annotate_src(name.clone(), ident.span, false, *hash);
+        }
+    }
     for param in hir_body.params {
         annotator.annotate_pat(param.pat);
     }

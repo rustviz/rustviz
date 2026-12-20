@@ -822,6 +822,25 @@ const HOLDS_REF: &[&str] = &["You can read the shared reference in ", "You can r
 const PARTLY_MOVED: &[&str] = &["is uninitialized, so you can’t use ", "may have been moved out. You can’t use ", "but it still owns its allocation", "is partially moved", "can't be used as a whole", "part of it may have been moved out", "a path that never runs, on which part of it has no value"];
 /// A moved column's last dot saying every field was moved out (bk1 W6).
 const ALL_FIELDS_MOVED: &[&str] = &["nor any of its fields can be used", "nothing is left in"];
+/// Recognize the approved wording for a complete, unqualified
+/// two-field summary. Require the queried root at both positions and
+/// in the conclusion. A statement about just one move is insufficient.
+fn both_fields_moved(var: &str, tip: &str) -> bool {
+    let Some(body) = tip
+        .strip_prefix(&format!("Both fields moved out: {var}.0 to "))
+        .and_then(|s| s.strip_suffix(&format!(". You can’t use {var} or either field after this.")))
+    else {
+        return false;
+    };
+    let Some((left, right)) = body.split_once(&format!(", {var}.1 to ")) else {
+        return false;
+    };
+    let named = |s: &str| {
+        s != "_" && s != var && !s.contains('.') && place_name(s).as_deref() == Some(s)
+    };
+    left != right && named(left) && named(right)
+}
+
 const MAYBE_MOVED: &[&str] = &["moved in at least one branch", "may have been moved", "moved out in at least one branch"];
 const IMAGINARY_MOVE: &str = "considers a path that never runs";
 
@@ -1596,6 +1615,40 @@ fn unprobeable_program(src: &str) -> Option<&'static str> {
     None
 }
 
+enum PairVerdict {
+    BothMoved,
+    Readable(String),
+    Unknown,
+}
+
+/// A partial-move error on the root also occurs when only one field moved.
+/// Check the tuple arity without binding either element, then ask rustc
+/// separately whether each element can still be read at this point.
+fn moved_pair(src: &str, c: &Claim) -> Result<PairVerdict, String> {
+    if c.entry.is_some() {
+        return Ok(PairVerdict::Unknown);
+    }
+    let shape = format!("let (_, _) = {};", c.var);
+    let (text, _) = insert_lines(src, &[(c.line, None, shape)]);
+    if !rustc_errors(&text)?.is_empty() {
+        return Ok(PairVerdict::Unknown);
+    }
+    let probe = Probe { claim: 0, after: c.line, mutable: false };
+    let mut decided = true;
+    for i in 0..2 {
+        let field = Claim { var: format!("{}.{i}", c.var), ..c.clone() };
+        let outcomes = run_probes(src, &[&probe], std::slice::from_ref(&field))?;
+        match &outcomes[0] {
+            Outcome::Errors(errs) if errs.is_empty() => {
+                return Ok(PairVerdict::Readable(field.var));
+            }
+            Outcome::Errors(errs) if errs.iter().any(|(code, _)| code == "E0382") => {}
+            _ => decided = false,
+        }
+    }
+    Ok(if decided { PairVerdict::BothMoved } else { PairVerdict::Unknown })
+}
+
 /// Compile the probes for `claims` and judge them.
 fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: Vec<Violation>) -> (Vec<Violation>, Vec<(u32, String, &'static str)>, Stats) {
     match rustc_errors(src) {
@@ -1774,6 +1827,19 @@ fn verify(src: &str, pts: &Points, claims: Vec<Claim>, mut st: Stats, mut out: V
                         && ALL_FIELDS_MOVED.iter().any(|m| c.tip.contains(m)) => {
                         convention = Some(ORACLE_CONVENTIONS[1].0);
                         Ok(())
+                    }
+                    (Some(e), _) if !c.strict && !partly && !maybe && partly_msg(&e.1, &c.var)
+                        && both_fields_moved(&c.var, &c.tip) => {
+                        match moved_pair(src, c) {
+                            Ok(PairVerdict::BothMoved) => Ok(()),
+                            Ok(PairVerdict::Readable(field)) => Err(Some(("oracle-moved",
+                                format!("rustc accepts a read of `{field}`")))),
+                            Ok(PairVerdict::Unknown) => Err(None),
+                            Err(e) => {
+                                out.push(infra(format!("field probe failed: {e}")));
+                                return (out, Vec::new(), st);
+                            }
+                        }
                     }
                     // A fact: a whole move rustc calls partial is wrong; a
                     // maybe-moved place rustc only calls never assigned on
@@ -1998,6 +2064,32 @@ fn list_problems<'a>(entries: impl Iterator<Item = (&'a str, &'a str, u32, &'a s
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    #[test]
+    fn tuple_summary_needs_two_unusable_fields() {
+        let tip = "Both fields moved out: pair.0 to a, pair.1 to b. You can’t use pair or either field after this.";
+        let trial = |binding: &str, words: &str| {
+            let src = format!("fn main() {{\n    let pair = (String::new(), String::new());\n    {binding}\n}}\n");
+            let mut pts = Points { src: src.lines().map(str::to_owned).collect(), ..Default::default() };
+            pts.visit_file(&syn::parse_file(&src).unwrap());
+            let claim = Claim {
+                line: 3, func: 0, var: "pair".into(), drawn: Drawn::Moved, in_loop: false,
+                tip: words.into(), strict: false, entry: None,
+            };
+            let (violations, _, stats) = verify(&src, &pts, vec![claim], Stats::default(), Vec::new());
+            assert!(violations.iter().all(|v| v.check == "oracle-moved"), "{violations:?}");
+            (stats.tested, violations.len())
+        };
+        let both = "let (a, b) = pair;";
+        assert_eq!(trial(both, tip), (1, 0));
+        for one in ["let (a, _) = pair;", "let (_, b) = pair;"] {
+            assert_eq!(trial(one, tip), (1, 1));
+        }
+        for (old, new) in [("pair.1", "pair.0"), ("pair.0", "other.0"), ("to b", "to a"),
+                           ("can’t", "can"), ("after this", "before this")] {
+            assert_eq!(trial(both, &tip.replace(old, new)), (0, 0));
+        }
+    }
 
     /// chk1: a lane's branch path and its ancestors.
     #[test]

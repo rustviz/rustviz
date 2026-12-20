@@ -77,7 +77,7 @@ impl Compiler<'_, '_> {
         }
         Some(edges.pop())
     }
-    fn entering_cuts(&self, target: BasicBlock) -> Option<Vec<Edge>> {
+    pub(super) fn entering_cuts(&self, target: BasicBlock) -> Option<Vec<Edge>> {
         let mut region = BTreeSet::from([target]);
         let mut work = vec![target];
         let mut cuts = BTreeSet::new();
@@ -231,6 +231,109 @@ impl Compiler<'_, '_> {
         })
     }
 
+    // A move out of the first successful ? in a destructuring
+    // assignment can precede another early return. The transfer to
+    // the binding names the final write. Its source operand stays
+    // the witness of extraction, with the same complete route.
+    pub(super) fn assignment_paths(&self, proofs: &mut [Proven]) {
+        for p in proofs {
+            let Fact::Handoff { delivery: d } = &p.fact else { continue };
+            let Recipient::Binding { root, .. } = &d.destination else { continue };
+            if d.parcel.is_some() { continue }
+            p.execution.destructuring = p.route().iter().any(|&step| {
+                let Some((dest, _)) = self.assignment(step) else { return false };
+                if dest.as_local().is_none() { return false }
+                let Some(id) = self.mir.local_decls[dest.local].source_info.scope
+                    .lint_root(&self.mir.source_scopes) else { return false };
+                matches!(self.tcx.hir_node(id), rustc_hir::Node::Pat(_))
+                    && self.tcx.hir_parent_iter(id).find_map(|(_, n)| match n {
+                        rustc_hir::Node::LetStmt(s) =>
+                            Some(matches!(s.source, rustc_hir::LocalSource::AssignDesugar)),
+                        _ => None,
+                    }) == Some(true)
+            });
+            if !p.execution.destructuring || !d.extracted || !d.source_side
+                || !matches!(d.origin, ItemOrigin::Projection { .. }) || d.mode!=Pass::Move
+                || d.selector.is_some() || p.contrast.is_some() || p.both.is_some()
+            {
+                continue;
+            }
+            let (Some(first), Some(end)) = (p.arm, p.delivery()) else { continue };
+            let Some((dest, Rvalue::Use(Operand::Move(_)))) = self.assignment(end) else { continue };
+            if PlaceId::new(self.tcx, *dest)!=*root { continue }
+            let Some(last) = self.branch(end) else { continue };
+            if first==last { continue }
+            let Some(prior) = self.prerequisites(last.0) else { continue };
+            if !prior.contains(&first) { continue }
+            let Some(label) = self.cue(last.0,last.1)
+                .and_then(|cue| self.full_cue(&prior,last,cue)) else { continue };
+            p.arm = Some(last);
+            p.cue = Some(label);
+        }
+    }
+
+    // Several normal predecessors can close the same block inside
+    // the success arm of a ?. Identify the last necessary choice
+    // *before* that completed diamond. A second entrance (including
+    // a different return) prevents attributing this end to the arm.
+    fn scope_choice(&self, p:&Proven) -> Option<Edge> {
+        let Fact::StorageEnd {parameter:false, ..} = &p.fact else { return None };
+        let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
+        if self.mir[at.block].is_cleanup || p.departure.is_some() || p.contrast.is_some() ||
+            p.both.is_some() || p.capture.is_some() || p.approach.is_some() { return None }
+        let (split,leg) = self.incoming_choice(at.block)??;
+        if !self.forces_test(leg.block,at.block) { return None }
+        matches!(self.cue(split,leg)?,Cue::Enum {
+            choice:Choice::Continue|Choice::Residual,..
+        }).then_some((split,leg))
+    }
+
+    pub(super) fn selected_operation(&self, p:&Proven, (split,leg):Edge)->Option<Location>{
+        let at = match p.domain.witness {
+            MarkWitness::Point(c) => origin(c),
+            MarkWitness::Edge(a, b) if a == split && b == leg => leg,
+            MarkWitness::Edge(a, _) => a,
+            _ => return None,
+        };
+        // A producer precedes its selected extraction, and a
+        // shared drop can follow several departure edges. In those
+        // cases qualify the proved extraction or exit, respectively.
+        let at = match &p.fact {
+            Fact::Handoff { delivery } if p.execution.destructuring && delivery.extracted
+                && delivery.source_side && delivery.selector.is_none()
+                && p.delivery().is_some_and(|end| self.branch(end)==Some((split,leg))) =>
+                p.delivery()?,
+            Fact::Handoff { delivery } => delivery
+                .selector
+                .map(|i| delivery.selection[i])
+                .unwrap_or(at),
+            Fact::Result {
+                via: ResultPath::Payload { .. },
+                ..
+            } => p.delivery().unwrap_or(at),
+            Fact::End {
+                link: Some(EndLink::Departure { .. }),
+                ..
+            }
+            | Fact::CallerBoundary {
+                boundary: Boundary::UnusedReturn { .. },
+                ..
+            } => p.departure.unwrap_or(at),
+            Fact::Drop { .. } if self.branch(at).is_none() => p.departure.unwrap_or(at),
+            _ => at,
+        };
+        // Require the selected edge on this occurrence, even when
+        // an endpoint, transfer or cleanup rewrote the witness.
+        if !self.real_edge(split, leg)
+            || !(matches!(p.domain.witness,MarkWitness::Edge(a,b) if a==split && b==leg)
+                || self.branch(at) == Some((split, leg))
+                || self.scope_choice(p) == Some((split,leg)))
+        {
+            return None;
+        }
+        Some(at)
+    }
+
     pub(super) fn qualify_paths(&self, facts: &mut [Proven]) {
         let mut prior = BTreeMap::new();
         let mut wild = Wildcards::default();
@@ -238,48 +341,18 @@ impl Compiler<'_, '_> {
             wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
         }
         for p in facts {
+            if p.arm.is_none() && p.cue.is_none() {
+                if let Some(edge) = self.scope_choice(p) {
+                    p.arm = Some(edge);
+                    p.cue = self.cue(edge.0,edge.1);
+                }
+            }
             let Some((split, leg)) = p.arm else { continue };
             let before = prior
                 .entry(split)
                 .or_insert_with(|| self.prerequisites(split));
             let saved = p.cue.take();
-            let at = match p.domain.witness {
-                MarkWitness::Point(c) => origin(c),
-                MarkWitness::Edge(a, b) if a == split && b == leg => leg,
-                MarkWitness::Edge(a, _) => a,
-                _ => continue,
-            };
-            // A producer precedes its selected extraction, and a
-            // shared drop can follow several departure edges. In those
-            // cases qualify the proved extraction or exit, respectively.
-            let at = match &p.fact {
-                Fact::Handoff { delivery } => delivery
-                    .selector
-                    .map(|i| delivery.selection[i])
-                    .unwrap_or(at),
-                Fact::Result {
-                    via: ResultPath::Payload { .. },
-                    ..
-                } => p.delivery().unwrap_or(at),
-                Fact::End {
-                    link: Some(EndLink::Departure { .. }),
-                    ..
-                }
-                | Fact::CallerBoundary {
-                    boundary: Boundary::UnusedReturn { .. },
-                    ..
-                } => p.departure.unwrap_or(at),
-                Fact::Drop { .. } if self.branch(at).is_none() => p.departure.unwrap_or(at),
-                _ => at,
-            };
-            // Require the selected edge on this occurrence, even when
-            // an endpoint, transfer or cleanup rewrote the witness.
-            if !self.real_edge(split, leg)
-                || !(matches!(p.domain.witness,MarkWitness::Edge(a,b) if a==split && b==leg)
-                    || self.branch(at) == Some((split, leg)))
-            {
-                continue;
-            }
+            let Some(at)=self.selected_operation(p,(split,leg)) else { continue };
             let Some(last) = saved else { continue };
             if matches!(before,Some(v) if v.is_empty())
                 && matches!(last, Cue::Comparison { .. } | Cue::Boolean { .. })
@@ -383,13 +456,73 @@ impl Compiler<'_, '_> {
 #[derive(Default)]
 struct Forms {
     bindings: Vec<Span>,
+    choices: Vec<(Span, Vec<Span>)>,
     arms: Vec<(Span, Span, ArmLabel)>,
     depth: usize,
 }
+impl Forms {
+    fn alternative(&self, at: Span) -> Option<usize> {
+        // A nested disjunction or an @ binding can have several
+        // containing patterns. Do not assign an ordinal in that case.
+        let mut bindings = self.bindings.iter().filter(|s| s.contains(at));
+        let binding = *bindings.next()?;
+        if bindings.next().is_some() || binding.from_expansion() {
+            return None;
+        }
+        let mut enclosing = self.choices.iter().filter(|(s, _)| s.contains(binding));
+        let (whole, parts) = enclosing.next()?;
+        if enclosing.next().is_some() || whole.from_expansion() || parts.len() < 2
+            || parts.iter().any(|s| s.is_dummy() || s.from_expansion() || !whole.contains(*s))
+            || parts.windows(2).any(|pair| pair[0].hi() > pair[1].lo())
+        {
+            return None;
+        }
+        let mut hits = parts.iter().enumerate().filter(|(_, s)| s.contains(binding));
+        let (i, _) = hits.next()?;
+        hits.next().is_none().then_some(i + 1)
+    }
+}
+
+/// One MIR binding can give rise to a move, a partial-move
+/// consequence and several deliveries of the value and its fields.
+/// Tie them to the verified binding occurrence, never its name.
+pub(super) fn binding_effects(out: &mut [Proven]) {
+    let mut choices = BTreeMap::new();
+    for p in out.iter() {
+        let Some((at, n)) = p.execution.pattern_choice else { continue };
+        choices.entry(at).and_modify(|v| {
+            if *v != Some(n) { *v = None; }
+        }).or_insert(Some(n));
+    }
+    if choices.is_empty() {
+        return;
+    }
+    for p in out {
+        let at = match (&p.fact, &p.domain.witness) {
+            // This move into the tuple precedes the choice. Only
+            // its eventual destination depends on the alternative.
+            (Fact::Handoff { delivery: d }, MarkWitness::Point(Cut::At(read)))
+                if d.extracted && d.source_side && d.or_pattern.is_none()
+                    && d.read == *read && d.definitions.is_empty()
+                    && matches!(d.origin, ItemOrigin::Binding { mode: Pass::Move, .. })
+                    && matches!(d.destination, Recipient::Binding { .. }) => p.delivery(),
+            (Fact::Move { .. } | Fact::Copy { .. } | Fact::PartTaken { .. },
+                MarkWitness::Point(Cut::At(at) | Cut::AfterNormal(at))) => Some(*at),
+            _ => continue,
+        };
+        if let Some(at) = at {
+            p.execution.pattern_choice = choices.get(&at).copied().flatten().map(|n| (at, n));
+        }
+    }
+}
+
 impl<'v> Visitor<'v> for Forms {
     fn visit_pat(&mut self, p: &'v rustc_hir::Pat<'v>) {
         if self.depth != 0 && matches!(p.kind, PatKind::Binding(..)) {
             self.bindings.push(p.span)
+        }
+        if let PatKind::Or(parts) = p.kind {
+            self.choices.push((p.span, parts.iter().map(|p| p.span).collect()));
         }
         let inc = usize::from(matches!(p.kind, PatKind::Or(..)));
         self.depth += inc;
@@ -429,7 +562,7 @@ impl Compiler<'_, '_> {
         );
         Some(v)
     }
-    pub(super) fn or_binding(&self, at: Location) -> Option<String> {
+    pub(super) fn or_binding(&self, at: Location) -> Option<(String, Option<usize>)> {
         let (target, r) = self.assignment(at)?;
         match r {
             Rvalue::Use(o) => {
@@ -446,13 +579,28 @@ impl Compiler<'_, '_> {
             _ => return None,
         }
         let span = self.mir.source_info(at).span;
+        let forms = self.forms()?;
         if span.is_dummy()
             || span.from_expansion()
-            || !self.forms()?.bindings.iter().any(|s| s.contains(span))
+            || !forms.bindings.iter().any(|s| s.contains(span))
         {
             return None;
         }
-        Some(format!("{at:?}"))
+        Some((format!("{at:?}"), forms.alternative(span)))
+    }
+
+    // A certified Store already proves the destination and its type.
+    // Its position in a disjunction does not depend on whether the
+    // source of the loan has a single displayable name.
+    pub(super) fn ref_alternative(&self, at: Location, l: Local) -> Option<usize> {
+        let (dest, Rvalue::Ref(..)) = self.assignment(at)? else { return None };
+        let span = self.mir.source_info(at).span;
+        if !self.reachable.contains(&at) || dest.as_local() != Some(l)
+            || span.is_dummy() || span.from_expansion()
+        {
+            return None;
+        }
+        self.forms()?.alternative(span)
     }
     // Certify the complete disjunction, including guard failures.
     // There is no privileged "last" switch when several edges enter
@@ -495,6 +643,110 @@ impl Compiler<'_, '_> {
         }
         None
     }
+    // The two paths to the tail of a loop can come from *different*
+    // tests. Find the full frontier and order the alternatives by
+    // control flow. A forward replay checks short circuiting and the
+    // other exit before either one can appear in a caption.
+    pub(super) fn fallthrough(&self, p: &Proven) -> Option<Cue> {
+        let MarkWitness::Point(Cut::At(at)) = p.domain.witness else {
+            return None;
+        };
+        let local = match &p.fact {
+            Fact::StorageEnd {
+                place,
+                parameter: false,
+                initialized: Some(true),
+            }
+            | Fact::Drop {
+                place,
+                temporary: false,
+                exit: None,
+                scope_resource: Some(_),
+                ..
+            } if place.id.projection.is_empty() => place.id.local,
+            Fact::Drop {
+                place,
+                temporary: false,
+                exit: Some(_),
+                flag: true,
+                ..
+            } if place.id.projection.is_empty()
+                && self.scope_after_drop(place.id.local, at).is_some() =>
+            {
+                place.id.local
+            }
+            _ => return None,
+        };
+        if p.arm.is_some()
+            || p.cue.is_some()
+            || p.capture.is_some()
+            || p.expansion.is_some()
+            || p.contrast.is_some()
+            || p.both.is_some()
+            || p.departure.is_some_and(|q| {
+                !matches!(p.fact, Fact::Drop { flag: true, .. }) || self.run(q, at).is_none()
+            })
+            || !self.reachable.contains(&at)
+            || self.mir[at.block].is_cleanup
+            || self
+                .uses
+                .storage
+                .iter()
+                .filter(|&&(l, x)| {
+                    l == local && self.reachable.contains(&x) && !self.mir[x.block].is_cleanup
+                })
+                .take(2)
+                .count()
+                != 2
+        {
+            return None;
+        }
+        let edges = self.entering_cuts(at.block)?;
+        let ordered = |(x, y): Edge, (z, _): Edge| {
+            self.branch(z)
+                .is_some_and(|(test, leg)| test == x && leg != y)
+        };
+        let (first, second) = match edges.as_slice() {
+            &[a] => (a, None),
+            &[a, b] if ordered(a, b) && !ordered(b, a) => (a, Some(b)),
+            &[a, b] if ordered(b, a) && !ordered(a, b) => (b, Some(a)),
+            _ => return None,
+        };
+        let (test, arrival) = self.branch(first.0)?;
+        if let Some(last)=second {
+            let selected=[(test,arrival),first,last];
+            let spans=selected.map(|(at,_)|self.mir.source_info(at).span);
+            if let Some(&(_,condition))=self.extents.chains.iter().find(|(parts,_)|
+                parts.iter().zip(spans).all(|(a,b)|a.source_equal(b))) {
+                self.check_chain_end(p,condition,selected)?;
+                return Some(Cue::FailedChain{condition,
+                    selections:selected.map(|(x,y)|(format!("{x:?}"),format!("{y:?}")))})
+            }
+        }
+        if self.checked_next((test, arrival), true).is_none()
+            && (second.is_none() || !self.loop_headers().0.contains(&self.mir.source_info(test).span))
+        {
+            return None;
+        }
+        let arm = |(split, leg): Edge| {
+            let q = self.single_cue(split, leg)
+                .or_else(|| self.tested_call((split, leg)))?;
+            templates::alternative(&q)?;
+            Some((format!("{split:?}"), format!("{leg:?}"), q))
+        };
+        let mut arms = vec![arm(first)?];
+        if let Some(b) = second {
+            arms.push(arm(b)?);
+        }
+        let cue = Cue::PassExits {
+            test,
+            arrival,
+            arms,
+        };
+        self.check_alternatives(p, &cue, first, second)?;
+        Some(cue)
+    }
+
     pub(super) fn path_union(&self, at: Location) -> Option<Cue> {
         if !self.reachable.contains(&at) {
             return None;
@@ -514,7 +766,20 @@ impl Compiler<'_, '_> {
         });
         let label = arms
             .next()
-            .and_then(|(_, _, l)| arms.next().is_none().then_some(l));
+            .and_then(|(_, _, l)| arms.next().is_none().then_some(l))
+            .or_else(|| {
+                // The incoming region already includes both sides of
+                // each completed diamond. Qualify it from the
+                // iterator or a single further test on this pass.
+                let &[head] = cuts.as_slice() else { return None };
+                let pass=self.pass_condition(head)?;
+                let Cue::ForPass { item:true, condition, .. } = &pass else {return None};
+                if let Some(test)=condition {
+                    if templates::alternative(test)?.split_whitespace().count()>3 {return None}
+                }
+                (self.forces_test(head.1.block,at.block) && self.setup_dominates(head.1,at))
+                    .then_some(ArmLabel::Pass(Box::new(pass)))
+            });
         let edges = cuts
             .into_iter()
             .map(|(a, b)| (format!("{a:?}"), format!("{b:?}")))
@@ -552,18 +817,55 @@ impl Compiler<'_, '_> {
         out
     }
 
+    pub(super) fn after_break(&self, head:Location, run:&BTreeSet<Location>)->Option<Location>{
+        let id=self.mir.source.def_id().as_local()?;
+        let mut wild=Wildcards::default();
+        wild.visit_expr(self.tcx.hir_body_owned_by(id).value);
+        let span=|q|self.mir.source_info(q).span.source_callsite();
+        let scope=wild.1.iter().filter(|s|s.contains(span(head))).min_by_key(|s|s.hi()-s.lo())?;
+        let breaks=wild.4.iter().filter_map(|&(id,br)|{
+            let rustc_hir::Node::Expr(target)=self.tcx.hir_node(id) else{return None};
+            (target.span==*scope).then_some(br)
+        }).collect::<Vec<_>>();
+        // Walk backwards to a cut through explicit, targeted breaks.
+        // No history via a return epilogue can justify the heading.
+        run.iter().copied().find(|&at|{
+            let point=span(at);
+            if point.is_dummy() || point.lo()<scope.hi() || !self.beyond_loop(head,at){return false}
+            let mut hit=false;
+            let mut work=vec![at];
+            let mut seen=BTreeSet::new();
+            while let Some(q)=work.pop(){
+                if q==head || q==START_BLOCK.start_location(){return false}
+                if !seen.insert(q){continue}
+                for &prev in self.prev.get(&q).into_iter().flatten(){
+                    if !self.real_edge(prev,q) || self.mir[prev.block].is_cleanup{continue}
+                    let s=span(prev);
+                    if !s.is_dummy() && breaks.iter().any(|br|br.contains(s)){
+                        hit=true;
+                    }else{work.push(prev)}
+                }
+            }
+            hit
+        })
+    }
+
     pub(super) fn beyond_loop(&self,head:Location,at:Location)->bool {
-        if !self.reachable.contains(&at) ||
-            !self.mir.basic_blocks.dominators().dominates(head.block,at.block){return false}
+        self.reachable.contains(&at) &&
+            self.mir.basic_blocks.dominators().dominates(head.block,at.block) &&
+            !self.repeats_test(head,at)
+    }
+
+    fn repeats_test(&self,head:Location,at:Location)->bool {
         let mut seen=BTreeSet::new();
         let mut work=vec![at];
         while let Some(t)=work.pop(){
-            if t==head{return false}
+            if t==head{return true}
             if seen.insert(t){
                 work.extend(self.next.get(&t).into_iter().flatten().copied().filter(|&u|self.real_edge(t,u)))
             }
         }
-        true
+        false
     }
 }
 
@@ -573,11 +875,21 @@ impl Compiler<'_, '_>{
     // Require the exact test, and a single path from the chosen leg
     // to this event. An early break, continue or inner switch before
     // the event defeats "on each pass".
-    fn while_headers(&self) -> Vec<Span> {
+    fn loop_headers(&self) -> (Vec<Span>, Vec<(Span, bool)>) {
         #[derive(Default)]
-        struct Headers(Vec<Span>);
+        struct Headers {
+            conditions: Vec<Span>,
+            loops: Vec<(Span, bool)>,
+            depth: usize,
+        }
         impl<'v> Visitor<'v> for Headers{
             fn visit_expr(&mut self,e:&'v Expr<'v>){
+                let loop_node = matches!(e.kind, ExprKind::Loop(..));
+                if let ExprKind::Loop(_, _, kind, _) = e.kind {
+                    let nested_for = kind == rustc_hir::LoopSource::ForLoop && self.depth != 0;
+                    self.loops.push((e.span.source_callsite(), nested_for));
+                    self.depth += 1;
+                }
                 if let ExprKind::Loop(block,_,rustc_hir::LoopSource::While,_)=e.kind {
                     if let Some(ExprKind::If(cond,_,Some(_)))=block.expr.map(|e|e.kind){
                         let mut test=cond;
@@ -586,17 +898,60 @@ impl Compiler<'_, '_>{
                             ExprKind::Let(bind)=>bind.pat.span,
                             _=>test.span,
                         };
-                        if !span.from_expansion(){self.0.push(span)}
+                        if !span.from_expansion(){self.conditions.push(span)}
                     }
                 }
-                intravisit::walk_expr(self,e)
+                intravisit::walk_expr(self,e);
+                if loop_node { self.depth -= 1; }
             }
         }
         let mut tests=Headers::default();
         if let Some(b)=self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().expect_local()){
             tests.visit_body(b);
         }
-        tests.0
+        (tests.conditions, tests.loops)
+    }
+
+    // A drop on the enclosing brace can be reached via an inner
+    // iterator's None edge. Identify that iterator by its call and
+    // HIR loop, before converting a source position to a panel line.
+    fn loop_exhaustion(
+        &self,
+        edge: Edge,
+        loops: &[(Span, bool)],
+        rows: &marks::Rows,
+        at: Option<Location>,
+    ) -> Option<NestedLoop> {
+        use crate::row_space::RowOf;
+        if loops.len() < 2 { return None; }
+        let test = self.mir.source_info(edge.0).span;
+        if !test.is_desugaring(rustc_span::DesugaringKind::ForLoop) { return None; }
+        let call = self.checked_next(edge, false)?;
+        let scope = self.mir.source_info(call).span.source_callsite();
+        if scope.is_dummy() || !scope.source_equal(test.source_callsite()) { return None; }
+        let mut matching = loops.iter().filter(|(span,_)| span.source_equal(scope));
+        let nested = matching.next()?.1;
+        if matching.next().is_some() { return None; }
+        if !nested {
+            // A value taken as input to the next loop can still
+            // depend on the preceding loop's None edge. Name the
+            // iterator whose next() returned None, even when this
+            // hover is already inside a different loop's span.
+            let here = self.mir.source_info(at?).span.source_callsite();
+            if here.is_dummy() || !loops.iter().any(|(later, _)| {
+                scope.hi() <= later.lo() && later.contains(here)
+            }) {
+                return None;
+            }
+        }
+        let row = self.tcx.row_of(scope);
+        if loops.iter().filter(|(span,_)| self.tcx.row_of(*span) == row).count() == 1 {
+            if let Some(&(line,_)) = rows.get(&row.0) {
+                return Some(NestedLoop::Line(line));
+            }
+        }
+        // The compiler can still distinguish these on a single line.
+        (nested && loops.len() == 2).then_some(NestedLoop::Inner)
     }
 
     fn while_path(&self,p:&Proven,split:Location,leg:Location)->bool{
@@ -675,12 +1030,279 @@ impl Compiler<'_, '_>{
         found
     }
 
-    pub(super) fn continuations(&self, proofs:&mut [Proven]){
+    // "n == 3 and n == 6" can refer to two different values of n.
+    // Retain the complete condition chain for the entry proof. Use
+    // a pass-relative heading only with a separate proof that the
+    // current body always visits this test and the selected leg
+    // always reaches this operation. A nested if may bypass a test.
+    fn pass_heading(
+        &self,
+        p: &Proven,
+        edge: Edge,
+        headers: &[Span],
+        loops: &[(Span, bool)],
+    ) -> Option<PassHeading> {
+        let (split, leg) = edge;
+        let Some(Cue::All(terms)) = &p.cue else {
+            return None;
+        };
+        if loops.is_empty()
+            || p.contrast.is_some()
+            || p.both.is_some()
+            || !matches!(
+                terms.last()?.2,
+                Cue::Comparison {
+                    written: Some(_),
+                    ..
+                } | Cue::Boolean { .. }
+            )
+        {
+            return None;
+        }
+        let here = self.mir.source_info(split).span;
+        if here.from_expansion() || here.is_dummy() {
+            return None;
+        }
+        let at = self.selected_operation(p, edge)?;
+        let (prior, entered) = self.incoming_choice(split.block)??;
+        let [.., (a, b, previous), _] = terms.as_slice() else {
+            return None;
+        };
+        if a != &format!("{prior:?}")
+            || b != &format!("{entered:?}")
+            || !self.forces_test(entered.block, split.block)
+            || !self.forces_test(leg.block, at.block)
+        {
+            return None;
+        }
+        let earlier = self.mir.source_info(prior).span;
+        let scope = loops
+            .iter()
+            .map(|v| v.0)
+            .filter(|s| s.contains(here))
+            .min_by_key(|s| s.hi() - s.lo())?;
+        if scope.contains(earlier) {
+            // Two tests can rule out specific passes. Both must read
+            // the value from the start of this iteration, even if
+            // that value changes before reaching the tooltip.
+            if let [(start, body, _), (_, _, Cue::Comparison {
+                condition: Some((left, "!=", lo)), ..
+            }), (_, _, Cue::Comparison {
+                condition: Some((right, "!=", hi)), ..
+            })] = terms.as_slice() {
+                let (test, enter) = self.incoming_choice(prior.block)??;
+                let head = self.mir.source_info(test).span;
+                if left.id == right.id && left.name == right.name && lo != hi
+                    && !lo.is_empty() && !hi.is_empty()
+                    && lo.bytes().chain(hi.bytes()).all(|b| b.is_ascii_digit())
+                    && matches!(self.mir.local_decls[left.id.local].ty.kind(),ty::Uint(_)|ty::Int(_))
+                    && headers.contains(&head) && scope.contains(head)
+                    && *start == format!("{test:?}") && *body == format!("{enter:?}")
+                    && self.real_edge(test, enter) && !self.beyond_loop(test, enter)
+                    && self.setup_dominates(enter, prior) && self.setup_dominates(entered, split)
+                    && self.forces_test(enter.block, prior.block)
+                    && self.same_scalar(enter, prior, &left.id)
+                    && self.same_scalar(entered, split, &right.id)
+                    && self.next.get(&test)?.iter().any(|&q| q != enter
+                        && self.real_edge(test, q) && self.beyond_loop(test, q))
+                {
+                    return Some(PassHeading::Neither);
+                }
+            }
+            // A while header was tested before the body got a
+            // chance to change the tested value. Keep both tests
+            // when the operand is demonstrably still current.
+            if let Cue::Comparison { condition: Some((operand, _, _)), .. } = previous {
+                if self.same_scalar(entered, split, &operand.id) {
+                    return None;
+                }
+            }
+            let &[other, also] = self.next.get(&prior)?.as_slice() else {
+                return None;
+            };
+            let out = if other == entered {
+                also
+            } else if also == entered {
+                other
+            } else {
+                return None;
+            };
+            if headers.contains(&earlier)
+                && self.real_edge(prior, entered)
+                && self.real_edge(prior, out)
+                && self.beyond_loop(prior, out)
+                && !self.beyond_loop(prior, entered)
+                && self.setup_dominates(entered, split)
+            {
+                return Some(PassHeading::Where);
+            }
+            return None;
+        }
+        // An earlier branch (including a previous loop's break)
+        // governs entry to this loop. It is not tested again between
+        // iterations. Check the current header and pass independently
+        // of that earlier choice.
+        let previous_loop = loops
+            .iter()
+            .any(|(s, _)| s.contains(earlier) && s.hi() <= scope.lo());
+        let entry_test = !earlier.is_dummy()
+            && !earlier.from_expansion()
+            && earlier.hi() <= scope.lo()
+            && matches!(previous, Cue::Comparison { .. } | Cue::Boolean { .. });
+        if !(previous_loop || entry_test) || !self.beyond_loop(prior, entered)
+        {
+            return None;
+        }
+        let mut wild = Wildcards::default();
+        let owner = self.mir.source.def_id().as_local()?;
+        wild.visit_expr(self.tcx.hir_body_owned_by(owner).value);
+        if !wild.1.contains(&scope) {
+            return None;
+        }
+        let head = self
+            .mir
+            .basic_blocks
+            .iter_enumerated()
+            .find_map(|(bb, data)| {
+                let term = data.terminator();
+                (matches!(term.kind, TerminatorKind::FalseUnwind { .. })
+                    && term.source_info.span.source_equal(scope)
+                    && self.setup_dominates(bb.start_location(), split)
+                    && self.repeats_test(split, bb.start_location())
+                    && self.forces_test(bb, split.block))
+                .then_some(bb)
+            })?;
+        if !self.prev.get(&head.start_location())?.iter().any(|&p| {
+            self.real_edge(p, head.start_location())
+                && self.mir.basic_blocks.dominators().dominates(head, p.block)
+        }) {
+            return None;
+        }
+        let point = self.mir.source_info(at).span.source_callsite();
+        if !point.is_dummy() && point.lo() >= scope.hi() {
+            let &[other, also] = self.next.get(&split)?.as_slice() else {
+                return None;
+            };
+            let repeat = if other == leg {
+                also
+            } else if also == leg {
+                other
+            } else {
+                return None;
+            };
+            let dom = self.mir.basic_blocks.dominators();
+            if self.beyond_loop(split, leg)
+                && self.real_edge(split, repeat)
+                && self.forces_test(repeat.block, split.block)
+                && wild.4.iter().any(|&(id, br)| {
+                    let rustc_hir::Node::Expr(target) = self.tcx.hir_node(id) else {
+                        return false;
+                    };
+                    target.span.source_equal(scope)
+                        && self.reachable.iter().any(|&q| {
+                            let s = self.mir.source_info(q).span;
+                            !s.is_dummy()
+                                && br.contains(s)
+                                && leg.dominates(q, dom)
+                                && q.dominates(at, dom)
+                                && self.assignment(q).is_some()
+                        })
+                })
+            {
+                return Some(PassHeading::After);
+            }
+        }
+        Some(PassHeading::Where)
+    }
+
+    // The full prefix includes earlier completed iterations. Three
+    // or more Next results cannot be named as "both". Give the
+    // exact last loop instead, but only where its freshly yielded
+    // item (or exhaustion) suffices for this occurrence.
+    fn iterator_heading(
+        &self, p: &Proven, edge: Edge, loops: &[(Span, bool)], rows: &marks::Rows,
+    ) -> Option<PassHeading> {
+        use crate::row_space::RowOf;
+        let Some(Cue::All(terms)) = p.cue.as_ref() else { return None };
+        let ((from, to, label), prior) = terms.split_last()?;
+        let Cue::Enum { choice:Choice::Next(v), .. } = label else { return None };
+        if prior.len() < 2 || p.contrast.is_some() || p.both.is_some()
+            || !prior.iter().all(|(_,_,q)| matches!(q,Cue::Enum {
+                choice:Choice::Next(v), .. } if v=="None"))
+            || *from != format!("{:?}",edge.0) || *to != format!("{:?}",edge.1)
+        {
+            return None;
+        }
+        let item = match v.as_str() {
+            "None" => false,
+            "Some" => true,
+            _ => return None,
+        };
+        let at = self.selected_operation(p,edge)?;
+        if !self.setup_dominates(edge.1,at) || !self.forces_test(edge.1.block,at.block) {
+            return None;
+        }
+        let call = self.checked_next(edge, item)?;
+        let span = self.mir.source_info(call).span.source_callsite();
+        let test = self.mir.source_info(edge.0).span;
+        if span.is_dummy() || !test.is_desugaring(rustc_span::DesugaringKind::ForLoop)
+            || !span.source_equal(test.source_callsite())
+        {
+            return None;
+        }
+        let line = self.tcx.row_of(span);
+        let mut at_line = loops.iter().filter(|(s,_)| self.tcx.row_of(*s)==line);
+        if !span.source_equal(at_line.next()?.0) || at_line.next().is_some() {
+            return None;
+        }
+        Some(PassHeading::Iterator{ row:rows.get(&line.0)?.0, item })
+    }
+
+    pub(super) fn continuations(&self, proofs:&mut [Proven], rows:&marks::Rows){
         use crate::row_space::RowOf;
         let mut alternatives=BTreeMap::new();
-        let headers=self.while_headers();
+        let (headers,loops)=self.loop_headers();
+        let mut endings = BTreeMap::new();
         for p in proofs {
             let Some((split,leg))=p.arm else{continue};
+            // Keep the two choices in the proof. Only the actual final
+            // test edge can rule out another pass through this test.
+            if matches!(&p.cue, Some(Cue::All(terms)) if matches!(terms.as_slice(),
+                [(_, _, Cue::Enum { choice: Choice::Next(item), .. }),
+                 (from, to, Cue::Comparison { written: Some(_), .. })]
+                     if item == "Some" && *from == format!("{split:?}") && *to == format!("{leg:?}")))
+                && self.real_edge(split, leg) && self.beyond_loop(split, leg)
+            {
+                p.execution.terminal_pass = true;
+                p.evidence.push_str(&format!(" | no real path from {leg:?} back to {split:?}"));
+            }
+            if let Some(heading)=self.pass_heading(p,(split,leg),&headers,&loops)
+                .or_else(||self.iterator_heading(p,(split,leg),&loops,rows)) {
+                p.execution.pass_heading=Some(heading);
+                let (a,b) = templates::render(p);
+                if matches!(heading,PassHeading::Iterator{..} | PassHeading::Neither)
+                    && [a,b].iter().any(|s|s.split_whitespace().count()>25) {
+                    p.execution.pass_heading=None;
+                } else {
+                    p.evidence.push_str(match heading {
+                        PassHeading::Iterator{..} => "; numbered loop identified by its last next() test",
+                        PassHeading::Neither => "; both tests read the unchanged value at pass entry",
+                        _ => "; single test on every pass, preceding loop tests retained in proof",
+                    });
+                }
+            }
+            if loops.len() > 1 {
+                // Only the stand-alone pass heading can leave a
+                // disjoint iterator unnamed. Keep conjunctions (e.g.
+                // both iterators finished) and explicit exit paths.
+                let at = match (&p.cue,&p.domain.witness) {
+                    (Some(Cue::ForPass { item:false, .. }), MarkWitness::Point(cut)) => Some(cut.at()),
+                    (Some(Cue::ForPass { item:false, .. }), MarkWitness::Edge(point, _)) => Some(*point),
+                    _ => None,
+                };
+                p.execution.exhausted_loop = *endings.entry((split,leg,at)).or_insert_with(||
+                    self.loop_exhaustion((split,leg), &loops, rows, at));
+            }
             let variant=matches!(p.cue,Some(Cue::Enum{choice:Choice::Variant(_),..}));
             let header=(variant || matches!(p.cue,Some(Cue::Boolean{..}|Cue::Comparison{..}))) &&
                 headers.contains(&self.mir.source_info(split).span);
@@ -692,6 +1314,21 @@ impl Compiler<'_, '_>{
             if (header || variant && matches!(p.fact,Fact::StorageEnd{..})) && self.loop_scope_exit(p,split,leg){
                 p.execution.continuation=true;
                 p.evidence.push_str("; loop exit, unique scope event dominating every normal return");
+                continue
+            }
+            // The discriminant belongs to a while-let pattern, not a
+            // match arm. The other live leg must revisit this test.
+            // Retain the tested variant since a break can leave the
+            // same loop on a different path.
+            if header && variant && p.contrast.is_none() && p.departure.is_none()
+                && p.approach.is_none() && self.real_edge(split,leg)
+                && !self.invalid_choice(leg) && self.beyond_loop(split,leg)
+                && self.next[&split].iter().any(|&other| other!=leg &&
+                    self.real_edge(split,other) && !self.invalid_choice(other)
+                    && !self.mir[other.block].is_cleanup && self.repeats_test(split,other))
+            {
+                p.execution.while_exit=true;
+                p.evidence.push_str("; while pattern exit, alternate leg repeats the test");
                 continue
             }
             let loop_exit=matches!(&p.cue,Some(Cue::Enum{choice:Choice::Next(v),..}) if v=="None");

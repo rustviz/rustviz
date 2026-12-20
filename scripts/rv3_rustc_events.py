@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Compare the source-independent rustc event stream against the product.
 
-The collector is rustc_events.rs. Inventory creation and classification must
-never consume a product row or a renderer witness. Only compare() may open
-the product side. Every raw occurrence, even on cleanup, gets a record.
+This is a product bookkeeping regression check, not a test of what a
+student can read. The latter starts separately from rv3_inventory.py
+and the two rendered panels. Every raw occurrence gets a record.
 Use --cache on a directory of paired *.rs.z and *.rs.rustc files, or run
 the installed cargo rv-plugin directly with --combos DIR.
 """
@@ -20,903 +20,8 @@ import tempfile
 import zlib
 
 
-def loc(pair):
-    return "bb%d[%d]" % tuple(pair) if pair is not None else None
-
-
-def place(p):
-    if p is None:
-        return None
-    return (p["local"], json.dumps(p["projection"], sort_keys=True, separators=(",", ":")))
-
-
-def macro_chain(origin):
-    return {m[0] for m in origin["macros"]}
-
-
-def region_endpoints(b, issue):
-    """The compiler may omit a through-reference loan from BorrowSet.
-
-    NLL's result is the set of program points in the region, not an
-    origin. Limit it to flow from the actual assignment, cutting off at
-    the first outside point on each path, including loop back edges.
-    """
-    region = str(issue["region"])
-    points = set()
-    encoded = b["inferred"][region]
-    for bb,start,end in re.findall(r"bb(\d+)\[(\d+)(?:\.\.=(\d+))?\]",encoded):
-        for pos in range(int(start),int(end or start)+1):
-            points.add((int(bb),pos))
-    work = [tuple(issue["at"])]
-    seen = set()
-    while work:
-        bb,i = work.pop()
-        if (bb,i) in seen:
-            continue
-        seen.add((bb,i))
-        data = b["blocks"][bb]
-        term = i == data["end"][1]
-        succ = data["checked_targets"] if term else [[bb,i+1]]
-        for target in sorted(set(map(tuple,succ))):
-            if target in points:
-                work.append(target)
-            else:
-                yield dict(k="LoanEnd",at=[bb,i],successor=list(target),loan=None,
-                           issue=issue["at"],place=issue["place"],region=issue["region"],
-                           imaginary=term and list(target) not in data["targets"])
-
-
-def inventory(b):
-    """Classify from compiler data before considering any product events."""
-    body = b["body"]
-    v = b["vars"]
-    sites = b["sites"]
-    blocks = b["blocks"]
-    loans = b["loans"]
-    rows = []
-    writers = defaultdict(list)
-    users = defaultdict(list)
-    outputs = {}
-    touches = defaultdict(set)
-    by_issue = {}
-    for original in b["events"]:
-        at = loc(original["at"])
-        k = original["k"]
-        e = dict(original)
-        l = e["place"]["local"]
-        rows.append(e)
-        if k in ("Assignment", "CallResult"):
-            if e.get("op")=="Ref" and not e["place"]["projection"] and v[l].get("guard_ref"):
-                rows.append(dict(k="GuardView",at=e["at"],place=e["place"]))
-            if e["place"]["projection"][:1]==["deref"] and v[l]["ref"]:
-                rows.append(dict(k="ReferentWrite",at=e["at"],place=e["place"],successor=e["successor"]))
-            writers[l].append(at)
-            outputs[at] = l
-            if e.get("input"):
-                users[e["input"]["local"]].append(at)
-        elif k in ("Move", "Copy", "Borrow", "Reservation", "DropSite", "FakeLoan"):
-            users[l].append(at)
-        if k in ("Borrow", "Reservation", "FakeLoan"):
-            by_issue[at] = e
-            if k == "Borrow" and e["loan"] is None and "inferred" in b:
-                rows.extend(region_endpoints(b,e))
-        if k not in ("LoanEnd", "CallerBoundary", "Activation", "Parameter"):
-            touches[at].add(l)
-    for e in b["runtime"]:
-        rows.append(dict(e, k="RuntimeDrop"))
-
-    def macro_internal(l):
-        # Local provenance and every producer and consumer must share a
-        # rustc expansion. A written argument or a result escaping it
-        # breaks the chain. _0 is externally observable.
-        if not l or l >= len(v) or v[l].get("static"):
-            return False
-        common = macro_chain(v[l]["source"])
-        if not common:
-            return False
-        for at in writers[l] + users[l]:
-            common &= macro_chain(sites[at])
-        return bool(common)
-
-    # The macro can write the declaration while the identifier or
-    # initializer comes from the invocation. Check for uses visible
-    # outside that invocation. Classify only the local slot. An input
-    # from another binding has a separate operand with its own place.
-    drops={loc(e["at"]):e["place"] for e in rows if e["k"]=="DropSite"}
-    def local_to_expansion(l):
-        vv=v[l]
-        if not l or vv["arg"] or not vv["user"] or vv.get("static") or vv.get("guard_ref"):
-            return False
-        decl=vv.get("introducer",vv["source"])
-        outer=decl.get("callsite")
-        if not outer or not macro_chain(decl):
-            return False
-        # An automatic drop of a private macro binding can inherit
-        # the closing brace span. Require one macro-internal definition
-        # and check every non-drop use against that same invocation.
-        owned=(len(writers[l])==1 and macro_chain(decl)&macro_chain(sites[writers[l][0]]))
-        for site in [vv["source"]]+[sites[at] for at in writers[l]+users[l]
-                if not (owned and drops.get(at)=={"local":l,"projection":[]})]:
-            if macro_chain(site)&macro_chain(decl):
-                continue
-            a,z=site["callsite"]
-            if not outer[0]<=a<z<=outer[1]:
-                return False
-        return True
-
-    internal = {l for l in range(len(v)) if macro_internal(l) or local_to_expansion(l)}
-    # C1 on a loan of an unnamed argument value. The temporary
-    # itself may have been made by student code. Require a fresh
-    # reference created AND consumed within the same expansion,
-    # including every real normal point where the loan ends.
-    # Its producer, any dereference into a named value and the drop
-    # of the student's temporary are still independent obligations.
-    internal_loans=set()
-    endpoints=defaultdict(list)
-    for q in rows:
-        if (q["k"]=="LoanEnd" and q.get("loan") is not None and not q.get("imaginary")
-                and not blocks[q["at"][0]]["cleanup"] and not blocks[q["successor"][0]]["cleanup"]):
-            endpoints[q["loan"]].append(loc(q["at"]))
-    for issue,q in by_issue.items():
-        key=q.get("loan")
-        if (q["k"]!="Borrow" or q.get("kind")!="Shared" or key not in endpoints
-                or q["place"]["projection"] or q["store"]["projection"]):
-            continue
-        origin=q["place"]["local"]
-        src=v[origin]
-        slot=q["store"]["local"]
-        if (not origin or src["arg"] or src["user"] or src.get("names") or src.get("static")
-                or slot not in internal or writers[slot]!=[issue] or not users[slot]):
-            continue
-        common=macro_chain(sites[issue]) & macro_chain(v[slot]["source"])
-        for at in endpoints[key]+users[slot]:
-            common &= macro_chain(sites[at])
-        if common:
-            internal_loans.add(key)
-    hidden = {l for l, var in enumerate(v) if var.get("skip")}
-    named = {l for l, var in enumerate(v) if var["arg"] or var["user"] or var.get("names")} | {0}
-    named -= internal
-
-    def only_skipped(at, l):
-        if l not in hidden or (touches[at] & named) - hidden:
-            return False
-        work = [at]
-        seen = set()
-        while work:
-            out = outputs.get(work.pop())
-            if out is None or out in seen or out in hidden:
-                continue
-            seen.add(out)
-            if out in named:
-                return False
-            work.extend(users[out])
-        return True
-
-    def generated_unit(e,l):
-        if e["k"] not in ("Assignment","CallResult") or not e.get("unit"):
-            return False
-        if e["place"]["projection"] or l != 0 and l in named:
-            return False
-        if e["k"]=="Assignment" and (not e["constant"] or e["unit_literal"]):
-            return False
-        # Never hide an argument, a value stored in a binding, or
-        # the written operand of an expression just because it is ().
-        return not users[l]
-
-    # C8 is about the compiler's own slots. A desugaring span
-    # alone is never sufficient. The original operand of a for loop,
-    # the referent of an autoref, captures, the pattern binding and
-    # the two externally visible outcomes of ? remain candidates.
-    def lowering(s):
-        return {x for x in s.get("lowering",()) if x in {
-            "Desugaring(ForLoop)", "Desugaring(QuestionMark)",
-            "Desugaring(Await)", "Desugaring(WhileLoop)"}}
-
-    outputs_at = {loc(e["at"]): e for e in rows if e["k"] in ("Assignment","CallResult")}
-    synthetic = set()
-    for l,vv in enumerate(v):
-        if not l or vv["arg"] or vv.get("static"):
-            continue
-        if vv.get("guard_ref"):
-            synthetic.add(l)
-            continue
-        if lowering(vv.get("pattern",vv["source"])) and all(
-                lowering(n["source"]) for n in vv.get("names",())):
-            synthetic.add(l)
-    # In the Continue arm of ?, the debug span for rustc's 'val'
-    # can be the entire expression. Prove its definition structurally,
-    # without matching that spelling or the student's source text.
-    residuals = set()
-    question_payload = {}
-    for e in rows:
-        if e["k"] not in ("Copy","Move") or e.get("op") != "Use":
-            continue
-        at = loc(e["at"])
-        slot = outputs.get(at)
-        path = e["place"]["projection"]
-        if (not slot or slot not in named or len(writers[slot]) != 1
-                or "Desugaring(QuestionMark)" not in lowering(v[slot].get("pattern", sites[at]))
-                or not path or "downcast" not in path[0]):
-            continue
-        src=e["place"]["local"]
-        if src in named or len(writers[src])!=1:
-            continue
-        origin=outputs_at[writers[src][0]]
-        if (origin["k"]=="CallResult" and
-                blocks[origin["at"][0]].get("lang")=="TryBranch"):
-            synthetic.add(slot)
-            pattern = v[slot].get("pattern",{})
-            introducer = v[slot].get("introducer",{})
-            if ("Desugaring(QuestionMark)" in lowering(pattern) & lowering(introducer)
-                    and path in ([{"downcast":0},{"field":0}], [{"downcast":1},{"field":0}])
-                    and not outputs_at[at]["place"]["projection"]):
-                question_payload[slot] = path[0]["downcast"]
-            if path[0]["downcast"]==1:
-                residuals.add(slot)
-
-    def scratch(l):
-        return (0 < l < len(v) and not v[l]["arg"] and not v[l].get("static")
-                and (l in synthetic or l not in named))
-
-    # C2. A checked built-in operator has two extra kinds of MIR
-    # operands. A Use can stage its Copy operand. The panic diagnostic
-    # can then consume that same operand again. Check the entire path
-    # of the scratch value, not just the line or arithmetic type.
-    operands=defaultdict(list)
-    operator_reads=defaultdict(list)
-    for event in rows:
-        if event["k"] not in ("Move","Copy"):
-            continue
-        ref=event["place"]
-        operands[ref["local"]].append(event)
-        if event.get("copy_type") and event.get("op")=="Operator":
-            operator_reads[place(ref)].append(event["at"])
-    def repeated_operand(event):
-        if event.get("op")!="ArithmeticCheck" or not event.get("ordinal",0):
-            return False
-        bb,stmt=event["at"]
-        return any(a==bb and n<stmt for a,n in operator_reads[place(event["place"])])
-    stage_reads=set()
-    for site,out in outputs_at.items():
-        slot=out["place"]["local"]
-        if (out["op"]!="Use" or not scratch(slot) or slot in named or
-                writers[slot]!=[site] or out["place"]["projection"] or out["constant"]):
-            continue
-        uses=operands[slot]
-        if (not uses or len(users[slot])!=len(uses)
-                or not any(u["op"]=="Operator" for u in uses)):
-            continue
-        if all(u["place"]==out["place"] and u["copy_type"] and
-               (u["op"]=="Operator" or repeated_operand(u)) for u in uses):
-            stage_reads.add(site)
-
-    # Rustc can first build a diagnostic for a zero divisor,
-    # then test for overflow, then evaluate Div or Rem on success.
-    # A diagnostic is compiler-only. Keep the input read and actual
-    # arithmetic independently due. Require the exact projected slot.
-    diagnostics=set()
-    for l,uses in operands.items():
-        if (not scratch(l) or l in named or len(writers[l])!=1 or len(uses)!=len(users[l])
-                or not any(u["op"]=="ArithmeticCheck" and u["ordinal"]>0 for u in uses)):
-            continue
-        origin=outputs_at[writers[l][0]]
-        if (origin["op"]!="Use" or origin["place"]["projection"] or origin["constant"]
-                or any(u["place"]!=origin["place"] or not u["copy_type"] or
-                    u["op"]!="Operator" and not (u["op"]=="ArithmeticCheck" and u["ordinal"]>0)
-                    for u in uses)):
-            continue
-        if any(u["op"]=="Operator" and outputs_at[loc(u["at"])].get("operator") in ("Div","Rem")
-                for u in uses):
-            diagnostics.add(l)
-    # The comparison borrows the student's operands independently. Its
-    # *additional* autoref of a scratch reference feeds a single operator
-    # operand. Do not extend this to direct borrows, named refs or loans
-    # ending at some later call.
-    operator_ref=set()
-    for issue,ref in by_issue.items():
-        src=ref["place"]["local"]
-        dest=outputs.get(issue)
-        if (ref["kind"]!="Shared" or ref["place"]["projection"] or
-                not scratch(src) or not v[src]["ref"] or not dest or not scratch(dest)
-                or len(writers[src])!=1 or writers[src][0] not in by_issue
-                or users[src]!=[issue] or writers[dest]!=[issue] or len(users[dest])!=1):
-            continue
-        sink=outputs_at.get(users[dest][0])
-        if sink and blocks[sink["at"][0]].get("call_source")=="OverloadedOperator" and sink["op"]=="Call":
-            operator_ref.add((issue,users[dest][0]))
-
-    def iterator_reborrow(issue,end):
-        ref=by_issue.get(issue)
-        if not ref or ref.get("loan") is not None or ref["kind"]!="Shared":
-            return False
-        src=ref["place"]
-        if src["projection"]!=["deref"] or not v[src["local"]].get("immutable_ref"):
-            return False
-        seen=set()
-        current=issue
-        while current in outputs and current not in seen:
-            seen.add(current)
-            local=outputs[current]
-            if not scratch(local) or local in named or v[local]["user"] or writers[local]!=[current] or len(users[local])!=1:
-                return False
-            target=users[local][0]
-            call=outputs_at.get(target)
-            if not call or call["op"]!="Call":
-                return False
-            info=blocks[call["at"][0]]
-            if current==issue and info.get("bare_receiver")!=sites[issue]["span"]:
-                return False
-            if info.get("lang")=="IntoIterator" and "Desugaring(ForLoop)" in lowering(sites[target]):
-                a,z=sites[target]["callsite"]
-                x,y=sites[end]["callsite"]
-                return not blocks[int(end.split("[")[0][2:])]["cleanup"] and a<=x<=y<=z
-            if not info.get("method"):
-                return False
-            current=target
-        return False
-
-    # Fn/FnMut/FnOnce's second ABI parameter is a tuple packed
-    # by the compiler. Even f() supplies the unit tuple. The capture
-    # and every operand placed into the tuple are still required.
-    rust_call_tuple=set()
-    for l,uses in operands.items():
-        if (l in named or not scratch(l) or len(uses)!=1 or len(writers[l])!=1
-                or uses[0].get("ordinal")!=2 or uses[0].get("op")!="Call"
-                or uses[0]["place"]["projection"] or users[l]!=[loc(uses[0]["at"])]):
-            continue
-        slot=outputs_at[writers[l][0]]
-        consumer=outputs_at.get(users[l][0])
-        if ((slot.get("aggregate") or {}).get("kind")=="tuple" and not slot["place"]["projection"]
-                and consumer and consumer.get("callable") and consumer["arity"]==2
-                and sites[writers[l][0]]==sites[users[l][0]]
-                and slot["at"][0]==consumer["at"][0] and slot["at"][1]<consumer["at"][1]):
-            rust_call_tuple.add(l)
-
-    # The Range struct generated for a subscript or a for loop is
-    # internal to that desugaring. Explicit Range constructors and
-    # ranges passed to user code are excluded. The lower and upper
-    # bound operands, and all actual iterator items, remain separate.
-    range_slots=set()
-    for l,ds in writers.items():
-        if (not scratch(l) or l in named or len(ds)!=1 or len(users[l])!=1 or
-                v[l]["needs_drop"] or len(operands[l])!=1):
-            continue
-        start=ds[0]
-        end=users[l][0]
-        read=operands[l][0]
-        agg=outputs_at[start]
-        call=outputs_at.get(end)
-        if (not call or call["k"]!="CallResult" or read["op"]!="Call" or
-                read["place"]!=agg["place"] or agg["place"]["projection"] or
-                read["at"][0]!=agg["at"][0] or read["at"][1]<=agg["at"][1] or
-                (agg.get("aggregate") or {}).get("kind")!="struct" or
-                "Desugaring(RangeExpr)" not in sites[start].get("lowering",())):
-            continue
-        consumer=blocks[read["at"][0]]
-        if ((read["ordinal"]==2 and consumer.get("call_source")=="OverloadedOperator" and
-                call["callee"] in ("std::ops::Index::index","std::ops::IndexMut::index_mut",
-                "core::ops::index::Index::index","core::ops::index::IndexMut::index_mut")) or
-                (read["ordinal"]==1 and consumer.get("lang")=="IntoIterator"
-                 and "Desugaring(ForLoop)" in lowering(sites[end]))):
-            range_slots.add(l)
-
-    def hidden_await_slot(e,l):
-        if (e["k"] not in ("DropSite","RuntimeDrop") or
-                not l or v[l]["arg"] or len(writers[l])!=1):return False
-        def original(d):
-            if not (tag:=d.get("saved")):return d["place"]
-            if (tag["local"]==l and d["place"]["projection"]==
-                    ["deref",{"downcast":tag["state"]},{"field":tag["field"]}]):return dict(local=l,projection=[])
-        if (origin:=original(e))!=dict(local=l,projection=[]):return False
-        # Prove the generated slot by its binder, the language item
-        # and the unique move from IntoFuture on normal completion.
-        # Neither that input nor any field, loan or output inherits C8.
-        if not all("Desugaring(Await)" in lowering(v[l].get(k,{}))
-                   for k in ("introducer","pattern","source")):return False
-        if not v[l].get("names") or any("Desugaring(Await)" not in lowering(n["source"])
-                                       for n in v[l]["names"]):return False
-        bind=writers[l][0]
-        q=outputs_at[bind]
-        if q["op"]!="Use" or q["place"]!=origin:return False
-        takes=[x for x in rows if x["k"]=="Move" and x["at"]==q["at"] and x["op"]=="Use" and x["ordinal"]==0]
-        if len(takes)!=1:return False
-        src=takes[0]["place"]
-        j=src["local"]
-        if src["projection"] or not scratch(j) or j in named or len(writers[j])!=1:return False
-        call=outputs_at[writers[j][0]]
-        if (call["k"]!="CallResult" or call["place"]!=src or blocks[call["at"][0]].get("lang")!="IntoFuture"
-                or call["successor"]!=[q["at"][0],0] or "Desugaring(Await)" not in lowering(sites[writers[j][0]])):return False
-        sites_of_drop=[x for x in rows if x["k"]=="DropSite" and x["at"]==e["at"] and x["place"]==origin]
-        return (len(sites_of_drop)==1 and sites_of_drop[0].get("drop_origins")==[] and
-                not sites_of_drop[0]["replace"] and
-                not any(d["at"]==e["at"] and original(d)!=origin for d in b["runtime"]))
-
-    def compiler_reason(e, at, l):
-        if e["k"]=="RuntimeDrop" and e.get("saved"):l=e["saved"]["local"]
-        if hidden_await_slot(e,l):
-            return "hidden await slot from the unique IntoFuture result, no user drop regions"
-        # The lhs slot of a destructuring assignment exists only in
-        # rustc. Killing it retires the compiler reborrow of *that slot*,
-        # even when the borrow of the original owner is still required
-        # through the new holder. Never show this as a loan return.
-        if (e["k"]=="LoanEnd" and v[l].get("lhs") and not v[l].get("names")
-                and v[l]["user"] and v[l]["ref"] and not v[l]["arg"]
-                and e["place"]["projection"]==["deref"] and e["loan"] is not None
-                and sites[at].get("ends_slot")==l and e["successor"]==[e["at"][0],e["at"][1]+1]):
-            loan=loans[e["loan"]]
-            if (loan["place"]==e["place"] and loan["kind"]=="Mut { kind: Default }"
-                    and loan["loan"]==e["loan"] and scratch(loan["store"]["local"])
-                    and len(writers[l])==1 and users[l]==[loc(loan["at"])]
-                    and outputs_at[writers[l][0]]["op"]=="Use" and
-                    any(u["k"]=="Move" and u["op"]=="Use" and loc(u["at"])==writers[l][0]
-                        and u["place"]["projection"] for u in rows)):
-                return "StorageDead of AssignDesugar slot retires only its compiler reborrow"
-        # Check the hidden Try::branch output, not a type name. An
-        # explicitly created ControlFlow (and every payload operand)
-        # remains independently due.
-        if (e["k"]=="DropSite" and scratch(l) and l not in named and
-                not e["place"]["projection"] and len(writers[l])==1 and
-                not any(d["at"]==e["at"] and not d["cleanup"] for d in b["runtime"])):
-            build=writers[l][0]
-            made=outputs_at[build]
-            if (made["k"]=="CallResult" and made["place"]==e["place"]
-                    and blocks[made["at"][0]].get("lang")=="TryBranch"
-                    and "Desugaring(QuestionMark)" in lowering(v[l]["source"]) & lowering(sites[build])
-                    and sites[build]["callsite"]==v[l]["source"]["callsite"]):
-                return "drop of the hidden Try::branch result"
-        if (e["k"]=="ScopeEnd" and not writers[l] and v[l]["user"] and
-                not v[l]["arg"] and not v[l].get("static") and not users[l]):
-            # No whole or projected definition and no read, borrow
-            # or drop of any part, including on unreachable blocks.
-            return "storage only, never receives a value"
-        if l<len(v) and v[l].get("resume") and e["k"] in ("Parameter","Copy","Assignment","ScopeEnd"):
-            return "hidden poll argument"
-        if (e["k"] in ("Parameter","CallerBoundary") and b["kind"]=="Closure" and
-                l==1 and v[l]["arg"] and not e["place"]["projection"]):
-            return "implicit Fn receiver"
-        if (e["k"]=="DropSite" and e.get("tracked") and not e["place"]["projection"]
-                and e.get("drop_origins")==[] and not any(d["at"]==e["at"] for d in b["runtime"])):
-            frame=v[l].get("frame")
-            if (frame and frame["body"]==body and l==1 and v[l]["arg"] and not writers[l]
-                    and not e["replace"] and not any(x["at"]==e["at"] and x["op"] in ("call","box","drop")
-                        for x in b.get("runtime_graph",()))):
-                # The future's hidden receiver is not any of its
-                # captures. Require a real entry move of every owning
-                # field before all branches and before this Drop.
-                for field in frame["resources"]:
-                    part=dict(local=l,projection=[dict(field=field)])
-                    if part in e["initialized"] or not any(x["k"]=="Move" and x["place"]==part and
-                            x["at"][0]==0 and x["at"][1]<blocks[0]["end"][1] and
-                            (e["at"][0]!=0 or x["at"][1]<e["at"][1]) for x in rows):break
-                else:
-                    return "hidden async receiver without retained resources after initial capture moves"
-            # Hidden container only. Its ownership of each capture or
-            # loop element is checked separately. If even one field
-            # could still be dropped or a region must stay live here,
-            # leave the site open for a proof.
-            if (b["kind"]=="Closure" and l==1 and v[l]["arg"] and v[l].get("closure")==body
-                    and v[l].get("drop_fields") and not writers[l]):
-                captures=[dict(local=l,projection=[dict(field=f)]) for f in v[l]["drop_fields"]]
-                if all(p in e["absent"] and p not in e["initialized"] and
-                       any(q["k"]=="Move" and q["place"]==p for q in operands[l]) for p in captures):
-                    return "implicit Fn receiver with all droppable captures moved"
-            if scratch(l) and l not in named and len(writers[l])==1:
-                origin=outputs_at[writers[l][0]]
-                if (origin["k"]=="CallResult" and not origin["place"]["projection"]
-                        and blocks[origin["at"][0]].get("lang")=="IteratorNext"
-                        and "Desugaring(ForLoop)" in lowering(sites[writers[l][0]])):
-                    return "desugared Iterator::next slot without destructor or drop demand"
-        if e["k"]=="FakeLoan" and e["kind"]=="Fake(Shallow)":
-            return "shallow guard loan"
-        if e["k"]=="Assignment" and at in by_issue and by_issue[at]["kind"]=="Fake(Shallow)":
-            return "shallow guard assignment"
-        if e["k"]=="LoanEnd" and e["loan"] is not None and loans[e["loan"]]["kind"]=="Fake(Shallow)":
-            return "shallow guard loan end"
-        if generated_unit(e,l):
-            return "implicit unit "+e["k"]
-        k=e["k"]
-        if k=="LoanEnd" and e.get("loan") is None and iterator_reborrow(loc(e["issue"]),at):
-            return "hidden iterator reborrow through an immutable reference"
-        if k=="LoanEnd" and e.get("loan") is None and v[l]["immutable_ref"]:
-            origin=by_issue.get(loc(e["issue"]))
-            if (origin and origin["k"]=="Borrow" and origin["kind"]=="Shared" and
-                    origin.get("loan") is None and origin["place"]==e["place"] and
-                    origin["region"]==e["region"] and e["place"]["projection"]==["deref"]):
-                return "end of unindexed immutable reborrow through an immutable reference"
-        if not scratch(l) or k in ("RuntimeDrop","DropSite","ReferentWrite","GuardView","Parameter"):
-            return None
-        if k in ("Activation","LoanEnd"):
-            at = loc(e["issue"] if e["loan"] is None else loans[e["loan"]]["at"])
-        if k=="CallResult" and blocks[e["at"][0]].get("ignored_map_insert") and not e["place"]["projection"] and writers[l]==[at]:
-            if all(x in drops and drops[x]==e["place"] for x in users[l]):
-                return "unused HashMap::insert result"
-        if k=="LoanEnd" and (at,loc(e["at"])) in operator_ref:
-            return "operator autoref of scratch reference"
-        if k=="Borrow" and any(a==at for a,_ in operator_ref):
-            return "operator autoref of scratch reference"
-        if (k=="Assignment" and any(a==at for a,_ in operator_ref)
-                and e["op"]=="Ref" and not e["place"]["projection"]):
-            return "operator autoref storage for scratch reference"
-        if (k in ("Move","Copy") and e.get("op")=="Call" and not e["place"]["projection"]
-                and any(outputs[a]==l and z==at for a,z in operator_ref)):
-            return "operator autoref supplied by scratch reference"
-        # The compiler's pattern and let introducer both belong to
-        # this lowering. The payload operand, the FromResidual result
-        # and any assignment to a student binding remain separate.
-        if k=="Assignment" and question_payload.get(l)==0 and writers[l]==[at]:
-            return "question mark internal Continue slot"
-        if (k in ("Move","Copy") and question_payload.get(l)==1 and e["op"]=="Use"
-                and not e["place"]["projection"] and users[l]==[at]
-                and blocks[e["at"][0]].get("lang") in ("FromResidual","ResidualIntoTryType")):
-            to=outputs.get(at)
-            if (to and scratch(to) and to not in named and writers[to]==[at] and
-                    users[to]==[loc(blocks[e["at"][0]]["end"])] and
-                    not outputs_at[at]["place"]["projection"]):
-                return "question mark internal residual argument staging"
-        if l in range_slots and k in ("Assignment","Move","Copy"):
-            return "range literal lowering to an index or loop operand"
-        if l in diagnostics and (k=="Assignment" or k=="Copy" and e["op"]=="ArithmeticCheck"):
-            return "operand staging for the division or remainder diagnostic"
-        if l in rust_call_tuple and k in ("Assignment","Move","Copy"):
-            return "compiler tuple for rust-call ABI"
-        if v[l].get("guard_ref"):
-            return "guard reference storage"
-        if k in ("ReferenceLastUse","ReferenceBranch") and l in synthetic:
-            # This is a compiler-only slot, e.g. the binding extracting
-            # Continue. The delivery of its contents is independently due.
-            return "direct use of desugared slot"
-        if k=="ScopeEnd" and l in synthetic:
-            return "desugared storage lifetime"
-        if k=="Assignment" and l not in named and not e["place"]["projection"]:
-            if at in stage_reads:
-                return "compiler slot for a Copy operand of a built-in operator"
-            if e["op"]=="Operator":
-                return "built-in operator scratch result"
-        if (k in ("Copy","Move") and e.get("op")=="ArithmeticCheck"
-                and e.get("ordinal")==0 and e.get("copy_type") and l not in named):
-            return "compiler condition for arithmetic check"
-        if k=="Assignment" and e["op"] in ("Discriminant","CopyForDeref"):
-            return "compiler "+e["op"]+" slot"
-        op = outputs_at.get(at)
-        if k in ("Borrow","LoanEnd","Activation","Reservation"):
-            # Never hide a retained reference in a student's binding.
-            if op is None or not scratch(op["place"]["local"]):
-                return None
-            if e["place"]["projection"]==["deref"] and v[l]["ref"]:
-                return "inner autoref of scratch reference"
-        # An implicit reborrow of an anonymous reference, followed
-        # by the move of exactly that adjustment into a call. Check
-        # rustc's HIR adjustment target or a two-phase reservation and
-        # activation at this call. The original borrow and call remain
-        # separate obligations, as do any named receiver or argument.
-        if (k=="Move" and e["op"]=="Call" and e["ordinal"]>0 and not e["place"]["projection"]
-                and l not in named and v[l]["ref"] and len(writers[l])==1 and users[l]==[at]):
-            pt=writers[l][0]
-            ref=by_issue.get(pt)
-            out=outputs_at.get(pt)
-            if (ref and out and ref["store"]==e["place"]==out["place"] and out["op"]=="Ref"
-                    and ref["place"]["projection"]==["deref"] and ref["at"][0]==e["at"][0]
-                    and ref["at"][1]<e["at"][1]):
-                base=ref["place"]["local"]
-                reserved=(ref["k"]=="Reservation" and ref["loan"] is not None
-                    and loans[ref["loan"]].get("activate")==e["at"])
-                if (scratch(base) and v[base]["ref"] and
-                        (out.get("auto_ref") or reserved or v[base].get("guard_ref"))):
-                    return "call operand of a compiler-adjusted scratch reference"
-        # A literal may be staged as t = const "..."; p = &*t;
-        # f(move p). The last operation copies the implicit shared
-        # reference. Only its argument slot is compiler-created.
-        if (k=="Move" and e.get("copy_type") and e["op"]=="Call" and l not in named
-                and len(writers[l])==1 and users[l]==[at] and not e["place"]["projection"]):
-            issue=by_issue.get(writers[l][0])
-            if (issue and issue["kind"]=="Shared" and issue["store"]==e["place"]
-                    and issue["place"]["projection"]==["deref"] and issue.get("loan") is None):
-                ptr=issue["place"]["local"]
-                if (scratch(ptr) and ptr not in named and v[ptr]["immutable_ref"]
-                        and len(writers[ptr])==1 and users[ptr]==writers[l]
-                        and outputs_at[writers[ptr][0]]["constant"] and not outputs_at[writers[ptr][0]]["place"]["projection"]
-                        and v[ptr]["ty"]==v[l]["ty"]=="&str"):
-                    return "call staging for an immutable string constant"
-        if k=="Assignment" and at in by_issue:
-            base=by_issue[at]["place"]
-            if not scratch(base["local"]):
-                # The assignment and its borrow are paired, not hidden.
-                return None
-            if base["projection"]==["deref"] and v[base["local"]]["ref"]:
-                return "inner autoref storage"
-        if k in ("Move","Copy") and e["op"] in ("SwitchInt","Assert"):
-            return "branch test operand temporary"
-        kinds=lowering(sites[at])
-        if not kinds:
-            return None
-        if k in ("Move","Copy"):
-            # Keep any delivery to a student binding or the return
-            # place, plus each actual payload of a ? or a for loop.
-            if op and not scratch(op["place"]["local"]):
-                return None
-            if e["place"]["projection"] or l in residuals:
-                return None
-        if (k=="CallResult" and blocks[e["at"][0]].get("lang") in
-                ("IntoIterator","IteratorNext","TryBranch","IntoFuture")):
-            return "desugared call result"
-        if k=="CallResult":
-            return None
-        if l in synthetic or lowering(v[l]["source"]) & kinds:
-            return "internal "+sorted(kinds)[0]+" step"
-        return None
-
-    panic_cleanup = set()
-    work = [a for bb in blocks if bb.get("panic") and bb["real"] for a,_ in bb["targets"]]
-    while work:
-        z = work.pop()
-        if z not in panic_cleanup and blocks[z]["cleanup"]:
-            panic_cleanup.add(z)
-            work.extend(x for x,_ in blocks[z]["targets"])
-
-    normal_pred=defaultdict(set)
-    for bb,block in enumerate(blocks):
-        if block["real"] and not block["cleanup"]:
-            for dest,_ in block["targets"]:
-                normal_pred[dest].add(bb)
-
-    def vacated_slot(e,l,lane):
-        # Async cancellation edges may have bottom in both dataflows.
-        # Certify the empty slot separately by a must-move calculation
-        # on *all* raw normal edges, including cancellation itself.
-        if (lane!="normal" or not l or e["place"]["projection"] or e.get("initialized")!=[]
-                or e.get("absent")!=[] or not e["tracked"] or e["drop_live"] or e["replace"]
-                or e["drop_origins"] or any(d["at"]==e["at"] for d in b["runtime"])
-                or any(t["at"]==e["at"] for t in b["runtime_graph"])):return False
-        moves=[q for q in rows if q["k"]=="Move" and q["place"]==e["place"]]
-        if len(moves)!=1:return False
-        start,n=moves[0]["at"]
-        writes=[q["at"] for q in rows if q["place"]["local"]==l and q["k"] in ("Assignment","CallResult")]
-        if any(bb==start and i>=n for bb,i in writes):return False
-        seen=set()
-        pending=[e["at"][0]]
-        while pending:
-            k=pending.pop()
-            if k in seen:continue
-            if not k or k==start and n>=e["at"][1] and k==e["at"][0]:return False
-            seen.add(k)
-            if k==start:continue
-            if any(bb==k for bb,_ in writes):return False
-            preds=[j for j,bb in enumerate(blocks) if not bb["cleanup"] and [k,0] in bb["targets"]]
-            if not preds:return False
-            pending.extend(preds)
-        return start in seen
-
-    def empty_temporary(e,l,lane):
-        # Decide only the destruction of an unnamed place. Its inputs,
-        # transfers out, loans and region endpoints keep their own rows.
-        if (lane!="normal" or not e.get("tracked") or not scratch(l)
-                or l in named or v[l]["user"] or e["place"]["projection"]
-                or e.get("drop_origins")!=[] or not e.get("glue_paths")):
-            return
-        lowered=[d for d in b["runtime"] if d["at"]==e["at"] and not d["cleanup"]]
-        at=e["at"][0]
-        inbound={r["via"][0]:r for r in e["arrivals"] if len(r["via"])==2}
-        if set(inbound)!=normal_pred[at]:
-            return
-
-        def gone(place):
-            if place not in e["absent"] or place in e["initialized"]:
-                return False
-            for r in inbound.values():
-                if place==e["place"]:
-                    if r["any"] or not r["absent"]:
-                        return False
-                elif not any(p["place"]==place and p["absent"] and not p["init"] for p in r["parts"]):
-                    return False
-            return True
-
-        if not lowered and all(gone(p) for p in e["glue_paths"]):
-            return "every part with drop glue is uninitialized on all incoming edges"
-
-        arrivals={tuple(r["via"]):r for r in e["arrivals"]}
-        def variant_proof(part):
-            # Follow the complete predecessor frontier. Every path must cross
-            # a test of this exact local, with no intervening redefinition.
-            if any(not d.get("variant_gate") for d in lowered):
-                return
-            if not any(q.get("op")=="Discriminant" and q.get("input")==part for q in rows):
-                return
-            frontier=[(at,())]
-            seen=set()
-            tags=set()
-            while frontier:
-                dest,path=frontier.pop()
-                if (dest,path) in seen:
-                    continue
-                seen.add((dest,path))
-                if not dest or not normal_pred[dest]:
-                    return
-                if any(r["at"] and r["at"][0]==dest and r["at"]!=e["at"] and
-                       r["place"]["local"]==l and r["k"] in
-                       ("CallResult","Assignment","Borrow","DropSite","RuntimeDrop") for r in rows):
-                    return
-                for prior in normal_pred[dest]:
-                    if prior==dest or prior in path:
-                        return
-                    test=blocks[prior]
-                    tested=test.get("tested")
-                    discr=next((r for r in rows if r.get("op")=="Discriminant" and r["k"]=="Assignment"
-                            and r["place"]==tested and r["input"]==part and r["at"][0]==prior),None)
-                    if not discr:
-                        frontier.append((prior,(dest,)+path))
-                        continue
-                    if (tested["projection"] or len(writers[tested["local"]])!=1 or
-                            any(r["at"] and r["at"][0]==prior and r["at"][1]>discr["at"][1]
-                                and r["place"]["local"]==l for r in rows)):
-                        return
-                    selected=[z for z in discr["variants"] or ()
-                            if dict(test["switch"]).get(z["tag"],test["otherwise"])==dest]
-                    if not selected:
-                        return
-                    for z in selected:
-                        # At a join a field can be maybe-initialized in
-                        # the union merely because another incoming edge
-                        # selected a different variant. Replay this exact
-                        # suffix with rustc before testing its payload.
-                        via=(prior,dest)+path
-                        arrival=next((arrivals[via[j:]] for j in range(len(via)-1)
-                                if via[j:] in arrivals),None)
-                        if not arrival or z.get("destructor",True):
-                            return
-                        # With nested patterns the outer tag can leave a
-                        # whole inner enum. Only narrow that payload on a
-                        # later switch in THIS write-free suffix.
-                        def absent(p, start):
-                            if any(x["place"]==p and x["absent"] and not x["init"]
-                                   for x in arrival["parts"]):
-                                return True
-                            for j in range(start,len(via)-1):
-                                branch=blocks[via[j]]
-                                flag=branch.get("tested")
-                                if not flag or flag["projection"] or len(writers[flag["local"]])!=1:
-                                    continue
-                                check=next((q for q in rows if q.get("op")=="Discriminant"
-                                    and q["k"]=="Assignment" and q["place"]==flag and q["input"]==p
-                                    and q["at"][0]==via[j]),None)
-                                if not check:
-                                    continue
-                                active=[t for t in check["variants"] or ()
-                                        if dict(branch["switch"]).get(t["tag"],branch["otherwise"])==via[j+1]]
-                                return bool(active) and all(not t.get("destructor",True) and "parts" in t
-                                    and all(absent(f,j+1) for f in t["parts"]) for t in active)
-                            return False
-
-                        if "parts" not in z or not all(absent(p,1) for p in z["parts"]):
-                            return
-                        # Even if the elaborator retained a destructor
-                        # for the other variant, this tag must bypass it
-                        # at the actual generated switch. Each such block
-                        # has a unique predecessor loading this discriminant.
-                        for d in lowered:
-                            gate=d.get("variant_gate")
-                            if (part!=e["place"] or not gate or gate["subject"]!=e["place"] or d["place"]!=e["place"]
-                                    or gate["flag"]<len(v) or gate["switch"]==d["runtime"][0]):
-                                return
-                            targets=[t["target"] for t in gate["tags"]
-                                     if t["variant"]==z["index"] and t["tag"]==z["tag"]]
-                            if len(targets)!=1 or targets[0]==d["runtime"][0]:
-                                return
-                        tags.add(z["name"])
-            return tags
-
-        variants=set()
-        for part in e["glue_paths"]:
-            if not lowered and gone(part):
-                continue
-            proof=variant_proof(part)
-            if not proof:
-                return
-            variants.update(proof)
-        if variants:
-            return "all incoming variants have no remaining drop glue: "+", ".join(sorted(variants))
-
-    def category(e, at, l, lane):
-        k = e["k"]
-        if lane == "unreachable":
-            return "C4"
-        if k == "RuntimeDrop":
-            # New locals created by elaboration have different identities.
-            source = next((r for r in rows if r["k"] == "DropSite" and r["at"] == e["at"]), None)
-            if source is None:
-                return None
-            l = source["place"]["local"]
-            if e.get("variant_gate") and empty_temporary(source,l,lane):
-                return "C4"
-        if k in ("Activation", "LoanEnd"):
-            at = loc(e["issue"] if e["loan"] is None else loans[e["loan"]]["at"])
-        if l in internal:
-            return "C1"
-        if k in ("Borrow","LoanEnd") and e.get("loan") in internal_loans and lane=="normal":
-            return "C1"
-        if k in ("Copy", "Move") and e.get("copy_type") and (
-                e["op"]=="Operator" or repeated_operand(e) or
-                e["op"]=="Use" and at in stage_reads):
-            return "C2"
-        # Constant operands in MIR can be materialized before their use.
-        # Only a direct Copy into an anonymous slot, a read of that
-        # constant, or an immutable reborrow of the literal qualifies.
-        # Keep named destinations, _0, addresses of statics, and reads
-        # through a pointer to some other storage outside this rule.
-        if scratch(l) and l not in named and len(writers[l])==1:
-            origin=outputs_at[writers[l][0]]
-            if origin.get("constant") and not origin["place"]["projection"]:
-                path=e["place"]["projection"]
-                if k=="Assignment" and not e["unit"] and v[l].get("copy_type"):
-                    return "C3"
-                if k in ("Copy","Borrow","LoanEnd") and not path:
-                    return "C3"
-                if (k in ("Borrow","LoanEnd") and path==["deref"] and v[l]["immutable_ref"]
-                        and by_issue.get(at,{}).get("kind")=="Shared"):
-                    return "C3"
-        # C5 also covers the body omitted with an explicit hide.
-        # Use its DefId ancestry, never a line range or callee name.
-        # Argument supply, the call, its result and effects on outer
-        # variables all have their own occurrences in the visible body.
-        # An external write or a capture is not local to this item.
-        if (b.get("hidden_owner") and b["kind"] not in ("Closure","Coroutine")
-                and k!="ReferentWrite" and l<len(v) and not v[l].get("static") and
-                not (k in ("Assignment","CallResult","DropSite","RuntimeDrop") and
-                    "deref" in e["place"]["projection"])):
-            return "C5"
-        if hidden and only_skipped(at, l):
-            return "C5"
-        if (k=="DropSite" and e.get("tracked") and e.get("drop_live") is False
-                and not e["initialized"] and e["place"] in e["absent"]
-                and not any(d["at"] == e["at"] for d in b["runtime"])):
-            return "C7"
-        if lane=="cleanup" and e["at"] and "cleanup_keeps" in b:
-            block = e["at"][0]
-            if block not in panic_cleanup and not blocks[block].get("panic"):
-                return "C6"
-        if compiler_reason(e,loc(e["at"]),l):
-            return "C8"
-        if k=="DropSite" and (vacated_slot(e,l,lane) or empty_temporary(e,l,lane)):
-            return "C7"
-        return None
-
-    # The only instructions in these switch targets are FakeRead,
-    # PlaceMention and Nop, then Unreachable. NLL can end *inside*
-    # this block as well as at its incoming edge.
-    empty_invalid = {z for bb in blocks for z in bb.get("invalid",())}
-    for index, e in enumerate(rows):
-        at = loc(e["at"])
-        to = e.get("successor")
-        block = blocks[e["at"][0]] if at else None
-        l = e["place"]["local"]
-        if e["k"] == "RuntimeDrop":
-            lane = "cleanup" if e["cleanup"] else "normal"
-        elif not block["real"] or e["at"][0] in empty_invalid or e.get("imaginary") or to and to[0] in block.get("invalid",[]):
-            lane = "unreachable"
-        elif block["cleanup"] or to and blocks[to[0]]["cleanup"]:
-            lane = "cleanup"
-        else:
-            lane = "normal"
-        owner = ("return" if not l else "lowered" if l >= len(v) else
-                 "argument" if v[l]["arg"] else "binding" if l in named else "temporary")
-        if e["k"] == "CallResult" and v[l]["ty"] == "()":
-            owner += "-unit"
-        if e["k"] == "Move" and e["copy_type"]:
-            owner += "-copy-type"
-        if e["k"] == "DropSite" and not e["initialized"]:
-            owner += "-no-init"
-        if e["k"] == "Borrow" and e["loan"] is None:
-            owner += "-no-index"
-        rule = category(e, at, l, lane)
-        reason = compiler_reason(e,at,l) if rule=="C8" else None
-        if rule=="C4" and e["k"]=="RuntimeDrop" and e.get("variant_gate"):
-            reason="the generated variant switch excludes this destructor on every arriving tag"
-        if rule=="C7":
-            reason=("whole move dominates all cancellation paths without a refill" if vacated_slot(e,l,lane)
-                    else empty_temporary(e,l,lane) or "uninitialized with no static or runtime drop")
-        if rule=="C5" and b.get("hidden_owner"):
-            reason="item hidden on source line "+str(b["hidden_owner"])
-        yield dict(body=body, index=index, lane=lane, owner=owner, detail=reason, line=sites[at]["line"] if at else None,
-                   rule=rule, raw=e)
+from rv3_inventory import (inventory, loc, macro_chain, place, region_endpoints, unnamed_value,
+                           runtime_place, every_exit, postdominates)
 
 
 def contract_site(row):
@@ -1085,6 +190,52 @@ def partner(body, row, at, site, synthetic):
         yield i
 
 
+def joined_loan(a,b):
+    """Check a two-part phrase in the bookkeeping oracle.
+
+    Pair on both byte intervals, the original loan and the same path.
+    The raw operation checks below still have to accept the witnesses.
+    """
+    p,q=a["fact"],b["fact"]
+    loan=p.get("loan")
+    if (not loan or loan!=q.get("loan") or not isinstance(loan.get("index"),int)
+            or not loan.get("issue") or a["witness"]!="Point(At("+loan["issue"]+"))"
+            or any(a.get(k)!=b.get(k) for k in ("arm","label","cue"))
+            or any(r.get(k) is not None for k in ("both","contrast") for r in (a,b))
+            or any(b[k][0]-a[k][1]!=1 for k in ("range","brief_range"))):
+        return False
+    if a["phrase"]=="Pointer":
+        arg=b.get("pointer_input") or {}
+        def step(x):
+            m=re.fullmatch(r"bb(\d+)\[(\d+)\]",x or "")
+            return (int(m[1]),int(m[2])) if m else None
+        u,v,w,z=[step(x) for x in (loan["issue"],arg.get("address"),arg.get("after"),arg.get("call"))]
+        return (p["kind"]=="Borrow" and q["kind"]=="End" and loan["kind"]=="Shared"
+                and arg.get("argument") in (1,2) and arg.get("holder") is None
+                and isinstance(arg.get("callee"),str) and arg.get("source") and arg.get("passed")
+                and arg["source"]!=arg["passed"] and all((u,v,w,z))
+                and u[0]==v[0]==w[0]==z[0] and u[1]+1==v[1] and v[1]+1==w[1]<=z[1]
+                and b["witness"]==f'Edge({arg["address"]}, {arg["after"]})'
+                and all(q.get(k) is None for k in ("returning","secondary","link","possible",
+                                                  "purpose","guard_end","operand")))
+    if (p["kind"]!="Reserve" or q["kind"]!="Activate" or loan["kind"]!="Mutable"
+            or p["slice_coercion"] is not False or q.get("method") is not None):
+        return False
+    dest=p.get("aggregate")
+    if a["phrase"]=="Build":
+        return (q["site"]=="Aggregate" and isinstance(dest,list) and len(dest)==2
+                and isinstance(dest[1],int) and b["witness"]==f'Point(At({dest[0]}))')
+    if q["site"]!="Call" or dest is not None:
+        return False
+    point=re.fullmatch(r"Point\(At\((bb\d+\[\d+\])\)\)",b["witness"])
+    if point:
+        return (b["home"]==f'Operand({point[1]})' and f'ActivatedAt({point[1]})' in b["evidence"]
+                and b["evidence"].startswith(f'BorrowSet bw{loan["index"]} {loan["issue"]} '))
+    edge=re.fullmatch(r"Edge\((bb\d+\[\d+\]), (bb\d+\[0\])\)",b["witness"])
+    return bool(edge and b["evidence"].startswith((
+        edge[1]+" ",f'BorrowEnd@{edge[1]}~{edge[2]}/loan{loan["index"]}; {edge[1]} ')))
+
+
 def sentence_units(audit):
     """A proof id can own half a sentence. Such fragments stand or
     fall together. Use the typed phrase, same mark and actual byte
@@ -1095,11 +246,13 @@ def sentence_units(audit):
     for n,r in enumerate(records):
         if r.get("phrase") is None:
             units[n]=(n,)
+            if r["fact"]["kind"]=="StorageEnd" and r["fact"].get("parameter"):
+                ordered[r["body"],r["panel"],r["node"],r["mark"]].append(n)
         else:
             key=(r["body"],r["panel"],r["node"],r["mark"])
             ordered[key].append(n)
     def part(n):
-        q=records[n]["phrase"]
+        q=records[n].get("phrase")
         return next(iter(q)) if isinstance(q,dict) else q
     # Set membership is insufficient when two calls share one mark.
     for group in ordered.values():
@@ -1109,7 +262,55 @@ def sentence_units(audit):
             first=group[offset]
             tail=group[offset:offset+3]
             roles=tuple(map(part,tail))
+            if roles[0] is None:
+                # A shortened "nothing dropped" follows, and depends
+                # on, the *same parameter's* preceding scope sentence.
+                # The scope sentence itself is independently meaningful.
+                if roles[:2]==(None,"EmptyParameter"):
+                    n=tail[1]
+                    a,b=records[first],records[n]
+                    p,q=a["fact"],b["fact"]
+                    ok=(p["place"]==q.get("place") and q["kind"]=="NoPayload"
+                        and q.get("subject")==p["place"]["id"]
+                        and q.get("checked") is True and q.get("boxed") is False
+                        and not q.get("known") and not q.get("variant")
+                        and b.get("drop_regions")==[] and not b.get("moved_string")
+                        and all(x.get("arm") is None and x.get("label") is None for x in (a,b))
+                        and all(b[k][0]-a[k][1]==1 for k in ("range","brief_range"))
+                        and b.get("explain")=="Nothing is left to drop."
+                        and b.get("brief")=="Nothing dropped.")
+                    units[n]=(first,n) if ok else ()
+                    offset+=1
+                offset+=1
+                continue
             size=0
+            if roles[:2] == ("EitherScope", "EitherOutcome"):
+                bundle = tuple(tail[:2])
+                a, b = (records[n] for n in bundle)
+                f, g = a["fact"], b["fact"]
+                x, y = ((r.get("arm") or "").partition(" -> ") for r in (a, b))
+                ok = (a.get("witness") != b.get("witness") and x[1] and x[0] == y[0] and x[2] != y[2]
+                      and all(b[key][0] - a[key][1] == 1 for key in ("range", "brief_range"))
+                      and all(f.get(k) == g.get(k) for k in
+                              ("kind", "place", "initialized", "scope_resource", "decision"))
+                      and all((h["kind"] == "StorageEnd" and h.get("initialized") is True
+                               and not h.get("parameter"))
+                              or (h["kind"] == "Drop" and h.get("decision") == "Direct"
+                                  and h.get("flag") is False and h.get("temporary") is False
+                                  and h.get("scope_resource") is True
+                                  and h.get("leg") is None and h.get("exit") is None)
+                              for h in (f, g)))
+                for n in bundle:
+                    units[n] = bundle if ok else ()
+                offset += 2
+                continue
+            if roles[:2] in (("Pointer","Address"),("Build","DuringBuild"),("UnnamedCall","DuringCall")):
+                bundle=tuple(tail[:2])
+                ok=joined_loan(*(records[i] for i in bundle))
+                for n in bundle:
+                    units[n]=bundle if ok else ()
+                offset+=2
+                continue
             for accepted in [
                 ("SourceLoan","Adapted","FinalCall"),
                 ("Subject","Action","Finish"), ("Input","Finish"),
@@ -1415,6 +616,11 @@ def movement_components(bodies, events, audit, withheld, units):
             issues=[item for item in site[start] if item["raw"]["k"]=="Borrow"
                 and item["raw"]["place"]==source and item["raw"]["region"]==loan["region"]
                 and item["raw"]["loan"]==idx and item["raw"]["store"]==table[idx]["store"]]
+            receiver=isinstance(via,dict) and "Receiver" in via
+            if receiver and loan["kind"]=="Mutable":
+                issues=[item for item in site[start] if item["raw"]["k"]=="Reservation"
+                    and item["raw"]["place"]==source and item["raw"]["region"]==loan["region"]
+                    and item["raw"]["loan"]==idx and item["raw"]["store"]==table[idx]["store"]]
             ends=[item for item in site[end] if item["raw"]["k"]=="LoanEnd"
                 and item["raw"]["place"]==source and item["raw"]["loan"]==idx
                 and loc(item["raw"]["successor"])==h["to"]]
@@ -1425,6 +631,130 @@ def movement_components(bodies, events, audit, withheld, units):
             if not scratch(source):
                 return
             f=r["fact"]
+            if receiver:
+                route=via["Receiver"]
+                root=by_at.get(route["producer"])
+                call=by_at.get(end)
+                slot=table[idx]["store"]
+                ptr=by_at.get(start)
+                read=input_at(end,1,slot)
+                on=route.get("on")
+                if "iterator" in route: # Previously serialized intervals.
+                    on={"Iterator":route["iterator"]} if route["iterator"] else "Receipt"
+                if on=="Receipt":
+                    if (f["kind"]!="Result" or f["via"]!="Temporary" or f["dest"]!=loan["source"]
+                            or f["dest"]["ty"]!="Value"):
+                        return
+                    maker=f["callee"]
+                elif isinstance(on,dict) and set(on)=={"Method"}:
+                    maker=on["Method"]
+                    if (loan["kind"]!="Shared" or f["kind"]!="Result" or f["via"]!="Temporary"
+                            or route["method"]!=f["callee"] or not call or point_edge(call)!=r["witness"]
+                            or call["raw"]["place"]!=f["dest"]["id"]):
+                        return
+                elif isinstance(on,dict) and set(on)=={"Iterator"}:
+                    iterator=on["Iterator"]
+                    if isinstance(iterator,dict):
+                        maker=iterator["maker"]
+                        if not root or (iterator["ty"] is not None and
+                                root["raw"]["type"].partition("<")[0].split("::")[-1]!=iterator["ty"]):
+                            return
+                    else:
+                        maker=iterator
+                    if (bb.get("lang")!="IteratorNext" or loan["kind"]!="Mutable"
+                            or table[idx].get("activate")!=e["at"]):
+                        return
+                    if f["kind"]=="Relay":
+                        if ("Direct" not in f["mode"] or f["argument"]!=1 or f["callee"]!=route["method"]):
+                            return
+                    elif f["kind"]=="Result" and isinstance(f["via"],dict) and "WithInputs" in f["via"]:
+                        chain=f["via"]["WithInputs"]
+                        inner=chain["first"]
+                        result=by_at.get(r["delivery"])
+                        moved=input_at(r["delivery"],1,inner["temporary"])
+                        if (chain["second"] or chain["producer"]!=route["method"] or not call
+                                or inner["argument"]!=1 or inner["call"]!=end or inner["normal"]!=h["to"]
+                                or inner["temporary"]!=call["raw"]["place"] or not moved
+                                or not reaches(call,moved) or not qualified_call(result,f["callee"])
+                                or result["raw"]["place"]!=f["dest"]["id"] or point_edge(result)!=r["witness"]):
+                            return
+                    else:
+                        return
+                else:
+                    return
+                if (not qualified_call(root,maker)
+                        or root["raw"]["place"]!=source or not reaches(root,issues[0])
+                        or not ptr or ptr["raw"]["op"]!="Ref" or ptr["raw"]["place"]!=slot
+                        or slot!=route["receiver"] or not read or read["raw"]["k"]!="Move"
+                        or not reaches(ptr,read) or not callee(call,route["method"])
+                        or not bb.get("method") or bb.get("call_source")!="Normal"
+                        or call["raw"]["successor"]!=e["successor"] or e["imaginary"]
+                        or [e["successor"],idx] not in bodies[body]["region_exits"]):
+                    return
+                activation=[q for q in site[end] if q["raw"]["k"]=="Activation" and
+                            q["raw"]["place"]==source and q["raw"]["loan"]==idx]
+                if loan["kind"]=="Mutable":
+                    if (issues[0]["raw"]["kind"]!="Mut { kind: TwoPhaseBorrow }" or
+                            table[idx].get("activate")!=e["at"] or len(activation)!=1):
+                        return
+                elif (loan["kind"]!="Shared" or issues[0]["raw"]["kind"]!="Shared" or
+                        activation or table[idx].get("activate")):
+                    return
+                prove([root,issues[0],ptr,*activation,read,ends[0]],"temporary borrowed as method receiver")
+                return
+            if isinstance(via,dict) and "Argument" in via:
+                ride=via["Argument"]
+                root=by_at.get(ride["producer"])
+                slot=table[idx]["store"]
+                ptr=by_at.get(start)
+                again=ride["reborrow"]
+                second=by_at.get(again)
+                use=by_at.get(ride["call"])
+                if (f["kind"]!="Result" or f["via"]!="Temporary" or f["dest"]!=loan["source"]
+                        or not qualified_call(root,f["callee"]) or root["raw"]["place"]!=source
+                        or not reaches(root,issues[0]) or not ptr or ptr["raw"]["op"]!="Ref"
+                        or ptr["raw"]["place"]!=slot or not scratch(slot)
+                        or not second or second["raw"]["op"]!="Ref" or not reaches(ptr,second)
+                        or not qualified_call(use,ride["callee"]) or use["raw"]["arity"]!=1):
+                    return
+                arg=second["raw"]["place"]
+                read=input_at(ride["call"],1,arg)
+                if not read or read["raw"]["k"]!="Move" or not reaches(second,read):
+                    return
+                j=ride["index"]
+                base=dict(local=slot["local"],projection=["deref"])
+                extra=[q["raw"] for q in site[again] if q["raw"]["k"] in ("Borrow","Reservation")
+                       and q["raw"]["place"]==base and q["raw"]["store"]==arg and q["raw"]["loan"]==j
+                       and q["raw"]["region"]==ride["region"]]
+                last=[q["raw"] for q in site[end] if q["raw"]["k"]=="LoanEnd" and q["raw"]["place"]==base
+                      and q["raw"]["loan"]==j and not q["raw"]["imaginary"]
+                      and q["raw"]["successor"]==e["successor"]]
+                if len(extra)!=1 or len(last)!=1 or e["imaginary"]:
+                    return
+                if j is None:
+                    if (loan["kind"]!="Shared" or extra[0]["kind"]!="Shared"
+                            or loc(last[0]["issue"])!=again or last[0]["region"]!=ride["region"]):
+                        return
+                elif (j>=len(table) or loan["kind"]!="Mutable" or extra[0]["k"]!="Reservation"
+                        or table[j].get("activate")!=use["raw"]["at"]
+                        or [e["successor"],j] not in bodies[body]["region_exits"]):
+                    return
+                mac=ride["assertion"]
+                if mac:
+                    if (mac not in ("assert_eq","assert_ne") or not bb.get("switch")
+                            or len(bb["targets"])!=2 or not any(name==mac for _,name in
+                                bodies[body]["sites"][end]["macros"])):
+                        return
+                    good="1" if mac=="assert_eq" else "0"
+                    chosen=dict(bb["switch"]).get(good,bb["otherwise"])
+                    if (e["successor"]!=[chosen,0] or not reaches(use,ends[0]) or
+                            not any(k!=chosen and blocks[k].get("callee")=="core::panicking::assert_failed"
+                                    for k,_ in bb["targets"])):
+                        return
+                elif ride["call"]!=end or e["successor"]!=use["raw"]["successor"]:
+                    return
+                prove([root,issues[0],ptr,ends[0]],"explicit temporary reference supplied to function")
+                return
             if isinstance(via,dict) and "Guard" in via:
                 route=via["Guard"]
                 if f["kind"]!="Result" or f["via"]!="Temporary" or f["dest"]["id"]!=source:
@@ -4311,80 +3641,6 @@ def movement_components(bodies, events, audit, withheld, units):
             deliver_components(n,receipt)
 
 
-def runtime_place(body,drop):
-    """Replay fresh pointer assignments recorded in elaborated MIR.
-
-    Fresh locals must have unique definitions dominating the drop,
-    in the scope that originated at the same static terminator. The
-    exporter checks these facts plus the pointee type and cast kind.
-    """
-    p=drop["place"]
-    if p["local"]<len(body["vars"]):
-        return p
-    pointer=drop.get("pointer")
-    if not pointer:
-        return
-    seen=set()
-    for step in pointer["path"]:
-        l=p["local"]
-        if (l<len(body["vars"]) or l in seen or p["projection"][:1]!=["deref"]
-                or step["dest"]!=dict(local=l,projection=[])):
-            return
-        seen.add(l)
-        src=step["input"]
-        path=src["projection"]
-        if step["op"]=="Box":
-            if path[-2:]!=[{"field":0},{"field":0}]:
-                return
-            path=path[:-2]
-        elif step["op"]!="Copy":
-            return
-        p=dict(local=src["local"],projection=path+p["projection"])
-    if p["local"]<len(body["vars"]) and pointer["place"]==p:
-        return p
-
-
-def every_exit(body,site,paths):
-    """Cover every incoming execution suffix. The front of a path
-    may itself be a join; stop only at an actual proved departure."""
-    end=(site["at"][0],)
-    if not paths:return
-    prefix={key[i:] for key in paths for i in range(len(key))}
-    stack=[end]
-    covered=[]
-    while stack:
-        suffix=stack.pop()
-        if suffix in paths:
-            covered.append(paths[suffix])
-            continue
-        if suffix not in prefix or not suffix[0]:return
-        prev=[(k,)+suffix for k,bb in enumerate(body["blocks"]) if
-            bb["real"] and not bb["cleanup"] and [suffix[0],0] in bb["targets"]]
-        if not prev:return
-        stack.extend(prev)
-    return covered
-
-
-def postdominates(body,at,bb,cleanup=False):
-    # Use the independently tagged runtime graph. Least fixed point
-    # rejects cycles and any normal bypass to a different scope.
-    graph={b["bb"]:b for b in body.get("runtime_graph",())}
-    inside={k for k,v in graph.items() if v["at"]==at and v["cleanup"]==cleanup}
-    if bb not in inside:return False
-    roots=inside & {0}
-    for k,v in graph.items():
-        if k not in inside:roots.update(inside.intersection(v["targets"]))
-    if not roots:return False
-    must={bb}
-    while True:
-        more=set()
-        for k in inside-must:
-            targets={t for t in graph[k]["targets"] if graph[t]["cleanup"]==cleanup}
-            if targets and targets<=must:more.add(k)
-        if not more:return roots<=must
-        must.update(more)
-
-
 def cover_rows(items,records,units,reason):
     ids=sorted({j for n in records for j in units[n]})
     if not ids:return
@@ -5116,32 +4372,6 @@ def destruction_steps(body,site,parent,row,record):
         return "destructor through the elaborated pointer of this Box"
 
 
-def unnamed_value(body, row, instruction):
-    """C9. Check every end of this instruction, including explicit projections.
-
-    Require a second certificate derived by the MIR visitor. That pass sees
-    implicit uses, reopens the substituted type and runs needs_drop itself.
-    """
-    e = row["raw"]
-    if e["k"] not in {"Assignment","CallResult","Move","Copy"}:
-        return False
-    if e.get("repr") != {"glue":False, "plain":True} or body["kind"].startswith("Static"):
-        return False
-    def anonymous(p):
-        v = body["vars"][p["local"]]
-        if (v["arg"] or v["user"] or v.get("names") or v.get("guard_ref")
-                or v.get("static") or "deref" in p["projection"]):
-            return False
-        return all("index" not in step or anonymous(dict(local=step["index"],projection=[]))
-                   for step in p["projection"] if isinstance(step,dict))
-    for peer in instruction:
-        q = peer["raw"]
-        if q["k"] in {"Assignment","CallResult","Move","Copy","Borrow","Reservation","FakeLoan"}:
-            if not anonymous(q["place"]) or q.get("input") and not anonymous(q["input"]):
-                return False
-    return e.get("checked_c9") is True
-
-
 def compare(bodies, audit, withheld=()):
     units=sentence_units(audit)
     withheld=set(withheld)
@@ -5674,6 +4904,8 @@ def compare(bodies, audit, withheld=()):
             if unnamed_value(indexed[bd],i,sites[bd][loc(i["raw"]["at"])]):
                 i["rule"] = "C9"
                 i["detail"] = "unnamed ends, no drop glue, reference, pointer or unresolved type"
+            elif i.get("extension"):
+                i["rule"], i["detail"] = i["extension"]
     return events,reverse
 
 
@@ -5786,7 +5018,7 @@ def main():
                         c[i["rule"] or "new"] += 1
                     c["stated" if i["stated"] else "carved" if i["rule"] else "missing"] += 1
     print(len(pairs),"programs")
-    keys = "all absent C1 C2 C3 C4 C5 C6 C7 C8 new stated carved missing cleanup-uncovered C1-total C2-total C3-total C4-total C5-total C6-total C7-total C8-total C9 C9-total verified-step unlinked".split()
+    keys = "all absent C1 C2 C3 C4 C5 C6 C7 C8 new stated carved missing cleanup-uncovered C1-total C2-total C3-total C4-total C5-total C6-total C7-total C8-total C9 C9-total C10 C10-total verified-step unlinked".split()
     print("suite kind",*keys)
     for (suite,k),c in sorted(stats.items()):
         print(suite,k,*(c[x] for x in keys))

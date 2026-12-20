@@ -6,8 +6,13 @@
 use super::*;
 use rustc_middle::mir::visit::{PlaceContext, Visitor};
 pub(super) struct Uses<'tcx> {
+    // One body, one set of HIR identities for the registered columns.
+    pub(super) shadow_sites: std::cell::OnceCell<BTreeMap<Local, (rustc_hir::HirId, captions::shadow::Site)>>,
+    // A closure can use a captured binding on many marks. Cache only
+    // its root label, keyed by the original HIR binding in this proof.
+    pub(super) captured_labels: std::cell::RefCell<std::collections::HashMap<rustc_hir::HirId, String>>,
     pub(super) touches:BTreeMap<Local,BTreeSet<Location>>,
-    drops:BTreeMap<Local,BTreeSet<Location>>,
+    pub(super) drops:BTreeMap<Local,BTreeSet<Location>>,
     pub(super) calls:BTreeSet<Location>,
     returns:BTreeSet<Location>,
     joins:BTreeSet<Location>,
@@ -63,6 +68,8 @@ impl<'tcx> Uses<'tcx> {
     // a use of several places, and a place can have several occurrences.
     pub(super) fn read(tcx:TyCtxt<'tcx>,mir:&Body<'tcx>)->Self {
         let mut uses = Uses {
+            shadow_sites: Default::default(),
+            captured_labels: Default::default(),
             refs: BTreeMap::new(),
             tcx,
             touches:BTreeMap::new(),drops:BTreeMap::new(),calls:BTreeSet::new(),returns:BTreeSet::new(),joins:BTreeSet::new(),
@@ -317,12 +324,17 @@ impl Compiler<'_, '_> {
             if let Fact::Borrow{usage:Some(u@BorrowUse::MacroTuple{..}),..}=&p.fact{
                 if self.packed_borrow(at).as_ref()!=Some(u){return false}
             }
+            if let Some(receipt)=&p.execution.called {
+                if self.called_result(p).as_ref()!=Some(receipt){return false}
+            }
             if let Some(input)=&p.execution.supplied {
                 if !input.build.dominates(at,self.mir.basic_blocks.dominators()) ||
                     input.argument==0 || !arg(at,input.argument-1,&input.slot) ||
                     self.empty_input(p).as_ref()!=Some(input){return false}
             }
             let valid=match &p.fact{
+                Fact::StaticInit{dest,hash,mutable,value}=>self.check_static_initializer(p, dest, *hash, *mutable, value, extra),
+                Fact::StaticAccess{..}=>self.check_static_access(p, at, extra, nodes),
                 Fact::Caption{label}=>self.check_caption(label,at,nodes.get(p.node).copied(),extra),
                 Fact::Constructed{passed,slot,adt,tag,variant,fields,tuple}=>{
                     matches!(p.route.as_slice(),[build,call] if *call==at && succ.is_none() &&
@@ -595,7 +607,8 @@ impl Compiler<'_, '_> {
                         _=>false,
                     }
                 },
-                Fact::Result{via:ResultPath::EarlyReturn{branch,input,residual,..},dest,..}=>
+                Fact::Result{via:ResultPath::EarlyReturn{branch,input,residual,moves_parse_error,..},dest,..}=>
+                    (!moves_parse_error || self.failure(at).is_some_and(|(fact,route,_)|fact==p.fact && route==p.route)) &&
                     normal.get(&at)==succ.as_ref() && succ.is_some() &&
                     dest.id==PlaceId::local(RETURN_PLACE) && p.route.first()==Some(branch) && p.route.last()==Some(&at)
                     && matches!(self.term(*branch),Some(TerminatorKind::Call{destination,args,..})
@@ -696,7 +709,7 @@ impl Compiler<'_, '_> {
                     }
                     ok && frontier.is_empty()
                 },
-                Fact::PartTaken{place,part}=>place.id.contains(&part.id) && part.id!=place.id &&
+                Fact::PartTaken{place,part,..}=>place.id.contains(&part.id) && part.id!=place.id &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(q,m)|*m && q.as_ref()==Some(&part.id))),
                 Fact::FieldsMoved{place,paths}=>!paths.is_empty() && paths.iter().all(|q|place.id.contains(q)) &&
                     uses.operands.get(&at).is_some_and(|ops|ops.iter().any(|(slot,moved)|*moved && slot.as_ref().is_some_and(|q|place.id.contains(q)))),
@@ -794,11 +807,15 @@ impl Compiler<'_, '_> {
                 // on that *same* selected edge. Rebind the printed
                 // occurrence to the issue and both real endpoints.
                 if let (Fact::End{loan,..},Some(to))=(&p.fact,succ){
+                    // A second loan can borrow a member of the IndexMut
+                    // result. Recheck its chain to this column, then match
+                    // the collection's own loan on this exact return edge.
+                    let parent=local.and_then(|l| self.indexed_release_parent(p,l));
                     if self.real_edge(at,to) && p.context.contains(&Cut::OnEdge(at,to)) &&
                         n.attribute("data-rv-effect").is_some_and(|tokens|{
                             let key=format!("BorrowEnd@{at:?}~{to:?}/loan");
                             tokens.split_whitespace().filter_map(|x|x.strip_prefix(&key))
-                                .filter_map(|x|x.parse::<usize>().ok()).any(|k|loan.index.is_none_or(|i|i==k))
+                                .filter_map(|x|x.parse::<usize>().ok()).any(|k|loan.index.is_none_or(|i|i==k) || parent==Some(k))
                         }){return true}
                 }
                 gaps.push(json!({"node":p.node,"body":p.domain.body.def_index(),"reason":"column mismatch","column":local.map(Local::as_u32),"witness":format!("{:?}",p.domain.witness),"fact":p.fact}));
@@ -806,15 +823,64 @@ impl Compiler<'_, '_> {
             }
             true
         });
+        self.bind_static_results(proofs, extra);
     }
+}
+
+// A spelling cannot select a local. Follow rustc's lint root to the
+// canonical binding pattern, including the shared id of an or-pattern.
+// In particular, ref mut changes the type of the reference, not the
+// mutability of the binding (the second component of BindingMode).
+pub(super) struct Declaration {
+    pub id: rustc_hir::HirId,
+    pub ident: rustc_span::Ident,
+    pub scope: SourceScope,
+    pub mutable: bool,
+    pub column: String,
+}
+
+pub(super) fn declaration<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    mir: &Body<'tcx>,
+    lexical: &crate::expr_visitor_utils::BindingNames,
+    local: Local,
+) -> Option<Declaration> {
+    let decl = &mir.local_decls[local];
+    let LocalInfo::User(BindingForm::Var(var)) = decl.local_info() else { return None };
+    let (id, column) = lexical.local(tcx, mir, local)?;
+    let rustc_hir::Node::Pat(pat) = tcx.hir_node(id) else { return None };
+    let rustc_hir::PatKind::Binding(mode, key, ident, _) = pat.kind else { return None };
+    if key != id || tcx.hir_enclosing_body_owner(id) != mir.source.def_id().expect_local()
+        || ident.span.is_dummy() || ident.span.from_expansion() || pat.span.from_expansion()
+        || mode.1 != var.binding_mode.1 || !decl.source_info.span.contains(ident.span)
+    {
+        return None;
+    }
+    let mut entries = mir.var_debug_info.iter().filter(|v|
+        matches!(v.value, VarDebugInfoContents::Place(p) if p.as_local() == Some(local)));
+    let info = entries.next()?;
+    if entries.next().is_some() || info.name != ident.name
+        || !info.source_info.span.contains(ident.span)
+    {
+        return None;
+    }
+    Some(Declaration {
+        id, ident, scope: info.source_info.scope, mutable: mode.1.is_mut(),
+        column,
+    })
 }
 
 // A compiler local is the identity, even when two loops or two
 // mutually exclusive arms use the same spelling. A depth suffix
 // already separates lexical shadows. For duplicate display names
-// require distinct sibling debug scopes or one identical HIR binding
-// lowered more than once. A source line never disambiguates a name.
-pub(super) fn separate(mir: &Body<'_>, locals: &[Local]) -> bool {
+// require disjoint scopes or one identical HIR binding lowered more
+// than once. A source line never disambiguates a name.
+pub(super) fn separate<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    mir: &Body<'tcx>,
+    lexical: &crate::expr_visitor_utils::BindingNames,
+    locals: &[Local],
+) -> bool {
     let mut proven = Vec::new();
     for &l in locals {
         let decl = &mir.local_decls[l];
@@ -843,8 +909,23 @@ pub(super) fn separate(mir: &Body<'_>, locals: &[Local]) -> bool {
         proven.push((scope, scopes, alias));
     }
     proven.iter().enumerate().all(|(i, (a, anc, alias))| {
-        proven[..i].iter().all(|(b, other, peer)| {
-            (!anc.contains(b) && !other.contains(a)) || (alias.is_some() && alias == peer)
+        proven[..i].iter().enumerate().all(|(j, (b, other, peer))| {
+            if (!anc.contains(b) && !other.contains(a)) || (alias.is_some() && alias == peer) {
+                return true;
+            }
+            // A let chain can put the success binding in the root
+            // debug scope. Require both exact pattern/slot links and
+            // disjoint rustc variable scopes (e.g. IfThen vs else).
+            let (Some(left), Some(right)) = (
+                declaration(tcx, mir, lexical, locals[i]),
+                declaration(tcx, mir, lexical, locals[j]),
+            ) else { return false };
+            let scopes = tcx.region_scope_tree(mir.source.def_id().expect_local());
+            let (Some(x), Some(y)) = (
+                scopes.var_scope(left.id.local_id),
+                scopes.var_scope(right.id.local_id),
+            ) else { return false };
+            left.id != right.id && !scopes.is_subscope_of(x, y) && !scopes.is_subscope_of(y, x)
         })
     })
 }

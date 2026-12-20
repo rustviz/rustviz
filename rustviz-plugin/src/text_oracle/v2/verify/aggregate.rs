@@ -112,6 +112,9 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     pub(super) fn receiving_place(&self, p: Place<'tcx>) -> Option<Named> {
         if p.as_local() == Some(RETURN_PLACE) {
+            if let Some((item, ..)) = self.static_destination() {
+                return Some(item);
+            }
             return Some(Named {
                 id: PlaceId::local(RETURN_PLACE),
                 name: "the return value".into(),
@@ -160,6 +163,19 @@ impl<'tcx> Compiler<'_, 'tcx> {
         for _ in 0..16 {
             if let Some(d) = self.assembled(to, temp, &parts, leaf) {
                 return Some(d);
+            }
+            // A call result has its own receipt proof with its
+            // normal successor and exact component (receipts.rs).
+            if !parts.is_empty() && self.place_matches(to,temp)
+                && matches!(self.assignment(*route.first()?),Some((_,Rvalue::Use(_)|Rvalue::Aggregate(..)))) {
+                if let Some(mut owner) = self.literal_product(*route.last()?, temp) {
+                    for part in &parts {
+                        part.project(&mut owner.id,&mut owner.name);
+                    }
+                    owner.ty=leaf;
+                    owner.components=parts;
+                    return Some(Destination::Place(owner));
+                }
             }
             let at = self.consumer(*route.last()?, temp)?;
             if route.contains(&at) {
@@ -641,5 +657,51 @@ impl Compiler<'_, '_> {
             }
         }
         None
+    }
+}
+
+
+#[derive(Debug)]
+pub(in super::super) struct StrokeValue {
+    pub label: String,
+    pub owns: bool,
+}
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    /// Only enrich the value-only stroke. Its place may be a projection,
+    /// so looking up the root local's type would name the wrong value.
+    pub(super) fn stroke_value(&self, fact: &Fact) -> Option<StrokeValue> {
+        let Fact::Access {
+            place,
+            access: Access::Read | Access::Initialized | Access::SharedDuring,
+            owned_type: None, ..
+        } = fact else { return None };
+        if place.ty != Category::Value {
+            return None;
+        }
+        let q = state::State::product_place(self, &place.id)?;
+        let t = q.ty(self.mir, self.tcx).ty;
+        let leaf = |t: Ty<'tcx>| match t.kind() {
+            ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) => Some(t.to_string()),
+            ty::Adt(def, args) if !def.is_union() && args.is_empty() =>
+                Some(self.tcx.item_name(def.did()).to_string()),
+            _ => None,
+        };
+        let label = match t.kind() {
+            ty::Tuple(parts) if (2..=4).contains(&parts.len()) => {
+                let parts = parts.iter().map(leaf).collect::<Option<Vec<_>>>()?;
+                format!("({})", parts.join(", "))
+            }
+            ty::Array(elem, len) =>
+                format!("[{}; {}]", leaf(*elem)?, len.try_to_target_usize(self.tcx)?),
+            ty::Closure(..) => return Some(StrokeValue { label: self.value_label(q)?, owns: false }),
+            ty::Param(p) if !p.name.as_str().contains(char::is_whitespace) =>
+                return Some(StrokeValue { label: self.value_label(q)?, owns: false }),
+            _ => leaf(t)?,
+        };
+        Some(StrokeValue {
+            label,
+            owns: t.needs_drop(self.tcx, self.mir.typing_env(self.tcx)),
+        })
     }
 }

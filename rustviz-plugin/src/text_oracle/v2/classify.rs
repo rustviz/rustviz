@@ -308,8 +308,8 @@ impl Classes {
         if let Some(bb)=occ["exit"][0].as_u64(){
             source=Location{block:BasicBlock::from_u32(bb as u32),statement_index:occ["exit"][1].as_u64()? as usize};
         }
-        if self.primary_panic.contains(&(body,source)){return None}
-        Some(json!({"cleanup":format!("{at:?}"),"successor":block}))
+        Some(json!({"cleanup":format!("{at:?}"),"successor":block,
+            "explicit_panic":self.primary_panic.contains(&(body,source))}))
     }
     pub(super) fn report_leg(&self,body:u32,t:&crate::facts::draw_model::transfers::Transfer)->Option<&Value>{
         let at=t.proof.final_at?;

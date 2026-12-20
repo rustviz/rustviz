@@ -932,7 +932,7 @@ pub(super) fn collect_call_holder_chains_and_reborrows<'a, 'bwf, 'tcx>(
             // a, &mut b)`), else the variable.
             let mut names = Vec::new();
             if let Some(at) = got_at.get(local) {
-                let with: BTreeSet<Origin> = [pol.as_ref(), spol.as_ref()]
+                let with: BTreeSet<Origin> = [pol.as_deref(), spol.as_ref()]
                     .into_iter()
                     .flatten()
                     .filter_map(|o| o.origin_contains_loan_at.get(at))
