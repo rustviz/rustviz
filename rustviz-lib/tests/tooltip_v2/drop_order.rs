@@ -1171,6 +1171,34 @@ mod moved_input {
     }
 
     #[test]
+    fn a_type_parameter_can_be_instantiated_without_drop_glue() {
+        // Generic MIR keeps a drop of (*_4).1 before storing _3. For
+        // get::<u32> there is no destructor to run at this site.
+        let svg = timeline(
+            "fn get<T>(x: &mut (i32, T)) -> &mut (i32, T) { x }\nfn f<T>(c: &mut (i32, T), next: T) {\n    get(c).1 = next;\n}\n",
+        );
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(
+                text.contains("type T")
+                    && text.contains("if needed")
+                    && text.contains("second field through get’s returned reference")
+                    && text.contains("from next"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_replacements_on_one_dot_are_not_one_unconditional_store() {
+        let svg = timeline(&format!(
+            "{PAIR}fn f(c: &mut (String, String), next: String, yes: bool) {{\n    if yes {{ pair(c).0 = next; }} else {{ pair(c).1 = next; }}\n}}\n"
+        ));
+        for text in words(&svg, "next@L3:dot:") {
+            assert!(!text.contains("through pair’s returned reference"), "{text}");
+        }
+    }
+
+    #[test]
     fn the_lhs_can_exit_instead_of_replacing_the_old_field() {
         // The staged input can be destroyed on the early return. Its
         // unconditional move dot cannot carry the later replacement.
@@ -1261,6 +1289,73 @@ mod nested_payload {
                 "packet.z dropped. packet.b dropped. Box destructor for *packet runs. Box destructor for packet runs.",
             ]
         );
+    }
+
+    #[test]
+    fn array_fragments_follow_the_drop_edges_instead_of_index_order() {
+        // On the normal edge, the half-open suffix reaches the
+        // one-element prefix. The two Box calls follow both drops.
+        let svg = timeline(
+            "fn f(b: Box<Box<[String;4]>>) -> String {\n    let [_, x, _, _] = **b;\n    x\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b[2..4]. Rust drops b[0]. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b[2..4] dropped. b[0] dropped. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_visible_field_stays_before_the_hidden_remainder() {
+        // bb0 drops visible, then bb8 drops hidden. The visible
+        // field has its own receipt before both Box calls.
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, pub visible: String, hidden: String } }\nfn f(b: Box<Box<m::R>>) -> String {\n    b.a\n}\n",
+        );
+        assert_eq!(
+            words(&svg, "b@L4:dot:"),
+            [
+                "Rust drops b.visible here. Rust drops b.hidden. Rust runs the Box destructor for *b here. Rust runs the Box destructor for b here.",
+                "b.visible dropped. b.hidden dropped. Box destructor for *b runs. Box destructor for b runs.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_keyword_field_keeps_its_rust_spelling() {
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, r#type: String } }\nfn f(b: Box<Box<m::R>>) -> String {\n    b.a\n}\n",
+        );
+        for text in words(&svg, "b@L4:dot:") {
+            assert!(text.contains("b.r#type") && !text.contains("b.type"), "{text}");
+        }
+    }
+
+    #[test]
+    fn replacing_the_boxes_drops_only_the_old_remainder() {
+        // The suffix of the old payload is destroyed before the
+        // replacement. The final drop of b has a new, complete value.
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, b: String } }\nfn f(mut b: Box<Box<m::R>>, other: Box<Box<m::R>>) -> String {\n    let old = b.a;\n    b = other;\n    old\n}\n",
+        );
+        let [explain, brief] = words(&svg, "b@L4:dot:");
+        assert!(explain.starts_with("Rust drops the old value in b.b. Rust runs the Box destructor for the old value in *b. Rust runs the Box destructor for the old value in b."), "{explain}");
+        assert!(brief.starts_with("Old value in b.b dropped. Box destructor for the old value in *b runs. Box destructor for the old value in b runs."), "{brief}");
+        for text in words(&svg, "b@L6:dot:") {
+            assert!(!text.contains("b.b") && !text.contains("old value"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_shadowed_owner_cannot_name_a_distinct_payload() {
+        let svg = timeline(
+            "mod m { pub struct R { pub a: String, b: String } }\nfn f(b: Box<Box<m::R>>, other: Box<Box<m::R>>) -> String {\n    let x = b.a;\n    let b = other;\n    drop(b);\n    x\n}\n",
+        );
+        for text in words(&svg, "b@L7:dot:") {
+            assert!(!text.contains("b.b") && !text.contains("b₂.b"), "{text}");
+        }
     }
 
     #[test]
