@@ -166,7 +166,9 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
     let Some(components) = a["components"].as_array() else { return false };
     let Some(offset) = route.len().checked_sub(components.len() + 5) else { return false };
     let [initial, again, .., array, pass, call] = &route[offset..] else { return false };
-    s["phrase"] == "VectorElement" && index < n && initial != again
+    matches!((r["phrase"].as_str(), s["phrase"].as_str()),
+        (Some("VectorReborrow"), Some("VectorElement")) |
+        (Some("VectorPosition"), Some("VectorHolds"))) && index < n && initial != again
         && ["body","arm","cue","label","route","delivery"].iter().all(|&k| r[k] == s[k])
         && r["fact"]["kind"] == "Handoff" && s["fact"]["kind"] == "Handoff"
         && r["witness"] != s["witness"] && r["delivery"] == *call
@@ -183,6 +185,34 @@ fn vector_loan(r: &Value, s: &Value) -> bool {
         && a["components"] == b["components"]
         && [a,b].iter().all(|d| d["source_side"] == true && d["receipt"] == false
             && d["read"] == d["origin"]["Borrow"]["issue"])
+}
+
+fn vector_reference(lines: &[&Value]) -> Option<()> {
+    let &[start, position, holds] = lines else { return None };
+    let fact = &start["fact"];
+    let loan = &fact["loan"];
+    let delivery = &position["fact"]["delivery"];
+    let original = &delivery["origin"]["Borrow"];
+    if fact["kind"] != "Borrow" || !start["phrase"].is_null()
+        || !["usage", "to", "formatting"].iter().all(|&k| fact[k].is_null())
+        || !["body", "arm", "cue", "label", "witness"].iter().all(|&k| start[k] == position[k])
+        || !loan["index"].is_u64() || !["issue", "source", "kind"].iter().all(|&k| loan[k] == original[k])
+        || start["witness"] != format!("Point(At({}))", loan["issue"].as_str()?)
+        || holds["explain"] != "holds this reference." || holds["brief"] != holds["explain"]
+    {
+        return None;
+    }
+    let index = delivery["parcel"]["Vector"]["index"].as_u64()?;
+    let (full, short) = match delivery["components"].as_array()?.as_slice() {
+        [] => (format!("Element {index} of the new vector"), format!("Vector element {index}")),
+        [part] => {
+            let field = part["Field"]["field"].as_str()?;
+            (format!("Field {field} of element {index} of the new vector"),
+                format!("Field {field} of vector element {index}"))
+        }
+        _ => return None,
+    };
+    (position["explain"] == full && position["brief"] == short).then_some(())
 }
 
 // A single guard message has three proof ranges. One edge can
@@ -432,8 +462,529 @@ fn scope_group(lines: &[&Value]) -> Option<()> {
     }
 }
 
+// One invocation can place related sentences on five different
+// pointer targets. Preserve the original combination of facts,
+// in particular the Copy, the earlier drop and the result edge.
+fn invocation_receipts(r: &Value, info: &Value, all: &[Value]) -> Option<()> {
+    let written = info["written"].as_str()?;
+    let line = info["line"].as_u64()?;
+    let call = info["call"].as_str()?;
+    let copy = info["copy"].as_str()?;
+    let write = info["write"].as_str()?;
+    let failure = info["failure"].as_str()?;
+    let same_body = |p: &Value| p["body"] == r["body"] && p["panel"] == r["panel"];
+    let labels = all
+        .iter()
+        .filter(|p| same_body(p) && &p["phrase"]["InInvocation"] == info)
+        .collect::<Vec<_>>();
+    if labels.len() != 4
+        || !r["label"].is_null()
+        || r["fact"]["kind"] != "Drop"
+        || ![copy, call, write, failure]
+            .iter()
+            .all(|s| s.starts_with("bb"))
+        || copy == call
+        || call == write
+    {
+        return None;
+    }
+    let find = |kind: &str| labels.iter().copied().find(|p| p["fact"]["kind"] == kind);
+    let d = find("Drop")?;
+    let result = find("Result")?;
+    let empty = find("NoPayload")?;
+    let receipt = find("Handoff")?;
+    let subject = r["fact"]["place"]["name"].as_str()?;
+    let normal =
+        format!("When {written} finishes without returning early, {subject} goes out of scope");
+    let exit = format!("When {written} returns early, ");
+    let prior = format!("When {written} returns early on L{line}, ");
+    let step = &d["fact"];
+    let arms = d["cue"]["All"].as_array()?;
+    let [matched, residual] = arms.as_slice() else {
+        return None;
+    };
+    let point = |at: &str| format!("Point(At({at}))");
+    if r["explain"] != normal
+        || r["brief"] != normal
+        || step["place"] != r["fact"]["place"]
+        || d["witness"] != point(failure)
+        || step["flag"] != false
+        || step["temporary"] != false
+        || step["decision"] != "Direct"
+        || step["scope_resource"] != true
+        || !step["leg"].is_null()
+        || write != format!("bb{}[{}]", step["exit"][0], step["exit"][1])
+        || d["early_exits"].as_array()?.len() != 1
+        || d["early_exits"][0][1] != true
+        || d["early_exits"][0][2] != write
+        || d["early_exits"][0][0] != line
+        || line == 0
+        || matched[2]["Enum"]["choice"]["Variant"] != "Some"
+        || residual[2]["Enum"]["choice"] != "Residual"
+        || d["arm"] != format!("{} -> {}", residual[0].as_str()?, residual[1].as_str()?)
+        || [empty, result]
+            .iter()
+            .any(|q| q["arm"] != d["arm"] || q["cue"] != d["cue"])
+        || ![d, result].iter().all(|q| q["label"] == exit)
+        || empty["label"] != prior
+    {
+        return None;
+    }
+    let e = &empty["fact"];
+    let owner = e["place"]["name"].as_str()?;
+    if e["subject"]!=matched[2]["Enum"]["source"] || e["subject"]!=e["place"]["id"]
+        || !e["subject"]["projection"].as_array()?.is_empty() || e["checked"]!=true
+        || e["boxed"]!=false || !e["known"].is_null() || !e["variant"].is_null()
+        || empty["moved_string"]!=true || e["moves"].as_array()?.is_empty()
+        || empty["early_exits"]!=d["early_exits"] || result["fact"]["dest"]["id"]["local"]!=0
+        || !result["witness"].as_str()?.starts_with(&format!("Edge({write}, "))
+        || result["fact"]["via"]!="Whole"
+        || empty["explain"]!=format!("{prior}any String in {owner} was moved out. There's nothing left in {owner} to drop.")
+        || empty["brief"]!=format!("{prior}{owner} has no String left to drop.") {
+        return None;
+    }
+    let del = &receipt["fact"]["delivery"];
+    let source = &del["origin"]["Binding"]["place"];
+    let b = source["name"].as_str()?;
+    let (mac, operand) = written.split_once("!(")?;
+    if mac.is_empty()
+        || !mac.chars().all(|c| c.is_alphanumeric() || c == '_')
+        || operand != format!("{b})")
+        || receipt["witness"] != point(call)
+        || del["read"] != call
+        || del["definitions"].as_array()?.len() != 1
+        || del["definitions"][0] != copy
+        || del["origin"]["Binding"]["mode"] != "Copy"
+        || del["mode"] != "ByValue"
+        || del["destination"]["Argument"]["callee"] != "the ? operator"
+        || del["destination"]["Argument"]["slot"] != 0
+        || receipt["cue"] != matched[2]
+        || receipt["arm"] != format!("{} -> {}", matched[0].as_str()?, matched[1].as_str()?)
+        || receipt["explain"] != format!("The ? operator inside {written} receives a copy of {b}.")
+        || receipt["brief"] != format!("Pass a copy of {b} to ? inside {written}.")
+        || !all.iter().any(|p| {
+            same_body(p)
+                && p["fact"]["kind"] == "Copy"
+                && &p["fact"]["source"] == source
+                && p["witness"] == point(copy)
+                && p["node"] == receipt["node"]
+                && p["id"] == receipt["scope_anchor"]
+                && p["cue"] == receipt["cue"]
+                && p["arm"] == receipt["arm"]
+        })
+    {
+        return None;
+    }
+    Some(())
+}
+
+// The compiler checked both NLL regions. Recheck the participants of
+// the displayed disjunction against the exact selected restriction.
+fn pattern_loan(r: &Value, all: &[Value]) -> Option<()> {
+    let pair = &r["pattern_loan"];
+    let f = &r["fact"];
+    let owner = &f["place"]["id"];
+    let restriction = &f["access"]["Constraint"];
+    let [left,right] = pair["alternatives"].as_array()?.as_slice() else {return None};
+    let holder = &left["receiver"];
+    if f["kind"] != "Access" || restriction["mutable"] != true
+        || restriction["through"] != false || restriction["entire"] != true
+        || restriction["guarded"] != false || restriction["specific"] != false
+        || !owner["projection"].as_array()?.is_empty()
+        || holder["ty"] != "MutRef" || holder != &right["receiver"]
+        || !holder["id"]["projection"].as_array()?.is_empty()
+        || holder["id"]["local"].as_u64()? == owner["local"].as_u64()?
+        || left["index"].as_u64()? == right["index"].as_u64()?
+        || left["issue"].as_str()? == right["issue"].as_str()?
+        || ![left,right].iter().any(|loan| loan["index"] == restriction["loan"]
+            && loan["source"] == restriction["target"])
+    { return None }
+    let receiver = holder["name"].as_str()?;
+    let base = f["place"]["name"].as_str()?;
+    if left["source"]["id"]["projection"][1] != right["source"]["id"]["projection"][1]
+        || !r["explain"].as_str()?.contains(&format!(
+            "{receiver} mutably borrows the String in {base}.0 or {base}.1."))
+        || !r["brief"].as_str()?.contains(&format!(
+            "{receiver} borrows from {base}.0 or {base}.1 mutably."))
+    { return None }
+    for (field, loan) in [left,right].into_iter().enumerate() {
+        // The audit can also see separate loan receipts in this body.
+        // Any with this index must agree, including the incoming edge
+        // not named by the single underlying restriction.
+        if all.iter().any(|q| q["body"] == r["body"] && q["fact"]["kind"] == "Borrow"
+            && q["fact"]["loan"]["index"] == loan["index"] && &q["fact"]["loan"] != loan)
+        { return None }
+        let source = &loan["source"]["id"];
+        let [part,variant,item] = source["projection"].as_array()?.as_slice() else {return None};
+        if loan["kind"] != "Mutable" || source["local"] != owner["local"]
+            || part["field"] != field || !variant["downcast"].is_number() || item["field"] != 0
+        { return None }
+    }
+    Some(())
+}
+
+// Bind the two visible subjects to different locals on this very
+// conjunction. The compiler rechecks the receiver and enum input.
+fn match_subject(r: &Value) -> Option<()> {
+    let Some(terms) = r["cue"]["All"].as_array() else { return Some(()) };
+    let Some(index) = terms.iter().position(|t| !t[2]["Enum"]["subjects"].is_null()) else {
+        return Some(());
+    };
+    let [one, two] = terms.as_slice() else { return None };
+    let prior = &one[2]["CallTest"];
+    let test = &two[2]["Enum"];
+    let [receiver, target] = test["subjects"].as_array()?.as_slice() else { return None };
+    let before = receiver["name"].as_str()?;
+    let name = target["name"].as_str()?;
+    let variant = test["choice"]["Variant"].as_str()?;
+    let written = prior["written"].as_str()?;
+    let value = prior["value"].as_bool()?;
+    if index != 1 || before == name || name.is_empty()
+        || !written.strip_prefix(before)?.starts_with('.')
+        || receiver["id"]["local"].as_u64()? == target["id"]["local"].as_u64()?
+        || !receiver["id"]["projection"].as_array()?.is_empty()
+        || !target["id"]["projection"].as_array()?.is_empty()
+    {
+        return None;
+    }
+    let label = r["label"].as_str()?;
+    let full = format!("When {written} is {value} and {name} matches {variant}, ");
+    let compact = format!("When {written} and {name} matches {variant}, ");
+    ((label == full || value && label == compact)
+        && r["explain"].as_str()?.starts_with(label)
+        && r["brief"].as_str()?.starts_with(label)).then_some(())
+}
+
+// A mixed state on entry is different from a definite move by a
+// particular cut. Bind the student wording to the displayed interval,
+// its original place and the equal endpoints of the checked paths.
+fn outgoing_state(r: &Value) -> Option<()> {
+    let text = r["explain"].as_str()?;
+    let brief = r["brief"].as_str()?;
+    let place = &r["fact"]["place"];
+    let end = &r["closing_move"];
+    let join = &r["block_join"];
+    if !end.is_null() || text.starts_with("By the end of L") || brief.starts_with("By the end of L") {
+        let [line, moved, stop] = end.as_array()?.as_slice() else { return None };
+        let row = line.as_u64()?;
+        let var = place["name"].as_str()?;
+        let first = &r["real_partial"];
+        let other = &r["conditional_field"];
+        let x = first["name"].as_str()?;
+        let y = other["name"].as_str()?;
+        let landed = format!("to: [Before({})]", stop.as_str()?);
+        let witness = r["witness"].as_str()?;
+        if !join.is_null() || !r["fact"]["access"]["PartMoved"].is_object()
+            || moved.as_str()? == stop.as_str()? || !witness.starts_with("Union(")
+            || !witness.contains(&landed) || witness.matches(&landed).count() != witness.matches("DrawnSpan").count()
+            || !r["mark"].as_str()?.contains(&format!("@L{row}-{}:line:", row + 1))
+            || first["id"]["local"] != place["id"]["local"] || other["id"]["local"] != place["id"]["local"]
+            || first["id"] == other["id"] || x == y
+            || text != format!("By the end of L{row}, {x} was moved out. {y} may have been moved out. You can’t use {var} as a whole.")
+            || brief != format!("By the end of L{row}, {x} moved out. Possible move of {y}. No whole use of {var}.")
+        {
+            return None;
+        }
+    }
+    if !join.is_null() || text.starts_with("At the block’s exit, ") || brief.starts_with("At the block’s exit, ") {
+        let [issue, exit, tail, merge] = join.as_array()?.as_slice() else { return None };
+        let (a, b, z) = (exit.as_str()?, tail.as_str()?, merge.as_str()?);
+        let var = place["name"].as_str()?;
+        let witness = r["witness"].as_str()?;
+        if r["fact"]["access"]["Moved"]["possible"] != true || a == b || issue.as_str()? == z
+            || !witness.starts_with(&format!("DrawnSpan {{ from: OnEdge({a}, {z}), to: [Before({z})], avoid: ["))
+            || !witness.contains(&format!("OnEdge({b}, {z})"))
+            || text != format!("At the block’s exit, {var} may have been moved out, so you can’t read it.")
+            || brief != format!("At the block’s exit, {var} may have moved. No read there.")
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// Each label on a brace has to agree with the original MIR endpoints,
+// every recorded residual of this binding, and the effects on the other
+// paths. In particular an unrelated return in the body cannot be reused.
+fn condition_receipts(lines: &[&Value], all: &[Value]) -> Option<usize> {
+    let r = *lines.first()?;
+    let word = &r["phrase"]["Condition"];
+    let proof = &word["condition"];
+    let tests = proof["tests"].as_array()?;
+    let outcome = word["outcome"].as_str()?;
+    let place = &r["fact"]["place"];
+    let name = place["name"].as_str()?;
+    let same = |x: &Value| {
+        x["body"] == r["body"] && x["panel"] == r["panel"] && &x["fact"]["place"] == place
+    };
+    let point = |s: &str| format!("Point(At({s}))");
+    let role = |record: &Value, kind: &str| {
+        same(record)
+            && record["phrase"]["Condition"]["outcome"] == kind
+            && &record["phrase"]["Condition"]["condition"] == proof
+    };
+    if outcome == "Failed" {
+        return (tests.len() == 2 && all.iter().filter(|p| role(p, "Finished")).count() == 1)
+            .then_some(1);
+    }
+    let q = *lines.get(1)?;
+    let plain = |p: &Value| {
+        same(p)
+            && p["node"] == r["node"]
+            && p["mark"] == r["mark"]
+            && p["fact"]["exit"].is_null()
+            && p["fact"]["leg"].is_null()
+            && p["capture"].is_null()
+            && p["contrast"].is_null()
+            && p["both"].is_null()
+            && p["drop_regions"].as_array().is_some_and(Vec::is_empty)
+    };
+    let direct = |p: &Value| {
+        p["fact"]["kind"] == "Drop"
+            && p["fact"]["decision"] == "Direct"
+            && p["fact"]["flag"] == false
+            && p["fact"]["temporary"] == false
+            && p["fact"]["scope_resource"] == true
+    };
+    if !plain(r)
+        || !plain(q)
+        || !direct(r)
+        || !proof["binding"].is_string()
+        || r["witness"] != point(proof["rejected"].as_str()?)
+        || q["witness"] != point(proof["accepted"].as_str()?)
+        || r["witness"] == q["witness"]
+    {
+        return None;
+    }
+    let mut operands = Vec::new();
+    let mut points = Vec::new();
+    for test in tests {
+        let split = test["split"].as_str()?;
+        let no = test["no"].as_str()?;
+        let yes = test["yes"].as_str()?;
+        if no == yes || no == split || yes == split {
+            return None;
+        }
+        let op = &test["question"];
+        if op.is_null() {
+            continue;
+        }
+        let text = op["written"].as_str()?;
+        let fail = op["failure"].as_str()?;
+        let write = op["write"].as_str()?;
+        let select = op["test"].as_str()?;
+        let exit = op["exit"].as_str()?;
+        if points.contains(&fail)
+            || operands.contains(&text)
+            || !text.ends_with('?')
+            || !op["expression"].is_number()
+            || !op["call"].is_string()
+            || op["success"].as_str()? == exit
+            || proof["accepted"] == fail
+            || proof["rejected"] == fail
+        {
+            return None;
+        }
+        points.push(fail);
+        operands.push(text);
+        let mut sites = all
+            .iter()
+            .filter(|p| same(p) && p["witness"] == point(fail));
+        let e = sites.next()?;
+        let f = &e["fact"];
+        if sites.next().is_some()
+            || !direct(e)
+            || !f["leg"].is_null()
+            || write != format!("bb{}[{}]", f["exit"][0], f["exit"][1])
+            || e["early_exits"].as_array()?.len() != 1
+            || e["early_exits"][0][1] != true
+            || e["early_exits"][0][2] != write
+            || e["arm"] != format!("{select} -> {exit}")
+        {
+            return None;
+        }
+        let named = &e["cue"]["Question"];
+        let cue = if named.is_object() {
+            if named["success"] != false
+                || !named["line"].is_null()
+                || !["expression", "written", "call"]
+                    .iter()
+                    .all(|field| named[*field] == op[*field])
+                || e["label"] != format!("When {text} fails, ")
+            {
+                return None;
+            }
+            if outcome == "Success" {
+                let terms = named["prior"]["All"].as_array()?;
+                if terms.len() != 3
+                    || terms[0][2]["Enum"]["choice"] != "Continue"
+                    || terms[1][2]["Enum"]["choice"]["Variant"] != "Some"
+                    || terms[0][2]["Enum"]["source"] == terms[2][2]["Enum"]["source"]
+                {
+                    return None;
+                }
+            }
+            &named["prior"]
+        } else {
+            &e["cue"]
+        };
+        if !cue.is_null() {
+            let last = cue["All"].as_array()?.last()?;
+            if last[0] != select || last[1] != exit || last[2]["Enum"]["choice"] != "Residual" {
+                return None;
+            }
+        }
+        if tests.len() == 2
+            && tests[0]["question"].is_object()
+            && tests[1]["question"].is_object()
+            && (if test == &tests[0] {
+                !role(e, "Failed") || e["label"] != format!("When {text} fails, ")
+            } else {
+                !named.is_object()
+            })
+        {
+            return None;
+        }
+    }
+    let last = tests.last()?;
+    let split = last["split"].as_str()?;
+    let a = format!("{split} -> {}", last["no"].as_str()?);
+    let b = format!("{split} -> {}", last["yes"].as_str()?);
+    let text = *operands.first()?;
+    let same_words = |s: &str| r["explain"] == s && r["brief"] == s;
+    match outcome {
+        "Success"=> (tests.len()==1 && r["arm"]==a && q["arm"]==b && direct(q)
+            && q["phrase"]=="EitherOutcome" && r["label"].is_null() && q["label"].is_null()
+            && same_words(&format!("When {text} succeeds, {name} goes out of scope"))).then_some(2),
+        "Finished"=> (tests.len()==2 && r["arm"].is_null() && q["arm"]==b && direct(q)
+            && role(q,"Resource") && r["label"].is_null() && q["label"].is_null()
+            && same_words(&format!("If {name} is bound and the condition finishes without returning early, {name} goes out of scope."))
+            && q["explain"]=="Its resource is dropped." && q["brief"]=="Resource dropped.").then_some(2),
+        "Negative"=>{
+            let end=*lines.get(2)?;
+            let f=&q["fact"];
+            let head=format!("When {text} is true, ");
+            if tests.len()!=1 || r["arm"]!=a || !role(q,"Positive") || !role(end,"End")
+                || !plain(end) || end["fact"]["kind"]!="StorageEnd" || end["fact"]["initialized"]!=true
+                // The wire format omits parameter on a non-parameter.
+                || end["fact"].get("parameter").is_some() || end["arm"]!=q["arm"] || end["cue"]!=q["cue"]
+                || end["witness"]!=point(proof["storage_end"].as_str()?)
+                || end["explain"]!=format!("Then {name} goes out of scope.")
+                || end["brief"]!=format!("Then {name} leaves scope.")
+                || r["explain"]!=format!("When {text} is false, {name} goes out of scope. Its resource is dropped.")
+                || r["brief"]!=format!("When {text} is false, {name} goes out of scope. Resource dropped.")
+                || end["witness"]==r["witness"] || end["witness"]==q["witness"]
+                || r["label"]!=format!("When {text} is false, ") || q["label"]!=head || end["label"]!="Then "
+                || f["kind"]!="Drop" || f["temporary"]!=false || !f["scope_resource"].is_null(){
+                return None
+            }
+            if f["decision"]=="Partial" {
+                let sub=&f["parts"];
+                let moved=&sub["skipped"];
+                let kept=&sub["retained"];
+                let field=|p:&Value| {
+                    let projection=p["id"]["projection"].as_array()?;
+                    let n=projection.first()?["field"].as_u64()?;
+                    (p["id"]["local"]==place["id"]["local"] && projection.len()==1 && n<2
+                        && p["name"]==format!("{name}.{n}")).then_some(n)
+                };
+                let gone=field(moved)?;
+                let here=field(kept)?;
+                if f["flag"]!=false || sub["moved"]!=true || gone==here || q["arm"]!=b
+                    || q["explain"]!=format!("{head}{name}.{gone} was moved out, so Rust drops only {name}.{here}.")
+                    || q["brief"]!=format!("{head}{name}.{gone} moved out; {name}.{here} dropped.") {return None}
+            }else if f["decision"]!="Direct" || f["flag"]!=true || !q["arm"].is_null()
+                || q["explain"]!=format!("{head}Rust checks a drop flag and drops {name} only if it still holds a value.")
+                || q["brief"]!=format!("{head}{name} dropped if initialized.") {return None}
+            Some(3)
+        }
+        _=>None,
+    }
+}
+
+// Both exits refer to one guard view of the same reference binding.
+// Independently check the precise row and both visible outcomes. The
+// second short-circuit failure also preserves its two tested operands.
+fn guard_binding_exits(r: &Value, all: &[Value]) -> Option<()> {
+    let g = &r["guard_exits"];
+    let text = r["explain"].as_str()?;
+    let brief = r["brief"].as_str()?;
+    if g.is_null() {
+        return (!text.starts_with("If the guard fails on L")
+            && !brief.starts_with("If the guard fails on L")).then_some(());
+    }
+    let row = g["line"].as_u64()?;
+    let view = g["view"].as_str()?;
+    let first = g["first"].as_str()?;
+    let second = g["second"].as_str()?;
+    let success = g["success"].as_str()?;
+    let failure = g["failure"].as_str()?;
+    let f = &r["fact"];
+    let place = if g["passed"].is_null() { &f["holder"] } else { &f["place"] };
+    let x = place["name"].as_str()?;
+    if row == 0 || first == second || success == failure || g["rhs_if"].as_bool().is_none()
+        || place["ty"] != "SharedRef" || !place["id"]["projection"].as_array()?.is_empty()
+        || !r["scope_anchor"].is_null()
+        || !all.iter().any(|p| {
+            p["body"] == r["body"] && p["fact"]["kind"] == "Borrow"
+                && p["fact"]["usage"]["Guard"]["binding"] == x
+                && p["fact"]["loan"]["issue"] == view && p["fact"]["loan"]["source"] == *place
+                && p["mark"].as_str().is_some_and(|id| id.contains(&format!("@L{row}:dot:")))
+        })
+    {
+        return None;
+    }
+    let pair = |passed: bool| {
+        let endpoint = if passed { success } else { failure };
+        let matches = |p: &&Value| {
+            let c = &p["guard_exits"];
+            c["passed"] == passed && p["body"] == r["body"]
+                && p["fact"]["kind"] == "StorageEnd" && p["fact"]["place"] == *place
+                && p["fact"]["initialized"] == true
+                && p["witness"] == format!("Point(At({endpoint}))")
+                && ["line","view","first","second","success","failure","rhs_if"]
+                    .iter().all(|&k| c[k] == g[k])
+        };
+        let mut ends = all.iter().filter(matches);
+        let id = ends.next()?["node"].as_u64()?;
+        ends.next().is_none().then_some(id)
+    };
+    let node = pair(true)?;
+    if pair(false)? != node {return None}
+    let label = r["label"].as_str()?;
+    if let Some(passed) = g["passed"].as_bool() {
+        let (head, adverb) = if passed {
+            ("If the guard succeeds, ".to_owned(), "here")
+        } else {
+            (format!("If the guard fails on L{row}, "), "then")
+        };
+        return (r["node"] == node && label == head
+            && text == format!("{head}{x} goes out of scope {adverb}.")
+            && brief == format!("{head}{x} leaves scope {adverb}.")).then_some(());
+    }
+    let [_, left, right] = r["cue"]["All"].as_array()?.as_slice() else {return None};
+    let a = &left[2]["Boolean"];
+    let b = &right[2]["Boolean"];
+    let l = a["tested"]["name"].as_str()?;
+    let z = b["tested"]["name"].as_str()?;
+    let v = g["rhs_if"].as_bool()?;
+    let head = format!("When {l} is {v} and {z} is false, ");
+    (f["kind"] == "DirectLimit" && f["limit"] == "Branch"
+        && left[0] == first && right[0] == second && l != z
+        && a["tested"]["id"]["local"] != b["tested"]["id"]["local"]
+        && a["value"] == v && b["value"] == false
+        && r["witness"] == format!("Edge({second}, {})", right[1].as_str()?)
+        && r["mark"].as_str()?.contains(&format!("@L{row}:dot:"))
+        && label == head
+        && text == format!("{head}there are no more direct uses of the current reference in {x}.")
+        && brief == format!("{head}no more direct uses of the current reference in {x}.")).then_some(())
+}
+
 fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
     for (i,r) in lines.iter().enumerate() {
+        guard_binding_exits(r,all).ok_or("different guard binding ends")?;
+        match_subject(r).ok_or("different match subject")?;
+        outgoing_state(r).ok_or("different outgoing state")?;
         if (!r["capture_moved"].is_null() || !r["capture"].is_null()
             && matches!(r["fact"]["kind"].as_str(), Some("Move" | "Copy"))
             && r["fact"]["to"]["Call"].is_object()) && capture_transfer(r, all).is_none() {
@@ -450,6 +1001,11 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
         // A partial list is easily read as an exhaustive list.
         // Borrow restrictions and Copy values have separate rules.
         let f=&r["fact"];
+        if (!r["pattern_loan"].is_null() || (f["kind"]=="Access"
+            && r["brief"].as_str().is_some_and(|s| s.contains(" mutably. No whole-"))))
+            && pattern_loan(r,all).is_none() {
+            return Err("different disjunctive borrow")
+        }
         if !r["reborrow"].is_null() && bound_reborrow(r).is_none() {
             return Err("different bound reborrow")
         }
@@ -658,9 +1214,12 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             i+=2;
             continue
         }
-        if r["phrase"]=="VectorReborrow" {
+        if r["phrase"]=="VectorReborrow" || r["phrase"]=="VectorPosition" {
             if !lines.get(i+1).is_some_and(|q|vector_loan(r,q)) {
                 return Err("different vector element or reborrow")
+            }
+            if r["phrase"]=="VectorPosition" && (i != 1 || vector_reference(lines).is_none()) {
+                return Err("different reference or vector position")
             }
             i+=2;
             continue
@@ -745,7 +1304,24 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             }
             i+=1;continue
         }
-        if r["phrase"]=="EitherScope" {
+        if r["phrase"]["Condition"].is_object() {
+            i+=condition_receipts(&lines[i..],all).ok_or("different effects of the condition")?;
+            continue
+        }
+        let expanded = &r["phrase"]["AfterInvocation"];
+        let detail = &r["phrase"]["InInvocation"];
+        if detail.is_object() {
+            if all.iter().filter(|p|p["body"]==r["body"] && p["panel"]==r["panel"]
+                && &p["phrase"]["AfterInvocation"]==detail).count()!=1 {
+                return Err("missing normal completion of the invocation")
+            }
+            i+=1;continue
+        }
+        if expanded.is_object() {
+            invocation_receipts(r,expanded,all).ok_or("unmatched expanded question")?;
+        }
+        let after = &r["phrase"]["ScopeAfterQuestion"];
+        if r["phrase"]=="EitherScope" || after.is_object() || expanded.is_object() {
             let q=*lines.get(i+1).ok_or("missing other path at scope end")?;
             let arm=|x: &Value| x["arm"].as_str()?.split_once(" -> ")
                 .map(|(split,leg)|(split.to_owned(),leg.to_owned()));
@@ -767,6 +1343,41 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 }){
                 return Err("incompatible paths or outcomes at scope end")
             }
+            if ["explain", "brief"].iter().any(|&style| {
+                r[style].as_str().is_some_and(|s| s.starts_with("When ? succeeds, ")) != after.is_object()
+            }) {
+                return Err("wrong question qualifier at scope end")
+            }
+            if after.is_object() {
+                let early = after["failure"].as_str().ok_or("missing residual scope end")?;
+                let write = after["write"].as_str().ok_or("missing residual write")?;
+                let mut matching = all.iter().filter(|e| {
+                    let f = &e["fact"];
+                    let exits = &e["early_exits"];
+                    let arm = e["cue"]["All"].as_array().and_then(|parts| parts.last());
+                    let residual = match arm {
+                        Some(last) => {
+                            let from = last[0].as_str().unwrap_or_default();
+                            let to = last[1].as_str().unwrap_or_default();
+                            last[2]["Enum"]["choice"] == "Residual" && e["arm"] == format!("{from} -> {to}")
+                        }
+                        None => e["cue"]["Enum"]["choice"] == "Residual" && e["arm"].is_string(),
+                    };
+                    residual && e["body"] == r["body"] && e["panel"] == r["panel"]
+                        && same.iter().all(|&k| f[k] == r["fact"][k])
+                        && e["witness"] == format!("Point(At({early}))")
+                        && e["witness"] != r["witness"] && e["witness"] != q["witness"]
+                        && exits.as_array().is_some_and(|v| v.len() == 1)
+                        && exits[0][1] == true && exits[0][2] == write
+                        && (f["kind"] == "StorageEnd" && f["parameter"] != true
+                            || f["kind"] == "Drop" && f["temporary"] == false
+                                && f["flag"] == false && f["exit"].is_array() && f["leg"].is_null()
+                                && write == format!("bb{}[{}]", f["exit"][0], f["exit"][1]))
+                });
+                if matching.next().is_none() || matching.next().is_some() {
+                    return Err("unmatched residual at scope end")
+                }
+            }
             i+=2;
             continue
         }
@@ -780,6 +1391,44 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
                 return Err("incompatible outcomes at common scope end")
             }
             i+=2;continue
+        }
+        if let Some(proof)=r["phrase"]["ArgumentPayload"].as_object() {
+            let q=*lines.get(i.checked_sub(1).ok_or("missing preceding exit")?).ok_or("missing parameter")?;
+            let end=proof.get("end").and_then(Value::as_str).ok_or("missing return point")?;
+            let early=proof.get("earlier").and_then(Value::as_array).ok_or("missing return alternatives")?;
+            let f=&r["fact"];
+            if q["fact"]["kind"]!="StorageEnd" || q["fact"]["parameter"]!=true ||
+                q["fact"]["initialized"]!=true || !q["phrase"].is_null() ||
+                q["fact"]["place"]!=f["place"] || f["place"]["id"]!=f["subject"] ||
+                !f["subject"]["projection"].as_array().is_some_and(Vec::is_empty) ||
+                f["kind"]!="NoPayload" || f["known"]!=Value::Null || !f["variant"].is_null() ||
+                f["boxed"]!=false || f["checked"]!=true || r["moved_string"]!=true ||
+                !f["moves"].as_array().is_some_and(|xs|!xs.is_empty()) ||
+                q["witness"]!=format!("Point(At({end}))") || q["witness"]==r["witness"] ||
+                !r["witness"].as_str().is_some_and(|s|s.starts_with("Point(At(")) ||
+                !["panel","node","mark","body"].iter().all(|&k|q[k]==r[k]) ||
+                [r,q].iter().any(|p| !p["label"].is_null() || !p["arm"].is_null()
+                    || !p["cue"].is_null() || !p["capture"].is_null() || !p["contrast"].is_null()
+                    || !p["expansion"].is_null() || !p["departure"].is_null() ||
+                    !p["approach"].is_null() || !p["both"].is_null() || !p["early_exits"].is_null()
+                    || !p["drop_regions"].as_array().is_some_and(Vec::is_empty)) ||
+                early.iter().enumerate().any(|(n,loc)| !loc.as_str().is_some_and(|s|s.starts_with("bb"))
+                    || *loc==end || early[..n].contains(loc)) {
+                return Err("different return or empty parameter")
+            }
+            let name=f["place"]["name"].as_str().ok_or("missing parameter name")?;
+            let (long,short)=if early.is_empty() {
+                ("Any String it held was moved out, so nothing is dropped.".to_owned(),
+                    "No String left to drop.")
+            }else{
+                (format!("If the function reaches the end without returning early, any String in {name} has moved out, so nothing is left to drop."),
+                    "Without an early return, no String is left to drop.")
+            };
+            if r["explain"]!=long || r["brief"]!=short {
+                return Err("wrong condition for parameter payload")
+            }
+            i+=1;
+            continue
         }
         if r["phrase"]=="EmptyParameter" {
             let q=*lines.get(i.checked_sub(1).ok_or("missing preceding parameter")?).ok_or("missing parameter end")?;
@@ -824,7 +1473,17 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
             let packed=&a["mode"]["Packed"];
             let v=&packed["parts"][0]["Variant"];
             let route=r["route"].as_array().ok_or("missing construction route")?;
-            let nested=a["callee"]=="Box::new" && a["receiver"]=="Box::new" && r["packed_type"]=="Box";
+            let mut nested=a["callee"]=="Box::new" && a["receiver"]=="Box::new" && r["packed_type"]=="Box";
+            if !r["boxed_fields"].is_null() {
+                let origins = r["boxed_fields"].as_array().ok_or("missing sibling sources")?;
+                let field = v["index"].as_u64().ok_or("missing variant field")? as usize;
+                if !nested || v["arity"] != 2 || origins.len() != 2 || !origins.iter().all(Value::is_string)
+                    || origins[0] == origins[1] || field > 1 || route.first() != Some(&origins[field])
+                {
+                    return Err("different boxed field")
+                }
+                nested = false;
+            }
             if q["phrase"]["PackedArgument"]["nested"]!=nested || a["kind"]!="Relay" || b["kind"]!="Constructed" ||
                 a["argument"]!=1 || b["passed"]["argument"]!=1 || a["passed"]!=b["slot"] || a["receiver"]!=b["passed"]["callee"] ||
                 packed["how"]!="Move" || !packed["parts"].as_array().is_some_and(|xs|xs.len()==1) ||
@@ -1028,6 +1687,35 @@ fn phrases(lines:&[&Value],all:&[Value])->Result<(),&'static str>{
     Ok(())
 }
 
+// The two records must still describe exactly the straight return
+// authorized by the HIR proof. The preceding iterator decision cannot
+// stand in for the comparison that selected this return.
+fn return_operand(lines: &[&Value], node: Node<'_, '_>) -> Option<()> {
+    let [head, tail] = lines else { return None };
+    let route = &tail["return_operand"];
+    let test = route["test_row"].as_u64()?;
+    let row = node.attribute("data-rv-line")?.parse::<u64>().ok()?;
+    let [exit] = tail["early_exits"].as_array()?.as_slice() else { return None };
+    let [item, condition] = tail["cue"]["All"].as_array()?.as_slice() else { return None };
+    let [split, entry, copy, write, end] = ["split", "entry", "copy", "write", "end"]
+        .map(|key| route[key].as_str());
+    let (split, entry, copy, write, end) = (split?, entry?, copy?, write?, end?);
+    let slot = &tail["fact"]["place"];
+    (test < row && head["fact"]["kind"] == "Copy" && head["fact"]["source"] == *slot
+        && head["fact"]["to"] == "Unspecified" && slot["ty"] == "Value"
+        && slot["id"]["projection"].as_array()?.is_empty()
+        && tail["fact"]["kind"] == "StorageEnd" && tail["fact"]["initialized"] == true
+        && tail["fact"]["parameter"] != true && tail["jump_origin"].is_null()
+        && tail["on_exit_row"] == true && exit[0] == row && exit[1] == false && exit[2] == write
+        && item[2]["Enum"]["choice"]["Next"] == "Some"
+        && condition[2]["Comparison"]["value"] == true
+        && condition[0] == split && condition[1] == entry
+        && tail["arm"] == format!("{split} -> {entry}")
+        && head["witness"] == format!("Point(At({copy}))")
+        && tail["witness"] == format!("Point(At({end}))")
+        && copy != write && write != end && copy != end).then_some(())
+}
+
 pub(super) fn audit(
     old: &Document<'_>,
     new: &str,
@@ -1085,6 +1773,31 @@ pub(super) fn audit(
             return Err("wrong position in shared tooltip");
         }
         if lines.iter().any(|r|!r["scope_anchor"].is_null()) {
+            // A later scope end on a conditional departure needs its
+            // own visible qualifier, even on the identical MIR edge.
+            for r in &lines[1..] {
+                let f = &r["fact"];
+                let scope = matches!(f["kind"].as_str(), Some("StorageEnd" | "NoPayload"))
+                    || f["kind"] == "Drop" && !f["scope_resource"].is_null();
+                if !scope {
+                    continue;
+                }
+                let item = r["cue"]["Enum"]["choice"]["Next"] == "Some";
+                let local = r["arm_local_exit"].is_number()
+                    && r["arm_local_exit"] == f["place"]["id"]["local"]
+                    && f["place"]["id"]["projection"].as_array().is_some_and(Vec::is_empty)
+                    && (r["cue"]["Enum"]["choice"]["Variant"].is_string()
+                        || r["cue"]["Pattern"]["otherwise"] == false);
+                let returning = r["early_exits"].as_array().is_some_and(|xs|
+                    xs.iter().any(|exit| !item || exit[1] == true));
+                if !r["return_operand"].is_null() {
+                    return_operand(&lines, n).ok_or("shared conditional scope end")?;
+                    continue;
+                }
+                if !r["jump_origin"].is_null() || returning || !(item || local) {
+                    return Err("shared conditional scope end");
+                }
+            }
             let prefix=head["label"].as_str().ok_or("no arm heading")?;
             if prefix.is_empty() || head["arm"].is_null() || head["cue"].is_null()
                 || !head["explain"].as_str().is_some_and(|s|s.starts_with(prefix))
@@ -1095,6 +1808,35 @@ pub(super) fn audit(
             }
         }
         for r in lines {
+            if let Some(here) = r["jump_here"].as_array() {
+                let [line, kind] = here.as_slice() else { return Err("invalid same-row jump") };
+                let line = line.as_u64().ok_or("invalid same-row jump")?;
+                let kind = kind.as_str().ok_or("invalid same-row jump")?;
+                let heading = format!("On the {kind} at L{line}, ");
+                if !matches!(kind, "break"|"continue") || !r["jump_origin"].is_string()
+                    || n.attribute("data-rv-line").and_then(|s| s.parse().ok()) != Some(line)
+                    || r["fact"]["kind"] != "Drop" || r["fact"]["scope_resource"].is_null()
+                    || !r["jump_dot"].is_null() || r["label"] == "On this path, "
+                    || r["label"].as_str().is_some_and(|s| s.starts_with("On the break at ")
+                        || s.starts_with("On the continue at ")) && r["label"] != heading
+                {
+                    return Err("invalid same-row jump");
+                }
+            }
+            let binding = &r["pending_reference"];
+            if !binding.is_null() {
+                let place = &r["fact"]["place"];
+                let row = |attr| n.attribute(attr).and_then(|s| s.parse::<u64>().ok());
+                let start = row("data-rv-line").ok_or("no reference row")?;
+                let end = row("data-rv-line-end").unwrap_or(start);
+                if r["fact"]["kind"] != "ReferenceType" || place["ty"] != "SharedRef"
+                    || !place["id"]["projection"].as_array().is_some_and(Vec::is_empty)
+                    || !binding["first"].as_u64().is_some_and(|a|a <= start)
+                    || !binding["last"].as_u64().is_some_and(|z|start < z && start <= end && end <= z)
+                {
+                    return Err("reference outside initializer")
+                }
+            }
             if r["mark"].as_str() != n.attribute("data-rv-id")
                 || r["role"].as_str() != n.attribute("data-rv-kind")
             {
