@@ -820,7 +820,11 @@ pub fn register_body<'tcx>(
         seen_locals.insert(local);
     }
 
-    // 4. Register statics referenced in the body.
+    // 4. Register the initializer's own destination before any statics
+    // it reads. Only the defining body has the item's result place.
+    if let Some(ident) = crate::facts::declared_static(tcx, def_id) {
+        collector.statics.insert(0, (def_id.to_def_id(), ident.name.to_string()));
+    }
     for (def, name) in collector.statics {
         if idx.by_static.contains_key(&def) {
             continue;
@@ -850,6 +854,9 @@ pub fn register_body<'tcx>(
         });
         drawing.timelines.insert(hash, Timeline { resource_access_point: rap });
         drawing.fn_source_lines.insert(hash, fn_start);
+        if def == def_id.to_def_id() {
+            drawing.column_places.insert(hash, vec![PlaceId::local(rustc_middle::mir::RETURN_PLACE)]);
+        }
         idx.by_static.insert(def, (hash, name.clone()));
         idx.by_name.entry(name.clone()).or_insert(hash);
         idx.hash_to_name.insert(hash, name);

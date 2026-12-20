@@ -26,6 +26,104 @@ impl<'tcx> Compiler<'_, 'tcx> {
         }
     }
 
+    // The access proof has already established a live loan in the
+    // holder's origin. A call can tie it to the result without that
+    // result pointing at this place. Distinguish this case from a
+    // direct borrow into a named reference, even for a typed binding.
+    pub(super) fn result_holder(&self, proof: &mut Proven) -> Option<Box<Named>> {
+        let Fact::Access {
+            access: Access::ExclusiveLoan,
+            holder,
+            place,
+            ..
+        } = proof.fact()
+        else {
+            return None;
+        };
+        if proof.execution.capture_loan.is_some() {
+            return None;
+        }
+        let name = match proof.execution.carriers.as_slice() {
+            [] => holder.as_ref()?,
+            [(only, _)] => only,
+            _ => return None,
+        };
+        let l = name.id.local;
+        if name.ty != Category::MutRef
+            || !name.id.projection.is_empty()
+            || self.exposed.contains(&l)
+            || !self.mir.local_decls[l].is_user_variable()
+        {
+            return None;
+        }
+        let &[def] = self.definitions.get(&l)?.as_slice() else {
+            return None;
+        };
+        let call = if let Some((dst, rv)) = self.assignment(def) {
+            if dst.as_local() != Some(l) {
+                return None;
+            }
+            self.from_result(def, rv)?
+        } else {
+            def
+        };
+        let TerminatorKind::Call {
+            func,
+            args,
+            destination,
+            target: Some(normal),
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        let span = self.mir.source_info(call).span;
+        if !self.reachable.contains(&call)
+            || span.is_dummy()
+            || span.from_expansion()
+            || self.mir[*normal].is_cleanup
+            || !self.real_edge(call, normal.start_location())
+            || (def == call && destination.as_local() != Some(l))
+        {
+            return None;
+        }
+        // Require this exact input and a declared tie between reference
+        // types. A returned &mut can also come from a by-value argument
+        // whose type carries a lifetime, without a reference parameter.
+        let input = if proof.execution.carriers.is_empty() {
+            proof.execution.exclusive.as_ref().unwrap_or(place)
+        } else {
+            place
+        };
+        let (id, _) = func.const_fn_def()?;
+        let sig = self
+            .tcx
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
+        let ty::Ref(result, _, rustc_hir::Mutability::Mut) = sig.output().kind() else {
+            return None;
+        };
+        if result.is_static() || result.is_erased() {
+            return None;
+        }
+        let arg = sig.inputs().iter().zip(args).position(|(formal, actual)| {
+            matches!(formal.kind(), ty::Ref(region, _, rustc_hir::Mutability::Mut) if region == result)
+                && actual.node.place()
+                    .and_then(|p| self.actual(call, p))
+                    .is_some_and(|(source, _)| source.id == input.id)
+        })?;
+        let holder = Box::new(name.clone());
+        proof.evidence.push_str(&format!(
+            " | {:?} holds the result on the normal edge of {call:?}, tied reference input {} {:?}",
+            holder.id,
+            arg + 1,
+            input.id
+        ));
+        Some(holder)
+    }
+
     // Map an actual input back through an unambiguous chain of fresh
     // temporaries. The only call crossed is String's lang-item Deref.
     // This identifies an argument, never the referent of the result.
@@ -289,7 +387,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             );
             answer(
                 Fact::Signature {
-                    call:at,
+                    call: at,
                     callee: callee.clone(),
                     argument: i + 1,
                     dest: dest.clone(),

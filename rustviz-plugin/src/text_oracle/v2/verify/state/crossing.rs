@@ -370,6 +370,10 @@ impl<'tcx> State<'_, 'tcx> {
                 carried,
                 imaginary,
                 conditional,
+                // A back edge can reach this visit from several distinct
+                // issues. Preserve the iteration cue without choosing one.
+                specific: !carried || !mutable || reserved || imaginary
+                    || Self::unambiguous_issuer(c, k, &witnesses),
             };
             let span = SpanProof {
                 samples: witnesses.len(),
@@ -776,14 +780,81 @@ impl<'tcx> State<'_, 'tcx> {
         }
     }
 
+    // Dominance proves that this issuance ran. At a loop header the
+    // incoming reference may already have been reassigned on the back
+    // edge. Only a continuous loan licenses naming *which* mutable
+    // borrow explains the restriction. A lane tests its own predecessor.
+    pub(super) fn specific_restriction(
+        c: &Compiler<'_, 'tcx>,
+        loan: usize,
+        entries: &[Location],
+        samples: &BTreeSet<Location>,
+        rows: std::ops::Range<usize>,
+        cuts: &BTreeMap<usize, BTreeSet<Location>>,
+    ) -> bool {
+        let Some((&issue, data)) = c.bwf.borrow_set.location_map().get_index(loan) else {
+            return false;
+        };
+        let dom = c.mir.basic_blocks.dominators();
+        let dominated = if entries.is_empty() {
+            !samples.is_empty() && samples.iter().all(|&p| issue.dominates(p, dom))
+        } else {
+            entries.iter().all(|&p| issue.dominates(p, dom))
+        };
+        if !dominated {
+            return false;
+        }
+        if !matches!(data.kind(), BorrowKind::Mut { .. }) {
+            return true;
+        }
+        // A conditional "while" clause need not promise that the loan
+        // is live throughout. Its issuer must nevertheless identify the
+        // restriction here. At a merge, distinguish another live issue
+        // of this same borrowed place from an unrelated visit or row.
+        let mut points = BTreeSet::new();
+        if !entries.is_empty() {
+            points.extend(entries.iter().copied());
+        } else if !rows.is_empty() && rows.clone().all(|r| cuts.get(&r).is_some_and(|s| !s.is_empty())) {
+            points.extend(rows.flat_map(|r| cuts[&r].iter().copied()));
+        } else {
+            points.extend(samples.iter().copied());
+        }
+        Self::unambiguous_issuer(c, loan, &points)
+    }
+
+    fn unambiguous_issuer(
+        c: &Compiler<'_, 'tcx>,
+        loan: usize,
+        points: &BTreeSet<Location>,
+    ) -> bool {
+        let Some((_, data)) = c.bwf.borrow_set.location_map().get_index(loan) else {
+            return false;
+        };
+        let competitors = c.bwf.borrow_set.location_map().iter().enumerate().filter_map(
+            |(k, (_, other))| {
+                (k != loan && other.borrowed_place() == data.borrowed_place()
+                    && matches!(other.kind(), BorrowKind::Mut { .. })).then_some(k)
+            },
+        );
+        for k in competitors {
+            let Some(live) = Self::checked_reach(c, k) else {return false};
+            if points.intersection(&live).any(|&p| !c.continuous(loan, p)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(in super::super) fn check_restrictions(
         &self,
         c: &Compiler<'_, 'tcx>,
         out: &mut Vec<Proven>,
         gaps: &mut Vec<Value>,
         rows: &marks::Rows,
+        nodes: &[roxmltree::Node<'_, '_>],
     ) {
         let mut cache = BTreeMap::new();
+        let mut cuts = None;
         out.retain(|p|{
             let Fact::Access{place,access,..}=&p.fact else{return true};
             let (k,source,exclusive,reserve,line)=match access{
@@ -811,7 +882,14 @@ impl<'tcx> State<'_, 'tcx> {
                     let mut entries=Vec::new();
                     Self::loan_entries(&p.domain.witness,&mut entries);
                     if !entries.is_empty() && !entries.iter().any(|x|*x==issue || live.contains(x)){return None}
-                    if *specific && entries.iter().any(|&x|!issue.dominates(x,c.mir.basic_blocks.dominators())){return None}
+                    if *specific {
+                        let (run,_)=Self::sampling_points(c,&p.domain.witness)?;
+                        let n=nodes.get(p.node)?;
+                        let first=n.attribute("data-rv-line")?.parse::<usize>().ok()?;
+                        let last=n.attribute("data-rv-line-end").map(|x|x.parse()).transpose().ok()?.unwrap_or(first);
+                        let all=cuts.get_or_insert_with(||Self::visible_cuts(c,rows));
+                        if !Self::specific_restriction(c,k,&entries,&run,first..last,all){return None}
+                    }
                 }
                 let check=|point:Location,before:bool|{
                     if before && !live.contains(&point){return false}

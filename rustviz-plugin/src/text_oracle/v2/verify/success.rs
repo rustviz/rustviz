@@ -260,10 +260,50 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
 // A success receipt says nothing about the other outcome. Follow the
 // failure operand backwards from the conversion into the return slot.
-// The conversion can change the error type. Do not assert identity of
-// the two errors, or ascribe Result semantics to a user Try impl.
-impl Compiler<'_, '_>{
-    fn failure(&self,at:Location)->Option<(Fact,Vec<Location>,Location)>{
+// The conversion can change the error type. Prove the reflexive
+// conversion separately and never assign Result semantics to a user Try.
+impl<'tcx> Compiler<'_, 'tcx>{
+    // Result::from_residual returns Err(From::from(e)). Only the
+    // reflexive From<E> for E can justify naming the original error.
+    // Require a real move out of Break and through every forwarding
+    // slot, including the call. A copied payload has different words.
+    fn parse_error_move(&self,route:&[Location])->Option<()> {
+        let [branch,_,first,more @ ..,convert]=route else{return None};
+        let TerminatorKind::Call{args,..}=self.term(*branch)? else{return None};
+        let Operand::Move(source)=args.first()?.node else{return None};
+        let &[parse]=self.definitions.get(&source.as_local()?)?.as_slice() else{return None};
+        let TerminatorKind::Call{func,destination,target:Some(next),..}=self.term(parse)? else{return None};
+        let (method,_)=func.const_fn_def()?;
+        let imp=self.tcx.inherent_impl_of_assoc(method)?;
+        let call=self.mir.source_info(parse).span;
+        if self.tcx.item_name(method).as_str()!="parse"
+            || !matches!(self.tcx.type_of(imp).skip_binder().kind(),ty::Str)
+            || call.from_expansion() || call.is_dummy()
+            || !self.mir.source_info(*branch).span.source_callsite().contains(call)
+            || source!=*destination || self.exposed.contains(&source.local)
+            || self.mir.local_decls[source.local].is_user_variable()
+            || self.prev.get(&next.start_location())?.as_slice()!=[parse] {return None}
+        self.straight(next.start_location(),*branch)?;
+        let (dest,Rvalue::Use(Operand::Move(payload)))=self.assignment(*first)? else{return None};
+        let mut current=*dest;
+        for &at in more {
+            let (dest,Rvalue::Use(Operand::Move(from)))=self.assignment(at)? else{return None};
+            if *from!=current{return None}
+            current=*dest;
+        }
+        let TerminatorKind::Call{args,..}=self.term(*convert)? else{return None};
+        if !matches!(args.first()?.node,Operand::Move(v) if v==current){return None}
+        let error=|ty:ty::Ty<'tcx>|{
+            let ty::Adt(def,args)=ty.kind() else{return None};
+            self.tcx.is_diagnostic_item(rustc_span::sym::Result,def.did()).then(||args.type_at(1))
+        };
+        let e=error(source.ty(self.mir,self.tcx).ty)?;
+        (error(payload.ty(self.mir,self.tcx).ty)?==e && error(self.mir.return_ty())?==e
+            && !self.tcx.type_is_copy_modulo_regions(self.mir.typing_env(self.tcx),
+                self.tcx.erase_and_anonymize_regions(e))).then_some(())
+    }
+
+    pub(super) fn failure(&self,at:Location)->Option<(Fact,Vec<Location>,Location)>{
         use rustc_hir::LangItem;
         use rustc_span::DesugaringKind::QuestionMark;
         let TerminatorKind::Call{func,args,destination,target:Some(target),..}=self.term(at)? else{return None};
@@ -312,7 +352,10 @@ impl Compiler<'_, '_>{
         };
         route.extend([split,branch]);
         route.reverse();
-        let via=ResultPath::EarlyReturn{branch,family,input:PlaceId::new(self.tcx,input),residual:PlaceId::new(self.tcx,q)};
+        let moves_parse_error=family=="Result" && self.parse_error_move(&route).is_some()
+            && self.cue(split,leg).is_some();
+        let via=ResultPath::EarlyReturn{branch,family,input:PlaceId::new(self.tcx,input),
+            residual:PlaceId::new(self.tcx,q),moves_parse_error};
         Some((Fact::Result{callee:"FromResidual::from_residual".into(),dest:self.receiving_place(*destination)?,via},route,normal))
     }
     pub(super) fn early_returns(&self,w:&Unplaced,extra:&mut marks::Extra<'_>,out:&mut Vec<Proven>){

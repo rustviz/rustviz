@@ -1,0 +1,336 @@
+//! A user value can stay initialized after the last use of the loan
+//! it depends on. To say that *using* it would conflict, replay the
+//! borrow-checker input with just that use added. A dead origin or a
+//! familiar iterator type alone is not a conflict.
+use super::*;
+use crate::row_space::RowOf;
+use polonius_engine::{Algorithm, Output};
+use rustc_borrowck::consumers::BorrowIndex;
+
+mod carriers;
+mod continuations;
+mod exits;
+mod inputs;
+mod latches;
+mod selections;
+pub(in crate::text_oracle::v2) use carriers::TrackedHolder;
+pub(in crate::text_oracle::v2) use selections::NextPair;
+
+#[derive(Clone)]
+pub(in crate::text_oracle::v2) enum Action {
+    Call(String),
+    Move,
+    Assign,
+}
+
+pub(in crate::text_oracle::v2) struct Conflict {
+    at: Location,
+    pub source: Named,
+    pub reassigned: bool,
+    pub mutable: bool,
+    pub action: Action,
+    pub row: usize,
+}
+
+impl<'tcx> State<'_, 'tcx> {
+    pub(in super::super) fn iterator_holders(
+        &mut self,
+        c: &Compiler<'_, 'tcx>,
+        proofs: &mut [Proven],
+        nodes: &[roxmltree::Node<'_, '_>],
+    ) {
+        c.completed_loops(proofs);
+        c.for_operands(proofs);
+        c.identify_next_pairs(proofs);
+        c.shared_iterator_exits(proofs);
+        self.track_holders(c, proofs, nodes);
+        let (Some(input), Some(table)) = (&c.bwf.input_facts, &c.bwf.location_table) else {
+            return;
+        };
+        if input.loan_invalidated_at.is_empty() {
+            return;
+        }
+        // Skip values without a use-origin before walking invalidations.
+        // A later use of such a value cannot add a live loan to the replay.
+        let Some(origins) = self.use_origins.as_ref() else {
+            return;
+        };
+        let mut candidates = Vec::new();
+        for (index, p) in proofs.iter().enumerate() {
+            let Fact::Access {
+                access: Access::Initialized | Access::StoredValue,
+                place,
+                iterator: false,
+                gap: None,
+                ..
+            } = p.fact()
+            else {
+                continue;
+            };
+            let local = place.id.local;
+            if place.id.projection.is_empty()
+                && !origins[local.index()].is_empty()
+                && !c.shadowed.contains(&local)
+                && c.mir.local_decls[local].is_user_variable()
+            {
+                candidates.push((index, local));
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+
+        // The subset graph is only a negative filter. Keep the points
+        // and kills in the full, location-sensitive replay below.
+        let mut subsets = BTreeMap::<_, Vec<_>>::new();
+        for &(from, to, _) in &input.subset_base {
+            subsets.entry(from).or_default().push(to);
+        }
+        let borrow_set = c.bwf.borrow_set.location_map();
+        let mut cuts = None;
+        let mut replays = BTreeMap::new();
+        for &(invalidated, token) in &input.loan_invalidated_at {
+            let at = table.to_location(invalidated);
+            if table.start_index(at) != invalidated
+                || !c.reachable.contains(&at)
+                || c.mir[at.block].is_cleanup
+            {
+                continue;
+            }
+            let Some((&issue, loan)) = borrow_set.get_index(token.index()) else {
+                continue;
+            };
+            let borrowed = loan.borrowed_place();
+            if issue == at
+                || c.shadowed.contains(&borrowed.local)
+                || !c.names.contains_key(&borrowed.local)
+                || !matches!(&borrowed.projection[..], [] | [ProjectionElem::Deref])
+                || !matches!(loan.kind(), BorrowKind::Shared | BorrowKind::Mut { .. })
+                || !issue.dominates(at, c.mir.basic_blocks.dominators())
+                || self.in_scope(token.index(), at, false)
+            {
+                continue;
+            }
+            let Some(source) = c.named(borrowed) else {
+                continue;
+            };
+            let Some((event, after, action)) = c.conflicting_action(at, borrowed) else {
+                continue;
+            };
+            let span = c.mir.source_info(event).span;
+            if span.from_expansion() || span.is_dummy() || c.run(at, after).is_none() {
+                continue;
+            }
+            let Some(&(row, _)) = c.rows.get(&c.tcx.end_row_of(span).0) else {
+                continue;
+            };
+            let Some(&(region, _, _)) = input.loan_issued_at.iter().find(|&&(r, k, p)| {
+                k == token && p == table.mid_index(issue) && r.as_u32() == loan.region().as_u32()
+            }) else {
+                continue;
+            };
+            let mut possible = BTreeSet::new();
+            let mut todo = vec![region];
+            while let Some(origin) = todo.pop() {
+                if possible.insert(origin.as_u32()) {
+                    todo.extend(subsets.get(&origin).into_iter().flatten().copied());
+                }
+            }
+            for &(index, local) in &candidates {
+                if !self.use_origins.as_ref().is_some_and(|origins| {
+                    origins[local.index()].iter().any(|o| possible.contains(o))
+                }) {
+                    continue;
+                }
+                let p = &mut proofs[index];
+                let Some(defs) = c.definitions.get(&local) else {
+                    continue;
+                };
+                let reassigned = defs.len() > 1;
+                // For a reassigned binding only name the old value on
+                // the crossing itself, and require its exact reaching
+                // definition on the same straight-line visit.
+                let def = match defs.as_slice() {
+                    &[one] => one,
+                    many => {
+                        let Some((_, def)) =
+                            many.iter().filter_map(|&d| Some((c.run(d, at)?, d))).min()
+                        else {
+                            continue;
+                        };
+                        def
+                    }
+                };
+                let Some(node) = nodes.get(p.node) else {
+                    continue;
+                };
+                let line = |key| node.attribute(key)?.parse::<usize>().ok();
+                let (Some(lo), Some(hi)) = (line("data-rv-line"), line("data-rv-line-end")) else {
+                    continue;
+                };
+                // Locate the conflicting operation on this visit. Keep the
+                // first conflict, even if rustc lists a later one first.
+                let dom = c.mir.basic_blocks.dominators();
+                if lo >= hi
+                    || row >= hi
+                    || (reassigned && row < lo)
+                    || c.run(issue, def).is_none()
+                    || !def.dominates(at, dom)
+                    || p.execution
+                        .holder_conflict
+                        .as_ref()
+                        .is_some_and(|old| !at.dominates(old.at, dom))
+                {
+                    continue;
+                }
+                let Some((run, _)) = Self::sampling_points(c, &p.domain.witness) else {
+                    continue;
+                };
+                if row >= lo {
+                    if !(run.contains(&event) && run.contains(&after)) {
+                        continue;
+                    }
+                } else {
+                    // A later piece of the same line still describes the
+                    // same value. The earlier operation must dominate every
+                    // visible cut on this visit, not merely precede it in text.
+                    let cuts = cuts.get_or_insert_with(|| Self::visible_cuts(c, c.rows));
+                    let mut visible = cuts
+                        .range(lo..hi)
+                        .flat_map(|(_, points)| points)
+                        .filter(|q| run.contains(q))
+                        .peekable();
+                    if visible.peek().is_none() || !visible.all(|&q| after.dominates(q, dom)) {
+                        continue;
+                    }
+                }
+                let Some(origin) = *replays
+                    .entry((local, token, at))
+                    .or_insert_with(|| c.conflicting_use(local, token, at, after))
+                else {
+                    continue;
+                };
+                p.evidence.push_str(&format!(
+                    "; use of {local:?} at {after:?} keeps bw{} from {issue:?} in origin {origin} at {at:?}, conflicting with {event:?}",
+                    token.index()
+                ));
+                p.execution.holder_conflict = Some(Box::new(Conflict {
+                    source: source.clone(),
+                    reassigned,
+                    mutable: matches!(loan.kind(), BorrowKind::Mut { .. }),
+                    at,
+                    action: action.clone(),
+                    row,
+                }));
+            }
+        }
+    }
+}
+
+impl<'tcx> Compiler<'_, 'tcx> {
+    // Match the actual invalidation, not a nearby call on the same row.
+    // An implicit Deref/DerefMut may precede the written receiver borrow.
+    fn conflicting_action(
+        &self,
+        at: Location,
+        borrowed: Place<'tcx>,
+    ) -> Option<(Location, Location, Action)> {
+        if let Some((dst, rv)) = self.assignment(at) {
+            if *dst == borrowed {
+                return Some((at, at.successor_within_block(), Action::Assign));
+            }
+            if matches!(rv,Rvalue::Use(Operand::Move(from)) if *from==borrowed) {
+                return Some((at, at.successor_within_block(), Action::Move));
+            }
+        }
+        let other = self.bwf.borrow_set.location_map().get(&at)?;
+        if other.borrowed_place() != borrowed
+            || !matches!(other.kind(), BorrowKind::Shared | BorrowKind::Mut { .. })
+        {
+            return None;
+        }
+        let mut pass = other.assigned_place();
+        let mut call = self.consumer(at, pass)?;
+        let TerminatorKind::Call {
+            func,
+            destination,
+            args,
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if self
+            .tcx
+            .trait_of_assoc(func.const_fn_def()?.0)
+            .is_some_and(|id| {
+                let lang = self.tcx.lang_items();
+                [lang.deref_trait(), lang.deref_mut_trait()].contains(&Some(id))
+            })
+        {
+            if args.len() != 1 || args[0].node.place() != Some(pass) {
+                return None;
+            }
+            let (borrow, _, true) = self.projected_use(*destination, call)? else {
+                return None;
+            };
+            pass = self.assignment(borrow)?.0;
+            call = self.consumer(borrow, pass)?;
+        }
+        let TerminatorKind::Call {
+            func,
+            args,
+            target: Some(target),
+            call_source: CallSource::Normal,
+            ..
+        } = self.term(call)?
+        else {
+            return None;
+        };
+        if !self
+            .tcx
+            .opt_associated_item(func.const_fn_def()?.0)?
+            .is_method()
+            || args.first()?.node.place() != Some(pass)
+        {
+            return None;
+        }
+        Some((
+            call,
+            target.start_location(),
+            Action::Call(self.callee(call, func)?),
+        ))
+    }
+
+    fn conflicting_use(
+        &self,
+        local: Local,
+        token: BorrowIndex,
+        conflict: Location,
+        after: Location,
+    ) -> Option<u32> {
+        let input = self.bwf.input_facts.as_ref()?;
+        let table = self.bwf.location_table.as_ref()?;
+        let point = table.start_index(conflict);
+        let check = table.start_index(after);
+        let old = crate::portable::full_polonius(self.mir.source.def_id(), input);
+        if old.errors.get(&point).is_some_and(|s| s.contains(&token)) {
+            return None;
+        }
+        let mut changed = input.clone();
+        changed.var_used_at.push((local, check));
+        let result = Output::compute(&changed, Algorithm::Naive, true);
+        if !result.errors.get(&point)?.contains(&token) {
+            return None;
+        }
+        // Replacing the lender kills the loan at Mid. Its holder must
+        // carry this very loan at Start, before the conflicting effect.
+        let origins = result.origin_contains_loan_at.get(&point)?;
+        input
+            .use_of_var_derefs_origin
+            .iter()
+            .find_map(|&(l, origin)| {
+                (l == local && origins.get(&origin)?.contains(&token)).then_some(origin.as_u32())
+            })
+    }
+}

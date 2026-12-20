@@ -4,6 +4,9 @@
 //! result, and it reaches the output only on the check's normal edge.
 use super::*;
 
+pub(super) mod reference;
+mod words;
+
 struct Value {
     name: Named,
     read: Location,

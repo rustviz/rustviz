@@ -433,7 +433,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
 
     // A component receipt is witnessed at the actual read. A normal
     // return does not imply that this particular pattern ever matches.
-    fn portion(&self, g: &Portion) -> Option<(Fact, Vec<Location>)> {
+    fn portion(
+        &self,
+        g: &Portion,
+        earlier: &[Proven],
+        replay: &mut Option<Option<runtime::Replay<'tcx>>>,
+    ) -> Option<(Fact, Vec<Location>, Option<drop_order::Replacement>)> {
         let Portion {
             call,
             read,
@@ -587,11 +592,17 @@ impl<'tcx> Compiler<'_, 'tcx> {
             dest.ty = source.ty;
         }
         let mut route = route;
+        let mut replacement = None;
         if let Some((producer, drop)) = through {
             if operand.is_some() || route != [*call, *read] || self.run(*call, producer).is_none() {
                 return None;
             }
-            route = vec![*call, producer, drop, *read];
+            let direct = [*call, producer, drop, *read];
+            if mode == Extraction::Move {
+                replacement =
+                    self.returned_replacement(direct, &source.id, &dest.id, earlier, replay);
+            }
+            route = direct.to_vec();
         } else if !self.place_matches(target, *out)
             && !matches!(target,Target::Place(id) if *id==dest.id)
         {
@@ -611,6 +622,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 },
             },
             route,
+            replacement,
         ))
     }
 
@@ -628,11 +640,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
+        let mut replay = None;
         for g in &w.portions {
             if stated.contains(&g.arrow) {
                 continue;
             }
-            let Some((fact, route)) = self.portion(g) else {
+            let Some((fact, route, replacement)) = self.portion(g, out, &mut replay) else {
                 continue;
             };
             let Fact::Result { dest, callee, .. } = &fact else {
@@ -660,13 +673,19 @@ impl<'tcx> Compiler<'_, 'tcx> {
             };
 
             let arm = self.branch(at);
-            let evidence = route
+            let mut evidence = route
                 .iter()
                 .map(|&x| format!("{x:?} {}", self.raw.mir.steps[&loc(x)].stmt))
                 .collect::<Vec<_>>()
                 .join(" → ");
+            if let Some(old) = &replacement {
+                evidence.push_str(&format!(
+                    " | old {} at {:?} through {}, retained normal drop bb{} before {at:?}, type dependent={}",
+                    old.ty, dest.id, old.via, old.block, old.dependent
+                ));
+            }
             out.push(Proven {
-                execution:Default::default(),
+                execution:Execution { through: replacement.map(Box::new), ..Default::default() },
                 node,
                 domain,
                 fact,

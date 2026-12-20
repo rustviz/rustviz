@@ -3,7 +3,61 @@
 //! original reference supplied to the trait method.
 use super::*;
 
+mod array;
+mod called;
+mod element;
+mod index;
+mod matched;
+mod project;
+mod projected;
+mod receipt;
+mod replacement;
+
 impl<'tcx> Compiler<'_, 'tcx> {
+    // An ordinary function or explicit method named add (including
+    // Add::add) has no + token. Check the actual consumer of a staged
+    // input, or the exact normal return edge of the operation.
+    pub(super) fn addition(&self, p: &Proven) -> bool {
+        let (site, name, end) = match &p.fact {
+            Fact::Move { to: Destination::Call { at, callee, .. }, .. }
+            | Fact::Copy { to: Destination::Call { at, callee, .. }, .. } => {
+                let Some(site) = p.delivery() else { return false };
+                if at != &format!("{site:?}") { return false }
+                (site, callee, None)
+            }
+            Fact::Relay {
+                receiver, mode: RelayMode::Reborrow { .. } | RelayMode::Lent { .. } | RelayMode::Direct(_), ..
+            } => {
+                let Some(site) = p.delivery() else { return false };
+                (site, receiver, None)
+            }
+            Fact::Store { stored: Some(s), .. } => {
+                let Supply::Produced { at, normal, callee } = &s.source else { return false };
+                (*at, callee, Some(*normal))
+            }
+            Fact::Result {
+                callee, via: ResultPath::Whole | ResultPath::WithInputs { .. } | ResultPath::Staged { .. }, ..
+            }
+            | Fact::Relay { callee, mode: RelayMode::Method { .. }, .. }
+            | Fact::End { returning: Some(CallEnd::Named(callee)), .. }
+            | Fact::CallerBoundary { boundary: Boundary::Staged { callee, .. }, .. } => {
+                let MarkWitness::Edge(site, to) = p.domain.witness else { return false };
+                (site, callee, Some(to))
+            }
+            _ => return false,
+        };
+        self.addition_call(site, name, end)
+    }
+
+    pub(super) fn addition_call(&self, site: Location, name: &str, end: Option<Location>) -> bool {
+        matches!(self.term(site), Some(TerminatorKind::Call {
+            call_source: CallSource::OverloadedOperator, func, target: Some(target), ..
+        }) if end.is_none_or(|to| target.start_location()==to)
+            && self.callee(site,func).as_deref()==Some(name)
+            && func.const_fn_def().and_then(|(id,_)|self.tcx.trait_of_assoc(id))
+                .is_some_and(|tr|self.tcx.is_lang_item(tr,rustc_hir::LangItem::Add)))
+    }
+
     // A two-phase auto-borrow cannot be described as a mutable
     // input to a call until rustc records activation at that call.
     pub(super) fn activated_input(&self, at: Location, temp: Place<'tcx>) -> bool {
@@ -48,6 +102,19 @@ impl<'tcx> Compiler<'_, 'tcx> {
         place: Place<'tcx>,
         call: Location,
     ) -> Option<(Location, PlaceId, bool)> {
+        let (at, q, reborrow) = self.projected_operand(place, call)?;
+        (q.projection[..] == [ProjectionElem::Deref])
+            .then(|| (at, PlaceId::new(self.tcx, q), reborrow))
+    }
+
+    // Find the first use before interpreting its projection. The
+    // ordinary selection proofs need exactly one dereference. A field
+    // borrow or an indirect reference needs its own place proof.
+    fn projected_operand(
+        &self,
+        place: Place<'tcx>,
+        call: Location,
+    ) -> Option<(Location, Place<'tcx>, bool)> {
         let tmp = place.as_local()?;
         if tmp.index() <= self.mir.arg_count
             || self.mir.local_decls[tmp].is_user_variable()
@@ -101,10 +168,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
                         }
                         _ => return None,
                     };
-                    if q.local != tmp || q.projection[..] != [ProjectionElem::Deref] {
-                        return None;
-                    }
-                    return Some((at, PlaceId::new(self.tcx, q), reborrow));
+                    return (q.local == tmp).then_some((at, q, reborrow));
                 }
                 _ => return None,
             }
@@ -155,6 +219,11 @@ impl<'tcx> Compiler<'_, 'tcx> {
             let (dest, _) = self.assignment(store)?;
             if let Some(name) = self.receiving_place(*dest) {
                 break name;
+            }
+            if through.is_empty() && reborrow && operation == ProjectionCall::Index {
+                if let Some(name) = self.match_recipient(issue, call, store) {
+                    break name;
+                }
             }
             if !reborrow || through.len() >= 8 {
                 return None;
@@ -418,6 +487,7 @@ impl<'tcx> Compiler<'_, 'tcx> {
             || selection.operation != ProjectionCall::Index
             || recipient.id.local == RETURN_PLACE
             || !recipient.id.projection.is_empty()
+            || self.receiving_place(self.assignment(selection.store)?.0).is_none()
             || self.definitions.get(&recipient.id.local)?.as_slice() != [selection.store]
         {
             return None;
@@ -536,6 +606,12 @@ impl<'tcx> Compiler<'_, 'tcx> {
         let mut passed = *destination;
         let mut read = at;
         let mut reference = None;
+        if let Some((issue, arg, _, _)) = self.inner_receiver(at) {
+            read = issue;
+            passed = arg;
+            reference = Some(LoanKind::Shared);
+            route.push(issue);
+        }
         while passed.ty(self.mir, self.tcx).ty.is_ref() {
             if route.len() > 10 {
                 return None;
@@ -765,6 +841,8 @@ impl<'tcx> Compiler<'_, 'tcx> {
 impl<'tcx> Compiler<'_, 'tcx>{
     pub(super) fn adjustment(&self,p:&Proven)->Option<Adjustment>{
         use rustc_hir::LangItem;
+        if matches!(p.fact, Fact::Borrow { to: None, .. }) { return self.array_adjustment(p) }
+        if matches!(p.fact, Fact::Store { .. }) { return self.indexed_str_adjustment(p) }
         let Fact::Relay{mode,passed,argument,..}=&p.fact else{return None};
         let (source,kind)=match mode{
             RelayMode::Reborrow{source,kind,..}=>(Some(source),*kind),
@@ -915,6 +993,16 @@ pub(in super::super) enum Written {
 
 impl Compiler<'_, '_> {
     pub(super) fn written_operation(&self, p: &Proven) -> Option<Written> {
+        if let Fact::Borrow { loan, to: None, .. } = p.fact() {
+            let adjustment = p.execution.adjustment.as_ref()?;
+            let MarkWitness::Point(Cut::At(at)) = p.domain.witness else { return None };
+            let call = self.slice_call(at)?;
+            if adjustment.slice_owner.as_ref() != Some(&loan.source) { return None }
+            return Some(Written::Method {
+                method: self.tcx.item_name(call.method).to_string(),
+                receiver: loan.source.name.clone(),
+            });
+        }
         if let Fact::Result{via:ResultPath::Scratch,dest,..}=&p.fact {
             let MarkWitness::Edge(at,_) = p.domain.witness else {return None};
             let TerminatorKind::Call{destination,..}=self.term(at)? else{return None};
@@ -939,10 +1027,21 @@ impl Compiler<'_, '_> {
             }
             Fact::Relay { .. } => {
                 let MarkWitness::Edge(site, _) = p.domain.witness else { return None };
+                if let [_, first, via, second] = p.route() {
+                    if let Some((issue, _, consumer, label)) = self.inner_receiver(*first) {
+                        if site == *first && issue == *via && consumer == *second {
+                            return Some(Written::Dereference(label));
+                        }
+                    }
+                }
                 site
             }
             _ => return None
         };
+        if let Fact::Borrow { usage: Some(BorrowUse::Index(v)), .. } = &p.fact {
+            if v.selection.call != at { return None }
+            return self.indexed_expression(&v.selection).map(Written::Index)
+        }
         self.operator_syntax(at).or_else(|| {
             if matches!(p.fact,Fact::Borrow{..}) {self.implicit_deref(at)} else {None}
         })
@@ -1014,26 +1113,35 @@ impl Compiler<'_, '_> {
         if !index && ![items.deref_trait(),items.deref_mut_trait()].contains(&Some(op)){return None}
         let span=self.mir.source_info(at).span;
         if span.is_dummy() || span.from_expansion(){return None}
-        struct Site(rustc_span::Span, bool, Vec<rustc_span::Span>);
-        impl<'h> Visitor<'h> for Site{
+        struct Site<'h>(rustc_span::Span, bool, Vec<&'h Expr<'h>>);
+        impl<'h> Visitor<'h> for Site<'h>{
             fn visit_expr(&mut self,e:&'h Expr<'h>){
                 let matches=match e.kind{
                     ExprKind::Index(_,_,brackets) if self.1=>brackets.source_equal(self.0),
                     ExprKind::Unary(UnOp::Deref,_) if !self.1=>e.span.source_equal(self.0),
                     _=>false
                 };
-                if matches && !e.span.from_expansion(){self.2.push(e.span)}
+                if matches && !e.span.from_expansion(){self.2.push(e)}
                 intravisit::walk_expr(self,e)
             }
         }
         let mut site=Site(span,index,vec![]);
         site.visit_body(self.tcx.hir_maybe_body_owned_by(self.mir.source.def_id().as_local()?)?);
         let [whole]=site.2.as_slice() else{return None};
-        let code=self.tcx.sess.source_map().span_to_snippet(*whole).ok()?;
-        (code.len()<=48 && code.chars().all(|c|c.is_alphanumeric() || "_.[]()*".contains(c))).then_some(code)
+        self.operator_label(at, index, whole)
     }
 
     pub(super) fn operator_place(&self,p:&Proven)->Option<String>{
+        if let Fact::Borrow { usage: Some(BorrowUse::Index(v)), .. } = &p.fact {
+            // Ordinary bindings keep the existing purpose sentence.
+            let (dst, read) = self.assignment(v.selection.store)?;
+            if self.receiving_place(*dst).is_none() {
+                let Rvalue::Ref(_, _, q) = read else { return None };
+                let expr = self.indexed_expression(&v.selection)?;
+                return Some(self.name_projection(*q, 1, expr)?.name);
+            }
+        }
+        if let Some(target) = self.indexed_receipt(p) { return Some(target) }
         let (caller,part)=match &p.fact{
             Fact::Result{via:ResultPath::Portion{source,call,..},..}=>(*call,&source.id),
             Fact::Handoff{delivery}=>match &delivery.origin{ItemOrigin::Projection{part,producer,..}=>(*producer,&part.id),_=>return None},
